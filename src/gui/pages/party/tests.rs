@@ -2575,9 +2575,7 @@ fn sheet_numbers_roll() {
     });
     let number = format!("Strength {}", crate::design::signed(check));
     let score = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words == "Str: 18")
+        .unique_text(|words, _| words == "Str: 18")
         .expect("the score")
         .1;
     assert!(
@@ -2987,9 +2985,7 @@ fn shared_inventory_layout() {
                     );
                     let detail = shell.text_bounds(|s| s == "4 of 6 charges left").unwrap();
                     let count = shell
-                        .texts()
-                        .into_iter()
-                        .find(|(s, b)| {
+                        .unique_text(|s, b| {
                             s == "3" && b.top() >= first.top() && b.bottom() <= first.bottom()
                         })
                         .expect("Lantern quantity")
@@ -3144,9 +3140,7 @@ fn shared_inventory_layout() {
     let lantern = shell.expect_unclipped("id:inventory-row-12");
     let mut quantity = |row: gpui::Bounds<gpui::Pixels>| {
         shell
-            .texts()
-            .into_iter()
-            .find(|(s, b)| s == "3" && row.contains(&b.center()))
+            .unique_text(|s, b| s == "3" && row.contains(&b.center()))
             .expect("visible quantity")
             .1
             .left()

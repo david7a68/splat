@@ -1890,6 +1890,10 @@ pub enum UnmakeError {
 }
 
 impl UnmakeError {
+    pub fn host_changed() -> Self {
+        Self::Ended("Splat could not verify the note that holds this link. The linked file stays. Check the note first.".into())
+    }
+
     pub fn reason(self) -> String {
         match self {
             Self::Ended(reason) | Self::Retry(reason) => reason,

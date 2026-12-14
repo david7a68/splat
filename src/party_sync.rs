@@ -967,6 +967,22 @@ impl Reader {
             }
         });
     }
+    // The batch owns membership and order. A sheet read since the batch
+    // started owns its row, even if the roster itself arrived late.
+    fn install_members(&mut self, mut members: Vec<Member>) {
+        if let Ok(gate) = self.gate.lock() {
+            for row in &mut members {
+                if gate.superseded.contains(&row.id)
+                    && let Some(sheet) = self.sheet(&row.id)
+                {
+                    *row = member(sheet);
+                }
+            }
+        }
+        self.members = members;
+        self.select_available();
+    }
+
     fn poll(&mut self) {
         while let Some(rx) = &self.pending {
             match rx.try_recv() {
@@ -977,13 +993,12 @@ impl Reader {
                     self.next = None;
                     match result {
                         Ok(records) => {
-                            for (member, sheet) in records {
-                                if !self.superseded(&member.id) {
-                                    self.sheets.insert(member.id.clone(), sheet);
-                                }
-                                self.members.push(member);
+                            let mut members = Vec::with_capacity(records.len());
+                            for (row, sheet) in records {
+                                self.sheets.entry(row.id.clone()).or_insert(sheet);
+                                members.push(row);
                             }
-                            self.select_available();
+                            self.install_members(members);
                         }
                         Err(e) => self.stored(Stored::SavedSheets, Err(e)),
                     }
@@ -1005,8 +1020,7 @@ impl Reader {
                         }
                         Stored::SavedSheets | Stored::Roster | Stored::Writer => true,
                     });
-                    self.members = members;
-                    self.select_available();
+                    self.install_members(members);
                     self.preferred = None;
                     self.loaded = true;
                     self.last_roster = Some(Instant::now());
@@ -1374,7 +1388,9 @@ mod tests {
             .reader
             .sheets
             .insert(a.source.character_id.clone(), StoredSheet::live(a.clone()));
-        party.take_read(corrected);
+        party.take_read(corrected.clone());
+        let old = member(&a);
+        let cached = StoredSheet::cached(&a).unwrap();
         for sheet in [a, b] {
             tx.send(Event::Sheet(
                 sheet.source.character_id.clone(),
@@ -1394,6 +1410,42 @@ mod tests {
         assert!(
             party.reader.online_ids.contains(HEROES[0].id),
             "a live correction counts for inventory access"
+        );
+
+        drop(tx);
+        party.reader.poll();
+        let (tx, rx) = mpsc::channel();
+        party.reader.pending = Some(rx);
+        party.take_read(corrected.clone());
+        tx.send(Event::Roster(Ok(vec![old.clone()]))).unwrap();
+        party.reader.poll();
+        assert_eq!(
+            (
+                party.reader.member_name(HEROES[0].id),
+                party.sheet(HEROES[1].id).is_some()
+            ),
+            ("Corrected", false),
+            "a late roster updates membership but keeps the corrected row"
+        );
+
+        let mut loading = crate::party::Party::default();
+        let (tx, rx) = mpsc::channel();
+        loading.reader.pending = Some(rx);
+        loading.take_read(corrected);
+        tx.send(Event::Cache(Ok(vec![(old, cached)]))).unwrap();
+        loading.reader.poll();
+        assert_eq!(
+            (
+                loading.reader.member_name(HEROES[0].id),
+                loading
+                    .sheet(HEROES[0].id)
+                    .unwrap()
+                    .definition
+                    .splat_name
+                    .as_str()
+            ),
+            ("Corrected", "Corrected"),
+            "a late cache keeps the corrected row and sheet"
         );
     }
 

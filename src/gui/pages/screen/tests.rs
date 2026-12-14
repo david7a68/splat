@@ -320,9 +320,9 @@ fn play_shows_the_party_and_the_fight() {
                 "an unchanged frame does not work out the party tile's items"
             );
             let side = shell
-                .texts()
-                .into_iter()
-                .find(|(words, at)| words.starts_with("Party ") && fight.contains(&at.center()))
+                .unique_text(|words, at| {
+                    words.starts_with("Party ") && fight.contains(&at.center())
+                })
                 .expect("the side count in the Fight tile")
                 .1;
             shell.click_at(side.center());
@@ -648,7 +648,7 @@ fn current_scene_tab_keeps_its_scroll_and_leaves_a_pin_alone() {
         shell.expect_unclipped("Pier");
         assert!(words_in(&mut shell, "pin").contains("A brass key."));
         assert_eq!(lookup_place(&mut shell), Place::Closed);
-        let link = link_named(&mut shell, "pin", "Verori");
+        let link = link_named(&mut shell, "book", "Verori");
         shell.click_at(link);
         assert_eq!(shell.lookup_entry_name().as_deref(), Some("Verori"));
         shell.expect_bounds("Tab actions for Lookup", "a link opens the sibling tab");
@@ -665,7 +665,7 @@ fn current_scene_tab_keeps_its_scroll_and_leaves_a_pin_alone() {
         if window.0 > 960. {
             shell.press("ctrl-j");
             assert!(shell.notes_open());
-            let link = link_named(&mut shell, "pin", "Verori");
+            let link = link_named(&mut shell, "book", "Verori");
             shell.click_at(link);
             assert!(shell.notes_open(), "a link to a sibling leaves Notes open");
             shell.click("id:lookup-tile-back");
@@ -1483,9 +1483,7 @@ fn compact_grid_layout() {
             party.size.height,
         );
         let prose = shell
-            .texts()
-            .into_iter()
-            .find(|(text, bounds)| {
+            .unique_text(|text, bounds| {
                 text.contains("The ferryman")
                     && bounds.left() >= log.left()
                     && bounds.left() < log.right()
@@ -1506,9 +1504,7 @@ fn compact_grid_layout() {
         if arranging(shell) {
             let caption = shell.expect_unclipped("tab Party");
             let (label, _) = shell
-                .texts()
-                .into_iter()
-                .find(|(words, bounds)| {
+                .unique_text(|words, bounds| {
                     caption.contains(&bounds.center()) && words.replace('\u{200a}', "") == "PARTY"
                 })
                 .expect("the Party title is visible");
@@ -1889,9 +1885,9 @@ fn plan_rows(shell: &mut Shell) -> Vec<String> {
     })
 }
 
-/// The Sessions plan's row for a line that names several files, by its name: its files. `None`
+/// The Sessions plan's row for a line that names several files. `None`
 /// when the plan draws that name as any other row.
-fn plan_many(shell: &mut Shell, name: &str) -> Option<Vec<String>> {
+fn plan_many(shell: &mut Shell, name: &str) -> Option<crate::sessions::page::gpui_facade::ManyRow> {
     use crate::sessions::page::gpui_facade::PlanRow;
     shell.update(|root, _, _| {
         let index = root.app.lookup.index();
@@ -1901,7 +1897,7 @@ fn plan_many(shell: &mut Shell, name: &str) -> Option<Vec<String>> {
                 .rows
                 .into_iter()
                 .find_map(|row| match row {
-                    PlanRow::Many(row) if row.name == name => Some(Some(row.paths)),
+                    PlanRow::Many(row) if row.name == name => Some(Some(row)),
                     PlanRow::Fight(row) if row.name == name => Some(None),
                     PlanRow::Group(row) if row.name == name => Some(None),
                     _ => None,
@@ -2571,7 +2567,8 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
         // The Sessions plan draws the same line as the two-files row, with both files: no
         // fight's row, so no Start fight.
-        let paths = plan_many(&mut shell, RUN).expect("the plan's two-files row");
+        let row = plan_many(&mut shell, RUN).expect("the plan's two-files row");
+        let paths = row.paths;
         assert_eq!(paths.len(), 2, "both files: {paths:?}");
         assert!(
             paths
@@ -2602,13 +2599,12 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.press("enter");
         assert_eq!(shell.page(), Page::Sessions);
         assert!(shell.read_app(|app| app.sessions.agenda_open()));
-        // The played fight's row has a menu of the same name; the line's is the later one, with
-        // its own element ids.
-        let menu = *crate::gui::kit::probe::find_all(&format!("More actions for {RUN}"))
-            .last()
-            .expect("the two-files line's menu");
-        shell.click_at(menu.center());
-        shell.click("Remove from plan");
+        // The played fight has the same name. Use the conflicting plan line's own menu.
+        shell.click(Query::under(
+            format!("plan-menu-button-many-false-{}", row.position),
+            &format!("More actions for {RUN}"),
+        ));
+        shell.click(Query::menu("Remove from plan"));
         assert!(
             plan_many(&mut shell, RUN).is_none(),
             "Remove from plan takes the two-files fight line out while a fight is open"
@@ -2781,7 +2777,9 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "an encounter and a group of one name"
         );
         assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
-        let paths = plan_many(&mut shell, LONG).expect("the plan's two-files row");
+        let paths = plan_many(&mut shell, LONG)
+            .expect("the plan's two-files row")
+            .paths;
         assert!(
             paths.len() == 2
                 && paths
@@ -2840,7 +2838,9 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the same group id in two files: {rows:?}"
         );
         assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
-        let paths = plan_many(&mut shell, GROUP_GOBLINS).expect("the plan's two-files row");
+        let paths = plan_many(&mut shell, GROUP_GOBLINS)
+            .expect("the plan's two-files row")
+            .paths;
         assert!(
             paths.len() == 2
                 && paths
@@ -3539,9 +3539,7 @@ fn lookup_tile_spans_and_a_second_one() {
         let name = shell.target_starting("Antipathy/Sympathy · Spell");
         let spell = shell.expect_unclipped(&name);
         let (words, detail) = shell
-            .texts()
-            .into_iter()
-            .find(|(words, bounds)| {
+            .unique_text(|words, bounds| {
                 words.starts_with(" · Spell") && spell.contains(&bounds.center())
             })
             .expect("the spell row shows its kind");
@@ -3590,7 +3588,7 @@ fn link_named(shell: &mut Shell, id: &str, words: &str) -> gpui::Point<Pixels> {
     shell
         .expect_bounds(
             in_table(id, words).role(gpui::Role::Link),
-            "the link in the pinned entry",
+            "the link in the tile",
         )
         .center()
 }
@@ -4485,9 +4483,7 @@ fn entry_tile_tabs_scroll_sideways() {
     let strip = shell.expect_bounds("tabs pins", "the tabs' line");
     let first_line = |shell: &mut Shell| {
         shell
-            .texts()
-            .into_iter()
-            .find(|(words, at)| {
+            .unique_text(|words, at| {
                 words.replace('\u{200a}', "") == "ARMOR CLASS" && at.top() > strip.bottom()
             })
             .map(|(_, at)| at.top())
@@ -5319,9 +5315,7 @@ fn a_section_tile_is_a_window_with_two_edges() {
     // a rule of the heading's would end short of it, as the head of a second tile.
     let happened = tile(&mut shell, "What happened");
     let later = shell
-        .texts()
-        .into_iter()
-        .find(|(words, bounds)| words == "Later" && happened.contains(&bounds.center()))
+        .unique_text(|words, bounds| words == "Later" && happened.contains(&bounds.center()))
         .map(|(_, bounds)| bounds)
         .expect("the typed heading is drawn");
     let picture = image::open(&path).expect("the capture").to_rgba8();
@@ -5569,9 +5563,7 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     // A painted line of each tile: inside its editor.
     let line_in = |shell: &mut Shell, words: &str, inside: Bounds<Pixels>| {
         shell
-            .texts()
-            .into_iter()
-            .find(|(text, bounds)| text.contains(words) && inside.contains(&bounds.center()))
+            .unique_text(|text, bounds| text.contains(words) && inside.contains(&bounds.center()))
             .map(|(_, bounds)| bounds.center())
             .expect("the line")
     };
@@ -5769,9 +5761,7 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     // The folded lines take no room. Only the heading gap separates the sections.
     let panel_line = |shell: &mut Shell, words: &str| {
         shell
-            .texts()
-            .into_iter()
-            .find(|(text, bounds)| text == words && in_panel(*bounds))
+            .unique_text(|text, bounds| text == words && in_panel(bounds))
             .map(|(_, bounds)| bounds)
             .expect("the panel's line")
     };
@@ -8521,9 +8511,7 @@ fn the_due_tile_is_the_trackers_due_list() {
         shell.press("ctrl-t");
         let tile = tile_box(&mut shell, "due");
         let text = shell
-            .texts()
-            .into_iter()
-            .find(|(words, at)| tile.contains(&at.center()) && words.starts_with("Bell."))
+            .unique_text(|words, at| tile.contains(&at.center()) && words.starts_with("Bell."))
             .expect("notice text in the Due tile")
             .1;
         shell.click_at(text.center());
@@ -9919,9 +9907,7 @@ const TALL: &str = "Bell of the Long Night at the North Gate of the Old Harbour 
 fn wrong_reference(shell: &mut Shell, tile: Bounds<Pixels>, words: &str, actions: &[&str]) {
     let mark = one_target(shell, &format!("Warning: {words}"));
     let line = shell
-        .texts()
-        .into_iter()
-        .find(|(text, bounds)| text == words && tile.contains(&bounds.center()))
+        .unique_text(|text, bounds| text == words && tile.contains(&bounds.center()))
         .map(|(_, bounds)| bounds)
         .unwrap_or_else(|| panic!("the words {words} in the tile"));
     assert_eq!(
@@ -11604,9 +11590,7 @@ fn beyond_rolls_during_play() {
             let bounds = tile(shell, "What happened");
             let left = |shell: &mut Shell, text: &str| {
                 shell
-                    .texts()
-                    .into_iter()
-                    .find(|(s, b)| s == text && bounds.contains(&b.center()))
+                    .unique_text(|s, b| s == text && bounds.contains(&b.center()))
                     .expect("shown in Rolls")
                     .1
                     .left()

@@ -479,9 +479,7 @@ fn run_rolls() {
         beside
     );
     let preview = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words.ends_with(" to hit"))
+        .unique_text(|words, _| words.ends_with(" to hit"))
         .unwrap_or_else(|| panic!("the preview’s total: {:?}", shell.texts()));
     let tile = bounds_starting(&mut shell, "Bite");
     assert!(
@@ -510,9 +508,7 @@ fn run_rolls() {
     shell.click_starting("Bite");
     shell.capture("run-rolls__02-attack-armed__960x640");
     let (_, hint) = shell
-        .texts()
-        .into_iter()
-        .find(|(text, _)| text.starts_with("Click a target"))
+        .unique_text(|text, _| text.starts_with("Click a target"))
         .expect("an armed attack explains how to use it");
     assert!(
         hint.right() <= shell.size().width - crate::gui::theme::S,
@@ -2622,9 +2618,7 @@ fn compact_name(shell: &mut Shell, name: &str, prefix: &str, suffix: &str) {
     use crate::gui::theme;
     let cell = shell.expect_unclipped(&format!("Name of {name}"));
     let (label, _) = shell
-        .texts()
-        .into_iter()
-        .find(|(_, bounds)| cell.contains(&bounds.center()))
+        .unique_text(|_, bounds| cell.contains(&bounds.center()))
         .expect("the roster name is drawn");
     assert!(
         label.starts_with(prefix) && label.ends_with(suffix),
@@ -3274,7 +3268,7 @@ fn roll_table_author() {
                 .map(|item| item.entry.id)
         })
     });
-    assert!(note.is_some(), "the note is read");
+    let note = note.expect("the note is read");
     shell.show_page(Page::World);
     shell.click_starting("Table Workshop · ");
     assert!(
@@ -3308,11 +3302,15 @@ fn roll_table_author() {
     // Lookup shows the table with no result.
     let fields = kit::probe::find_all("Your roll for Valid");
     assert_eq!(fields.len(), 2, "World and Lookup each show the table");
-    let by_left = |a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>| {
-        a.left().partial_cmp(&b.left()).unwrap()
-    };
-    let lookup = fields.iter().copied().max_by(by_left).unwrap();
-    let world = fields.iter().copied().min_by(by_left).unwrap();
+    let id = note.as_u128() as u64;
+    let lookup = shell.expect_bounds(
+        Query::under(("lookup-entry", id), "Your roll for Valid"),
+        "Lookup’s roll",
+    );
+    let world = shell.expect_bounds(
+        Query::under(("world-reader", id), "Your roll for Valid"),
+        "World’s roll",
+    );
     // Lookup's pane is right of World's reader, whose table ends before it.
     let in_lookup = |bounds: &gpui::Bounds<gpui::Pixels>| bounds.left() > world.right();
     let results = kit::probe::find_all(kit::markdown::ROLL_RESULT);

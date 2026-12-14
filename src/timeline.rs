@@ -2620,39 +2620,51 @@ impl Book {
     /// local edit. A change to another event is safe. A missing file is safe only before
     /// the first save. A book with no path is in memory only.
     pub fn event_unchanged_on_disk(&self, id: &str) -> bool {
+        self.check_event_on_disk(id).unwrap_or(false)
+    }
+
+    /// A linked file's Undo must distinguish a failed read from a changed event.
+    pub fn check_event_on_disk(&self, id: &str) -> Result<bool, String> {
         self.unchanged_on_disk(id, |_| true)
     }
 
     /// Apply wider dependencies (the session for a removal) to the very
     /// same read. There is no need to read or parse again if the bytes match.
-    fn unchanged_on_disk(&self, id: &str, also: impl FnOnce(&[Event]) -> bool) -> bool {
+    fn unchanged_on_disk(
+        &self,
+        id: &str,
+        also: impl FnOnce(&[Event]) -> bool,
+    ) -> Result<bool, String> {
         let Some(path) = self.path() else {
-            return true;
+            return Ok(true);
         };
-        if self.unreadable().is_some() {
-            return false;
+        match &self.read {
+            FileRead::Read => {}
+            FileRead::Unreadable(why) => return Err(why.clone()),
+            FileRead::Gone(_) | FileRead::Malformed(_) => return Ok(false),
         }
         let bytes = match read_file(path) {
             Ok(bytes) => bytes,
-            Err(error) => {
-                return error.kind() == std::io::ErrorKind::NotFound && self.baseline.is_none();
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(self.baseline.is_none());
             }
+            Err(error) => return Err(FileFault::read(FILE, &error).message()),
         };
         if self.baseline() == Some(bytes.as_slice()) {
-            return true;
+            return Ok(true);
         }
         let saved = self.saved_at.get(id).map(|&at| &self.saved_events[at]);
         let original = self
             .baseline()
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .and_then(|text| formats::original_row(text, id));
-        std::str::from_utf8(&bytes)
+        Ok(std::str::from_utf8(&bytes)
             .ok()
             .filter(|text| formats::original_row(text, id) == original)
             .and_then(|text| self.disk_events(text))
             .is_some_and(|events| {
                 events.iter().find(|event| event.id == id) == saved && also(&events)
-            })
+            }))
     }
 
     /// A run's fight that was placed in a journey goes after its session's last event, as any
@@ -2910,13 +2922,15 @@ impl Book {
         let current = self.position(&id).is_none()
             && gone.row.matches(self, &id)
             && gone.session_matches(&self.events)
-            && self.unchanged_on_disk(&id, |disk| {
-                let in_session = |event: &&Event| event.is_in(gone.event.own_session());
-                self.saved_events
-                    .iter()
-                    .filter(in_session)
-                    .eq(disk.iter().filter(in_session))
-            });
+            && self
+                .unchanged_on_disk(&id, |disk| {
+                    let in_session = |event: &&Event| event.is_in(gone.event.own_session());
+                    self.saved_events
+                        .iter()
+                        .filter(in_session)
+                        .eq(disk.iter().filter(in_session))
+                })
+                .unwrap_or(false);
         let (removal, ()) = self
             .results
             .removal

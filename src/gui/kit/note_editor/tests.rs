@@ -136,7 +136,12 @@ impl TestLinks {
 }
 
 impl super::LinkSource for TestLinks {
-    fn check_host(&self, _: super::BodyRevision, _: &str, _: &gpui::App) -> Result<(), String> {
+    fn check_host(
+        &self,
+        _: super::BodyRevision,
+        _: &str,
+        _: &gpui::App,
+    ) -> Result<(), crate::world::UnmakeError> {
         Ok(())
     }
 
@@ -3116,9 +3121,7 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     // The words drawn in this editor's column (World and Lookup can show one note).
     let drawn = |shell: &mut Shell, words: &str| {
         shell
-            .texts()
-            .into_iter()
-            .find(|(drawn, bounds)| drawn.contains(words) && column.contains(&bounds.center()))
+            .unique_text(|drawn, bounds| drawn.contains(words) && column.contains(&bounds.center()))
             .map(|(_, bounds)| bounds)
             .unwrap_or_else(|| panic!("{words:?} is drawn in the column {column:?}"))
     };
@@ -9675,9 +9678,7 @@ fn the_held_pointer_review_cases() {
                 none,
             );
             shown = shell
-                .texts()
-                .into_iter()
-                .find(|(text, bounds)| {
+                .unique_text(|text, bounds| {
                     text.starts_with("Lantern")
                         && !text.starts_with("Lantern0 ")
                         && bounds.contains(&at)

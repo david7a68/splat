@@ -345,9 +345,9 @@ fn changed(made: &MadeImage) -> String {
     )
 }
 
-/// Whether the saved image still holds exactly the bytes Splat wrote: the check before its Undo
-/// acts. It reads and changes nothing else.
-pub fn unchanged(made: &MadeImage) -> Result<(), String> {
+/// Compare the save receipt with the file without consuming Undo in a test.
+#[cfg(test)]
+fn unchanged(made: &MadeImage) -> Result<(), String> {
     match std::fs::read(&made.path) {
         Ok(bytes) if batch::BytesPrint::of(&bytes) == made.print => Ok(()),
         _ => Err(changed(made)),

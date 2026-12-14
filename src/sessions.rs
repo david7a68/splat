@@ -12,8 +12,8 @@ pub(crate) use splat_content_ui::note_draft::FAILING_WRITES;
 /// A note's words and their three writes, shared with a world entry's text.
 pub use splat_content_ui::note_draft::body as note_body;
 use splat_content_ui::note_draft::{
-    ActWrite, FileDraft, NoteFile, Own, ReadError, Refused, ReloadUndo, Save, UndoRefused,
-    not_saved, replace_owned_io,
+    ActWrite, FileDraft, NoteFile, ReadError, Refused, ReloadUndo, Save, UndoRefused, not_saved,
+    replace_owned_io,
 };
 #[path = "sessions/folder_read.rs"]
 pub mod folder_read;
@@ -2121,11 +2121,7 @@ pub enum Dropped {
     /// `Reload and lose my draft` after the file changed on disk.
     Reloaded(ReloadUndo),
     /// `Discard` after the file was moved or deleted.
-    Discarded {
-        words: String,
-        /// The original file, before the draft followed a move.
-        baseline: Option<Own>,
-    },
+    Discarded(ReloadUndo),
 }
 
 enum EditHistory {
@@ -2279,6 +2275,7 @@ impl Draft {
         }
         match self.core.recreate(restored, &prefix) {
             Ok(()) => {
+                self.dropped = None;
                 if restored.is_some() {
                     self.restored = restored;
                 }
@@ -2342,8 +2339,7 @@ impl Draft {
     /// no such file, the draft stays `Missing` with the last saved words, so no edit or Save
     /// can write the old path; only the DM's explicit `Save as a new file` does.
     pub fn discard(&mut self) {
-        let words = self.body.as_str().to_owned();
-        let baseline = self.based_on().cloned();
+        let undo = self.core.before_drop();
         // Only a file of this note: the moved file's draft is made for it.
         let note = self.core.owner();
         let followed = self.take_moved_to().and_then(|path| {
@@ -2354,14 +2350,9 @@ impl Draft {
         });
         match followed {
             Some(moved) => *self = moved,
-            None => {
-                let words = self.file_text().map(body_of).unwrap_or_default().to_owned();
-                self.body.loaded(&words);
-                self.revision = splat_content_ui::note_draft::next_revision();
-                self.core.gone();
-            }
+            None => self.core.discard_missing(),
         }
-        self.dropped = Some(Dropped::Discarded { words, baseline });
+        self.dropped = Some(Dropped::Discarded(undo));
     }
 
     /// The DM keeps this version over the one on disk (`FileDraft::overwrite`).
@@ -2382,9 +2373,7 @@ impl Draft {
         match self.dropped.take() {
             None => {}
             Some(Dropped::Reloaded(undo)) => self.core.undo_reload(undo),
-            Some(Dropped::Discarded { words, baseline }) => {
-                self.core.undo_discard(words, baseline);
-            }
+            Some(Dropped::Discarded(undo)) => self.core.undo_discard(undo),
         }
     }
 
@@ -5204,13 +5193,11 @@ mod tests {
         discarded.discard();
         assert!(!note.path.exists());
         assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
-        assert_eq!(
-            discarded.dropped,
-            Some(Dropped::Discarded {
-                words: "My words\n".into(),
-                baseline: original.clone(),
-            })
-        );
+        let kept = |draft: &Draft| {
+            matches!(&draft.dropped, Some(Dropped::Discarded(undo))
+            if undo.parts() == ("My words\n", original.as_ref(), None))
+        };
+        assert!(kept(&discarded));
         assert_eq!(discarded.path, renamed);
         assert_eq!(discarded.state, DraftState::Clean);
         assert_eq!(discarded.body.as_str(), "Moved words\n");
@@ -5223,13 +5210,7 @@ mod tests {
         followed.follow_disk();
         followed.follow_disk();
         assert_eq!(followed.body.as_str(), "Edited in Obsidian\n");
-        assert_eq!(
-            followed.dropped,
-            Some(Dropped::Discarded {
-                words: "My words\n".into(),
-                baseline: original,
-            })
-        );
+        assert!(kept(&followed));
         // Review A item 1: at Undo the file's properties cannot be read (a sync mid-way); then
         // the sync puts back the followed words and the DM selects another session (a flush,
         // which saves). Undo still gives the choice: no save writes the discarded words over

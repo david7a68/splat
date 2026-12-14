@@ -516,9 +516,7 @@ impl LinkUndo {
                     && model.can_pick(&self.range)
             })
             .ok_or_else(|| UnmakeError::Ended(self.target.kind.words_changed(&self.target.name)))?;
-        links
-            .check_host(self.base, self.link.trim_start(), cx)
-            .map_err(UnmakeError::Ended)?;
+        links.check_host(self.base, self.link.trim_start(), cx)?;
         (self.target.unmake)(cx)
     }
 }

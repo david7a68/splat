@@ -2063,6 +2063,53 @@ mod tests {
             carry(text, &source).ok().map(|(text, _)| text)
         });
         assert!(matches!(failed, Err(ActFault::NotSaved(..))));
+        let mut moved = draft.clone();
+        moved.failing_write = None;
+        let renamed = dir.path().join("Renamed.md");
+        fs::rename(&tonight.path, &renamed).unwrap();
+        moved.save();
+        moved.discard();
+        moved.undo_dropped();
+        moved.save();
+        assert_eq!(
+            fs::read_to_string(&renamed).unwrap(),
+            after,
+            "Undo discard follows a move with the pending carry markers"
+        );
+
+        let mut gone = draft.clone();
+        fs::remove_file(&renamed).unwrap();
+        gone.save();
+        gone.discard();
+        assert_eq!(gone.text(), before, "Discard drops unsaved carry markers");
+        gone.save_again();
+        assert!(
+            gone.restored.is_some() && gone.dropped.is_none(),
+            "a new file ends the discarded draft’s Undo"
+        );
+
+        // A different session now occupies the original path. Its words and
+        // the abandoned carry markers both stay out of the old draft.
+        let mut displaced = draft.clone();
+        displaced.save();
+        displaced.discard();
+        assert_eq!(
+            displaced.text(),
+            split_note(&before).unwrap().0,
+            "a displaced draft keeps only its original header"
+        );
+
+        let mut reloaded = draft.clone();
+        fs::write(&tonight.path, format!("{before}Outside.\n")).unwrap();
+        reloaded.save();
+        reloaded.reload_keeping_undo().unwrap();
+        reloaded.undo_dropped();
+        assert_eq!(
+            reloaded.text(),
+            after,
+            "Undo reload restores the pending carry markers"
+        );
+        fs::write(&tonight.path, &before).unwrap();
         let saved = serde_json::to_value(draft.backup()).unwrap();
         let mut resumed = splat_content_ui::note_draft::FileDraft::recover(
             &tonight.path,

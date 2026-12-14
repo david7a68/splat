@@ -1865,9 +1865,8 @@ fn control_state_follows_its_control_through_a_change() {
         shell.update(|_, _, cx| cx.notify());
     };
     let ring = || {
-        crate::gui::kit::probe::names()
-            .into_iter()
-            .find_map(|name| name.strip_prefix(kit::markdown::FOCUSED).map(str::to_owned))
+        crate::gui::kit::probe::unique_name(|name| name.starts_with(kit::markdown::FOCUSED))
+            .map(|name| name[kit::markdown::FOCUSED.len()..].to_owned())
     };
     let tab_to = |shell: &mut Shell, name: &str| {
         for _ in 0..40 {

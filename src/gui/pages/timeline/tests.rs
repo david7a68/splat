@@ -1226,6 +1226,18 @@ fn an_open_event_at_the_smallest_window() {
     let pending = notes(&mut shell);
     assert_eq!(pending, "Dawn [[Ash Tower [[Brook Mill]] here");
     let at = shell.scroll_into_view("Undo add “Brook Mill”");
+    let permissions = fs::metadata(&path).unwrap().permissions();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    shell.click_at(at);
+    shell.settle();
+    fs::set_permissions(&path, permissions).unwrap();
+    assert!(
+        shell.has_target("Undo add “Brook Mill”")
+            && dir.join("Brook Mill.md").exists()
+            && notes(&mut shell) == pending,
+        "an unreadable Timeline keeps the event, file and Undo"
+    );
+    let at = shell.scroll_into_view("Undo add “Brook Mill”");
     let changed = saved.replace("[[Brook Mill]]", "[[Brook Mill|the mill]]");
     fs::write(&path, &changed).unwrap();
     shell.click_at(at);
@@ -1236,6 +1248,7 @@ fn an_open_event_at_the_smallest_window() {
     );
     assert_eq!(notes(&mut shell), pending);
     assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    shell.expect_no_target("Undo add “Brook Mill”", "a changed event ends Undo");
     assert!(
         shell
             .visible_words()

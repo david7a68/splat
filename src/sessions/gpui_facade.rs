@@ -1269,7 +1269,7 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
                 choices,
             ))
         }
-        DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded { .. })) => {
+        DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded(_))) => {
             Some((
                 Tone::Warning,
                 words(super::DISCARDED_GONE),
@@ -1815,11 +1815,13 @@ impl Sessions {
     }
 
     /// A body revision names exactly one draft, whether it is a session or a template.
-    pub fn gv_can_undo_link(&self, base: BodyRevision) -> bool {
+    pub fn gv_check_link(&self, base: BodyRevision) -> Result<(), crate::world::UnmakeError> {
         self.draft
             .iter()
             .chain(&self.template_draft)
-            .any(|draft| draft.can_undo_link(base))
+            .find(|draft| draft.body.revision() == base)
+            .ok_or_else(crate::world::UnmakeError::host_changed)?
+            .check_link(base)
     }
 
     /// The note's words, for tests, from where `view` starts in them: both page editors and a tile

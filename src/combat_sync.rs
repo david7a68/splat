@@ -2424,6 +2424,17 @@ mod tests {
                 assert!(review.sent.iter().any(|line| line.contains(id)));
             }
             party.answer_stop(false);
+            let mut corrected = party.sheet(a).unwrap().clone();
+            corrected.definition.splat_name = "Ember".into();
+            party.take_read(corrected);
+            party.request_combat_sync(false);
+            let review = party.stopping.as_ref().unwrap();
+            assert!(
+                review.changes.iter().any(|name| name == "Ember")
+                    && review.changes.iter().any(|name| name == "Ash"),
+                "stopping sync uses the new sheet name without waiting for the roster"
+            );
+            party.answer_stop(false);
             for id in [first, last] {
                 let wire = release(id);
                 assert_eq!(wire.writes.len(), 1);

@@ -270,11 +270,47 @@ pub struct Own {
     head_end: usize,
 }
 
-/// The draft before Reload. Its words belong to the file they were based on.
+/// Displacement ends the right to write over a file. Its original header still
+/// identifies the note, independently of any proposed change to its properties.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DraftSource {
+    Checked(Own),
+    Displaced(String),
+}
+
+impl DraftSource {
+    fn checked(&self) -> Option<&Own> {
+        match self {
+            Self::Checked(file) => Some(file),
+            Self::Displaced(_) => None,
+        }
+    }
+
+    fn header(&self) -> &str {
+        match self {
+            Self::Checked(file) => file.header(),
+            Self::Displaced(header) => header,
+        }
+    }
+}
+
+/// Reload and Discard drop the proposed properties together with the words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReloadUndo {
     words: String,
-    baseline: Option<Own>,
+    source: DraftSource,
+    proposed_header: Option<String>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl ReloadUndo {
+    pub fn parts(&self) -> (&str, Option<&Own>, Option<&str>) {
+        (
+            &self.words,
+            self.source.checked(),
+            self.proposed_header.as_deref(),
+        )
+    }
 }
 
 impl Own {
@@ -357,15 +393,12 @@ impl ReadError {
 #[derive(Clone)]
 pub struct FileDraft<F: NoteFile> {
     pub path: PathBuf,
-    /// Only an explicit properties edit or a displaced draft needs a
-    /// header apart from the one in its baseline.
+    /// A properties edit awaiting publication.
     proposed_header: Option<String>,
     /// The note's words, a document of their own, and their history generation: they change
     /// only through `own`, `act` and `loaded`.
     pub body: NoteBody,
-    /// The file's bytes when this draft last read or wrote them. `None` once the path holds
-    /// another note (`displaced`): no bytes of the file are this note's then.
-    baseline: Option<Own>,
+    source: DraftSource,
     pub state: DraftState,
     timer: Option<SaveDeadline<Instant>>,
     /// The note this draft is for, given when it was made: a read that finds another note's
@@ -421,10 +454,13 @@ pub struct Backup {
 impl<F: NoteFile> FileDraft<F> {
     pub fn backup(&self) -> Backup {
         Backup {
-            source: self.file_text().unwrap_or_else(|| self.header()).to_owned(),
-            displaced: self.baseline.is_none(),
+            source: self
+                .file_text()
+                .unwrap_or_else(|| self.source.header())
+                .to_owned(),
+            displaced: self.based_on().is_none(),
             words: self.body.as_str().to_owned(),
-            head_end: self.baseline.as_ref().map(|source| source.head_end),
+            head_end: self.based_on().map(|source| source.head_end),
             proposed_header: self.proposed_header.clone(),
         }
     }
@@ -450,13 +486,8 @@ impl<F: NoteFile> FileDraft<F> {
         if backup.displaced {
             draft.displaced();
         }
-        let baseline = draft.baseline.take();
-        draft.take_back(backup.words, baseline);
-        // A failed Carry over changed the properties the editor wants to
-        // save. They must not replace the bytes used for the disk check.
-        if let Some(header) = backup.proposed_header {
-            draft.propose_header(header);
-        }
+        draft.restore_words(&backup.words, backup.proposed_header);
+        drop(draft.meet_file());
         if let DraftState::Conflict { disk, .. } = &draft.state
             && disk.as_str() == normalise_line_endings(&draft.text())
         {
@@ -491,7 +522,7 @@ impl<F: NoteFile> FileDraft<F> {
             path,
             proposed_header: None,
             body,
-            baseline: Some(text),
+            source: DraftSource::Checked(text),
             state: DraftState::Clean,
             timer: None,
             owner,
@@ -511,8 +542,7 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn header(&self) -> &str {
         self.proposed_header
             .as_deref()
-            .or_else(|| self.baseline.as_ref().map(Own::header))
-            .unwrap_or_default()
+            .unwrap_or_else(|| self.source.header())
     }
 
     pub fn propose_header(&mut self, header: String) {
@@ -532,7 +562,7 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// The bytes this draft's words are based on: what it last read or wrote.
     pub fn based_on(&self) -> Option<&Own> {
-        self.baseline.as_ref()
+        self.source.checked()
     }
 
     /// While `Conflict`: the file's bytes the draft met or last followed, which the conflict view
@@ -596,18 +626,46 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// The text this draft was read from or last wrote.
     pub fn file_text(&self) -> Option<&str> {
-        self.baseline.as_ref().map(Own::as_str)
+        self.based_on().map(Own::as_str)
+    }
+
+    /// A missing file or different bytes prove a change. An I/O error does not.
+    fn check_file(&self) -> std::io::Result<bool> {
+        match fs::read(&self.path) {
+            Ok(bytes) => Ok(Some(bytes.as_slice()) == self.file_text().map(str::as_bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// The file still holds the text this draft was read from.
     pub fn file_unchanged(&self) -> bool {
-        fs::read_to_string(&self.path).is_ok_and(|bytes| Some(bytes.as_str()) == self.file_text())
+        self.check_file().unwrap_or(false)
     }
 
     /// The editor checked its link at `base`. Before deleting the linked file, check the
     /// owning draft and its file too. Pending typing is safe, a failed save is not.
-    pub fn can_undo_link(&self, base: crate::note_editor::history::BodyRevision) -> bool {
-        self.body.revision() == base && !self.needs_attention() && self.file_unchanged()
+    pub fn check_link(
+        &self,
+        base: crate::note_editor::history::BodyRevision,
+    ) -> Result<(), crate::world::UnmakeError> {
+        use crate::world::UnmakeError;
+        if self.body.revision() != base {
+            return Err(UnmakeError::host_changed());
+        }
+        if let DraftState::Failed(Failure::Read(fault)) = &self.state {
+            return Err(UnmakeError::Retry(fault.message()));
+        }
+        if self.needs_attention() {
+            return Err(UnmakeError::host_changed());
+        }
+        match self.check_file() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(UnmakeError::host_changed()),
+            Err(error) => Err(UnmakeError::Retry(
+                FileFault::read(&self.path, &error).message(),
+            )),
+        }
     }
 
     /// Does this draft need to stay open for a save, a retry or a choice?
@@ -643,8 +701,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// Undo, `NoteUndo::live`), its record and an act's waiting write. The DM's
     /// words and any folder warning stay. A save finds the note `Missing`.
     fn displaced(&mut self) {
-        self.proposed_header = Some(self.header().to_owned());
-        self.baseline = None;
+        self.source = DraftSource::Displaced(self.source.header().to_owned());
         self.record = None;
         self.waiting = None;
     }
@@ -725,7 +782,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// save retries; Overwrite checks the file still holds the witness (`write_over`). With no
     /// bytes of this note followed (another note took the path) the note is `Missing`.
     pub fn conflict_with_followed(&mut self) {
-        match self.baseline.clone() {
+        match self.based_on().cloned() {
             Some(disk) => self.conflict(disk),
             None => self.gone(),
         }
@@ -748,27 +805,40 @@ impl<F: NoteFile> FileDraft<F> {
         )
     }
 
-    /// Words a choice dropped (a reload, a discard) come back as unsaved words over `baseline`,
-    /// the bytes they were based on, and meet the file as a save does (`meet_file`): a file that
-    /// holds other bytes is the ordinary conflict choice. No Undo of the typing spans it.
-    pub fn take_back(&mut self, words: String, baseline: Option<Own>) {
-        self.restore_words(words, baseline);
-        drop(self.meet_file());
+    pub fn before_drop(&self) -> ReloadUndo {
+        ReloadUndo {
+            words: self.body.as_str().to_owned(),
+            source: self.source.clone(),
+            proposed_header: self.proposed_header.clone(),
+        }
+    }
+
+    /// No moved file was found. Keep only what was last saved.
+    pub fn discard_missing(&mut self) {
+        self.proposed_header = None;
+        self.body
+            .loaded(self.source.checked().map_or("", Own::body));
+        self.revision = next_revision();
+        self.gone();
     }
 
     /// Undo discard after following a move. Keep the last file seen for comparison,
     /// even if a sync has made the file unreadable in the meantime.
-    pub fn undo_discard(&mut self, words: String, baseline: Option<Own>) {
-        if self.baseline != baseline && !self.needs_attention() {
+    pub fn undo_discard(&mut self, undo: ReloadUndo) {
+        if self.source != undo.source && !self.needs_attention() {
             self.conflict_with_followed();
         }
-        self.restore_words(words, baseline);
+        self.restore_drop(undo);
     }
 
-    fn restore_words(&mut self, words: String, baseline: Option<Own>) {
-        self.body.loaded(&words);
-        self.proposed_header = baseline.is_none().then(|| self.header().to_owned());
-        self.baseline = baseline;
+    fn restore_drop(&mut self, undo: ReloadUndo) {
+        self.source = undo.source;
+        self.restore_words(&undo.words, undo.proposed_header);
+    }
+
+    fn restore_words(&mut self, words: &str, proposed_header: Option<String>) {
+        self.body.loaded(words);
+        self.proposed_header = proposed_header;
         self.edited();
     }
 
@@ -887,7 +957,7 @@ impl<F: NoteFile> FileDraft<F> {
         self.wrote = Some(wrote.clone());
         self.writes += 1;
         self.owner = revision.id;
-        self.baseline = Some(revision);
+        self.source = DraftSource::Checked(revision);
         self.proposed_header = None;
         self.timer = None;
         self.waiting = None;
@@ -965,7 +1035,7 @@ impl<F: NoteFile> FileDraft<F> {
         };
         // Not written: a recorded act's write waits with its exact bytes, as that act (not
         // after another note took the path: nothing of this note's waits then).
-        if !matches!(writer, Writer::Other) && self.baseline.is_some() {
+        if !matches!(writer, Writer::Other) && self.based_on().is_some() {
             self.waiting = Some(Waiting {
                 bytes: proposed.bytes,
                 writer,
@@ -1028,14 +1098,14 @@ impl<F: NoteFile> FileDraft<F> {
     /// Keep the draft's original baseline. Undo must ask again before it can replace
     /// the outside edit, including after a restart.
     pub fn reload_keeping_undo(&mut self) -> Result<ReloadUndo, String> {
-        let words = self.body.as_str().to_owned();
-        let baseline = self.based_on().cloned();
+        let undo = self.before_drop();
         self.reload()?;
-        Ok(ReloadUndo { words, baseline })
+        Ok(undo)
     }
 
     pub fn undo_reload(&mut self, undo: ReloadUndo) {
-        self.take_back(undo.words, undo.baseline);
+        self.restore_drop(undo);
+        drop(self.meet_file());
     }
 
     /// Back to the file: its head and its words (`NoteBody::loaded`, so no Undo spans it).
@@ -1052,7 +1122,7 @@ impl<F: NoteFile> FileDraft<F> {
     fn load(&mut self, text: Own) {
         self.proposed_header = None;
         self.body.loaded(text.body());
-        self.baseline = Some(text);
+        self.source = DraftSource::Checked(text);
         self.state = DraftState::Clean;
         self.timer = None;
         // A read of the file ends a waiting act's write and the last write's record.
@@ -1119,7 +1189,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// The note's ID in the words Splat last read from its file (`None` once another note took
     /// the path).
     pub fn note_id(&self) -> Option<Uuid> {
-        self.baseline.as_ref()?.id
+        self.based_on()?.id
     }
 
     /// How many writes this draft made. A count, not the bytes: a reader of the folder that

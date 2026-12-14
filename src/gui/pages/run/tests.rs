@@ -6,6 +6,7 @@ use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase};
 use crate::fixtures::{GROUP_GOBLINS, RUN, Seed};
 use crate::gui::harness::{Query, Shell};
+use crate::gui::kit::probe::names;
 use crate::gui::theme::{Type, TypeFace as _};
 use gpui::px;
 
@@ -2543,9 +2544,7 @@ fn run_sync_conflict() {
         )
     });
     let drawn = wide
-        .texts()
-        .into_iter()
-        .find(|(text, seen)| text == "3" && reminders.contains(&seen.center()))
+        .unique_text(|text, seen| text == "3" && reminders.contains(&seen.center()))
         .map(|(_, seen)| seen)
         .expect("the count's words are laid out in the reminders");
     assert!(
@@ -2836,14 +2835,6 @@ fn run_correct_sync_editor() {
     shell.click("Dismiss this message");
     shell.expect_no_target(dropped, "Dismiss ends it");
 }
-/// Every harness name now drawn.
-fn names() -> Vec<String> {
-    crate::gui::kit::probe::names()
-        .into_iter()
-        .map(|name| name.to_string())
-        .collect()
-}
-
 /// `shell` with a second `Goblin Wave` in `Encounter Groups/North`, its run open on Arrivals:
 /// the shell, then the two groups' ids, the first folder's, then North's.
 fn arrivals_with_twin(mut shell: Shell) -> (Shell, uuid::Uuid, uuid::Uuid) {
@@ -2997,10 +2988,10 @@ fn run_arrivals_add_tie_and_drag() {
     shell.press("enter");
     let after = shell.read_run(|run| run.state().participants.len());
     assert_eq!(after, before_count + first_count, "Enter adds {first}");
-    let mover = names()
-        .into_iter()
-        .find(|name| name.starts_with("Move "))
-        .unwrap_or_else(|| panic!("the tie offers Move: {:?}", names()));
+    let mover = crate::gui::kit::probe::unique_name(|name| {
+        name.starts_with("Move ") && name.contains(" before ")
+    })
+    .unwrap_or_else(|| panic!("the tie offers Move: {:?}", names()));
     shell.capture("run-arrivals__02-tie-move__1200x800");
     shell.click(&mover);
     assert!(

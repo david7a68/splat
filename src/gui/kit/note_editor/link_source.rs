@@ -224,8 +224,13 @@ pub trait LinkSource: 'static {
 
     /// Before removing a file made by this editor, check the note that contains its link or
     /// embed. The editor checked `link` at `base`. A host with its own store must still
-    /// be able to take the link back.
-    fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), String>;
+    /// be able to take the link back. A failed read leaves Undo available.
+    fn check_host(
+        &self,
+        base: BodyRevision,
+        link: &str,
+        cx: &App,
+    ) -> Result<(), crate::world::UnmakeError>;
 
     /// `image` for the note whose file is `note` (its path in the campaign, or a whole path):
     /// saved, whole and under a free name, where

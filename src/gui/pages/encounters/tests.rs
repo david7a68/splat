@@ -527,9 +527,7 @@ fn encounter_list() {
         shell.scroll_into_view("Open 2 × Veilglass Lantern in Lookup");
         let link = shell.expect_bounds("Open 2 × Veilglass Lantern in Lookup", "the linked loot");
         let source = shell
-            .texts()
-            .into_iter()
-            .find(|(words, bounds)| {
+            .unique_text(|words, bounds| {
                 words == "Ashen Marches" && (link.top()..link.bottom()).contains(&bounds.center().y)
             })
             .expect("the linked item's source on the same line")
@@ -3491,9 +3489,7 @@ fn the_encounters_loot_list() {
         [1, 2].map(|at| {
             let row = shell.expect_unclipped(&format!("Reroll result {at}"));
             shell
-                .texts()
-                .into_iter()
-                .find(|(words, bounds)| {
+                .unique_text(|words, bounds| {
                     words.ends_with(" gp)")
                         && (row.top()..row.bottom()).contains(&bounds.center().y)
                 })

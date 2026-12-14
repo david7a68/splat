@@ -571,31 +571,30 @@ impl CampaignLinks {
 }
 
 impl kit::LinkSource for CampaignLinks {
-    fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), String> {
-        let entity = self.root.upgrade().ok_or("The campaign closed.")?;
+    fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), UnmakeError> {
+        let entity = self
+            .root
+            .upgrade()
+            .ok_or_else(|| UnmakeError::Ended("The campaign closed.".into()))?;
         let root = entity.read(cx);
-        let current = match &self.owner {
-            Some((Host::Encounter(id), _)) => {
-                return root.app.encounters.check_note_link(*id, base, link);
-            }
+        match &self.owner {
+            Some((Host::Encounter(id), _)) => root.app.encounters.check_note_link(*id, base, link),
             Some((Host::Event(id), _)) => {
-                return crate::gui::pages::timeline::notes::check_host(root, id, base);
+                crate::gui::pages::timeline::notes::check_host(root, id, base)
             }
             Some((Host::Session(_) | Host::Template(_), _)) => {
-                root.app.sessions.gv_can_undo_link(base)
+                root.app.sessions.gv_check_link(base)
             }
-            Some((Host::World(id), _)) => root.app.campaigns.active_id().is_some_and(|campaign| {
-                root.app
-                    .world_notes
-                    .texts()
-                    .can_undo_link(campaign, *id, base)
-            }),
-            None => return Err("Open a campaign first.".to_owned()),
-        };
-        if !current {
-            return Err("Splat could not verify the note that holds this link. The linked file stays. Check the note first.".to_owned());
+            Some((Host::World(id), _)) => {
+                let campaign = root
+                    .app
+                    .campaigns
+                    .active_id()
+                    .ok_or_else(UnmakeError::host_changed)?;
+                root.app.world_notes.texts().check_link(campaign, *id, base)
+            }
+            None => Err(UnmakeError::Ended("Open a campaign first.".into())),
         }
-        Ok(())
     }
 
     fn prepared(&self) -> bool {

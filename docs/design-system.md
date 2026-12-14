@@ -5429,8 +5429,8 @@ Timeline work.
   Before removing a new note or image, check the editor's revision,
   the link or embed at that range, the note or event that holds it on disk and the new file's exact
   bytes. A new World note must also have no unsaved edits or known duplicate ID. If a check fails,
-  keep both and say why. Keep Undo available for a retry if the target cannot be read, has unsaved
-  edits or has a duplicate. A confirmed change to the target ends Undo.
+  keep both and say why. Keep Undo available for a retry if either file cannot be read or if
+  the target has unsaved edits or a duplicate. A confirmed change to the target ends Undo.
   Undo removes the file, puts the replaced words back and ends the editor's typing history, so neither
   Ctrl+Z nor Redo can bring back a link to the removed file. Never search the note for the link.
   Show the latest addition with the editor’s results. Keep older results and their own Undo buttons

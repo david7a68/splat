@@ -2496,23 +2496,23 @@ fn scoped_click_and_text_follow_the_control_through_its_first_frame() {
         };
         shell.show_preview(panes(true));
         let in_reader = |name| Query::under("reader", name);
-        let rejected = |check: &mut dyn FnMut()| {
+        let rejected = |reason: &str, check: &mut dyn FnMut()| {
             catch_unwind(AssertUnwindSafe(check)).is_err_and(|error| {
-                error
-                    .downcast_ref::<String>()
-                    .is_some_and(|message| message.contains("Candidates:"))
+                error.downcast_ref::<String>().is_some_and(|message| {
+                    message.starts_with(reason) && message.contains("Candidates:")
+                })
             })
         };
         assert!(
-            rejected(&mut || {
+            rejected("Ambiguous match", &mut || {
                 shell.expect_unclipped("Open");
-            }) && rejected(&mut || {
+            }) && rejected("Ambiguous match", &mut || {
                 shell.text_bounds(|s| s == "Ready");
             }),
             "duplicate targets and text need a scope"
         );
         assert!(
-            rejected(&mut || {
+            rejected("expected a control. No match", &mut || {
                 shell.expect_unclipped(in_reader("Open").role(gpui::Role::Link));
             }),
             "a button cannot stand in for a link"
@@ -2525,10 +2525,10 @@ fn scoped_click_and_text_follow_the_control_through_its_first_frame() {
         assert!(
             shell.shows_text("Ready")
                 && shell.has_target("Open")
-                && rejected(&mut || {
+                && rejected("expected a control. No match", &mut || {
                     shell.click(in_reader("Open"));
                 })
-                && rejected(&mut || {
+                && rejected("expected visible text. No match", &mut || {
                     shell.expect_text(in_reader("Ready"));
                 }),
             "the list cannot stand in for a missing reader child"

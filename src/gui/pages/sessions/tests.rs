@@ -1757,9 +1757,7 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
                 let help = shell.expect_unclipped(&details);
                 assert!(help.top() >= button.bottom());
                 let (words, _) = shell
-                    .texts()
-                    .into_iter()
-                    .find(|(words, bounds)| {
+                    .unique_text(|words, bounds| {
                         help.contains(&bounds.center()) && words.contains("earlier transcript text")
                     })
                     .expect("the focused file names the earlier text sent with the audio");
@@ -4344,9 +4342,7 @@ fn plan_order(shell: &mut Shell) {
             .bounds(&format!("More actions for {name}"))
             .unwrap_or_else(|| panic!("the menu of {name}"));
         shell
-            .texts()
-            .into_iter()
-            .find(|(text, at)| {
+            .unique_text(|text, at| {
                 // A scene's words are laid out one by one: its first word.
                 (text == name || name.starts_with(&format!("{text} ")))
                     && at.right() < menu.left()
@@ -5994,9 +5990,9 @@ fn notes_panel_beside_another_page() {
         move |_, _, cx| panel.scroll(cx).bounds()
     });
     let words = shell
-        .texts()
-        .into_iter()
-        .find(|(drawn, bounds)| drawn.contains("Gulls circle") && column.contains(&bounds.center()))
+        .unique_text(|drawn, bounds| {
+            drawn.contains("Gulls circle") && column.contains(&bounds.center())
+        })
         .expect("drawn in the panel")
         .1;
     use crate::gui::harness::MouseInput::{Down, Move, Up};
@@ -7598,6 +7594,17 @@ fn link_picker_in_the_note() {
     );
     std::fs::remove_file(copy).unwrap();
     shell.reload_index(None);
+    use std::os::unix::fs::PermissionsExt;
+    let permissions = std::fs::metadata(&path).unwrap().permissions();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    shell.click("Undo add “Mey Thistle”");
+    std::fs::set_permissions(&path, permissions).unwrap();
+    assert!(
+        shell.has_target("Undo add “Mey Thistle”")
+            && target.exists()
+            && note_words(&mut shell) == format!("{current} [[Mey Thistle]]"),
+        "an unreadable session keeps the link, file and Undo"
+    );
     shell.click("Undo add “Mey Thistle”");
     assert_eq!(
         note_words(&mut shell),
@@ -9945,9 +9952,7 @@ fn the_note_editor_on_the_page() {
             .expect("words");
         let shown = format!("{label}{}", &line[line.find("]]").expect("the link") + 2..]);
         let (drawn, bounds) = shell
-            .texts()
-            .into_iter()
-            .find(|(drawn, _)| drawn.ends_with(&shown))
+            .unique_text(|drawn, _| drawn.ends_with(&shown))
             .unwrap_or_else(|| panic!("{shown:?} is drawn"));
         shell.click_at(gpui::point(bounds.right() - px(1.0), bounds.center().y));
         let end = words.find(line).expect("the line") + line.len();
@@ -12036,7 +12041,10 @@ fn planner_and_play_keep_different_places() {
                     .filter(|row| outline.contains(&row.center()))
             })
             .expect("Shift+Tab reaches the outline");
-        let moved = shell.expect_bounds(Query::menu("Tower · 2 of 2"), "the moved Tower");
+        let moved = shell.expect_bounds(
+            Query::under("outline-scroll", "Tower · 2 of 2"),
+            "the moved Tower",
+        );
         assert!(moved.contains(&mark.center()), "the ring follows the move");
         shell.press("enter");
         let at = note_words(&mut shell)

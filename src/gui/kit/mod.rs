@@ -540,6 +540,15 @@ pub(crate) mod probe {
         PAINTED.with_borrow(|parts| parts.iter().any(|part| matches(&part.name)))
     }
 
+    pub(crate) fn unique_text(
+        matches: impl Fn(&str, Bounds<Pixels>) -> bool,
+    ) -> Option<(String, Bounds<Pixels>)> {
+        PAINTED.with_borrow(|parts| {
+            query::unique(parts, |part| matches(&part.name, part.bounds))
+                .map(|part| (part.name.to_string(), part.bounds))
+        })
+    }
+
     pub(crate) fn text_bounds(matches: impl Fn(&str) -> bool) -> Option<Bounds<Pixels>> {
         PAINTED.with_borrow(|parts| {
             query::unique(parts, |part| matches(&part.name)).map(|part| part.bounds)

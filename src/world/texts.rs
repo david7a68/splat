@@ -575,16 +575,18 @@ impl Texts {
     }
 
     /// World, Lookup and screen tiles all check the same draft before removing a linked file.
-    pub fn can_undo_link(
+    pub fn check_link(
         &self,
         campaign: Uuid,
         id: Uuid,
         base: crate::note_editor::history::BodyRevision,
-    ) -> bool {
+    ) -> Result<(), super::UnmakeError> {
         self.store
             .borrow_mut()
             .find(campaign, id)
-            .is_some_and(|text| text.draft.can_undo_link(base))
+            .ok_or_else(super::UnmakeError::host_changed)?
+            .draft
+            .check_link(base)
     }
 
     /// The DM's edit in an editor at `place`, made against the words at `base`: the draft's

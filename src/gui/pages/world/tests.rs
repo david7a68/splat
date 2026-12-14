@@ -1040,9 +1040,7 @@ fn world_paging_keeps_next_in_place() {
                     if shell.size() == default_size() {
                         let name = format!("Keeper {:02}", start + 1);
                         let member = shell
-                            .texts()
-                            .into_iter()
-                            .find(|(words, bounds)| words == &name && bounds.left() >= left)
+                            .unique_text(|words, bounds| words == name && bounds.left() >= left)
                             .expect("a member on page two");
                         shell.click_at(member.1.center());
                         assert_eq!(
@@ -1451,9 +1449,7 @@ fn world_held_npc_row_discard_and_undo() {
     let bounds = shell.expect_bounds(&row, "the held NPC keeps its row");
     let mut start = |words: &str| {
         shell
-            .texts()
-            .into_iter()
-            .find(|(text, area)| text == words && bounds.contains(&area.center()))
+            .unique_text(|text, area| text == words && bounds.contains(&area.center()))
             .unwrap()
             .1
             .left()
@@ -2097,9 +2093,7 @@ fn world_text_is_written_where_it_is_read() {
     // line's path starts.
     let left = |shell: &mut Shell, words: &str| {
         shell
-            .texts()
-            .into_iter()
-            .find(|(drawn, _)| drawn.contains(words))
+            .unique_text(|drawn, _| drawn.contains(words))
             .map(|(_, bounds)| f32::from(bounds.left()))
             .unwrap_or_else(|| panic!("{words} is drawn"))
     };
@@ -4827,10 +4821,22 @@ fn world_log_and_inline_fields_in_lookup() {
     look_up(&mut shell, "Garrow Watch");
     let editors = |shell: &mut Shell| {
         shell.settle();
-        let mut found = crate::gui::kit::probe::find_all("Text");
-        found.sort_by(|a, b| a.left().partial_cmp(&b.left()).unwrap());
-        assert_eq!(found.len(), 2, "7: World's text and Lookup's");
-        (found[0], found[1])
+        assert_eq!(
+            crate::gui::kit::probe::find_all("Text").len(),
+            2,
+            "7: World's text and Lookup's"
+        );
+        let id = faction.as_u128() as u64;
+        (
+            shell.expect_bounds(
+                Query::under(("world-reader", id), "Text"),
+                "the World editor",
+            ),
+            shell.expect_bounds(
+                Query::under(("lookup-entry", id), "Text"),
+                "the Lookup editor",
+            ),
+        )
     };
     let (_, lookup_text) = editors(&mut shell);
     shell.click_at(lookup_text.center());
@@ -5005,9 +5011,9 @@ fn world_log_and_inline_fields_in_lookup() {
     );
     assert!(column.contains(&link.center()));
     let gulls = shell
-        .texts()
-        .into_iter()
-        .find(|(drawn, bounds)| drawn.contains("Gulls circle") && column.contains(&bounds.center()))
+        .unique_text(|drawn, bounds| {
+            drawn.contains("Gulls circle") && column.contains(&bounds.center())
+        })
         .expect("drawn")
         .1;
     use crate::gui::harness::MouseInput::{Down, Move, Up};
@@ -5557,6 +5563,7 @@ fn world_note_deleted() {
     shell.click(choice(0, "Discard draft"));
     shell.click("Discard draft");
     assert_eq!(unsaved(&mut shell), 0, "9: Discard lets the words go");
+    shell.click("1 older result");
     shell.click(&undo_words(
         crate::design::outcome::Verb::Discard,
         "Bellkeeper",
@@ -6055,9 +6062,7 @@ fn a_first_open_of_an_editable_note_reaches_its_heading() {
         shell.texts()
     );
     let link = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words.contains("Ford again"))
+        .unique_text(|words, _| words.contains("Ford again"))
         .expect("the link at the top")
         .1;
     shell.click_at(gpui::point(link.left() + px(5.), link.center().y));

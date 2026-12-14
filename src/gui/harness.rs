@@ -973,6 +973,15 @@ impl Shell {
         kit::probe::text_bounds(matches)
     }
 
+    /// Identify a single run of visible text by its words and position.
+    pub(crate) fn unique_text(
+        &mut self,
+        matches: impl Fn(&str, Bounds<Pixels>) -> bool,
+    ) -> Option<(String, Bounds<Pixels>)> {
+        self.own_frame();
+        kit::probe::unique_text(matches)
+    }
+
     pub(crate) fn expect_text(&mut self, query: Query<'_>) -> Bounds<Pixels> {
         self.own_frame();
         query.text()

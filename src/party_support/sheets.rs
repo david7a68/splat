@@ -191,6 +191,7 @@ impl Party {
             self.reader.save_campaign_copy(&id, &record);
         }
         self.reader.accept_live(record);
+        self.refresh_sheet_names();
     }
 
     /// D&D Beyond took a long rest for one member, from Party or the DM screen. Tonight's fights

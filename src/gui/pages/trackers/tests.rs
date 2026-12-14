@@ -1178,9 +1178,7 @@ fn editable_values_and_repeated_presses() {
                 "the current number is accessible"
             );
             let digit = shell
-                .texts()
-                .into_iter()
-                .find(|(words, bounds)| words == "0" && button.contains(&bounds.center()))
+                .unique_text(|words, bounds| words == "0" && button.contains(&bounds.center()))
                 .unwrap_or_else(|| {
                     panic!("the current number of {name} is visible in {button:?} at {size}")
                 })

@@ -5504,13 +5504,14 @@ mod tests {
         assert_eq!(run.setup_blocked(), Some(format!("{name} needs valid HP.")));
         assert!(run.apply(Command::Health(0, Some(21), Some(20))).is_err());
         let key = run.fight.state.participants[0].key.clone();
+        run.page.focus = None;
         run.page.lookup_open = true;
         run.heal_fields.insert(key.clone(), "2".into());
         run.heal_in_setup(&key);
         let amount = run.heal_fields.get(&key).map(String::as_str);
         assert_eq!(
-            (amount, run.page.focus == Some(FocusTarget::Side)),
-            (Some("2"), false),
+            (amount, run.page.focus),
+            (Some("2"), None),
             "refused heal keeps amount and focus"
         );
         // Someone absent needs neither HP nor initiative to begin; they are set on arrival.
@@ -12003,6 +12004,7 @@ mod tests {
         // Only one place remains for the two creatures in the form.
         let count = (MAX_PARTICIPANTS - before - 1) as u64;
         reopened.play(Command::AddGroup(guard_group("Wave", count), Some(8)));
+        reopened.page.focus = None;
         reopened.page.lookup_open = true;
         reopened.ad_hoc = ghost;
         let words = serde_json::to_value(&reopened.ad_hoc).unwrap();
@@ -12010,9 +12012,9 @@ mod tests {
         assert_eq!(
             (
                 serde_json::to_value(&reopened.ad_hoc).unwrap(),
-                reopened.page.focus == Some(FocusTarget::Side)
+                reopened.page.focus
             ),
-            (words, false),
+            (words, None),
             "refused creature keeps form and focus"
         );
     }
@@ -12303,13 +12305,14 @@ mod tests {
         let mut run = started();
         let id = unknown[0].entry.id;
         run.party = Some(Arc::new(unknown.to_vec()));
+        run.page.focus = None;
         run.page.lookup_open = true;
         run.member_totals.insert(id, "12".into());
         run.member_joins(id, None);
         let total = run.member_totals.get(&id).map(String::as_str);
         assert_eq!(
-            (total, run.page.focus == Some(FocusTarget::Side)),
-            (Some("12"), false),
+            (total, run.page.focus),
+            (Some("12"), None),
             "refused member keeps total and focus"
         );
     }
@@ -13315,16 +13318,14 @@ mod tests {
             "focus the unrolled player"
         );
 
+        run.page.focus = None;
         run.page.lookup_open = true;
         let long = "x".repeat(start::TAG_LIMIT + 1);
         run.tag_fields.insert(key.clone(), long.clone());
         run.set_tag(&key);
         assert_eq!(
-            (
-                run.tag_fields.get(&key),
-                run.page.focus == Some(FocusTarget::Side)
-            ),
-            (Some(&long), false),
+            (run.tag_fields.get(&key), run.page.focus),
+            (Some(&long), None),
             "refused tag keeps words and focus"
         );
     }
@@ -13435,8 +13436,8 @@ mod tests {
         run.add_group_from_panel(id);
         let total = run.group_totals.get(&id).map(String::as_str);
         assert_eq!(
-            (total, run.page.focus == Some(FocusTarget::Side)),
-            (Some("4"), false),
+            (total, run.page.focus),
+            (Some("4"), None),
             "refused group keeps total and focus"
         );
     }
