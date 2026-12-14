@@ -1921,7 +1921,7 @@ fn world_text_conflict_layout() {
             shell.click("Edit in Obsidian");
             shell.settle();
             assert!(
-                shell.shows_text("Splat still has your edits, but the file in Obsidian does not (the file changed outside Splat)."),
+                shell.shows_text("Splat kept your draft because the file changed outside Splat."),
                 "Edit reports a conflict without overwriting it"
             );
             shell.expect_unclipped("Dismiss file warning");
@@ -2123,12 +2123,26 @@ fn world_text_is_written_where_it_is_read() {
     edit(&mut shell, &duplicate);
     let unrelated = attempts();
     std::fs::remove_file(&duplicate).unwrap();
+    // A sync can replace the file between drawing and pressing the link.
+    let replacement = std::fs::read(&wren_path).unwrap();
+    shell.update(|root, _, cx| {
+        std::fs::write(&path, &replacement).unwrap();
+        root.open_file(&crate::gui::kit::OpenFile::Edit(path.clone()), cx);
+        std::fs::write(&path, &saved).unwrap();
+    });
+    shell.settle();
+    assert_eq!(
+        attempts(),
+        before,
+        "a different note at the linked path gets no save attempt"
+    );
     texts.fail_writes(campaign, iselle, Some(28));
     let opened = shell.read(|root| root.opened_files.len());
     shell.click("Edit in Obsidian");
     shell.settle();
-    let message = "Splat still has your edits, but the file in Obsidian does not (Disk is full).";
+    let message = "Splat could not save before opening Obsidian.\nNot saved. Disk is full. Free some space on the disk, then try again.";
     let warned = shell.shows_text(message);
+    shell.capture("world-text__05-obsidian-disk-full__1200x800");
     let unchanged = std::fs::read_to_string(&path).unwrap() == saved;
     texts.fail_writes(campaign, iselle, None);
     shell.wait(std::time::Duration::from_secs(2));
@@ -2174,6 +2188,30 @@ fn world_text_is_written_where_it_is_read() {
         "a folder sync warning does not tell the DM the file lacks the written edits"
     );
     edit(&mut shell, &path);
+    // Undo can put every byte back without ending the pending edit.
+    let aboard = std::fs::read_to_string(&path).unwrap();
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Gone.");
+    shell.press("ctrl-z");
+    let original = std::fs::metadata(&path).unwrap().permissions();
+    let mut locked = original.clone();
+    locked.set_readonly(true);
+    std::fs::set_permissions(&path, locked).unwrap();
+    edit(&mut shell, &path);
+    std::fs::set_permissions(&path, original).unwrap();
+    shell.capture("world-text__06-obsidian-read-only__1200x800");
+    assert!(
+        shell.shows_text("Splat could not save before opening Obsidian.\nThis file is read only. Make it writable, then Save again.")
+            && draft(&mut shell, iselle).is_some_and(|body| aboard.ends_with(&body) && body.ends_with(" Aboard.")),
+        "Undo and read-only report a refused save without claiming the file lacks edits"
+    );
+    shell.press("ctrl-s");
+    shell.settle();
+    assert!(
+        !shell.has_target("Dismiss file warning"),
+        "a successful retry ends the external edit warning"
+    );
     // 3. Leaving the note saves its words.
     shell.click("Text");
     shell.press("ctrl-end");
@@ -2191,12 +2229,24 @@ fn world_text_is_written_where_it_is_read() {
     shell.click("Text");
     shell.press("ctrl-end");
     shell.type_text(" Mine.");
+    texts.fail_writes(campaign, iselle, Some(28));
+    edit(&mut shell, &path);
+    let disk_full = shell.shows_text(message);
+    texts.fail_writes(campaign, iselle, None);
     let on_disk = std::fs::read_to_string(&path).unwrap();
     let outside = on_disk
         .replace("splat_type: npc", "splat_type: npc\nsplat_status: away")
         .replace("Keeps a map.", "Keeps a map. Theirs.");
     std::fs::write(&path, &outside).unwrap();
     shell.press("ctrl-s");
+    shell.settle();
+    assert!(
+        disk_full
+            && !shell.shows_text(message)
+            && shell.shows_text("Splat kept your draft because the file changed outside Splat."),
+        "a retry that finds an outside edit replaces the disk-full reason"
+    );
+    shell.click("Dismiss file warning");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         outside,
@@ -2518,6 +2568,34 @@ fn world_text_is_written_where_it_is_read() {
     assert!(
         lookup.rows >= 600 && lookup.built < 100,
         "Lookup builds only the rows near its view: {lookup:?}"
+    );
+    // A period inside either file name is part of the recovery instructions.
+    shell.update_app(|app| app.lookup.open = false);
+    shell.click("World");
+    let doctor = wren_path.with_file_name("Dr. Wren.md");
+    let kept = doctor.with_file_name("Dr. Wren (kept 123456).md");
+    std::fs::rename(&wren_path, &doctor).unwrap();
+    shell.reload_index(Some(wren));
+    open(&mut shell, wren);
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Home.");
+    std::fs::copy(&doctor, &kept).unwrap();
+    splat_campaign::file_batch::fail_next_restore(&doctor, &kept);
+    edit(&mut shell, &doctor);
+    shell.capture("world-text__07-obsidian-not-restored__1200x800");
+    let reason = splat_campaign::file_batch::not_restored_words(
+        &doctor,
+        &kept,
+        &std::io::ErrorKind::PermissionDenied.into(),
+    );
+    assert!(
+        reason.contains("Dr. Wren.md")
+            && reason.contains("Dr. Wren (kept 123456).md")
+            && shell.shows_text(&format!(
+                "Splat could not save before opening Obsidian.\n{reason}"
+            )),
+        "a not-restored write keeps the entire warning with both Dr. Wren file names"
     );
 }
 

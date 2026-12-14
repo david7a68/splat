@@ -7,11 +7,14 @@ use kit::{IconButton, Message, OpenFile, Tone, WithTooltip};
 pub(crate) struct Warning {
     file: OpenFile,
     issue: Issue,
-    _watch: gpui::Task<()>,
 }
 
 enum Issue {
-    Link { words: String, missing_copy: bool },
+    Link {
+        words: String,
+        missing_copy: bool,
+        _watch: gpui::Task<()>,
+    },
     Draft(crate::world::texts::ExternalEdit),
 }
 
@@ -50,27 +53,28 @@ impl SplatRoot {
                 } else {
                     words
                 };
+                // Only a failed link needs a timer. Draft changes already redraw the window.
+                let watch = cx.spawn(async move |root, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(1))
+                            .await;
+                        if root.update(cx, Self::check_warning).is_err() {
+                            break;
+                        }
+                    }
+                });
                 Some(Issue::Link {
                     words,
                     missing_copy,
+                    _watch: watch,
                 })
             }
         };
         if let Some(issue) = issue {
-            let watch = cx.spawn(async move |root, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(1))
-                        .await;
-                    if root.update(cx, Self::check_warning).is_err() {
-                        break;
-                    }
-                }
-            });
             self.file_warning = Some(Warning {
                 file: file.clone(),
                 issue,
-                _watch: watch,
             });
         }
         cx.notify();
@@ -80,35 +84,37 @@ impl SplatRoot {
         let Some(warning) = &mut self.file_warning else {
             return;
         };
-        match &mut warning.issue {
-            Issue::Draft(edit) => {
-                if edit.waiting(self.app.world_notes.texts(), warning.file.path()) {
-                    return;
-                }
-                self.file_warning = None;
+        let Issue::Link {
+            words,
+            missing_copy,
+            ..
+        } = &mut warning.issue
+        else {
+            return;
+        };
+        match warning.file.url() {
+            Ok(_) => self.file_warning = None,
+            Err(_) if *missing_copy && matches!(warning.file.path().try_exists(), Ok(false)) => {
+                return;
             }
-            Issue::Link {
-                words,
-                missing_copy,
-            } => match warning.file.url() {
-                Ok(_) => self.file_warning = None,
-                Err(_)
-                    if *missing_copy && matches!(warning.file.path().try_exists(), Ok(false)) =>
-                {
-                    return;
-                }
-                Err(reason) if reason == *words => return,
-                Err(reason) => *words = reason,
-            },
+            Err(reason) if reason == *words => return,
+            Err(reason) => *words = reason,
         }
         cx.notify();
     }
 
-    pub(crate) fn file_notice(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(crate) fn file_notice(&mut self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let warning = self.file_warning.as_ref()?;
         let words = match &warning.issue {
-            Issue::Link { words, .. } => words,
-            Issue::Draft(edit) => &edit.words,
+            Issue::Link { words, .. } => words.clone(),
+            Issue::Draft(edit) => {
+                let Some(words) = edit.words(self.app.world_notes.texts(), warning.file.path())
+                else {
+                    self.file_warning = None;
+                    return None;
+                };
+                words
+            }
         };
         let path = warning.file.path().display().to_string();
         let line = kit::text::path_line(theme::Type::Small, theme::colors().muted, path.clone())
@@ -118,7 +124,7 @@ impl SplatRoot {
             .on_click(kit::clicked(cx, |root| root.file_warning = None));
         Some(
             kit::status::page_notice().child(
-                Message::new(Tone::Warning, words.clone())
+                Message::new(Tone::Warning, words)
                     .detail(line)
                     .dismiss(close),
             ),

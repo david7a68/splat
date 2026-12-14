@@ -412,6 +412,17 @@ pub fn not_restored_words(path: &Path, kept: &Path, error: &io::Error) -> String
 /// syncs the folder. See the module's text for how. It never removes a file: a removal goes by
 /// [`remove_read`] or [`remove_seen`], whose [`Removed`] keeps the bytes for an Undo.
 pub fn write(path: &Path, expected: Option<&[u8]>, after: &[u8]) -> Written {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(kept) = NOT_RESTORED.with(|slot| {
+        slot.borrow_mut()
+            .take_if(|(target, _)| target == path)
+            .map(|(_, kept)| kept)
+    }) {
+        return Written::NotRestored {
+            kept,
+            error: io::ErrorKind::PermissionDenied.into(),
+        };
+    }
     write_seen(path, expected.map(Seen::Bytes), Some(after)).map(drop)
 }
 
@@ -1028,6 +1039,13 @@ fn synced(folder: &Path) -> io::Result<()> {
 thread_local! {
     static UNREADABLE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     static FAILING_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static NOT_RESTORED: std::cell::RefCell<Option<(PathBuf, PathBuf)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Return a stranded outside file on the next write to this path on this thread.
+#[cfg(any(test, feature = "test-support"))]
+pub fn fail_next_restore(path: &Path, kept: &Path) {
+    NOT_RESTORED.with(|slot| slot.replace(Some((path.into(), kept.into()))));
 }
 
 /// Simulate a permission failure for one path on this thread until cleared.

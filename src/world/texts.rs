@@ -338,23 +338,33 @@ impl Store {
     }
 }
 
-/// The draft that could not send its edits to Obsidian. A later save, discard or
-/// move ends the notice. Checking the notice never tries another write.
+/// The owner of a file warning. The link holds the path. A save, discard or
+/// move ends the warning, and a new fault replaces the reason on the next draw.
 pub struct ExternalEdit {
     campaign: Uuid,
     id: Uuid,
-    pub words: String,
 }
 
 impl ExternalEdit {
-    pub fn waiting(&self, texts: &Texts, path: &Path) -> bool {
-        texts.store.borrow().texts.iter().any(|text| {
-            text.campaign == self.campaign
-                && text.id == self.id
-                && text.draft.path == path
-                && text.draft.needs_attention()
-                && text.draft.has_unwritten_changes()
-        })
+    pub fn words(&self, texts: &Texts, path: &Path) -> Option<String> {
+        let store = texts.store.borrow();
+        let text = store.texts.iter().find(|text| {
+            text.campaign == self.campaign && text.id == self.id && text.draft.path == path
+        })?;
+        match &text.draft.state {
+            DraftState::Conflict { .. } => {
+                Some("Splat kept your draft because the file changed outside Splat.".into())
+            }
+            DraftState::Missing { .. } => {
+                Some("Splat kept your draft because it could not find the note.".into())
+            }
+            // Keep the writer’s complete diagnosis, including both file names
+            // when a displaced file could not be restored.
+            DraftState::Failed(reason) if text.draft.has_unwritten_changes() => Some(format!(
+                "Splat could not save before opening Obsidian.\n{reason}"
+            )),
+            _ => None,
+        }
     }
 }
 
@@ -663,24 +673,9 @@ impl Texts {
             store.writes += 1;
             return None;
         }
-        let reason = match &text.draft.state {
-            DraftState::Conflict { .. } => "the file changed outside Splat",
-            DraftState::Missing { .. } => "Splat could not find the note",
-            DraftState::Failed(_) if !text.draft.has_unwritten_changes() => return None,
-            DraftState::Failed(words) => {
-                let reason = words.strip_prefix("Not saved. ").unwrap_or(words);
-                reason
-                    .split_once(". ")
-                    .map_or(reason.trim_end_matches('.'), |(cause, _)| cause)
-            }
-            _ => return None,
-        };
-        Some(ExternalEdit {
+        text.draft.has_unwritten_changes().then_some(ExternalEdit {
             campaign: text.campaign,
             id: text.id,
-            words: format!(
-                "Splat still has your edits, but the file in Obsidian does not ({reason})."
-            ),
         })
     }
 
