@@ -602,6 +602,8 @@ impl Creations {
             }
             checked.unchanged(&creation.root)?;
             super::unmake(campaign, &creation.made, &readers[0].held.texts)
+                .map(drop)
+                .map_err(super::UnmakeError::reason)
         }) {
             Ok((creation, ())) => {
                 self.by_note.remove(&owner);

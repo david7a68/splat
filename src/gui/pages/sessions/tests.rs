@@ -6101,6 +6101,22 @@ fn notes_panel_beside_another_page() {
     );
     shell.press("ctrl-z");
     assert!(!note_words(&mut shell).contains("Warning"));
+    // A delayed paste cannot replace a selection made after the paste request.
+    let before = note_words(&mut shell);
+    let editor = shell.read(panel_note_handle);
+    shell.update(|root, window, cx| {
+        use gpui::InputHandler as _;
+        let mut panel = super::note::page_text(root).unwrap();
+        panel.paste(gpui::ClipboardItem::new_string("Late".into()), window, cx);
+        let at = before.find("Stray words").unwrap();
+        editor.select(at..at + "Stray words".len(), window, cx);
+    });
+    shell.settle();
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "the paste belongs to the earlier selection"
+    );
     // Beside every page, a press on its blank room leaves the keyboard with no control: the
     // walk at the end of this test.
     shell.click("DM screen");
@@ -7559,6 +7575,29 @@ fn link_picker_in_the_note() {
     assert!(current.ends_with("A new trail."));
     assert_eq!(note_words(&mut shell), format!("{current} [[Mey Thistle]]"));
     assert!(!shell.has_target(resume), "Save ends the draft");
+    // A sync conflict gives the NPC two files with the same ID. A retry
+    // after the copy goes must still use the original receipt.
+    let target = npcs.join("Mey Thistle.md");
+    let copy = npcs.join("Mey copy.md");
+    let npc = std::fs::read(&target).unwrap();
+    std::fs::write(&copy, &npc).unwrap();
+    shell.reload_index(None);
+    shell.click("Undo add “Mey Thistle”");
+    assert_eq!(
+        (
+            note_words(&mut shell),
+            std::fs::read(&target).ok(),
+            std::fs::read(&copy).ok()
+        ),
+        (
+            format!("{current} [[Mey Thistle]]"),
+            Some(npc.clone()),
+            Some(npc)
+        ),
+        "both copies and the link stay while the ID is shared"
+    );
+    std::fs::remove_file(copy).unwrap();
+    shell.reload_index(None);
     shell.click("Undo add “Mey Thistle”");
     assert_eq!(
         note_words(&mut shell),

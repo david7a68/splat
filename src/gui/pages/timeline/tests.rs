@@ -1461,8 +1461,41 @@ fn a_journeys_checks() {
     shell.press("enter");
     assert_eq!(event(&mut shell).notes, "[[Ash Tower]]");
     shell.click(&format!("id:plan-event-timeline-{journey}"));
+    let target = shell.campaign().path.join("Notes/Ash Tower.md");
+    let bytes = fs::read(&target).unwrap();
+    splat_campaign::file_batch::fail_read(Some(&target));
     shell.click("Undo add “Ash Tower”");
+    splat_campaign::file_batch::fail_read(None);
+    assert_eq!(
+        (
+            event(&mut shell).notes,
+            fs::read(&target).ok(),
+            shell.has_target("Undo add “Ash Tower”")
+        ),
+        ("[[Ash Tower]]".to_owned(), Some(bytes), true),
+        "an unreadable target keeps the event, file and Undo together"
+    );
+    splat_campaign::file_batch::fail_folder_sync(true);
+    shell.click("Undo add “Ash Tower”");
+    splat_campaign::file_batch::fail_folder_sync(false);
     assert_eq!(event(&mut shell).notes, "[[Ash Tower");
+    let warned = shell
+        .visible_words()
+        .any(|words| words.contains("did not confirm"));
+    shell.click("Notes on this event");
+    shell.press("ctrl-z");
+    let undo = event(&mut shell).notes;
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        (
+            warned,
+            target.exists(),
+            undo.as_str(),
+            event(&mut shell).notes.as_str()
+        ),
+        (true, false, "[[Ash Tower", "[[Ash Tower"),
+        "a folder warning still commits the removal and closes both typing histories"
+    );
 }
 
 /// The Add strip keeps Day and Long rest on its line; when the line has no room for every

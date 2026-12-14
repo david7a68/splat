@@ -5202,7 +5202,9 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
   loses the keyboard, or the window is no longer the active one. At the release the head is the character
   under the pointer on that frame. In Source, select exactly the Markdown between the two ends.
   In Formatted, take both marks of a pair or neither (a link, a wikilink, an image, emphasis,
-  strong, strikethrough, a code span). Take an HTML block, a comment or a managed block whole,
+  strong, strikethrough, a code span). When a paragraph is open for editing, a drag across its edge
+  can stop inside a link label. Cut only the selected words and keep the target with the rest of the
+  label. Take an HTML block, a comment or a managed block whole,
   and a table's rows whole at the ends. List and heading marks are no pairs. Then, in one move, it
   is the selection and the blocks it touches open; the column scrolls only when the head's line is out of
   view. Any keystroke in the window during a press or a hold ends it the same way first, before the key
@@ -5423,9 +5425,12 @@ Timeline work.
   original words and selection return. Redo cannot put the failed link back.
   A made note leaves a line under the editor, `Added “X” to the World and linked it.`,
   with `Undo add “X”`. The line keeps the edit itself: the words the link replaced and the range it
-  wrote, carried through later edits. Before removing a new note or image, check the editor's revision,
+  wrote, carried through later edits in any view. Editing the link or reloading the host ends Undo.
+  Before removing a new note or image, check the editor's revision,
   the link or embed at that range, the note or event that holds it on disk and the new file's exact
-  bytes. A new World note must also have no unsaved edits. If a check fails, keep both and say why.
+  bytes. A new World note must also have no unsaved edits or known duplicate ID. If a check fails,
+  keep both and say why. Keep Undo available for a retry if the target cannot be read, has unsaved
+  edits or has a duplicate. A confirmed change to the target ends Undo.
   Undo removes the file, puts the replaced words back and ends the editor's typing history, so neither
   Ctrl+Z nor Redo can bring back a link to the removed file. Never search the note for the link.
   Show the latest addition with the editor’s results. Keep older results and their own Undo buttons
@@ -5436,7 +5441,8 @@ Timeline work.
 - Ctrl+V embeds a clipboard image with no words. A list of local image files or one `file://` URL per
   line also goes in as images when every path names an existing PNG, JPEG or WebP file. A mix of URLs
   and other words stays text. Ctrl+Shift+V always pastes words only. The same rules apply beside the
-  Notes panel when no other control has the keyboard. A paste puts the embeds over the selected
+  Notes panel when no other control has the keyboard. If the note, selection, cell or mode changes
+  while a paste waits, cancel it. A paste puts the embeds over the selected
   words, else at the caret, else at the end of what the editor shows (`NoteModel::insert_place`).
   For a drop, show an insertion caret at the pointer. Insert at the release point within that editor
   (`NoteModel::drop_place`). Never replace selected text on a drop.

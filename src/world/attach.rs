@@ -356,14 +356,12 @@ pub fn unchanged(made: &MadeImage) -> Result<(), String> {
 
 /// Undo of a saved image (or the take-back of one whose embed did not go in): the file goes only
 /// while it holds exactly the bytes Splat wrote; else it stays, and the reason says why.
-pub fn unmake(made: &MadeImage) -> Result<(), String> {
-    match batch::remove_seen_bytes(&made.path, &made.print).forget_own(batch::OwnFile::Undone) {
-        batch::Written::Done(()) | batch::Written::Unsynced((), _) => Ok(()),
-        batch::Written::Refused(batch::Refusal::Changed) => Err(changed(made)),
-        other => Err(other
-            .words(&made.path)
-            .unwrap_or_else(|| format!("“{}” could not be removed.", made.name))),
-    }
+pub fn unmake(made: &MadeImage) -> Result<Option<String>, super::UnmakeError> {
+    super::removed_creation(
+        &made.path,
+        batch::remove_seen_bytes(&made.path, &made.print),
+        || changed(made),
+    )
 }
 
 #[cfg(test)]
@@ -483,13 +481,20 @@ mod tests {
                 saved.name
             );
             assert_eq!(unchanged(&saved), Err(why.clone()), "{edited:?}");
-            assert_eq!(unmake(&saved), Err(why), "{edited:?}");
+            assert_eq!(
+                unmake(&saved),
+                Err(super::super::UnmakeError::Ended(why)),
+                "{edited:?}"
+            );
             assert_eq!(fs::read(&saved.path).unwrap(), edited);
         }
         fs::write(&made.path, b"edited").unwrap();
-        assert_eq!(unmake(&made), Err(kept.to_owned()));
+        assert_eq!(
+            unmake(&made),
+            Err(super::super::UnmakeError::Ended(kept.to_owned()))
+        );
         fs::write(&made.path, PNG).unwrap();
-        assert_eq!(unmake(&made), Ok(()));
+        assert_eq!(unmake(&made), Ok(None));
         assert!(!made.path.exists());
         // At the campaign's root the path is the name; a mark that cuts a link is not kept.
         let root = save(campaign, campaign, "Ford|night #2", "png", PNG).unwrap();

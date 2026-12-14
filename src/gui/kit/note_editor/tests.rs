@@ -295,29 +295,21 @@ impl TestLinks {
         let name = name.to_owned();
         self.created.borrow_mut().push(name.clone());
         let (created, made) = (self.created.clone(), name.clone());
-        let (seen, checked) = (self.created.clone(), name.clone());
         super::MadeFile {
-            name: name.clone(),
+            name,
             kind,
-            check: Rc::new(move |_| {
-                if seen.borrow().contains(&checked) {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "“{checked}” changed or moved since Splat made it, so it stays."
-                    ))
-                }
-            }),
             unmake: Rc::new(move |_| {
                 let mut created = created.borrow_mut();
                 let at = created
                     .iter()
                     .position(|other| *other == made)
                     .ok_or_else(|| {
-                        format!("“{made}” changed or moved since Splat made it, so it stays.")
+                        crate::world::UnmakeError::Ended(format!(
+                            "“{made}” changed or moved since Splat made it, so it stays."
+                        ))
                     })?;
                 created.remove(at);
-                Ok(())
+                Ok(None)
             }),
         }
     }
@@ -1103,6 +1095,46 @@ fn formatted_words_stay_in_place_while_editing() {
         pair.note_text(&mut shell),
         format!("{note}{moved}"),
         "Copy keeps link targets in a note"
+    );
+
+    // From the open paragraph into part of a drawn label. Source and Formatted
+    // must agree on the selection, including the two hidden bold marks.
+    let cross = "Keep **bold** here.\n\nSee [Gate](east.md) and *rest*.";
+    let end = cross.find("Gate").unwrap() + 2;
+    pair.reset_note_at(&mut shell, cross, 3);
+    let (start, stop) = shell.inspect(|cx| {
+        let start = pair.note.caret_bounds(cx).unwrap().center();
+        let mut stop = pair.note.drawn_point(end, cx).unwrap();
+        stop.y += Type::Prose.line_px() / 2.;
+        (start, stop)
+    });
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    for (step, point) in [(Down, start), (Move, stop), (Up, stop)] {
+        shell.mouse(step, point, gpui::Modifiers::default());
+    }
+    shell.press("ctrl-e ctrl-e");
+    let selected = pair.note_selection(&mut shell);
+    shell.press("ctrl-x");
+    let cut = pair.note_text(&mut shell);
+    shell.press("ctrl-end ctrl-v");
+    let pasted = pair.note_text(&mut shell);
+    shell.press("ctrl-z ctrl-z");
+    let restored = pair.note_text(&mut shell);
+    pair.loaded_words(&mut shell, &restored);
+    assert_eq!(
+        (
+            selected,
+            cut.as_str(),
+            pasted.as_str(),
+            pair.note_text(&mut shell).as_str()
+        ),
+        (
+            3..end,
+            "Kee[te](east.md) and *rest*.",
+            "Kee[te](east.md) and *rest*.p **bold** here.\n\nSee Ga",
+            cross
+        ),
+        "a partial drag keeps the target and moves only the selected words and marks"
     );
 
     // The very next input after a closing mark uses the new caret position.
@@ -11015,6 +11047,22 @@ fn the_link_picker() {
         assert_eq!(pair.draft.borrow().versions.steps(), (0, 0));
     };
     no_history(&mut shell, "[[Ash Tower");
+    // A second view changes both ends before this editor sees either edit.
+    pair.reset_note_at(&mut shell, "At dawn ", 8);
+    shell.type_text("[[Ash Tower");
+    shell.press("enter");
+    let now = pair.write(|draft| {
+        let TestDraft { words, versions } = draft;
+        versions.own(words, "By dusk [[Ash Tower]]", None);
+        versions.own(words, "By dusk [[Ash Tower]] fell.", None);
+    });
+    shell.update(|_, window, cx| pair.note.follow(&now, window, cx));
+    shell.click("Undo add “Ash Tower”");
+    assert_eq!(
+        words(&pair),
+        "By dusk [[Ash Tower fell.",
+        "Undo follows the link through every edit from the other view"
+    );
     // The file appears between planning and creating it. No Redo of that failed link, and
     // the earlier typing stays undoable.
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
@@ -11111,8 +11159,19 @@ fn the_link_picker() {
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
     shell.type_text("[[Cold Ford");
     shell.press("enter");
-    pair.reset(&mut shell, Which::Note, "Cold", 0..0, false);
-    shell.click("Undo add “Cold Ford”");
+    let undo = shell.scroll_into_view("Undo add “Cold Ford”");
+    shell.mouse(
+        crate::gui::harness::MouseInput::Down,
+        undo,
+        gpui::Modifiers::default(),
+    );
+    pair.loaded_words(&mut shell, "Cold");
+    shell.expect_no_target("Undo add “Cold Ford”", "a change ends Undo before release");
+    shell.mouse(
+        crate::gui::harness::MouseInput::Up,
+        undo,
+        gpui::Modifiers::default(),
+    );
     assert_eq!(words(&pair), "Cold");
     assert_eq!(
         links.created.borrow().as_slice(),

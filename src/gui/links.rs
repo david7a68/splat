@@ -13,7 +13,7 @@
 use super::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, card::Destination};
 use crate::timeline::EventNames;
-use crate::world::WorldType;
+use crate::world::{UnmakeError, WorldType};
 use gpui::{App, Context, WeakEntity};
 use kit::note_editor::{NpcAction, NpcCard};
 use kit::{Made, NewNote, NoteKey, NoteLink};
@@ -704,24 +704,38 @@ impl kit::LinkSource for CampaignLinks {
             return Err("Open a campaign first.".to_owned());
         };
         let root = self.root.clone();
-        let (checked, checked_in) = (made.clone(), campaign.path.clone());
         Ok(kit::MadeFile {
             name: made.name.clone(),
             kind: kit::MadeKind::Note,
-            check: Rc::new(move |_| crate::world::made_unchanged(&checked_in, &checked)),
             unmake: Rc::new(move |cx| {
                 // World or Lookup can have edits that the file check cannot see yet.
-                let entity = root.upgrade().ok_or("The campaign closed.")?;
-                if entity.read(cx).app.world_note_unsaved(made.id) {
-                    return Err(format!("“{}” has unsaved changes, so it stays.", made.name));
+                let entity = root
+                    .upgrade()
+                    .ok_or_else(|| UnmakeError::Ended("The campaign closed.".into()))?;
+                let app = &entity.read(cx).app;
+                if app
+                    .lookup
+                    .index()
+                    .is_some_and(|index| index.duplicate_world.contains_key(&made.relative))
+                {
+                    return Err(UnmakeError::Retry(format!(
+                        "Another note has the same ID as {}. Resolve the duplicate before you undo this addition.",
+                        made.relative
+                    )));
                 }
-                crate::world::unmake(&campaign, &made, entity.read(cx).app.world_notes.texts())?;
+                if app.world_note_unsaved(made.id) {
+                    return Err(UnmakeError::Retry(format!(
+                        "“{}” has unsaved changes, so it stays.",
+                        made.name
+                    )));
+                }
+                let warning = crate::world::unmake(&campaign, &made, app.world_notes.texts())?;
                 entity.update(cx, |root, cx| {
                     root.app.lookup.refresh();
                     root.app.lookup.files_changed = true;
                     cx.notify();
                 });
-                Ok(())
+                Ok(warning)
             }),
         })
     }
@@ -759,20 +773,18 @@ impl kit::LinkSource for CampaignLinks {
             Ok(())
         });
         let root = self.root.clone();
-        let checked = made.clone();
         Ok(kit::Attached {
             embed: made.embed.clone(),
             made: Some(kit::MadeFile {
                 name: made.name.clone(),
                 kind: kit::MadeKind::Image { folder },
-                check: Rc::new(move |_| crate::world::attach::unchanged(&checked)),
                 unmake: Rc::new(move |cx| {
-                    crate::world::attach::unmake(&made)?;
+                    let warning = crate::world::attach::unmake(&made)?;
                     let _ = root.update(cx, |root, cx| {
                         root.app.lookup.files_written(followed.clone());
                         cx.notify();
                     });
-                    Ok(())
+                    Ok(warning)
                 }),
             }),
         })
@@ -1155,7 +1167,7 @@ mod tests {
         };
         let mere = make(&mut shell, "Quiet Mere");
         assert!(found("Quiet Mere.md").is_some(), "Create made the file");
-        assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(()));
+        assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(None));
         assert!(found("Quiet Mere.md").is_none(), "its Undo removed it");
         let pool = make(&mut shell, "Still Pool");
         let file = found("Still Pool.md").expect("Create made the file");
@@ -1165,7 +1177,7 @@ mod tests {
         assert!(
             refused
                 .as_ref()
-                .is_err_and(|reason| reason.contains("“Still Pool” changed or moved")),
+                .is_err_and(|error| matches!(error, UnmakeError::Ended(reason) if reason.contains("“Still Pool” changed or moved"))),
             "a file changed since its make refuses its Undo: {refused:?}"
         );
         assert_eq!(

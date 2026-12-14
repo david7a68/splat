@@ -1881,19 +1881,60 @@ fn made_here(
     Ok(note_path(root, relative)? == act.files()[0].path)
 }
 
-/// Undo of a made note: the file goes only while it holds the bytes Splat wrote; else it stays,
-/// and the reason says why.
-pub fn unmake(campaign: &Campaign, made: &MadeNote, texts: &texts::Texts) -> Result<(), String> {
-    texts.guard_rename(campaign.id, made.id)?;
-    if !made_here(&campaign.path, &made.relative, &made.act)? {
-        return Err(made_changed(made));
+/// Only a confirmed change ends a linked file's Undo. A failed read or a draft
+/// can clear while the receipt still names exactly the same file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnmakeError {
+    Ended(String),
+    Retry(String),
+}
+
+impl UnmakeError {
+    pub fn reason(self) -> String {
+        match self {
+            Self::Ended(reason) | Self::Retry(reason) => reason,
+        }
     }
-    made.act
-        .undo_with(|_, refusal, file| match refusal {
-            batch::Refusal::Changed => made_changed(made),
-            _ => refusal.words(file),
-        })
-        .map(drop)
+}
+
+fn removed_creation(
+    path: &Path,
+    removed: batch::Written<batch::Removed>,
+    changed: impl FnOnce() -> String,
+) -> Result<Option<String>, UnmakeError> {
+    use batch::Written;
+    match removed.forget_own(batch::OwnFile::Undone) {
+        Written::Done(()) => Ok(None),
+        Written::Unsynced((), _) => Ok(Some(format!(
+            "Removed {}. The system did not confirm the change to its folder.",
+            path.display()
+        ))),
+        Written::Refused(batch::Refusal::Changed) => Err(UnmakeError::Ended(changed())),
+        Written::Refused(reason) => Err(UnmakeError::Retry(reason.words(path))),
+        Written::NotRestored { kept, error } => Err(UnmakeError::Ended(batch::not_restored_words(
+            path, &kept, &error,
+        ))),
+    }
+}
+
+/// Take back the single file the receipt created, only while it holds those bytes.
+pub fn unmake(
+    campaign: &Campaign,
+    made: &MadeNote,
+    texts: &texts::Texts,
+) -> Result<Option<String>, UnmakeError> {
+    texts
+        .guard_rename(campaign.id, made.id)
+        .map_err(UnmakeError::Retry)?;
+    if !made_here(&campaign.path, &made.relative, &made.act).map_err(UnmakeError::Retry)? {
+        return Err(UnmakeError::Ended(made_changed(made)));
+    }
+    let file = &made.act.files()[0];
+    removed_creation(
+        &file.path,
+        batch::remove_read(&file.path, file.after.as_bytes()),
+        || made_changed(made),
+    )
 }
 
 const EMPTY_ENTRY_NAME: &str = "Type a name first.";

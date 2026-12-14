@@ -1522,31 +1522,6 @@ impl NoteModel {
         Some(self.byte(change.covering(at..at).start))
     }
 
-    /// A kept range carried into the words now, whole: as it is while the words are the same;
-    /// across the one change made since, moved with the words before it when that change does
-    /// not reach its inside (a change that ends at its start or starts at its end leaves it
-    /// whole); else `None`. A caller that keeps a range across many changes carries it after
-    /// each (the note editor's made notes).
-    pub fn carry_range(&self, kept: &Stamped<Range<NoteByte>>) -> Option<Stamped<Range<NoteByte>>> {
-        let (start, end) = (kept.value.start.0, kept.value.end.0);
-        if kept.revision == self.revision {
-            return Some(self.stamp(NoteByte(start)..NoteByte(end)));
-        }
-        let (made, change) = self.last_change?;
-        if made != self.revision || kept.revision.0 + 1 != made.0 {
-            return None;
-        }
-        let (old_end, new_end) = (change.at + change.old, change.at + change.new);
-        if old_end <= start {
-            let moved = start - old_end + new_end..end - old_end + new_end;
-            Some(self.stamp(NoteByte(moved.start)..NoteByte(moved.end)))
-        } else if change.at >= end {
-            Some(self.stamp(NoteByte(start)..NoteByte(end)))
-        } else {
-            None
-        }
-    }
-
     /// A byte of the note from outside (the handle, the Reader, a press): clipped to the
     /// words, to the window (`window`) and to a character boundary. The one way a plain number
     /// becomes a `NoteByte`.
@@ -2417,8 +2392,8 @@ impl NoteModel {
 
     /// The hold ends, its head at `head` (`None`: where it is): its range becomes the selection
     /// in one move, and the seat derives from it. In Formatted a range that reaches past the
-    /// held seat grows to take both marks of a pair or neither (`select_drawn`). Source keeps
-    /// the selected bytes exactly. Nothing when no hold goes on.
+    /// held seat keeps a partial link label and takes other pairs whole (`select_drawn`).
+    /// Source keeps the selected bytes exactly. Nothing when no hold goes on.
     pub fn end_hold(&mut self, head: Option<NoteByte>) {
         let Mode::Holding { selection, seat } = self.mode else {
             return;
@@ -2436,8 +2411,8 @@ impl NoteModel {
     }
 
     /// The selection from `anchor` to `head` (`head` the caret); when its range reaches past
-    /// `seat` in a formatted row, grown so that it holds both marks of a pair or neither
-    /// (`markdown_keys::select_drawn`).
+    /// `seat` in a formatted row, keep an endpoint inside a link label. The editor's
+    /// projection restores the link marks around the remaining words on a cut.
     fn select_drawn(
         &self,
         anchor: NoteByte,
@@ -2449,7 +2424,7 @@ impl NoteModel {
         }
         let (anchor, head) = (anchor.0, head.0);
         let mut range = anchor.min(head)..anchor.max(head);
-        if let Some(seat) = seat {
+        if let Some(ref seat) = seat {
             if seat.start <= range.start && range.end <= seat.end {
                 return self.select(range, head < anchor);
             }
@@ -2470,7 +2445,11 @@ impl NoteModel {
             .filter(|segment| segment.kind == BlockKind::Managed)
             .map(|segment| segment.text.clone())
             .collect();
-        let grown = markdown_keys::select_drawn(&self.source, range, &wholes);
+        let grown = if seat.is_some() {
+            markdown_keys::select_editing(&self.source, range, &wholes)
+        } else {
+            markdown_keys::select_drawn(&self.source, range, &wholes)
+        };
         self.select(grown, head < anchor)
     }
 }
