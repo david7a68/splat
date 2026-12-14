@@ -103,7 +103,12 @@ pub fn new_identity(path: &Path) -> Result<WriteUndo, String> {
             Some(crate::hermetic::new_uuid().to_string().into()),
         )],
     )?;
-    splat_content_ui::file_act::replace_session(path, &before, &after)
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "assign a fresh identity to this session copy"
+    )]
+    let result = splat_content_ui::file_act::replace_session(path, &before, &after);
+    result
 }
 
 pub(crate) fn remember_notes(folder: &Path, notes: &[Note]) -> Result<(), String> {
@@ -876,7 +881,7 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
 
 /// Puts a deleted template back at its own `path` with the exact words it had (an Undo). It
 /// never replaces a file: one there now keeps its words, and the Undo says why.
-fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<(), String> {
+fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<Option<String>, String> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
         return Err(not_created(&std::io::Error::from_raw_os_error(code)));
@@ -887,7 +892,6 @@ fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<(), String>
             not_created,
         )
     })
-    .map(drop)
 }
 
 /// A deleted session's file that did not come back from the Trash (`file_batch::take_back`), in

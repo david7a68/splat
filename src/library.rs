@@ -837,16 +837,26 @@ impl Library {
             }
         }
         if results.identity {
-            for undo in self
+            let visible = self
                 .kept
                 .separated()
                 .iter()
-                .filter(|undo| undo.current(campaigns))
-            {
+                .filter(|undo| undo.current(campaigns));
+            let mut names = std::collections::HashMap::new();
+            for undo in visible.clone() {
+                *names.entry(undo.write.path().file_name()).or_insert(0) += 1;
+            }
+            for undo in visible {
                 if let Some(line) = self.kept.identity_line(frame, undo, || {
-                    let file = undo.write.file_name();
+                    let shared = names[&undo.write.path().file_name()] > 1;
+                    let file = separation_name(&undo.write.file_name(), &undo.root, shared);
+                    let step = if shared {
+                        SEPARATE_ENTRY_UNDO.tell_apart(&file)
+                    } else {
+                        SEPARATE_ENTRY_UNDO
+                    };
                     Said::new(crate::sentence!("{} is now a separate entry.", file))
-                        .undo(results.draft_lock(SEPARATE_ENTRY_UNDO, LibraryPress::Undo))
+                        .undo(results.draft_lock(step, LibraryPress::Undo))
                         .into()
                 }) {
                     messages.kept(line);
@@ -6633,6 +6643,24 @@ mod tests {
             fs::read_to_string(m.path.join("Brand.md")).unwrap(),
             brand_before,
             "Saving Ash leaves Brand's Undo working"
+        );
+        let (text, _, _, shared) = fix_fixture();
+        let mut equal = same_path_library(&text, shared, temp.path(), LibraryKept::default());
+        for (at, folder) in [(0, "a"), (2, "b2")] {
+            let rules = temp.path().join(folder).join("Rules");
+            fs::create_dir_all(&rules).unwrap();
+            fs::write(rules.join("X.md"), &text).unwrap();
+            equal.set_open(Some(at));
+            equal.give_new_identity().unwrap();
+        }
+        let lines = reader_words(&mut equal, &campaigns);
+        assert!(
+            ["a", "b2"].iter().all(|folder| {
+                let file = format!("X.md in {folder}/");
+                lines.contains(&format!("{file} is now a separate entry."))
+                    && lines.contains(&format!("Undo separate entry {file}"))
+            }),
+            "Equal filenames name both folders on the result and Undo: {lines:?}"
         );
         let mut other = Library::default();
         let local = campaign.path.join("Local.md");

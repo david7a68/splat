@@ -2037,7 +2037,10 @@ fn create_at(
                 before: None,
                 after: text,
             }],
-            |_, refusal, _| refusal.words(Path::new(&relative)),
+            |_, refusal, _| match refusal {
+                batch::Refusal::Exists => failed(std::io::ErrorKind::AlreadyExists.into()),
+                _ => refusal.words(Path::new(&relative)),
+            },
         )?
     } else {
         crate::file_act::save_entry(&campaign.path, &relative, None, &text)?
@@ -6507,6 +6510,18 @@ mod tests {
         let path = dir.path().join("Notes/Watch notes.md");
         assert_eq!(fs::read_to_string(&path).unwrap(), "# Watch notes\n");
         assert!(create_entry(&campaign, "Watch notes", &WorldType::NONE).is_err());
+        assert!(
+            create_at(
+                &campaign,
+                "Notes/Watch notes.md".into(),
+                None,
+                "Watch notes",
+                &WorldType::NONE,
+                ""
+            )
+            .is_err_and(|words| words.contains("Watch notes.md already exists.")),
+            "A late arrival says the note already exists"
+        );
         assert_eq!(
             scan(dir.path(), &dir.path().join("Sessions")).notes.len(),
             1

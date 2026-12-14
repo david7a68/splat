@@ -53,7 +53,7 @@ src/note_draft.rs ban-allow 3
 src/party.rs ban-allow 1
 src/party_support/members.rs ban-allow 1
 src/processing/settings.rs ban-allow 2
-src/sessions.rs ban-allow 2
+src/sessions.rs ban-allow 3
 src/sessions/page.rs ban-allow 1
 src/sessions/plan.rs ban-allow 1
 src/test_support.rs ban-allow 1

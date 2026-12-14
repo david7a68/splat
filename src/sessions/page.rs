@@ -6373,9 +6373,10 @@ impl Sessions {
             .undo_in(&self.page().root, ticket, |deleted| {
                 super::restore_template(&deleted.act, &deleted.name)
             }) {
-            Ok((deleted, _)) => {
+            Ok((deleted, warning)) => {
                 self.refresh();
                 self.select_template(&deleted.name);
+                self.template_error = warning;
             }
             Err(ByTicket::Failed(error)) => self.template_error = Some(error),
             Err(ByTicket::Gone) => {}

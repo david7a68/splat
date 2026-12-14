@@ -379,7 +379,7 @@ impl LibraryKept {
     }
 
     /// The ticket of the result of `kind`, for the tests of a press by ticket.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn ticket_of(&self, kind: KeptKind) -> Option<Ticket> {
         self.marks
             .newest_first(&())

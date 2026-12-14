@@ -262,7 +262,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             loaded: Some(load_all(campaigns.modules(), Some(&campaign)).unwrap()),
             ..Library::default()
         };
-        let [created, deleted] = ["New rule", "Old rule"].map(|name| {
+        let create = |entries: &mut Library, campaigns: &mut Campaigns, name: &str| {
             entries.open_new_entry();
             entries.set_new_kind("rule");
             entries.set_new_folder("");
@@ -272,7 +272,9 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             assert_eq!(entries.open_file().as_ref(), Some(&path));
             let bytes = fs::read(&path).unwrap();
             (path, bytes)
-        });
+        };
+        let [created, deleted] =
+            ["New rule", "Old rule"].map(|name| create(&mut entries, campaigns, name));
         entries.delete_entry();
         assert!(!deleted.0.exists());
         entries.forget_changed_undos();
@@ -303,6 +305,24 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         assert_eq!(fs::read(&deleted.0).unwrap(), deleted.1);
         assert_eq!(fs::read(&twin_note).unwrap(), created.1);
         fs::remove_file(deleted.0).unwrap();
+        let (outside, original) = create(&mut entries, campaigns, "Outside");
+        let made = entries.kept.ticket_of(KeptKind::Made).unwrap();
+        fs::write(&outside, "Changed outside").unwrap();
+        entries.forget_changed_undos();
+        assert!(
+            entries.kept.kind_by(&made).is_none(),
+            "Reload ends the changed creation"
+        );
+        fs::write(&outside, original).unwrap();
+        entries.delete_entry();
+        let removed = entries.kept.ticket_of(KeptKind::Deleted).unwrap();
+        fs::write(&outside, "Back outside").unwrap();
+        entries.forget_changed_undos();
+        assert!(
+            entries.kept.kind_by(&removed).is_none(),
+            "Reload ends the occupied deletion"
+        );
+        fs::remove_file(outside).unwrap();
     }
     library.undo_package_use(&reopened);
     assert!(
