@@ -203,8 +203,9 @@ impl Text {
         }
     }
 
-    /// An editor can have unsaved words or a fault, or have saved while the index
-    /// still waits for it to leave. A clean note kept for Undo cannot override the index.
+    /// An editor can have unsaved words or a fault, or have saved before `poll` asks the
+    /// index to read the file. After that the index is the source, and it takes in the write
+    /// a moment later. A clean note kept for Undo cannot override the index.
     fn ahead_of_index(&self) -> bool {
         self.draft.unsaved() || (self.stale && self.draft.state == DraftState::Saved)
     }
@@ -1342,7 +1343,7 @@ mod tests {
                 .as_ref()
                 .map(|view| &*view.words),
             Some(edited.as_str()),
-            "the tile keeps a write awaiting index refresh"
+            "the tile keeps a save until poll asks the index to read it"
         );
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
