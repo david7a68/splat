@@ -1336,6 +1336,11 @@ fn npc_in_lookup() {
 fn npc_joins_from_world() {
     let name = "world-add-to-fight";
     npc_joins(
+        Shell::new(name, Seed::Groups),
+        "1200x800",
+        "adding Goblin Wave",
+    );
+    npc_joins(
         Shell::new(name, Seed::Campaign),
         "1200x800",
         "Replace the file with this fight",
@@ -1454,6 +1459,7 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
     shell.press("enter");
     shell.type_in("Initiative", "19");
     let original = shell.read_app(|app| app.encounters.run().unwrap().id());
+    let saved_run = std::fs::read(&run_path).unwrap();
     let note = shell.campaign().path.join(path);
     let before = std::fs::read(&note).unwrap();
     let mut linked = None;
@@ -1483,12 +1489,35 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
                     "refused NPC Enter keeps initiative focus"
                 );
                 linked = Some(std::fs::read(&note).unwrap());
-                shell.capture(&format!("world-add-to-fight__01-refused-in-lookup__{size}"));
+                if choice != "adding Goblin Wave" {
+                    shell.capture(&format!("world-add-to-fight__01-refused-in-lookup__{size}"));
+                }
             }
             Step::Resolved => {
                 shell.click("Close Lookup");
                 shell.click("Back to fight");
-                shell.click(choice);
+                if choice == "adding Goblin Wave" {
+                    std::fs::write(&run_path, &saved_run).unwrap();
+                    let count = |shell: &mut Shell| {
+                        shell.read_app(|app| {
+                            app.encounters.run().unwrap().state().participants.len()
+                        })
+                    };
+                    let before = count(&mut shell);
+                    shell.press("ctrl-g");
+                    shell.click("Find a group");
+                    shell.type_text(crate::fixtures::GROUP_GOBLINS);
+                    shell.press("enter");
+                    shell.type_in("Initiative total for Goblin Wave", "12");
+                    shell.press("enter");
+                    assert_eq!(
+                        count(&mut shell),
+                        before + 3,
+                        "the other group joins after the original bytes return"
+                    );
+                } else {
+                    shell.click(choice);
+                }
                 shell.press("ctrl-k");
                 shell.type_text("Bridge Warden");
                 let copied = shell.read_app(|app| app.encounters.run().unwrap().id() != original);

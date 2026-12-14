@@ -223,7 +223,7 @@ pub(super) fn close_dialog(
             words.extend(run.conflict_advice(block.is_some()).map(str::to_owned));
         }
     } else if stranded.is_empty() {
-        words.push(run.close_note());
+        words.push(run.close_note(root.app.run_has_pending_forms()));
     } else {
         words.push(format!(
             "Changes for {} were not sent to D&D Beyond. The saved fight keeps HP, death saves and conditions for the next sync.",

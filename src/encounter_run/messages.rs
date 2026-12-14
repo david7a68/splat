@@ -74,9 +74,9 @@ impl Run {
     }
 
     /// The close step's note about what stays saved, in each phase.
-    pub fn close_note(&self) -> String {
+    pub fn close_note(&self, pending_forms: bool) -> String {
         match self.fight.state.phase {
-            super::Phase::Setup if self.untouched_setup() => {
+            super::Phase::Setup if self.untouched_setup(pending_forms) => {
                 "Nothing was done, so no run is kept.".to_owned()
             }
             super::Phase::Setup => "The fight stays saved, in setup.".to_owned(),

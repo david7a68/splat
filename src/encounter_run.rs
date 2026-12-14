@@ -1535,8 +1535,9 @@ impl Run {
         }
     }
     /// Opened for this fight and closed again with nothing done.
-    fn untouched_setup(&self) -> bool {
-        self.fight.state.phase == Phase::Setup
+    fn untouched_setup(&self, pending_forms: bool) -> bool {
+        !pending_forms
+            && self.fight.state.phase == Phase::Setup
             && self.fight.history.is_empty()
             && !self.reopened
             && !self.fight.undo_stopped
@@ -1697,9 +1698,9 @@ impl Run {
     /// read or saved (`file_batch::write`, the one conditional write). A file that changed
     /// stays, which is right for a file that holds nothing of the run. `Some(words)`: a fault
     /// the page shows (the system did not confirm the folder, or a file it could not put back).
-    pub fn remove_untouched_setup(&self) -> Option<String> {
+    pub fn remove_untouched_setup(&self, pending_forms: bool) -> Option<String> {
         use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
-        if !self.untouched_setup() {
+        if !self.untouched_setup(pending_forms) {
             return None;
         }
         let storage = self.fight.storage.as_ref()?;
@@ -10979,16 +10980,16 @@ mod tests {
     #[test]
     fn a_setup_with_nothing_done_is_untouched_until_sync_changes_it() {
         let mut run = run();
-        assert!(run.untouched_setup());
+        assert!(run.untouched_setup(false));
         run.ad_hoc.hp = "12x".into();
         assert!(
-            !run.untouched_setup(),
+            !run.untouched_setup(false),
             "an unsubmitted arrival needs this file"
         );
         run.ad_hoc.hp.clear();
-        assert!(run.untouched_setup());
+        assert!(run.untouched_setup(false));
         run.fight.undo_stopped = true;
-        assert!(!run.untouched_setup());
+        assert!(!run.untouched_setup(false));
     }
     #[test]
     fn a_ctrl_click_on_the_selected_row_gives_the_selection_to_another_target() {

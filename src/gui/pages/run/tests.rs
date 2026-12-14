@@ -1606,6 +1606,74 @@ fn run_end_undo_and_close() {
         [true; 3],
         "pause and window close show the written copy warning"
     );
+    drop(copies);
+
+    // Only Lookup has work for this fresh setup. Its form needs the copy's ID.
+    let mut setup = Shell::new("run-close-pending-join", Seed::Campaign);
+    setup.expect_index();
+    let npc = crate::gui::pages::lookup::tests::world_entry(
+        &mut setup,
+        "NPCs/Bridge Warden.md",
+        "Bridge Warden",
+        "npc",
+        "",
+    );
+    setup.reload_index(Some(npc));
+    start(&mut setup, "Encounters/Shrine of Cinders.md");
+    let path = setup.read_run(|run| run.path().unwrap().to_owned());
+    setup.press("ctrl-k");
+    setup.type_text("Bridge Warden");
+    setup.click("Add Bridge Warden to the fight");
+    setup.click("Stat block");
+    setup.type_text("Guard");
+    setup.press("enter");
+    setup.type_in("Initiative", "19");
+    splat_campaign::file_batch::outside::write(&path, b"outside").unwrap();
+    setup.press("enter");
+    setup.click("Close Lookup");
+    setup.click("Close fight");
+    setup.click("Save as a new file and close");
+    let kept = setup.update_app(|app| {
+        let campaign = app.campaigns.active_campaign().unwrap();
+        app.encounters
+            .refresh_now(&campaign, app.campaigns.modules());
+        !app.encounters.has_run()
+            && app
+                .encounters
+                .saved_runs()
+                .iter()
+                .any(|run| run.setup && run.label.starts_with("Copy 1") && run.path != path)
+    });
+    assert!(kept, "the pending reader form keeps the fresh setup copy");
+    open_saved(&mut setup, "Copy 1");
+    setup.press("ctrl-k");
+    setup.type_text("Bridge Warden");
+    let pending = setup.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let item = &index.items[index.position(npc).unwrap()];
+        let campaign = app.campaigns.active_campaign();
+        let run = app.encounters.run().unwrap();
+        run.state().phase == Phase::Setup
+            && !run
+                .state()
+                .participants
+                .iter()
+                .any(|p| p.name == "Bridge Warden")
+            && app
+                .lookup
+                .reader
+                .join_view(item, &index, campaign.as_ref())
+                .is_some_and(|form| {
+                    form.initiative == "19"
+                        && form
+                            .stat_block
+                            .is_some_and(|(_, name)| name.starts_with("Guard"))
+                })
+    });
+    assert!(
+        pending,
+        "reopening the setup copy keeps Guard and 19 unsubmitted"
+    );
 }
 
 /// The strip stays available beside a second task at all supported sizes.

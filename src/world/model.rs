@@ -1459,7 +1459,7 @@ impl Reader {
     ) -> Vec<plain::PlainLine<FooterAct>> {
         let frame = design::outcome::PaneFrame::new();
         let mut messages = Messages::new();
-        self.footer(&frame, &mut messages, item, index, campaign);
+        self.footer(&frame, &mut messages, item, index, campaign, None);
         more(&frame, &mut messages);
         messages.into_plain()
     }

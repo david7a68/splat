@@ -41,9 +41,14 @@ pub(super) fn render(
         app.world_page
             .creations
             .messages(&frame, &mut messages, item, &index, &app.lookup.reader);
-        app.lookup
-            .reader
-            .footer(&frame, &mut messages, item, &index, Some(&campaign));
+        app.lookup.reader.footer(
+            &frame,
+            &mut messages,
+            item,
+            &index,
+            Some(&campaign),
+            app.encounters.run().and_then(|run| run.save_problem()),
+        );
         crate::world::TrackerUi::history_footer(
             &crate::trackers::Reader(&mut app.trackers),
             id,

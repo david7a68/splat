@@ -4879,7 +4879,7 @@ impl Encounters {
             OpenFight::Ended => {
                 let run = self.run.as_mut().expect("an open run");
                 run.try_close_run()?;
-                self.close_shown_run(active);
+                self.close_shown_run(active, false);
                 Ok(())
             }
         }
@@ -6548,12 +6548,12 @@ impl Encounters {
     }
     /// The DM closed the run on the Run page: it goes, and the list reads its
     /// runs again.
-    pub fn close_shown_run(&mut self, active: &Campaign) {
+    pub fn close_shown_run(&mut self, active: &Campaign, pending_forms: bool) {
         let Some(run) = &self.run else {
             return;
         };
         // A setup nobody touched holds nothing. It would only be a line to remove later.
-        let fault = run.remove_untouched_setup();
+        let fault = run.remove_untouched_setup(pending_forms);
         self.run = None;
         self.read_runs_again(active);
         if fault.is_some() {
@@ -7987,7 +7987,7 @@ impl Encounters {
             Ok(run) => {
                 if let Err(error) = self.close_ended_run(active) {
                     // The new fight's untouched setup goes: it would only be a line to remove.
-                    let fault = run.remove_untouched_setup();
+                    let fault = run.remove_untouched_setup(false);
                     self.fail(fault.map_or_else(|| error.clone(), |f| format!("{error} {f}")));
                     return;
                 }
@@ -8569,7 +8569,7 @@ mod tests {
         let run = held.page.run.as_mut().unwrap();
         run.apply(Command::End("Won".into())).unwrap();
         run.autosave();
-        held.page.close_shown_run(&active);
+        held.page.close_shown_run(&active, false);
         held.release();
         assert_ne!(
             held.standing(id),

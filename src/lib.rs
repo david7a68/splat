@@ -863,7 +863,7 @@ impl Splat {
                             joined = Some(join.owner.1);
                             self.page = Page::Run;
                         }
-                        Err(reason) => reader.refuse(join.owner.1, reason),
+                        Err(reason) => reader.refuse(join.owner.1, reason, run.save_problem()),
                     }
                 }
             }
@@ -888,7 +888,11 @@ impl Splat {
             } else {
                 &mut self.lookup.reader
             };
-            reader.refuse(add.entry, reason);
+            reader.refuse(
+                add.entry,
+                reason,
+                self.encounters.run().and_then(|run| run.save_problem()),
+            );
         }
         if let Some(request) = roll_table::take_roll(ctx) {
             request.settle(ctx, |roll| match self.encounters.run_mut() {
@@ -898,18 +902,32 @@ impl Splat {
         }
     }
 
+    fn run_has_pending_forms(&self) -> bool {
+        let (Some(campaign), Some(run)) = (self.campaigns.active_campaign(), self.encounters.run())
+        else {
+            return false;
+        };
+        [&self.world_page.reader, &self.lookup.reader]
+            .iter()
+            .any(|reader| reader.has_pending_join(campaign.id, run.id()))
+    }
+
+    fn close_shown_run(&mut self, campaign: &crate::persistence::Campaign) {
+        self.encounters
+            .close_shown_run(campaign, self.run_has_pending_forms());
+    }
+
     /// A recovery copy can be adopted and closed in the same press. Move the
     /// readers' forms before the caller can close the fight or checkpoint drafts.
     fn with_run_file<T>(&mut self, act: impl FnOnce(&mut encounter_run::Run) -> T) -> Option<T> {
         let run = self.encounters.run_mut()?;
         let previous = run.id();
-        let problem = run.save_problem();
         let result = act(run);
-        if (previous != run.id() || (problem.is_some() && run.save_problem().is_none()))
+        if previous != run.id()
             && let Some(campaign) = self.campaigns.active_campaign()
         {
             for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
-                reader.adopt_run_file(campaign.id, previous, run.id(), problem.as_deref());
+                reader.adopt_run_file(campaign.id, previous, run.id());
             }
         }
         Some(result)
