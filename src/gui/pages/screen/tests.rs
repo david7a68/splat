@@ -2869,7 +2869,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             root.app.sessions.check_disk_now();
         });
         shell.click("Session");
-        shell.click_through(&["Left panel view", "All sessions"]);
+        shell.choose_menu("Left panel view", "All sessions");
         shell.click(&format!("id:session-row-{older}"));
         shell.expect_unclipped("Add a scene");
         // Scene is a button of the plan's Add strip; its field opens with the keyboard.

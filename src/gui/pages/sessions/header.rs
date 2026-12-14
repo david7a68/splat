@@ -136,6 +136,7 @@ fn party_button(compact: bool) -> kit::Button {
 #[derive(PartialEq)]
 pub(super) struct Inputs {
     page: Pixels,
+    lookup_open: bool,
     draft: std::ops::Range<Pixels>,
     title: String,
     party: Option<bool>,
@@ -234,7 +235,7 @@ impl Inputs {
                 draft.end - super::plan::menu_lane() + trigger / 2. + menu
             };
         }
-        choose(self.page, &draft, widths)
+        choose(self.page, &draft, self.lookup_open, widths)
     }
 }
 
@@ -242,6 +243,7 @@ impl Inputs {
 fn choose(
     page: Pixels,
     draft: &std::ops::Range<Pixels>,
+    lookup_open: bool,
     widths: impl Fn(bool, bool) -> kit::title::HeaderWidths,
 ) -> Plan {
     let idle_width = draft.end.min(page);
@@ -276,10 +278,11 @@ fn choose(
     if full.minimum + XS + full.tools > page || full.last > page {
         return measure(true, widths(true, true));
     }
-    // A spare header line can push the second day of a journey below the plan.
-    // Use the shorter controls if both recording states then fit in one line.
+    // Beside Lookup keep the full labels across splitter drags. Switching
+    // to a compact line halfway through a drag moves Plan under the pointer.
+    // On the page alone a shorter row gives the plan another line.
     let normal = measure(false, full);
-    if normal.extra_rows > 0 {
+    if !lookup_open && normal.extra_rows > 0 {
         let compact = measure(true, widths(true, true));
         if compact.extra_rows == 0 {
             return compact;
@@ -321,7 +324,7 @@ fn session_header_wrap_points() {
                         continue;
                     }
                     let draft = comparison..(comparison + theme::LIST_MEASURE).min(page);
-                    let plan = choose(page, &draft, widths);
+                    let plan = choose(page, &draft, lookup > px(0.), widths);
                     let expected = |live: bool| {
                         let w = widths(plan.compact, live);
                         let end = if live { page } else { draft.end };
@@ -382,6 +385,7 @@ pub(super) fn render(
     let plan = selected.as_ref().filter(|_| browsing).map(|(_, title)| {
         let inputs = Inputs {
             page,
+            lookup_open: root.app.lookup.place() == crate::lookup::Place::Panel,
             draft: columns.draft.clone(),
             title: title.clone(),
             party: if root.app.party.has_members() {

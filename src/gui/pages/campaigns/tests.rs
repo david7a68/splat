@@ -2135,7 +2135,7 @@ fn data_integrity() {
         app.sessions.select(None);
         app.sessions.select(Some(id));
     });
-    shell.click_through(&["Left panel view", "Recordings"]);
+    shell.choose_menu("Left panel view", "Recordings");
     assert!(
         shown(&mut shell, "Audio removed")
             && shell.has_target("Summary")

@@ -8796,7 +8796,7 @@ fn log_from_play() {
     // The longer scene can wrap. Its action stays on its row at both widths.
     let long = format!("Add to Log: {VARRA}: {WORDS}");
     shell.expect_unclipped(&long);
-    shell.click_through(&["Left panel view", "Outline"]);
+    shell.choose_menu("Left panel view", "Outline");
     let split = shell.expect_unclipped("Resize sessions column").center();
     let right = shell.expect_unclipped("Note text").right();
     shell.drag(
@@ -9875,7 +9875,7 @@ fn the_note_editor_on_the_page() {
     let start = swept.find(paragraph).expect("the paragraph");
     let note = note_handle(&mut shell);
     let mut differ = Vec::new();
-    shell.click_through(&["Left panel view", "Outline"]);
+    shell.choose_menu("Left panel view", "Outline");
     let room = shell.update(|root, window, cx| root.page_width(window, cx)) - crate::gui::theme::L;
     let mut drawn_widths = std::collections::BTreeSet::new();
     for width in crate::gui::kit::note_editor::tests::sweep_widths() {
