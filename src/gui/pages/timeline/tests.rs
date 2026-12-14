@@ -1567,6 +1567,7 @@ fn the_add_strip_shares_more_when_short() {
     shell.expect_no_target("Add Fight", "a manual fight goes to More");
     shell.click("More actions for adding events");
     shell.capture("timeline-add-strip__01-more-add-actions__960x640");
+    expect_menu_clear_of_form(&mut shell);
     let menu = shell.expect_unclipped("Fight");
     let lookup = shell.expect_bounds("Resize Lookup column", "Lookup beside the menu");
     let before = events(&mut shell).len();
@@ -1623,6 +1624,15 @@ fn a_journey_can_start_the_clock_before_existing_events() {
     shell.click("Undo move Day 1");
     assert_eq!(events(&mut shell)[0].id, journey);
     assert_eq!(shell.read_app(|app| app.timeline.shape().now()), Some(0));
+}
+
+fn expect_menu_clear_of_form(shell: &mut Shell) {
+    let menu = crate::gui::kit::probe::layout::menu_bounds().expect("open Timeline menu");
+    let form = shell.read(|root| root.pages.timeline.form.bounds());
+    assert!(
+        menu.right() <= form.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+        "Timeline menu {menu:?} must leave the scroll bar of {form:?} clear"
+    );
 }
 
 /// Round 29 G142: after a roll, the check's result and its offers scroll least into view.
@@ -1682,6 +1692,7 @@ fn a_rolled_checks_result_comes_into_view() {
     shell.update_and_notify(|root| root.pages.timeline.form.set_offset(point(px(0.0), px(0.0))));
     shell.click("More actions for Travel");
     shell.capture("timeline-checks-reveal__02-jump-menu__1200x520");
+    expect_menu_clear_of_form(&mut shell);
     shell.click("Jump to encounter checks");
     let table = shell.expect_bounds(
         &format!("id:timeline-checks-{journey}-table-button"),

@@ -74,6 +74,17 @@ pub(super) fn get<'a>(window: &Window, cx: &'a App) -> Option<&'a Layers> {
     cx.try_global::<Windows>()?.0.get(&window.window_handle())
 }
 
+/// A header can open a menu over its scrolling column. Reserve the bar even
+/// when the trigger sits outside the scroll view. Its frame may have an inset.
+pub fn scroll_room(column: impl IntoElement, inset: Pixels) -> Div {
+    gpui::div()
+        .relative()
+        .size_full()
+        .child(room_start(inset + crate::gui::theme::SCROLL_BAR_WIDTH))
+        .child(column)
+        .child(room_end())
+}
+
 /// Starts an owner's room: an invisible first child as large as the owner (which must be
 /// `relative`), less `right` at its right edge (a scroll bar's lane).
 pub fn room_start(right: Pixels) -> impl IntoElement {

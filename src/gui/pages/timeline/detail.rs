@@ -280,7 +280,7 @@ pub(crate) fn render(
         .child(div().flex_1().min_w_0().h_full().child(scroller))
         .children(aside);
     let column = column.children(header).child(body);
-    column.child(column_probe).into_any_element()
+    kit::layer::scroll_room(column.child(column_probe), px(0.)).into_any_element()
 }
 
 const OPEN_SESSION: &str = "Open this session";

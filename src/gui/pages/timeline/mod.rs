@@ -322,14 +322,8 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // Menus above the panes (and above a single open event) stay clear of Lookup.
-    div()
-        .relative()
-        .size_full()
-        .child(kit::layer::room_start(px(0.0)))
-        .child(page(root, window, cx))
-        .child(kit::layer::room_end())
-        .into_any_element()
+    // The Add strip sits above the panes, beside Lookup.
+    kit::layer::scroll_room(page(root, window, cx), px(0.)).into_any_element()
 }
 
 fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
