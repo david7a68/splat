@@ -444,7 +444,7 @@ impl Texts {
 
     pub(super) fn new() -> Self {
         #[cfg(any(test, feature = "test-support"))]
-        STORES_MADE.update(|n| n + 1);
+        STORES_MADE.set(STORES_MADE.get() + 1);
         Self {
             store: Rc::default(),
         }
