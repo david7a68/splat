@@ -104,6 +104,10 @@ impl Restore<'_> {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "assign a session identity against its original bytes"
+)]
 pub fn replace_session(path: &Path, before: &str, after: &str) -> Result<WriteUndo, String> {
     replace(None, path, before, after).map_err(|error| {
         error
@@ -120,6 +124,10 @@ pub fn replace_entry(
 ) -> Result<(Entry, WriteUndo), String> {
     let entry = Entry::parse(relative, after)?;
     let path = note_path(root, relative)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "replace the parsed entry at its checked path"
+    )]
     let undo = replace(Some(root), &path, before, after).map_err(|e| e.note_words(relative))?;
     Ok((entry, undo))
 }

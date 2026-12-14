@@ -22,6 +22,7 @@ disallowed-methods = [
     { path = "splat_design::design::outcome::ChoiceWords::__template", reason = "make choice words with `choice!`" },
     { path = "splat_design::design::outcome::Messages::answer", reason = "a footer message takes its place from its kind; the one answer to the DM's last act that leads the footer is a review decision (ruling Q-x)" },
     { path = "splat_content_ui::file_act::save_entry", reason = "write an existing World note through world::texts::Texts::write so an open draft can protect its words" },
+    { path = "splat_content_ui::file_act::replace", reason = "write an existing World note through world::texts::Texts::write so an open draft can protect its words" },
     { path = "splat_content_ui::file_act::replace_entry", reason = "write an existing World note through world::texts::Texts::write so an open draft can protect its words" },
     { path = "splat_content_ui::file_act::replace_session", reason = "write an existing World note through world::texts::Texts::write so an open draft can protect its words" },
     { path = "splat_content_ui::file_act::write_guarded", reason = "write an existing World note through world::texts::Texts::write so an open draft can protect its words" },

@@ -295,6 +295,10 @@ pub const PROPERTIES_STAY: &str = "Its properties name the old name, and Splat c
 pub const LEFT_UNDO: &str = "It changed on disk after the rename, so Undo leaves it as it is.";
 
 /// Write `after` over `before` at `path` in `root`, only while the file holds `before`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "update links at a checked path against the text read for the rename"
+)]
 pub(crate) fn write(
     root: &Path,
     path: &str,
