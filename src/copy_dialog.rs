@@ -351,7 +351,9 @@ impl CopyDialog {
                 let ((entry, made), usage) =
                     catalogue
                         .whole
-                        .create(d.owner(), approval.used, campaigns, || plan.save_with_undo())?;
+                        .create(d.owner(), approval.used, campaigns, || {
+                            plan.save_with_undo()
+                        })?;
                 Ok((d, entry, made.in_campaign(campaigns), usage))
             });
         let (destination, entry, mut made, usage) = match result {

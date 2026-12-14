@@ -1719,7 +1719,11 @@ impl RemovedNote {
         let print = shown
             .print(campaign)
             .ok_or("The note changed on disk. Nothing was removed.")?;
-        let act = splat_campaign::file_batch::FileAct::delete_seen(&path, &print, Some("The note changed on disk. Nothing was removed."))?;
+        let act = splat_campaign::file_batch::FileAct::delete_seen(
+            &path,
+            &print,
+            Some("The note changed on disk. Nothing was removed."),
+        )?;
         Ok(Self {
             act,
             id: shown.id,

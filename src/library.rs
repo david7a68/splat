@@ -2838,8 +2838,7 @@ impl Library {
                 if let Some(words) = act.warning() {
                     self.error = Some(words.to_owned().into());
                 }
-                self.kept
-                    .set_deleted((path, act, words, name, scope, file));
+                self.kept.set_deleted((path, act, words, name, scope, file));
                 self.stale = true;
                 self.content_changed.reload(Some(campaign_path));
             }

@@ -3217,17 +3217,17 @@ impl Library {
                 let used = Self::entry_choice(usage);
                 // What Create entry made, for its Undo: the note, then the choice.
                 let made = crate::content_workspace::Made::new(wrote).in_campaign(campaigns);
-                    self.kept.set_made((
-                        match used.as_ref().ok().cloned().flatten() {
-                            Some(choice) => made.with_choice(choice),
-                            None => made,
-                        },
-                        crate::sentence!("Created “{}”.", entry.name),
-                        crate::design::outcome::UndoStep::of(
-                            crate::design::outcome::Verb::Create,
-                            entry.name.clone(),
-                        ),
-                    ));
+                self.kept.set_made((
+                    match used.as_ref().ok().cloned().flatten() {
+                        Some(choice) => made.with_choice(choice),
+                        None => made,
+                    },
+                    crate::sentence!("Created “{}”.", entry.name),
+                    crate::design::outcome::UndoStep::of(
+                        crate::design::outcome::Verb::Create,
+                        entry.name.clone(),
+                    ),
+                ));
                 let l = self.loaded.as_mut().unwrap();
                 if active && let (Some(uses), Some(chosen)) = (&mut l.uses, &mut l.chosen) {
                     uses.insert(entry.id);

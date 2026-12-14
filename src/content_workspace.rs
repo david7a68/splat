@@ -1,8 +1,8 @@
 //! Content ownership, campaign selections, and independent copies.
 use crate::{
+    campaigns::Campaigns,
     file_act::{Wrote, save_entry, writable},
     file_batch::{Change, FileAct},
-    campaigns::Campaigns,
     library::{OwnerKey, note_path, note_text},
     persistence::{Campaign, Module},
 };
@@ -619,7 +619,10 @@ impl Campaigns {
     ) -> Result<ChoiceWrite, String> {
         let (mut document, module) = self.choice_document(owner, package)?;
         let write = add_choice(&mut document, module.id, &module.name, entry)?;
-        Ok(ChoiceWrite { campaign: (document.campaign.id, document.campaign.path), write })
+        Ok(ChoiceWrite {
+            campaign: (document.campaign.id, document.campaign.path),
+            write,
+        })
     }
 
     /// Keep the actual selections on each side of this write. Reading the file
@@ -2311,11 +2314,11 @@ impl WholePackages {
             }
             (OwnerKey::Package(package), Some(campaign)) if choose => {
                 let entry = write()?;
-                let used = match campaigns.choose_in_campaign(campaign.id, package, Some(entry.0.id))
-                {
-                    Ok(choice) => EntryUse::Active(campaign.id, Some(choice)),
-                    Err(error) => EntryUse::ChoiceFailed(campaign.id, error),
-                };
+                let used =
+                    match campaigns.choose_in_campaign(campaign.id, package, Some(entry.0.id)) {
+                        Ok(choice) => EntryUse::Active(campaign.id, Some(choice)),
+                        Err(error) => EntryUse::ChoiceFailed(campaign.id, error),
+                    };
                 return Ok((entry, used));
             }
             (OwnerKey::Campaign(id), Some(active)) if id == active.id => EntryUse::Active(id, None),
@@ -3210,7 +3213,13 @@ impl CopyPlan {
             let relative = path.strip_prefix(&self.root).unwrap_or(path);
             crate::file_act::entry_fault(error, relative)
         })?;
-        Ok((entry, Made(act, EntryScope::Library)))
+        Ok((
+            entry,
+            Made {
+                act,
+                scope: EntryScope::Library,
+            },
+        ))
     }
 
     fn prepare_files(
@@ -4739,21 +4748,27 @@ impl EntryScope {
 
 /// The notes made by a create or copy, with any choice written to the campaign.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Made(FileAct<Option<String>, String>, EntryScope);
+pub struct Made {
+    act: FileAct<Option<String>, String>,
+    scope: EntryScope,
+}
 
 impl Made {
     pub fn act(&self) -> &FileAct<Option<String>, String> {
-        &self.0
+        &self.act
     }
 
     pub fn new(wrote: Wrote) -> Self {
-        Self(wrote.into_act(), EntryScope::Library)
+        Self {
+            act: wrote.into_act(),
+            scope: EntryScope::Library,
+        }
     }
 
     pub fn undo_linked(&self, root: &Path, path: &str) -> Result<Option<String>, String> {
         let link = note_path(root, path)?;
         writable(Some(root), &link).map_err(|e| e.note_words(path))?;
-        self.0.undo_with(|_, error, file| {
+        self.act.undo_with(|_, error, file| {
             if file == link {
                 crate::file_act::entry_fault(error, Path::new(path))
             } else {
@@ -4771,28 +4786,38 @@ impl Made {
     }
 
     pub fn in_campaign(mut self, campaigns: &Campaigns) -> Self {
-        self.1 = campaigns.active_campaign().map_or(EntryScope::Library, |c| EntryScope::Campaign(c.id, c.path));
+        self.scope = campaigns
+            .active_campaign()
+            .map_or(EntryScope::Library, |c| EntryScope::Campaign(c.id, c.path));
         self
     }
 
     pub fn choice(choice: ChoiceWrite) -> Self {
         let (id, root) = choice.campaign;
-        Self(choice.write.into_act(), EntryScope::Choice(id, root))
+        Self {
+            act: choice.write.into_act(),
+            scope: EntryScope::Choice(id, root),
+        }
     }
 
     pub fn with_choice(mut self, choice: ChoiceWrite) -> Self {
         let choice = Self::choice(choice);
-        self.1 = choice.1;
-        self.0.join(choice.0);
+        self.scope = choice.scope;
+        self.act.join(choice.act);
         self
     }
 
     pub fn file(&self) -> Option<&Path> {
-        self.0.files().first().map(|file| file.path.as_path())
+        self.act.files().first().map(|file| file.path.as_path())
     }
 
     pub fn folder(&self) -> Option<PathBuf> {
-        self.0.files().last()?.path.parent().map(Path::to_path_buf)
+        self.act
+            .files()
+            .last()?
+            .path
+            .parent()
+            .map(Path::to_path_buf)
     }
 
     pub fn check(&self) -> Result<(), String> {
@@ -4801,11 +4826,11 @@ impl Made {
     }
 
     pub(crate) fn changed_file(&self) -> Option<&Path> {
-        self.0.changed_file()
+        self.act.changed_file()
     }
 
     pub fn belongs_to(&self, campaigns: &Campaigns) -> bool {
-        self.1.current(campaigns)
+        self.scope.current(campaigns)
     }
 
     /// Takes back what it wrote, as one batch: the notes go and the campaign file gets its exact
@@ -4815,10 +4840,10 @@ impl Made {
         if !self.belongs_to(campaigns) {
             return Err("The campaign changed. Nothing was undone.".into());
         }
-        if matches!(self.1, EntryScope::Choice(..)) {
+        if matches!(self.scope, EntryScope::Choice(..)) {
             campaigns.check_choice()?;
         }
-        self.0.undo()
+        self.act.undo()
     }
 }
 
