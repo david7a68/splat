@@ -7276,8 +7276,9 @@ for rules not yet read or supported.
 
 Keep the party bar below the Session page. Measure the header with both Record and the live
 clock, microphone detail and Stop. Reserve the larger number of lines so starting or stopping
-leaves the note in place. Return the space to the note when both fit on one line. A warning
-can use more lines. Keep the actions menu in the column under its button, clear of the scroll bar.
+leaves the note in place. If only the compact controls fit both states on one line,
+use them and return the space to the note and plan. A warning can use more lines.
+Keep the actions menu in the column under its button, clear of the scroll bar.
 When a narrow strip cannot hold the menu, use the nearest column that can.
 Allow one line for the name of another session. Switching play can remove that name as
 recording starts. Shorten a long name with an ellipsis. Show the full name on hover

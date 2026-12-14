@@ -244,35 +244,48 @@ fn choose(
     draft: &std::ops::Range<Pixels>,
     widths: impl Fn(bool, bool) -> kit::title::HeaderWidths,
 ) -> Plan {
-    let full = widths(false, true);
-    let compact = full.minimum + XS + full.tools > page || full.last > page;
     let idle_width = draft.end.min(page);
-    let ready = widths(compact, false);
-    let idle = ready.plan(
-        idle_width,
-        if draft.start > gpui::px(0.) {
-            idle_width
+    let measure = |compact, recording: kit::title::HeaderWidths| {
+        let ready = widths(compact, false);
+        let idle = ready.plan(
+            idle_width,
+            if draft.start > gpui::px(0.) {
+                idle_width
+            } else {
+                page
+            },
+        );
+        let live = recording.plan(page, page);
+        let extra_rows = idle
+            .extra_rows()
+            .max(live.extra_rows() + usize::from(recording.last > page));
+        let idle_actions = if idle == kit::title::HeaderPlan::BesideTitle {
+            ready.last
         } else {
-            page
-        },
-    );
-    let recording = if compact { widths(true, true) } else { full };
-    let live = recording.plan(page, page);
-    let extra_rows = idle
-        .extra_rows()
-        .max(live.extra_rows() + usize::from(recording.last > page));
-    let idle_actions = if idle == kit::title::HeaderPlan::BesideTitle {
-        ready.last
-    } else {
-        ready.tools + gpui::px(crate::design::ACTION_GAP) + ready.last
+            ready.tools + gpui::px(crate::design::ACTION_GAP) + ready.last
+        };
+        Plan {
+            compact,
+            idle,
+            live,
+            extra_rows,
+            idle_actions,
+        }
     };
-    Plan {
-        compact,
-        idle,
-        live,
-        extra_rows,
-        idle_actions,
+    let full = widths(false, true);
+    if full.minimum + XS + full.tools > page || full.last > page {
+        return measure(true, widths(true, true));
     }
+    // A spare header line can push the second day of a journey below the plan.
+    // Use the shorter controls if both recording states then fit in one line.
+    let normal = measure(false, full);
+    if normal.extra_rows > 0 {
+        let compact = measure(true, widths(true, true));
+        if compact.extra_rows == 0 {
+            return compact;
+        }
+    }
+    normal
 }
 
 #[test]
