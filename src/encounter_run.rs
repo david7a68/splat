@@ -4300,7 +4300,6 @@ impl Run {
     fn reconcile_sync_history(&mut self, before: &State, indices: &[usize], choices: &[usize]) {
         // The sheet's values change the steps; Redo's states would put the old values back.
         self.fight.redo = Redo::None;
-        self.prune_casts();
         // No file's bytes from before hold the sheet's values.
         self.fight.rebuild_all(Rebuilt::Changed);
         let mut dropped = Vec::new();
@@ -4388,6 +4387,7 @@ impl Run {
             self.fight.history.push(step);
         }
         self.fight.saved_steps = saved;
+        self.prune_casts();
         self.removed_steps = dropped.len();
         if !dropped.is_empty() {
             let line = format!("Sheet update removed Undo steps: {}.", dropped.join("; "));

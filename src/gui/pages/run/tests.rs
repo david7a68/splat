@@ -1039,7 +1039,7 @@ fn encounter_run_setup() {
                 .iter()
                 .position(|p| p.name == npc)
                 .unwrap();
-            crate::encounter_run::start::creature_rows(&run.state(), at)
+            crate::encounter_run::start::creature_rows(run.state(), at)
                 .into_iter()
                 .map(|i| run.state().participants[i].clone())
                 .collect::<Vec<_>>()
@@ -1364,7 +1364,7 @@ fn encounter_run_setup() {
         let run = root.app.encounters.run_mut().unwrap();
         run.run_command(Command::Note(0, "Redo after Begin".into()));
         window.focus(&root.focus, cx);
-        serde_json::to_value(&root.app.encounters.run().unwrap().state()).unwrap()
+        serde_json::to_value(root.app.encounters.run().unwrap().state()).unwrap()
     });
     shell.press("u u");
     assert_eq!(
@@ -1389,7 +1389,7 @@ fn encounter_run_setup() {
     shell.press("ctrl-shift-z");
     assert_eq!(
         shell.read(
-            |root| serde_json::to_value(&root.app.encounters.run().unwrap().state()).unwrap()
+            |root| serde_json::to_value(root.app.encounters.run().unwrap().state()).unwrap()
         ),
         fought,
         "a second Redo puts back the step after it"

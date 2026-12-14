@@ -586,7 +586,7 @@ fn row(
             (
                 start::InitiativeBy::Roll,
                 "Roll initiative".to_owned(),
-                start::creature_initiative_refusal(&run.state(), index),
+                start::creature_initiative_refusal(run.state(), index),
             ),
             (
                 start::InitiativeBy::Score,
@@ -594,7 +594,7 @@ fn row(
                     || "Initiative score".to_owned(),
                     |score| format!("Initiative score ({score})"),
                 ),
-                start::creature_initiative_refusal(&run.state(), index),
+                start::creature_initiative_refusal(run.state(), index),
             ),
         ];
         for (at, (by, words, blocked)) in choices.into_iter().enumerate() {
