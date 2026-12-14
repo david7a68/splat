@@ -657,9 +657,6 @@ pub fn page_faults(messages: &mut Messages<'_, LibraryPress>, errors: &[Option<&
 pub const PACKAGE_REGISTRATION_UNDO: UndoStep = UndoStep::words("Undo package registration");
 /// `Use the copy in encounters`: its result's Undo.
 pub const SOURCE_CHANGE_UNDO: UndoStep = UndoStep::words("Undo source change");
-/// One file made a separate entry from Library's duplicate warning: its result's Undo. World's
-/// own Undo of the same act names its file (`Undo separate <file>`); this one is Library's.
-pub const SEPARATE_ENTRY_UNDO: UndoStep = UndoStep::words("Undo separate entry");
 /// `Choose all` on a package About page: its result's Undo.
 pub const PACKAGE_CHOICE_UNDO: UndoStep = UndoStep::words("Undo package choice");
 /// A link update after a rename: its result's Undo.
@@ -3145,8 +3142,6 @@ pub struct ReaderResults {
     pub manifest: bool,
     /// A folder's separate-entries result.
     pub identities: bool,
-    /// One file's separate-entry result.
-    pub identity: bool,
     /// Why Undo of a file change waits now: the open draft, or its changed file. The Undo
     /// paints it on its own line (ruling Q-u); while open, the line keeps its room.
     pub locked: Option<&'static design::outcome::Sentence>,

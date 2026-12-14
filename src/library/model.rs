@@ -1432,18 +1432,18 @@ impl Library {
                     .is_ok()
             }),
             manifest: self.kept.manifest().is_some(),
-            locked: if self.disk_change.is_some() {
-                Some(&CHANGED_FILE_FIRST)
-            } else if self.dirty() {
-                Some(&UNDO_WAITS_FOR_DRAFT)
-            } else {
-                None
-            },
+            locked: self.undo_lock(),
             identities: self.kept.identities().is_some(),
-            identity: self
-                .kept
-                .identity()
-                .is_some_and(|undo| undo.current(campaigns)),
+        }
+    }
+
+    pub(super) fn undo_lock(&self) -> Option<&'static Sentence> {
+        if self.disk_change.is_some() {
+            Some(&CHANGED_FILE_FIRST)
+        } else if self.dirty() {
+            Some(&UNDO_WAITS_FOR_DRAFT)
+        } else {
+            None
         }
     }
 
@@ -1488,16 +1488,6 @@ impl Library {
                     None => Ok(()),
                 };
                 if let Err(error) = result {
-                    self.error = Some(error.into());
-                }
-            }
-            (LibraryPress::Undo, Some(KeptKind::Identity)) => {
-                if self
-                    .kept
-                    .identity()
-                    .is_some_and(|undo| undo.current(campaigns))
-                    && let Err(error) = self.undo_new_identity()
-                {
                     self.error = Some(error.into());
                 }
             }

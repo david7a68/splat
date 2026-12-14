@@ -65,6 +65,135 @@ impl WriteUndo {
     }
 }
 
+/// A separated copy belongs to the new note, never to the shared identity it left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeparationOwner<S> {
+    scope: S,
+    note: uuid::Uuid,
+}
+
+crate::design::results::result_scope!(SeparationOwner<std::path::PathBuf>, scope: Path);
+crate::design::results::result_scope!(SeparationOwner<()>, ());
+
+/// Name the visible repairs together. Two Library roots can contain the same relative path.
+pub fn named_separations<'a, S: 'a, T: Separated + 'a>(
+    visible: impl Iterator<Item = crate::design::results::Shown<'a, Separation<S, T>>>,
+    root: impl Fn(&'a T) -> &'a Path,
+    single_noun: Option<&'static str>,
+) -> impl Iterator<
+    Item = (
+        crate::design::results::Shown<'a, Separation<S, T>>,
+        String,
+        crate::design::outcome::UndoStep,
+    ),
+> {
+    let repairs: Vec<_> = visible
+        .map(|shown| {
+            let data = &shown.value().data;
+            let path = data.write().files()[0].path.as_path();
+            (shown, path, root(data))
+        })
+        .collect();
+    separation_names(repairs).map(move |(shown, file, many)| {
+        use crate::design::outcome::{UndoStep, Verb};
+        let object = if many {
+            &file
+        } else {
+            single_noun.unwrap_or(&file)
+        };
+        let step = UndoStep::of(Verb::Separate, object);
+        (shown, file, step)
+    })
+}
+
+fn separation_names<T>(repairs: Vec<(T, &Path, &Path)>) -> impl Iterator<Item = (T, String, bool)> {
+    let many = repairs.len() > 1;
+    let mut paths = std::collections::HashSet::new();
+    let unique = repairs
+        .iter()
+        .all(|(_, path, root)| paths.insert(path.strip_prefix(root).unwrap_or(path)));
+    repairs.into_iter().map(move |(item, path, root)| {
+        let name = if !many {
+            Path::new(path.file_name().unwrap_or_default())
+        } else if unique {
+            path.strip_prefix(root).unwrap_or(path)
+        } else {
+            path
+        };
+        (item, name.display().to_string(), many)
+    })
+}
+
+#[test]
+fn separation_names_distinguish_folders_and_roots() {
+    let a = ((), Path::new("A/Earlier/Copy.md"), Path::new("A"));
+    let b = ((), Path::new("A/Later/Copy.md"), Path::new("A"));
+    let c = ((), Path::new("B/Earlier/Copy.md"), Path::new("B"));
+    let names = |rows| {
+        separation_names(rows)
+            .map(|(_, name, _)| name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (names(vec![a]), names(vec![a, b]), names(vec![a, c])),
+        (
+            vec!["Copy.md".to_owned()],
+            vec!["Earlier/Copy.md".to_owned(), "Later/Copy.md".to_owned()],
+            vec![
+                "A/Earlier/Copy.md".to_owned(),
+                "B/Earlier/Copy.md".to_owned()
+            ]
+        )
+    );
+}
+
+/// Pages keep the information they need to restore the editor alongside the guarded write.
+pub struct Separation<S, T> {
+    owner: SeparationOwner<S>,
+    pub data: T,
+}
+
+pub trait Separated {
+    fn write(&self) -> &FileAct<String, String>;
+}
+
+impl Separated for WriteUndo {
+    fn write(&self) -> &FileAct<String, String> {
+        self.act()
+    }
+}
+
+impl<S: Clone + Eq, T: Separated> Separation<S, T> {
+    pub fn new(scope: S, note: uuid::Uuid, data: T) -> Self {
+        Self {
+            owner: SeparationOwner { scope, note },
+            data,
+        }
+    }
+}
+
+impl<S: Clone + Eq, T: Separated> crate::design::results::Kept for Separation<S, T>
+where
+    SeparationOwner<S>: crate::design::results::Owner,
+{
+    type Owner = SeparationOwner<S>;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends::UNDO_WHILE_FILES_MATCH;
+    fn owner(&self) -> Self::Owner {
+        self.owner.clone()
+    }
+}
+
+impl<S: Clone + Eq, T: Separated> crate::design::results::FileResult for Separation<S, T>
+where
+    SeparationOwner<S>: crate::design::results::Owner,
+{
+    type Before = String;
+    type After = String;
+    fn act(&self) -> &FileAct<String, String> {
+        self.data.write()
+    }
+}
+
 /// A draft follows its current file. A package note must still resolve inside its
 /// root. Ready can include other files in the same batch.
 pub enum Restore<'a> {

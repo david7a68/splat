@@ -152,26 +152,8 @@ impl Kept for Overwritten {
 
 /// `<file> is now a separate session.` and its Undo. The copy's file holds the new identity
 /// until the Undo writes the old one back.
-pub(super) struct Separate {
-    pub page: Page,
-    pub undo: crate::sessions::WriteUndo,
-}
-
-impl Kept for Separate {
-    type Owner = Page;
-    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> Page {
-        self.page.clone()
-    }
-}
-
-impl crate::design::results::FileResult for Separate {
-    type Before = String;
-    type After = String;
-    fn act(&self) -> &splat_campaign::file_batch::FileAct<String, String> {
-        self.undo.act()
-    }
-}
+pub(super) type Separate =
+    splat_content_ui::file_act::Separation<PathBuf, crate::sessions::WriteUndo>;
 
 /// Where to show the book's Move it here result. This page holds only its ticket and
 /// the context that ends the offer. Only the book can put the fight back.

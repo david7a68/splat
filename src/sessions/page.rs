@@ -1165,7 +1165,7 @@ struct TonightLinks {
 #[derive(Default)]
 pub struct Sessions {
     /// `<file> is now a separate session.` and its Undo.
-    separate: design::Results<kept::Page, kept::Separate>,
+    separate: design::Results<splat_content_ui::file_act::SeparationOwner<PathBuf>, kept::Separate>,
     /// The DM showed or hid the party bar. Otherwise it shows while a session is played.
     pub party_bar: Option<bool>,
     /// The party has members, and the bar does not show, so the header offers it.
@@ -6125,14 +6125,14 @@ impl Sessions {
         let page = self.page();
         // A copy that claims this session arrives from the folder, so it sits in the bottom
         // banner; its result is here.
-        if let Some(shown) = self.separate.get(&page) {
-            messages.kept(shown.outcome(frame, |separate| {
-                let filename = separate.undo.file_name();
+        for (shown, filename, step) in splat_content_ui::file_act::named_separations(
+            self.separate.newest_first(&page.root),
+            |_| &page.root,
+            Some("session"),
+        ) {
+            messages.kept(shown.outcome(frame, |_| {
                 Said::new(crate::sentence!("{} is now a separate session.", filename))
-                    .undo(
-                        UndoStep::of(Verb::Separate, "session")
-                            .pressed_as(SessionAct::UndoIdentity),
-                    )
+                    .undo(step.pressed_as(SessionAct::UndoIdentity))
                     .into()
             }));
         }
@@ -6223,7 +6223,7 @@ impl Sessions {
                     match self
                         .separate
                         .undo_in(&self.page().root, ticket, |separate| {
-                            Restore::Session(&separate.undo).put_back(super::Refusal::session_words)
+                            Restore::Session(&separate.data).put_back(super::Refusal::session_words)
                         }) {
                         Ok((_, warning)) => {
                             self.refresh();
@@ -7844,7 +7844,7 @@ mod tests {
         );
         failing(None);
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
-        let undo = super::super::new_identity(&path).unwrap();
+        let (id, undo) = super::super::new_identity(&path).unwrap();
         let after = fs::read(&path).unwrap();
         failing(Some(28));
         assert_eq!(
@@ -7860,25 +7860,33 @@ mod tests {
             folder: Some(dir.path().into()),
             ..Default::default()
         };
-        let first = dir.path().join("First.md");
+        let first = dir.path().join("Earlier/Copy.md");
+        fs::create_dir(first.parent().unwrap()).unwrap();
         fs::write(&first, &before).unwrap();
-        let earlier = sessions.separate.record_ticketed(kept::Separate {
-            page: sessions.page(),
-            undo: undo.clone(),
-        });
-        let ticket = sessions.separate.record_ticketed(kept::Separate {
-            page: sessions.page(),
-            undo: super::super::new_identity(&first).unwrap(),
-        });
-        assert!(
-            sessions.separate.get_by(&earlier).is_none(),
-            "The second separation replaces the first ticket in this folder"
+        let (first_id, first_undo) = super::super::new_identity(&first).unwrap();
+        let ticket = sessions.separate.record_ticketed(kept::Separate::new(
+            sessions.page().root,
+            first_id,
+            first_undo,
+        ));
+        let later = sessions.separate.record_ticketed(kept::Separate::new(
+            sessions.page().root,
+            id,
+            undo.clone(),
+        ));
+        let frame = PaneFrame::new();
+        let mut messages = Messages::new();
+        sessions.kept_lines(&frame, &Book::default(), &mut messages);
+        let lines = messages.into_plain();
+        assert_eq!(
+            lines
+                .iter()
+                .filter_map(|line| line.undo.as_ref().map(|undo| undo.label.as_str()))
+                .collect::<Vec<_>>(),
+            ["Undo separate Copy.md", "Undo separate Earlier/Copy.md"],
+            "Both session copies have distinct Undo labels in newest-first order"
         );
-        let stale = sessions
-            .separate
-            .get(&sessions.page())
-            .unwrap()
-            .ticket_for_caller_test();
+        let stale = lines[1].press_undo().unwrap().ticket.unwrap();
         let first_saved = fs::read(&first).unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
         sessions.folder = Some(elsewhere.path().into());
@@ -7895,6 +7903,13 @@ mod tests {
             "A stale press leaves the first campaign untouched"
         );
         sessions.folder = Some(dir.path().into());
+        sessions.refresh();
+        sessions.select(Some(id));
+        let saved_draft = sessions.draft.clone();
+        let draft = sessions.draft.as_mut().unwrap();
+        draft.body.own(|words| words.push_str("Unsaved work"));
+        draft.edited();
+        let unsaved = draft.body.as_str().to_owned();
         splat_campaign::file_batch::fail_folder_sync(true);
         let _ = sessions.kept_press(
             Press {
@@ -7915,17 +7930,32 @@ mod tests {
             before,
             "Undo reaches the first copy"
         );
+        assert!(
+            sessions.separate.get_by(&later).is_some() && fs::read(&path).unwrap() == after,
+            "Undo of the earlier copy leaves the other copy and its ticket"
+        );
+        assert_eq!(
+            (
+                sessions.selected,
+                sessions.draft.as_ref().map(|draft| draft.body.as_str())
+            ),
+            (Some(id), Some(unsaved.as_str())),
+            "Undo of the earlier copy keeps the later selection and unsaved words"
+        );
+        // Leave the later file unchanged when the next selection flushes the draft.
+        sessions.draft = saved_draft;
         for (filename, direct) in [("Direct.md", true), ("Switch.md", false)] {
             let edit = dir.path().join(filename);
             fs::write(&edit, &before).unwrap();
-            let saved = super::super::new_identity(&edit).unwrap();
+            let (saved_id, saved) = super::super::new_identity(&edit).unwrap();
             let note = super::super::note_identity(&edit, saved.written()).unwrap();
             let other = super::super::note_identity(&path, undo.written()).unwrap();
             sessions.refresh();
-            sessions.separate.record(kept::Separate {
-                page: sessions.page(),
-                undo: saved,
-            });
+            let saved_ticket = sessions.separate.record_ticketed(kept::Separate::new(
+                sessions.page().root,
+                saved_id,
+                saved,
+            ));
             sessions.select(Some(note));
             let draft = sessions.draft.as_mut().unwrap();
             draft.body.own(|words| words.push_str("Saved work"));
@@ -7937,19 +7967,21 @@ mod tests {
                 sessions.select(Some(other));
             }
             assert!(
-                sessions.separate.get(&sessions.page()).is_none(),
+                sessions.separate.get_by(&saved_ticket).is_none(),
                 "Saving {filename} ends the separation before a refresh"
             );
         }
-        sessions.separate.record(kept::Separate {
-            page: sessions.page(),
-            undo,
-        });
         let here = sessions.page();
         sessions.open_campaign(None);
         // Another campaign shows none of it; the file keeps the new identity.
-        assert!(sessions.separate.get(&sessions.page()).is_none());
-        assert!(sessions.separate.get(&here).is_some());
+        assert!(
+            sessions
+                .separate
+                .newest_first(&sessions.page().root)
+                .next()
+                .is_none()
+        );
+        assert!(sessions.separate.newest_first(&here.root).next().is_some());
         assert_eq!(fs::read(&path).unwrap(), after);
         fs::write(path, "Other words").unwrap();
         sessions.refresh();

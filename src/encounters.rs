@@ -2602,51 +2602,18 @@ fn roster_row(index: usize, slot: &Slot, snapshot: &Snapshot) -> String {
 /// the file changes or goes away, and
 /// a campaign switch hides it. The change's note text is behind an `Arc`: a draw copies none of
 /// it.
-struct Separation {
-    owner: SeparationOwner,
+struct SeparatedNote {
     change: Arc<IdentityChange>,
-    /// The note's path in its campaign, read again by the disk check.
     path: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct SeparationOwner {
-    root: std::path::PathBuf,
-    note: Uuid,
-}
-
-design::results::result_scope!(SeparationOwner, root: std::path::Path);
-
-impl design::results::Kept for Separation {
-    type Owner = SeparationOwner;
-    // The note was separated again: the newer separation replaces it (`record`).
-    // The result lasts while the file holds the exact words written.
-    // Its Undo writes the note back; it leaves only when that worked.
-    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> SeparationOwner {
-        self.owner.clone()
-    }
-}
-
-impl design::results::FileResult for Separation {
-    type Before = String;
-    type After = String;
-    fn act(&self) -> &crate::file_batch::FileAct<String, String> {
+impl splat_content_ui::file_act::Separated for SeparatedNote {
+    fn write(&self) -> &crate::file_batch::FileAct<String, String> {
         self.change.0.act()
     }
 }
 
-impl Separation {
-    /// The copy's file name, which tells two separations apart: `Rook copy.md`.
-    fn copy_name(&self) -> &str {
-        self.path.rsplit('/').next().unwrap_or(&self.path)
-    }
-
-    /// Its Undo: `Undo separate Rook copy.md`, whose accessible name names the copy.
-    fn undo_step(&self) -> design::outcome::UndoStep {
-        design::outcome::UndoStep::of(design::outcome::Verb::Separate, self.copy_name())
-    }
-}
+use splat_content_ui::file_act::{Separation, SeparationOwner};
 
 /// Why the last separation, or its Undo, failed: kept with its campaign and its copy, and shown
 /// only in that campaign.
@@ -4362,7 +4329,10 @@ pub struct Encounters {
     /// FF8: the creature search's separations of copied notes, each with its Undo (`Separation`).
     /// It lives with the page, so both editors show it and a reload does not drop it; the disk
     /// check ends one whose note changed (`refresh_file_results`).
-    separations: design::Results<SeparationOwner, Separation>,
+    separations: design::Results<
+        SeparationOwner<std::path::PathBuf>,
+        Separation<std::path::PathBuf, SeparatedNote>,
+    >,
     /// Why the last separation, or its Undo, failed, with its campaign and copy. A new
     /// separation or a working Undo ends it; it shows only in its campaign.
     separation_error: Option<SeparationFailure>,
@@ -7363,20 +7333,21 @@ impl Encounters {
         frame: &'f design::outcome::PaneFrame,
         root: &std::path::Path,
     ) -> Vec<design::outcome::KeptLine<'f, FooterPress>> {
-        self.separations
-            .newest_first(root)
-            .map(|shown| {
-                shown.outcome(frame, |separation| {
-                    design::outcome::Said::new(outcome_words(separation.change.0.message()))
-                        .undo(
-                            separation
-                                .undo_step()
-                                .pressed_as(FooterPress::UndoSeparation),
-                        )
-                        .into()
-                })
+        splat_content_ui::file_act::named_separations(
+            self.separations.newest_first(root),
+            |_| root,
+            None,
+        )
+        .map(|(shown, file, step)| {
+            shown.outcome(frame, |result| {
+                design::outcome::Said::new(outcome_words(
+                    &result.data.change.0.identity_message(&file),
+                ))
+                .undo(step.pressed_as(FooterPress::UndoSeparation))
+                .into()
             })
-            .collect()
+        })
+        .collect()
     }
 
     /// The Undo of the member result a footer press names by its ticket: the group draft that
@@ -7450,7 +7421,8 @@ impl Encounters {
         let Some(texts) = self.world_texts.clone() else {
             return;
         };
-        match self.separations.undo_by(ticket, |separation| {
+        match self.separations.undo_in(&active.path, ticket, |result| {
+            let separation = &result.data;
             separation
                 .change
                 .0
@@ -10193,7 +10165,9 @@ mod tests {
         let overrides = yaml("{name: Rook Ambry}").as_mapping().unwrap().clone();
         for copies in 0..=2 {
             if copies > 0 {
-                fs::write(dir.path().join(format!("Rook copy {copies}.md")), &text).unwrap();
+                let folder = dir.path().join(format!("Folder {copies}"));
+                fs::create_dir(&folder).unwrap();
+                fs::write(folder.join("Copy.md"), &text).unwrap();
             }
             let snapshot = Snapshot::load(&active, &[]).unwrap();
             let guard = &snapshot.catalogue.entries[&stat].entry;
@@ -10215,6 +10189,57 @@ mod tests {
                 assert!(snapshot.catalogue.duplicate_world().next().is_some());
             }
         }
+        let ctx = StateContext::new();
+        let mut page = Encounters::with_world_notes(&Default::default());
+        page.active = Some(active.clone());
+        let earlier = "Folder 1/Copy.md";
+        let later = "Folder 2/Copy.md";
+        page.separate_copy(&ctx, earlier);
+        page.separate_copy(&ctx, later);
+        let saved = fs::read(active.path.join(later)).unwrap();
+        let frame = design::outcome::PaneFrame::new();
+        let lines: Vec<_> = page
+            .separation_lines(&frame, &active.path)
+            .into_iter()
+            .map(|line| line.into_plain())
+            .collect();
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| (
+                    line.words.as_str(),
+                    line.undo.as_ref().unwrap().label.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "Folder 2/Copy.md is now a separate note.",
+                    "Undo separate Folder 2/Copy.md"
+                ),
+                (
+                    "Folder 1/Copy.md is now a separate note.",
+                    "Undo separate Folder 1/Copy.md"
+                ),
+            ]
+        );
+        let ticket = |i: usize| lines[i].press_undo().unwrap().ticket.unwrap();
+        let mut other = active.clone();
+        other.path = dir.path().join("Other");
+        page.active = Some(other.clone());
+        page.undo_separation(&ctx, ticket(1), &other);
+        assert!(
+            page.separation_error.is_none() && page.separations.get_by(&ticket(1)).is_some(),
+            "A stale press never tries to restore in another root"
+        );
+        page.active = Some(active.clone());
+        page.undo_separation(&ctx, ticket(1), &active);
+        assert!(
+            fs::read_to_string(active.path.join(earlier)).unwrap() == text
+                && page.separations.get_by(&ticket(1)).is_none()
+                && page.separations.get_by(&ticket(0)).is_some()
+                && fs::read(active.path.join(later)).unwrap() == saved,
+            "Undo restores only the earlier copy and keeps the later ticket"
+        );
     }
 
     #[test]

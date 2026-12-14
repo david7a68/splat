@@ -98,16 +98,11 @@ pub use splat_content_ui::session_notes::*;
     clippy::disallowed_methods,
     reason = "assign a fresh identity to this session copy"
 )]
-pub fn new_identity(path: &Path) -> Result<WriteUndo, String> {
+pub fn new_identity(path: &Path) -> Result<(Uuid, WriteUndo), String> {
     let before = fs::read_to_string(path).map_err(|error| not_read(&error))?;
-    let after = patch_fields(
-        &before,
-        &[(
-            "session_id",
-            Some(crate::hermetic::new_uuid().to_string().into()),
-        )],
-    )?;
-    splat_content_ui::file_act::replace_session(path, &before, &after)
+    let id = crate::hermetic::new_uuid();
+    let after = patch_fields(&before, &[("session_id", Some(id.to_string().into()))])?;
+    splat_content_ui::file_act::replace_session(path, &before, &after).map(|undo| (id, undo))
 }
 
 pub(crate) fn remember_notes(folder: &Path, notes: &[Note]) -> Result<(), String> {
@@ -3861,7 +3856,7 @@ mod tests {
         let copy = dir.path().join("Session 4.md");
         fs::copy(&note.path, &copy).unwrap();
         let before = fs::read(&copy).unwrap();
-        let undo = new_identity(&copy).unwrap();
+        let (_, undo) = new_identity(&copy).unwrap();
         assert_eq!(list_notes(dir.path()).len(), 2);
         assert!(fs::read_to_string(&copy).unwrap().contains("DM's words"));
         use splat_content_ui::file_act::Restore;

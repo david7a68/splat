@@ -468,14 +468,14 @@ impl Encounters {
             Ok((change, note)) => {
                 note_identity_changed(ctx);
                 self.end_separation_failure(&active.path, path);
-                self.separations.record(Separation {
-                    owner: SeparationOwner {
-                        root: active.path.clone(),
-                        note,
+                self.separations.record(Separation::new(
+                    active.path.clone(),
+                    note,
+                    SeparatedNote {
+                        change: Arc::new(IdentityChange(change)),
+                        path: path.to_owned(),
                     },
-                    change: Arc::new(IdentityChange(change)),
-                    path: path.to_owned(),
-                });
+                ));
             }
             Err(error) => {
                 self.separation_error = Some(SeparationFailure {
