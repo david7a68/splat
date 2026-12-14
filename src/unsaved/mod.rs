@@ -226,7 +226,7 @@ fn draft(word: &'static str, action: RailAction) -> StatusLine {
     )
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Flush {
     Sessions,
     World,
@@ -1079,6 +1079,12 @@ fn registrations() -> impl Iterator<Item = Registration> {
     Editor::ALL.iter().copied().map(register)
 }
 
+fn flushes() -> Vec<FlushAction> {
+    let mut writes: Vec<_> = registrations().filter_map(|editor| editor.flush).collect();
+    writes.sort_by(|a, b| a.0.cmp(&b.0));
+    writes
+}
+
 impl Splat {
     pub(crate) fn collect_drafts(&mut self, pages: &mut pages::States, ctx: &StateContext) {
         let active = self.campaigns.active_campaign();
@@ -1088,9 +1094,7 @@ impl Splat {
     }
 
     pub(crate) fn flush_for_close(&mut self) {
-        let mut writes: Vec<_> = registrations().filter_map(|editor| editor.flush).collect();
-        writes.sort_by(|a, b| a.0.cmp(&b.0));
-        for (_, flush) in writes {
+        for (_, flush) in flushes() {
             flush(self);
         }
     }

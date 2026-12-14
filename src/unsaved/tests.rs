@@ -288,4 +288,55 @@ fn unfinished_work_follows_its_editor() {
             "{editor:?} restored draft"
         );
     }
+
+    // Open these in a different order from the prompts and links.
+    let mut shell = Shell::new("unfinished-together", Seed::Campaign);
+    let library = edit(Editor::Library, &mut shell);
+    let party = edit(Editor::Party, &mut shell);
+    let session = edit(Editor::Sessions, &mut shell);
+    let timeline = edit(Editor::Timeline, &mut shell);
+    shell.read_app(|app| {
+        assert_eq!(
+            app.campaign_lock(true),
+            timeline.lock,
+            "file conflicts precede forms and changes"
+        );
+        let lines: Vec<_> = app
+            .close_rows()
+            .finish()
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect();
+        assert_eq!(
+            lines,
+            [library.close, party.close, session.close, timeline.close].concat(),
+            "close row order"
+        );
+        let forms: Vec<_> = app
+            .pending_forms(true)
+            .into_iter()
+            .map(|(_, word, _)| word)
+            .collect();
+        assert_eq!(
+            forms,
+            [session.rail, party.rail].concat(),
+            "pending form order"
+        );
+        let statuses: Vec<_> = app
+            .statuses()
+            .into_iter()
+            .map(|(status, _)| status.word)
+            .collect();
+        assert_eq!(
+            statuses,
+            [session.rail, party.rail, library.rail].concat(),
+            "rail status order"
+        );
+    });
+    let order: Vec<_> = flushes().into_iter().map(|(step, _)| step).collect();
+    assert_eq!(
+        order,
+        [Flush::Sessions, Flush::World, Flush::Timeline],
+        "close flush order"
+    );
 }
