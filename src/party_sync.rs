@@ -1319,7 +1319,7 @@ mod tests {
         });
         reader.on_page = true;
         reader.inventory.simulate(&["Rope"]);
-        reader.inventory.resume();
+        reader.inventory.visit(crate::inventory::Visit::Resume);
         reader.tick_inventory(&session, &ctx);
         reader.tick_inventory(&session, &ctx);
         assert_eq!(reader.inventory.count(), Some(1));

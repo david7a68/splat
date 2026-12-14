@@ -3197,6 +3197,47 @@ fn shared_inventory_layout() {
     drag(&mut shell, 260.);
     let moved = shell.expect_unclipped("id:inventory-row-96");
     assert!(moved.size.width > end.size.width, "two columns became one");
+    shell.click_starting("Iselle Marrowind · ");
+    shell.click("Party inventory");
+    shell.press("delete");
+    assert!(
+        shell.shows_text("Remove Spell scroll 80 from party inventory?"),
+        "the next key acts on the same stack after returning from a sheet"
+    );
+    shell.press("escape home");
+    shell.right_click("id:inventory-row-201");
+    shell.click("Add item to Backpack #201…");
+    shell.type_in("Search D&D Beyond items", "scroll 7");
+    shell.press("down down");
+    for history in [true, false] {
+        shell.click_starting("Iselle Marrowind · ");
+        if history {
+            shell.press("alt-left");
+        } else {
+            shell.click("Party inventory");
+        }
+        shell.press("enter");
+        assert_eq!(
+            shell.read_app(|app| {
+                let inventory = &app.party.reader.inventory;
+                let review = inventory.question()?;
+                Some((
+                    inventory.query().to_owned(),
+                    review.change.name().to_owned(),
+                    review.change.location().map(|bag| bag.id),
+                ))
+            }),
+            Some((
+                "scroll 7".to_owned(),
+                "Spell scroll 70".to_owned(),
+                Some(201)
+            )),
+            "returning by history={history} keeps the search, selected definition and bag"
+        );
+        shell.press("escape");
+    }
+    shell.press("escape");
+    shell.expect_unclipped("Filter party inventory");
 }
 
 #[test]
@@ -3378,8 +3419,7 @@ fn shared_inventory_container_actions() {
     let destination = |shell: &mut Shell| {
         shell.expect_unclipped("Put in");
         shell.read_app(|app| {
-            let splat_party::inventory::Pane::Confirm(review) = app.party.reader.inventory.pane()
-            else {
+            let Some(review) = app.party.reader.inventory.question() else {
                 panic!("expected an add question");
             };
             review.change.location().map(|bag| bag.id)
@@ -3407,8 +3447,7 @@ fn shared_inventory_container_actions() {
     shell.press("down enter");
     shell.click("Switch to Loose items");
     shell.read_app(|app| {
-        let splat_party::inventory::Pane::Confirm(review) = app.party.reader.inventory.pane()
-        else {
+        let Some(review) = app.party.reader.inventory.question() else {
             panic!("changing the destination keeps the question open")
         };
         assert!(review.change.location().is_none());

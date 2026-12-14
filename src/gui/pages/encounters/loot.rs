@@ -695,7 +695,10 @@ impl List {
         let editing = edit.is_some();
         let (qty, reward) = match edit {
             Some(n) if n == 1 || line.trim().is_empty() => (n, line.to_owned()),
-            _ => loot_editor::quantity(line),
+            _ => {
+                let reward = loot_editor::Reward::parse(line);
+                (reward.count, reward.line(1))
+            }
         };
         let max = count_limit(&parsed);
         let (count, label) = match &parsed {
@@ -738,7 +741,7 @@ impl List {
                 }
                 *line = match Loot::parse(line) {
                     Loot::Roll { key, .. } => Loot::Roll { times: n, key }.line(),
-                    Loot::Text(_) => loot_editor::with_quantity(n, &loot_editor::quantity(line).1),
+                    Loot::Text(_) => loot_editor::Reward::parse(line).line(n),
                 };
             })
         };
@@ -883,7 +886,7 @@ impl List {
                                     if target.owner.one_cell() && words.contains(SEPARATOR) {
                                         s.reason = Some(loot_editor::NO_SEPARATOR.into());
                                     } else if let Some(line) = lines.get_mut(at) {
-                                        *line = loot_editor::with_quantity(qty, words);
+                                        *line = loot_editor::Reward::new(words).line(qty);
                                         s.reason = None;
                                     }
                                 })

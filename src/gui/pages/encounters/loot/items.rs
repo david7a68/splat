@@ -46,11 +46,10 @@ fn linked_reward(
         .and_then(|_| loot_editor::shown(line))
         .unwrap_or(line)
         .to_owned();
-    let label = if ledger
-        && let Some((count, name)) = label.split_once("× ")
-        && count.parse::<u32>().is_ok()
-    {
-        format!("{count} × {name}")
+    let label = if ledger {
+        loot_editor::Reward::parse(line)
+            .ledger_label()
+            .unwrap_or(label)
     } else {
         label
     };
@@ -193,7 +192,7 @@ impl List {
                         state.reason = Some("Set quantity to 1 before adding a roll.".to_owned());
                         return;
                     }
-                    line = loot_editor::with_quantity(n, &line);
+                    line = loot_editor::Reward::new(&line).line(n);
                 }
                 if list.add(lines, state, vec![line], None) {
                     state.clear_item();

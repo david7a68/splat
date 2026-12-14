@@ -6,7 +6,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// How far content moves for each unit of touchpad scrolling. Mouse wheels keep their speed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Hash)]
 pub enum TouchpadSpeed {
     /// As the system sends it.
     One,

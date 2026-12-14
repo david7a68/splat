@@ -41,7 +41,7 @@ use gpui::{
     KeyboardButton, KeyboardClickEvent, Keystroke, ParentElement, Pixels, Point, RenderOnce,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc};
 
 /// The drop-down frame's padding above and below its words (a two-line name fills 39 px).
 const DROPDOWN_PADDING: Pixels = px(2.5);
@@ -359,10 +359,29 @@ pub(super) fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// A drop-down can offer commands as well as values. Keep their identities separate.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum ItemId {
+    Command(SharedString),
+    Choice(usize),
+}
+
+impl ItemId {
+    fn element(&self, menu: &ElementId) -> ElementId {
+        let child = |parent: &ElementId, name| {
+            ElementId::NamedChild(std::sync::Arc::new(parent.clone()), name)
+        };
+        match self {
+            Self::Command(name) => child(menu, name.clone()),
+            Self::Choice(id) => child(&child(menu, "choice".into()), id.to_string().into()),
+        }
+    }
+}
+
 /// One enabled item of the open menu, for its keys.
 struct MenuRow {
     /// The item's identity in its menu (`MenuItem::keyed`, `Dropdown::keyed`).
-    key: SharedString,
+    key: ItemId,
     focus: FocusHandle,
     /// The first letter or digit of its words, in lower case (type-ahead).
     initial: Option<char>,
@@ -830,10 +849,7 @@ impl RenderOnce for LayerMenu {
 pub struct MenuItem {
     /// Its identity in its menu: its element, its keyboard focus and its place in the menu's
     /// keys. No two items of one menu share it (`items` asserts it).
-    id: SharedString,
-    /// Its element's name for the tests, when it is not its identity (a drop-down's
-    /// `choice-<n>`).
-    element: Option<SharedString>,
+    id: ItemId,
     label: SharedString,
     accessible_name: Option<SharedString>,
     icon: Option<&'static str>,
@@ -868,10 +884,13 @@ impl MenuItem {
     /// objects of one name stay two items, and the keyboard stays on its object when the list
     /// changes.
     pub fn keyed(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self::with_id(ItemId::Command(id.into()), label.into())
+    }
+
+    fn with_id(id: ItemId, label: SharedString) -> Self {
         Self {
-            id: id.into(),
-            element: None,
-            label: label.into(),
+            id,
+            label,
             accessible_name: None,
             icon: None,
             checked: None,
@@ -974,13 +993,7 @@ impl MenuItem {
     ) -> (AnyElement, Option<MenuRow>) {
         let c = colors();
         let enabled = self.enabled();
-        let key = ElementId::NamedChild(std::sync::Arc::new(menu.clone()), self.id.clone());
-        let id = match &self.element {
-            Some(element) => {
-                ElementId::NamedChild(std::sync::Arc::new(menu.clone()), element.clone())
-            }
-            None => key.clone(),
-        };
+        let key = self.id.element(menu);
         // The item's own keyboard focus, kept under its identity, so the menu's keys move it by
         // the item and not by its place.
         let focus = window
@@ -1034,7 +1047,7 @@ impl MenuItem {
             None => name.clone(),
         };
         let mut row = div()
-            .id(key)
+            .id(key.clone())
             .flex()
             .flex_row()
             .items_center()
@@ -1157,7 +1170,7 @@ impl MenuItem {
             Some(true) => target(item, format!("{} (checked)", self.label)),
             _ => item,
         };
-        (target(item, element_name(&id)).into_any_element(), keys)
+        (target(item, element_name(&key)).into_any_element(), keys)
     }
 }
 
@@ -1447,7 +1460,7 @@ pub fn side_options(sides: Vec<String>) -> impl Iterator<Item = (String, String)
 /// faint) and a caret in a field-like frame; its menu lists every choice with a check on the
 /// chosen one.
 #[derive(IntoElement)]
-pub struct Dropdown<K: Eq + std::fmt::Debug + 'static> {
+pub struct Dropdown<K: Eq + Hash + Clone + 'static> {
     id: ElementId,
     /// Each choice's identity (its value) and words.
     options: Vec<(K, SharedString)>,
@@ -1488,7 +1501,7 @@ impl Dropdown<&'static str> {
     }
 }
 
-impl<K: Eq + std::fmt::Debug + 'static> Dropdown<K> {
+impl<K: Eq + Hash + Clone + 'static> Dropdown<K> {
     /// A choice among the DM's data (sessions, campaigns, events): each choice's value (its id)
     /// and words, so two choices of one name stay two, and the keyboard stays on its value when
     /// the list changes.
@@ -1785,7 +1798,7 @@ impl ChoiceFrame {
     }
 }
 
-impl<K: Eq + std::fmt::Debug + 'static> RenderOnce for Dropdown<K> {
+impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, window, cx);
         let column = ChoiceFrame {
@@ -1811,16 +1824,24 @@ impl<K: Eq + std::fmt::Debug + 'static> RenderOnce for Dropdown<K> {
         if !open {
             return column;
         }
+        // This state lives only while the menu is drawn open. Never recycle a removed
+        // value's ID for its replacement, even when both have the same words.
+        let ids = window.use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "choices".into()),
+            cx,
+            |_, _| RefCell::new(HashMap::<K, usize>::new()),
+        );
+        let mut ids = ids.read(cx).borrow_mut();
         let mut choices: Vec<MenuItem> = self
             .options
             .into_iter()
             .enumerate()
             .map(|(index, (key, words))| {
                 let on_select = self.on_select.clone();
-                // Only GPUI needs a textual ID. The press and the selected value keep the original key.
-                let mut item = MenuItem::keyed(format!("value-{key:?}"), words)
+                let next = ids.len();
+                let id = *ids.entry(key.clone()).or_insert(next);
+                let mut item = MenuItem::with_id(ItemId::Choice(id), words)
                     .checked(self.chosen.as_ref() == Some(&key));
-                item.element = Some(format!("choice-{index}").into());
                 item.rule_before = index > 0 && self.groups.contains(&index);
                 item.one_line = self.one_line;
                 item.choice_limit = self.choice_limit;
@@ -1838,6 +1859,7 @@ impl<K: Eq + std::fmt::Debug + 'static> RenderOnce for Dropdown<K> {
                 })
             })
             .collect();
+        drop(ids);
         let small = self.small;
         choices.extend(self.extra.into_iter().map(|mut item| {
             item.small = small;

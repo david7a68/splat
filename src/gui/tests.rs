@@ -2868,14 +2868,8 @@ fn a_menu_closes_when_its_trigger_goes() {
     // What the menus below chose, by the id of what they act on.
     let acted: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
     // The sessions of a drop-down that a sync can change while it is open.
-    let sessions: Rc<std::cell::RefCell<Vec<(&str, &str)>>> = Rc::new(
-        vec![
-            ("s1", "Session 1"),
-            ("s2", "Session 2"),
-            ("s3", "Session 3"),
-        ]
-        .into(),
-    );
+    let sessions: Rc<std::cell::RefCell<Vec<(&str, &str)>>> =
+        Rc::new(vec![("s1", "Session"), ("s2", "Session"), ("s3", "Session 3")].into());
     let (draws, focuses) = (shown.clone(), focus.clone());
     let (acts, listed) = (acted.clone(), sessions.clone());
     shell.update(move |root, _, cx| {
@@ -2957,6 +2951,11 @@ fn a_menu_closes_when_its_trigger_goes() {
     sessions.borrow_mut()[0].1 = "Renamed session";
     sessions.borrow_mut().remove(1);
     shell.update(|_, _, cx| cx.notify());
+    let second = shell.expect_unclipped("id:sync-session-choice-1");
+    assert!(
+        second.contains(&shell.expect_unclipped("Renamed session").center()),
+        "the menu element follows its key through a rename and reorder"
+    );
     shell.press("enter");
     assert_eq!(
         acted.borrow().as_slice(),

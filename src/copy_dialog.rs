@@ -466,7 +466,7 @@ pub struct Destination {
     id: Uuid,
     campaign: bool,
     pub path: PathBuf,
-    pub label: String,
+    label: String,
 }
 
 impl Destination {
@@ -484,6 +484,10 @@ impl Destination {
 
     pub fn key(&self) -> (bool, Uuid) {
         (self.is_campaign(), self.id)
+    }
+
+    pub fn preview_path(&self, relative: &str) -> String {
+        format!("Will create {}/{}", self.label, relative)
     }
 
     pub fn words(&self) -> String {

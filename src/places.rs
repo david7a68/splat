@@ -334,7 +334,10 @@ impl Splat {
             return false;
         }
         self.party_sheet_open = false;
-        self.party.reader.inventory.resume();
+        self.party
+            .reader
+            .inventory
+            .visit(splat_party::inventory::Visit::Resume);
         true
     }
 
@@ -415,7 +418,10 @@ impl Splat {
         match &place.item {
             Item::Page(_) | Item::Run(_) => match self.page {
                 Page::Party if self.party.reader.inventory.open() => {
-                    self.party.reader.inventory.hide();
+                    self.party
+                        .reader
+                        .inventory
+                        .visit(splat_party::inventory::Visit::Close);
                     true
                 }
                 Page::Encounters => match self.campaigns.active_campaign() {

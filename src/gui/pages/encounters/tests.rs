@@ -3428,7 +3428,10 @@ fn the_encounters_loot_list() {
     shell.press("enter");
     let link = loot(&mut shell).last().unwrap().clone();
     assert!(splat_encounters_ui::loot_editor::single_target(&link).is_some());
-    assert_eq!(splat_encounters_ui::loot_editor::quantity(&link).0, 2);
+    assert_eq!(
+        splat_encounters_ui::loot_editor::Reward::parse(&link).count,
+        2
+    );
     shell.click("Undo add loot");
     shell.click("Increase loot quantity");
     shell.type_in("Add loot to the encounter", "silver bells");

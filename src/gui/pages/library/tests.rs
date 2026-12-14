@@ -4838,7 +4838,14 @@ fn book_to_package() {
     wait_for_copy_plan(&mut shell);
     shell.click("Destination");
     shell.capture("book-to-package__05-same-name-destinations__1200x800");
-    shell.click("Package · other-ashes · Ashen Marches");
+    shell.press("home down");
+    // The first package moves behind the second while the list is open.
+    shell.update_app(|app| {
+        let first = app.campaigns.modules()[0].clone();
+        app.campaigns.unregister_module(&first).unwrap();
+        app.campaigns.register_module(first).unwrap();
+    });
+    shell.press("enter");
     wait_for_copy_plan(&mut shell);
     shell.click("Copy");
     wait_for_copy(&mut shell);

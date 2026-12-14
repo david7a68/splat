@@ -425,7 +425,9 @@ window's state does not go in one.
 - A menu knows each choice by its identity, never by its place. A choice of the app's own words is
   its words (`MenuItem::new`, `Dropdown::new`); a choice of the DM's data is its object's id
   (`MenuItem::keyed(id, words)`, `Dropdown::keyed(id, name, [(value, words)], chosen)`), so two
-  encounters of one name stay two choices. Two choices of one menu with one identity stop a debug
+  encounters of one name stay two choices. An open drop-down gives each key one element id for
+  both the row and its keyboard focus. Reordering or renaming a choice keeps this id.
+  Two choices of one menu with one identity stop a debug
   build. When the choice with the keyboard leaves the list (a sync removed it), the menu closes before
   a key can act on the choice in its place.
 - A menu item may show the key that does the same outside the menu (`MenuItem::key`, `F2`): faint
@@ -7175,7 +7177,8 @@ Check the item, count and destination against the confirmation before sending a 
 Keep the catalogue search after a confirmed add and the inventory filter on return.
 Back from another page returns to the open inventory, its filter and scroll without sending a change.
 Opening a member keeps the inventory and pending count. Where both panes cannot fit, show the
-member and restore the adjustment when the DM returns to inventory.
+member. Returning by the roster or history restores the same list, search, destination and
+adjustment. If an item was selected, the keyboard returns to that item.
 If an add is uncertain, clear the filter and expand its destination for inspection.
 Escape cancels a question, leaves the catalogue or returns to the roster. A background read
 keeps the rows in place and the active stack follows its id.

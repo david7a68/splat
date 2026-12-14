@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Bag {
     pub id: u64,
     pub name: String,
@@ -303,13 +303,27 @@ fn run(service: &mut impl Service, request: Request, gate: &Mutex<bool>) -> Resu
     }
 }
 
+/// The catalogue belongs to one visit. Asking about an item keeps that visit alive.
 #[derive(Default)]
-pub enum Pane {
+struct Catalog {
+    query: String,
+    bag: Option<Bag>,
+    matches: Option<Shown>,
+}
+
+pub enum Visit {
+    Resume,
+    LeaveCatalog,
+    Close,
+}
+
+#[derive(Default)]
+enum Pane {
     #[default]
     Closed,
     Items,
-    Catalog,
-    Confirm(Revised<Review>),
+    Catalog(Catalog),
+    Confirm(Revised<Review>, Option<Catalog>),
     Adjust(Revised<Review>),
     /// Back to the roster hides a proposed count without submitting or cancelling it.
     Paused(Revised<Review>),
@@ -340,10 +354,6 @@ pub struct Inventory {
     items: Option<Stock>,
     catalog: Option<Rows<Definition>>,
     query: String,
-    catalog_query: String,
-    // Like the query, the shortcut's default lasts through questions and repeated adds.
-    catalog_bag: Option<Bag>,
-    catalog_matches: Option<Shown>,
     collapsed: HashSet<u64>,
     next: Option<Instant>,
     pending: Option<Pending>,
@@ -354,12 +364,19 @@ pub struct Inventory {
 }
 
 impl Inventory {
-    pub fn pane(&self) -> &Pane {
-        &self.pane
+    pub fn question(&self) -> Option<&Review> {
+        match &self.pane {
+            Pane::Confirm(review, _) => Some(review),
+            _ => None,
+        }
+    }
+
+    pub fn browsing_items(&self) -> bool {
+        matches!(self.pane, Pane::Items)
     }
 
     fn valid_review(&self) -> Option<&Revised<Review>> {
-        let (Pane::Confirm(review) | Pane::Adjust(review)) = &self.pane else {
+        let (Pane::Confirm(review, _) | Pane::Adjust(review)) = &self.pane else {
             return None;
         };
         review.rejected.is_none().then_some(review)
@@ -384,50 +401,54 @@ impl Inventory {
         !matches!(self.pane, Pane::Closed | Pane::Paused(_))
     }
 
-    pub fn hide(&mut self) {
-        match std::mem::take(&mut self.pane) {
-            Pane::Adjust(review) | Pane::Paused(review) => self.pane = Pane::Paused(review),
-            _ => self.show(Pane::Closed),
-        }
+    /// The roster and history use the same transitions. Showing a sheet leaves the
+    /// visit alone. A different owner replaces the entire reader, including this state.
+    pub fn visit(&mut self, visit: Visit) {
+        self.pane = match (visit, std::mem::take(&mut self.pane)) {
+            (Visit::Resume, Pane::Closed) | (Visit::LeaveCatalog, Pane::Catalog(_)) => Pane::Items,
+            (Visit::Resume, Pane::Paused(review)) => Pane::Adjust(review),
+            (Visit::Close, Pane::Adjust(review) | Pane::Paused(review)) => Pane::Paused(review),
+            (Visit::Close, _) => {
+                self.query.clear();
+                Pane::Closed
+            }
+            (_, unchanged) => {
+                self.pane = unchanged;
+                return;
+            }
+        };
+        self.refilter();
     }
 
-    /// A roster click or history step may return to a pane that is still open.
-    pub fn resume(&mut self) {
-        match std::mem::take(&mut self.pane) {
-            Pane::Closed => self.show(Pane::Items),
-            Pane::Paused(review) => self.pane = Pane::Adjust(review),
-            open => self.pane = open,
+    fn enter_catalog(&mut self, bag: Option<Bag>) {
+        self.pane = Pane::Catalog(Catalog {
+            bag,
+            ..Default::default()
+        });
+        self.refilter();
+    }
+
+    fn catalog_view(&self) -> Option<&Catalog> {
+        match &self.pane {
+            Pane::Catalog(view) | Pane::Confirm(_, Some(view)) => Some(view),
+            _ => None,
         }
     }
 
     pub fn adding(&self) -> bool {
-        matches!(self.pane, Pane::Catalog)
-            || matches!(&self.pane, Pane::Confirm(review) if matches!(*review.change, Change::Add(..)))
+        self.catalog_view().is_some()
     }
 
-    pub fn leave_catalog(&mut self) {
-        if matches!(self.pane, Pane::Catalog) {
-            self.show(Pane::Items);
-        }
-    }
-
-    fn show(&mut self, pane: Pane) {
-        self.pane = pane;
-        self.catalog_query.clear();
-        self.catalog_bag = None;
-        if matches!(self.pane, Pane::Closed) {
-            self.query.clear();
-        }
-        self.refilter();
+    pub fn catalog_matches(&self) -> Option<&Shown> {
+        self.catalog_view()?.matches.as_ref()
     }
 
     pub fn confirm(&mut self, change: Change) {
-        if matches!(
-            (&self.pane, &change),
-            (Pane::Items, Change::Remove(..)) | (Pane::Catalog, Change::Add(..))
-        ) {
-            self.pane = Pane::Confirm(change.into());
-        }
+        self.pane = match (std::mem::take(&mut self.pane), &change) {
+            (Pane::Items, Change::Remove(..)) => Pane::Confirm(change.into(), None),
+            (Pane::Catalog(view), Change::Add(..)) => Pane::Confirm(change.into(), Some(view)),
+            (unchanged, _) => unchanged,
+        };
     }
 
     pub fn adjustment(&self) -> Option<(&Item, u32)> {
@@ -444,7 +465,7 @@ impl Inventory {
 
     pub fn rejected_count(&self) -> Option<&str> {
         match &self.pane {
-            Pane::Adjust(review) | Pane::Confirm(review) => review.rejected.as_deref(),
+            Pane::Adjust(review) | Pane::Confirm(review, _) => review.rejected.as_deref(),
             _ => None,
         }
     }
@@ -479,7 +500,7 @@ impl Inventory {
         match amount {
             Ok(n) => self.set_quantity(*n as u32),
             Err(words) => {
-                if let Pane::Confirm(review) = &mut self.pane {
+                if let Pane::Confirm(review, _) = &mut self.pane {
                     review.revise(|review| {
                         let previous = review.rejected.replace(words.clone());
                         Changed::from(previous.as_ref() != Some(words))
@@ -495,17 +516,16 @@ impl Inventory {
     }
 
     pub fn cancel(&mut self) {
-        self.pane = if !self.open() {
-            Pane::Closed
-        } else if self.adding() {
-            Pane::Catalog
-        } else {
-            Pane::Items
+        self.pane = match std::mem::take(&mut self.pane) {
+            Pane::Confirm(_, Some(view)) => Pane::Catalog(view),
+            Pane::Confirm(_, None) | Pane::Adjust(_) => Pane::Items,
+            Pane::Paused(_) => Pane::Closed,
+            unchanged => unchanged,
         };
     }
 
     pub fn set_quantity(&mut self, quantity: u32) {
-        if let Pane::Confirm(review) = &mut self.pane {
+        if let Pane::Confirm(review, _) = &mut self.pane {
             review.revise(|review| {
                 let quantity = quantity.clamp(1, review.change.limit());
                 let changed =
@@ -521,26 +541,21 @@ impl Inventory {
     }
 
     pub fn query(&self) -> &str {
-        if self.adding() {
-            &self.catalog_query
-        } else {
-            &self.query
-        }
+        self.catalog_view().map_or(&self.query, |view| &view.query)
     }
 
     pub fn filter(&mut self, query: &str) {
-        if self.adding() {
-            self.catalog_query = query.to_owned();
-        } else {
-            self.query = query.to_owned();
+        match &mut self.pane {
+            Pane::Catalog(view) | Pane::Confirm(_, Some(view)) => view.query = query.to_owned(),
+            _ => self.query = query.to_owned(),
         }
         self.refilter();
     }
 
     fn refilter(&mut self) {
         let query = self.query().trim().to_lowercase();
-        if self.adding() {
-            self.catalog_matches = self.catalog.as_ref().map(|r| r.index.holding(&query));
+        if let Pane::Catalog(view) | Pane::Confirm(_, Some(view)) = &mut self.pane {
+            view.matches = self.catalog.as_ref().map(|r| r.index.holding(&query));
         } else if let Some(stock) = &mut self.items {
             let matches = stock.rows.index.holding(&query);
             let mut visible = Vec::with_capacity(matches.len() + 1);
@@ -594,11 +609,11 @@ impl Inventory {
     }
 
     pub fn catalog_bag(&self) -> Option<&Bag> {
-        self.catalog_bag.as_ref()
+        self.catalog_view()?.bag.as_ref()
     }
 
     pub fn destination(&mut self, bag: Option<Bag>) {
-        if let Pane::Confirm(review) = &mut self.pane {
+        if let Pane::Confirm(review, _) = &mut self.pane {
             review.revise(|review| {
                 let Change::Add(_, _, selected) = Arc::make_mut(&mut review.change) else {
                     return Changed::No;
@@ -624,7 +639,7 @@ impl Inventory {
 
     pub fn visible(&self) -> usize {
         if self.adding() {
-            self.catalog_matches.as_ref().map_or(0, Shown::len)
+            self.catalog_matches().map_or(0, Shown::len)
         } else {
             self.items.as_ref().map_or(0, |stock| stock.visible.len())
         }
@@ -632,11 +647,11 @@ impl Inventory {
 
     pub fn row(&self, at: usize) -> Option<Change> {
         Some(if self.adding() {
-            let i = self.catalog_matches.as_ref()?.at(at)?;
+            let i = self.catalog_matches()?.at(at)?;
             Change::Add(
                 self.catalog.as_ref()?.entries[i].clone(),
                 1,
-                self.catalog_bag.clone(),
+                self.catalog_bag().cloned(),
             )
         } else {
             let stock = self.items.as_ref()?;
@@ -689,7 +704,7 @@ impl Inventory {
         if reply.is_err() {
             self.next = Some(Instant::now() + Duration::from_secs(60));
             if self.adding() {
-                self.show(Pane::Items);
+                self.pane = Pane::Items;
             }
         }
         match reply {
@@ -718,7 +733,7 @@ impl Inventory {
                 self.error = None;
                 if let Some(result) = result {
                     if result.is_err() && self.adding() {
-                        self.show(Pane::Items);
+                        self.pane = Pane::Items;
                     }
                     self.result = Some(result);
                 }
@@ -772,11 +787,10 @@ impl Reader {
     }
 
     pub fn open_catalog(&mut self, session: Session, ctx: &StateContext, bag: Option<Bag>) -> bool {
-        if !matches!(self.inventory.pane(), Pane::Items) || self.inventory_blocked().is_some() {
+        if !self.inventory.browsing_items() || self.inventory_blocked().is_some() {
             return false;
         }
-        self.inventory.show(Pane::Catalog);
-        self.inventory.catalog_bag = bag;
+        self.inventory.enter_catalog(bag);
         if self.inventory.catalog.is_none() && !self.inventory.refreshing() {
             self.request_inventory(session, ctx, Request::Catalog);
         }
@@ -1040,7 +1054,7 @@ mod tests {
         inv.toggle(201);
         inv.toggle(202);
         inv.filter("Chalk");
-        inv.show(Pane::Catalog);
+        inv.enter_catalog(None);
         inv.confirm(Change::Add(rope, 1, None));
         let loose = inv.proposal().unwrap();
         inv.destination(Some(bag.clone()));
@@ -1061,7 +1075,7 @@ mod tests {
             rx: mpsc::channel().1,
         });
         inv.accept(reply);
-        assert!(matches!(inv.pane(), Pane::Items) && inv.query().is_empty());
+        assert!(matches!(&inv.pane, Pane::Items) && inv.query().is_empty());
         assert!(
             !inv.collapsed(201) && inv.collapsed(202),
             "expose only the uncertain destination"
@@ -1080,13 +1094,13 @@ mod tests {
         inv.adjust(rope.clone(), 0);
         assert_eq!(inv.adjustment(), Some((rope, 0)));
         inv.adjust(rope.clone(), rope.quantity);
-        assert!(matches!(inv.pane(), Pane::Items), "no change to send");
+        assert!(matches!(&inv.pane, Pane::Items), "no change to send");
         inv.adjust(rope.clone(), 7);
         // A stale stepper, menu or Back action cannot replace a pending count.
         let other = before.iter().find(|i| i.id == 11).unwrap();
         inv.adjust(other.clone(), 9);
         inv.confirm(Change::Remove(other.clone(), 1));
-        inv.leave_catalog();
+        inv.visit(Visit::LeaveCatalog);
         assert_eq!(inv.adjustment(), Some((rope, 7)));
         inv.toggle(201);
         inv.filter("Chalk");
@@ -1095,9 +1109,9 @@ mod tests {
             Some((rope, 7)),
             "a hidden item keeps its proposal"
         );
-        inv.hide();
+        inv.visit(Visit::Close);
         assert!(!inv.open());
-        inv.resume();
+        inv.visit(Visit::Resume);
         assert!(inv.open());
         assert_eq!(inv.query(), "Chalk");
         assert_eq!(inv.adjustment(), Some((rope, 7)));
@@ -1109,7 +1123,7 @@ mod tests {
             Some((rope, 7)),
             "a refresh preserves the original mapping"
         );
-        let Pane::Adjust(review) = inv.pane() else {
+        let Pane::Adjust(review) = &inv.pane else {
             panic!("expected a staged quantity")
         };
         let change = &review.change;
@@ -1142,7 +1156,7 @@ mod tests {
         inv.adjust(updated.clone(), 3);
         shop.write(1, &Change::Set(updated.clone(), 9)).unwrap();
         inv.accept(run(&mut shop, Request::Refresh, &gate));
-        assert!(matches!(inv.pane(), Pane::Items));
+        assert!(matches!(&inv.pane, Pane::Items));
         assert!(inv.result.unwrap().unwrap_err().contains("Rope changed"));
     }
 
@@ -1151,16 +1165,16 @@ mod tests {
         let mut shop = fixture::Shop::new(&["Rope", "Rope"]);
         let gate = Mutex::new(true);
         let mut inv = Inventory::default();
-        inv.show(Pane::Items);
+        inv.visit(Visit::Resume);
         inv.accept(run(&mut shop, Request::Refresh, &gate));
-        inv.show(Pane::Catalog);
+        inv.enter_catalog(None);
         inv.pending = Some(Pending {
             task: Request::Catalog,
             rx: mpsc::channel().1,
         });
         inv.accept(Err("No catalogue.".into()));
         assert!(
-            inv.error.is_none() && matches!(inv.pane(), Pane::Items),
+            inv.error.is_none() && matches!(&inv.pane, Pane::Items),
             "a catalogue error leaves removal available"
         );
         let first = inv.row(0).unwrap();
@@ -1178,7 +1192,7 @@ mod tests {
             "old entries do not confirm a pack"
         );
         let add = Change::Add(shop.catalog().unwrap()[0].clone(), 2, None);
-        inv.show(Pane::Catalog);
+        inv.enter_catalog(None);
         shop.lose_reply = true;
         inv.accept(run(&mut shop, Request::Send(1, add.into()), &gate));
         assert!(

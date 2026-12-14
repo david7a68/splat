@@ -52,7 +52,7 @@ pub enum ChangesOf {
 }
 
 /// How a change row's number changes, as its drop-down offers it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChangeHow {
     Same,
     Set,
