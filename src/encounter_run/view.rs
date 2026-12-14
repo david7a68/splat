@@ -1073,22 +1073,50 @@ impl Run {
         {
             messages.kept(shown.outcome(frame, |_| Said::new(words).into()));
         }
+        let problem = self.fight.saving.problem().map(|fault| fault.reason());
+        let same = self
+            .undo_refused()
+            .filter(|refusal| problem.as_ref() == Some(&refusal.reason()));
+        let same_refusal = same.is_some();
+        if let Some(words) = self.copy_failure.clone().and_then(outside_words) {
+            messages.outcome(FaultMessage::new(&RunFault::Error(words)));
+        }
         if disk {
-            if let Some(words) = self.copy_failure.clone().and_then(outside_words) {
-                messages.outcome(FaultMessage::new(&RunFault::Error(words)));
+            // A refused Undo and the conflict can have one cause. Keep both the
+            // conflict choices and Dismiss, which only ends the Undo's answer.
+            let words = if let Some(refusal) = same {
+                refusal.words()
+            } else {
+                problem.expect("a conflict has a cause")
+            };
+            let mut message = FaultMessage::new(&RunFault::DiskConflict(words))
+                .choice(Choice::new(
+                    MessageChoice::Choice("Save as a new file"),
+                    RunPress::SaveAsNew,
+                ))
+                .choice(Choice::new(
+                    MessageChoice::Lose("Replace the file with this fight"),
+                    RunPress::Replace,
+                ));
+            if same_refusal {
+                message = message.choice(Choice::new(
+                    MessageChoice::Dismiss(Lost::Nothing),
+                    RunPress::DismissRefusal,
+                ));
             }
-            // The run cannot save until the DM chooses, so this cannot be dismissed. The safe
-            // choice first; the one that loses the file's changes after it.
+            messages.outcome(message);
+        } else if !same_refusal
+            && let Some(words) = problem.or_else(|| {
+                self.folder_warning()
+                    .map(str::to_owned)
+                    .and_then(outside_words)
+            })
+        {
             messages.outcome(
-                FaultMessage::new(&RunFault::DiskConflict)
-                    .choice(Choice::new(
-                        MessageChoice::Choice("Save as a new file"),
-                        RunPress::SaveAsNew,
-                    ))
-                    .choice(Choice::new(
-                        MessageChoice::Lose("Replace the file with this fight"),
-                        RunPress::Replace,
-                    )),
+                FaultMessage::new(&RunFault::Error(words)).choice(Choice::new(
+                    MessageChoice::Dismiss(Lost::Nothing),
+                    RunPress::DismissSave,
+                )),
             );
         }
         if let Some(error) = self.error.as_deref().filter(|_| !disk) {
@@ -1130,7 +1158,9 @@ impl Run {
         // #1020: a refused Undo of a step says what was not undone, why and the next step,
         // until its attempt ends. A changed file also stops saving, so it stands beside that
         // fault, whose choices are its next step.
-        if let Some(refusal) = self.undo_refusal_message() {
+        if !(disk && same_refusal)
+            && let Some(refusal) = self.undo_refusal_message()
+        {
             messages.outcome(refusal.choice(Choice::new(
                 MessageChoice::Dismiss(Lost::Nothing),
                 RunPress::DismissRefusal,
@@ -1377,7 +1407,7 @@ impl Run {
         use crate::design::save_row::SaveWord;
         if self.strip().not_saved {
             SaveWord::NotSaved.status()
-        } else if !self.fight.dirty {
+        } else if !self.needs_save() {
             SaveWord::Saved.status()
         } else {
             SaveWord::Unsaved.status()
@@ -1468,7 +1498,9 @@ impl Run {
                 true
             }
             Err(error) => {
-                self.error = Some(error);
+                if self.save_problem().is_none() && self.folder_warning().is_none() {
+                    self.error = Some(error);
+                }
                 false
             }
         }
@@ -2420,6 +2452,7 @@ pub enum RunPress {
     SaveAsNew,
     Replace,
     DismissError,
+    DismissSave,
     /// Dismiss of a refused Continue fight or Undo of the ending.
     DismissRefusal,
     ToPackages,
@@ -2431,7 +2464,7 @@ pub enum RunPress {
 /// The run's faults in its footer. The kind decides the tone.
 enum RunFault {
     /// The run's file changed on disk: saving has stopped until the DM chooses.
-    DiskConflict,
+    DiskConflict(design::outcome::Sentence),
     /// The run's own error (a write, a stat block that cannot be read), in its own words.
     Error(design::outcome::Sentence),
     /// The saved Undo steps could not be read.
@@ -2446,7 +2479,7 @@ impl design::outcome::Fault for RunFault {
     fn severity(&self) -> design::outcome::Severity {
         use design::outcome::Severity;
         match self {
-            Self::DiskConflict => Severity::NotSaved,
+            Self::DiskConflict(_) => Severity::NotSaved,
             Self::Error(_) => Severity::CannotRead,
             Self::UndoUnread | Self::Carry(_) => Severity::NeedsFixing,
             Self::Refused(refusal) => match refusal.tone() {
@@ -2457,10 +2490,7 @@ impl design::outcome::Fault for RunFault {
     }
     fn cause(&self) -> design::outcome::Sentence {
         match self {
-            Self::DiskConflict => crate::sentence!(
-                "The fight file changed on disk. Splat stopped saving. Choose how to keep this fight."
-            ),
-            Self::Error(words) | Self::Carry(words) => words.clone(),
+            Self::DiskConflict(words) | Self::Error(words) | Self::Carry(words) => words.clone(),
             Self::Refused(refusal) => refusal.words(),
             Self::UndoUnread => crate::sentence!(
                 "Splat could not read this run’s saved Undo steps, so Undo starts again from here. No turn, HP or condition was lost."
@@ -3405,11 +3435,19 @@ mod tests {
     #[test]
     fn saving_wait_and_save_failure_have_distinct_statuses() {
         let mut run = super::super::tests::run();
-        run.fight.dirty = true;
+        run.changed();
         let status = run.save_status_value();
         assert_eq!(status.icon, icons::DRAFT);
         assert_eq!(status.color, colors().document.unsaved);
-        run.fight.disk_conflict = true;
+        run.run_command(Command::Tag(
+            0,
+            "x".repeat(super::super::start::TAG_LIMIT + 1),
+        ));
+        assert!(
+            run.error.is_some() && !run.strip().not_saved,
+            "a refused tag is not a save failure"
+        );
+        run.fixture_disk_conflict(true);
         let status = run.save_status_value();
         assert_eq!(status.word, "Not saved");
         assert_eq!(status.icon, icons::ERROR);

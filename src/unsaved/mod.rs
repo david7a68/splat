@@ -808,8 +808,13 @@ fn register(editor: Editor) -> Registration {
                     ));
                 }
                 if let Some(name) = app.encounters.run_not_saved() {
+                    let mut words = format!("Run \u{201c}{name}\u{201d} could not be saved.");
+                    if let Some(problem) = app.encounters.run().and_then(|run| run.save_problem()) {
+                        words.push(' ');
+                        words.push_str(&problem);
+                    }
                     rows.at(Close::Run).push((
-                        format!("Run \u{201c}{name}\u{201d} could not be saved."),
+                        words,
                         CloseWork::page(Page::Run, Decision).effect(Effect::Copy),
                     ));
                 }

@@ -56,8 +56,7 @@ impl Fight {
         Self {
             initiative: Initiative::default(),
             storage: None,
-            disk_conflict: false,
-            dirty: true,
+            saving: Saving::new(),
             state,
             history: Vec::new(),
             redo: Redo::None,
@@ -92,7 +91,7 @@ impl Fight {
     ) -> u64 {
         // The file holds the run from before the step only while no change waits to be saved.
         let file = match self.storage.as_ref().and_then(Storage::baseline) {
-            Some(bytes) if !self.dirty => Before::Exact(bytes.clone()),
+            Some(bytes) if !self.saving.pending() => Before::Exact(bytes.clone()),
             _ => Before::Rebuilt(Rebuilt::NotOnDisk),
         };
         let displaced = (self.history.len() == undo::LIMIT).then(|| self.displace_oldest());
@@ -516,7 +515,7 @@ impl Fight {
         }
         self.last_initiative = staged.initiative_edit;
         self.dm_steps += 1;
-        self.dirty = true;
+        self.save_step(SaveMove::Edit);
         id
     }
 }
@@ -839,52 +838,5 @@ impl Fight {
             *steps += 1;
             crate::design::memo::Changed::Yes
         });
-    }
-}
-
-impl Fight {
-    /// The one write of the run file, whole, through the one conditional write
-    /// (`file_batch::write`): only while the file holds the bytes the run last wrote or read (its
-    /// baseline; no file while it has none). `Ok(Some(words))`: on disk, but the system did not
-    /// confirm the folder. A changed file, or one that could not go back, marks the conflict.
-    /// The caller moves the baseline.
-    pub(super) fn write_run_file(&mut self, bytes: &[u8]) -> Result<Option<String>, WriteFault> {
-        // The one conditional write: it checks the very file it replaces (`file_batch`).
-        use splat_campaign::file_batch::{Refusal, Written, write};
-        let storage = self
-            .storage
-            .as_ref()
-            .ok_or_else(|| WriteFault::Failed("This run has no save location.".into()))?;
-        let parent = storage
-            .path
-            .parent()
-            .ok_or_else(|| WriteFault::Failed("Invalid run location".into()))?;
-        if !storage.root.is_dir() {
-            return Err(WriteFault::FolderGone);
-        }
-        fs::create_dir_all(parent).map_err(|e| {
-            WriteFault::Failed(splat_content::file_fault::on_make_folder(parent)(e))
-        })?;
-        let path = &storage.path;
-        let written = match write(path, storage.baseline().map(|bytes| &**bytes), bytes) {
-            Written::Done(()) => Ok(None),
-            // On disk: the caller moves the baseline, then shows the folder's fault.
-            outcome @ Written::Unsynced(..) => Ok(outcome.words(path)),
-            Written::Refused(Refusal::Changed | Refusal::Exists) => Err(WriteFault::Changed),
-            Written::Refused(refusal @ (Refusal::Unreadable(_) | Refusal::Io(_))) => {
-                Err(WriteFault::Failed(refusal.words(path)))
-            }
-            // Another file is kept beside; the run meets the file as it is now.
-            outcome @ Written::NotRestored { .. } => Err(WriteFault::NotRestored(
-                outcome.words(path).unwrap_or_default(),
-            )),
-        };
-        if matches!(
-            written,
-            Err(WriteFault::Changed | WriteFault::NotRestored(_))
-        ) {
-            self.disk_conflict = true;
-        }
-        written
     }
 }

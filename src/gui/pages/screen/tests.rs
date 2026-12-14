@@ -2315,13 +2315,6 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the file keeps the sync's bytes"
         );
         fs::write(&run_file, &saved).expect("the sync is undone outside");
-        shell.update_and_notify(|root| {
-            root.app
-                .encounters
-                .run_mut()
-                .expect("the run")
-                .fixture_disk_conflict(false);
-        });
         shell.click(&undo);
         assert_eq!(
             in_fight(&mut shell),
@@ -2349,9 +2342,9 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         fs::write(&run_file, saved).unwrap();
         shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().expect("the run");
-            run.fixture_disk_conflict(false);
             run.apply(crate::encounter_run::Command::Initiative(0, Some(3)))
                 .expect("an initiative");
+            run.save().expect("the sync was undone");
         });
         assert!(
             !painted(&mut shell).contains(&added),

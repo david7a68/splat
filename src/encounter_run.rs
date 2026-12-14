@@ -7,6 +7,9 @@ pub mod dock;
 pub use splat_campaign::encounter_run::effect;
 #[path = "encounter_run/fight.rs"]
 mod fight;
+#[path = "encounter_run/save.rs"]
+mod save;
+use save::{SaveMove, Saving};
 #[path = "encounter_run/loot.rs"]
 pub mod loot;
 #[path = "encounter_run/messages.rs"]
@@ -593,8 +596,7 @@ thread_local! {
 struct Fight {
     initiative: Initiative,
     storage: Option<Storage>,
-    disk_conflict: bool,
-    dirty: bool,
+    saving: Saving,
     state: State,
     /// The Undo steps, oldest first, each whole (`UndoStep`). A step joins or leaves only by
     /// `push_step`, `take_back` (with the step its push dropped), a sheet's update and the open.
@@ -880,9 +882,6 @@ const HALF_FOR: &str = ", half for ";
 /// The source at the start of an Undo step that a sheet made. A tight Undo gives it up before
 /// its target.
 const SHEET_SOURCE: &str = "D&D Beyond ";
-/// What a saved run may hold. A larger one does not open again.
-const DISK_CONFLICT: &str =
-    "The fight file changed on disk. Splat stopped saving. Choose how to keep this fight.";
 pub const MAX_FROM_SHEET: &str =
     "Maximum HP comes from the D&D Beyond sheet while sync is on. Stop sync to change it here.";
 /// What `Last:` says after a long rest fills a saved Setup's HP. It is no Undo step.
@@ -1890,7 +1889,7 @@ impl Run {
     /// A change of the run that is not a step: it waits to be saved, and no file's bytes from
     /// before it hold it, so every move from now on writes the run serialized.
     pub fn changed(&mut self) {
-        self.fight.dirty = true;
+        self.fight.save_step(SaveMove::Edit);
         self.fight.rebuild_all(Rebuilt::Changed);
     }
     /// Keep a step that the DM took, which counts as play.
@@ -2419,7 +2418,7 @@ impl Run {
             .fight
             .storage
             .as_ref()
-            .is_some_and(|storage| self.fight.dirty || storage.baseline().is_none())
+            .is_some_and(|storage| self.fight.saving.pending() || storage.baseline().is_none())
         {
             self.on_disk_first(
                 act.clone(),
@@ -2485,14 +2484,6 @@ impl Run {
             from_sheet: sheet,
         });
         self.saved_form_of(campaign, after, &steps)
-    }
-    /// The run file's baseline moves (`Storage::set_baseline`), with this run's join and
-    /// newest step.
-    fn baseline_moved(&mut self, bytes: Option<Bytes>) {
-        let newest = self.newest_step_id();
-        if let Some(storage) = self.fight.storage.as_mut() {
-            storage.set_baseline(bytes, &mut self.fight.plan_join, newest);
-        }
     }
     /// The Undo of a planned group's add, by its result's ticket, while its step is the newest:
     /// the run's one move (`travel`), which checks the run file, puts back the file's bytes
@@ -2699,7 +2690,7 @@ impl Run {
                 .get(&p.key)
                 .filter(|words| !words.is_empty());
             // Keep a submitted line until the run has actually saved.
-            if note.is_some() || !self.fight.dirty {
+            if note.is_some() || !self.fight.saving.pending() {
                 drafts.keep(&key, note.map(|words| (&p.notes, words)));
             }
             let setup = format!("{row}/initiative");
@@ -2761,10 +2752,10 @@ impl Run {
             drafts,
             &format!("{owner}/arrival"),
             &self.fight.state,
-            !self.fight.dirty,
+            !self.fight.saving.pending(),
         );
         let outcome = format!("{owner}/outcome");
-        if self.ended() && self.fight.dirty {
+        if self.ended() && self.fight.saving.pending() {
             return;
         }
         if !self.ended()
@@ -3346,7 +3337,7 @@ impl Run {
                     // The file still holds the step (the move writes after this), and holds the
                     // run whole while no change waits to be saved.
                     file: match self.fight.storage.as_ref().and_then(Storage::baseline) {
-                        Some(bytes) if !self.fight.dirty => Before::Exact(bytes.clone()),
+                        Some(bytes) if !self.fight.saving.pending() => Before::Exact(bytes.clone()),
                         _ => Before::Rebuilt(Rebuilt::NotOnDisk),
                     },
                 };
@@ -3379,7 +3370,7 @@ impl Run {
                     self.follow_turn();
                 }
                 self.notice = None;
-                self.fight.dirty = true;
+                self.fight.save_step(SaveMove::Edit);
                 self.error = None;
                 self.fight.last_initiative = None;
             }
@@ -3412,59 +3403,23 @@ impl Run {
         bytes: impl FnOnce(&Self, Uuid, &S) -> Result<Bytes, String>,
         publish: impl FnOnce(&mut Self, S),
     ) -> Result<Option<FileBytes>, crate::design::results::Refusal> {
-        use crate::design::results::{Cause, File, Folder, Recovery, Refusal, Step};
         let Some(campaign) = self.fight.storage.as_ref().map(|storage| storage.campaign) else {
             publish(self, staged);
             return Ok(None);
         };
-        let written = bytes(self, campaign, &staged)
-            .map_err(WriteFault::Failed)
-            .and_then(|bytes| {
-                let unsynced = self.fight.write_run_file(&bytes)?;
-                Ok((bytes, unsynced))
-            });
-        let (bytes, unsynced) = match written {
-            Ok(written) => written,
-            Err(fault) => {
-                let (cause, recovery) = match fault {
-                    WriteFault::Changed => (Cause::Changed(File::RunFile), Step::KeepRun),
-                    // Keep both file names with the run.
-                    WriteFault::NotRestored(words) => {
-                        self.error = Some(words);
-                        (Cause::Changed(File::RunFile), Step::KeepRun)
-                    }
-                    WriteFault::FolderGone => (
-                        Cause::FolderGone(Folder::Runs),
-                        Step::PutFolderBack(Folder::Runs),
-                    ),
-                    WriteFault::Failed(_) => (
-                        Cause::NotChanged(File::RunFile),
-                        Step::FixOutside(Folder::Runs),
-                    ),
-                };
-                return Err(Refusal::new(act, cause, Recovery::First(recovery)));
-            }
-        };
-        let kept = matches!(bytes, Bytes::Kept(_));
+        let receipt = self.fight.write(act, bytes(self, campaign, &staged))?;
         publish(self, staged);
-        self.baseline_moved(Some(bytes));
-        let written = self
+        // Exact bytes already held this state. A newly serialized move can leave
+        // work to save if publication changed the run again.
+        let pending = !matches!(receipt.bytes, Bytes::Kept(_)) && !self.is_held_in(&receipt.bytes);
+        self.fight.save_step(SaveMove::Written { receipt, pending });
+        self.copy_failure = None;
+        Ok(self
             .fight
             .storage
             .as_ref()
             .and_then(Storage::baseline)
-            .cloned()
-            .expect("the write moved the baseline");
-        // Exact bytes hold the run as it was when they were kept, with nothing waiting to be
-        // saved (`Before`), and the move made it that run again. New bytes are saved only when
-        // the run in memory is what they hold.
-        self.fight.dirty = !(kept || self.is_held_in(&written));
-        // On disk, but the folder was not confirmed: the run's own line says so, as after a
-        // save.
-        if unsynced.is_some() {
-            self.error = unsynced;
-        }
-        Ok(Some(written))
+            .cloned())
     }
     /// Undo keeps the last sheet confirmation, both in the file and on the roster.
     fn taken_back(&self) -> Option<State> {
@@ -3502,7 +3457,7 @@ impl Run {
             if let Some(cast) = self.casts.get(&step.id).cloned() {
                 self.resume_cast(cast);
             }
-            self.fight.dirty = true;
+            self.fight.save_step(SaveMove::Edit);
             self.error = None;
             self.fight.last_initiative = None;
         }
@@ -3604,12 +3559,8 @@ impl Run {
             .collect()
     }
     pub fn autosave(&mut self) {
-        if self.fight.dirty
-            && self.fight.storage.is_some()
-            && !self.fight.disk_conflict
-            && let Err(e) = self.save()
-        {
-            self.error = Some(e);
+        if self.needs_save() && self.fight.storage.is_some() && !self.has_disk_conflict() {
+            let _ = self.save();
         }
     }
     /// The first participant whose sync is in this state.
@@ -3636,7 +3587,7 @@ impl Run {
                 .any(crate::combat_sync::CombatSync::session_lost),
             unsent: self.stranded_names(),
             sync_error: self.first_sync_in(SyncState::Error).map(name),
-            not_saved: self.fight.disk_conflict || (self.fight.dirty && self.error.is_some()),
+            not_saved: self.fight.saving.not_saved(),
             running: self.fight.state.phase == Phase::Running,
             name: self.name.clone(),
         }
@@ -4291,10 +4242,8 @@ impl Run {
                 self.reconcile_sync_history(&before_sync, &sheet_indices, &choice_indices);
                 self.note_sync_changes(&from_sheet, &from_panel);
             }
-            if self.fight.storage.is_some()
-                && let Err(e) = self.save()
-            {
-                self.error = Some(e);
+            if self.fight.storage.is_some() {
+                let _ = self.save();
             }
         }
     }
@@ -4566,7 +4515,7 @@ impl Run {
 type SavedRun = splat_campaign::encounter_run::SavedRun;
 /// The step that joined a planned group from the DM screen, the group's name, and its run
 /// file: its path and the bytes of the add's own first save. Its Undo is any step's
-/// (`Run::moved_file`). Only `Run::baseline_moved` changes `saved` or ends the join for a
+/// (`Run::moved_file`). Only `Fight::save_step` changes `saved` or ends the join for a
 /// write of the file.
 struct PlanJoin {
     step: u64,
@@ -4616,19 +4565,6 @@ pub enum JoinRefused {
 /// A run's file form as the bytes Splat writes.
 fn file_bytes(saved: Result<SavedRun, String>) -> Result<Vec<u8>, String> {
     saved.and_then(|saved| serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string()))
-}
-
-/// Why a write of the run file did not happen (`Fight::write_run_file`).
-enum WriteFault {
-    /// The campaign's or the run's folder is gone.
-    FolderGone,
-    /// The file holds other bytes than the run last wrote or read.
-    Changed,
-    /// The system refused the read or the write, in its words.
-    Failed(String),
-    /// The file changed while Splat wrote it, and the other file could not go back: the words
-    /// name both paths.
-    NotRestored(String),
 }
 
 pub use storage::Storage;
@@ -4806,7 +4742,7 @@ impl Run {
     }
 
     pub fn needs_save(&self) -> bool {
-        self.fight.dirty
+        self.fight.saving.pending()
     }
     /// Say which encounter this run came from. Call it before the first save.
     pub fn came_from(&mut self, encounter: Uuid) {
@@ -4855,7 +4791,7 @@ impl Run {
         initiative: Initiative,
     ) -> Result<(), String> {
         self.fight.initiative = initiative;
-        self.fight.storage = Some(Storage::new(
+        self.fight.save_step(SaveMove::Open(Storage::new(
             directory.join(format!("{}.json", self.id)),
             directory
                 .ancestors()
@@ -4864,9 +4800,7 @@ impl Run {
                 .to_owned(),
             campaign,
             None,
-        ));
-        // A new file: a join of the old one ends.
-        self.baseline_moved(None);
+        )));
         self.save()
     }
     /// Set the campaign's inspiration rule, before the run is first saved.
@@ -5022,30 +4956,21 @@ impl Run {
         let Some(storage) = &self.fight.storage else {
             return Err("This run has no save location.".into());
         };
-        if !self.fight.dirty {
+        if !self.fight.saving.pending() {
             return Ok(());
         }
-        let bytes = file_bytes(self.saved_form(storage.campaign))?;
-        let unsynced = match self.fight.write_run_file(&bytes) {
-            Ok(unsynced) => unsynced,
-            Err(WriteFault::Changed) => return Err(DISK_CONFLICT.into()),
-            Err(WriteFault::FolderGone) => {
-                let root = self
-                    .fight
-                    .storage
-                    .as_ref()
-                    .map(|storage| storage.root.display());
-                return Err(format!(
-                    "Campaign or run folder is gone: {}. Edit the run folder before saving.",
-                    root.map(|root| root.to_string()).unwrap_or_default()
-                ));
-            }
-            Err(WriteFault::Failed(words) | WriteFault::NotRestored(words)) => return Err(words),
-        };
-        self.baseline_moved(Some(Bytes::New(bytes)));
-        self.fight.dirty = false;
+        let bytes = file_bytes(self.saved_form(storage.campaign)).map(Bytes::New);
+        let receipt = self
+            .fight
+            .write(crate::design::results::FailedAct::SaveRun, bytes)
+            .map_err(|refusal| refusal.words().to_string())?;
+        let warning = receipt.warning.clone();
+        self.fight.save_step(SaveMove::Written {
+            receipt,
+            pending: false,
+        });
         self.copy_failure = None;
-        unsynced.map_or(Ok(()), Err)
+        warning.map_or(Ok(()), Err)
     }
 }
 
@@ -5061,21 +4986,21 @@ impl Run {
         let read = match fs::read(&storage.path) {
             Ok(bytes) => Some(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(splat_content::file_fault::on_read(&storage.path)(e)),
+            Err(e) => {
+                let words = splat_content::file_fault::on_read(&storage.path)(e);
+                self.copy_failure = Some(words.clone());
+                return Err(words);
+            }
         };
-        self.baseline_moved(read.map(Bytes::New));
-        self.fight.disk_conflict = false;
-        self.fight.undo_refused = None;
-        self.fight.dirty = true;
+        self.fight
+            .save_step(SaveMove::Replace(read.map(Bytes::New)));
         self.error = None;
         self.save()
     }
     /// The file changed under this run, and the DM keeps both: this run gets a new file
     /// beside it, and the changed file stays as it is.
     pub fn save_as_new_run(&mut self) -> Result<(), String> {
-        let before = (self.fight.disk_conflict, self.fight.dirty);
         self.write_recovery_copy().map_err(|cause| {
-            (self.fight.disk_conflict, self.fight.dirty) = before;
             let directory = self
                 .path()
                 .and_then(std::path::Path::parent)
@@ -5085,7 +5010,6 @@ impl Run {
                 "Splat could not save a new file{directory}. {cause} Check the folder and try again."
             );
             self.copy_failure = Some(why.clone());
-            self.error = Some(why.clone());
             why
         })
     }
@@ -5126,7 +5050,9 @@ impl Run {
         );
         let old_path = std::mem::replace(&mut storage.path, path);
         let old_baseline = storage.baseline().cloned();
-        self.baseline_moved(None);
+        let before = self.fight.saving.clone();
+        let refused = self.fight.undo_refused.take();
+        self.fight.save_step(SaveMove::Copy);
         let old_id = std::mem::replace(&mut self.id, id);
         let old_recovery = self.recovery.clone();
         self.recovery.copied_from = Some(old_id);
@@ -5135,8 +5061,6 @@ impl Run {
         self.changed();
         match self.save() {
             Ok(()) => {
-                self.fight.disk_conflict = false;
-                self.fight.undo_refused = None;
                 self.error = None;
                 Ok(())
             }
@@ -5144,11 +5068,12 @@ impl Run {
                 let storage = self.fight.storage.as_mut().expect("storage was set above");
                 storage.path = old_path;
                 storage.hold = old_hold;
-                self.baseline_moved(old_baseline.map(Bytes::Kept));
+                self.fight
+                    .save_step(SaveMove::Rollback(before, old_baseline));
+                self.fight.undo_refused = refused;
                 self.id = old_id;
                 self.name = old_name;
                 self.recovery = old_recovery;
-                self.error = Some(error.clone());
                 Err(error)
             }
         }
@@ -5168,12 +5093,12 @@ impl Run {
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture_disk_conflict(&mut self, on: bool) {
-        self.fight.disk_conflict = on;
+        self.fight.save_step(SaveMove::Fixture(on));
     }
 
     /// A run with this set cannot be saved as it stands.
     pub fn has_disk_conflict(&self) -> bool {
-        self.fight.disk_conflict
+        self.fight.saving.blocked()
     }
     /// Why the run must stay open. Closing drops the worker, so anything it has not
     /// confirmed would be lost with no message.
@@ -5257,7 +5182,7 @@ impl Run {
                 run.fight.no_saved_undo = Some(UNDO_UNREAD_REASON);
                 run.fight.undo_unread = true;
                 run.fight.state.log.push(UNDO_UNREAD.into());
-                run.fight.dirty = true;
+                run.fight.save_step(SaveMove::Edit);
             }
         }
         Ok(run)
@@ -5292,13 +5217,12 @@ impl Run {
             Phase::Running => run.fight.state.order[run.fight.state.cursor],
             _ => 0,
         };
-        run.fight.storage = Some(Storage::new(
+        run.fight.save_step(SaveMove::Open(Storage::new(
             path.into(),
             path.parent().ok_or("Invalid run location")?.to_owned(),
             campaign,
             Some(bytes),
-        ));
-        run.fight.dirty = false;
+        )));
         run.rest_order = saved.rest_order;
         run.page.panel = panel;
         run.page.focus_amount = true;
@@ -5786,7 +5710,7 @@ impl Run {
         self.keep_own_step(before, (undo_label, target), false);
         self.notice_summary = None;
         self.fight.last_initiative = None;
-        self.fight.dirty = true;
+        self.fight.save_step(SaveMove::Edit);
         self.error = None;
         self.dock.reroll = None;
         Ok(())
@@ -7394,7 +7318,7 @@ mod tests {
         let time = |run: &mut Run| {
             let start = Instant::now();
             for _ in 0..20 {
-                run.fight.dirty = true;
+                run.fight.save_step(SaveMove::Edit);
                 run.save().unwrap();
             }
             start.elapsed() / 20
@@ -7609,6 +7533,96 @@ mod tests {
         (run, path, campaign)
     }
     #[test]
+    fn a_failed_restore_names_both_files_even_after_another_refusal() {
+        use splat_campaign::file_batch::Written;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut run, path, _) = saved_fight(dir.path());
+        let kept = path.with_file_name("displaced.json");
+        let fault = Fight::check_write(
+            &path,
+            Written::NotRestored {
+                kept: kept.clone(),
+                error: std::io::Error::other("restore failed"),
+            },
+        )
+        .unwrap_err();
+        let first = run
+            .fight
+            .refuse_write(crate::design::results::FailedAct::SaveRun, fault);
+        fs::write(&path, b"outside change").unwrap();
+        run.play(Command::Damage(0, 1));
+        run.undo();
+        let Err(JoinRefused::Typed(tile)) = run.join_from_plan(guard_group("Reserve", 1)) else {
+            panic!("the outside change refuses the addition");
+        };
+        let frame = crate::design::outcome::PaneFrame::new();
+        let footer = run
+            .run_messages(&frame, false)
+            .into_plain()
+            .iter()
+            .map(|line| line.words.clone())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let answers = [
+            first.words().to_string(),
+            run.save_problem().unwrap(),
+            run.undo_refused().unwrap().words().to_string(),
+            tile.words().to_string(),
+            footer,
+        ];
+        assert!(
+            answers.iter().all(|answer| [&path, &kept]
+                .iter()
+                .all(|file| answer.contains(file.file_name().unwrap().to_str().unwrap()))),
+            "both files in each answer: {answers:?}"
+        );
+    }
+
+    #[test]
+    fn the_tile_undo_and_save_share_the_file_error() {
+        use splat_campaign::file_batch::fail_read;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut run, path, _) = saved_fight(dir.path());
+        run.play(Command::Damage(0, 1));
+        fail_read(Some(&path));
+        let save = run.save().unwrap_err();
+        run.undo();
+        let tile = run.join_from_plan(guard_group("Reserve", 1));
+        fail_read(None);
+        let Err(JoinRefused::Typed(tile)) = tile else {
+            panic!("the file cannot be checked")
+        };
+        let undo = run.undo_refused().unwrap();
+        assert!(
+            save.contains(path.file_name().unwrap().to_str().unwrap())
+                && run.save_problem().as_deref() == Some(&save)
+                && [undo, &tile]
+                    .iter()
+                    .all(|answer| answer.words().as_str().ends_with(&save)),
+            "one file diagnosis: {save}, {undo:?}, {tile:?}"
+        );
+    }
+
+    #[test]
+    fn a_folder_warning_survives_an_edit_until_the_next_write() {
+        use splat_campaign::file_batch::fail_folder_sync;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut run, _, _) = saved_fight(dir.path());
+        run.play(Command::Damage(0, 1));
+        fail_folder_sync(true);
+        run.autosave();
+        fail_folder_sync(false);
+        let written = !run.needs_save() && !run.strip().not_saved;
+        run.play(Command::Next);
+        let waiting = run.needs_save() && run.folder_warning().is_some();
+        run.autosave();
+        assert!(
+            written && waiting && !run.needs_save() && run.folder_warning().is_none(),
+            "a written warning stays through an edit"
+        );
+    }
+
+    #[test]
     fn a_run_saved_before_undo_was_kept_still_opens() {
         let dir = tempfile::tempdir().unwrap();
         let (run, path, campaign) = saved_fight(dir.path());
@@ -7783,7 +7797,7 @@ mod tests {
         while run.fight.history.len() > steps.min(undo::LIMIT) - 3 {
             run.undo();
         }
-        run.fight.dirty = true;
+        run.fight.save_step(SaveMove::Edit);
         run.save().unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(
@@ -8164,7 +8178,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let compact = serde_json::to_vec(&value).unwrap();
         fs::write(&path, &compact).unwrap();
-        run.baseline_moved(Some(Bytes::New(compact.clone())));
+        run.fight.save_step(SaveMove::Read(compact.clone()));
         let roster = run.fight.state.participants.len();
         let ticket = |run: &Run| run.newest_step_result().unwrap().ticket_for_caller_test();
 
@@ -8198,9 +8212,12 @@ mod tests {
         assert!(run.plan_join_result().is_none(), "no result says Added");
         // The sync's change goes back: the file holds the run's own bytes again.
         fs::write(&path, &compact).unwrap();
-        run.fight.disk_conflict = false;
 
         run.join_from_plan(guard_group("Reserve", 2)).unwrap();
+        assert!(
+            !run.strip().not_saved,
+            "the written retry ends the conflict"
+        );
         assert_eq!(
             Run::open(&path, campaign)
                 .unwrap()
@@ -8285,7 +8302,7 @@ mod tests {
         value["synced_by"] = "a sync tool".into();
         let synced = serde_json::to_vec_pretty(&value).unwrap();
         fs::write(&new_path, &synced).unwrap();
-        run.baseline_moved(Some(Bytes::New(synced)));
+        run.fight.save_step(SaveMove::Read(synced));
         run.join_from_plan(guard_group("Reserve", 1)).unwrap();
         let joined = ticket(&run);
         assert!(run.follow_prep(encounter, "The ford is low now."));
@@ -8341,7 +8358,7 @@ mod tests {
             serde_json::from_slice(&fs::read(&new_path).unwrap()).unwrap();
         let full = serde_json::to_vec(&value).unwrap();
         fs::write(&new_path, &full).unwrap();
-        run.baseline_moved(Some(Bytes::New(full.clone())));
+        run.fight.save_step(SaveMove::Read(full.clone()));
         let oldest = run.fight.history[0].label.clone();
         run.join_from_plan(guard_group("Reserve", 1)).unwrap();
         assert_eq!(run.fight.history.len(), undo::LIMIT);
@@ -8400,6 +8417,18 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), external);
         assert!(run.needs_save());
         assert!(run.strip().not_saved);
+
+        let original = run.fight.storage.as_ref().unwrap().baseline().unwrap();
+        fs::write(&path, &**original).unwrap();
+        run.save().unwrap();
+        let written = fs::read(&path).unwrap();
+        run.play(Command::Damage(0, 1));
+        run.autosave();
+        assert_ne!(
+            fs::read(&path).unwrap(),
+            written,
+            "a written retry resumes autosave"
+        );
     }
     #[test]
     fn keeping_this_run_replaces_the_changed_file_and_saving_works_again() {
@@ -8983,7 +9012,7 @@ mod tests {
         let (campaign, encounter) = (Uuid::new_v4(), Uuid::new_v4());
         let mut run = started_run_in(dir.path(), campaign);
         run.came_from(encounter);
-        run.fight.dirty = true;
+        run.fight.save_step(SaveMove::Edit);
         run.save().unwrap();
         let saved = Run::list(dir.path(), campaign).unwrap().runs;
         assert_eq!(saved[0].source, Some(encounter));
@@ -9153,7 +9182,7 @@ mod tests {
 
     /// Through the file, as a close and reopen does. Anything only in memory is gone.
     fn close_and_reopen(run: &mut Run, campaign: Uuid) -> Run {
-        run.fight.dirty = true;
+        run.fight.save_step(SaveMove::Edit);
         run.save().unwrap();
         Run::open(run.path().unwrap(), campaign).unwrap()
     }
@@ -9382,7 +9411,7 @@ mod tests {
         linked(&mut run, 0, "11");
         let max = run.fight.state.participants[0].max_hp.unwrap();
         let campaign = stored(&mut run, dir.path());
-        run.fight.dirty = true;
+        run.fight.save_step(SaveMove::Edit);
         run.save().unwrap();
         let path = run.path().unwrap().to_path_buf();
         as_older_save(&path, None);
@@ -10086,7 +10115,7 @@ mod tests {
         let (dir, mut run, _, _, campaign) = run_with_changed_file();
         run.keep_this_run().unwrap();
         run.name = "Ambush · saved 03:00:00 (2)".into();
-        run.fight.dirty = true;
+        run.fight.save_step(SaveMove::Edit);
         run.save().unwrap();
         let path = run.path().unwrap().to_path_buf();
         let bytes = fs::read(&path).unwrap();
@@ -10757,16 +10786,16 @@ mod tests {
             run.fight.state.phase.clone(),
         );
         assert!(state.0.is_some() && state.1.contains(&Condition::from("Prone")));
-        run.fight.dirty = false;
+        run.fight.save_step(SaveMove::Clean);
         assert!(!run.follow_prep(Uuid::new_v4(), "Other words."));
         assert_eq!(run.prep().0, "Ash falls.");
-        assert!(!run.fight.dirty);
+        assert!(!run.fight.saving.pending());
         assert!(run.follow_prep(encounter, "The bridge groans.\n"));
         let (prep, technical) = run.prep();
         assert_eq!(prep, "The bridge groans.");
         assert!(technical.unwrap().contains("roster: []"));
         assert!(
-            run.fight.dirty,
+            run.fight.saving.pending(),
             "the run file is written with the new words"
         );
         assert_eq!(
@@ -11430,7 +11459,7 @@ mod tests {
             *said = fact;
         }
         if let Some(run) = run.as_mut() {
-            run.fight.dirty = true;
+            run.fight.save_step(SaveMove::Edit);
             run.save().unwrap();
         }
         if book.unreadable().is_none() {

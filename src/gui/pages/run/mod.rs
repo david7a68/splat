@@ -500,7 +500,9 @@ fn save_status(run: &Run) -> impl IntoElement {
         || value.word.to_owned(),
         |copy| format!("{} · {copy}", value.word),
     );
-    let hover = run.path().map(|path| path.display().to_string());
+    let hover = run
+        .save_problem()
+        .or_else(|| run.path().map(|path| path.display().to_string()));
     let shown = kit::Status::new(value.icon, word, theme::color(value.color));
     let mut element = div()
         .id("run-save-status")
