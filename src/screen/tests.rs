@@ -382,7 +382,9 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
             Ok(Committed::Written)
         );
     }
-    for seed in 1..=60_u64 {
+    // Keep the original walks, then exercise more occupied cells. A resize
+    // that stops exactly at its starting edge produces no release to count.
+    for seed in 1..=120_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let (dir, mut screen) = following();
         let path = dir.path().join(FILE);
@@ -626,8 +628,8 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         remeasured += 1;
                         continue;
                     }
-                    // Half the time over a cell of another tile of the grid shown: a resize meets
-                    // a tile in its way there (`Grid::reach` stops it), a move meets taken cells.
+                    // Aim half the first walks and all the extra walks at a neighbour
+                    // when one exists. The reach must stop the resize before it.
                     let others: Vec<Place> = mode.drag().map_or_else(Vec::new, |drag| {
                         shown
                             .tiles()
@@ -636,7 +638,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                             .map(|(_, tile)| tile.place)
                             .collect()
                     });
-                    let cell = if !others.is_empty() && dice.roll(2) == 0 {
+                    let cell = if !others.is_empty() && (seed > 60 || dice.roll(2) == 0) {
                         let place = others[dice.roll(others.len() as u64) as usize];
                         let span = place.span();
                         Cell {

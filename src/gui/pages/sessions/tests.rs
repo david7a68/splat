@@ -7793,7 +7793,10 @@ fn discarded_npc_layout() {
     assert_eq!(views.tall.1, views.full_4k.1);
     // The first session has no comparison. Its draft takes the width of
     // a single column once there is room for the full measure.
-    let measure = crate::gui::theme::LIST_MEASURE - super::note::splitter_gutter();
+    // The probe runs inside the input frame’s two hairlines.
+    let measure = crate::gui::theme::LIST_MEASURE
+        - super::note::splitter_gutter()
+        - crate::gui::theme::HAIRLINE_WIDTH * 2.;
     assert!(views.minimum.0 < views.compact.0);
     assert_eq!(views.minimum.0, views.narrow.0);
     for width in [
