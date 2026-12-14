@@ -58,7 +58,7 @@ impl NoteDraft {
             Self::Session(session) => (root.app.sessions.gv_selected() == Some(session))
                 .then(|| root.app.sessions.gv_note_headings())
                 .flatten(),
-            Self::World { campaign, id } => world_texts(root).headings(campaign, id),
+            Self::World { campaign, id } => root.app.world_notes.texts().headings(campaign, id),
         }
     }
 
@@ -80,7 +80,7 @@ impl NoteDraft {
                 .then(|| crate::gui::pages::sessions::note_edited(root, edit, base, cx))
                 .flatten(),
             Self::World { campaign, id } => {
-                let applied = world_texts(root).edit(
+                let applied = root.app.world_notes.texts().edit(
                     campaign,
                     id,
                     crate::world::texts::Place::World,
@@ -109,7 +109,12 @@ impl NoteDraft {
                 .then(|| crate::gui::pages::sessions::note_stepped(root, back, cx))
                 .flatten(),
             Self::World { campaign, id } => {
-                world_texts(root).step(campaign, id, crate::world::texts::Place::World, back);
+                root.app.world_notes.texts().step(
+                    campaign,
+                    id,
+                    crate::world::texts::Place::World,
+                    back,
+                );
                 cx.notify();
                 self.snapshot(root)
             }
@@ -124,7 +129,7 @@ impl NoteDraft {
                     root.app.sessions.gv_note_own(words, caret);
                 }
             }
-            Self::World { campaign, id } => world_texts(root).own(
+            Self::World { campaign, id } => root.app.world_notes.texts().own(
                 campaign,
                 id,
                 crate::world::texts::Place::World,
@@ -142,15 +147,9 @@ impl NoteDraft {
                     root.app.sessions.gv_save_note();
                 }
             }
-            Self::World { campaign, id } => world_texts(root).save_now(campaign, id),
+            Self::World { campaign, id } => root.app.world_notes.texts().save_now(campaign, id),
         }
     }
-}
-
-/// The app's one store of world note drafts: World's reader's, which Lookup's reader shares
-/// (`world::texts`).
-fn world_texts(root: &SplatRoot) -> crate::world::texts::Texts {
-    root.app.world_page.reader.texts().clone()
 }
 
 /// A note a tile shows, by what holds its words: its one draft, or the index (a note Splat does
@@ -447,11 +446,14 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
                     at,
                 };
             }
-            let view =
-                match world_texts(root).view(&campaign, item, crate::world::texts::Place::World) {
-                    Ok(view) => view,
-                    Err(error) => return Source::Stop(Stop::Unreadable(error)),
-                };
+            let view = match root.app.world_notes.texts().view(
+                &campaign,
+                item,
+                crate::world::texts::Place::World,
+            ) {
+                Ok(view) => view,
+                Err(error) => return Source::Stop(Stop::Unreadable(error)),
+            };
             if let crate::world::texts::TextState::Conflict { .. } = view.state {
                 return Source::Stop(Stop::WorldConflict(name));
             }
@@ -1269,7 +1271,7 @@ fn editing(
     handle.follow(&snapshot, window, cx);
     let focused = handle.focused(window, cx);
     if let (true, NoteDraft::World { campaign, id }) = (focused, draft) {
-        world_texts(root).writing(campaign, id);
+        root.app.world_notes.texts().writing(campaign, id);
     }
     let scroll = scroll_for(
         root,

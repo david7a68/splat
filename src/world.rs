@@ -3604,24 +3604,22 @@ pub struct Held {
     /// The kept results with an Undo, one of each kind (`Slot`), each with its order. A
     /// discarded draft's Undo holds the only copy of its words.
     results: kept::Kept,
-    /// The world entries' text drafts, the same store in both readers (`Reader::use_texts_of`):
-    /// the DM's typed words, and the one path of every World write (`texts::Texts::write`).
+    /// Both handles belong to the window, even when a reader resets.
     texts: texts::Texts,
-    /// The app's file renames, the same owner in both readers (`Reader::use_texts_of`).
     renames: rename_file::Renames,
     /// This reader's number: the reader that pressed a file rename takes its answer.
     number: u64,
 }
 
-impl Default for Held {
-    fn default() -> Self {
+impl Held {
+    fn new(texts: texts::Texts, renames: rename_file::Renames) -> Self {
         Self {
             log_fields: LogFields::default(),
             gone_log_lines: Vec::new(),
             dismissed: design::Results::default(),
             results: kept::Kept::default(),
-            texts: texts::Texts::new(),
-            renames: rename_file::Renames::default(),
+            texts,
+            renames,
             number: {
                 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -3638,7 +3636,6 @@ struct StatusDraft {
     name: String,
 }
 
-#[derive(Default)]
 pub struct Reader {
     /// What the reader holds for the DM across every reset (`Held`).
     held: Held,
@@ -4130,7 +4127,70 @@ impl Fault for ReaderFault {
     }
 }
 
+/// A reader with drafts of its own, for a test without a window. A window binds its readers
+/// (`texts::WorldNotes::reader`), so the app's build has no reader with a second store.
+#[cfg(any(test, feature = "test-support"))]
+impl Default for Reader {
+    fn default() -> Self {
+        texts::WorldNotes::default().reader()
+    }
+}
+
 impl Reader {
+    fn new(texts: texts::Texts, renames: rename_file::Renames) -> Self {
+        Self {
+            held: Held::new(texts, renames),
+            showing: None,
+            linked_reminder: None,
+            focus_text: None,
+            status: Default::default(),
+            status_editing: false,
+            status_select: false,
+            status_start: Default::default(),
+            showing_name: Default::default(),
+            status_drafts: Default::default(),
+            edits: Default::default(),
+            form_focused: false,
+            compact: false,
+            other_types: Default::default(),
+            adding: Default::default(),
+            picker: None,
+            kept: None,
+            disk_checked: None,
+            error: None,
+            group_fault: None,
+            group_error: false,
+            group_error_unread_file: false,
+            many: Default::default(),
+            many_heading: None,
+            place_choices_open: None,
+            heading_document: None,
+            heading: None,
+            join: None,
+            start_fight: None,
+            add_to_fight: None,
+            run_owner: None,
+            add_refusal: None,
+            start_blocked: None,
+            beside_editor: false,
+            open_timeline: None,
+            sides: Default::default(),
+            in_run: Default::default(),
+            select_run: None,
+            played: None,
+            day: None,
+            edited_elsewhere: Default::default(),
+            logs_elsewhere: Default::default(),
+            logs_elsewhere_from: 0,
+            form_shown_elsewhere: None,
+            form_drawn: None,
+            prose: None,
+            loop_words: None,
+            #[cfg(any(test, feature = "test-support"))]
+            hold_rename: false,
+        }
+    }
+
     /// The world entries' text drafts this reader writes through (`texts::Texts`).
     pub fn texts(&self) -> &texts::Texts {
         &self.held.texts
@@ -4155,16 +4215,6 @@ impl Reader {
     /// A choice about a world entry's text could not be made: why, in the footer.
     pub fn text_refused(&mut self, error: String) {
         self.error = Some(error);
-    }
-
-    /// Use `other`'s text drafts and file renames, so the two readers hold one draft per note
-    /// and one rename. The frame logic calls it each frame; it changes nothing once they share.
-    pub fn use_texts_of(&mut self, other: &Reader) {
-        if !self.held.texts.same(&other.held.texts) {
-            self.held.texts = other.held.texts.clone();
-        }
-        // A handle: the clone is the same owner.
-        self.held.renames = other.held.renames.clone();
     }
 
     /// The run refused `Add to fight` for `entry`: its reason waits in the footer, owned by the
@@ -7352,9 +7402,9 @@ mod tests {
         let (dir, campaign, index) = made(2);
         let item = &index.items[index.at_path("Broken.md").unwrap()];
         let other = &index.items[index.at_path("Link 0.md").unwrap()];
-        let mut a = Reader::default();
-        let mut b = Reader::default();
-        b.use_texts_of(&a);
+        let notes = texts::WorldNotes::default();
+        let mut a = notes.reader();
+        let mut b = notes.reader();
         // A sync edits A's note after the index on screen read it, before the press.
         append(&dir.path().join("Broken.md"), "An edit before the press.\n");
         let (made_plan, go) = a.hold_next_rename_check();
@@ -7569,7 +7619,8 @@ mod tests {
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];
         let path = dir.path().join(&item.entry.path);
-        let mut reader = Reader::default();
+        let owner = texts::WorldNotes::default();
+        let mut reader = owner.reader();
         let texts = reader.texts().clone();
         let words = texts.view(&campaign, item, Place::World).unwrap().words;
         let read_only = |on: bool| {
@@ -7838,9 +7889,8 @@ mod tests {
         let mut reader = Reader {
             played: Some("[[Northern Watch]]".into()),
             day: Some(3),
-            ..Default::default()
+            ..owner.reader()
         };
-        reader.held.texts = texts.clone();
         texts.view(&campaign, item(salt), world).unwrap();
         texts.edited(campaign.id, salt, world, "My tide times.");
         let outside = fields::patch(

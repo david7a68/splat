@@ -58,3 +58,73 @@ fn applied_changes_reload_the_catalogue_and_failures_are_shown() {
         app.campaign_content
     });
 }
+
+#[test]
+fn each_window_has_one_world_store_before_and_after_routing() {
+    use world::texts::{Place, STORES_MADE};
+    let temp = tempfile::tempdir().unwrap();
+    let window = World::build(
+        temp.path(),
+        &temp.path().join("cache"),
+        "world-store",
+        Seed::Campaign,
+    )
+    .unwrap();
+    let start = STORES_MADE.get();
+    let mut app = window.app();
+    app.restore();
+    let campaign = app.campaigns.active_campaign().unwrap();
+    let id = world::create_entry(&campaign, "Harbour", &world::WorldType::NPC).unwrap();
+    let index = lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+    let item = &index.items[index.position(id).unwrap()];
+    let texts = app.lookup.reader.texts();
+    texts.view(&campaign, item, Place::Lookup).unwrap();
+    texts.edited(campaign.id, id, Place::Lookup, "From Lookup");
+    let observe = |app: &Splat| {
+        let hosts = [
+            Some(app.world_notes.texts()),
+            Some(app.world_page.reader.texts()),
+            Some(app.lookup.reader.texts()),
+            app.library.world_texts(),
+            app.encounters.world_texts(),
+        ];
+        let drafts = hosts.map(|host| {
+            host.filter(|texts| texts.unsaved_at(id, Place::Lookup))
+                .and_then(|texts| texts.words_of(campaign.id, id))
+        });
+        (STORES_MADE.get() - start, drafts)
+    };
+    let before = observe(&app);
+    let ctx = StateContext::new();
+    for _ in 0..2 {
+        app.route(&ctx);
+        app.world_page.follow_campaign(campaign.id);
+        app.begin_draw();
+        app.world_notes
+            .texts()
+            .view(&campaign, item, Place::World)
+            .unwrap();
+    }
+    let after = observe(&app);
+    let mut other = window.app();
+    let isolated = observe(&other);
+    app.collect_drafts(&mut Default::default(), &ctx);
+    app.recovery.campaign.as_mut().unwrap().save(None);
+    other.restore();
+    other.collect_drafts(&mut Default::default(), &ctx);
+    let recovered = observe(&other);
+    other.flush_for_close();
+    let words = || std::array::from_fn(|_| Some("From Lookup".to_owned()));
+    let clean = || std::array::from_fn(|_| None);
+    assert_eq!(
+        [before, after, isolated, recovered, observe(&other)],
+        [
+            (1, words()),
+            (1, words()),
+            (2, clean()),
+            (2, words()),
+            (2, clean())
+        ],
+        "one World store per window across the first frames"
+    );
+}

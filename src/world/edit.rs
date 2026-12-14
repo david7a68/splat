@@ -827,17 +827,18 @@ impl Reader {
         self.picker.is_some() || self.form_focused
     }
 
-    /// A new reader that keeps only what this one holds for the DM (`Held`): typed Log lines,
-    /// the words of those whose entry is gone or that the DM dismissed, and the kept results.
-    pub fn keep_log_lines(mut old: Self) -> Self {
-        Self {
-            held: std::mem::take(&mut old.held),
-            ..Self::default()
-        }
+    fn reset_view(&mut self) -> Self {
+        let mut next = Self::new(self.held.texts.clone(), self.held.renames.clone());
+        std::mem::swap(&mut self.held, &mut next.held);
+        next
     }
 
-    /// Start again with nothing on show. Unsaved changes stay: edit forms, and all the reader
-    /// holds for the DM (`Held`).
+    /// A campaign change keeps the reader's Log lines and results.
+    pub fn keep_log_lines(&mut self) {
+        *self = self.reset_view();
+    }
+
+    /// Start again with nothing on show. Unsaved changes stay.
     pub fn clear(&mut self) {
         self.keep_status();
         *self = Self {
@@ -845,8 +846,7 @@ impl Reader {
             other_types: std::mem::take(&mut self.other_types),
             adding: std::mem::take(&mut self.adding),
             edits: std::mem::take(&mut self.edits),
-            held: std::mem::take(&mut self.held),
-            ..Self::default()
+            ..self.reset_view()
         };
     }
 

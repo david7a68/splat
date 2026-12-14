@@ -780,6 +780,7 @@ mod tests {
         note: Note,
         bytes: String,
         files: Files,
+        notes: crate::world::texts::WorldNotes,
         world: Reader,
         lookup: Reader,
     }
@@ -802,9 +803,9 @@ mod tests {
             fs::write(campaign.path.join(made.relative), &bytes).unwrap();
             let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
             let note = Note::of(&index, made.id).unwrap();
-            let world = Reader::default();
-            let mut lookup = Reader::default();
-            lookup.use_texts_of(&world);
+            let notes = crate::world::texts::WorldNotes::default();
+            let world = notes.reader();
+            let lookup = notes.reader();
             Self {
                 _dir: dir,
                 campaign,
@@ -812,6 +813,7 @@ mod tests {
                 note,
                 bytes,
                 files: Files::default(),
+                notes,
                 world,
                 lookup,
             }
@@ -888,8 +890,15 @@ mod tests {
             .open_log(case.campaign.id, case.note.id, "Rok", "Unsent");
         case.kept("unsaved");
         assert!(case.lookup.unsaved(case.note.id));
-        case.lookup = Reader::default();
-        case.lookup.use_texts_of(&case.world);
+        case.lookup = case.notes.reader();
+        case.lookup
+            .texts()
+            .set_rename(case.campaign.id, case.note.id, Some("New name".into()));
+        case.start_delete();
+        case.kept("unsaved name");
+        case.notes
+            .texts()
+            .set_rename(case.campaign.id, case.note.id, None);
         case.start_delete();
         let mut permissions = fs::metadata(case.path()).unwrap().permissions();
         let original = permissions.clone();
@@ -942,12 +951,13 @@ mod tests {
             case.files.type_name("../Outside");
             assert!(case.files.form().unwrap().path(&case.index).is_err());
             let mut drafts = splat_content::recovery::Drafts::new(Some(case.campaign.id));
-            case.world.texts().recover(&mut drafts, &case.campaign);
+            case.notes.texts().recover(&mut drafts, &case.campaign);
             drafts.restart();
             case.files = Files::default();
-            case.world = Reader::default();
-            case.lookup.use_texts_of(&case.world);
-            case.world.texts().recover(&mut drafts, &case.campaign);
+            case.notes = Default::default();
+            case.world = case.notes.reader();
+            case.lookup = case.notes.reader();
+            case.notes.texts().recover(&mut drafts, &case.campaign);
             assert!(case.files.form().is_none() && !case.files.checking());
             case.files.rename(case.note.clone(), case.world.texts());
             assert_eq!(case.files.form().unwrap().words, "../Outside");

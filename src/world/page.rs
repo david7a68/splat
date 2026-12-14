@@ -423,7 +423,6 @@ impl design::results::Kept for DiscardedForm {
     }
 }
 
-#[derive(Default)]
 pub struct WorldPage {
     search: String,
     selected: Option<Uuid>,
@@ -709,7 +708,57 @@ struct BrokenDetail {
     hover: String,
 }
 
+/// For a test without a window (`world::Reader`'s default).
+#[cfg(test)]
+impl Default for WorldPage {
+    fn default() -> Self {
+        Self::with_world_notes(&Default::default())
+    }
+}
+
 impl WorldPage {
+    pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
+        Self {
+            search: Default::default(),
+            selected: None,
+            reader: notes.reader(),
+            creations: Default::default(),
+            files: Default::default(),
+            ask_lookup: None,
+            reload: Default::default(),
+            new: None,
+            kept_forms: Default::default(),
+            discarded_forms: Default::default(),
+            repair: None,
+            kept_repairs: Default::default(),
+            campaign: None,
+            held: Default::default(),
+            card_error: None,
+            kept_generated: false,
+            results: Default::default(),
+            error: None,
+            repaired: None,
+            lookup_kept: false,
+            lookup_npc: None,
+            view: Default::default(),
+            checks: None,
+            kept_empty: Default::default(),
+            broken_details: Default::default(),
+            ticks: Default::default(),
+            discarded_answers: Default::default(),
+            answer: None,
+            show_resolved: false,
+            question_page: 0,
+            connection_start: Default::default(),
+            problem_pages: Default::default(),
+            tick_error: None,
+            groups: None,
+            lists: Default::default(),
+            reveal: None,
+            list_visit: 0,
+        }
+    }
+
     /// Restoring never creates a note or saves a repair. A held NPC stays in its row
     /// when the DM was also working on a new note.
     pub fn recover(
@@ -916,7 +965,7 @@ impl WorldPage {
             self.repair = None;
             self.kept_repairs.clear();
             // Typed Log lines are kept, by campaign; the switch guard counts them as unsaved.
-            self.reader = Reader::keep_log_lines(std::mem::take(&mut self.reader));
+            self.reader.keep_log_lines();
             self.move_held(HeldMove::Drop);
             // The ticks' store keeps them: each shows only in its own campaign (`TickOwner`), and
             // a campaign change is none of a tick's end events.
@@ -2920,10 +2969,10 @@ mod tests {
         let (campaign, index) = held_npc_campaign(dir.path());
         let rook = splat::character::stable_id("NPCs/Rook.md");
         let item = &index.items[index.position(rook).unwrap()];
-        let world = WorldPage::default();
-        let mut lookup = Reader::default();
+        let notes = crate::world::texts::WorldNotes::default();
+        let world = WorldPage::with_world_notes(&notes);
+        let mut lookup = notes.reader();
         lookup.compact = true;
-        lookup.use_texts_of(&world.reader);
         assert!(!world.reader.has_unsaved_edits());
         let texts = world.reader.texts().clone();
         let words = texts

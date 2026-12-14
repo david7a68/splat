@@ -4441,7 +4441,6 @@ impl LinkVisit {
     }
 }
 
-#[derive(Default)]
 pub struct Lookup {
     /// The side panel is open: the DM opened Lookup beside the page. While Lookup is drawn in a
     /// tile ([`Place::Tile`]) it stays as the DM left it, so a page without the tile shows the
@@ -4628,7 +4627,59 @@ impl FilesSeen {
     }
 }
 
+/// For a test without a window (`world::Reader`'s default).
+#[cfg(any(test, feature = "test-support"))]
+impl Default for Lookup {
+    fn default() -> Self {
+        Self::with_world_notes(&Default::default())
+    }
+}
+
 impl Lookup {
+    pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
+        Self {
+            open: false,
+            host: Default::default(),
+            query: Default::default(),
+            search_context: None,
+            index: None,
+            pending: None,
+            next: Default::default(),
+            error: None,
+            scope: None,
+            current: None,
+            written: Default::default(),
+            written_at: Default::default(),
+            reading_written: None,
+            trail: Default::default(),
+            passage: 0,
+            next_passage: 0,
+            typed_shown: false,
+            waiting_for: None,
+            focus_search: Default::default(),
+            results_open: false,
+            show_all: false,
+            selected: None,
+            highlight: None,
+            arrowed: false,
+            open_in_library: None,
+            open_written: None,
+            library_draft: false,
+            campaign: None,
+            reader: notes.reader(),
+            create_error: None,
+            held: Default::default(),
+            generated_shown: false,
+            open_world_repair: None,
+            open_world_names: None,
+            files_changed: false,
+            checking: None,
+            files_checked: false,
+            view: Default::default(),
+            tracker_focus: None,
+        }
+    }
+
     /// Until the next index lands, Recent play still shows the last snapshot.
     pub fn updating_index(&self) -> bool {
         self.pending.is_some() || self.next != Changed::Nothing
@@ -4995,7 +5046,7 @@ impl Lookup {
                 }
                 // A copied note in the new campaign can have the same id. Its reader must
                 // start without the previous campaign's forms.
-                self.reader = Reader::keep_log_lines(std::mem::take(&mut self.reader));
+                self.reader.keep_log_lines();
             }
         }
     }

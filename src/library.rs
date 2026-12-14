@@ -294,9 +294,7 @@ enum PendingEntry {
 #[derive(Default)]
 pub struct Library {
     link_check: Option<LinkCheck>,
-    /// The app's one store of world texts (`world::texts`), which the frame logic hands over:
-    /// `Make NPC` writes its new note through it.
-    pub world_texts: Option<crate::world::texts::Texts>,
+    world_texts: Option<crate::world::texts::Texts>,
     /// The draft as last parsed, with its path. The editor needs the parse on every frame,
     /// and parsing a long note each time took most of the frame.
     draft_parse: Option<(String, crate::design::text_draft::DraftKey, ParsedDraft)>,
@@ -597,6 +595,18 @@ fn deleted_words(name: &str, users: &EntryUsers) -> Sentence {
 }
 
 impl Library {
+    pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
+        Self {
+            world_texts: Some(notes.texts().clone()),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn world_texts(&self) -> Option<&crate::world::texts::Texts> {
+        self.world_texts.as_ref()
+    }
+
     /// The typed outcome of the Library's kept result `kind` (M-L0.4b), made from its data in
     /// the store: its words and its Undo, with the lock the open draft puts on it (`results`).
     /// The one place a kind's line is made for a typed footer. `None` for a kind that no typed

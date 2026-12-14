@@ -4147,10 +4147,7 @@ struct HistoryRead {
 
 #[derive(Default)]
 pub struct Encounters {
-    /// The app's one store of world texts (`world::texts`), which the frame logic hands over:
-    /// a separated copy and its Undo write through it, so an open reader's unsaved words go
-    /// with them.
-    pub world_texts: Option<crate::world::texts::Texts>,
+    world_texts: Option<crate::world::texts::Texts>,
     active: Option<Campaign>,
     snapshot: Option<Snapshot>,
     /// One replacement form is open. Reuse its full ranking across repaints and pages.
@@ -4513,6 +4510,18 @@ impl design::DraftOwner for Encounters {
 }
 
 impl Encounters {
+    pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
+        Self {
+            world_texts: Some(notes.texts().clone()),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn world_texts(&self) -> Option<&crate::world::texts::Texts> {
+        self.world_texts.as_ref()
+    }
+
     pub fn refocus_draft(&mut self) {
         self.focus_name = true;
     }
