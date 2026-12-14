@@ -348,12 +348,11 @@ impl CopyDialog {
                 if d.path != plan.root {
                     return Err("Destination folder changed. Review the copy again.".into());
                 }
-                let files = plan.files()?;
-                let (entry, usage) =
+                let ((entry, made), usage) =
                     catalogue
                         .whole
-                        .create(d.owner(), approval.used, campaigns, || plan.save())?;
-                Ok((d, entry, Made::notes(campaigns, files), usage))
+                        .create(d.owner(), approval.used, campaigns, || plan.save_act())?;
+                Ok((d, entry, Made::new(made, campaigns), usage))
             });
         let (destination, entry, mut made, usage) = match result {
             Ok(saved) => saved,
@@ -435,12 +434,10 @@ impl CopyDialog {
                 .filter(|d| d.path.join(&saved.entry.path) == saved.path)
                 .ok_or("The destination package changed.")?;
             package.check()?;
-            if let Some(path) = notes.changed_file() {
-                return Err(format!(
-                    "{} changed since the copy was saved.",
-                    path.display()
-                ));
-            }
+            notes
+                .act()
+                .file_state()
+                .verify(|path| format!("{} changed since the copy was saved.", path.display()))?;
             campaigns
                 .choose_in_campaign(active.id, package.id, Some(saved.entry.id))
                 .map(|choice| (active, choice))
@@ -448,13 +445,16 @@ impl CopyDialog {
         match result {
             Err(reason) => *error = reason,
             Ok((active, choice)) => {
-                self.made = Some((
-                    std::mem::take(notes).with_choice(choice),
-                    saved.entry.name.clone(),
-                    saved.destination.clone(),
-                ));
+                if let Availability::ChoiceFailed { notes, .. } =
+                    std::mem::replace(&mut saved.availability, Availability::Active(active.id))
+                {
+                    self.made = Some((
+                        notes.with_choice(choice),
+                        saved.entry.name.clone(),
+                        saved.destination.clone(),
+                    ));
+                }
                 self.refresh = Some(active.path);
-                saved.availability = Availability::Active(active.id);
                 saved.message.push_str(" Chosen for this campaign.");
             }
         }

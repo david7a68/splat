@@ -49,7 +49,7 @@ use crate::{
         },
         reader as style,
     },
-    library::{note_path, write_note},
+    library::note_path,
     lookup::{ContentIndex, Item},
     markdown_view::{FILE_LINK, NOTE_LINK},
     persistence::Campaign,
@@ -1841,9 +1841,13 @@ pub struct MadeNote {
     pub name: String,
     /// Its path from the campaign's root.
     pub relative: String,
-    /// The words it wrote.
-    pub text: String,
-    print: batch::Print,
+    act: batch::FileAct<Option<String>, String>,
+}
+
+impl MadeNote {
+    pub fn text(&self) -> &str {
+        &self.act.files()[0].after
+    }
 }
 
 /// New and Save NPC return the receipt their Undo needs.
@@ -1867,24 +1871,33 @@ fn made_changed(made: &MadeNote) -> String {
 /// Whether the made note's file still holds the bytes Splat wrote: the check before its Undo
 /// acts. It reads and changes nothing else.
 pub fn made_unchanged(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
-    match file_fault::read_note(campaign_root, &made.relative) {
-        Ok(text) if batch::Print::of(text.as_bytes()) == made.print => Ok(()),
-        _ => Err(made_changed(made)),
+    if !made_here(campaign_root, &made.relative, &made.act)? {
+        return Err(made_changed(made));
     }
+    made.act.file_state().verify(|_| made_changed(made))
+}
+
+fn made_here(
+    root: &Path,
+    relative: &str,
+    act: &batch::FileAct<Option<String>, String>,
+) -> Result<bool, String> {
+    Ok(note_path(root, relative)? == act.files()[0].path)
 }
 
 /// Undo of a made note: the file goes only while it holds the bytes Splat wrote; else it stays,
 /// and the reason says why.
 pub fn unmake(campaign: &Campaign, made: &MadeNote, texts: &texts::Texts) -> Result<(), String> {
     texts.guard_rename(campaign.id, made.id)?;
-    let path = note_path(&campaign.path, &made.relative)?;
-    match batch::remove_seen(&path, &made.print) {
-        batch::Written::Done(_) | batch::Written::Unsynced(..) => Ok(()),
-        batch::Written::Refused(batch::Refusal::Changed) => Err(made_changed(made)),
-        other => Err(other
-            .words(&path)
-            .unwrap_or_else(|| format!("“{}” could not be removed.", made.name))),
+    if !made_here(&campaign.path, &made.relative, &made.act)? {
+        return Err(made_changed(made));
     }
+    made.act
+        .undo_with(|_, refusal, file| match refusal {
+            batch::Refusal::Changed => made_changed(made),
+            _ => refusal.words(file),
+        })
+        .map(drop)
 }
 
 const EMPTY_ENTRY_NAME: &str = "Type a name first.";
@@ -2013,15 +2026,27 @@ fn create_at(
     }
     let failed = file_fault::write_error(&relative);
     fs::create_dir_all(path.parent().ok_or("The note has no folder.")?).map_err(&failed)?;
-    if kind.is_none() {
-        batch::create(&path, text.as_bytes()).map_err(&failed)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "create a new World note at a free path"
+    )]
+    let act = if kind.is_none() {
+        batch::FileAct::write_with(
+            vec![batch::Change {
+                path,
+                before: None,
+                after: text,
+            }],
+            |_, refusal, _| match refusal {
+                batch::Refusal::Exists => failed(std::io::ErrorKind::AlreadyExists.into()),
+                _ => refusal.words(Path::new(&relative)),
+            },
+        )?
     } else {
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the first file of a new world note: no text draft can hold it yet"
-        )]
-        write_note(&campaign.path, &relative, None, &text)?;
-    }
+        crate::file_act::save_entry(&campaign.path, &relative, None, &text)?
+            .1
+            .into_act()
+    };
     drop(failed);
     let id = if kind.is_none() {
         note_id(&relative)
@@ -2032,8 +2057,7 @@ fn create_at(
         id,
         name: name.to_owned(),
         relative,
-        print: batch::Print::of(text.as_bytes()),
-        text,
+        act,
     })
 }
 
@@ -2157,7 +2181,7 @@ impl PlannedNote<'_> {
         )?;
         Ok(Created {
             path: made.relative,
-            text: made.text,
+            act: made.act,
         })
     }
 }
@@ -2167,7 +2191,7 @@ impl PlannedNote<'_> {
 #[derive(Clone, Debug)]
 pub(crate) struct Created {
     path: String,
-    text: String,
+    act: batch::FileAct<Option<String>, String>,
 }
 
 impl Created {
@@ -2187,24 +2211,24 @@ impl Created {
 
     /// Why Undo cannot remove the file now, or none.
     fn changed(&self, campaign: &Campaign) -> Option<String> {
-        match file_fault::read_note(&campaign.path, &self.path) {
-            Ok(text) if text == self.text => None,
-            Ok(_) => Some(format!(
+        let changed = || {
+            format!(
                 "{} changed since it was made, so nothing was undone.",
                 self.path
-            )),
+            )
+        };
+        match made_here(&campaign.path, &self.path, &self.act) {
+            Ok(true) => self.act.file_state().verify(|_| changed()).err(),
+            Ok(false) => Some(changed()),
             Err(error) => Some(error),
         }
     }
 
     fn remove(&self, campaign: &Campaign) -> Result<(), String> {
-        let path = campaign.path.join(&self.path);
-        match batch::remove_seen(&path, &batch::Print::of(self.text.as_bytes())) {
-            batch::Written::Done(_) | batch::Written::Unsynced(..) => Ok(()),
-            refused => Err(refused
-                .words(&path)
-                .unwrap_or_else(|| format!("Splat could not remove {}.", self.path))),
+        if !made_here(&campaign.path, &self.path, &self.act)? {
+            return Err(format!("Splat could not remove {}.", self.path));
         }
+        self.act.undo().map(drop)
     }
 }
 
@@ -2438,7 +2462,7 @@ pub struct Change {
     path: String,
     /// What the guarded writer did: the bytes it replaced and wrote (`WriteUndo::of`, made only
     /// from the writer's record).
-    undo: crate::note_draft::WriteUndo,
+    undo: crate::file_act::WriteUndo,
     word: String,
     kind: ChangeKind,
     /// The notes the act made for its value (a create row): its Undo removes them too.
@@ -2550,6 +2574,10 @@ impl Change {
         self
     }
 
+    pub fn act(&self) -> &batch::FileAct<String, String> {
+        self.undo.act()
+    }
+
     /// The file the change replaced, exactly.
     pub fn before(&self) -> &str {
         self.undo.replaced()
@@ -2571,7 +2599,7 @@ impl Owned<'_, '_, Change> {
             texts.guard_rename(campaign.id, id)?;
         }
         for made in &change.created {
-            if let Some(id) = texts::file_id(&made.path, &made.text) {
+            if let Some(id) = texts::file_id(&made.path, &made.act.files()[0].after) {
                 texts.guard_rename(campaign.id, id)?;
             }
         }
@@ -6485,9 +6513,35 @@ mod tests {
         let path = dir.path().join("Notes/Watch notes.md");
         assert_eq!(fs::read_to_string(&path).unwrap(), "# Watch notes\n");
         assert!(create_entry(&campaign, "Watch notes", &WorldType::NONE).is_err());
+        assert!(
+            create_at(
+                &campaign,
+                "Notes/Watch notes.md".into(),
+                None,
+                "Watch notes",
+                &WorldType::NONE,
+                ""
+            )
+            .is_err_and(|words| words.contains("Watch notes.md already exists.")),
+            "A late arrival says the note already exists"
+        );
         assert_eq!(
             scan(dir.path(), &dir.path().join("Sessions")).notes.len(),
             1
+        );
+        let created = create_made(&campaign, "Gate", &WorldType::NONE, "").unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let moved = sample_campaign(other.path());
+        let copy = moved.path.join(&created.relative);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::write(&copy, created.text()).unwrap();
+        let file = Created {
+            path: created.relative,
+            act: created.act,
+        };
+        assert!(
+            file.remove(&moved).is_err(),
+            "A copied folder cannot remove the original note"
         );
         // A typed note starts from the template named for its type, filled when it is made. Its
         // own properties stay; a type with no template starts with its heading alone.
@@ -7616,7 +7670,7 @@ mod tests {
         );
 
         // Lead re-check of b09391df3, Y1: a text is bound to its note in every disk read of its
-        // draft. The campaign folder's read-only state refuses its save, as `write_note` does.
+        // draft. The campaign folder's read-only state refuses its save, as `save_entry` does.
         let notes = [
             "Reed Bay",
             "Amber Hull",
@@ -8433,7 +8487,7 @@ mod tests {
         // The same draft must still target the original reminder after a restart.
         let story = create_made(&campaign, "The fire", &WorldType::STORYLINE, "").unwrap();
         let story_path = dir.path().join(&story.relative);
-        let before = story.text.replace(
+        let before = story.text().replace(
             "## Reminders",
             "## Reminders\n\n- [[Hob]]: Ask about the fire. ^fire",
         );

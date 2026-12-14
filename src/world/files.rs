@@ -116,7 +116,7 @@ results::result_scope!(Owner, campaign: Uuid);
 
 struct Deleted {
     note: Note,
-    bytes: Vec<u8>,
+    act: batch::FileAct,
     target: Target,
 }
 
@@ -612,19 +612,16 @@ impl Files {
                 (Action::Delete(note), Plan::Delete(text, mut checked)) => {
                     checked.unchanged(&campaign.path)?;
                     let path = note.writable()?;
-                    let bytes = match batch::remove_read(&path, text.as_bytes()) {
-                        batch::Written::Done(removed) | batch::Written::Unsynced(removed, _) => {
-                            removed.into_undo()
-                        }
-                        failed => {
-                            return Err(failed.words(&path).unwrap_or_else(|| note.changed()));
-                        }
-                    };
+                    let act = batch::FileAct::write(vec![batch::Change {
+                        path,
+                        before: Some(text.into_bytes()),
+                        after: None,
+                    }])?;
                     let id = note.id;
                     let history = self.history.entry(campaign.id).or_default();
                     history.deleted.record(Deleted {
                         note,
-                        bytes,
+                        act,
                         target: checked.target,
                     });
                     history.at = 0;
@@ -638,13 +635,10 @@ impl Files {
                         .history
                         .get_mut(&campaign.id)
                         .ok_or_else(|| note.changed())?;
-                    let path = note.writable()?;
-                    let result = history.deleted.undo_by(ticket, |deleted| {
-                        match batch::write(&path, None, &deleted.bytes) {
-                            batch::Written::Done(()) | batch::Written::Unsynced((), _) => Ok(()),
-                            failed => Err(failed.words(&path).unwrap_or_else(|| note.changed())),
-                        }
-                    });
+                    note.writable()?;
+                    let result = history
+                        .deleted
+                        .undo_by(ticket, |deleted| deleted.act.undo());
                     history.changed(campaign.id);
                     match result {
                         Ok(_) => Ok(Change::Restored(note.id)),
@@ -802,7 +796,7 @@ mod tests {
             let made = create_made(&campaign, name, kind, "Keep this.").unwrap();
             let bytes = format!(
                 "\u{feff}{}\r\nSee [[{}#Door|me]].\r\n",
-                made.text.replace('\n', "\r\n"),
+                made.text().replace('\n', "\r\n"),
                 name.to_lowercase()
             );
             fs::write(campaign.path.join(made.relative), &bytes).unwrap();

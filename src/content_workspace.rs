@@ -1,7 +1,9 @@
 //! Content ownership, campaign selections, and independent copies.
 use crate::{
     campaigns::Campaigns,
-    library::{OwnerKey, note_path, note_text, write_note},
+    file_act::{Wrote, save_entry, writable},
+    file_batch::{Change, FileAct},
+    library::{OwnerKey, note_path, note_text},
     persistence::{Campaign, Module},
 };
 use serde::{Deserialize, Serialize};
@@ -208,7 +210,7 @@ pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> 
 /// All writes for a copied package, with one guarded Undo.
 pub struct PackageCopy {
     pub module: Module,
-    files: Vec<(String, String, String)>,
+    edits: ContentEdits,
 }
 impl PackageCopy {
     /// The Library cannot rewrite file identities without also checking the
@@ -286,88 +288,39 @@ impl PackageCopy {
             if entry.kind == kind {
                 after = rename_first_heading(after, &entry.name, name.trim());
             }
-            files.push((entry.path.clone(), before, after));
+            files.push((root.clone(), entry.path.clone(), before, after));
         }
-        let copy = Self {
+        Ok(Self {
             module: Module {
                 id,
                 name: name.trim().into(),
                 path: root,
             },
-            files,
-        };
-        copy.apply(false)?;
-        Ok(copy)
-    }
-
-    fn apply(&self, undo: bool) -> Result<(), String> {
-        for (path, before, after) in &self.files {
-            let expected = if undo { after } else { before };
-            if fs::read_to_string(note_path(&self.module.path, path)?)
-                .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?
-                != *expected
-            {
-                return Err(format!(
-                    "{path} changed on disk. Reload before trying again."
-                ));
-            }
-        }
-        let changes = self
-            .files
-            .iter()
-            .map(|(path, before, after)| {
-                let (from, to) = if undo {
-                    (after, before)
-                } else {
-                    (before, after)
-                };
-                Ok(crate::file_batch::Change::text(
-                    note_path(&self.module.path, path)?,
-                    Some(from),
-                    Some(to),
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        use crate::file_batch::Applied;
-        match crate::file_batch::apply(&changes) {
-            // On disk: the copy (and its Undo) stands. A folder the system did not confirm is
-            // not shown here: the copy has no notice for a done write (a gap the PR names).
-            Applied::Done | Applied::Unsynced(_) => Ok(()),
-            Applied::Refused(words) | Applied::NeedsRepair(words) => Err(words),
-        }
+            edits: ContentEdits::write_batch(files, false)?,
+        })
     }
 
     pub fn undo(&self) -> Result<(), String> {
-        self.apply(true)
+        self.edits.undo_batch(false)
     }
 
-    /// True while every copied file still holds what registration wrote.
     pub fn on_disk(&self) -> bool {
-        self.files
-            .iter()
-            .all(|(path, _, after)| holds(&self.module.path, path, after))
+        self.edits.on_disk()
     }
 
     pub fn undo_with(
         &self,
         mut extra: Vec<(PathBuf, String, String, String)>,
     ) -> Result<ContentEdits, String> {
-        extra.extend(self.files.iter().map(|(path, before, after)| {
-            (
-                self.module.path.clone(),
-                path.clone(),
-                after.clone(),
-                before.clone(),
-            )
-        }));
+        extra.extend(self.edits.inverse_files());
         ContentEdits::write(extra)
     }
 
     pub fn use_in_rosters(&self, campaign: &Campaign) -> Result<ContentEdits, String> {
         let replacements = self
-            .files
-            .iter()
-            .map(|(path, before, after)| {
+            .edits
+            .entries()
+            .map(|(_, path, before, after)| {
                 Ok((Entry::parse(path, before)?, Entry::parse(path, after)?.id))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -400,8 +353,8 @@ impl PackageCopy {
 pub const UNDO_ENDED_REASON: crate::design::outcome::Sentence =
     splat::sentence!("A file changed on disk after this change. Undo is no longer available.");
 
-/// True while the file holds exactly these bytes. A missing or unreadable file does not.
-/// Undo results use this on reload: a result whose files changed would only refuse its Undo.
+/// A workflow fixture checks the bytes of a previous action.
+#[cfg(any(test, feature = "test-support"))]
 pub fn holds(root: &Path, path: &str, text: &str) -> bool {
     note_path(root, path)
         .ok()
@@ -409,33 +362,61 @@ pub fn holds(root: &Path, path: &str, text: &str) -> bool {
         .is_some_and(|bytes| bytes == text.as_bytes())
 }
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// Runs once, between the check that every file still holds what was read and the first
-    /// write: a test changes a file on disk at the last moment here.
-    static BEFORE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
+/// Names stay relative to the content root for links and messages.
+pub struct ContentEdits {
+    files: Vec<(PathBuf, String)>,
+    act: FileAct<String, String>,
 }
 
-/// A repair keeps the registered identity and never overwrites a later disk edit.
-pub struct ContentEdits {
-    files: Vec<(PathBuf, String, String, String)>,
-}
 impl ContentEdits {
-    /// True while every file still holds what these edits wrote, so Undo can run.
-    pub fn on_disk(&self) -> bool {
-        self.files
-            .iter()
-            .all(|(root, path, _, after)| holds(root, path, after))
+    pub fn act(&self) -> &FileAct<String, String> {
+        &self.act
     }
-    pub fn inverse_files(&self) -> Vec<(PathBuf, String, String, String)> {
+
+    pub fn on_disk(&self) -> bool {
+        use crate::file_batch::FileState;
+        if self.paths_changed() {
+            return false;
+        }
+        match self.act.file_state() {
+            FileState::Holds => true,
+            FileState::Changed(_) | FileState::Unknown(..) => false,
+        }
+    }
+
+    fn entries(&self) -> impl Iterator<Item = (&Path, &str, &str, &str)> {
         self.files
             .iter()
+            .zip(self.act.files())
+            .map(|((root, path), change)| {
+                (
+                    root.as_path(),
+                    path.as_str(),
+                    change.before.as_str(),
+                    change.after.as_str(),
+                )
+            })
+    }
+
+    pub fn paths_changed(&self) -> bool {
+        self.files
+            .iter()
+            .any(|(root, path)| crate::library::note_path_changed(root, path))
+    }
+
+    pub fn inverse_files(&self) -> Vec<(PathBuf, String, String, String)> {
+        self.entries()
             .map(|(root, path, before, after)| {
-                (root.clone(), path.clone(), after.clone(), before.clone())
+                (
+                    root.to_owned(),
+                    path.to_owned(),
+                    after.to_owned(),
+                    before.to_owned(),
+                )
             })
             .collect()
     }
+
     pub fn new_identities(root: &Path, paths: &[String]) -> Result<Self, String> {
         let entries = paths
             .iter()
@@ -457,101 +438,81 @@ impl ContentEdits {
         Self::write(files)
     }
     pub fn write(files: Vec<(PathBuf, String, String, String)>) -> Result<Self, String> {
-        Self::write_checked(files, || Ok(()))
+        Self::write_batch(files, true)
     }
-    /// Writes the files after `check`, which runs once every file is known to still hold what
-    /// was read, directly before the first write. A refusal from `check` writes nothing.
-    pub fn write_checked(
+
+    fn write_batch(
         files: Vec<(PathBuf, String, String, String)>,
-        check: impl FnOnce() -> Result<(), String>,
+        check_writable: bool,
     ) -> Result<Self, String> {
-        let edits = Self { files };
-        edits.apply_checked(false, check)?;
-        Ok(edits)
-    }
-    fn apply(&self, undo: bool) -> Result<(), String> {
-        self.apply_checked(undo, || Ok(()))
-    }
-    fn apply_checked(
-        &self,
-        undo: bool,
-        check: impl FnOnce() -> Result<(), String>,
-    ) -> Result<(), String> {
-        for (root, path, before, after) in &self.files {
-            let expected = if undo { after } else { before };
-            if fs::read_to_string(note_path(root, path)?)
-                .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?
-                != *expected
-            {
-                return Err(format!(
-                    "{path} changed on disk. Reload before trying again."
-                ));
+        let mut names = Vec::with_capacity(files.len());
+        let mut changes = Vec::with_capacity(files.len());
+        for (root, path, before, after) in files {
+            Entry::parse(&path, &after)?;
+            let file = note_path(&root, &path)?;
+            if check_writable {
+                writable(Some(&root), &file).map_err(|e| e.note_words(&path))?;
             }
+            changes.push(Change {
+                path: file,
+                before,
+                after,
+            });
+            names.push((root, path));
         }
-        #[cfg(any(test, feature = "test-support"))]
-        BEFORE_WRITE.with(|hook| {
-            if let Some(hook) = hook.borrow_mut().take() {
-                hook();
-            }
-        });
-        check()?;
-        for (written, (root, path, before, after)) in self.files.iter().enumerate() {
-            let (from, to) = if undo {
-                (after, before)
-            } else {
-                (before, after)
-            };
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
-            )]
-            let result = write_note(root, path, Some(from), to);
-            if let Err(error) = result {
-                let mut errors = vec![error];
-                for (root, path, before, after) in self.files[..written].iter().rev() {
-                    let (from, to) = if undo {
-                        (before, after)
-                    } else {
-                        (after, before)
-                    };
-                    #[allow(
-                        clippy::disallowed_methods,
-                        reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
-                    )]
-                    let result = write_note(root, path, Some(from), to);
-                    if let Err(error) = result {
-                        errors.push(format!("Could not restore {path}: {error}"));
-                    }
-                }
-                return Err(errors.join("\n"));
-            }
-        }
-        Ok(())
+        let act = FileAct::write_with(changes, |i, error, _| edit_fault(&names[i].1, error))?;
+        Ok(Self { files: names, act })
     }
+
     pub fn undo(&self) -> Result<(), String> {
-        self.apply(true)
+        self.undo_batch(true)
+    }
+
+    fn undo_batch(&self, check_writable: bool) -> Result<(), String> {
+        for (root, path) in &self.files {
+            let file = note_path(root, path)?;
+            if check_writable {
+                writable(Some(root), &file).map_err(|e| e.note_words(path))?;
+            }
+        }
+        self.act
+            .undo_with(|i, error, _| edit_fault(&self.files[i].1, error))
+            .map(drop)
     }
 }
 
-/// A repair keeps the registered identity and never overwrites a later disk edit.
+fn edit_fault(path: &str, error: &crate::file_batch::Refusal) -> String {
+    error.fault(path).map_or_else(
+        || format!("{path} changed on disk. Reload before trying again."),
+        |fault| fault.message(),
+    )
+}
+
 pub struct ManifestWrite {
     root: PathBuf,
     path: String,
-    before: Option<String>,
-    after: String,
+    write: Wrote,
 }
+
 impl ManifestWrite {
+    pub fn act(&self) -> &FileAct<Option<String>, String> {
+        self.write.act()
+    }
+
     pub fn restore_campaign(campaign: &Campaign, path: &str, text: &str) -> Result<Self, String> {
+        Self::save(&campaign.path, path, None, text)
+    }
+
+    fn save(root: &Path, path: &str, before: Option<&str>, after: &str) -> Result<Self, String> {
         #[allow(
             clippy::disallowed_methods,
-            reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
+            reason = "repair a campaign or package manifest"
         )]
-        write_note(&campaign.path, path, None, text)?;
+        let (_, wrote) = save_entry(root, path, before, after)?;
         Ok(Self {
-            root: campaign.path.clone(),
+            root: root.into(),
             path: path.into(),
-            before: None,
-            after: text.into(),
+            write: wrote,
         })
     }
 
@@ -600,17 +561,7 @@ impl ManifestWrite {
         if before.is_some() != replace {
             return Err("The package files changed. Reload before writing the manifest.".into());
         }
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
-        )]
-        write_note(&module.path, &relative, before.as_deref(), &after)?;
-        Ok(Self {
-            root: module.path.clone(),
-            path: relative,
-            before,
-            after,
-        })
+        Self::save(&module.path, &relative, before.as_deref(), &after)
     }
     pub fn path(&self) -> &str {
         &self.path
@@ -622,7 +573,7 @@ impl ManifestWrite {
         format!(
             "{} was written again. It now has the package’s name and ID in the current format.{}",
             self.path,
-            if self.before.is_some() {
+            if self.write.replaced().is_some() {
                 " Undo puts your old text back."
             } else {
                 ""
@@ -633,40 +584,24 @@ impl ManifestWrite {
     /// `written again` either way.
     #[cfg(any(test, feature = "test-support"))]
     pub fn replaced(&self) -> bool {
-        self.before.is_some()
+        self.write.replaced().is_some()
     }
-    /// True while the written file still holds the exact text this write left.
+    /// Keep the result unless a read proves that its file changed.
     pub fn on_disk(&self) -> bool {
-        holds(&self.root, &self.path, &self.after)
+        !self.path_changed() && self.write.act().file_state().changed_file().is_none()
     }
-    /// On reload, a result whose file changed since the write is stale, and its Undo would only
-    /// refuse. Forget both. Call this once per reload, not every frame: it reads the file.
-    pub fn forget_if_changed(write: &mut Option<Self>) {
-        if write.as_ref().is_some_and(|write| !write.on_disk()) {
-            *write = None;
-        }
+    pub fn path_changed(&self) -> bool {
+        crate::library::note_path_changed(&self.root, &self.path)
     }
     pub fn undo(&self) -> Result<PathBuf, String> {
-        // A broken manifest cannot pass write_note's parse check.
-        let path = note_path(&self.root, &self.path)?;
-        // The one conditional write: it checks the very file it replaces or removes.
-        use crate::file_batch::{OwnFile, Refusal, Written, remove_read, write};
-        let after = self.after.as_bytes();
-        let written = match self.before.as_deref() {
-            Some(before) => write(&path, Some(after), before.as_bytes()),
-            // The Undo of an act that made the file: it goes while it holds the act's bytes.
-            None => remove_read(&path, after).forget_own(OwnFile::Undone),
-        };
-        match written {
-            // Undone either way; the caller drops this write's result. A folder the system did
-            // not confirm is not shown (a gap the PR names).
-            Written::Done(()) | Written::Unsynced((), _) => Ok(self.root.clone()),
-            Written::Refused(Refusal::Changed | Refusal::Exists) => Err(format!(
-                "{} changed on disk. Reload before undoing.",
-                self.path
-            )),
-            outcome => Err(outcome.words(&path).unwrap_or_default()),
-        }
+        note_path(&self.root, &self.path)?;
+        self.write.act().undo_with(|_, error, path| match error {
+            crate::file_batch::Refusal::Changed | crate::file_batch::Refusal::Exists => {
+                format!("{} changed on disk. Reload before undoing.", self.path)
+            }
+            _ => error.words(path),
+        })?;
+        Ok(self.root.clone())
     }
 }
 
@@ -719,7 +654,11 @@ impl Campaigns {
         entry: Option<Uuid>,
     ) -> Result<ChoiceWrite, String> {
         let (mut document, module) = self.choice_document(owner, package)?;
-        add_choice(&mut document, module.id, &module.name, entry)
+        let write = add_choice(&mut document, module.id, &module.name, entry)?;
+        Ok(ChoiceWrite {
+            campaign: (document.campaign.id, document.campaign.path),
+            write,
+        })
     }
 
     /// Keep the actual selections on each side of this write. Reading the file
@@ -757,7 +696,7 @@ fn add_choice(
     package: Uuid,
     package_name: &str,
     entry: Option<Uuid>,
-) -> Result<ChoiceWrite, String> {
+) -> Result<Wrote, String> {
     if let Some(selection) = document
         .selections
         .iter_mut()
@@ -2387,13 +2326,13 @@ impl WholePackages {
 
     /// Check before writing any note. A campaign write can still fail afterwards,
     /// so return that failure with the saved note, never as a failed creation.
-    pub fn create(
+    pub fn create<T>(
         &self,
         owner: OwnerKey,
         choose: bool,
         campaigns: &Campaigns,
-        write: impl FnOnce() -> Result<Entry, String>,
-    ) -> Result<(Entry, EntryUse), String> {
+        write: impl FnOnce() -> Result<(Entry, T), String>,
+    ) -> Result<((Entry, T), EntryUse), String> {
         if let Some(reason) = self.blocked(owner, choose, campaigns) {
             return Err(reason.into());
         }
@@ -2411,11 +2350,11 @@ impl WholePackages {
             }
             (OwnerKey::Package(package), Some(campaign)) if choose => {
                 let entry = write()?;
-                let used = match campaigns.choose_in_campaign(campaign.id, package, Some(entry.id))
-                {
-                    Ok(choice) => EntryUse::Active(campaign.id, Some(choice)),
-                    Err(error) => EntryUse::ChoiceFailed(campaign.id, error),
-                };
+                let used =
+                    match campaigns.choose_in_campaign(campaign.id, package, Some(entry.0.id)) {
+                        Ok(choice) => EntryUse::Active(campaign.id, Some(choice)),
+                        Err(error) => EntryUse::ChoiceFailed(campaign.id, error),
+                    };
                 return Ok((entry, used));
             }
             (OwnerKey::Campaign(id), Some(active)) if id == active.id => EntryUse::Active(id, None),
@@ -2695,7 +2634,7 @@ impl CampaignDocument {
     }
 
     /// `save`, with what the guarded writer did: the exact bytes it replaced and wrote.
-    fn save_wrote(&mut self) -> Result<ChoiceWrite, String> {
+    fn save_wrote(&mut self) -> Result<Wrote, String> {
         let narrows = selections_in(&self.path, &self.text)
             .map_or(true, |old| narrows(&old, &self.selections));
         // The files as they are now: an outside edit since the page loaded counts.
@@ -2707,24 +2646,19 @@ impl CampaignDocument {
         let text = self.text_with(&self.selections)?;
         #[allow(
             clippy::disallowed_methods,
-            reason = "the campaign file, not a world note: its bytes are the Undo of a choice"
+            reason = "write the campaign manifest after checking package choices"
         )]
-        let (_, wrote) = crate::library::write_note_bytes(
+        let (_, wrote) = save_entry(
             &self.campaign.path,
             &self.path,
             self.baseline.as_deref(),
             &text,
         )?;
-        let path = note_path(&self.campaign.path, &self.path)?;
+        note_path(&self.campaign.path, &self.path)?;
         self.baseline = Some(text.clone());
         self.text = text;
         self.selections = self.in_file_order(&self.selections);
-        Ok(ChoiceWrite {
-            campaign: (self.campaign.id, self.campaign.path.clone()),
-            path,
-            replaced: wrote.replaced().map(|text| text.as_bytes().to_vec()),
-            written: wrote.written().as_bytes().to_vec(),
-        })
+        Ok(wrote)
     }
 
     /// `selections` in the order the file lists them, as the file reads after a write: the
@@ -3013,6 +2947,8 @@ enum CopyMode {
     Sharing,
 }
 
+type SavedCopy = (Entry, FileAct<Option<String>, String>);
+
 impl CopyPlan {
     fn requirements(entry: &Entry, catalogue: &Catalogue) -> Result<Vec<Reference>, String> {
         let mut entry = entry.clone();
@@ -3287,56 +3223,63 @@ impl CopyPlan {
         Ok(())
     }
     pub fn save(&self) -> Result<Entry, String> {
+        self.save_act().map(|(entry, _)| entry)
+    }
+
+    pub fn save_act(&self) -> Result<SavedCopy, String> {
+        self.save_together(None)
+    }
+
+    /// Copy all dependencies and redirect the referring note in the same guarded batch.
+    pub fn save_linked(&self, source: &Entry, path: &str, before: &str) -> Result<Made, String> {
+        let copy = Entry::parse(&self.relative, &self.text)?;
+        let after = redirect_reference(before, source, copy.id)?;
+        self.save_together(Some((path, before, &after)))
+            .map(|(_, act)| Made {
+                act,
+                scope: EntryScope::Library,
+            })
+    }
+
+    fn save_together(&self, link: Option<(&str, &str, &str)>) -> Result<SavedCopy, String> {
         self.validate()?;
-        // A failure takes back the notes this save made, each only while it still holds the
-        // words this save wrote (`file_batch::write`).
-        let take_back = |written: Vec<(PathBuf, &str)>, error: String| {
-            let mut words = vec![error];
-            for (path, text) in written {
-                // A note that changed since this save made it stays, and so do its words.
-                let outcome = crate::file_batch::remove_read(&path, text.as_bytes())
-                    .forget_own(crate::file_batch::OwnFile::RolledBack);
-                if let crate::file_batch::Written::Refused(_)
-                | crate::file_batch::Written::Done(()) = outcome
-                {
-                    continue;
-                }
-                words.extend(outcome.words(&path));
-            }
-            words.join(" ")
-        };
-        let mut written = Vec::new();
-        for dependency in &self.shared {
-            match dependency.save() {
-                Ok(_) => written.push((
-                    note_path(&dependency.root, &dependency.relative)?,
-                    dependency.text.as_str(),
-                )),
-                Err(error) => return Err(take_back(written, error)),
-            }
+        let mut changes = Vec::new();
+        let entry = self.prepare_files(&mut changes)?;
+        if let Some((path, before, after)) = link {
+            Entry::parse(path, after)?;
+            let file = note_path(&self.root, path)?;
+            writable(Some(&self.root), &file).map_err(|e| e.note_words(path))?;
+            changes.push(Change {
+                path: file,
+                before: Some(before.to_owned()),
+                after: after.to_owned(),
+            });
         }
-        self.save_one().map_err(|error| take_back(written, error))
+        let act = FileAct::write_with(changes, |_, error, path| {
+            let relative = path.strip_prefix(&self.root).unwrap_or(path);
+            crate::file_act::entry_fault(error, relative)
+        })?;
+        Ok((entry, act))
     }
-    /// The notes `save` makes, each with the exact words it writes: the shared copies first, then
-    /// this one (`Made::files`).
-    pub fn files(&self) -> Result<Vec<(PathBuf, String)>, String> {
-        let mut files = Vec::new();
+
+    fn prepare_files(
+        &self,
+        changes: &mut Vec<Change<Option<String>, String>>,
+    ) -> Result<Entry, String> {
         for dependency in &self.shared {
-            files.extend(dependency.files()?);
+            dependency.prepare_files(changes)?;
         }
-        files.push((note_path(&self.root, &self.relative)?, self.text.clone()));
-        Ok(files)
-    }
-    fn save_one(&self) -> Result<Entry, String> {
         let path = note_path(&self.root, &self.relative)?;
         let folder = path.parent().ok_or("Missing destination folder")?;
         fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the notes of a campaign, of every kind, written as one batch: a world note among them meets an open text draft as an edit made elsewhere"
-        )]
-        let result = write_note(&self.root, &self.relative, None, &self.text);
-        result
+        let entry = Entry::parse(&self.relative, &self.text)?;
+        writable(Some(&self.root), &path).map_err(|e| e.note_words(&self.relative))?;
+        changes.push(Change {
+            path,
+            before: None,
+            after: self.text.clone(),
+        });
+        Ok(entry)
     }
 }
 
@@ -3426,12 +3369,15 @@ mod tests {
         );
         let repaired_wolf = fs::read_to_string(temp.path().join("Wolf.md")).unwrap();
         fs::write(temp.path().join("Rule.md"), "Later edit").unwrap();
-        assert!(edits.undo().is_err());
+        assert!(
+            edits.undo().unwrap_err().contains("Rule.md"),
+            "Name the second file in the original batch"
+        );
         assert_eq!(
             fs::read_to_string(temp.path().join("Wolf.md")).unwrap(),
             repaired_wolf
         );
-        fs::write(temp.path().join("Rule.md"), &edits.files[1].3).unwrap();
+        fs::write(temp.path().join("Rule.md"), &edits.act.files()[1].after).unwrap();
         edits.undo().unwrap();
         assert_eq!(
             fs::read_to_string(temp.path().join("Wolf.md")).unwrap(),
@@ -3499,8 +3445,42 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let manifest = note_text("Original", "package", Some("original"));
         fs::write(temp.path().join("Package.md"), &manifest).unwrap();
-        fs::write(temp.path().join("Broken.md"), "---\nsplat_id: [\n---\n").unwrap();
+        let folder = temp.path().join("Rules");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("Broken.md");
+        fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
         assert!(PackageCopy::write(temp.path(), "Copy").is_err());
+        let broken = fs::read_to_string(&path).unwrap();
+        let fixed = note_text("Fixed", "rule", None);
+        let repair = ContentEdits::write(vec![(
+            temp.path().into(),
+            "Rules/Broken.md".into(),
+            broken.clone(),
+            fixed,
+        )])
+        .unwrap();
+        let writable = fs::metadata(&path).unwrap().permissions();
+        let mut locked = writable.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked).unwrap();
+        let permissions = fs::metadata(&folder).unwrap().permissions();
+        let mut locked = permissions.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&folder, locked).unwrap();
+        let copy = PackageCopy::write(temp.path(), "Copy");
+        fs::set_permissions(&folder, permissions).unwrap();
+        fs::set_permissions(&path, writable).unwrap();
+        assert!(
+            copy.err()
+                .is_some_and(|why| why.contains("Rules/Broken.md")),
+            "Name the package member whose folder refused the write"
+        );
+        repair.undo().unwrap();
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            broken,
+            "Undo restores the broken text without parsing it"
+        );
         assert_eq!(
             fs::read_to_string(temp.path().join("Package.md")).unwrap(),
             manifest
@@ -3565,7 +3545,11 @@ mod tests {
                 repair.undo().unwrap();
                 assert_eq!(fs::read_to_string(&path).unwrap(), bad);
                 let repair = ManifestWrite::write(&module).unwrap();
-                fs::write(&path, format!("{}\nExternal change.\n", repair.after)).unwrap();
+                fs::write(
+                    &path,
+                    format!("{}\nExternal change.\n", repair.write.written()),
+                )
+                .unwrap();
                 assert!(repair.undo().is_err());
             }
         }
@@ -3930,7 +3914,7 @@ mod tests {
         assert!(!destination.join("Watch/Watch Orders.md").exists());
         assert!(!destination.join("Watch/Captain Varra.md").exists());
         fs::write(source_root.join(&dependency.path), &dependency_text).unwrap();
-        let copied = plan.save().unwrap();
+        let (copied, act) = plan.save_act().unwrap();
         let copied_dependency = Entry::parse(
             "Watch/Captain Varra.md",
             &fs::read_to_string(destination.join("Watch/Captain Varra.md")).unwrap(),
@@ -3949,6 +3933,26 @@ mod tests {
         assert_eq!(
             fs::read_to_string(source_root.join(&dependency.path)).unwrap(),
             dependency_text
+        );
+        let other = destination.join("Other.md");
+        fs::write(&other, "Other words").unwrap();
+        let dependency_file = destination.join("Watch/Captain Varra.md");
+        let saved = fs::read(&dependency_file).unwrap();
+        fs::write(&dependency_file, "Updated outside").unwrap();
+        assert!(
+            act.undo().unwrap_err().contains("Captain Varra.md"),
+            "Name the changed dependency"
+        );
+        fs::write(&dependency_file, saved).unwrap();
+        act.undo().unwrap();
+        assert!(
+            !destination.join("Watch/Watch Orders.md").exists() && !dependency_file.exists(),
+            "Undo removes the whole shared copy"
+        );
+        assert_eq!(
+            fs::read_to_string(other).unwrap(),
+            "Other words",
+            "Undo leaves the unrelated note"
         );
     }
 
@@ -4839,65 +4843,78 @@ impl EntryScope {
     }
 }
 
-/// What a create, a copy or a choice wrote: each file's path, the exact bytes the guarded write
-/// replaced (`None`: it made the file) and the exact bytes it wrote. Only the guarded writes make
-/// its parts (`notes`, `choose_in_campaign`), so its bytes are the file's, never a later read's.
-/// Its one Undo (`undo`) is one guarded batch (`file_batch::apply`): every file goes back, or
-/// none does, with the reason.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The notes made by a create or copy, with any choice written to the campaign.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made {
+    act: FileAct<Option<String>, String>,
     scope: EntryScope,
-    files: Vec<(PathBuf, Option<Vec<u8>>, Vec<u8>)>,
 }
 
 impl Made {
-    /// The new notes a create or a copy made, each with the exact words it wrote.
-    pub fn notes(campaigns: &Campaigns, files: Vec<(PathBuf, String)>) -> Self {
+    pub fn act(&self) -> &FileAct<Option<String>, String> {
+        &self.act
+    }
+
+    pub fn new(act: FileAct<Option<String>, String>, campaigns: &Campaigns) -> Self {
+        let scope = campaigns
+            .active_campaign()
+            .map_or(EntryScope::Library, |c| EntryScope::Campaign(c.id, c.path));
+        Self { act, scope }
+    }
+
+    pub fn undo_linked(&self, root: &Path, path: &str) -> Result<Option<String>, String> {
+        let link = note_path(root, path)?;
+        writable(Some(root), &link).map_err(|e| e.note_words(path))?;
+        self.act.undo_with(|_, error, file| {
+            if file == link {
+                crate::file_act::entry_fault(error, Path::new(path))
+            } else {
+                error
+                    .fault(file.strip_prefix(root).unwrap_or(file))
+                    .map_or_else(
+                        || {
+                            "The copy changed on disk. Keep it, and change the link in Markdown."
+                                .into()
+                        },
+                        |fault| fault.message(),
+                    )
+            }
+        })
+    }
+
+    pub fn choice(choice: ChoiceWrite) -> Self {
+        let (id, root) = choice.campaign;
         Self {
-            scope: campaigns
-                .active_campaign()
-                .map_or(EntryScope::Library, |c| EntryScope::Campaign(c.id, c.path)),
-            files: files
-                .into_iter()
-                .map(|(path, text)| (path, None, text.into_bytes()))
-                .collect(),
+            act: choice.write.into_act(),
+            scope: EntryScope::Choice(id, root),
         }
     }
 
-    /// Adds the campaign file's write that a choice made (`choose_in_campaign`).
     pub fn with_choice(mut self, choice: ChoiceWrite) -> Self {
-        let (id, root) = choice.campaign;
-        self.scope = EntryScope::Choice(id, root);
-        self.files
-            .push((choice.path, choice.replaced, choice.written));
+        let choice = Self::choice(choice);
+        self.scope = choice.scope;
+        self.act.join(choice.act);
         self
     }
 
-    /// The file this result is about, its owner in the kept store: the first note it made, or
-    /// the campaign file a choice changed.
     pub fn file(&self) -> Option<&Path> {
-        self.files.first().map(|(path, ..)| path.as_path())
+        self.act.files().first().map(|file| file.path.as_path())
     }
 
-    /// The folder to read again after its Undo: the last file's (a choice's campaign file, or
-    /// the note).
     pub fn folder(&self) -> Option<PathBuf> {
-        self.files
-            .last()
-            .and_then(|(path, ..)| path.parent().map(Path::to_path_buf))
+        self.act
+            .files()
+            .last()?
+            .path
+            .parent()
+            .map(Path::to_path_buf)
     }
 
-    /// Whether every file still holds the exact bytes it wrote. `Err`: why not, in words.
     pub fn check(&self) -> Result<(), String> {
-        self.changed_file()
+        self.act
+            .file_state()
+            .changed_file()
             .map_or(Ok(()), |path| Err(made_note_changed(path)))
-    }
-
-    /// The same byte check guards both Undo and a retry of a failed campaign choice.
-    pub(crate) fn changed_file(&self) -> Option<&Path> {
-        self.files.iter().find_map(|(path, _, written)| {
-            (fs::read(path).ok().as_deref() != Some(written.as_slice())).then_some(path.as_path())
-        })
     }
 
     pub fn belongs_to(&self, campaigns: &Campaigns) -> bool {
@@ -4914,26 +4931,13 @@ impl Made {
         if matches!(self.scope, EntryScope::Choice(..)) {
             campaigns.check_choice()?;
         }
-        let back: Vec<_> = self
-            .files
-            .iter()
-            .rev()
-            .map(|(path, replaced, written)| crate::file_batch::Change {
-                path: path.clone(),
-                before: Some(written.clone()),
-                after: replaced.clone(),
-            })
-            .collect();
-        crate::file_batch::apply(&back).done()
+        self.act.undo()
     }
 }
 
-/// A choice's write of the campaign file, from the guarded writer: its path, the exact bytes it
-/// replaced and the exact bytes it wrote.
+/// A campaign choice belongs to the folder where it was written.
 #[derive(Clone, Debug)]
 pub struct ChoiceWrite {
     campaign: (Uuid, PathBuf),
-    path: PathBuf,
-    replaced: Option<Vec<u8>>,
-    written: Vec<u8>,
+    write: Wrote,
 }

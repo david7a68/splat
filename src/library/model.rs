@@ -1440,7 +1440,10 @@ impl Library {
                 None
             },
             identities: self.kept.identities().is_some(),
-            identity: self.kept.identity().is_some(),
+            identity: self
+                .kept
+                .identity()
+                .is_some_and(|undo| undo.current(campaigns)),
         }
     }
 
@@ -1489,7 +1492,12 @@ impl Library {
                 }
             }
             (LibraryPress::Undo, Some(KeptKind::Identity)) => {
-                if let Err(error) = self.undo_new_identity() {
+                if self
+                    .kept
+                    .identity()
+                    .is_some_and(|undo| undo.current(campaigns))
+                    && let Err(error) = self.undo_new_identity()
+                {
                     self.error = Some(error.into());
                 }
             }
@@ -1702,56 +1710,15 @@ impl Library {
         let Some(DependencyUndo {
             root,
             path,
-            before,
-            after,
+            made,
             copied_path,
-            copied_text,
             ..
         }) = self.kept.copies().get(at)
         else {
             return Ok(());
         };
-        let copied = note_path(root, copied_path)?;
-        if fs::read_to_string(&copied).map_err(|e| FileFault::read(copied_path, &e).message())?
-            != *copied_text
-        {
-            return Err(
-                "The copy changed on disk. Keep it, and change the link in Markdown.".into(),
-            );
-        }
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a Library note, not a world note"
-        )]
-        write_note(root, path, Some(after), before)?;
-        // The one conditional write: the copy goes only while it holds the text it was given.
-        use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
-        let unsynced =
-            match remove_read(&copied, copied_text.as_bytes()).forget_own(OwnFile::Undone) {
-                Written::Done(()) => None,
-                // The copy is gone: the Undo is done, and the fault shows after it.
-                outcome @ Written::Unsynced(..) => outcome.words(&copied),
-                outcome => {
-                    let mut words = match outcome {
-                        Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                            "The copy changed on disk. Keep it, and change the link in Markdown."
-                                .to_owned()
-                        }
-                        outcome => outcome.words(&copied).unwrap_or_default(),
-                    };
-                    // The link goes back to the copy; if it cannot, the DM is told.
-                    #[allow(
-                        clippy::disallowed_methods,
-                        reason = "a Library note, not a world note"
-                    )]
-                    let written = write_note(root, path, Some(before), after);
-                    if let Err(error) = written {
-                        words.push(' ');
-                        words.push_str(&error);
-                    }
-                    return Err(words);
-                }
-            };
+        note_path(root, copied_path)?;
+        let unsynced = made.undo_linked(root, path)?;
         self.content_changed.reload(Some(root.clone()));
         self.kept.remove_copy(at);
         self.stale = true;
@@ -3247,25 +3214,19 @@ impl Library {
         let path = relative;
         let text = note_text(name, &self.new_entry.kind, None);
         let root = owner.root().expect("a writable owner").to_path_buf();
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a Library note, not a world note"
-        )]
+        #[allow(clippy::disallowed_methods, reason = "create an entry in a free file")]
         let result = loaded
             .whole
             .create(owner.key(), !self.new_entry.not_used, campaigns, || {
-                write_note(&root, &path, None, &text)
+                splat_content_ui::file_act::save_entry(&root, &path, None, &text)
             });
         match result {
-            Ok((entry, usage)) => {
+            Ok(((entry, wrote), usage)) => {
                 let active = matches!(usage, crate::content_workspace::EntryUse::Active(..));
                 let used = Self::entry_choice(usage);
                 // What Create entry made, for its Undo: the note, then the choice.
-                if let Ok(file) = note_path(&root, &path) {
-                    let made = crate::content_workspace::Made::notes(
-                        campaigns,
-                        vec![(file, text.clone())],
-                    );
+                if note_path(&root, &path).is_ok() {
+                    let made = crate::content_workspace::Made::new(wrote.into_act(), campaigns);
                     self.kept.set_made((
                         match used.as_ref().ok().cloned().flatten() {
                             Some(choice) => made.with_choice(choice),

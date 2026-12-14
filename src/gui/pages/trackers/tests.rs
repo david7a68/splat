@@ -310,6 +310,15 @@ fn no_note_in_play_routes_to_the_rules() {
         "the same result is in Rules and runs",
     );
     assert!(shell.read(|root| root.app.trackers.in_play()));
+    let rule = root.join("House rules.md");
+    let current = fs::read_to_string(&rule).unwrap();
+    fs::write(&rule, format!("{current}\nOther words.\n")).unwrap();
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    shell.expect_no_target(
+        "Undo add house rule note",
+        "Changed house rules end Undo on reload",
+    );
     // Switched off, the note is there to turn on: the next step is the route.
     shell.update(|root, _, cx| root.show_page(crate::Page::Campaign, cx));
     shell.update_app(|app| app.set_campaign_tab(crate::CampaignTab::RunSettings));

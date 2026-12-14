@@ -4,7 +4,7 @@
 //! - **The caller gives the files.** Each with the bytes it read: the Library its loaded notes,
 //!   World the notes its link index says link to the renamed one. Nothing here lists a folder.
 //! - **Each file is its own write.** A file is replaced only while it holds the bytes that were
-//!   read (`note_draft::write_guarded`), whole (a temporary file, then a rename). A file that
+//!   read (`file_act::replace`), whole (a temporary file, then a rename). A file that
 //!   changed, or that the system refused, is kept as it is and named (`LinkEdits::kept`); the
 //!   others are written. The whole rename is not one unit after a kill (AGENTS.md, Not
 //!   guaranteed).
@@ -19,8 +19,13 @@ pub struct Linking {
     pub text: String,
 }
 
-/// One file the rename wrote.
 struct Written {
+    root: PathBuf,
+    path: String,
+    undo: crate::file_act::WriteUndo,
+}
+
+struct Planned {
     root: PathBuf,
     path: String,
     before: String,
@@ -75,7 +80,7 @@ thread_local! {
 /// each file that changes with its exact bytes before and after, and the files kept as they
 /// are. It holds no index, so it can be made on one thread and written on another.
 pub struct PlannedEdits {
-    changes: Vec<Written>,
+    changes: Vec<Planned>,
     kept: Vec<Kept>,
 }
 
@@ -102,7 +107,7 @@ impl PlannedEdits {
         edit: Result<Option<(String, String)>, String>,
     ) {
         match edit {
-            Ok(Some((before, after))) => self.changes.push(Written {
+            Ok(Some((before, after))) => self.changes.push(Planned {
                 root: root.to_owned(),
                 path,
                 before,
@@ -130,7 +135,11 @@ impl PlannedEdits {
         check()?;
         for change in self.changes {
             match write(&change.root, &change.path, &change.before, &change.after) {
-                Ok(()) => edits.written.push(change),
+                Ok(undo) => edits.written.push(Written {
+                    root: change.root,
+                    path: change.path,
+                    undo,
+                }),
                 Err(reason) => edits.kept.push(Kept {
                     path: change.path,
                     reason,
@@ -285,28 +294,20 @@ pub const PROPERTIES_STAY: &str = "Its properties name the old name, and Splat c
 /// The words for a file that changed on disk after the rename: Undo leaves it as it is.
 pub const LEFT_UNDO: &str = "It changed on disk after the rename, so Undo leaves it as it is.";
 
-/// Why a write left a file as it is, in the DM's words.
-fn refused(path: &str, refusal: crate::note_draft::Refusal) -> String {
-    use crate::note_draft::Refusal;
-    match refusal {
-        Refusal::Changed | Refusal::Exists => {
-            "It changed on disk since Splat read it, so its links stay as they are.".to_owned()
-        }
-        Refusal::ReadOnly(reason) => reason.to_owned(),
-        Refusal::Unreadable(error) => {
-            crate::world::file_fault::FileFault::read(path, &error).message()
-        }
-        Refusal::Io(failed) => failed.fault(path).message(),
-        Refusal::NotRestored(words) => words,
-    }
-}
-
 /// Write `after` over `before` at `path` in `root`, only while the file holds `before`.
-pub(crate) fn write(root: &Path, path: &str, before: &str, after: &str) -> Result<(), String> {
+#[allow(
+    clippy::disallowed_methods,
+    reason = "update links at a checked path against the text read for the rename"
+)]
+pub(crate) fn write(
+    root: &Path,
+    path: &str,
+    before: &str,
+    after: &str,
+) -> Result<crate::file_act::WriteUndo, String> {
     let file = crate::library::note_path(root, path)?;
-    crate::note_draft::write_guarded(Some(root), &file, Some(before), after)
-        .map(|_| ())
-        .map_err(|refusal| refused(path, refusal))
+    crate::file_act::replace(Some(root), &file, before, after)
+        .map_err(|refusal| refusal.link_words(path))
 }
 
 impl LinkEdits {
@@ -338,7 +339,7 @@ impl LinkEdits {
                 });
             }
             if renamed.count > 0 {
-                planned.changes.push(Written {
+                planned.changes.push(Planned {
                     root: file.root,
                     path: file.path,
                     before: file.text,
@@ -362,10 +363,10 @@ impl LinkEdits {
     /// Tests only: edits that wrote `after` over `before` in each file.
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture(files: Vec<(PathBuf, String, String, String)>) -> Self {
-        Self {
-            written: files
+        PlannedEdits {
+            changes: files
                 .into_iter()
-                .map(|(root, path, before, after)| Written {
+                .map(|(root, path, before, after)| Planned {
                     root,
                     path,
                     before,
@@ -373,8 +374,9 @@ impl LinkEdits {
                 })
                 .collect(),
             kept: Vec::new(),
-            left: Vec::new(),
         }
+        .write(|| Ok(()))
+        .unwrap()
     }
 
     /// How many files the rename changed and its Undo still owns.
@@ -391,7 +393,7 @@ impl LinkEdits {
         self.written
             .iter()
             .find(|file| file.root == root && file.path == path)
-            .map(|file| file.after.as_str())
+            .map(|file| file.undo.written())
     }
 
     /// The files the rename left as they were, and why.
@@ -405,7 +407,9 @@ impl LinkEdits {
     pub fn check(&mut self) -> bool {
         let (owned, left): (Vec<Written>, Vec<Written>) = std::mem::take(&mut self.written)
             .into_iter()
-            .partition(|file| crate::content_workspace::holds(&file.root, &file.path, &file.after));
+            .partition(|file| {
+                !crate::library::note_path_changed(&file.root, &file.path) && file.undo.on_disk()
+            });
         self.written = owned;
         self.left.extend(left.into_iter().map(|file| Kept {
             path: file.path,
@@ -422,8 +426,11 @@ impl LinkEdits {
         let mut restored = 0;
         let mut refused = 0;
         for file in &self.written {
-            match write(&file.root, &file.path, &file.after, &file.before) {
-                Ok(()) => restored += 1,
+            use crate::file_act::Restore;
+            match Restore::Entry(&file.undo, &file.root, &file.path)
+                .put_back(|error| error.link_words(&file.path))
+            {
+                Ok(_) => restored += 1,
                 Err(reason) => {
                     refused += 1;
                     kept.push(Kept {

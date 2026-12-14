@@ -10,7 +10,7 @@ use crate::{
     design::{self, Tone},
     difficulty::creature_xp,
     encounter_run::{FaultKind, GroupMember, MemberFault, RunGroup},
-    library::{note_path, write_note},
+    library::note_path,
     persistence::{Campaign, Module},
 };
 use serde::{Deserialize, Serialize};
@@ -1195,9 +1195,14 @@ impl GroupDraft {
         fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         #[allow(
             clippy::disallowed_methods,
-            reason = "an encounter or group note, not a world note"
+            reason = "the encounter group editor owns this draft"
         )]
-        write_note(&campaign.path, &self.path, self.baseline.as_deref(), text)?;
+        splat_content_ui::file_act::save_entry(
+            &campaign.path,
+            &self.path,
+            self.baseline.as_deref(),
+            text,
+        )?;
         self.saved_text(text);
         Ok(())
     }
@@ -1694,18 +1699,12 @@ impl Shown {
 /// its path is in the campaign again (`Encounters::end_reused_removals`). A saved group and an
 /// encounter are removed alike.
 pub(super) struct RemovedNote {
-    path: std::path::PathBuf,
-    /// The note's id and its path in the campaign, as the list showed them: what owns the
-    /// result, and what ends it when it is used again.
+    pub(super) act: splat_campaign::file_batch::FileAct,
+    /// Reusing the note's ID in a different file also ends this result.
     pub(super) id: Uuid,
-    pub(super) shown_path: String,
     /// A group (`encounter_group`) or an encounter, for its result's words.
     group: bool,
-    /// The exact bytes removed, for Undo.
-    bytes: Vec<u8>,
     pub(super) name: String,
-    /// The folder's fault, when the system did not confirm the removal.
-    pub(super) unsynced: Option<String>,
 }
 impl RemovedNote {
     /// Remove the note the list shows, when it is of `kind`: `encounter_group` or `encounter`.
@@ -1719,47 +1718,24 @@ impl RemovedNote {
                 "This note is not a group.".to_owned()
             });
         }
-        use splat_campaign::file_batch::{Refusal, Written, remove_seen};
         let print = shown
             .print(campaign)
             .ok_or("The note changed on disk. Nothing was removed.")?;
-        let (bytes, unsynced) = match remove_seen(&path, &print) {
-            Written::Done(removed) => (removed.into_undo(), None),
-            Written::Unsynced(removed, error) => (
-                removed.into_undo(),
-                Some(splat_campaign::file_batch::unsynced_words(&path, &error)),
-            ),
-            Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                return Err("The note changed on disk. Nothing was removed.".to_owned());
-            }
-            outcome => return Err(outcome.words(&path).unwrap_or_default()),
-        };
+        let act = splat_campaign::file_batch::FileAct::delete_seen(
+            &path,
+            &print,
+            Some("The note changed on disk. Nothing was removed."),
+        )?;
         Ok(Self {
-            path,
+            act,
             id: shown.id,
-            shown_path: shown.path.clone(),
             group: kind == "encounter_group",
-            bytes,
             name: shown.name.clone(),
-            unsynced,
         })
     }
     /// `group` or `encounter`, as the result and its Undo name it.
     pub(super) fn noun(&self) -> &'static str {
         if self.group { "group" } else { "encounter" }
-    }
-    /// Whether a file has the note's path now.
-    pub(super) fn path_taken(&self) -> bool {
-        self.path.exists()
-    }
-    /// Write the note back, only where no file has its path now.
-    pub(super) fn restore(&self) -> Result<(), String> {
-        // The one write path: a first creation, refused where a file has the path now.
-        use splat_campaign::file_batch::{Written, write};
-        match write(&self.path, None, &self.bytes) {
-            Written::Done(()) | Written::Unsynced((), _) => Ok(()),
-            outcome => Err(outcome.words(&self.path).unwrap_or_default()),
-        }
     }
 }
 
@@ -2877,10 +2853,10 @@ mod tests {
         fs::write(&path, &text).unwrap();
         let removed = RemovedNote::remove(&active, &group_shown, "encounter_group").unwrap();
         assert!(!path.exists());
-        removed.restore().unwrap();
+        removed.act.undo().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
         fs::write(&path, "A new note").unwrap();
-        assert!(removed.restore().is_err());
+        assert!(removed.act.undo().is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "A new note");
 
         // An encounter is removed and comes back the same way (T12.12).
@@ -2899,7 +2875,7 @@ mod tests {
         let removed = RemovedNote::remove(&active, &fight_shown, "encounter").unwrap();
         assert_eq!(removed.name, "Fight with Scout");
         assert!(!fight_path.exists());
-        removed.restore().unwrap();
+        removed.act.undo().unwrap();
         assert_eq!(fs::read_to_string(&fight_path).unwrap(), fight_text);
     }
 

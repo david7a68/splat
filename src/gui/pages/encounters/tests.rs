@@ -799,6 +799,19 @@ fn history_opens_a_run_in_place() {
     narrow.click("More actions for Goblin Crossing");
     narrow.expect_no_target("Keep in Ready", "already in Ready");
     narrow.expect_unclipped("Edit encounter");
+    narrow.press("escape");
+    let edited = std::fs::read_to_string(&note).unwrap() + "\n";
+    std::fs::write(&note, edited).unwrap();
+    narrow.update_app(|app| app.check_files());
+    narrow.settle();
+    reads_done(&mut narrow);
+    assert!(
+        !narrow
+            .update_app(|app| app.encounters.list_footer())
+            .iter()
+            .any(|line| line.words == "Kept “Goblin Crossing” in Ready."),
+        "A change to the saved plan ends Ready"
+    );
 }
 
 /// A sync tool removes the file after the row is drawn. Restoration alone never opens it.
@@ -1232,12 +1245,14 @@ fn a_new_encounter_is_built_saved_and_removed() {
         assert!(!ashfall.exists(), "Remove takes the file away");
     };
     remove_ashfall(&mut shell);
-    std::fs::write(&ashfall, &synced).unwrap();
+    std::fs::write(&ashfall, "Another note without an encounter ID.").unwrap();
     reload(&mut shell);
     assert!(
         !shown(&mut shell, "Deleted encounter “Ashfall Crossing”."),
-        "a note put back at its path ends its removal's result"
+        "An occupied path ends the removal even without an encounter ID"
     );
+    std::fs::write(&ashfall, &synced).unwrap();
+    reload(&mut shell);
     remove_ashfall(&mut shell);
     shell.click("Undo delete encounter Ashfall Crossing");
     assert_eq!(
@@ -1414,7 +1429,6 @@ fn a_new_encounter_is_built_saved_and_removed() {
         std::fs::read_to_string(&second).unwrap()
     );
     std::fs::write(&second, &changed).unwrap();
-    reload(&mut shell);
     shell.click("Undo copy encounter Shrine of Cinders copy 2");
     assert_eq!(
         std::fs::read_to_string(&second).unwrap(),
@@ -1425,14 +1439,29 @@ fn a_new_encounter_is_built_saved_and_removed() {
         &mut shell,
         "Shrine of Cinders copy 2 changed since it was made. Nothing was removed."
     ));
-    std::fs::remove_file(&second).unwrap();
     reload(&mut shell);
     assert!(
         !shown(
             &mut shell,
             "Made “Shrine of Cinders copy 2” from “Shrine of Cinders”."
         ),
-        "a read that no longer finds the copy ends its result"
+        "Reload ends the changed copy’s result"
+    );
+    std::fs::remove_file(&second).unwrap();
+    reload(&mut shell);
+    ready(&mut shell);
+    duplicate(&mut shell);
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    std::fs::remove_file(encounters.join("Shrine of Cinders copy.md")).unwrap();
+    reload(&mut shell);
+    ready(&mut shell);
+    assert!(
+        !shown(
+            &mut shell,
+            "Made “Shrine of Cinders copy” from “Shrine of Cinders”."
+        ),
+        "A missing copy ends its result"
     );
     assert_eq!(shell.read(|root| root.app.encounters.saved_names()), saved);
     // The editor of the encounter whose run is open says what is true, and offers the next
@@ -4195,6 +4224,16 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     let without = xp(&mut shell);
     assert_eq!(without, "XP 400 + 1 not known");
     shell.capture("encounter-build__15c-set-cr__1200x800");
+    // An outside edit between the read and the press must survive Undo.
+    let original_file = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{original_file}\nOutside edit.\n")).unwrap();
+    shell.click("Undo make creature Ash Wight");
+    assert!(file.exists(), "a creature changed since it was made stays");
+    assert!(shown(
+        &mut shell,
+        "Ash Wight changed since it was made. Nothing was removed."
+    ));
+    std::fs::write(&file, original_file).unwrap();
     shell.click("Set the CR of Ash Wight");
     assert!(shell.read(|root| root.app.encounters.creature_open()));
     // A focused unchanged creature cannot hand Ctrl+S to the changed encounter.
@@ -4230,14 +4269,10 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
         Some("1/2 (XP 100; PB +2)"),
         "the CR is saved in its note, with its XP"
     );
-    // Its result belongs to the creature: its Undo refuses once the note changed since it was
-    // made (Set CR wrote it again).
-    shell.click("Undo make creature Ash Wight");
-    assert!(file.exists(), "a creature changed since it was made stays");
-    assert!(shown(
-        &mut shell,
-        "Ash Wight changed since it was made. Nothing was removed."
-    ));
+    assert!(
+        shell.bounds("Undo make creature Ash Wight").is_none(),
+        "Saving the new CR ends Undo make creature"
+    );
     // A creature whose name another entry has says what that does to links, before Save, with
     // the words and rule Copy to campaign uses.
     shell.type_in("New creature", "Cinder Wolf");
@@ -5399,6 +5434,18 @@ fn an_npc_is_found_and_added_by_its_name() {
         std::fs::read_to_string(&copy).unwrap(),
         text,
         "Undo writes the copy back"
+    );
+    reads_done(&mut shell);
+    shell.click_starting("Make Rook copy.md a separate note");
+    std::fs::write(&copy, text).unwrap();
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    reads_done(&mut shell);
+    assert!(
+        !footer(&mut shell)
+            .iter()
+            .any(|words| words == "Rook copy.md is now a separate note."),
+        "Reload ends a changed Rook separation"
     );
 }
 

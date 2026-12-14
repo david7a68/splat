@@ -1024,8 +1024,8 @@ locked control gives no press.
 
 **Presses.** A press is a `Press { id, ticket }` (`PlainLine::press_undo()`, `press_choice(at)`). The id is
 the caller's kind of action. A kept line's ticket reaches only the entry that the line showed: the store
-acts by it (`Results::undo_by`, `use_press_by`), and a replaced or ended entry is `ByTicket::Gone`, so
-nothing changes. A kept line's controls take their ids from its ticket, so a result that comes or goes
+acts by it (`Results::undo_by`, `use_press_by`). For files held across campaigns, use `undo_in` with the
+current folder. A hidden, replaced or ended entry is `ByTicket::Gone`, so nothing changes. A kept line's controls take their ids from its ticket, so a result that comes or goes
 above it moves no focus onto another result's control.
 
 **Order.** One function sorts every footer and every save row's messages (`outcome::footer_order`): the
@@ -1046,6 +1046,12 @@ result with Undo, an offer). A page whose kinds each hold one result keeps one m
 the data beside it behind one boundary that changes data and mark together (Encounters' `KeptResult`;
 Library's `LibraryKept`).
 
+- A whole-file action keeps the `FileAct` that the guarded write returns. It holds the files, their exact
+  bytes before and after, and any warning. Undo reverses the changes while those bytes match.
+  A successful write ends earlier file results on the paths it wrote (`FileEvent::Written`).
+  A reload checks the bytes (`FileEvent::Reload`). A read error keeps the result. Undo checks the
+  files again. Use `Results::sweep_files` for a `FileResult`, or `sweep_slot` or `sweep_marked` for data kept
+  beside marks. A result for part of a file checks its own part, so a change elsewhere can leave it in place.
 - `record` at the action issues its order, and the entry keeps it, so a draw cannot issue one. A new
   action of the same owner ends its earlier result. Each kind says what each end event does to it
   (`Ends`: the owner changed, the disk changed, its press). An Undo leaves the store only when it works.
@@ -2430,7 +2436,10 @@ The duplicate repair has one form on Library, World and Encounters (`world::Dupl
 that use the entry, or the note's existing links) as its help line under it (M8). Library says it in its footer (a
 `Notice` with its choices); World's reader and the encounter search say it in their body (`BodyFault`).
 Sessions use “session” for their repair and Undo actions. World rows say `Same note in two files`, including in Lookup. Other rows say `Same entry in two files`. World repairs say `Make <file> a separate note` and offer `Undo separate note`. Other bordered secondary repairs say `Make <file> a separate entry`. Their result
-names the file and keeps `Undo separate entry` on the message line. In the encounter and group editors, the
+names the file and keeps `Undo separate entry` on the message line. Library holds one single-file
+repair result. Sessions holds one per session folder. Separating another file replaces that result,
+so the first file loses its Undo. A save of the separated file or a reload that finds a change also
+ends the result. In the encounter and group editors, the
 creature search's repair puts its result, its Undo and a failure in the editor's footer, newest first among the
 editor's results; the campaign owns it. Its Undo ends it, or a new repair replaces it; an Undo that fails (the file
 moved away) keeps it, with the reason, so the DM can try again. Folder repairs use `separate
@@ -3228,7 +3237,7 @@ the draft beside the file (`DraftComparison`, a scrollable comparison that grows
 comparison shows: when the file changed again since, nothing is written, the footer says `The file changed again.
 Nothing was written. Look at its words below, then choose.`, and the comparison shows the new bytes (the session
 note's Overwrite has the same guard, in the shared `note_draft::FileDraft`). Every write of a note's file goes through
-one guarded writer (`note_draft::write_guarded`): a read-only file keeps its bytes, and the text keeps its words with
+one guarded writer (`file_act::write_guarded`): a read-only file keeps its bytes, and the text keeps its words with
 `This file is read only. Make it writable, then Save again.`. Every World write names its note and writes only while
 the file is that note: a file at the path that holds another note is not this one (`<file> now holds another note.
 Nothing was written.`), also for recovered fields. A note that went comes back, at its path or another, and its waiting

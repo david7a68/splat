@@ -162,20 +162,16 @@ impl<S: ?Sized, F: Fn(&mut S) -> Counts> CachedWork<S, F> {
 }
 
 /// Write a test's fixture note, before the app reads it: the one reviewed use of
-/// `library::write_note` in tests (the app's own world notes are written through
+/// `file_act::save_entry` in tests (the app's own world notes are written through
 /// `world::texts::Texts::write`).
+#[allow(clippy::disallowed_methods, reason = "make a fixture in a test folder")]
 pub fn write_note_fixture(
     root: &std::path::Path,
     relative: &str,
     baseline: Option<&str>,
     text: &str,
 ) -> Result<splat::content::Entry, String> {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a fixture file of a test, written before the app reads it"
-    )]
-    let result = crate::library::write_note(root, relative, baseline, text);
-    result
+    crate::file_act::save_entry(root, relative, baseline, text).map(|(entry, _)| entry)
 }
 
 #[cfg(test)]

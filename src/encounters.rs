@@ -11,7 +11,7 @@ use crate::{
     campaigns::Campaigns,
     content_workspace::{CampaignDocument, Catalogue, EntryRef},
     design::{self, Tone, colors, icons},
-    library::{note_path, write_note_bytes},
+    library::note_path,
     party::Party,
     persistence::{Campaign, Module},
 };
@@ -273,24 +273,6 @@ fn run_copy_word(label: &str) -> Option<String> {
         .next()
         .filter(|word| word.starts_with("Copy "))
         .map(str::to_owned)
-}
-
-/// The page's one writer of a note it owns (an encounter, a group, a campaign creature): the
-/// file whole, and only while it holds `seen` (`None`: a new file). These are not world notes,
-/// which `world::texts::Texts::write` writes. `Ok` holds the writer's warning for the DM: the
-/// file is written, but the system did not confirm it.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "an encounter, group or campaign creature note, not a world note"
-)]
-fn write_page_note(
-    root: &std::path::Path,
-    relative: &str,
-    seen: Option<&str>,
-    text: &str,
-) -> Result<Option<String>, String> {
-    write_note_bytes(root, relative, seen, text)
-        .map(|(_, wrote)| wrote.unsynced().map(str::to_owned))
 }
 
 fn named_note_path(
@@ -1374,6 +1356,16 @@ impl Draft {
     }
     /// Write the draft: `Refused` when its check against a read made now finds a fault.
     fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), ActFault> {
+        let act = self.save_act(campaign, modules)?;
+        act.warning()
+            .map_or(Ok(()), |words| Err(words.to_owned().into()))
+    }
+
+    fn save_act(
+        &mut self,
+        campaign: &Campaign,
+        modules: &[Module],
+    ) -> Result<crate::file_batch::FileAct, ActFault> {
         if let Some(reason) = &self.pending_move {
             return Err(reason.clone().into());
         }
@@ -1465,9 +1457,7 @@ impl Draft {
             // baseline moves.
             return Err(error.into());
         }
-        // On disk (`done`): the baseline moves below, then a folder the system did not confirm
-        // shows.
-        let unsynced = crate::file_batch::apply(&changes).done()?;
+        let act = crate::file_batch::FileAct::write(changes)?;
         self.saved_text(text);
         for (index, text) in group_texts {
             let group = &mut self.groups[index];
@@ -1488,7 +1478,7 @@ impl Draft {
         self.added_sides.clear();
         self.new_results.clear();
         self.results_ended = true;
-        unsynced.map_or(Ok(()), |words| Err(words.into()))
+        Ok(act)
     }
     fn saved_text(&mut self, text: String) {
         self.source = text.clone();
@@ -2123,31 +2113,38 @@ impl CreatureEditor {
         content::formats::patch_model(&text, &changes)
     }
     /// Write the creature. `Ok` holds a warning when the system did not confirm the write.
-    fn save(&mut self, root: &std::path::Path) -> Result<Option<String>, String> {
+    fn save(
+        &mut self,
+        root: &std::path::Path,
+    ) -> Result<splat_campaign::file_batch::FileAct<Option<String>, String>, String> {
+        use splat_content_ui::file_act::save_entry;
         let text = self.text()?;
         if let Some(copy) = self.copy.as_mut() {
             // A copy's first Save: the reviewed copy, with the DM's changes, checked again
             // against its source and its place (`CopyPlan::save`).
             Entry::parse(&copy.plan.relative, &text)?;
             copy.plan.text = text.clone();
-            copy.plan.save()?;
+            let (_, made) = copy.plan.save_act()?;
             self.path = copy.plan.relative.clone();
             self.copy = None;
             self.origin = design::save_row::DraftOrigin::Saved;
             self.baseline = text;
             self.saved = self.fields.clone();
-            return Ok(None);
+            return Ok(made);
         }
         if self.origin == design::save_row::DraftOrigin::New {
             // Its first Save: a free file name from its name, in the made-up folder.
             let path = named_note_path(root, MADE_UP_FOLDER, &self.fields.name, &BTreeSet::new())?;
-            Entry::parse(&path, &text)?;
-            let warning = write_page_note(root, &path, None, &text)?;
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "create a creature in a free file"
+            )]
+            let (_, wrote) = save_entry(root, &path, None, &text)?;
             self.path = path;
             self.origin = design::save_row::DraftOrigin::Saved;
             self.baseline = text;
             self.saved = self.fields.clone();
-            return Ok(warning);
+            return Ok(wrote.into_act());
         }
         let folder = splat::content::read_folder(root)?;
         self.recovery.check(
@@ -2157,14 +2154,17 @@ impl CreatureEditor {
             ("creature", &self.fields.name),
         )?;
         let text = self.text()?;
-        Entry::parse(&self.path, &text)?;
-        let warning = write_page_note(root, &self.path, Some(&self.baseline), &text)?;
-        let body = Entry::parse(&self.path, &text)?.body.trim().to_owned();
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the creature editor owns this draft"
+        )]
+        let (entry, wrote) = save_entry(root, &self.path, Some(&self.baseline), &text)?;
+        let body = entry.body.trim().to_owned();
         let _ = self.fields.body.replace(body);
         self.baseline = text;
         self.saved = self.fields.clone();
         self.recovery = Default::default();
-        Ok(warning)
+        Ok(wrote.into_act())
     }
 }
 
@@ -2599,7 +2599,7 @@ fn roster_row(index: usize, slot: &Slot, snapshot: &Snapshot) -> String {
 /// separate note.`), kept with its Undo in the page's `separations` store. Its owner is the
 /// campaign and the note's new identity, and its order is issued by the store at the
 /// separation. Both editors show it through the store's view. It ends when its Undo works, when
-/// the note no longer holds that identity on disk (deleted, or changed by another program), and
+/// the file changes or goes away, and
 /// a campaign switch hides it. The change's note text is behind an `Arc`: a draw copies none of
 /// it.
 struct Separation {
@@ -2620,7 +2620,7 @@ design::results::result_scope!(SeparationOwner, root: std::path::Path);
 impl design::results::Kept for Separation {
     type Owner = SeparationOwner;
     // The note was separated again: the newer separation replaces it (`record`).
-    // It holds while the note at its path still has the identity the separation gave it.
+    // The result lasts while the file holds the exact words written.
     // Its Undo writes the note back; it leaves only when that worked.
     const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> SeparationOwner {
@@ -2628,19 +2628,15 @@ impl design::results::Kept for Separation {
     }
 }
 
-impl Separation {
-    /// Whether the separation still holds: false only when the note on disk is read and has
-    /// another identity (another program changed it). A note that cannot be read now (moved
-    /// away for a moment, locked) keeps its result, so its Undo can be tried again.
-    fn holds(&self) -> bool {
-        #[cfg(any(test, feature = "test-support"))]
-        SEPARATION_READS.with(|reads| reads.set(reads.get() + 1));
-        match fs::read_to_string(self.owner.root.join(&self.path)) {
-            Ok(text) => crate::content_workspace::note_id(&text) == Some(self.owner.note),
-            Err(_) => true,
-        }
+impl design::results::FileResult for Separation {
+    type Before = String;
+    type After = String;
+    fn act(&self) -> &crate::file_batch::FileAct<String, String> {
+        self.change.0.act()
     }
+}
 
+impl Separation {
     /// The copy's file name, which tells two separations apart: `Rook copy.md`.
     fn copy_name(&self) -> &str {
         self.path.rsplit('/').next().unwrap_or(&self.path)
@@ -2659,12 +2655,6 @@ struct SeparationFailure {
     root: std::path::PathBuf,
     path: String,
     words: String,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// How often the separations' disk check read a note.
-    static SEPARATION_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A note's identity changed (a separation or its Undo): the shell reads the campaign again.
@@ -3739,18 +3729,42 @@ pub enum KeptResult {
 struct KeptReady {
     name: String,
     path: String,
-    before: String,
-    after: String,
+    act: crate::file_batch::FileAct,
 }
 
 /// A note Duplicate wrote. Undo removes it only while its bytes still match.
 struct Duplicated {
     group: bool,
     path: String,
-    bytes: Vec<u8>,
+    made: splat_campaign::file_batch::FileAct<Option<String>, String>,
     name: String,
     from: String,
     groups_left: usize,
+}
+
+impl Duplicated {
+    fn undo(&self, root: &std::path::Path) -> Result<Option<String>, String> {
+        let file = note_path(root, &self.path)?;
+        if self
+            .made
+            .files()
+            .last()
+            .is_none_or(|change| change.path != file)
+        {
+            return Err("The campaign changed. Nothing was undone.".into());
+        }
+        self.made.undo_with(|_, error, path| {
+            error.fault(path).map_or_else(
+                || {
+                    format!(
+                        "{} changed since it was made. Nothing was removed.",
+                        self.name
+                    )
+                },
+                |fault| fault.message(),
+            )
+        })
+    }
 }
 
 /// Whose removal a `KeptResult::Removed` is: the removed note's id (`Encounters::removed`). A
@@ -4350,7 +4364,7 @@ pub struct Encounters {
     kept: design::Results<KeptOwner, KeptMark>,
     /// FF8: the creature search's separations of copied notes, each with its Undo (`Separation`).
     /// It lives with the page, so both editors show it and a reload does not drop it; the disk
-    /// check ends one whose note changed (`refresh_separations`).
+    /// check ends one whose note changed (`refresh_file_results`).
     separations: design::Results<SeparationOwner, Separation>,
     /// Why the last separation, or its Undo, failed, with its campaign and copy. A new
     /// separation or a working Undo ends it; it shows only in its campaign.
@@ -5842,7 +5856,7 @@ impl Encounters {
     /// inputs then (`reading`).
     fn reload(&mut self, campaign: Campaign) {
         // A reload is a disk event too: a separated copy changed by another program ends.
-        self.refresh_separations();
+        self.refresh_file_results();
         self.creature = None;
         self.set_history_read(None);
 
@@ -5899,7 +5913,7 @@ impl Encounters {
         {
             let _ = (root, ctx);
             // A disk change: a separated copy changed by another program ends its result.
-            self.refresh_separations();
+            self.refresh_file_results();
             self.want_refresh();
         }
     }
@@ -6321,11 +6335,12 @@ impl Encounters {
             None
         };
         match editor.save(&active.path) {
-            Ok(warning) => {
+            Ok(made) => {
+                let warning = made.warning().map(str::to_owned);
                 let made = Duplicated {
                     group: false,
                     path: editor.path.clone(),
-                    bytes: editor.baseline.clone().into_bytes(),
+                    made,
                     name: editor.fields.name.trim().to_owned(),
                     from: String::new(),
                     groups_left: 0,
@@ -7002,43 +7017,21 @@ impl Encounters {
             snapshot.templates.first_with_id(id.0).is_some_and(|row| {
                 row.path == kept.path
                     && row.repeatable
-                    && row.seen
-                        == Some(splat_campaign::file_batch::Print::of(kept.after.as_bytes()))
+                    && kept.act.file_state().changed_file().is_none()
             })
         });
-        if !self.duplicated.is_empty() {
-            // A duplicate whose note a read no longer finds (removed, or moved outside Splat)
-            // has nothing left for its Undo to remove.
-            let found: std::collections::HashSet<Uuid> = snapshot
-                .templates
-                .iter()
-                .map(|template| template.id)
-                .chain(snapshot.groups.iter().map(|group| group.id))
-                .collect();
-            self.duplicated.retain(|id, _| found.contains(&id.0));
-        }
-        // A made creature whose note a read no longer finds has nothing left for its Undo.
-        let entries = &snapshot.catalogue.entries;
-        self.made_creatures
-            .retain(|id, _| entries.contains_key(&id.0));
-        if self.removed.is_empty() {
-            self.end_gone_removals();
-            return;
-        }
-        let mut ids = std::collections::HashSet::new();
-        let mut paths = std::collections::HashSet::new();
-        for template in snapshot.templates.iter() {
-            ids.insert(template.id);
-            paths.insert(template.path.as_str());
-        }
-        for group in snapshot.groups.iter() {
-            ids.insert(group.id);
-            paths.insert(group.path.as_str());
-        }
+        // A sync copy can take an ID out of the index without changing the original file.
+        let listed = |id| {
+            snapshot.templates.first_with_id(id).is_some() || snapshot.groups.by_id(id).is_some()
+        };
+        self.duplicated
+            .retain(|id, copy| listed(id.0) && copy.made.file_state().changed_file().is_none());
+        self.made_creatures.retain(|id, copy| {
+            snapshot.catalogue.entries.contains_key(&id.0)
+                && copy.made.file_state().changed_file().is_none()
+        });
         self.removed.retain(|_, removed| {
-            !(ids.contains(&removed.id)
-                || paths.contains(removed.shown_path.as_str())
-                || removed.path_taken())
+            !listed(removed.id) && removed.act.file_state().changed_file().is_none()
         });
         self.end_gone_removals();
     }
@@ -7397,12 +7390,23 @@ impl Encounters {
         self.expanded = None;
     }
 
-    /// The disk end event of the separations: one whose note has another identity now ends.
+    /// A change to any file a separation or a house rule wrote ends its result.
     /// It runs when the page hears of a disk change (`refresh_content`, `reload`), never per
     /// frame: each check reads a note.
-    fn refresh_separations(&mut self) {
+    fn refresh_file_results(&mut self) {
+        if let Some(active) = &self.active {
+            self.kept.sweep_slot(
+                &design::results::FileEvent::Reload,
+                &KeptOwner {
+                    root: active.path.clone(),
+                    kind: KeptResult::HouseRuleMade,
+                },
+                &mut self.made_rule,
+                |made| &made.act,
+            );
+        }
         self.separations
-            .disk_changed(|separation| separation.holds());
+            .sweep_files(&design::results::FileEvent::Reload);
     }
 
     /// A separation of this copy, or its Undo, worked: that copy's failure ends (another copy's
@@ -7469,8 +7473,8 @@ impl Encounters {
                 let (Some(made), Some((active, _))) = (&self.made_rule, campaign) else {
                     return false;
                 };
-                match crate::encounter_settings::undo_made_rule(made) {
-                    Ok(()) => {
+                match made.act.undo() {
+                    Ok(_) => {
                         self.made_rule = None;
                         self.reload(active.clone());
                         true
@@ -7523,7 +7527,10 @@ impl Encounters {
                 else {
                     return false;
                 };
-                match write_page_note(&active.path, &kept.path, Some(&kept.after), &kept.before) {
+                use splat_content_ui::file_act::Restore;
+                match Restore::Ready(&kept.act, &active.path, &kept.path)
+                    .put_back(|error| error.note_words(&kept.path))
+                {
                     Ok(warning) => {
                         self.kept_ready.remove(&id);
                         self.reload_snapshot(active, modules);
@@ -7571,7 +7578,7 @@ impl Encounters {
                     ));
                     return false;
                 };
-                match removed.restore() {
+                match removed.act.undo().map(drop) {
                     Ok(()) => {
                         self.removed.remove(&id);
                         if let Some((active, modules)) = campaign {
@@ -7624,23 +7631,22 @@ impl Encounters {
             .filter(|row| !row.repeatable)
             .ok_or(changed)?;
         let mut draft = Draft::open(&active.path, &row.path)?;
-        let before = draft.baseline.clone().ok_or(changed)?;
+        let before = draft.baseline.as_deref().ok_or(changed)?;
         if draft.id != id
             || row.seen != Some(splat_campaign::file_batch::Print::of(before.as_bytes()))
         {
             return Err(changed.to_owned());
         }
         draft.setup.repeatable = true;
-        let warning = draft.save(active, modules).err().map(ActFault::into_text);
-        if !draft.saved_setup.repeatable {
-            return Err(warning.unwrap_or_else(|| changed.to_owned()));
-        }
+        let act = draft
+            .save_act(active, modules)
+            .map_err(ActFault::into_text)?;
+        let warning = act.warning().map(str::to_owned);
         let id = Removal(id);
         let kept = KeptReady {
             name: draft.name,
             path: draft.path,
-            before,
-            after: draft.baseline.ok_or(changed)?,
+            act,
         };
         self.duplicated.remove(&id);
         self.kept_ready.insert(id, kept);
@@ -7663,7 +7669,7 @@ impl Encounters {
             self.fail(BLOCKED_BY_DRAFT.to_owned());
             return;
         }
-        let made = (|| -> Result<(Removal, Duplicated, Option<String>), String> {
+        let made = (|| -> Result<(Removal, Duplicated), String> {
             let path = shown.path();
             let snapshot = self
                 .snapshot
@@ -7713,19 +7719,22 @@ impl Encounters {
                 if parsed.id != id || parsed.name != name {
                     return Err("Splat could not give the copy its own id and name.".into());
                 }
-                match write_page_note(&active.path, &new_path, None, &copy) {
-                    Ok(warning) => {
+                #[allow(
+                    clippy::disallowed_methods,
+                    reason = "create the duplicate in a free file"
+                )]
+                match splat_content_ui::file_act::save_entry(&active.path, &new_path, None, &copy) {
+                    Ok((_, wrote)) => {
                         return Ok((
                             Removal(id),
                             Duplicated {
                                 group,
                                 path: new_path,
-                                bytes: copy.into_bytes(),
+                                made: wrote.into_act(),
                                 name,
                                 from: source.name.clone(),
                                 groups_left: snapshot.groups.for_encounter(source.id).count(),
                             },
-                            warning,
                         ));
                     }
                     Err(_) if note_path(&active.path, &new_path)?.exists() => continue,
@@ -7735,7 +7744,8 @@ impl Encounters {
             Err("Splat could not name the copy.".into())
         })();
         match made {
-            Ok((id, made, warning)) => {
+            Ok((id, made)) => {
+                let warning = made.made.warning().map(str::to_owned);
                 let path = made.path.clone();
                 let group = made.group;
                 self.duplicated.insert(id, made);
@@ -7803,17 +7813,8 @@ impl Encounters {
             ));
             return false;
         }
-        let path = match note_path(&active.path, &made.path) {
-            Ok(path) => path,
-            Err(error) => {
-                self.fail(error);
-                return false;
-            }
-        };
-        use splat_campaign::file_batch::{Print, Refusal, Written, remove_seen};
-        let outcome = remove_seen(&path, &Print::of(&made.bytes));
-        match outcome {
-            Written::Done(_) | Written::Unsynced(..) => {
+        match made.undo(&active.path) {
+            Ok(warning) => {
                 self.made_creatures.remove(&id);
                 if open {
                     self.creature = None;
@@ -7826,17 +7827,11 @@ impl Encounters {
                 }
                 self.reload_snapshot(active, modules);
                 self.saved = true;
-                self.fail_with(outcome.words(&path));
+                self.fail_with(warning);
                 true
             }
-            Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                self.fail(format!(
-                    "{name} changed since it was made. Nothing was removed."
-                ));
-                false
-            }
-            outcome => {
-                self.fail(outcome.words(&path).unwrap_or_default());
+            Err(error) => {
+                self.fail(error);
                 false
             }
         }
@@ -7875,17 +7870,8 @@ impl Encounters {
             self.fail(format!("{name} stays. {reason}"));
             return false;
         }
-        let path = match note_path(&active.path, &made.path) {
-            Ok(path) => path,
-            Err(error) => {
-                self.fail(error);
-                return false;
-            }
-        };
-        use splat_campaign::file_batch::{Print, Refusal, Written, remove_seen};
-        let outcome = remove_seen(&path, &Print::of(&made.bytes));
-        match outcome {
-            Written::Done(_) | Written::Unsynced(..) => {
+        match made.undo(&active.path) {
+            Ok(warning) => {
                 self.duplicated.remove(&id);
                 if open {
                     self.draft = None;
@@ -7894,17 +7880,11 @@ impl Encounters {
                 self.reload_snapshot(active, modules);
                 self.saved = true;
                 // The file is gone; when the system did not confirm it, the DM reads that.
-                self.fail_with(outcome.words(&path));
+                self.fail_with(warning);
                 true
             }
-            Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                self.fail(format!(
-                    "{name} changed since it was made. Nothing was removed."
-                ));
-                false
-            }
-            outcome => {
-                self.fail(outcome.words(&path).unwrap_or_default());
+            Err(error) => {
+                self.fail(error);
                 false
             }
         }
@@ -7921,7 +7901,7 @@ impl Encounters {
     ) {
         match groups::RemovedNote::remove(active, shown, kind) {
             Ok(removed) => {
-                let unsynced = removed.unsynced.clone();
+                let unsynced = removed.act.warning().map(str::to_owned);
                 // The note owns its result: a new removal of it replaces the old one.
                 let id = Removal(removed.id);
                 self.removed.insert(id, removed);

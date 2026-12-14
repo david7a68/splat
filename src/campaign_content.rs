@@ -8,7 +8,7 @@ use crate::{
         CampaignDocument, Catalogue, Closure, EntryRef, PackageSelection, PackageUsers, Selection,
     },
     design::{self, icons},
-    library::{note_path, write_note},
+    library::note_path,
     persistence::{Campaign, Module},
 };
 use splat::character::campaign_package::{
@@ -411,9 +411,9 @@ impl Repair {
         }
         #[allow(
             clippy::disallowed_methods,
-            reason = "campaign content written by an Apply, not the text of a world note"
+            reason = "the campaign content editor owns this entry draft"
         )]
-        let result = write_note(
+        let result = splat_content_ui::file_act::save_entry(
             &campaign.path,
             &self.path,
             Some(&self.baseline),

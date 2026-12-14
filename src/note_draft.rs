@@ -262,7 +262,7 @@ pub struct FileDraft<F: NoteFile> {
     /// bytes at the path is "this note is gone from this path" (`read_own`). `None` only for a
     /// file with no identity of its own (a session template).
     owner: Option<Uuid>,
-    /// The folder whose read-only state refuses a save as `write_note` does (the campaign's), when
+    /// The folder whose read-only state refuses a save as `save_entry` does (the campaign's), when
     /// the kind of note has one.
     pub root: Option<PathBuf>,
     /// Changes when the words or the file change. No two drafts share one.
@@ -772,15 +772,19 @@ impl<F: NoteFile> FileDraft<F> {
     /// any other write ends it. A recorded act's write that fails waits with its exact bytes.
     fn write_over(&mut self, expected: &Own, text: String, writer: Writer<F::Record>) {
         #[cfg(any(test, feature = "test-support"))]
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "save the open draft with its test fault hook"
+        )]
         let written = match self.failing_write {
-            Some(code) => Err(Refusal::Io(splat_campaign::file_batch::Failed::new(
-                splat_campaign::file_batch::Act::Save,
-            )(
-                std::io::Error::from_raw_os_error(code)
-            ))),
+            Some(code) => Err(Refusal::failed(code)),
             None => write_guarded(self.root.as_deref(), &self.path, Some(&expected.0), &text),
         };
         #[cfg(not(any(test, feature = "test-support")))]
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "save the open draft against its own baseline"
+        )]
         let written = write_guarded(self.root.as_deref(), &self.path, Some(&expected.0), &text);
         match written {
             Ok(wrote) => {
@@ -815,15 +819,12 @@ impl<F: NoteFile> FileDraft<F> {
             // Other bytes since: the DM sees them and chooses again (another note's bytes are
             // this note gone from its path).
             // (A file where the write expected none is the same: the DM sees its bytes.)
-            Err(Refusal::Changed | Refusal::Exists) => {
-                self.meet_file();
-            }
-            Err(Refusal::ReadOnly(reason)) => self.state = DraftState::Failed(reason.to_owned()),
-            Err(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
-                self.state = DraftState::Failed(refusal.not_saved().unwrap_or_default());
-            }
-            // The next write meets the file as it is now (`Changed`) and shows it.
-            Err(Refusal::NotRestored(words)) => self.state = DraftState::Failed(words),
+            Err(error) => match error.save_words() {
+                Some(words) => self.state = DraftState::Failed(words),
+                None => {
+                    self.meet_file();
+                }
+            },
         }
         // Not written: a recorded act's write waits with its exact bytes, as that act (not
         // after another note took the path: nothing of this note's waits then).
@@ -872,25 +873,26 @@ impl<F: NoteFile> FileDraft<F> {
     /// Restore the outside file while keeping the DM's words in the editor. The draft
     /// remains based on what Overwrite wrote, so the restored file is a conflict even
     /// after a restart. A failed write leaves the draft and its history untouched.
-    pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<Wrote, Refusal> {
+    pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<Option<String>, Refusal> {
         if self.unsaved_for_undo() || self.file_text() != Some(undo.written()) {
-            return Err(Refusal::Changed);
+            return Err(Refusal::Disk(crate::file_batch::Refusal::Changed));
         }
         let Read::Own(disk) = Self::check(
             &self.file,
             &self.path,
             self.owner,
-            Some(undo.replaced.clone()),
+            Some(undo.replaced().to_owned()),
         ) else {
-            return Err(Refusal::Changed);
+            return Err(Refusal::Disk(crate::file_batch::Refusal::Changed));
         };
-        let wrote = undo.write_back(self.root.as_deref(), &self.path)?;
+        let warning = crate::file_act::Restore::Draft(undo, self.root.as_deref(), &self.path)
+            .put_back(std::convert::identity)?;
         self.writes += 1;
         self.wrote = None;
         self.record = None;
         self.edited();
         self.conflict(disk);
-        Ok(wrote)
+        Ok(warning)
     }
 
     /// Keep the draft's original baseline. Undo must ask again before it can replace
@@ -1008,7 +1010,7 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn last_write(&self) -> Option<&Wrote> {
         self.wrote
             .as_ref()
-            .filter(|wrote| Some(wrote.written.as_str()) == self.file_text())
+            .filter(|wrote| Some(wrote.written()) == self.file_text())
     }
 
     /// The one Undo of a write (`WriteUndo`), with this note's draft. It looks at the file, never
@@ -1021,14 +1023,14 @@ impl<F: NoteFile> FileDraft<F> {
     /// and says why in its state.
     pub fn undo_write(&mut self, undo: &WriteUndo) -> Result<ActUndo, UndoRefused> {
         let current = self.read_own().ok_or(UndoRefused::Missing)?;
-        if current.0 != undo.written {
+        if current.0 != undo.written() {
             return Err(UndoRefused::Changed);
         }
         if self.unsaved_for_undo() {
             return Err(UndoRefused::Unsaved);
         }
-        let (prefix, words) = self.file.split(&undo.replaced).map_or_else(
-            || (String::new(), undo.replaced.clone()),
+        let (prefix, words) = self.file.split(undo.replaced()).map_or_else(
+            || (String::new(), undo.replaced().to_owned()),
             |(head, words)| (head.to_owned(), words.to_owned()),
         );
         let back = self.body.act(|body| {
@@ -1037,7 +1039,7 @@ impl<F: NoteFile> FileDraft<F> {
         self.prefix = prefix;
         self.edited();
         // An act's Undo is a recorded act's write: a failed one waits with its exact bytes.
-        self.write_over(&current, undo.replaced.clone(), Writer::Act);
+        self.write_over(&current, undo.replaced().to_owned(), Writer::Act);
         Ok(back)
     }
 
@@ -1050,6 +1052,10 @@ impl<F: NoteFile> FileDraft<F> {
         let text =
             crate::note_editor::normalise_line_endings(&self.file.join(prefix, self.body.as_str()))
                 .into_owned();
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "save a missing draft in a free file"
+        )]
         let wrote = write_guarded(self.root.as_deref(), &self.path, None, &text)?;
         let mut made = Self::of_own(self.path.clone(), self.file.clone(), owner, Own(text));
         std::mem::swap(&mut made.body, &mut self.body);
@@ -1066,68 +1072,7 @@ impl<F: NoteFile> FileDraft<F> {
     }
 }
 
-/// What the one guarded writer did (`write_guarded`, its only maker): the exact bytes it replaced
-/// (`None`: it made the file) and the exact bytes it wrote.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Wrote {
-    replaced: Option<String>,
-    written: String,
-    /// The write is on disk, but the system did not confirm its folder: the DM's words.
-    unsynced: Option<String>,
-}
-
-impl Wrote {
-    /// The write is on disk, but the system did not confirm it: what to tell the DM.
-    pub fn unsynced(&self) -> Option<&str> {
-        self.unsynced.as_deref()
-    }
-
-    /// The bytes the write replaced; `None` when it made the file.
-    pub fn replaced(&self) -> Option<&str> {
-        self.replaced.as_deref()
-    }
-
-    /// The bytes the write left in the file.
-    pub fn written(&self) -> &str {
-        &self.written
-    }
-}
-
-/// The Undo of one write: the one record of a saved act, for every World action and the session
-/// note's acts. Only `WriteUndo::of` makes one, from what the guarded writer did, so its bytes
-/// are the file's and never a draft's. Its Undo is `FileDraft::undo_write` with a draft, or
-/// `write_back` with none.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WriteUndo {
-    replaced: String,
-    written: String,
-}
-
-impl WriteUndo {
-    /// The Undo of `wrote`. `None` for a write that made its file (nothing to put back).
-    pub fn of(wrote: &Wrote) -> Option<Self> {
-        Some(Self {
-            replaced: wrote.replaced.clone()?,
-            written: wrote.written.clone(),
-        })
-    }
-
-    /// The bytes the write replaced, which its Undo puts back.
-    pub fn replaced(&self) -> &str {
-        &self.replaced
-    }
-
-    /// The bytes the write left, which the file must hold for the Undo.
-    pub fn written(&self) -> &str {
-        &self.written
-    }
-
-    /// The Undo of a note with no draft: exactly the replaced bytes, only while the file holds
-    /// exactly the written bytes (the guarded writer compares).
-    pub fn write_back(&self, root: Option<&Path>, path: &Path) -> Result<Wrote, Refusal> {
-        write_guarded(root, path, Some(&self.written), &self.replaced)
-    }
-}
+use crate::file_act::{Refusal, WriteUndo, Wrote, write_guarded};
 
 /// Why a write's Undo did nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1172,83 +1117,6 @@ pub fn join_lines(head: &str, text: &str) -> String {
     }
 }
 
-/// Why the guarded writer wrote nothing.
-#[derive(Debug)]
-pub enum Refusal {
-    /// The file or its folder is read only: the reason, in the DM's words.
-    ReadOnly(&'static str),
-    /// The file does not hold the bytes the writer expected (or is gone).
-    Changed,
-    /// A new note's file is already there.
-    Exists,
-    /// The file is there and cannot be read: its error.
-    Unreadable(std::io::Error),
-    /// The system refused: its error and the act that failed, for the DM's words
-    /// (`Refusal::not_saved`).
-    Io(splat_campaign::file_batch::Failed),
-    /// The file changed while Splat wrote it, and the other file could not go back: it is kept
-    /// beside, and these words name both files. Read the file again before the next write.
-    NotRestored(String),
-}
-
-/// The one way Splat puts a note's bytes on disk (a world note, a Library note, the session
-/// note, a draft's save): only when the file and its folder can be written, only while the file
-/// holds `expected` (`None`: a new file, which must not be there), through the one conditional
-/// write (`splat_campaign::file_batch::write`): a temporary file beside it, swapped in, and the
-/// file it displaced checked.
-pub fn write_guarded(
-    root: Option<&Path>,
-    path: &Path,
-    expected: Option<&str>,
-    text: &str,
-) -> Result<Wrote, Refusal> {
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
-        return Err(Refusal::Io(splat_campaign::file_batch::Failed::new(
-            splat_campaign::file_batch::Act::Save,
-        )(std::io::Error::from_raw_os_error(
-            code,
-        ))));
-    }
-    // A read-only file says so; a folder that refuses the write fails it, and its error names
-    // the cause (`FileFault`).
-    if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
-        return Err(Refusal::ReadOnly(crate::library::ReadOnly::File.reason()));
-    }
-    // The campaign folder, by `write_note`'s own rule (`ReadOnly::of`).
-    if let Some(read_only) = root.and_then(|root| crate::library::ReadOnly::of(root, path)) {
-        return Err(Refusal::ReadOnly(read_only.reason()));
-    }
-    // The one conditional write: it checks the very file it replaces (`file_batch`).
-    use splat_campaign::file_batch::{self, Written};
-    let outcome = file_batch::write(path, expected.map(str::as_bytes), text.as_bytes());
-    let unsynced = match outcome {
-        Written::Done(()) => None,
-        // The bytes are on disk: the write is done, and its fault rides with it.
-        Written::Unsynced((), error) => Some(not_saved_for_sure(&error)),
-        Written::Refused(refusal) => {
-            return Err(match refusal {
-                file_batch::Refusal::Changed => Refusal::Changed,
-                file_batch::Refusal::Exists => Refusal::Exists,
-                file_batch::Refusal::Unreadable(error) => Refusal::Unreadable(error),
-                file_batch::Refusal::Io(error) => Refusal::Io(error),
-            });
-        }
-        Written::NotRestored { kept, error } => {
-            return Err(Refusal::NotRestored(file_batch::not_restored_words(
-                path, &kept, &error,
-            )));
-        }
-    };
-    #[cfg(any(test, feature = "test-support"))]
-    WRITES.with(|writes| writes.set(writes.get() + 1));
-    Ok(Wrote {
-        replaced: expected.map(str::to_owned),
-        written: text.to_owned(),
-        unsynced,
-    })
-}
-
 /// Replace a file that holds no person's words (`file_batch::owned`) with `text`, whole: a
 /// temporary file beside it, then a rename. The system error is kept, so a save can say what
 /// happened in plain words (`not_saved`).
@@ -1288,16 +1156,4 @@ pub fn not_saved(error: &std::io::Error) -> String {
 /// The same words for a fault whose act is known (a read of the file before the write).
 pub fn not_saved_because(fault: &crate::world::file_fault::FileFault) -> String {
     format!("Not saved. {}. {}", fault.cause(), fault.recovery())
-}
-
-impl Refusal {
-    /// A system fault's words, with the act that failed; `None` for the other refusals.
-    pub fn not_saved(&self) -> Option<String> {
-        use crate::world::file_fault::FileFault;
-        match self {
-            Self::Unreadable(error) => Some(not_saved_because(&FileFault::read("", error))),
-            Self::Io(failed) => Some(not_saved_because(&failed.fault(""))),
-            Self::ReadOnly(_) | Self::Changed | Self::Exists | Self::NotRestored(_) => None,
-        }
-    }
 }

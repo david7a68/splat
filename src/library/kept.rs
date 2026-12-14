@@ -7,19 +7,19 @@
 //! (data and mark in one call) or `take` it (data out, mark ended). No writer can store data
 //! without its mark, and no mark outlives its data.
 //!
-//! Every kind but a copy, a made entry and a deleted entry holds one result at a time: a new act
+//! Copies, creations and deletions have a result per file. For other kinds a new act
 //! of that kind replaces the older result, whose order (and ticket) ends with it. Copies are
 //! several per file, each owned by the file it linked and the path it copied. Made and deleted
 //! entries are one per file (`keyed!`): a new act on that file replaces its result, and an act on
-//! another file leaves it. Scope is `()`: a campaign switch hides none of them;
-//! each kind's own end events decide. See `KeptMark::ENDS` and `forget_changed_undos`.
+//! another file leaves it. The mark store spans campaigns. The reader checks the scope of a
+//! single separation. See `KeptMark::ENDS` and `forget_changed_undos`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use super::{DependencyUndo, FileId, IdentityUndo, LetGo, OwnerKey, Scope, SelectionUndo};
 use crate::content_workspace::{ContentEdits, ManifestWrite};
 use crate::design::{
     self,
     outcome::{KeptLine, KeptOutcome, PaneFrame, Sentence},
-    results::{Ends, Kept, Ticket, result_scope},
+    results::{Ends, FileEvent, Kept, Ticket, result_scope},
 };
 use crate::persistence::Module;
 use std::path::PathBuf;
@@ -48,7 +48,7 @@ pub(super) enum KeptKind {
 
 /// Whose a mark is: its kind, for a copy the file it linked (its package root and path) and the
 /// path it copied, and for a made or deleted entry its file; the paths are absolute and complete.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Hash)]
 pub(super) struct KeptOwner {
     kind: KeptKind,
     copy: Option<(PathBuf, String, String)>,
@@ -129,7 +129,7 @@ pub(super) type MadeResult = (
 /// opens it again). Its Undo puts the bytes back while no file has taken the path. One per path.
 pub(super) type DeletedEntry = (
     PathBuf,
-    Vec<u8>,
+    splat_campaign::file_batch::FileAct,
     Sentence,
     String,
     crate::content_workspace::EntryScope,
@@ -169,12 +169,16 @@ pub(super) struct LibraryKept {
 /// For each one-result kind: its read, its `set` (data and mark in one call: the newest order)
 /// and its `take` (data out, mark ended).
 macro_rules! slot {
-    ($($kind:ident: $field:ident: $ty:ty => $get:ident, $set:ident, $take:ident;)*) => {$(
+    ($($kind:ident: $field:ident: $ty:ty $(, $arg:ident => $act:expr)? => $get:ident, $set:ident, $take:ident;)*) => {$(
         pub(super) fn $get(&self) -> Option<&$ty> {
             self.$field.as_ref()
         }
 
         pub(super) fn $set(&mut self, value: $ty) {
+            $(
+                let $arg = &value;
+                self.sweep_files(&FileEvent::written($act));
+            )?
             self.$field = Some(value);
             self.marks.record(KeptMark(KeptOwner::of(KeptKind::$kind)));
         }
@@ -190,15 +194,17 @@ macro_rules! slot {
 }
 
 /// For each kind with one result per file: its list, its `set` (a result on the same file
-/// replaces the older one, with its mark), its `take` (data out, mark ended), its `retain`, its
+/// replaces the older one, with its mark), its `take` (data out, mark ended), its
 /// place by ticket and its footer line.
 macro_rules! keyed {
-    ($($kind:ident: $field:ident: $ty:ty, $key:ident => $all:ident, $set:ident, $take:ident, $retain:ident, $at:ident, $line:ident;)*) => {$(
+    ($($kind:ident: $field:ident: $ty:ty, $key:ident, $arg:ident => $act:expr; $all:ident, $set:ident, $take:ident, $at:ident, $line:ident;)*) => {$(
         pub(super) fn $all(&self) -> &[$ty] {
             &self.$field
         }
 
         pub(super) fn $set(&mut self, value: $ty) {
+            let $arg = &value;
+            self.sweep_files(&FileEvent::written($act));
             let owner = KeptOwner::file(KeptKind::$kind, $key(&value));
             self.$field
                 .retain(|old| KeptOwner::file(KeptKind::$kind, $key(old)) != owner);
@@ -212,17 +218,6 @@ macro_rules! keyed {
             self.marks
                 .owner_changed(&KeptOwner::file(KeptKind::$kind, $key(&value)));
             value
-        }
-
-        pub(super) fn $retain(&mut self, mut keep: impl FnMut(&$ty) -> bool) {
-            let marks = &mut self.marks;
-            self.$field.retain(|value| {
-                let kept = keep(value);
-                if !kept {
-                    marks.owner_changed(&KeptOwner::file(KeptKind::$kind, $key(value)));
-                }
-                kept
-            });
         }
 
         /// The place of the result `ticket` names, while it stands.
@@ -250,17 +245,17 @@ macro_rules! keyed {
 
 impl LibraryKept {
     keyed! {
-        Made: made: MadeResult, made_file => made, set_made, take_made, retain_made, made_at, made_line;
-        Deleted: deleted: DeletedEntry, deleted_file => deleted, set_deleted, take_deleted, retain_deleted, deleted_at, deleted_line;
+        Made: made: MadeResult, made_file, v => v.0.act(); made, set_made, take_made, made_at, made_line;
+        Deleted: deleted: DeletedEntry, deleted_file, v => &v.1; deleted, set_deleted, take_deleted, deleted_at, deleted_line;
     }
 
     slot! {
         ScopeNotice: scope_notice: ScopeWidened => scope_notice, set_scope_notice, take_scope_notice;
         Unregistered: unregistered: Module => unregistered, set_unregistered, take_unregistered;
         PackageUse: package_use: SelectionUndo => package_use, set_package_use, take_package_use;
-        Manifest: manifest: ManifestWrite => manifest, set_manifest, take_manifest;
-        Identities: identities: (ContentEdits, Sentence) => identities, set_identities, take_identities;
-        Identity: identity: IdentityUndo => identity, set_identity, take_identity;
+        Manifest: manifest: ManifestWrite, v => v.act() => manifest, set_manifest, take_manifest;
+        Identities: identities: (ContentEdits, Sentence), v => v.0.act() => identities, set_identities, take_identities;
+        Identity: identity: IdentityUndo, v => v.write.act() => identity, set_identity, take_identity;
         NewDraft: new_draft: (Option<Uuid>, super::NewEntry) => new_draft, set_new_draft, take_new_draft;
         Discarded: discarded: DiscardedDraft => discarded, set_discarded, take_discarded;
         Removed: removed: LetGo => removed, set_removed, take_removed;
@@ -282,13 +277,67 @@ impl LibraryKept {
         }
     }
 
-    /// A reload's check of the manifest write: it goes, with its mark, when its file changed.
-    pub(super) fn forget_manifest_if_changed(&mut self) {
-        let had = self.manifest.is_some();
-        ManifestWrite::forget_if_changed(&mut self.manifest);
-        if had && self.manifest.is_none() {
-            self.marks.owner_changed(&KeptOwner::of(KeptKind::Manifest));
+    /// End the affected results before recording the new one.
+    pub(super) fn sweep_files(&mut self, event: &FileEvent<'_>) {
+        let reload = matches!(event, FileEvent::Reload);
+        if reload {
+            if self.manifest().is_some_and(ManifestWrite::path_changed) {
+                self.take_manifest();
+            }
+            if self
+                .identities()
+                .is_some_and(|(edits, _)| edits.paths_changed())
+            {
+                self.take_identities();
+            }
+            if self
+                .identity()
+                .is_some_and(|undo| super::note_path_changed(&undo.root, &undo.previous.path))
+            {
+                self.take_identity();
+            }
         }
+        self.marks.sweep_slot(
+            event,
+            &KeptOwner::of(KeptKind::Manifest),
+            &mut self.manifest,
+            ManifestWrite::act,
+        );
+        self.marks.sweep_slot(
+            event,
+            &KeptOwner::of(KeptKind::Identities),
+            &mut self.identities,
+            |(edits, _)| edits.act(),
+        );
+        self.marks.sweep_slot(
+            event,
+            &KeptOwner::of(KeptKind::Identity),
+            &mut self.identity,
+            |undo| undo.write.act(),
+        );
+        self.marks.sweep_marked(
+            event,
+            &mut self.made,
+            |value| KeptOwner::file(KeptKind::Made, made_file(value)),
+            |value| Some(value.0.act()),
+        );
+        self.marks.sweep_marked(
+            event,
+            &mut self.deleted,
+            |value| KeptOwner::file(KeptKind::Deleted, deleted_file(value)),
+            |value| Some(&value.1),
+        );
+        self.marks
+            .sweep_marked(event, &mut self.copies, KeptOwner::copy, |copy| {
+                if reload
+                    && [&copy.copied_path, &copy.path]
+                        .into_iter()
+                        .any(|path| super::note_path_changed(&copy.root, path))
+                {
+                    return None;
+                }
+                Some(copy.made.act())
+            });
     }
 
     /// The copies, oldest first.
@@ -298,6 +347,7 @@ impl LibraryKept {
 
     /// A new copy, the newest result: its own mark.
     pub(super) fn push_copy(&mut self, undo: DependencyUndo) {
+        self.sweep_files(&FileEvent::written(undo.made.act()));
         self.marks.record(KeptMark(KeptOwner::copy(&undo)));
         self.copies.push(undo);
     }
@@ -307,18 +357,6 @@ impl LibraryKept {
         let undo = self.copies.remove(at);
         self.marks.owner_changed(&KeptOwner::copy(&undo));
         undo
-    }
-
-    /// Keeps the copies that `keep` holds; the others leave with their marks.
-    pub(super) fn retain_copies(&mut self, mut keep: impl FnMut(&DependencyUndo) -> bool) {
-        let marks = &mut self.marks;
-        self.copies.retain(|undo| {
-            let kept = keep(undo);
-            if !kept {
-                marks.owner_changed(&KeptOwner::copy(undo));
-            }
-            kept
-        });
     }
 
     /// The kind of the result `ticket` names, while that result stands: a press on its line acts
@@ -369,10 +407,11 @@ impl LibraryKept {
     }
 
     /// The ticket of the result of `kind`, for the tests of a press by ticket.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn ticket_of(&self, kind: KeptKind) -> Option<Ticket> {
         self.marks
-            .get(&KeptOwner::of(kind))
+            .newest_first(&())
+            .find(|shown| shown.value().0.kind == kind)
             .map(|shown| shown.ticket_for_caller_test())
     }
 
@@ -397,7 +436,8 @@ impl LibraryKept {
     #[cfg(test)]
     pub(super) fn order_of(&self, kind: KeptKind) -> Option<design::ResultOrder> {
         self.marks
-            .get(&KeptOwner::of(kind))
+            .newest_first(&())
+            .find(|shown| shown.value().0.kind == kind)
             .map(|shown| shown.order_for_caller_test())
     }
 

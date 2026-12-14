@@ -1316,7 +1316,6 @@ pub struct Sessions {
     same_moved: design::text_draft::KeptCompare,
     new_template: Option<String>,
     template_error: Option<String>,
-    /// A deleted template's words, for its `Undo delete`.
     /// Each deleted template's result and Undo, by its file.
     deleted_templates: design::Results<kept::Template, kept::DeletedTemplate>,
     /// Each deleted session's result and Undo, by the session (`kept::DeletedSession`).
@@ -2207,7 +2206,7 @@ fn file_size(bytes: u64) -> String {
 
 impl Sessions {
     /// The campaign's folder: a session note's draft refuses a save while it is read only, as
-    /// `write_note` does (`Draft::in_campaign`).
+    /// `save_entry` does (`Draft::in_campaign`).
     pub(crate) fn campaign_root(&self) -> Option<std::path::PathBuf> {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
     }
@@ -2848,6 +2847,10 @@ impl Sessions {
         // the folder again, and a result whose folder is gone ends.
         self.end_folder_listing();
         self.folder_moves.disk_changed(|moved| moved.to.is_dir());
+        self.separate
+            .sweep_files(&design::results::FileEvent::Reload);
+        self.deleted_templates
+            .sweep_files(&design::results::FileEvent::Reload);
         let Some(folder) = &self.folder else {
             if !self.notes.is_empty() {
                 self.notes_revision += 1;
@@ -2977,6 +2980,10 @@ impl Sessions {
         let path = draft.path.clone();
         self.followed_write = Some((path.clone(), writes));
         if writes > 0 {
+            self.separate
+                .sweep_files(&design::results::FileEvent::Written(
+                    [path.as_path()].into(),
+                ));
             self.read_file_again(&path);
         }
     }
@@ -3065,6 +3072,7 @@ impl Sessions {
         {
             draft.save();
         }
+        self.follow_own_write();
     }
 
     pub fn folder_missing(&self) -> bool {
@@ -5149,11 +5157,11 @@ impl Sessions {
         let error = match results.undo_by(ticket, |result| {
             draft
                 .undo_overwrite(&result.write)
-                .map_err(super::write_refusal)
+                .map_err(super::Refusal::save_words)
         }) {
-            Ok((_, wrote)) => {
+            Ok((_, warning)) => {
                 self.overwrites.remove(&draft.path);
-                wrote.unsynced().map(str::to_owned)
+                warning
             }
             Err(ByTicket::Failed(None)) => {
                 self.overwrites.remove(&draft.path);
@@ -6210,12 +6218,19 @@ impl Sessions {
                 }
             }
             SessionAct::UndoIdentity => {
+                use splat_content_ui::file_act::Restore;
                 if let Some(ticket) = press.ticket {
                     match self
                         .separate
-                        .undo_by(ticket, |separate| separate.undo.undo())
-                    {
-                        Ok(_) => self.refresh(),
+                        .undo_in(&self.page().root, ticket, |separate| {
+                            Restore::Session(&separate.undo).put_back(super::Refusal::session_words)
+                        }) {
+                        Ok((_, warning)) => {
+                            self.refresh();
+                            if let Some(warning) = warning {
+                                self.say(Tone::Error, warning, None);
+                            }
+                        }
                         // The result stays, with its Undo, beside the reason.
                         Err(ByTicket::Failed(error)) => {
                             self.say(Tone::Error, error, None);
@@ -6361,12 +6376,15 @@ impl Sessions {
     fn undo_delete_template(&mut self, ticket: design::results::Ticket) {
         // It leaves the store only when the file is written again; else it stays, with its
         // Undo, beside the reason.
-        match self.deleted_templates.undo_by(ticket, |deleted| {
-            super::restore_template(&deleted.template.path, &deleted.name, &deleted.body)
-        }) {
-            Ok((deleted, _)) => {
+        match self
+            .deleted_templates
+            .undo_in(&self.page().root, ticket, |deleted| {
+                super::restore_template(&deleted.act, &deleted.name)
+            }) {
+            Ok((deleted, warning)) => {
                 self.refresh();
                 self.select_template(&deleted.name);
+                self.template_error = warning;
             }
             Err(ByTicket::Failed(error)) => self.template_error = Some(error),
             Err(ByTicket::Gone) => {}
@@ -6639,12 +6657,14 @@ impl Sessions {
     /// Undo says why; the files still in the Trash keep the Undo, and a file already back stays
     /// back (`file_batch::take_back`).
     fn undo_delete_session(&mut self, ticket: design::results::Ticket) {
-        let taken = self.deleted_sessions.undo_by(ticket, |deleted| {
-            deleted.trashed.iter().try_for_each(|trashed| {
-                splat_campaign::file_batch::take_back(trashed)
-                    .map_err(|refusal| super::not_put_back(trashed.path(), &refusal))
-            })
-        });
+        let taken = self
+            .deleted_sessions
+            .undo_in(&self.page().root, ticket, |deleted| {
+                deleted.trashed.iter().try_for_each(|trashed| {
+                    splat_campaign::file_batch::take_back(trashed)
+                        .map_err(|refusal| super::not_put_back(trashed.path(), &refusal))
+                })
+            });
         match taken {
             Ok((deleted, ())) => {
                 if let Some(scene) = deleted.scene {
@@ -6805,38 +6825,34 @@ impl Sessions {
             self.template_error = Some(super::not_deleted(path, &error));
             return;
         }
-        use splat_campaign::file_batch::{Refusal, Written};
-        match splat_campaign::file_batch::remove_read(path, read.as_bytes()) {
-            Written::Done(removed) | Written::Unsynced(removed, _) => {
+        use splat_campaign::file_batch::{Change, FileAct, Refusal};
+        let change = Change {
+            path: path.clone(),
+            before: Some(read.into_bytes()),
+            after: None,
+        };
+        match FileAct::write_with(vec![change], |_, refusal, file| match refusal {
+            Refusal::Changed | Refusal::Exists => {
+                format!("Not deleted. “{name}” changed on disk. Look at it again, then delete it.")
+            }
+            _ => super::not_deleted_by(file, refusal),
+        }) {
+            Ok(act) => {
                 if owns_draft {
                     self.template_draft = None;
+                    self.template = None;
                 }
-                // Its Undo keeps the exact bytes the removal took.
-                let body = String::from_utf8(removed.into_undo()).unwrap_or(read);
                 self.deleted_templates.record(kept::DeletedTemplate {
                     template: kept::Template {
                         root: self.page().root,
                         path: path.clone(),
                     },
                     name,
-                    body,
+                    act,
                 });
-                if owns_draft {
-                    self.template = None;
-                }
                 self.refresh();
             }
-            Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                self.template_error = Some(format!(
-                    "Not deleted. “{name}” changed on disk. Look at it again, then delete it."
-                ));
-            }
-            Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
-                self.template_error = Some(super::not_deleted_by(path, &refusal));
-            }
-            outcome @ Written::NotRestored { .. } => {
-                self.template_error = outcome.words(path);
-            }
+            Err(words) => self.template_error = Some(words),
         }
     }
 
@@ -7550,7 +7566,7 @@ mod tests {
     }
 
     /// Z6: the session the DM selects has its campaign's folder as its root, so a save refuses
-    /// while that folder is read only, as `write_note` does, and the file keeps its bytes.
+    /// while that folder is read only, as `save_entry` does, and the file keeps its bytes.
     #[test]
     fn a_selected_session_refuses_a_save_while_the_campaign_folder_is_read_only() {
         let dir = tempfile::tempdir().unwrap();
@@ -7727,6 +7743,90 @@ mod tests {
     }
 
     #[test]
+    fn a_delete_press_cannot_restore_files_in_another_campaign() {
+        let (_dirs, [a, b]) = two_campaigns_with_sessions("Mine");
+        let ctx = StateContext::new();
+        let mut book = Book::default();
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.select_template("Mine");
+        let (path, _, _, delete) = sessions.gv_template().unwrap().file.unwrap();
+        sessions.gv_delete_template(&delete);
+        let here = sessions.page();
+        let deleted = sessions
+            .deleted_templates
+            .newest_first(&here.root)
+            .next()
+            .unwrap();
+        let template = deleted.ticket_for_caller_test();
+        let offline = deleted.ticket_for_caller_test();
+        let stale = deleted.ticket_for_caller_test();
+        splat_campaign::file_batch::fail_read(Some(&path));
+        sessions.poll(&ctx, Some(&b), &mut book);
+        sessions.refresh();
+        splat_campaign::file_batch::fail_read(None);
+        assert!(
+            sessions.deleted_templates.get_by(&template).is_some(),
+            "An unreadable template folder keeps its ticket"
+        );
+        sessions.undo_delete_template(stale);
+        assert!(
+            !path.exists() && sessions.deleted_templates.get_by(&template).is_some(),
+            "A stale template press leaves the file absent and its ticket live"
+        );
+        sessions.poll(&ctx, Some(&a), &mut book);
+        let folder = path.parent().unwrap();
+        let away = folder.with_file_name("Offline");
+        fs::rename(folder, &away).unwrap();
+        sessions.undo_delete_template(offline);
+        assert!(
+            !folder.exists() && sessions.deleted_templates.get_by(&template).is_some(),
+            "Undo waits for the template folder to return"
+        );
+        fs::rename(away, folder).unwrap();
+        sessions.undo_delete_template(template);
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            "Mine",
+            "The template ticket works at home"
+        );
+
+        #[cfg(target_os = "linux")]
+        {
+            use splat_campaign::file_batch::trash;
+            let note = sessions.notes[0].clone();
+            let before = fs::read(&note.path).unwrap();
+            sessions.select(Some(note.id));
+            trash::set_test_trash(trash::TestTrash {
+                data: Some(a.path.join(".data")),
+                top: None,
+            });
+            sessions.press_delete_session(&book);
+            trash::set_test_trash(Default::default());
+            let deleted = sessions
+                .deleted_sessions
+                .newest_first(&here.root)
+                .next()
+                .unwrap();
+            let session = deleted.ticket_for_caller_test();
+            let stale = deleted.ticket_for_caller_test();
+            sessions.poll(&ctx, Some(&b), &mut book);
+            sessions.undo_delete_session(stale);
+            assert!(
+                !note.path.exists() && sessions.deleted_sessions.get_by(&session).is_some(),
+                "A stale Trash press leaves the file absent and its ticket live"
+            );
+            sessions.poll(&ctx, Some(&a), &mut book);
+            sessions.undo_delete_session(session);
+            assert_eq!(
+                fs::read(note.path).unwrap(),
+                before,
+                "The Trash ticket works at home"
+            );
+        }
+    }
+
+    #[test]
     fn integrity_d9_identity_undo_stays_with_its_campaign() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Copy.md");
@@ -7748,7 +7848,10 @@ mod tests {
         let after = fs::read(&path).unwrap();
         failing(Some(28));
         assert_eq!(
-            undo.undo().err().as_deref(),
+            splat_content_ui::file_act::Restore::Session(&undo)
+                .put_back(super::super::Refusal::session_words)
+                .err()
+                .as_deref(),
             Some("Not saved. Disk is full. Free some space on the disk, then try again.")
         );
         failing(None);
@@ -7757,6 +7860,87 @@ mod tests {
             folder: Some(dir.path().into()),
             ..Default::default()
         };
+        let first = dir.path().join("First.md");
+        fs::write(&first, &before).unwrap();
+        let earlier = sessions.separate.record_ticketed(kept::Separate {
+            page: sessions.page(),
+            undo: undo.clone(),
+        });
+        let ticket = sessions.separate.record_ticketed(kept::Separate {
+            page: sessions.page(),
+            undo: super::super::new_identity(&first).unwrap(),
+        });
+        assert!(
+            sessions.separate.get_by(&earlier).is_none(),
+            "The second separation replaces the first ticket in this folder"
+        );
+        let stale = sessions
+            .separate
+            .get(&sessions.page())
+            .unwrap()
+            .ticket_for_caller_test();
+        let first_saved = fs::read(&first).unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        sessions.folder = Some(elsewhere.path().into());
+        let _ = sessions.kept_press(
+            Press {
+                id: SessionAct::UndoIdentity,
+                ticket: Some(stale),
+            },
+            &mut Book::default(),
+        );
+        assert_eq!(
+            fs::read(&first).unwrap(),
+            first_saved,
+            "A stale press leaves the first campaign untouched"
+        );
+        sessions.folder = Some(dir.path().into());
+        splat_campaign::file_batch::fail_folder_sync(true);
+        let _ = sessions.kept_press(
+            Press {
+                id: SessionAct::UndoIdentity,
+                ticket: Some(ticket),
+            },
+            &mut Book::default(),
+        );
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            sessions
+                .notice()
+                .is_some_and(|notice| notice.words.contains("the system did not confirm it")),
+            "Sessions reports a failed folder sync after Undo separate session"
+        );
+        assert_eq!(
+            fs::read_to_string(first).unwrap(),
+            before,
+            "Undo reaches the first copy"
+        );
+        for (filename, direct) in [("Direct.md", true), ("Switch.md", false)] {
+            let edit = dir.path().join(filename);
+            fs::write(&edit, &before).unwrap();
+            let saved = super::super::new_identity(&edit).unwrap();
+            let note = super::super::note_identity(&edit, saved.written()).unwrap();
+            let other = super::super::note_identity(&path, undo.written()).unwrap();
+            sessions.refresh();
+            sessions.separate.record(kept::Separate {
+                page: sessions.page(),
+                undo: saved,
+            });
+            sessions.select(Some(note));
+            let draft = sessions.draft.as_mut().unwrap();
+            draft.body.own(|words| words.push_str("Saved work"));
+            draft.edited();
+            if direct {
+                sessions.gv_save_note();
+                sessions.follow_own_write();
+            } else {
+                sessions.select(Some(other));
+            }
+            assert!(
+                sessions.separate.get(&sessions.page()).is_none(),
+                "Saving {filename} ends the separation before a refresh"
+            );
+        }
         sessions.separate.record(kept::Separate {
             page: sessions.page(),
             undo,
@@ -7766,7 +7950,13 @@ mod tests {
         // Another campaign shows none of it; the file keeps the new identity.
         assert!(sessions.separate.get(&sessions.page()).is_none());
         assert!(sessions.separate.get(&here).is_some());
-        assert_eq!(fs::read(path).unwrap(), after);
+        assert_eq!(fs::read(&path).unwrap(), after);
+        fs::write(path, "Other words").unwrap();
+        sessions.refresh();
+        assert!(
+            sessions.separate.is_empty(),
+            "Refresh ends the separation after an outside edit"
+        );
     }
 
     #[test]

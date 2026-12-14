@@ -22,8 +22,9 @@
 //! - **The index follows at the end.** An autosave does not reload the content index. The
 //!   notes saved since the last reload wait until the DM leaves them (`Texts::poll`).
 use super::Change;
+use crate::file_act::WriteUndo;
 use crate::lookup::Item;
-use crate::note_draft::{DraftState, FileDraft, NoteFile, Refusal, ReloadUndo, WriteUndo};
+use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo};
 use crate::persistence::Campaign;
 use std::cell::RefCell;
 use std::path::Path;
@@ -1006,10 +1007,10 @@ impl Texts {
         if after != before {
             #[allow(
                 clippy::disallowed_methods,
-                reason = "the one World write: a note with no draft of unsaved words"
+                reason = "Texts has already checked both readers and the open draft"
             )]
             let (_, wrote) =
-                crate::library::write_note_bytes(&campaign.path, relative, Some(&before), &after)?;
+                crate::file_act::save_entry(&campaign.path, relative, Some(&before), &after)?;
             undo = WriteUndo::of(&wrote);
             self.store.borrow_mut().writes += 1;
             // The draft, whose words were saved first, takes the file's new words
@@ -1028,7 +1029,7 @@ impl Texts {
     }
 
     /// The one World Undo of a write (`Change::undo`): with the note's draft through
-    /// `FileDraft::undo_write`, else `WriteUndo::write_back`. Either way only while the file
+    /// `FileDraft::undo_write`, else `file_act::Restore::put_back`. Either way only while the file
     /// holds exactly the bytes the write left, and the file gets back exactly the bytes it
     /// replaced. A note whose text is in conflict, or holds unsaved words, refuses.
     pub fn undo_write(
@@ -1060,20 +1061,10 @@ impl Texts {
             return result;
         }
         drop(store);
-        let path = crate::library::note_path(&campaign.path, relative)?;
-        undo.write_back(Some(&campaign.path), &path)
+        use crate::file_act::Restore;
+        Restore::Entry(undo, &campaign.path, relative)
+            .put_back(|error| error.note_words(relative))
             .map(|_| self.store.borrow_mut().writes += 1)
-            .map_err(|refusal| match refusal {
-                Refusal::ReadOnly(reason) => reason.to_owned(),
-                Refusal::Changed | Refusal::Exists => {
-                    crate::library::NOTE_CHANGED.as_str().to_owned()
-                }
-                Refusal::Unreadable(error) => {
-                    super::file_fault::FileFault::read(relative, &error).message()
-                }
-                Refusal::Io(failed) => failed.fault(relative).message(),
-                Refusal::NotRestored(words) => words,
-            })
     }
 
     /// The note's file at `relative`, whole, for an act that is made from it (a list change, the
