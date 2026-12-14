@@ -4191,9 +4191,42 @@ impl Reader {
         }
     }
 
-    /// The world entries' text drafts this reader writes through (`texts::Texts`).
+    /// Tests check that each reader writes through the window's drafts.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn texts(&self) -> &texts::Texts {
         &self.held.texts
+    }
+
+    pub fn recover_texts(&self, drafts: &mut splat_content::recovery::Drafts, campaign: &Campaign) {
+        self.held.texts.recover(drafts, campaign);
+    }
+
+    pub fn has_name_draft(&self, campaign: Uuid, note: Uuid) -> bool {
+        self.held.texts.has_name_draft(campaign, note)
+    }
+
+    /// A tick and its Undo both check the line against the note after saving its text.
+    pub fn write_question(
+        &self,
+        campaign: &Campaign,
+        item: &Item,
+        at: usize,
+        line: &str,
+        answer: &str,
+        done: bool,
+    ) -> Result<(), String> {
+        let entry = &item.entry;
+        self.held
+            .texts
+            .write(campaign, &entry.path, Some(entry.id), |before| {
+                checks::decide_file(before, at, line, answer, done).ok_or_else(|| {
+                    format!(
+                        "This question changed in {}. Nothing was written.",
+                        entry.name
+                    )
+                })
+            })
+            .map(|_| ())
     }
 
     /// `Overwrite with my draft` of a world entry's text wrote: its result, with its Undo.

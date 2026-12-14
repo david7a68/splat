@@ -435,7 +435,7 @@ pub(super) fn protected(
     index: Option<&ContentIndex>,
     other: impl FnOnce(&Target) -> bool,
 ) -> bool {
-    readers[0].texts().protects(target, campaign)
+    readers[0].held.texts.protects(target, campaign)
         || readers
             .iter()
             .any(|reader| reader.protects(target, campaign, index))
@@ -487,7 +487,7 @@ impl Creations {
         let Some(slot) = self.by_note.get_mut(&owner) else {
             return;
         };
-        let check = (index.generation(), reader.texts().writes());
+        let check = (index.generation(), reader.held.texts.writes());
         if slot.checked != Some(check)
             && self
                 .checking
@@ -601,7 +601,7 @@ impl Creations {
                 ));
             }
             checked.unchanged(&creation.root)?;
-            super::unmake(campaign, &creation.made, readers[0].texts())
+            super::unmake(campaign, &creation.made, &readers[0].held.texts)
         }) {
             Ok((creation, ())) => {
                 self.by_note.remove(&owner);
