@@ -1334,7 +1334,12 @@ fn npc_in_lookup() {
 /// The fight form retains the chosen source and the initiative if saving the NPC fails.
 #[test]
 fn npc_joins_from_world() {
-    let mut shell = Shell::new("world-add-to-fight", Seed::Campaign);
+    let name = "world-add-to-fight";
+    npc_joins(Shell::new(name, Seed::Campaign), "1200x800");
+    npc_joins(Shell::small(name, Seed::Campaign), "960x640");
+}
+
+fn npc_joins(mut shell: Shell, size: &str) {
     shell.expect_index();
     let path = "NPCs/Mill Warden.md";
     let npc = world_entry(&mut shell, path, "Mill Warden", "npc", "");
@@ -1426,56 +1431,83 @@ fn npc_joins_from_world() {
     shell.press("enter");
     shell.type_in("Initiative", "19");
     let original = std::fs::read(&run_path).unwrap();
-    std::fs::write(&run_path, b"outside").unwrap();
-    shell.press("enter");
     let note = shell.campaign().path.join(path);
-    let linked = std::fs::read(&note).unwrap();
-    let retained = shell.read_app(|app| {
-        let index = app.lookup.index().unwrap();
-        let item = &index.items[index.position(npc).unwrap()];
-        let reader = &app.lookup.reader;
-        let campaign = app.campaigns.active_campaign().unwrap();
-        let form = reader.join_view(item, &index, Some(&campaign));
-        reader
-            .title_facts(item, &index, Some(&campaign))
-            .add
-            .is_none()
-            && form.is_some_and(|view| {
-                view.initiative == "19"
-                    && view.save.is_none()
-                    && view
-                        .stat_block
-                        .is_some_and(|(_, name)| name.starts_with("Guard"))
-            })
-    });
-    assert!(
-        retained
-            && shell.page() == crate::Page::World
-            && shell.has_text(|words| words.contains("changed on disk")),
-        "Lookup keeps the form and one action after the note refresh"
-    );
-    std::fs::write(&run_path, original).unwrap();
-    shell.click("Initiative");
-    shell.press("enter");
-    let spent = shell.read_app(|app| {
-        let index = app.lookup.index().unwrap();
-        let item = &index.items[index.position(npc).unwrap()];
-        app.lookup.reader.join_view(item, &index, None).is_none()
-            && app
+    let before = std::fs::read(&note).unwrap();
+    let mut linked = None;
+    use crate::Page::{Run, World};
+    enum Step {
+        Adding,
+        Refused,
+        Retry,
+    }
+    // The save choice disappears when the note succeeds. The form goes
+    // only when the run also succeeds.
+    for (step, form_open, save, refused, count, page) in [
+        (Step::Adding, true, Some(true), false, 0, World),
+        (Step::Refused, true, None, true, 0, World),
+        (Step::Retry, false, None, false, 1, Run),
+    ] {
+        match step {
+            Step::Adding => {}
+            Step::Refused => {
+                std::fs::write(&run_path, b"outside").unwrap();
+                shell.press("enter");
+                linked = Some(std::fs::read(&note).unwrap());
+                shell.capture(&format!("world-add-to-fight__01-refused-in-lookup__{size}"));
+            }
+            Step::Retry => {
+                std::fs::write(&run_path, &original).unwrap();
+                shell.click("Initiative");
+                shell.press("enter");
+            }
+        }
+        let (form, joined) = shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let item = &index.items[index.position(npc).unwrap()];
+            let reader = &app.lookup.reader;
+            let campaign = app.campaigns.active_campaign().unwrap();
+            let form = reader.join_view(item, &index, Some(&campaign));
+            let form = form.is_some() == form_open
+                && form.is_none_or(|view| {
+                    reader
+                        .title_facts(item, &index, Some(&campaign))
+                        .add
+                        .is_none()
+                        && view.initiative == "19"
+                        && view.side == "enemies"
+                        && view.save == save
+                        && view
+                            .stat_block
+                            .is_some_and(|(_, name)| name.starts_with("Guard"))
+                });
+            let joined = app
                 .encounters
                 .run()
                 .unwrap()
                 .state()
                 .participants
                 .iter()
-                .filter(|p| p.name == "Bridge Warden" && p.initiative == Some(19))
-                .count()
-                == 1
-    });
-    assert!(
-        spent && shell.page() == crate::Page::Run && std::fs::read(note).unwrap() == linked,
-        "Lookup spends the form only on success and keeps the saved note"
-    );
+                .filter(|p| p.name == "Bridge Warden")
+                .map(|p| p.initiative)
+                .collect::<Vec<_>>();
+            (form, joined)
+        });
+        let file = std::fs::read(&note).unwrap();
+        let kept = linked
+            .as_ref()
+            .map_or(file == before, |bytes| *bytes != before && file == *bytes);
+        let reason = shell.has_text(|words| words.contains("changed on disk"));
+        assert_eq!(
+            (form, kept, reason, joined, shell.page()),
+            (true, true, refused, vec![Some(19); count], page),
+            "Lookup join form, note, refusal, roster and page at {size} after {}",
+            match step {
+                Step::Adding => "choosing the stat block",
+                Step::Refused => "the note refresh",
+                Step::Retry => "retrying the saved link",
+            }
+        );
+    }
 }
 
 fn entry_name(root: &crate::gui::SplatRoot) -> Option<String> {
