@@ -112,9 +112,9 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             .1,
     });
     library.forget_changed_undos();
-    assert!(!library.kept.separated().is_empty() && library.kept.marks() == 1);
+    assert!(library.kept.identity().is_some() && library.kept.marks() == 1);
     change_outside(&mut library);
-    assert!(library.kept.separated().is_empty() && library.kept.marks() == 0);
+    assert!(library.kept.identity().is_none() && library.kept.marks() == 0);
 
     // `Undo copy`: the changed file is the copy.
     let wrote = |at: usize| {

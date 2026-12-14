@@ -353,16 +353,6 @@ fn duplicate_consequence(users: &[String], remaining: &str, keeps: bool) -> Sent
     crate::world::duplicate_consequence(crate::world::KeptBy::Encounters(users), remaining, keeps)
 }
 
-/// A file in the duplicate choices and in the result of separating it.
-pub fn separation_name(filename: &str, root: &Path, same_filename: bool) -> String {
-    if same_filename {
-        let folder = root.file_name().unwrap_or_default().to_string_lossy();
-        format!("{filename} in {folder}/")
-    } else {
-        filename.to_owned()
-    }
-}
-
 /// The duplicate warning and its repair choices: one per file, and one per folder whose files
 /// all repeat another folder's, each with its consequence in its help line (M8), locked while
 /// the draft holds them. The encounters a folder's batch leaves on the other folder are found
@@ -403,11 +393,11 @@ pub fn duplicate_notice(
                 && Path::new(&loaded.notes[other].path).file_name()
                     == Path::new(&target.path).file_name()
         });
-        separation_name(
-            &filename,
-            target.owner.root().unwrap_or(Path::new("")),
-            same_filename,
-        )
+        if same_filename {
+            format!("{filename} in {}/", target.owner.folder())
+        } else {
+            filename.into_owned()
+        }
     };
     for (position, &at) in duplicate_indices.iter().enumerate() {
         let choice = locked(Choice::named(

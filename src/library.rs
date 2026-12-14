@@ -676,6 +676,12 @@ impl Library {
                     )
                     .into()
             }
+            KeptKind::Identity => {
+                let file = self.kept.identity()?.write.file_name();
+                Said::new(crate::sentence!("{} is now a separate entry.", file))
+                    .undo(results.draft_lock(SEPARATE_ENTRY_UNDO, LibraryPress::Undo))
+                    .into()
+            }
             // Drawn where their show checks live: the editor pane's footer (Discarded, Heading,
             // Vital, each copy) and as a notice (ScopeNotice).
             KeptKind::ScopeNotice
@@ -685,7 +691,6 @@ impl Library {
             | KeptKind::Copy
             // One result per file: `page_messages` makes each one's line.
             | KeptKind::Made
-            | KeptKind::Identity
             | KeptKind::Deleted => return None,
         })
     }
@@ -836,33 +841,6 @@ impl Library {
                 messages.kept(line);
             }
         }
-        if results.identity {
-            let visible = self
-                .kept
-                .separated()
-                .iter()
-                .filter(|undo| undo.current(campaigns));
-            let mut names = std::collections::HashMap::new();
-            for undo in visible.clone() {
-                *names.entry(undo.write.path().file_name()).or_insert(0) += 1;
-            }
-            for undo in visible {
-                if let Some(line) = self.kept.identity_line(frame, undo, || {
-                    let shared = names[&undo.write.path().file_name()] > 1;
-                    let file = separation_name(&undo.write.file_name(), &undo.root, shared);
-                    let step = if shared {
-                        SEPARATE_ENTRY_UNDO.tell_apart(&file)
-                    } else {
-                        SEPARATE_ENTRY_UNDO
-                    };
-                    Said::new(crate::sentence!("{} is now a separate entry.", file))
-                        .undo(results.draft_lock(step, LibraryPress::Undo))
-                        .into()
-                }) {
-                    messages.kept(line);
-                }
-            }
-        }
         for deleted in self
             .kept
             .deleted()
@@ -893,6 +871,7 @@ impl Library {
             (KeptKind::PackageUse, results.package_use),
             (KeptKind::Manifest, results.manifest),
             (KeptKind::Identities, results.identities),
+            (KeptKind::Identity, results.identity),
         ] {
             if shows
                 && let Some(line) = self
@@ -1367,6 +1346,8 @@ impl Library {
         )]
         let (updated, write) =
             splat_content_ui::file_act::replace_entry(&root, &note.path, &before, &after)?;
+        self.kept
+            .sweep_files(&design::results::FileEvent::written(write.act()));
         self.kept.set_identity(IdentityUndo {
             campaign: match &note.owner {
                 Owner::Campaign(c) => Some(c.id),
@@ -1386,8 +1367,8 @@ impl Library {
         Ok(())
     }
 
-    fn undo_new_identity(&mut self, at: usize) -> Result<(), String> {
-        let undo = &self.kept.separated()[at];
+    fn undo_new_identity(&mut self) -> Result<(), String> {
+        let undo = self.kept.identity().ok_or("Nothing to undo.")?;
         use splat_content_ui::file_act::Restore;
         let warning = Restore::Entry(&undo.write, &undo.root, &undo.previous.path)
             .put_back(|error| error.note_words(&undo.previous.path))?;
@@ -1405,7 +1386,7 @@ impl Library {
                 let _ = self.draft.replace(undo.write.replaced());
             }
         }
-        let _ = self.kept.take_identity(at);
+        let _ = self.kept.take_identity();
         if let Some(warning) = warning {
             self.report_error(warning);
         }
@@ -4543,7 +4524,7 @@ mod tests {
                 .entries
                 .contains_key(&id)
         );
-        library.undo_new_identity(0).unwrap();
+        library.undo_new_identity().unwrap();
         assert_eq!(
             fs::read_to_string(module.path.join("Wolf copy.md")).unwrap(),
             saved_copy
@@ -4559,7 +4540,7 @@ mod tests {
         );
         library.give_new_identity().unwrap();
         fs::write(module.path.join("Wolf copy.md"), "A later disk edit.").unwrap();
-        assert!(library.undo_new_identity(0).is_err());
+        assert!(library.undo_new_identity().is_err());
         assert_eq!(
             fs::read_to_string(module.path.join("Wolf copy.md")).unwrap(),
             "A later disk edit."
@@ -6584,88 +6565,23 @@ mod tests {
             "an empty Campaign scope ends the scope notice\n{empty}"
         );
         library.scope = Scope::All;
-        // A second separation of Ash replaces its own result. Brand keeps a separate ticket.
-        library.set_open(Some(at(&library, "Ash")));
-        for _ in 0..2 {
+        // Identity, by `give_new_identity` of the open entry.
+        for name in ["Ash", "Brand"] {
             let before = library.kept.order_of(KeptKind::Identity);
+            library.set_open(Some(at(&library, name)));
             library.give_new_identity().unwrap();
             replaced(&library, KeptKind::Identity, before);
         }
-        let ash = library.kept.ticket_of(KeptKind::Identity).unwrap();
-        let previous = library.kept.separated()[0].write.replaced().to_owned();
+        let brand = library.kept.ticket_of(KeptKind::Identity).unwrap();
+        library.loaded = Some(load_all(&[m.clone(), source.clone()], None).unwrap());
         library.set_open(Some(at(&library, "Brand")));
-        library.give_new_identity().unwrap();
-        let brand = library.draft.as_str().to_owned();
-        library.press_footer(
-            Press {
-                id: LibraryPress::Undo,
-                ticket: Some(ash),
-            },
-            &crate::state_context::StateContext::new(),
-            &mut campaigns,
-        );
-        assert_eq!(
-            fs::read_to_string(m.path.join("Ash.md")).unwrap(),
-            previous,
-            "Ash keeps its ticket"
-        );
-        assert_eq!(
-            library.draft.as_str(),
-            brand,
-            "Brand stays open after undoing Ash"
-        );
-        assert!(
-            reader_words(&mut library, &campaigns)
-                .iter()
-                .any(|line| line.contains("Brand.md is now a separate entry.")),
-            "Brand keeps its result line"
-        );
-        let brand_ticket = library.kept.ticket_of(KeptKind::Identity).unwrap();
-        let brand_before = library.kept.separated()[0].write.replaced().to_owned();
-        library.loaded = Some(load_all(&[m.clone(), source.clone()], None).unwrap());
-        library.set_open(Some(at(&library, "Ash")));
-        library.give_new_identity().unwrap();
-        let ash_ticket = library.kept.ticket_of(KeptKind::Identity).unwrap();
-        library.loaded = Some(load_all(&[m.clone(), source.clone()], None).unwrap());
-        library.set_open(Some(at(&library, "Ash")));
         let _ = library
             .draft
             .replace(format!("{}\nSaved edit.\n", library.draft.as_str()));
         library.save_selected(false);
         assert!(
-            library.kept.identity_at(&ash_ticket).is_none(),
-            "Saving Ash ends its ticket without a reload"
-        );
-        library.press_footer(
-            Press {
-                id: LibraryPress::Undo,
-                ticket: Some(brand_ticket),
-            },
-            &crate::state_context::StateContext::new(),
-            &mut campaigns,
-        );
-        assert_eq!(
-            fs::read_to_string(m.path.join("Brand.md")).unwrap(),
-            brand_before,
-            "Saving Ash leaves Brand's Undo working"
-        );
-        let (text, _, _, shared) = fix_fixture();
-        let mut equal = same_path_library(&text, shared, temp.path(), LibraryKept::default());
-        for (at, folder) in [(0, "a"), (2, "b2")] {
-            let rules = temp.path().join(folder).join("Rules");
-            fs::create_dir_all(&rules).unwrap();
-            fs::write(rules.join("X.md"), &text).unwrap();
-            equal.set_open(Some(at));
-            equal.give_new_identity().unwrap();
-        }
-        let lines = reader_words(&mut equal, &campaigns);
-        assert!(
-            ["a", "b2"].iter().all(|folder| {
-                let file = format!("X.md in {folder}/");
-                lines.contains(&format!("{file} is now a separate entry."))
-                    && lines.contains(&format!("Undo separate entry {file}"))
-            }),
-            "Equal filenames name both folders on the result and Undo: {lines:?}"
+            library.kept.kind_by(&brand).is_none(),
+            "Saving Brand ends its ticket without a reload"
         );
         let mut other = Library::default();
         let local = campaign.path.join("Local.md");

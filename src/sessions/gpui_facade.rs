@@ -1617,7 +1617,7 @@ impl Sessions {
             BannerAct::Separate(copy) => match crate::sessions::new_identity(&copy) {
                 Ok(undo) => {
                     self.separate.record(super::kept::Separate {
-                        root: self.page().root,
+                        page: self.page(),
                         undo,
                     });
                     self.refresh();
@@ -4319,7 +4319,7 @@ impl Sessions {
         if draft.body.revision() != before {
             draft.edited();
             self.deleted_templates
-                .owner_changed(&super::kept::FolderFile {
+                .owner_changed(&super::kept::Template {
                     root: self.folder.clone().unwrap_or_default(),
                     path: draft.path.clone(),
                 });

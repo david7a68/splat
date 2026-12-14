@@ -7,11 +7,12 @@
 //! (data and mark in one call) or `take` it (data out, mark ended). No writer can store data
 //! without its mark, and no mark outlives its data.
 //!
-//! Copies, separations, creations and deletions have a result per file. For other kinds a new act
+//! Copies, creations and deletions have a result per file. For other kinds a new act
 //! of that kind replaces the older result, whose order (and ticket) ends with it. Copies are
 //! several per file, each owned by the file it linked and the path it copied. Made and deleted
 //! entries are one per file (`keyed!`): a new act on that file replaces its result, and an act on
-//! another file leaves it. The mark store spans campaigns. The reader filters each file by its owner. See `KeptMark::ENDS` and `forget_changed_undos`.
+//! another file leaves it. The mark store spans campaigns. The reader checks the scope of a
+//! single separation. See `KeptMark::ENDS` and `forget_changed_undos`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use super::{DependencyUndo, FileId, IdentityUndo, LetGo, OwnerKey, Scope, SelectionUndo};
 use crate::content_workspace::{ContentEdits, ManifestWrite};
@@ -154,7 +155,7 @@ pub(super) struct LibraryKept {
     package_use: Option<SelectionUndo>,
     manifest: Option<ManifestWrite>,
     identities: Option<(ContentEdits, Sentence)>,
-    identity: Vec<IdentityUndo>,
+    identity: Option<IdentityUndo>,
     discarded: Option<DiscardedDraft>,
     new_draft: Option<(Option<Uuid>, super::NewEntry)>,
     removed: Option<LetGo>,
@@ -230,19 +231,14 @@ macro_rules! keyed {
         ) -> Option<KeptLine<'f, A>> {
             let shown = self
                 .marks
-                .get_indexed(&KeptOwner::file(KeptKind::$kind, $key(value)))?;
+                .get(&KeptOwner::file(KeptKind::$kind, $key(value)))?;
             Some(shown.outcome(frame, |_| make()))
         }
     )*};
 }
 
-fn identity_file(undo: &IdentityUndo) -> &std::path::Path {
-    undo.write.path()
-}
-
 impl LibraryKept {
     keyed! {
-        Identity: identity: IdentityUndo, identity_file, v => v.write.act(); separated, set_identity, take_identity, identity_at, identity_line;
         Made: made: MadeResult, made_file, v => v.0.act(); made, set_made, take_made, made_at, made_line;
         Deleted: deleted: DeletedEntry, deleted_file, v => &v.1; deleted, set_deleted, take_deleted, deleted_at, deleted_line;
     }
@@ -253,6 +249,7 @@ impl LibraryKept {
         PackageUse: package_use: SelectionUndo => package_use, set_package_use, take_package_use;
         Manifest: manifest: ManifestWrite => manifest, set_manifest, take_manifest;
         Identities: identities: (ContentEdits, Sentence) => identities, set_identities, take_identities;
+        Identity: identity: IdentityUndo => identity, set_identity, take_identity;
         NewDraft: new_draft: (Option<Uuid>, super::NewEntry) => new_draft, set_new_draft, take_new_draft;
         Discarded: discarded: DiscardedDraft => discarded, set_discarded, take_discarded;
         Removed: removed: LetGo => removed, set_removed, take_removed;
@@ -288,10 +285,10 @@ impl LibraryKept {
             &mut self.identities,
             |(edits, _)| edits.act(),
         );
-        self.marks.sweep_marked(
+        self.marks.sweep_slot(
             event,
+            &KeptOwner::of(KeptKind::Identity),
             &mut self.identity,
-            |undo| KeptOwner::file(KeptKind::Identity, identity_file(undo)),
             |undo| undo.write.act(),
         );
         self.marks.sweep_marked(
@@ -347,7 +344,7 @@ impl LibraryKept {
         kind: KeptKind,
         make: impl FnOnce() -> Option<KeptOutcome<A>>,
     ) -> Option<KeptLine<'f, A>> {
-        let shown = self.marks.get_indexed(&KeptOwner::of(kind))?;
+        let shown = self.marks.get(&KeptOwner::of(kind))?;
         let outcome = make()?;
         Some(shown.outcome(frame, |_| outcome))
     }
@@ -359,7 +356,7 @@ impl LibraryKept {
         undo: &DependencyUndo,
         make: impl FnOnce() -> KeptOutcome<A>,
     ) -> Option<KeptLine<'f, A>> {
-        let shown = self.marks.get_indexed(&KeptOwner::copy(undo))?;
+        let shown = self.marks.get(&KeptOwner::copy(undo))?;
         Some(shown.outcome(frame, |_| make()))
     }
 
@@ -391,7 +388,7 @@ impl LibraryKept {
     #[cfg(test)]
     pub(super) fn copy_ticket_for_test(&self, undo: &DependencyUndo) -> Option<Ticket> {
         self.marks
-            .get_indexed(&KeptOwner::copy(undo))
+            .get(&KeptOwner::copy(undo))
             .map(|shown| shown.ticket_for_caller_test())
     }
 

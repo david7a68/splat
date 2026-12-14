@@ -153,18 +153,15 @@ impl Kept for Overwritten {
 /// `<file> is now a separate session.` and its Undo. The copy's file holds the new identity
 /// until the Undo writes the old one back.
 pub(super) struct Separate {
-    pub root: PathBuf,
+    pub page: Page,
     pub undo: crate::sessions::WriteUndo,
 }
 
 impl Kept for Separate {
-    type Owner = FolderFile;
+    type Owner = Page;
     const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> FolderFile {
-        FolderFile {
-            root: self.root.clone(),
-            path: self.undo.path().into(),
-        }
+    fn owner(&self) -> Page {
+        self.page.clone()
     }
 }
 
@@ -192,26 +189,27 @@ pub(super) struct Moved {
     pub number: u32,
 }
 
-/// One file in the session folder. Two copies in the same campaign keep separate results.
+/// One campaign template, by its file: the object of a template's delete and its Undo. A delete
+/// of one template keeps the Undo of another; the scope is the session folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct FolderFile {
+pub(super) struct Template {
     pub root: PathBuf,
     pub path: PathBuf,
 }
 
-result_scope!(FolderFile, root: Path);
+result_scope!(Template, root: Path);
 
 /// A deleted template and the guarded removal that can restore it.
 pub(super) struct DeletedTemplate {
-    pub template: FolderFile,
+    pub template: Template,
     pub name: String,
     pub act: splat_campaign::file_batch::FileAct,
 }
 
 impl Kept for DeletedTemplate {
-    type Owner = FolderFile;
+    type Owner = Template;
     const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> FolderFile {
+    fn owner(&self) -> Template {
         self.template.clone()
     }
 }
