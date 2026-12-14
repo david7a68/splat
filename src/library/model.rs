@@ -2661,19 +2661,11 @@ impl Library {
             ReaderAct::Make => {
                 if let (Owner::Campaign(campaign), Some(entry)) = (&note.owner, &note.entry) {
                     let campaign = campaign.clone();
-                    let Some(texts) = self.world_texts.clone() else {
-                        self.error = Some(
-                            "World is not ready yet. Nothing was made. Try again."
-                                .to_owned()
-                                .into(),
-                        );
-                        return;
-                    };
-                    match crate::world::make_npc_note(&texts, &campaign, entry) {
-                        Ok(id) => {
+                    match crate::world::make_npc_note(&campaign, entry) {
+                        Ok(made) => {
                             self.stale = true;
                             self.content_changed.reload(Some(campaign.path.clone()));
-                            self.open_world_npc = Some(id);
+                            self.open_world_npc = Some((campaign, made));
                         }
                         Err(error) => self.error = Some(error.into()),
                     }

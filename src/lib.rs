@@ -226,7 +226,7 @@ impl Default for Splat {
             notes_gave_way: false,
             started: false,
             close_state: CloseState::Open,
-            library: library::Library::with_world_notes(&world_notes),
+            library: library::Library::default(),
             campaign_content: Default::default(),
             copy_dialog: None,
             settings: Default::default(),
@@ -765,12 +765,13 @@ impl Splat {
             self.world_page.reveal(campaign.id, id);
             self.page = Page::World;
         }
-        if let Some(id) = self.library.open_world_npc.take()
-            && let Some(campaign) = self.campaigns.active_campaign()
-        {
-            self.world_page.reveal(campaign.id, id);
-            self.lookup.refresh();
-            self.page = Page::World;
+        if let Some((campaign, made)) = self.library.open_world_npc.take() {
+            let id = self.world_page.creations.record(&campaign, made, None);
+            if self.campaigns.active_id() == Some(campaign.id) {
+                self.world_page.reveal(campaign.id, id);
+                self.lookup.refresh();
+                self.page = Page::World;
+            }
         }
         // The Library's `Open in World` and `Open in Encounters`.
         if let Some(open) = self.library.open_elsewhere.take()

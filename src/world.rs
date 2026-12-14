@@ -1991,13 +1991,14 @@ pub fn create_placed(
     details: &str,
 ) -> Result<MadeNote, String> {
     let relative = planned_entry(campaign, index, name, kind)?;
-    create_at(campaign, relative, place, name, kind, details)
+    let field = place.map(|place| ("in", place.link.clone()));
+    create_at(campaign, relative, field, name, kind, details)
 }
 
 fn create_at(
     campaign: &Campaign,
     relative: String,
-    place: Option<&SuggestedPlace>,
+    field: Option<(&str, Value)>,
     name: &str,
     kind: &WorldType,
     details: &str,
@@ -2009,8 +2010,8 @@ fn create_at(
         new_body(name)
     } else {
         let text = typed_text(campaign, id, name, kind)?;
-        match place {
-            Some(place) => fields::patch(&text, "in", place.link.clone())?,
+        match field {
+            Some((key, value)) => fields::patch(&text, key, value)?,
             None => text,
         }
     };
@@ -2427,23 +2428,19 @@ pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
     })
 }
 
-pub fn make_npc_note(
-    texts: &texts::Texts,
-    campaign: &Campaign,
-    entry: &Entry,
-) -> Result<Uuid, String> {
-    let made = create_made(campaign, &entry.name, &WorldType::NPC, "")?;
-    let (id, path) = (made.id, made.relative);
-    let text = file_fault::read_note(&campaign.path, &path)?;
-    let npc = Entry::parse(&path, &text)?;
-    set_world_field(
-        texts,
+/// Write the creature link with the new note so Undo owns the exact file the DM opens.
+pub fn make_npc_note(campaign: &Campaign, entry: &Entry) -> Result<MadeNote, String> {
+    let kind = &WorldType::NPC;
+    let relative = planned_entry(campaign, None, &entry.name, kind)?;
+    let link = serde_yaml_ng::to_value(EntryRef::id(entry.id)).map_err(|e| e.to_string())?;
+    create_at(
         campaign,
-        &npc,
-        "creature",
-        serde_yaml_ng::to_value(EntryRef::id(entry.id)).map_err(|e| e.to_string())?,
-    )?;
-    Ok(id)
+        relative,
+        Some(("creature", link)),
+        &entry.name,
+        kind,
+        "",
+    )
 }
 
 /// An open value picker: its value's key, and whether its search is still to open (once).
@@ -9225,15 +9222,32 @@ mod tests {
         let campaign = sample_campaign(dir.path());
         let mut entry = note_entry("Creatures/Varra.md", "Varra", "A captain.".into());
         entry.kind = "creature".into();
-        let id = make_npc_note(&texts::Texts::new(), &campaign, &entry).unwrap();
+        let before = crate::note_draft::WRITES.get();
+        let made = make_npc_note(&campaign, &entry).unwrap();
+        let id = made.id;
         let text = fs::read_to_string(dir.path().join("NPCs/Varra.md")).unwrap();
         let npc = Entry::parse("NPCs/Varra.md", &text).unwrap();
         assert_eq!(npc.id, id);
         assert_eq!(creature(&npc), Some(Reference::Id(entry.id)));
-        assert!(make_npc_note(&texts::Texts::new(), &campaign, &entry).is_err());
+        assert!(
+            crate::note_draft::WRITES.get() == before + 1 && made.text() == text,
+            "one creation write owns the complete linked NPC"
+        );
+        assert!(
+            make_npc_note(&campaign, &entry).is_err(),
+            "another NPC cannot take the same path"
+        );
         assert_eq!(
             fs::read_to_string(dir.path().join("NPCs/Varra.md")).unwrap(),
             text
+        );
+        let path = dir.path().join(&made.relative);
+        let outside = format!("{text}From Obsidian.\n");
+        fs::write(&path, &outside).unwrap();
+        assert!(
+            unmake(&campaign, &made, &texts::Texts::new()).is_err()
+                && fs::read_to_string(&path).unwrap() == outside,
+            "an outside edit keeps the whole NPC"
         );
     }
 }
