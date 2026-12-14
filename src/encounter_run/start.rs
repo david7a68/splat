@@ -3,7 +3,7 @@
 //! kept on each row (`Participant::initiative_by`, `Participant::hp_by`), and its default is
 //! a roll and the average, as a run without the choice has. One choice covers the rows of one
 //! creature (`creature_rows`), and each row takes its value from its own stat block.
-use super::{Grouping, Participant, Run, State};
+use super::{Fight, Grouping, Participant, State};
 use splat::content::overrides::Base;
 use splat::execution::dice::Dice;
 pub use splat_campaign::encounter_run::{HpBy, InitiativeBy, TAG_LIMIT};
@@ -30,7 +30,7 @@ pub fn creature_rows(state: &State, index: usize) -> Vec<usize> {
 fn blocks(state: &State, rows: &[usize]) -> Vec<Vec<usize>> {
     let mut blocks: Vec<(String, Vec<usize>)> = Vec::new();
     for &i in rows {
-        let key = Run::roll_key(&state.participants[i], Grouping::Identical);
+        let key = Fight::roll_key(&state.participants[i], Grouping::Identical);
         match blocks.iter_mut().find(|(k, _)| *k == key) {
             Some((_, block)) => block.push(i),
             None => blocks.push((key, vec![i])),

@@ -5,7 +5,7 @@
 //! party member's attack only targets the row and the DM types what the player says. A save
 //! adds each clicked row as a target and rolls its save, shown where the row's AC is. A roll
 //! changes no participant by itself: it goes to the Log, and Undo keeps it.
-use super::{Command, Phase, Run};
+use super::{Command, Phase, Run, fight::InspirationMove};
 use crate::rolls::{
     self, ArmedAction, ArmedView, Ask, Chip, Mode, Outcome, Rolled, SpellOccurrence,
 };
@@ -553,7 +553,7 @@ impl Run {
         if let Some(spell) = spell {
             self.concentrate_on(actor, &spell);
         }
-        self.fight.state.roll_results.clear();
+        self.fight.clear_roll_results();
         if self.page.selected != actor {
             self.select(actor);
         } else if matches!(link, RollLink::SaveDc { .. }) {
@@ -610,11 +610,18 @@ impl Run {
         Ok(())
     }
 
+    pub(super) fn settle_spent_inspiration(&mut self) {
+        if self.fight.settle_spent_inspiration() {
+            self.changed();
+        }
+    }
+
     /// True when this row's character has inspiration they can expend now.
     pub(super) fn has_inspiration(&self, row: usize) -> bool {
         if self.inspiration.is_none()
             || !self.player(row)
             || self
+                .fight
                 .spent_inspiration
                 .contains(&self.fight.state.participants[row].key)
         {
@@ -635,46 +642,7 @@ impl Run {
     /// none has caught up with what the run spent.
     pub(super) fn note_sheet_inspiration(&mut self, row: usize, has: bool) {
         self.sheet_inspiration.insert(row, has);
-        if !has
-            && self
-                .spent_inspiration
-                .remove(&self.fight.state.participants[row].key)
-        {
-            self.changed();
-        }
-    }
-
-    /// Send what the run spent to each synced sheet that can take it now. The run remembers
-    /// a spend, and saves it with the run, until D&D Beyond confirms that the sheet shows
-    /// none: a value that waits to be sent, or cannot be sent, is not a confirmation.
-    pub(super) fn settle_spent_inspiration(&mut self) {
-        if self.spent_inspiration.is_empty() {
-            return;
-        }
-        let mut spent = false;
-        for (row, sync) in &mut self.fight.syncs {
-            let Some(p) = self.fight.state.participants.get(*row) else {
-                continue;
-            };
-            if !self.spent_inspiration.contains(&p.key) {
-                continue;
-            }
-            let has = |groups: &BTreeMap<String, serde_json::Value>| {
-                groups
-                    .get("inspiration")
-                    .map(|group| group["inspiration"] == true)
-            };
-            // What waits to be sent first: a grant the DM made here and that D&D Beyond has
-            // not confirmed is spent too, or it would be there to spend again.
-            if sync.ready() && !sync.read_only() && has(sync.values()) == Some(true) {
-                sync.set_group("inspiration", serde_json::json!({"inspiration": false}));
-            }
-            if sync.confirmed().and_then(has) == Some(false) && has(sync.values()) != Some(true) {
-                self.spent_inspiration.remove(&p.key);
-                spent = true;
-            }
-        }
-        if spent {
+        if !has && self.fight.inspiration_step(InspirationMove::Confirmed(row)) {
             self.changed();
         }
     }
@@ -688,8 +656,7 @@ impl Run {
     /// The character expends inspiration. The run remembers it until their sheet shows none:
     /// a synced sheet is sent it now, or when its sync next can take it.
     pub(super) fn spend_inspiration(&mut self, row: usize) {
-        self.spent_inspiration
-            .insert(self.fight.state.participants[row].key.clone());
+        self.fight.inspiration_step(InspirationMove::Spend(row));
         self.changed();
         self.settle_spent_inspiration();
     }
@@ -802,18 +769,7 @@ impl Run {
         let mut random = self.fight.state.random.clone();
         let made = roll(&mut random)?;
         self.forget_copy();
-        let lines = lines(&made);
-        for state in self
-            .fight
-            .history
-            .iter_mut()
-            .map(|step| &mut step.before)
-            .chain([&mut self.fight.state])
-        {
-            state.log.extend(lines.iter().cloned());
-            state.random = random.clone();
-        }
-        self.fight.dm_steps += 1;
+        self.fight.record_roll(random, lines(&made));
         self.dock.step(Move::Withdraw);
         // A roll is no step: its lines are in every kept state, and no file's bytes from
         // before hold them.
@@ -1349,7 +1305,7 @@ impl Run {
         let words = words.join(" · ");
         // A fresh attack takes the place of a result applied on this row before (a save's that
         // Undo brought back), as a new save's damage does (`show_save_damage`).
-        self.fight.state.roll_results.remove(&row);
+        self.fight.forget_roll_results([row]);
         // Each total's dice, and a run change with the bonus it replaced, for the row's words.
         let detail = rolls::plain::outcome_parts(outcome)
             .into_iter()
@@ -1424,7 +1380,10 @@ impl Run {
         let conditional = self
             .armed()
             .is_some_and(|armed| !dice_text::conditions(damage_of(&armed.link)).is_empty());
-        let targets = conditional.then(|| self.targets());
+        let targets = self
+            .armed()
+            .filter(|a| conditional && a.damage.is_some())
+            .map(|_| self.targets());
         self.dock.step(Move::SaveTargets {
             conditional: targets.as_deref(),
         });
@@ -1702,9 +1661,7 @@ impl Run {
             let targets = self.targets();
             self.dock.step(Move::NoDamage(&targets));
             // A result applied to these rows before no longer says what this roll does.
-            for row in targets {
-                self.fight.state.roll_results.remove(&row);
-            }
+            self.fight.forget_roll_results(targets);
             return Ok(());
         }
         let link = RollLink::Damage {
@@ -1738,9 +1695,7 @@ impl Run {
             total: rolled.total,
             kinds: &rolled.by_kind,
         });
-        for row in targets {
-            self.fight.state.roll_results.remove(&row);
-        }
+        self.fight.forget_roll_results(targets);
         self.refresh_save_damage();
     }
 
@@ -2726,13 +2681,26 @@ mod tests {
         run.spend_inspiration(0);
         assert!(!run.has_inspiration(0));
         let key = run.fight.state.participants[0].key.clone();
-        assert!(run.spent_inspiration.contains(&key), "saved with the run");
+        assert!(
+            run.fight.spent_inspiration.contains(&key),
+            "saved with the run"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = uuid::Uuid::new_v4();
+        run.configure_storage(campaign, dir.path(), Default::default())
+            .unwrap();
+        run.save().unwrap();
+        let reopened = Run::open(run.path().unwrap(), campaign).unwrap();
+        assert!(
+            reopened.fight.spent_inspiration.contains(&key),
+            "reopening keeps the pending spend"
+        );
         // A read that still says they have it is older than the spend.
         run.note_sheet_inspiration(0, true);
         assert!(!run.has_inspiration(0));
         // The sheet caught up; a later grant counts again.
         run.note_sheet_inspiration(0, false);
-        assert!(run.spent_inspiration.is_empty());
+        assert!(run.fight.spent_inspiration.is_empty());
         run.note_sheet_inspiration(0, true);
         assert!(run.has_inspiration(0));
     }
@@ -2758,7 +2726,7 @@ mod tests {
         // must still know the spend, or the old sheet would give the inspiration back.
         run.settle_spent_inspiration();
         run.settle_spent_inspiration();
-        assert_eq!(run.spent_inspiration.len(), 1, "kept until confirmed");
+        assert_eq!(run.fight.spent_inspiration.len(), 1, "kept until confirmed");
         assert!(!run.has_inspiration(0));
         // D&D Beyond confirms that the sheet shows none.
         run.fight.syncs.get_mut(&0).unwrap().simulate_sheet(
@@ -2767,7 +2735,10 @@ mod tests {
             &serde_json::json!({"id":7,"canEdit":true,"removedHitPoints":0,"temporaryHitPoints":0,"deathSaves":{"successCount":0,"failCount":0},"conditions":[],"inspiration":false}),
         );
         run.settle_spent_inspiration();
-        assert!(run.spent_inspiration.is_empty(), "the sheet has it now");
+        assert!(
+            run.fight.spent_inspiration.is_empty(),
+            "the sheet has it now"
+        );
     }
 
     fn log_has(run: &Run, words: &str) -> bool {

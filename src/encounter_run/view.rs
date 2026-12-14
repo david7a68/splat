@@ -2,7 +2,7 @@
 //! columns of the rows, the presses of the run's messages, the Arrivals words, the close
 //! dialog's words, the Undo forms and the keys, and the other effects of a participant.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::{Command, Panel, Participant, PartySync, Phase, Run, SHEET_SOURCE};
+use super::{Command, Fight, Panel, Participant, PartySync, Phase, Run, SHEET_SOURCE};
 use crate::{
     combat_sync::SyncState,
     design::{self, Status, colors, icons, reader as style},
@@ -1470,7 +1470,7 @@ impl Run {
             .iter()
             .filter(|step| step.before.log.len() >= saved_lines)
             .map(|step| {
-                Self::change_with_result(&self.fight.state, &step.label, step.target.as_deref())
+                Fight::change_with_result(&self.fight.state, &step.label, step.target.as_deref())
             })
             .collect();
         if changes.is_empty() {
@@ -1579,23 +1579,7 @@ impl Run {
     fn apply_party_sync(&mut self, plan: PartySync) {
         self.keep_party_synced = matches!(plan, PartySync::Start(_));
         self.changed();
-        match plan {
-            PartySync::Stop(indexes) => {
-                for index in indexes {
-                    self.fight.syncs.entry(index).or_default().stop();
-                }
-            }
-            PartySync::Start(indexes) => {
-                let simulated = self.simulate_connection;
-                for index in indexes {
-                    let sync = self.fight.syncs.entry(index).or_default();
-                    sync.start();
-                    if simulated {
-                        sync.keep_without_connection();
-                    }
-                }
-            }
-        }
+        self.fight.apply_party_sync(plan, self.simulate_connection);
     }
 
     // ---- Side panel -------------------------------------------------------------
@@ -1817,7 +1801,7 @@ impl Run {
                                 && self.fight.state.participants[*i].present
                                 && self.fight.state.participants[*i].initiative == Some(total)
                         })
-                        .map(|before| (first, Self::roll_block_first(&self.fight.state, before)))
+                        .map(|before| (first, Fight::roll_block_first(&self.fight.state, before)))
                 });
             let group_line = self.group_arrival_notice(start);
             let line = group_line
@@ -1827,7 +1811,7 @@ impl Run {
                 return outside_words(line.to_owned()).map(Said::new);
             };
             let name =
-                Self::roll_block_name(&self.fight.state, &self.fight.state.participants[before]);
+                Fight::roll_block_name(&self.fight.state, &self.fight.state.participants[before]);
             let waits = self.fight.state.phase == Phase::Running
                 && self
                     .fight
@@ -1842,7 +1826,7 @@ impl Run {
             } else {
                 String::new()
             };
-            let parts = Self::arrival_parts(&self.fight.state, first, &name);
+            let parts = Fight::arrival_parts(&self.fight.state, first, &name);
             let arrival = parts.whole();
             let mut line = format!("{line}{tie}");
             if waits {

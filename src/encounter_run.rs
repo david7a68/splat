@@ -629,6 +629,9 @@ struct Fight {
     /// Its revision keys Arrivals' kept lines (`arrival_lines`). Never saved.
     revision: crate::design::memo::Revised<u64>,
     syncs: BTreeMap<usize, crate::combat_sync::CombatSync>,
+    /// Participants, by key, whose inspiration the run spent and whose sheet does not show it
+    /// yet. Saved with the run.
+    spent_inspiration: BTreeSet<String>,
     sync_shadows: BTreeMap<usize, SheetShadow>,
     /// A value reached the run with no step of its own, so Undo stops there.
     undo_stopped: bool,
@@ -733,9 +736,6 @@ pub struct Run {
     dock: rolling::Dock,
     // The page remembers an applied cast only while its step can be undone or redone.
     casts: BTreeMap<u64, rolling::Cast>,
-    /// Participants, by key, whose inspiration the run spent and whose sheet does not show it
-    /// yet. Saved with the run.
-    spent_inspiration: BTreeSet<String>,
     /// What the last read of each row's sheet says about their inspiration.
     sheet_inspiration: BTreeMap<usize, bool>,
     pub recovery: Recovery,
@@ -1471,7 +1471,6 @@ impl Run {
             inspiration: None,
             dock: rolling::Dock::default(),
             casts: BTreeMap::new(),
-            spent_inspiration: BTreeSet::new(),
             sheet_inspiration: BTreeMap::new(),
             recovery: Recovery::default(),
             draft_owner: id,
@@ -2044,122 +2043,6 @@ impl Run {
             .then(|| self.fight.state.order[self.fight.state.cursor])
             .filter(|&at| self.fight.state.participants[at].present)
     }
-    /// NPCs with the same key share one `Roll NPCs` roll in this mode.
-    fn roll_key(p: &Participant, grouping: Grouping) -> String {
-        match grouping {
-            // An encounter group that arrived together stays one roll. It joins
-            // neither its like outside the group, nor another addition of itself.
-            Grouping::Identical => match &p.added_from {
-                Some(added) => added.instance.clone(),
-                None => format!(
-                    "{}:{}:{}:{}",
-                    p.definition.id,
-                    p.initiative_bonus.map_or(String::new(), |v| v.to_string()),
-                    p.initiative_mode,
-                    p.changes
-                        .as_ref()
-                        .map_or_else(String::new, |c| c.overrides.mechanics())
-                ),
-            },
-            Grouping::Individual => p.key.clone(),
-            Grouping::BySide => p.side.clone(),
-            Grouping::Explicit => p.initiative_group.clone().unwrap_or_else(|| p.key.clone()),
-        }
-    }
-    /// A shared roll is one block, including its first member.
-    fn roll_block_first(state: &State, index: usize) -> usize {
-        let p = &state.participants[index];
-        state
-            .order
-            .iter()
-            .copied()
-            .find(|i| {
-                let other = &state.participants[*i];
-                *i == index
-                    || (p.shared_roll.is_some()
-                        && other.shared_roll == p.shared_roll
-                        && other.initiative == p.initiative)
-            })
-            .unwrap_or(index)
-    }
-
-    fn roll_block_name(state: &State, p: &Participant) -> String {
-        if p.shared_roll.is_some()
-            && state
-                .participants
-                .iter()
-                .filter(|other| {
-                    other.shared_roll == p.shared_roll && other.initiative == p.initiative
-                })
-                .count()
-                > 1
-        {
-            if let Some(origin) = &p.added_from {
-                return origin.group.clone();
-            }
-            if p.shared_roll
-                .as_deref()
-                .is_some_and(|key| key.starts_with("side:"))
-            {
-                return crate::design::reader::human_label(&p.side);
-            }
-            return p.definition.name.clone();
-        }
-        p.name.clone()
-    }
-
-    /// What the tie line, Move button, result and Undo call an arrival: the name its `joined
-    /// at` message uses. That is the group, or the creatures added by hand. When the roster
-    /// has another group of that name, the first member tells them apart:
-    /// `Rival Team (Rival Captain 2)`.
-    fn arrival_name(state: &State, first: usize, before: &str) -> String {
-        Self::arrival_parts(state, first, before).whole()
-    }
-
-    /// [`Self::arrival_name`] as its parts, so a shorter form gives up the member by data, never
-    /// by reading parentheses back out of the words (#512: `Patrol (Goblin (East) 2)`).
-    fn arrival_parts(state: &State, first: usize, before: &str) -> ArrivalName {
-        let p = &state.participants[first];
-        let alone = |group: String| ArrivalName {
-            group,
-            member: None,
-        };
-        let Some(origin) = &p.added_from else {
-            return alone(Self::roll_block_name(state, p));
-        };
-        if origin.group.is_empty() {
-            let names: Vec<_> = state
-                .participants
-                .iter()
-                .filter(|other| {
-                    other
-                        .added_from
-                        .as_ref()
-                        .is_some_and(|a| a.instance == origin.instance)
-                        && other.initiative == p.initiative
-                })
-                .map(|other| other.name.as_str())
-                .collect();
-            return alone(match names.as_slice() {
-                [first @ .., last] if !first.is_empty() => {
-                    format!("{} and {last}", first.join(", "))
-                }
-                _ => p.name.clone(),
-            });
-        }
-        let twin = origin.group == before
-            || state.participants.iter().any(|other| {
-                other
-                    .added_from
-                    .as_ref()
-                    .is_some_and(|a| a.group == origin.group && a.instance != origin.instance)
-            });
-        ArrivalName {
-            group: origin.group.clone(),
-            member: twin.then(|| p.name.clone()),
-        }
-    }
-
     /// What a total set in combat does to the turn order, in words.
     fn initiative_notice(
         state: &State,
@@ -2211,150 +2094,6 @@ impl Run {
         // sentences, as every result is.
         let verb = if had { "moved to" } else { "joined at" };
         format!("{name} {verb}\u{a0}{total}.{when}")
-    }
-    /// The initiative of each new participant, and the words the log uses for it. They are
-    /// new, so none of them is in `state` yet.
-    fn group_initiative(
-        state: &mut State,
-        added: &mut [Participant],
-        total: Option<i64>,
-        grouping: Grouping,
-    ) -> Result<String, String> {
-        if let Some(total) = total {
-            let shared = added[0].key.clone();
-            added.iter_mut().for_each(|p| {
-                p.initiative = Some(total);
-                p.shared_roll = Some(shared.clone());
-            });
-            return Ok(format!("Initiative {total}, entered by the DM"));
-        }
-        fn roll(random: &mut Random, p: &Participant) -> Result<(i64, i64, i64), String> {
-            let bonus = p.initiative_bonus.ok_or_else(|| {
-                format!("{} has no initiative bonus. Type a total instead.", p.name)
-            })?;
-            let (die, total) = roll_initiative(random, bonus, p.initiative_mode)?;
-            Ok((die, bonus, total))
-        }
-        let mut words = Vec::new();
-        match grouping {
-            Grouping::Identical | Grouping::Explicit => {
-                let (die, bonus, total) = roll(&mut state.random, &added[0])?;
-                let key = added[0].key.clone();
-                added.iter_mut().for_each(|p| {
-                    p.initiative = Some(total);
-                    p.shared_roll = Some(key.clone());
-                });
-                words.push(format!(
-                    "Shared roll {die} {} {} = {total}",
-                    if bonus < 0 { "−" } else { "+" },
-                    bonus.unsigned_abs()
-                ));
-            }
-            Grouping::Individual => {
-                for p in added.iter_mut() {
-                    let (die, bonus, total) = roll(&mut state.random, p)?;
-                    p.initiative = Some(total);
-                    p.shared_roll = None;
-                    words.push(format!(
-                        "{}: {die} {} = {total}",
-                        p.name,
-                        crate::design::signed(bonus)
-                    ));
-                }
-            }
-            Grouping::BySide => {
-                let mut sides: BTreeMap<String, i64> = BTreeMap::new();
-                for p in added.iter_mut() {
-                    if !sides.contains_key(&p.side) {
-                        let held = state
-                            .participants
-                            .iter()
-                            .filter(|other| other.npc && other.side == p.side)
-                            .find_map(|other| other.initiative);
-                        let total = match held {
-                            Some(total) => {
-                                words.push(format!("Joins {} at\u{a0}{total}", p.side));
-                                total
-                            }
-                            None => {
-                                let (die, bonus, total) = roll(&mut state.random, p)?;
-                                words.push(format!(
-                                    "{} rolled {die} {} = {total}",
-                                    p.side,
-                                    crate::design::signed(bonus)
-                                ));
-                                total
-                            }
-                        };
-                        sides.insert(p.side.clone(), total);
-                    }
-                    p.initiative = sides.get(&p.side).copied();
-                    p.shared_roll = Some(format!("side:{}", p.side));
-                }
-            }
-        }
-        Ok(words.join("; "))
-    }
-    fn join_group(
-        state: &mut State,
-        group: &RunGroup,
-        total: Option<i64>,
-        rule: &Initiative,
-    ) -> Result<(String, String), String> {
-        let grouping = rule.grouping;
-        let waiting = State::moves_after_turn(state);
-        if let Some(problem) = &group.problem {
-            return Err(format!("{}: {problem}", group.name));
-        }
-        let instance = format!("group_{}", crate::hermetic::new_uuid().simple());
-        let mut rows = Vec::new();
-        for (at, member) in group.members.iter().enumerate() {
-            let one = group_member(format!("{instance}_{}", at + 1), group, member, &instance)?;
-            rows.push((one, member.count));
-        }
-        let mut added = keyed(&state.participants, rows);
-        if added.is_empty() {
-            return Err(format!("{} has no members.", group.name));
-        }
-        if state.participants.len() + added.len() > MAX_PARTICIPANTS {
-            return Err(format!(
-                "A run can hold {MAX_PARTICIPANTS} participants, and {} would pass that.",
-                group.name
-            ));
-        }
-        number_added(&state.participants, &mut added);
-        let mut initiative = Self::group_initiative(state, &mut added, total, grouping)?;
-        if let Some((p, total)) = added.iter().find_map(|new| {
-            let total = new.initiative?;
-            state
-                .order
-                .iter()
-                .map(|i| &state.participants[*i])
-                .rev()
-                .find(|p| p.present && p.initiative == Some(total))
-                .map(|p| (p, total))
-        }) {
-            initiative.push_str(&format!(
-                ". Tied with {} at\u{a0}{total}, placed after",
-                Self::roll_block_name(state, p)
-            ));
-        }
-        let names: Vec<_> = added.iter().map(|p| p.name.clone()).collect();
-        let first = state.participants.len();
-        for p in &added {
-            state.sides.admit(&p.side, &group.sides);
-        }
-        state.participants.extend(added);
-        for index in first..state.participants.len() {
-            state.order.push(index);
-            if state.phase == Phase::Running {
-                State::take_place_in_order(state, index, rule.roster_ties, waiting);
-            }
-        }
-        if state.phase == Phase::Setup {
-            State::sort_initiative(state, rule.roster_ties);
-        }
-        Ok((names.join(", "), initiative))
     }
     /// The dock's roll. It changes no game state, so it goes to the Log and is not an Undo
     /// step. Undo of an earlier step keeps its line, and the dice do not roll the same again.
@@ -2469,7 +2208,7 @@ impl Run {
             return Ok(());
         }
         let outcome = self.travel(Travel::Undo);
-        self.fight.undo_refused = outcome.as_ref().err().cloned();
+        self.fight.set_undo_refusal(outcome.as_ref().err().cloned());
         outcome
     }
     /// The newest step's footer result while that step joined a planned group from the
@@ -2642,7 +2381,7 @@ impl Run {
             if let Some((mut before, words)) = drafts.restore::<(String, String)>(&key) {
                 // A crash between Add note and the next checkpoint can leave
                 // the draft of a line that already reached the run.
-                Self::append_note(&mut before, &words);
+                Fight::append_note(&mut before, &words);
                 if p.notes != before {
                     self.note_fields.entry(p.key.clone()).or_insert(words);
                 }
@@ -2730,13 +2469,6 @@ impl Run {
             &outcome,
             (!self.ended() && !self.outcome.is_empty()).then_some(&self.outcome),
         );
-    }
-
-    fn append_note(notes: &mut String, words: &str) {
-        if !notes.is_empty() {
-            notes.push('\n');
-        }
-        notes.push_str(words.trim());
     }
 
     pub fn ended(&self) -> bool {
@@ -2930,267 +2662,11 @@ impl Run {
 }
 
 impl Run {
-    fn participant_command(
-        state: &mut State,
-        command: Command,
-        roster_ties: bool,
-    ) -> Result<String, String> {
-        // Found before the change, which can make a neighbour of the current row look out of
-        // place.
-        let waiting = State::moves_after_turn(state);
-        // The Log's word for an entry: an effect has a time, uses or a recharge.
-        let kind = |c: &Condition| if c.is_effect() { "Effect" } else { "Condition" };
-        let index = match &command {
-            Command::Npc(i, ..)
-            | Command::RollMode(i, ..)
-            | Command::Health(i, ..)
-            | Command::TempHp(i, ..)
-            | Command::Damage(i, ..)
-            | Command::Heal(i, ..)
-            | Command::Initiative(i, ..)
-            | Command::RollInitiative(i)
-            | Command::Bonus(i, ..)
-            | Command::Presence(i, ..)
-            | Command::Condition(i, ..)
-            | Command::RemoveCondition(i, ..)
-            | Command::Spend(i, ..)
-            | Command::Concentration(i, ..)
-            | Command::Concentrate(i, ..)
-            | Command::DeathSaves(i, ..)
-            | Command::Note(i, ..)
-            | Command::Tag(i, ..) => *i,
-            _ => return Err("Invalid participant command.".into()),
-        };
-        // A use spent, through the effect's one move function (`effect::Move::Spend`).
-        if let Command::Spend(_, at) = command {
-            let line = effect::press(state, index, at, effect::Move::Spend)?.line;
-            return Ok(format!(
-                "{}: {line}",
-                state.participants[index].shown_name()
-            ));
-        }
-        // Typed words name a participant by name; the effect keeps that participant's key.
-        let typed = match &command {
-            Command::Condition(_, typed) => Some(Condition::read_for(typed, |name| {
-                state
-                    .participants
-                    .iter()
-                    .find(|p| p.name.eq_ignore_ascii_case(name))
-                    .map(|p| p.key.clone())
-            })?),
-            _ => None,
-        };
-        let p = state
-            .participants
-            .get_mut(index)
-            .ok_or("Participant is missing.")?;
-        let change = match command {
-            Command::Npc(_, value) => {
-                if state.phase != Phase::Setup {
-                    return Err("Set NPC control before combat.".into());
-                }
-                p.npc = value;
-                format!("NPC control: {value}.")
-            }
-            Command::RollMode(_, value) => {
-                if state.phase != Phase::Setup || !(-1..=1).contains(&value) {
-                    return Err("Set initiative roll mode before combat.".into());
-                }
-                p.initiative_mode = value;
-                format!("Initiative mode: {}.", mode_label(value))
-            }
-            Command::Tag(_, typed) => {
-                let tag = start::tag_words(&typed)?;
-                if tag == p.tag {
-                    return Err("The row already has this tag.".into());
-                }
-                p.tag = tag;
-                if p.tag.is_empty() {
-                    "Tag removed.".into()
-                } else {
-                    format!("Tagged “{}”.", p.tag)
-                }
-            }
-            Command::Health(_, hp, max) => {
-                p.set_health(hp, max).map_err(|reason| {
-                    let name = p.shown_name();
-                    match max {
-                        Some(limit) if limit > 0 => format!("{name} needs 0 to {limit} HP."),
-                        _ => format!("{name} · {reason}"),
-                    }
-                })?;
-                format!("HP set to {}, maximum {}.", display(hp), display(max))
-            }
-            Command::TempHp(_, amount) => {
-                p.set_temporary_hp(amount)?;
-                format!("Temporary HP replaced with {amount}.")
-            }
-            Command::Damage(_, amount) => {
-                let (absorbed, remaining) = p.damage(amount)?;
-                let taken_by_temp = if absorbed > 0 {
-                    format!(" ({absorbed} absorbed by temporary HP)")
-                } else {
-                    String::new()
-                };
-                format!("{amount} damage applied{taken_by_temp}; {remaining} HP remains.")
-            }
-            Command::Heal(_, amount) => {
-                let remaining = p.heal(amount)?;
-                format!("{amount} healing applied; {remaining} HP remains.")
-            }
-            Command::Initiative(_, total) => {
-                // In combat, a total can be set or corrected, and never taken away.
-                if state.phase != Phase::Setup && total.is_none() {
-                    return Err("Enter an initiative total.".into());
-                }
-                p.initiative = total;
-                p.shared_roll = None;
-                let change = format!("Initiative set to {}.", display(total));
-                if state.phase == Phase::Running {
-                    let label = format!("{}: {change}", p.shown_name());
-                    let at = state.order.iter().position(|i| *i == index);
-                    // The current row keeps its place until its turn ends. Another row moves
-                    // only when its total puts it somewhere else, so a tie keeps its order.
-                    if at.is_some_and(|at| {
-                        at != state.cursor && !State::in_place(state, at, roster_ties, waiting)
-                    }) {
-                        State::take_place_in_order(state, index, roster_ties, waiting);
-                    }
-                    return Ok(label);
-                }
-                change
-            }
-            Command::Bonus(_, bonus) => {
-                if state.phase != Phase::Setup {
-                    return Err("Initiative is fixed during combat.".into());
-                }
-                p.initiative_bonus = bonus;
-                format!("Initiative bonus set to {}.", display(bonus))
-            }
-            Command::RollInitiative(_) => {
-                if state.phase != Phase::Setup {
-                    return Err("Initiative is fixed during combat.".into());
-                }
-                let bonus = p
-                    .initiative_bonus
-                    .ok_or("Set an initiative bonus or enter a total.")?;
-                let (die, total) = roll_initiative(&mut state.random, bonus, p.initiative_mode)?;
-                p.initiative = Some(total);
-                p.shared_roll = None;
-                format!("Initiative: {die} + {bonus} = {total}.")
-            }
-            Command::Presence(_, present) => {
-                p.present = present;
-                // An absent row may have begun with neither. Its HP comes first, in Correct
-                // (the fight's rule refuses an arrival without it); a missing roll waits.
-                let running = state.phase != Phase::Setup;
-                if present && running && p.initiative.is_none() {
-                    "Marked present with no initiative: last in the order until you set it.".into()
-                } else if present {
-                    "Marked present; retains initiative and state.".into()
-                } else {
-                    "Marked absent; retains initiative and state.".into()
-                }
-            }
-            Command::Condition(..) => {
-                let condition = typed.ok_or("Enter a condition name.")?;
-                if condition.name().is_empty() {
-                    return Err("Enter a condition name.".into());
-                }
-                // Only an entry that is its name is found by name: a counter the stat block
-                // made stays beside a timer the DM types with its name (`Identity`).
-                match p.conditions.iter().position(|c| c.named(condition.name())) {
-                    // Words already on the row change their time and add nothing. Exhaustion
-                    // at another level is the same entry: its level changes, and its time
-                    // stays unless the words give one.
-                    Some(at) => {
-                        let old = p.conditions[at].clone();
-                        let level = old.name() != condition.name()
-                            && old.name().to_lowercase().starts_with("exhaustion");
-                        let name = if level { condition.name() } else { old.name() }.to_owned();
-                        let timed = condition.is_effect();
-                        let changed = if timed {
-                            condition.renamed(name)
-                        } else if level {
-                            old.clone().renamed(name)
-                        } else {
-                            return Err("That condition is already recorded.".into());
-                        };
-                        let line = if timed {
-                            format!("Effect changed: {}.", changed.words())
-                        } else {
-                            format!("Condition changed: {} → {}.", old.words(), changed.words())
-                        };
-                        p.conditions[at] = changed;
-                        line
-                    }
-                    None => {
-                        let line = format!("{} added: {}.", kind(&condition), condition.words());
-                        p.conditions.push(condition);
-                        line
-                    }
-                }
-            }
-            Command::RemoveCondition(_, i) => {
-                if i >= p.conditions.len() {
-                    return Err("Condition is missing.".into());
-                }
-                let removed = p.conditions.remove(i);
-                format!("{} removed: {}.", kind(&removed), removed.words())
-            }
-            Command::Concentration(_, value) => {
-                p.concentrate(if value { ConcMove::Mark } else { ConcMove::End });
-                format!(
-                    "Concentration {}.",
-                    if value { "marked" } else { "cleared" }
-                )
-            }
-            // A new spell ends the one before, and the saves owed for it.
-            Command::Concentrate(_, spell) => match p.concentrate(ConcMove::Cast(&spell)) {
-                Some(old) => format!("Concentration on {old} ends. Concentrating on {spell}."),
-                None => format!("Concentrating on {spell}."),
-            },
-            Command::DeathSaves(_, successes, failures) => {
-                if successes > 3 || failures > 3 {
-                    return Err("Death save counts must be from zero to three.".into());
-                }
-                p.successes = successes;
-                p.failures = failures;
-                {
-                    let count = |n, single, plural| {
-                        if n == 0 {
-                            format!("0 {plural}")
-                        } else {
-                            crate::design::count(n, single, plural)
-                        }
-                    };
-                    format!(
-                        "Death saves: {}, {}.",
-                        count(usize::from(successes), "success", "successes"),
-                        count(usize::from(failures), "failure", "failures")
-                    )
-                }
-            }
-            Command::Note(_, note) => {
-                if note.trim().is_empty() {
-                    return Err("Enter a note.".into());
-                }
-                Self::append_note(&mut p.notes, &note);
-                format!("DM note: {}", note.trim())
-            }
-            _ => return Err("Invalid participant command.".into()),
-        };
-        let label = format!("{}: {change}", p.shown_name());
-        if state.phase == Phase::Setup {
-            State::sort_initiative(state, roster_ties);
-        }
-        Ok(label)
-    }
     /// The Run page's Undo of the newest step: the header's and the ended view's Undo, `U`,
     /// Ctrl+Z and a footer result's Undo. An earlier refusal ends; a refusal of this one is said
     /// in the run's footer (`undo_refused`).
     pub fn undo(&mut self) {
-        self.fight.undo_refused = None;
+        self.fight.set_undo_refusal(None);
         // An ending from the run file can belong to a fight played before another one, so the
         // app decides it by the Timeline.
         if self.undo_unends_saved() {
@@ -3202,15 +2678,15 @@ impl Run {
     /// The run's one Undo of its newest step, its refusal kept for the run's footer.
     fn undo_said(&mut self) {
         if let Err(refusal) = self.travel(Travel::Undo) {
-            self.fight.undo_refused = Some(refusal);
+            self.fight.set_undo_refusal(Some(refusal));
         }
     }
     /// The run's Redo: the header's Redo and Ctrl+Shift+Z. A refusal is said in the run's
     /// footer, as Undo's is (`undo_refused`).
     pub fn redo(&mut self) {
-        self.fight.undo_refused = None;
+        self.fight.set_undo_refusal(None);
         if let Err(refusal) = self.travel(Travel::Redo) {
-            self.fight.undo_refused = Some(refusal);
+            self.fight.set_undo_refusal(Some(refusal));
         }
     }
     /// The one move through the run's steps (#1020, #1089), whoever asks: Undo takes the
@@ -3784,23 +3260,6 @@ impl Run {
         self.keep_party_synced = true;
         self.changed();
     }
-    /// A linked player with no sync starts one, and one the lost connection stopped starts
-    /// again. Each first read asks before it replaces a value the DM changed.
-    fn start_party_sync(&mut self, linked: Option<&str>) {
-        for index in self.linked_participants() {
-            let in_campaign = remote_identity(&self.fight.state.participants[index])
-                .is_some_and(|(campaign, _)| linked == Some(campaign.as_str()));
-            if in_campaign
-                && self
-                    .fight
-                    .syncs
-                    .get(&index)
-                    .is_none_or(|s| s.session_lost())
-            {
-                self.fight.syncs.entry(index).or_default().start();
-            }
-        }
-    }
 }
 /// What a sheet's removal of this condition names: `Frightened, 7 rounds left`.
 fn condition_removed(condition: &Condition) -> String {
@@ -4124,7 +3583,8 @@ impl Run {
                 .syncs
                 .retain(|_, sync| !sync.enabled || sync.pending_work() || sync.failed_action());
         } else if self.connected && self.keep_party_synced {
-            self.start_party_sync(linked);
+            self.fight
+                .start_party_sync(self.linked_participants(), linked);
         }
         // Inspiration the run spent goes to each sheet that can take it now.
         self.settle_spent_inspiration();
@@ -4397,7 +3857,7 @@ impl Run {
                 [index] => Some(self.fight.state.participants[*index].name.clone()),
                 _ => None,
             };
-            self.fight.state.last_change = Some(Self::change_with_result(
+            self.fight.state.last_change = Some(Fight::change_with_result(
                 &self.fight.state,
                 &label,
                 target.as_deref(),
@@ -4945,7 +4405,7 @@ impl Run {
             setup_details: self.setup_details.clone(),
             keep_party_synced: self.keep_party_synced,
             stopped_players: Vec::new(),
-            spent_inspiration: self.spent_inspiration.clone(),
+            spent_inspiration: self.fight.spent_inspiration.clone(),
             undo: Some(undo::save(steps, state, UNDO_FILE_BYTES)?),
         })
     }
@@ -5209,7 +4669,8 @@ impl Run {
         run.recovery = saved.recovery;
         run.fight.initiative = saved.initiative;
         run.inspiration = saved.inspiration;
-        run.spent_inspiration = saved.spent_inspiration;
+        run.fight
+            .inspiration_step(fight::InspirationMove::Open(saved.spent_inspiration));
         run.page.selected = match run.fight.state.phase {
             Phase::Running => run.fight.state.order[run.fight.state.cursor],
             _ => 0,
@@ -5329,14 +4790,6 @@ impl Run {
         let saved_at = crate::hermetic::file_time(&path);
         Some(self.info(path, saved_at, false))
     }
-    fn change_with_result(state: &State, label: &str, target: Option<&str>) -> String {
-        target
-            .filter(|name| label.ends_with(&format!("damage to {name}")))
-            .and_then(|name| state.participants.iter().find(|p| p.name == name))
-            .and_then(|p| p.hp())
-            .map_or_else(|| label.to_owned(), |hp| format!("{label} ({hp} HP left)"))
-    }
-
     pub fn info(&self, path: PathBuf, saved_at: Option<u64>, paused: bool) -> SavedRunInfo {
         let saved = saved_at.map_or_else(String::new, |at| {
             format!(
@@ -5514,7 +4967,7 @@ impl Run {
             .state
             .participants
             .iter()
-            .map(|p| Self::roll_key(p, Grouping::Individual))
+            .map(|p| Fight::roll_key(p, Grouping::Individual))
             .collect()
     }
     pub fn keeps_party_synced(&self) -> bool {
@@ -5697,7 +5150,7 @@ impl Run {
         let target = Some(p.name.clone());
         let line = format!("{}: Condition added: {words}.", p.shown_name());
         next.log.push(line);
-        next.last_change = Some(Self::change_with_result(
+        next.last_change = Some(Fight::change_with_result(
             &next,
             &undo_label,
             target.as_deref(),
@@ -8047,7 +7500,7 @@ mod tests {
             // AI3, FI2: the warning says the cause, so the header beside Undo does not repeat
             // it while the warning shows. Hover and the accessible name keep the full reason.
             assert_eq!(opened.empty_undo_words(), "Nothing to undo", "{what}");
-            opened.fight.undo_unread = false;
+            opened.press_message(view::RunPress::DismissUnread);
             assert_eq!(opened.empty_undo_words(), UNDO_UNREAD_REASON, "{what}");
             let said = |run: &Run| {
                 run.fight
@@ -9080,7 +8533,8 @@ mod tests {
         assert!(run.close_block().is_none());
         run.spend_inspiration(0);
         assert!(
-            run.spent_inspiration
+            run.fight
+                .spent_inspiration
                 .contains(&run.fight.state.participants[0].key)
         );
         assert_eq!(
@@ -10916,7 +10370,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut run = started();
         run.play(Command::Damage(0, 3));
-        let expected = Run::change_with_result(
+        let expected = Fight::change_with_result(
             &run.fight.state,
             run.last_step().unwrap(),
             run.undo_target(),
