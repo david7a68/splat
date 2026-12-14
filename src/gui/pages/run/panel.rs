@@ -556,7 +556,13 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
         .filter(|(_, sync)| sync.blocks_close())
         .filter_map(|(index, _)| Some((*index, run.state.participants.get(*index)?.name.clone())))
         .collect();
-    if names.is_empty() {
+    let failures = run
+        .syncs
+        .iter()
+        .filter(|(_, sync)| run.ended() && sync.failed_action())
+        .filter_map(|(index, sync)| Some((*index, sync, run.state.participants.get(*index)?)))
+        .collect::<Vec<_>>();
+    if names.is_empty() && failures.is_empty() {
         return None;
     }
     let any_conflict = names.iter().any(|(index, _)| {
@@ -567,14 +573,16 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
     let mut block = kit::v_flex()
         .gap(theme::XS)
         .child(kit::group_heading("D&D Beyond sync", 0, false))
-        .when(run.ended(), |block| {
+        .when(run.ended() && !names.is_empty(), |block| {
             block.children(super::footer::sync_party(run, cx))
         })
-        .child(kit::secondary_text(if any_conflict {
-            "Splat and D&D Beyond differ. Choose which values to keep."
-        } else {
-            "D&D Beyond has not confirmed these requests."
-        }));
+        .when(!names.is_empty(), |block| {
+            block.child(kit::secondary_text(if any_conflict {
+                "Splat and D&D Beyond differ. Choose which values to keep."
+            } else {
+                "D&D Beyond has not confirmed these requests."
+            }))
+        });
     for (index, name) in names {
         let Some(sync) = run.syncs.get(&index) else {
             continue;
@@ -593,6 +601,21 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
                 block = block.child(kit::help(view::pending_words(sync)));
             }
         }
+    }
+    for (index, sync, participant) in failures {
+        block = block
+            .child(kit::gap(theme::S))
+            .child(kit::text(
+                Type::Strong,
+                colors().text,
+                participant.shown_name(),
+            ))
+            .children(crate::gui::pages::party::sync_editor::result(
+                crate::gui::pages::party::sync_editor::Host::Run(index),
+                Some(sync),
+                &super::page_scope(),
+                cx,
+            ));
     }
     Some(block.child(kit::rule()).into_any_element())
 }

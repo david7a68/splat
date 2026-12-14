@@ -4573,11 +4573,12 @@ impl Run {
         if self.stopping.is_some() {
             return;
         }
-        if matches!(self.state.phase, Phase::Ended { .. }) {
-            // What the run recorded is its result. A later change to a sheet is not part of it.
-            // A sync with work to finish stays until it is done.
+        let ended = self.ended();
+        if ended {
+            // Keep a failed request with its character until dismissed. Its
+            // presence alone must not start another read or hold the run open.
             self.syncs
-                .retain(|_, sync| !sync.enabled || sync.pending_work());
+                .retain(|_, sync| !sync.enabled || sync.pending_work() || sync.failed_action());
         } else if self.connected && self.keep_party_synced {
             self.start_party_sync(linked);
         }
@@ -4591,6 +4592,9 @@ impl Run {
         let mut from_panel = Vec::new();
         let mut choice_indices = Vec::new();
         for (index, sync) in &mut self.syncs {
+            if ended && sync.enabled && !sync.pending_work() {
+                continue;
+            }
             if sync.updated {
                 self.notice = None;
             }
@@ -8767,6 +8771,24 @@ mod tests {
             assert!(review.queued[0].contains("long rest"));
             run.answer_stop(true);
             assert!(!run.pending_sync());
+            if run.ended() {
+                let mut sync =
+                    crate::combat_sync::CombatSync::simulated_state(SyncState::Matching, 11, 10, 1);
+                sync.open_rest(true);
+                sync.take_rest().unwrap();
+                run.syncs.insert(0, sync);
+                run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+                run.syncs.get_mut(&0).unwrap().simulate_lost_action();
+                run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+                assert!(
+                    run.syncs.get(&0).is_some_and(|s| s.failed_action()),
+                    "the ended fight keeps the failed rest"
+                );
+                assert_eq!(run.close_block(), None);
+                run.syncs.get_mut(&0).unwrap().end_action_notice();
+                run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+                assert!(!run.syncs.contains_key(&0), "the notice was dismissed");
+            }
             run.error = None;
             assert!(run.close_run(), "{phase:?}");
         }

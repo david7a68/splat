@@ -694,7 +694,12 @@ fn every_sync_state(shell: &mut Shell) {
 /// belongs to the fight even while one sheet has a conflict.
 #[test]
 fn party_sync_layout() {
-    for name in ["run-sync-setup", "run-sync-correct", "run-sync-ended"] {
+    for name in [
+        "run-sync-setup",
+        "run-sync-correct",
+        "run-sync-ended",
+        "run-sync-no-reply",
+    ] {
         let views = crate::gui::harness::layout(
             name,
             Seed::Campaign,
@@ -710,12 +715,27 @@ fn party_sync_layout() {
                     });
                 } else {
                     every_sync_state(shell);
-                    if name == "run-sync-ended" {
+                    if name == "run-sync-no-reply" {
+                        on_run(shell, |run| {
+                            let who = index_in(run, "Iselle Marrowind");
+                            run.syncs.retain(|i, _| *i == who);
+                            let sync = run.syncs.get_mut(&who).unwrap();
+                            sync.open_rest(true);
+                            sync.take_rest().unwrap();
+                        });
+                    }
+                    if matches!(name, "run-sync-ended" | "run-sync-no-reply") {
                         shell.click_through(&[
                             "Run options",
                             "End encounter…",
                             "id:run-end-confirm",
                         ]);
+                        if name == "run-sync-no-reply" {
+                            on_run(shell, |run| {
+                                let who = index_in(run, "Iselle Marrowind");
+                                run.syncs.get_mut(&who).unwrap().simulate_lost_action();
+                            });
+                        }
                     } else {
                         shell.click_through(&["Iselle Marrowind", "Correct"]);
                         // Reveal the sheet values below Check now. Scrolling to
@@ -725,6 +745,15 @@ fn party_sync_layout() {
                 }
             },
             |shell| {
+                if name == "run-sync-no-reply" {
+                    assert!(
+                        shell.has_text(|t| t.contains("No reply about the rest")),
+                        "the failed rest stays visible after End"
+                    );
+                    shell.expect_no_target("Stop sync", "the request has finished");
+                    assert_eq!(shell.read_run(|run| run.close_block()), None);
+                    return shell.expect_unclipped("run-ended-panel-body").size;
+                }
                 shell.expect_unclipped("Stop sync");
                 assert_eq!(kit::probe::find_all("Stop sync").len(), 1);
                 for (who, _) in SYNC_STATES {
