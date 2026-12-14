@@ -153,7 +153,7 @@ pub(super) struct Plan {
 }
 
 impl Inputs {
-    fn measure(&self, window: &gpui::Window) -> Plan {
+    fn measure(&self, columns: &super::Columns, window: &gpui::Window) -> Plan {
         use crate::sessions::page::{
             RecordingStatus,
             gpui_facade::{MIC_HEARING, MIC_QUIET, MIC_WAITING},
@@ -227,14 +227,21 @@ impl Inputs {
         // With no left column the header spans the page. Consent needs
         // Record’s centre inside the draft, not the More button after it.
         let mut draft = self.draft.clone();
+        let mut compact_end = self.page;
         if draft.start == gpui::px(0.) {
+            // Do not trade a line for a More button stranded beyond the
+            // scrollbar when the strip on the right cannot hold its menu.
+            let [_, _, editor, after] = columns.menu_columns(self.page);
+            if after.is_empty() {
+                compact_end = editor.end;
+            }
             draft.end = if self.settings {
                 self.page
             } else {
                 draft.end - super::plan::menu_lane() + trigger / 2. + menu
             };
         }
-        choose(self.page, &draft, widths)
+        choose(self.page, &draft, compact_end, widths)
     }
 }
 
@@ -242,6 +249,7 @@ impl Inputs {
 fn choose(
     page: Pixels,
     draft: &std::ops::Range<Pixels>,
+    compact_end: Pixels,
     widths: impl Fn(bool, bool) -> kit::title::HeaderWidths,
 ) -> Plan {
     let idle_width = draft.end.min(page);
@@ -280,8 +288,10 @@ fn choose(
     // Use the shorter controls if both recording states then fit in one line.
     let normal = measure(false, full);
     if normal.extra_rows > 0 {
-        let compact = measure(true, widths(true, true));
-        if compact.extra_rows == 0 {
+        let live = widths(true, true);
+        let compact = measure(true, live);
+        if compact.extra_rows == 0 && live.plan(compact_end, page) == kit::title::HeaderPlan::Inline
+        {
             return compact;
         }
     }
@@ -321,7 +331,7 @@ fn session_header_wrap_points() {
                         continue;
                     }
                     let draft = comparison..(comparison + theme::LIST_MEASURE).min(page);
-                    let plan = choose(page, &draft, widths);
+                    let plan = choose(page, &draft, page, widths);
                     let expected = |live: bool| {
                         let w = widths(plan.compact, live);
                         let end = if live { page } else { draft.end };
@@ -403,7 +413,7 @@ pub(super) fn render(
         {
             return *plan;
         }
-        let plan = inputs.measure(window);
+        let plan = inputs.measure(columns, window);
         *cached = Some((inputs, plan));
         plan
     });
