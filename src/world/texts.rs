@@ -139,6 +139,8 @@ pub struct TextView {
 /// One note's text draft.
 struct Text {
     draft: FileDraft<WorldFile>,
+    #[cfg(any(test, feature = "test-support"))]
+    save_attempts: usize,
     campaign: Uuid,
     id: Uuid,
     /// The file, relative to the campaign's folder. It follows the index (a move in Obsidian).
@@ -188,6 +190,8 @@ impl Text {
         draft.root = Some(campaign.path.clone());
         Self {
             draft,
+            #[cfg(any(test, feature = "test-support"))]
+            save_attempts: 0,
             campaign: campaign.id,
             id,
             relative,
@@ -236,6 +240,10 @@ impl Text {
     /// index. True when it wrote the file.
     fn save(&mut self) -> bool {
         if self.draft.can_save() {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.save_attempts += 1;
+            }
             self.draft.save();
             if self.draft.state == DraftState::Saved {
                 self.stale = true;
@@ -628,13 +636,21 @@ impl Texts {
         }
     }
 
-    /// Save every draft's words that wait for the timer, now (a page change, a campaign
-    /// change, the app's close; a test's view of what the timer would do).
+    /// Make the saves the timer would make, without waiting for it.
     pub fn save_pending(&self) {
+        self.save_each(|text| text.draft.autosaves() && text.save());
+    }
+
+    /// Closing also retries failed saves. Each draft gets one turn before the checkpoint.
+    pub fn flush_for_close(&self) {
+        self.save_each(Text::save);
+    }
+
+    fn save_each(&self, save: impl Fn(&mut Text) -> bool) {
         let mut store = self.store.borrow_mut();
         let mut wrote = 0;
         for text in &mut store.texts {
-            if text.draft.autosaves() && text.save() {
+            if save(text) {
                 wrote += 1;
             }
         }
@@ -1176,6 +1192,16 @@ impl Texts {
             .borrow_mut()
             .find(campaign, id)
             .map(|text| text.draft.body.as_str().to_owned())
+    }
+
+    /// Count attempts separately from successful writes, including repeated failures.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn save_attempts(&self, campaign: Uuid, id: Uuid) -> usize {
+        self.store
+            .borrow_mut()
+            .find(campaign, id)
+            .unwrap()
+            .save_attempts
     }
 
     /// A test's failing disk for the note's draft (`FileDraft::failing_write`).

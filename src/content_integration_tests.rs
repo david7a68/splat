@@ -135,4 +135,58 @@ fn each_window_has_one_world_store_before_and_after_routing() {
         ],
         "one World store per window across the first frames"
     );
+
+    // A full disk stopped three notes. One still fails, another changed outside Splat.
+    let ids = ["Pier", "Beacon", "Ferry", "Tide"]
+        .map(|name| world::create_entry(&campaign, name, &world::WorldType::NONE).unwrap());
+    let [_, changed, retry, pending] = ids;
+    let index = lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+    let texts = other.world_notes.texts().clone();
+    let item = |id| &index.items[index.position(id).unwrap()];
+    let path = |id| campaign.path.join(&item(id).entry.path);
+    for id in ids {
+        texts.view(&campaign, item(id), Place::World).unwrap();
+        if id != pending {
+            texts.edited(campaign.id, id, Place::Lookup, "High water");
+            texts.fail_writes(campaign.id, id, Some(28));
+        }
+    }
+    texts.save_pending();
+    texts.fail_writes(campaign.id, retry, None);
+    texts.fail_writes(campaign.id, changed, None);
+    std::fs::write(path(changed), "# Beacon\nOutside").unwrap();
+    // Neither the timer nor a rename check should use the close retry.
+    texts.save_pending();
+    texts.edited(campaign.id, pending, Place::World, "Low water");
+    let before = texts.writes();
+    let attempts = || ids.map(|id| texts.save_attempts(campaign.id, id));
+    let tried = attempts();
+    other.flush_for_close();
+    let files = ids.map(|id| std::fs::read_to_string(path(id)).unwrap());
+    let held = ids.map(|id| {
+        other
+            .world_note_unsaved(id)
+            .then(|| texts.words_of(campaign.id, id).unwrap())
+    });
+    let conflict = texts.disk(campaign.id, changed);
+    let written = texts.writes() - before;
+    let expected_files = [
+        "# Pier\n",
+        "# Beacon\nOutside",
+        "# Ferry\nHigh water",
+        "# Tide\nLow water",
+    ];
+    let waiting = Some("High water".to_owned());
+    assert_eq!(
+        (tried, attempts(), written, files, held, conflict.as_deref()),
+        (
+            [1, 1, 1, 0],
+            [2, 2, 2, 1],
+            2,
+            expected_files.map(String::from),
+            [waiting.clone(), waiting, None, None],
+            Some("# Beacon\nOutside"),
+        ),
+        "close tries each World draft once and keeps both failed and conflicting words"
+    );
 }

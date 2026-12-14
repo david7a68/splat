@@ -575,7 +575,9 @@ fn register(editor: Editor) -> Registration {
                 app.world_page
                     .recover(d, active, app.lookup.index().as_deref())
             })),
-            flush: Some((Flush::World, |app| app.world_notes.texts().save_pending())),
+            flush: Some((Flush::World, |app| {
+                app.world_notes.texts().flush_for_close()
+            })),
             lock: |app, _| {
                 changes(
                     app.world_page.dirty()

@@ -3222,7 +3222,9 @@ text with two editors and one history: Ctrl+Z and Ctrl+Y in either step the note
 other editor follows the change and keeps its caret on the same words: only the editor that asked for the step
 takes the step's selection. The words follow the [autosave deadlines](#keeping-a-draft) (`FileDraft::deadline`).
 They also save at Ctrl+S, on `Edit in Obsidian`, and when the DM leaves the note (another note, another
-page, Lookup closed); the search index reads them when the DM leaves the note, not at each save. Every World write to
+page, Lookup closed); the search index reads them when the DM leaves the note, not at each save.
+When the DM closes Splat, try each pending or failed World text save once before checking for
+work that needs a decision. Leave conflicts and missing files for the DM to resolve. Every World write to
 the note's file (a value, a Log line, a tick, a rename, applying a recovered draft, an Undo) goes through
 `texts::Texts::write`: the unsaved words are saved first, as an ordinary save, and then the change is written over
 what that save wrote, so Splat never makes its own disk conflict. A failed save stops the change and says why.
