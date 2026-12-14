@@ -7905,25 +7905,32 @@ mod tests {
             before,
             "Undo reaches the first copy"
         );
-        let edit = dir.path().join("Edit.md");
-        fs::write(&edit, &before).unwrap();
-        let saved = super::super::new_identity(&edit).unwrap();
-        let note = super::super::note_identity(&edit, saved.written()).unwrap();
-        let other = super::super::note_identity(&path, undo.written()).unwrap();
-        sessions.refresh();
-        sessions.separate.record(kept::Separate {
-            page: sessions.page(),
-            undo: saved,
-        });
-        sessions.select(Some(note));
-        let draft = sessions.draft.as_mut().unwrap();
-        draft.body.own(|words| words.push_str("Saved work"));
-        draft.edited();
-        sessions.select(Some(other));
-        assert!(
-            sessions.separate.get(&sessions.page()).is_none(),
-            "Switching notes ends the saved separation before a refresh"
-        );
+        for (filename, direct) in [("Direct.md", true), ("Switch.md", false)] {
+            let edit = dir.path().join(filename);
+            fs::write(&edit, &before).unwrap();
+            let saved = super::super::new_identity(&edit).unwrap();
+            let note = super::super::note_identity(&edit, saved.written()).unwrap();
+            let other = super::super::note_identity(&path, undo.written()).unwrap();
+            sessions.refresh();
+            sessions.separate.record(kept::Separate {
+                page: sessions.page(),
+                undo: saved,
+            });
+            sessions.select(Some(note));
+            let draft = sessions.draft.as_mut().unwrap();
+            draft.body.own(|words| words.push_str("Saved work"));
+            draft.edited();
+            if direct {
+                sessions.gv_save_note();
+                sessions.follow_own_write();
+            } else {
+                sessions.select(Some(other));
+            }
+            assert!(
+                sessions.separate.get(&sessions.page()).is_none(),
+                "Saving {filename} ends the separation before a refresh"
+            );
+        }
         sessions.separate.record(kept::Separate {
             page: sessions.page(),
             undo,

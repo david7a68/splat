@@ -52,20 +52,22 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     };
     let link_edit = |tag: &str| link_edit_of(tag, &[1]);
     // Changes one file outside Splat, reloads, and returns the raw bytes left on disk.
-    let change_outside = |library: &mut Library| {
-        let target = root.join(&paths[1]);
+    let change_at = |library: &mut Library, at: usize| {
+        let target = root.join(&paths[at]);
         let kept = fs::read(&target).unwrap();
         fs::write(&target, &outside).unwrap();
-        let first = fs::read(root.join(&paths[0])).unwrap();
+        let other = root.join(&paths[1 - at]);
+        let first = fs::read(&other).unwrap();
         library.forget_changed_undos();
         assert_eq!(
             fs::read(&target).unwrap(),
             outside,
             "the reload wrote nothing"
         );
-        assert_eq!(fs::read(root.join(&paths[0])).unwrap(), first);
+        assert_eq!(fs::read(other).unwrap(), first);
         fs::write(&target, kept).unwrap();
     };
+    let change_outside = |library: &mut Library| change_at(library, 1);
 
     // `Undo separate entries`: the batch.
     let mut library = Library::default();
@@ -103,11 +105,13 @@ pub fn iter14_e_changed_files_end_every_undo_result(
 
     // `Undo separate entry`: one file.
     let text = fs::read_to_string(root.join(&paths[1])).unwrap();
+    let separated =
+        crate::content_workspace::new_note_identity(&text, &paths[1], Uuid::new_v4()).unwrap();
     library.kept.set_identity(IdentityUndo {
         campaign: None,
         root: root.clone(),
         previous: Entry::parse(&paths[1], &text).unwrap(),
-        write: splat_content_ui::file_act::replace_entry(&root, &paths[1], &text, &text)
+        write: splat_content_ui::file_act::replace_entry(&root, &paths[1], &text, &separated)
             .unwrap()
             .1,
     });
@@ -116,30 +120,49 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     change_outside(&mut library);
     assert!(library.kept.identity().is_none() && library.kept.marks() == 0);
 
-    // `Undo copy`: the changed file is the copy.
-    let wrote = |at: usize| {
-        let file = root.join(&paths[at]);
-        let text = fs::read_to_string(&file).unwrap();
-        splat_content_ui::file_act::write_guarded(
-            Some(&root),
-            &file,
-            Some(&text),
-            &format!("{text}\ncopy\n"),
+    fs::write(root.join(&paths[1]), text).unwrap();
+
+    // The copy is created first. Its referring note is replaced last.
+    let referring = fs::read_to_string(root.join(&paths[0])).unwrap();
+    for at in [1, 0] {
+        use splat_campaign::file_batch::{Change, FileAct};
+        let [source, copy] = [0, 1].map(|index| root.join(&paths[index]));
+        let copied = fs::read_to_string(&copy).unwrap();
+        fs::remove_file(&copy).unwrap();
+        let act = FileAct::write_with(
+            vec![
+                Change {
+                    path: copy,
+                    before: None,
+                    after: copied,
+                },
+                Change {
+                    path: source,
+                    after: format!("{referring}\n[[Copied]]\n"),
+                    before: Some(referring.clone()),
+                },
+            ],
+            |_, error, path| error.words(path),
         )
-        .unwrap()
-    };
-    library.kept.push_copy(DependencyUndo {
-        root: root.clone(),
-        path: paths[0].clone(),
-        made: crate::content_workspace::Made::new(wrote(1).into_act(), campaigns),
-        copied_path: paths[1].clone(),
-        name: "Copied".into(),
-        package: "Package".into(),
-    });
-    library.forget_changed_undos();
-    assert!(!library.kept.copies().is_empty() && library.kept.marks() == 1);
-    change_outside(&mut library);
-    assert!(library.kept.copies().is_empty() && library.kept.marks() == 0);
+        .unwrap();
+        library.kept.push_copy(DependencyUndo {
+            root: root.clone(),
+            path: paths[0].clone(),
+            made: crate::content_workspace::Made::new(act, campaigns),
+            copied_path: paths[1].clone(),
+            name: "Copied".into(),
+            package: "Package".into(),
+        });
+        library.forget_changed_undos();
+        assert!(!library.kept.copies().is_empty() && library.kept.marks() == 1);
+        change_at(&mut library, at);
+        assert!(
+            library.kept.copies().is_empty() && library.kept.marks() == 0,
+            "A change to {} ends the copy and mark",
+            paths[at]
+        );
+        fs::write(root.join(&paths[0]), &referring).unwrap();
+    }
 
     // `Undo link update`.
     library.link_edits.record(LinkResult {
