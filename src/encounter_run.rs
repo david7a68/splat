@@ -13349,7 +13349,7 @@ mod tests {
             run.state().participants.len() == 3
                 && run.fight.history.len() == steps + 1
                 && run.group_totals.get(&id).is_some_and(|text| text == "13")
-                && !run.page.return_focus
+                && run.page.focus.is_none()
                 && run.has_disk_conflict()
         };
         run.add_group_from_panel(id);
