@@ -11169,6 +11169,10 @@ mod tests {
         assert_eq!(offered(&late), [None], "the hero is not in the fight");
         late.member_totals.insert(id, "10".into());
         late.member_joins(id, Some(&carry));
+        assert!(
+            !late.member_totals.contains_key(&id),
+            "the member total is spent"
+        );
         assert_eq!(late.error, None);
         let hero = late.fight.state.participants.last().unwrap();
         assert_eq!(
@@ -13901,18 +13905,47 @@ mod tests {
             assert!(run.creature_add().blocked().is_some());
             run.ad_hoc.total = "−3".into();
             run.add_creature_from_form();
+            assert!(run.ad_hoc.total.is_empty(), "the creature total is spent");
             assert_eq!(run.fight.state.participants[count].initiative, Some(-3));
         }
     }
 
     #[test]
+    fn setup_commands_finish_their_fields() {
+        let mut run = run();
+        let key = run.fight.state.participants[0].key.clone();
+        run.heal_fields.insert(key.clone(), "2".into());
+        run.heal_in_setup(&key);
+        assert!(
+            !run.heal_fields.contains_key(&key),
+            "the heal amount is spent"
+        );
+        run.tag_fields.insert(key.clone(), "Red".into());
+        run.set_tag(&key);
+        assert!(!run.tag_fields.contains_key(&key), "the tag is spent");
+        run.fight.state.participants[1].npc = false;
+        run.roll_npcs(Grouping::Identical);
+        assert_eq!(run.page.focus_field, Some(1), "focus the unrolled player");
+    }
+
+    #[test]
     fn a_drop_uses_the_total_typed_beside_the_group_and_a_failure_keeps_it() {
-        let mut run = started();
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = started_run_in(dir.path(), Uuid::new_v4());
+        run.page.lookup_open = true;
         let wave = guard_group("Wave", 1);
         let id = wave.id;
         run.set_groups(Arc::new(vec![wave]));
         run.group_totals.insert(id, "13".into());
+        splat_campaign::file_batch::fail_folder_sync(true);
         run.add_group_from_panel(id);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        let warning = run.error.as_deref().unwrap_or_default();
+        assert!(
+            warning.contains("was saved, but the system did not confirm it"),
+            "show the folder warning"
+        );
+        assert!(run.page.return_focus, "return focus after the write");
         assert_eq!(run.fight.state.participants[3].initiative, Some(13));
         assert!(!run.group_totals.contains_key(&id), "used once");
         run.add_group_from_panel(Uuid::new_v4());
@@ -13920,6 +13953,13 @@ mod tests {
             run.fight.state.participants.len(),
             4,
             "a group no longer there adds nothing"
+        );
+        run.fight.state.random = Random::controlled([7]);
+        run.add_group_from_panel(id);
+        assert_eq!(
+            run.fight.state.participants[4].initiative,
+            Some(9),
+            "roll the next wave"
         );
         run.fight.state.random = Random::controlled([]);
         run.add_group_from_panel(id);
