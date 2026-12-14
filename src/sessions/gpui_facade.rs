@@ -1301,9 +1301,13 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
                 choices,
             ))
         }
-        DraftState::Failed(error) => Some((
-            Tone::Error,
-            words(error),
+        DraftState::Failed(_) | DraftState::Unconfirmed { .. } => Some((
+            if matches!(draft.state, DraftState::Unconfirmed { .. }) {
+                Tone::Warning
+            } else {
+                Tone::Error
+            },
+            words(&draft.problem().unwrap_or_default()),
             vec![choice(
                 "Try to save again",
                 Kind::Choice,
@@ -1312,7 +1316,11 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
         )),
         _ => None,
     };
-    if let Some((tone, words, choices)) = message {
+    if let Some((tone, mut words, choices)) = message {
+        if let Some(previous) = draft.choice_warning() {
+            words.push('\n');
+            words.push_str(&previous);
+        }
         messages.push(BannerMessage {
             tone,
             words,
@@ -4502,7 +4510,9 @@ mod tests {
                 "The note of Session 1: Ash on the Road is gone from the folder.",
             ),
             (
-                DraftState::Failed("Not saved. The disk is full.".to_owned()),
+                DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
+                    "Not saved. The disk is full.".to_owned(),
+                )),
                 false,
                 "The note of Session 1: Ash on the Road was not saved. The disk is full.",
             ),
@@ -4517,7 +4527,9 @@ mod tests {
         assert!(named && unnamed, "a template's warning keeps its words");
         assert!(
             shows(
-                DraftState::Failed("Not saved. The disk is full.".to_owned()),
+                DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
+                    "Not saved. The disk is full.".to_owned()
+                )),
                 false,
                 None,
                 "Template “Session 1 - Ash” was not saved. The disk is full."

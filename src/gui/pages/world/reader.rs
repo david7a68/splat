@@ -761,9 +761,13 @@ fn text_editor(
         texts.writing(campaign_id, id);
     }
     let focus = host.jump(root).field(Field::Text, cx);
+    let previous = view
+        .choice_warning
+        .map(|words| format!("\n{words}"))
+        .unwrap_or_default();
     let (failed, missing) = match view.state {
         TextState::Conflict { disk } => {
-            return text_conflict(host, item, (view.words, disk), window, cx);
+            return text_conflict(host, item, (view.words, disk), &previous, window, cx);
         }
         TextState::Missing => (None, true),
         TextState::Failed(words) => (Some(words), false),
@@ -830,7 +834,7 @@ fn text_editor(
                 kit::Message::new(
                     kit::Tone::Warning,
                     format!(
-                        "{} is gone from its folder. Your text waits here until it is back.",
+                        "{} is gone from its folder. Your text waits here until it is back.{previous}",
                         item.entry.path
                     ),
                 )
@@ -868,6 +872,7 @@ fn text_conflict(
     host: Host,
     item: &Item,
     (draft, disk): (Arc<str>, Arc<str>),
+    previous: &str,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -877,7 +882,7 @@ fn text_conflict(
         .w_full()
         .child(super::panes::conflict_message(
             format!(
-                "{} changed on disk. Your draft is safe until you choose.",
+                "{} changed on disk. Your draft is safe until you choose.{previous}",
                 item.entry.name
             ),
             (

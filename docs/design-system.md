@@ -1557,6 +1557,8 @@ than a form with many fields.
 - **Feedback.** Distinguish saving, a draft kept on this computer, a change saved to its file and a failed
   write. Use quiet status text for progress and success. Keep the last confirmed status during a
   quick write. Show `Saving draft` if a write still runs at the next one-second poll.
+  If a note reaches disk but the system cannot confirm the folder change, show a warning and
+  offer a retry. Keep the warning beside any later save error until a write or reload succeeds.
   `Draft saved locally` in the rail means a copy is safe on this computer. For a single settings
   draft, put that confirmation in its link’s hint. Keep all fields of a form together until Save writes them to the
   file. Its row can still say `Unsaved` or `Invalid`. Only a successful file save earns `Saved`. In the rail, `Draft not read` and `Draft not saved` open

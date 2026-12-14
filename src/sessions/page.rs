@@ -32,6 +32,7 @@ use splat_content::recovery::Kind as DraftKind;
 #[cfg(test)]
 use splat_content::recovery::key as draft_key;
 use splat_content_ui::file_act::{FileUndoLock, UNDO_WAITS_FOR_DRAFT};
+use splat_content_ui::note_draft::ReadError;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
     collections::BTreeMap,
@@ -959,7 +960,7 @@ struct LinkWrite {
     before: Draft,
     /// The words the update took and left in this note (its Undo's record).
     act: super::note_body::ActUndo,
-    /// The bytes before the update and the bytes it wrote (`Draft::saved_act`): Undo puts back
+    /// The bytes before the update and the bytes it wrote (`Draft::write_act`): Undo puts back
     /// exactly the bytes from before.
     saved: super::WriteUndo,
     bytes: String,
@@ -2059,9 +2060,7 @@ impl Sessions {
         }
         match act {
             DraftAct::Overwrite => {
-                if draft.state.is_conflict()
-                    && draft.overwrite()
-                    && let Some(write) = draft.last_write().and_then(super::WriteUndo::of)
+                if let Some(write) = draft.overwrite()
                     && write.written() != write.replaced()
                 {
                     self.overwrites
@@ -2077,9 +2076,7 @@ impl Sessions {
                 }
             }
             DraftAct::Reload => {
-                if draft.reload_keeping_undo().is_err() {
-                    draft.gone();
-                }
+                drop(draft.reload_keeping_undo());
             }
             DraftAct::SaveAgain => draft.save_again(),
             DraftAct::SaveMoved => draft.save_moved(),
@@ -3887,19 +3884,19 @@ impl Sessions {
             // An act with its own result line and Undo, written as that act: the text history
             // ends here, and so does the note's rewards record (`Draft::write_act`).
             // The DM's unsaved words are saved first; a failed save stops the update here.
-            let act = next.write_act(body);
-            let act = match act {
-                Ok(act) if !next.unsaved() => act,
-                _ => {
+            let (act, saved) = match next.write_act(body) {
+                Ok(written) => written,
+                Err(reason) => {
                     let name = next
                         .path
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy()
                         .into_owned();
-                    let why = match &next.state {
-                        DraftState::Failed(error) => error.clone(),
-                        _ => "It changed on disk.".to_owned(),
+                    let why = if reason.is_empty() {
+                        "It changed on disk.".to_owned()
+                    } else {
+                        reason
                     };
                     failed = Some(format!("{name} was not written. {why}"));
                     break;
@@ -3913,11 +3910,7 @@ impl Sessions {
                 // The act wrote a copy of the open note, which takes its place.
                 self.draft = Some(next.clone());
             }
-            let bytes = next.file_text().unwrap_or_default().to_owned();
-            let Some(saved) = next.saved_act(&act) else {
-                failed = Some("A note changed while it was written.".to_owned());
-                break;
-            };
+            let bytes = saved.written().to_owned();
             written.push(LinkWrite {
                 id: super::note_identity(&next.path, &bytes),
                 before,
@@ -4004,7 +3997,7 @@ impl Sessions {
             // is an error; an outside change, a missing file, another note or an edit since the
             // update is a warning.
             let by_state = |draft: &Draft| match &draft.state {
-                DraftState::Failed(_) => Some((
+                DraftState::Failed(_) | DraftState::Unconfirmed { .. } => Some((
                     Cause::NotSaved(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
@@ -4020,23 +4013,21 @@ impl Sessions {
             };
             let why = match current {
                 // Another session's file at the path: its draft is not made.
-                Err(error) if error == splat_content_ui::note_draft::UNREADABLE => Some((
+                Err(ReadError::Properties | ReadError::Inaccessible(_)) => Some((
                     Cause::Unreadable(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
-                Err(error) if error == splat_content_ui::note_draft::OTHER_NOTE => Some((
+                Err(ReadError::Other) => Some((
                     Cause::Replaced(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
-                Err(_) if !write.before.path.exists() => Some((
+                Err(ReadError::Missing(_)) => Some((
                     Cause::Gone(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
-                Err(_) => Some((
-                    Cause::Unreadable(File::SessionNote),
-                    Recovery::First(Step::Check(File::SessionNote)),
-                )),
-                Ok(draft) if draft.needs_attention() => by_state(&draft),
+                Ok(draft) if draft.needs_attention() && draft.has_unwritten_changes() => {
+                    by_state(&draft)
+                }
                 Ok(draft)
                     if draft
                         .file_text()
@@ -4071,7 +4062,7 @@ impl Sessions {
                         }
                     }
                     // A save that did not finish says why in the draft's state.
-                    let why = current.unsaved().then(|| {
+                    let why = current.has_unwritten_changes().then(|| {
                         by_state(&current).unwrap_or((
                             Cause::NotSaved(File::SessionNote),
                             Recovery::First(Step::Check(File::SessionNote)),
@@ -4608,16 +4599,19 @@ impl Sessions {
         }
         for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
             let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-            let mut line = if matches!(item, CloseWork::Note) {
+            let mut line = if matches!(draft.state, DraftState::Unconfirmed { edited: false }) {
+                format!("“{name}” needs a retry.")
+            } else if matches!(item, CloseWork::Note) {
                 let label = self.note_name().unwrap_or_else(|| name.to_string());
                 format!("Notes in “{label}” are not saved.")
             } else {
                 format!("Template “{name}” is not saved.")
             };
             match &draft.state {
-                DraftState::Failed(error) => {
+                DraftState::Failed(_) | DraftState::Unconfirmed { .. } => {
+                    let error = draft.problem().unwrap_or_default();
                     line.push(' ');
-                    line.push_str(error.strip_prefix("Not saved. ").unwrap_or(error));
+                    line.push_str(error.strip_prefix("Not saved. ").unwrap_or(&error));
                 }
                 DraftState::Conflict { .. } => {
                     line.push_str(" The file changed on disk. Compare both copies before saving.")
@@ -5055,6 +5049,15 @@ impl Sessions {
             // A moved or gone note keeps the draft safe and offers a choice, so it is a warning
             // here, in the rail and in its banner alike. A failed write stays an error (FM5).
             DraftState::Missing { .. } => (icons::WARN, SaveWord::NotSaved, c.document.external),
+            DraftState::Unconfirmed { edited } => (
+                icons::WARN,
+                if *edited {
+                    SaveWord::Unsaved
+                } else {
+                    SaveWord::Saved
+                },
+                c.document.external,
+            ),
             DraftState::Failed(_) => return SaveWord::NotSaved.status(),
         };
         Status {
@@ -7650,7 +7653,9 @@ mod tests {
         fs::set_permissions(dir.path(), writable).unwrap();
         assert_eq!(
             draft.state,
-            DraftState::Failed(splat_content_ui::library::ReadOnly::Folder.reason().into()),
+            DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
+                splat_content_ui::library::ReadOnly::Folder.reason().into()
+            )),
             "Z6: the campaign root"
         );
         assert_eq!(fs::read(note.path).unwrap(), before);
@@ -8230,7 +8235,9 @@ mod tests {
             (moved.icon, moved.word, moved.color),
             (icons::WARN, "Not saved", colors().document.external)
         );
-        draft.state = DraftState::Failed("This file is read only.".into());
+        draft.state = DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
+            "This file is read only.".into(),
+        ));
         let failed = Sessions::note_save_status(&draft);
         assert_eq!(
             (failed.icon, failed.word, failed.color),
@@ -8391,6 +8398,27 @@ mod tests {
                 })
                 .collect()
         };
+        // The first write was published even if its folder could not be
+        // confirmed. Keep the warning and the exact Undo for every publication.
+        splat_campaign::file_batch::fail_folder_sync(true);
+        sessions.update_event_link_notes(prepare(), title(), &book);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        let receipt = (
+            sessions.link_writes(),
+            sessions
+                .event_link_problem()
+                .is_some_and(|why| why.contains("did not confirm")),
+        );
+        sessions.undo_links();
+        assert_eq!(
+            (
+                receipt,
+                fs::read(&notes[0].path).unwrap(),
+                fs::read(&notes[1].path).unwrap()
+            ),
+            ((Some(2), true), original[0].clone(), original[1].clone()),
+            "folder warnings keep the link update and its Undo"
+        );
         let mut changes = prepare();
         changes[1].0.conflict_with_followed();
         let mut sessions = Sessions::default();

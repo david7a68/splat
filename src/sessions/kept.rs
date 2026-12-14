@@ -346,7 +346,10 @@ impl LinkUpdate {
                 retry: Retry::Partial(why),
                 ..
             } => Some(why),
-            LinkState::Written { .. } => None,
+            LinkState::Written { writes, .. } => writes
+                .as_slice()
+                .iter()
+                .find_map(|write| write.saved.act().warning()),
         }
     }
 
