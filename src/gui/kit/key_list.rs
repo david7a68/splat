@@ -84,6 +84,18 @@ struct Line {
 }
 
 impl KeyList {
+    /// A menu in a list or its header can use the whole column's height.
+    /// The scroll bar sits inside the list's focus border, even without focus.
+    pub fn menu_room(column: impl IntoElement) -> Div {
+        let lane = FOCUS_WIDTH + crate::gui::theme::SCROLL_BAR_WIDTH;
+        div()
+            .relative()
+            .size_full()
+            .child(super::layer::room_start(lane))
+            .child(column)
+            .child(super::layer::room_end())
+    }
+
     /// A full set of rows needs room for the list's focus ring on both edges.
     pub fn height_for_rows(height: Pixels, rows: usize) -> Pixels {
         height * rows as f32 + FOCUS_WIDTH * 2.0

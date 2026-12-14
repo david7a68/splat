@@ -77,8 +77,7 @@ pub(super) fn render(
     );
     // Give the entries their own list measure. The save and repair rows share their edge.
     let room = kit::FormLayout::new(root.page_width(window, cx)).room();
-    let width = room;
-    let mut column = kit::v_flex().w(width);
+    let mut column = kit::v_flex().w(room);
     let (bar, rows, target) = saves(root);
     let mut pane = Pane::form("campaign-content", &scope).fixed();
     if let Some(bar) = &bar {

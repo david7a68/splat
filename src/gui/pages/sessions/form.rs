@@ -91,7 +91,6 @@ pub(super) fn metadata(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let sessions = &mut root.app.sessions;
-    let mut row = kit::wrapping_row().flex_1().min_w_0().gap(S);
     if let Some(id) = sessions.gv_selected()
         && let Some((words, focus)) = sessions.gv_date_field()
     {
@@ -104,7 +103,11 @@ pub(super) fn metadata(
         )
         .placeholder("YYYY-MM-DD")
         .focus_selected(focus);
-        row = row.child(controls(cx).w(L * 9.).max_w_full().child(date));
+        let mut row = kit::wrapping_row()
+            .flex_1()
+            .min_w_0()
+            .gap(S)
+            .child(controls(cx).w(L * 9.).max_w_full().child(date));
         if sessions.gv_date_only() {
             row = row.child(fields(root, cx));
         }

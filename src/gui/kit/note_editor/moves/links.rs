@@ -1678,9 +1678,7 @@ pub(super) fn made_lines(
     }
     let scope = kit::UndoScope::new(id.clone());
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
-    // A message centres its 28 px actions on the words. Give their top
-    // edges room to clear the editor and any result on the previous line.
-    let mut column = crate::gui::kit::v_flex().gap(S).pt(S);
+    let mut column = crate::gui::kit::v_flex().gap(S);
     let hide = |reminder| {
         let editor = state.clone();
         kit::IconButton::new(

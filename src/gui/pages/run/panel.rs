@@ -2577,18 +2577,14 @@ fn creature_form(
                 .search()
                 .placeholder("Find or name a creature…")
                 .name("Find or name a creature")
-                .trailing(
-                    div()
-                        .w(Density::Read.control())
-                        .children(typed_any.then(|| {
-                            kit::IconButton::new(
-                                "run-creature-clear",
-                                icons::CLOSE,
-                                "Clear the creature search",
-                            )
-                            .on_click(on_run(cx, |run| run.ad_hoc.change_creature()))
-                        })),
-                )
+                .trailing(div().w(kit::IconButton::SIZE).children(typed_any.then(|| {
+                    kit::IconButton::new(
+                        "run-creature-clear",
+                        icons::CLOSE,
+                        "Clear the creature search",
+                    )
+                    .on_click(on_run(cx, |run| run.ad_hoc.change_creature()))
+                })))
                 .focus(focus == Some(ArrivalFocus::Search))
                 .on_escape(escape_arrival(cx, |run| {
                     if run.ad_hoc.query.is_empty() {

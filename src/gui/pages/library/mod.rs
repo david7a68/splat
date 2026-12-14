@@ -172,9 +172,12 @@ pub(crate) fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> f
 }
 
 const SECTIONS_WIDTH: f32 = 900.;
-// At 960 with Lookup open the source editor alone gets 444 px.
-// Showing the list beside it at 1200 must not shrink that editor.
-const READER_MIN: f32 = 448.;
+// Keep the width the editor has on its own beside Lookup in the smallest
+// window. Only a visible list needs a splitter gutter beside the editor.
+const READER_MIN: f32 = crate::gui::WINDOW_MIN_SIZE.0
+    - crate::design::RAIL_WIDTH
+    - crate::design::PANEL_MIN_WIDTH
+    - crate::design::M * 2.;
 
 /// Keep the two readers side by side. Give the Library room for its
 /// sections when Lookup can keep at least its minimum width.
@@ -381,8 +384,9 @@ fn body(
     // A narrow comparison still needs a usable entry beside the two lists.
     // Do not write these temporary limits back to the DM's saved splitters.
     let list_min = 220.;
+    let gutter = f32::from(kit::ListDetail::DETAIL_GUTTER);
     let reader_min = if root.side_width(window, cx).is_some() {
-        READER_MIN + f32::from(kit::ListDetail::DETAIL_GUTTER)
+        READER_MIN + gutter
     } else {
         260.
     }
@@ -402,9 +406,10 @@ fn body(
     };
     let list_max = (width - sections_max - reader_min).clamp(list_min, 560.);
     let list = {
+        // The list and the editor can share only the room outside the gutter.
         let app = &mut root.app;
         app.library
-            .list_view(&app.campaigns, index.as_deref(), compact, rest)
+            .list_view(&app.campaigns, index.as_deref(), compact, rest - gutter)
     };
     let Some(list) = list else {
         return div().into_any_element();

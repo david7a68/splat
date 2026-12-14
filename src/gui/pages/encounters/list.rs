@@ -97,7 +97,7 @@ pub(super) fn render(
                 icons::ENCOUNTERS,
                 "No encounters yet",
                 None,
-                Some(kit::empty::steps([
+                kit::empty::steps([
                     kit::Button::primary("encounters-first", "New encounter")
                         .opens_form()
                         .icon(icons::ADD)
@@ -110,7 +110,7 @@ pub(super) fn render(
                         .blocked(header.group_blocked)
                         .hint(Encounters::new_group_hint())
                         .on_click(on_page(cx, |page, _, _, _| page.new_group())),
-                ])),
+                ]),
             ))
             .into_any_element(),
         Body::Ledger(ledger) => ledger_body(root, &revised, ledger, window, cx),
@@ -541,12 +541,10 @@ fn ledger_body(
     let left = kit::v_flex()
         .size_full()
         .relative()
-        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
         .child(super::common::room_probe(list_width))
         .child(search_line(&words, &keys, cx))
         .child(tabs(pinned.0, pinned.1, cx))
-        .child(div().flex_1().min_h_0().child(ledger_list))
-        .child(kit::layer::room_end());
+        .child(div().flex_1().min_h_0().child(ledger_list));
     let panes = if width < LEDGER_COLUMNS {
         // Keep the same ceiling through a search. A short ledger leaves more room
         // for the selected roster, and long or wrapped rows can still scroll.
@@ -560,7 +558,7 @@ fn ledger_body(
                     .h(height)
                     .max_h(gpui::relative(0.5))
                     .flex_none()
-                    .child(left),
+                    .child(kit::KeyList::menu_room(left)),
             )
             .child(kit::rule())
             .child(div().flex_1().min_h_0().pt(S).child(details))
@@ -1142,7 +1140,7 @@ fn columns(window: &Window, ledger: &Ledger, widths: &mut Widths) -> Columns {
         table.retain(|_, (_, used)| std::mem::take(used));
     }
     Columns {
-        natural: name.ceil() + xp + rating.max(members) + Density::Scan.control() + L * 6.0,
+        natural: name.ceil() + xp + rating.max(members) + kit::IconButton::SIZE + L * 6.0,
         xp: xp.ceil() + S,
         rating: rating.ceil() + S,
         members: members.ceil() + S,
@@ -1182,13 +1180,7 @@ fn heading(section: Section, columns: &Columns, compact: bool) -> Div {
             })
             .text_right()
         }))
-        .child(div().w(Density::Scan.control() * 2.0
-            + S
-            + if group {
-                Pixels::ZERO
-            } else {
-                Density::Read.control() + S
-            }))
+        .child(div().w((kit::IconButton::SIZE + S) * if group { 2.0 } else { 3.0 } - S))
 }
 
 fn block(

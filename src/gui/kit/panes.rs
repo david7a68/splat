@@ -44,6 +44,7 @@ pub struct Pane {
     id: ElementId,
     header: Option<AnyElement>,
     body: Vec<AnyElement>,
+    review: Option<super::QuietSection>,
     footer: Vec<AnyElement>,
     scroll: BodyScroll,
     padded: bool,
@@ -60,6 +61,7 @@ impl Pane {
             id: id.into(),
             header: None,
             body: Vec::new(),
+            review: None,
             footer: Vec::new(),
             scroll: BodyScroll::default(),
             padded: true,
@@ -138,6 +140,13 @@ impl Pane {
         self
     }
 
+    /// An open repair section includes the consequence under each choice.
+    /// It folds away to give the room back to the reader or editor.
+    pub fn review(mut self, section: super::QuietSection) -> Self {
+        self.review = Some(section);
+        self
+    }
+
     /// A complete set of results (`kit::messages::lines`) in reading order.
     pub fn messages(mut self, messages: Vec<AnyElement>) -> Self {
         self.footer.extend(messages);
@@ -183,7 +192,8 @@ impl RenderOnce for Pane {
         } else {
             crate::gui::theme::SCROLL_BAR_WIDTH
         };
-        let fit = !self.footer.is_empty() && !matches!(self.scroll, BodyScroll::Fixed);
+        let fit = (self.review.is_some() || !self.footer.is_empty())
+            && !matches!(self.scroll, BodyScroll::Fixed);
         let handle = match &self.scroll {
             BodyScroll::Fixed => None,
             BodyScroll::Column => Some(super::scroll::offset(&body_id, window, cx)),
@@ -259,7 +269,12 @@ impl RenderOnce for Pane {
                     .children(rule)
                     .child(super::layer::room_end()),
             )
-            .children(results::footer(self.id, self.footer, room.as_ref()))
+            .children(results::footer(
+                self.id,
+                self.review,
+                self.footer,
+                room.as_ref(),
+            ))
             .children(room.map(results::Room::watch))
     }
 }
@@ -316,7 +331,7 @@ impl ListDetail {
             .size_full()
             .pr(Self::LIST_GUTTER)
             .when(!self.columns.is_empty(), |list| list.pl(Self::LIST_GUTTER))
-            .child(content);
+            .child(super::KeyList::menu_room(content));
         self.columns.push(Column {
             size: Some(size),
             content: list.into_any_element(),

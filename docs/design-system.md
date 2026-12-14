@@ -903,12 +903,13 @@ It has a raised background, a hairline above it, `M` at the sides and `XS` above
   not in a footer. The footer is absent when it holds nothing.
 - The body's top never moves. Below short content the footer sits `S` under it and is as tall as what it
   holds, up to the pane's end. Else it is pinned at the pane's bottom and holds up to one third of the pane
-  (ruling Q-c). Only the body's room comes up while the footer holds a message.
+  (ruling Q-c). A foldable repair section with consequences for each choice (`Pane::review`) can
+  use up to half the pane. Folding it gives the room back to the body.
 - When content goes on below the room, a hairline marks the footer's top edge, so a cut line reads as a
   list that goes on. A footer below a short body has no hairline. Nothing in the body takes a press under
   the footer or in the `S` above it.
 - Beyond its room the footer's words scroll inside it, beside a lane kept for its scroll bar. It is one
-  focusable group named with every message in its order. Tab reaches each control in it, scrolled into
+  focusable group named **Results**. Its children give the messages in order. Tab reaches each control in it, scrolled into
   view, and then the group. The arrows and Page Up or Page Down scroll it while it has focus, and the wheel
   scrolls it. Its words sit `PART_INSET` (the focus ring's width and a hairline) inside its edge, so the
   focus ring never crosses a letter.

@@ -96,7 +96,8 @@ pub(super) fn pane(
                 );
             }
         }
-        changes = changes.child(row.child(kit::button::line(actions)));
+        // The scroll area starts at the text edge. Keep the Refresh icon inside it.
+        changes = changes.child(row.child(kit::button::flush_line(actions)));
     }
     kit::v_flex()
         .size_full()

@@ -495,15 +495,14 @@ fn head(
             let save = page.encounter_dirty();
             page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Start { save });
         }));
-    let mut actions = kit::wrapping_row().items_center().gap(S).child(save);
-    actions = actions.child(start);
+    let mut actions = vec![save, start];
     if let Some(blocked) = view.start_another.clone() {
         let label = if root.app.encounters.encounter_dirty() {
             "Save and start another fight"
         } else {
             crate::encounters::START_ANOTHER_FIGHT
         };
-        actions = actions.child(
+        actions.push(
             kit::Button::quiet("encounter-start-another", label)
                 .reserve_label("Save and start another fight")
                 .blocked(blocked)
@@ -554,7 +553,7 @@ fn head(
                 c.muted,
             )));
     }
-    layout.header(back, name, row, actions)
+    layout.header(back, name, row, kit::button::inline_line(actions))
 }
 
 pub(super) const PARTY_OPEN: Slot<bool> = Slot::new("encounter_party_open");

@@ -1,4 +1,4 @@
-//! A footer leaves a long body at least two thirds of the pane. A short form
+//! Results leave at least two thirds of a long body, a repair section half. A short form
 //! lets its results use all the space below it, without moving the body.
 use crate::gui::kit;
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, colors};
@@ -55,16 +55,27 @@ impl Room {
 
 /// An editor, a virtual list or another fixed body keeps the results at its foot.
 pub fn message_footer(id: impl Into<ElementId>, lines: Vec<AnyElement>) -> Option<Div> {
-    footer(id.into(), lines, None)
+    footer(id.into(), None, lines, None)
 }
 
-pub(super) fn footer(id: ElementId, lines: Vec<AnyElement>, room: Option<&Room>) -> Option<Div> {
+pub(super) fn footer(
+    id: ElementId,
+    review: Option<kit::QuietSection>,
+    mut lines: Vec<AnyElement>,
+    room: Option<&Room>,
+) -> Option<Div> {
+    let share = if let Some(section) = review {
+        lines.insert(0, section.into_any_element());
+        0.5
+    } else {
+        SHARE
+    };
     (!lines.is_empty()).then(|| {
         // A form draws its own rule only while its body has more below.
         kit::v_flex()
             .flex_none()
             .min_h_0()
-            .max_h(relative(SHARE))
+            .max_h(relative(share))
             .when_some(room.and_then(|room| room.extra.get()), |footer, height| {
                 footer.max_h(height)
             })

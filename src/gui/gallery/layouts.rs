@@ -285,6 +285,7 @@ mod tests {
         shell.type_in("Find a session", "ferry");
         shell.press("enter");
         assert!(shell.shows_text("Session 2 · The ferry"));
+        assert_eq!(shell.read(|root| root.gallery().layouts.selected), 1);
         shell.replace_in("Session notes", "A note about the river.");
         shell.press("ctrl-tab");
         shell.replace_in("Party name", "The travelers");
@@ -297,6 +298,7 @@ mod tests {
         assert!(shell.shows_text("Session 1 · Quiet Harbor"));
         shell.read(|root| {
             let samples = &root.gallery().layouts;
+            assert_eq!(samples.selected, 0);
             assert_eq!(&*samples.notes[0].words, "A note about the key.");
             assert_eq!(&*samples.notes[1].words, "A note about the river.");
             assert_eq!(samples.saved.party, "The travelers");

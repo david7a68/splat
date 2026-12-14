@@ -2209,6 +2209,27 @@ impl CampaignContent {
             let line = shown.outcome(frame, |kept| outcome_of(&kept.payload, locked, writing));
             messages.kept(line);
         }
+        // Show current load and check failures before the previous Apply’s long report.
+        // Without a package list these errors are the page content.
+        if !self.errors_are_content() {
+            if let Some(error) = &self.error {
+                // One cause, one message: a missing Campaign.md says what Splat can write and
+                // offers it on the same line.
+                if error.contains(MISSING_CAMPAIGN) {
+                    let (preview, action) = campaigns.campaign_write_preview(active);
+                    messages.outcome(
+                        FaultMessage::new(&ContentFault::MissingCampaign(&preview)).choice(
+                            Choice::new(MessageChoice::Choice(action), ContentPress::WriteCampaign),
+                        ),
+                    );
+                } else {
+                    messages.outcome(FaultMessage::new(&ContentFault::Error(error)));
+                }
+            }
+            if let LastCheck::Failed(error) = &self.reconcile.latest {
+                messages.outcome(FaultMessage::new(&ContentFault::Error(error)));
+            }
+        }
         // What the last Apply did not do, under its result, for as long as that result lives.
         if let Some(left) =
             applied_of(&self.results, active.id).and_then(|report| report.left.as_ref())
@@ -2259,27 +2280,6 @@ impl CampaignContent {
                     path: &repair.path,
                     cause: failure,
                 }));
-            }
-        }
-        // Round 27 FB3, AB1: with no package list to show, the page's errors are its content, at
-        // the top of the page (`page`), not in the footer.
-        if !self.errors_are_content() {
-            if let Some(error) = &self.error {
-                // One cause, one message: a missing Campaign.md says what Splat can write and
-                // offers it on the same line.
-                if error.contains(MISSING_CAMPAIGN) {
-                    let (preview, action) = campaigns.campaign_write_preview(active);
-                    messages.outcome(
-                        FaultMessage::new(&ContentFault::MissingCampaign(&preview)).choice(
-                            Choice::new(MessageChoice::Choice(action), ContentPress::WriteCampaign),
-                        ),
-                    );
-                } else {
-                    messages.outcome(FaultMessage::new(&ContentFault::Error(error)));
-                }
-            }
-            if let LastCheck::Failed(error) = &self.reconcile.latest {
-                messages.outcome(FaultMessage::new(&ContentFault::Error(error)));
             }
         }
         // The package faults come from the files, not from an act: after every answer.

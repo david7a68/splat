@@ -53,7 +53,7 @@ pub(super) fn pane(
         app.library
             .reader_view(&app.campaigns, index.as_ref(), &subtitle)
     };
-    let Some((mut view, mut lines)) = view else {
+    let Some((view, mut lines)) = view else {
         return div()
             .size_full()
             .max_w(measure())
@@ -73,24 +73,7 @@ pub(super) fn pane(
     {
         lines.retain(|line| !root.app.library.copy_result(line, path));
     }
-    let mut footer = footer::render(&footer::reader_scope(), lines, cx);
-    if let Some(duplicate) = view.duplicate.take() {
-        footer.insert(
-            0,
-            kit::QuietSection::new(
-                ElementId::Name(format!("library-duplicate-{:?}", view.key).into()),
-                "Repair duplicate entry",
-            )
-            .default_open(true)
-            .children(footer::render_named(
-                "library-duplicate",
-                &footer::reader_scope(),
-                vec![duplicate],
-                cx,
-            ))
-            .into_any_element(),
-        );
-    }
+    let footer = footer::render(&footer::reader_scope(), lines, cx);
     entry(root, view, width, footer, index, window, cx)
 }
 
@@ -862,6 +845,21 @@ fn entry(
             )
             .child(body),
     );
+    if let Some(duplicate) = view.duplicate.take() {
+        pane = pane.review(
+            kit::QuietSection::new(
+                ElementId::Name(format!("library-duplicate-{:?}", view.key).into()),
+                "Repair duplicate entry",
+            )
+            .default_open(true)
+            .children(footer::render_named(
+                "library-duplicate",
+                &footer::reader_scope(),
+                vec![duplicate],
+                cx,
+            )),
+        );
+    }
     pane = if editing || comparing {
         pane.fixed()
     } else {
