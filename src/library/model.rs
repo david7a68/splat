@@ -1440,7 +1440,7 @@ impl Library {
                 None
             },
             identities: self.kept.identities().is_some(),
-            identity: self.kept.identity().is_some(),
+            identity: !self.kept.separated().is_empty(),
         }
     }
 
@@ -1489,7 +1489,12 @@ impl Library {
                 }
             }
             (LibraryPress::Undo, Some(KeptKind::Identity)) => {
-                if let Err(error) = self.undo_new_identity() {
+                if let Some(at) = press
+                    .ticket
+                    .as_ref()
+                    .and_then(|ticket| self.kept.identity_at(ticket))
+                    && let Err(error) = self.undo_new_identity(at)
+                {
                     self.error = Some(error.into());
                 }
             }

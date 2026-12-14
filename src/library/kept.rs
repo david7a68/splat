@@ -155,7 +155,7 @@ pub(super) struct LibraryKept {
     package_use: Option<SelectionUndo>,
     manifest: Option<ManifestWrite>,
     identities: Option<(ContentEdits, Sentence)>,
-    identity: Option<IdentityUndo>,
+    identity: Vec<IdentityUndo>,
     discarded: Option<DiscardedDraft>,
     new_draft: Option<(Option<Uuid>, super::NewEntry)>,
     removed: Option<LetGo>,
@@ -237,8 +237,13 @@ macro_rules! keyed {
     )*};
 }
 
+fn identity_file(undo: &IdentityUndo) -> &std::path::Path {
+    undo.write.path()
+}
+
 impl LibraryKept {
     keyed! {
+        Identity: identity: IdentityUndo, identity_file => separated, set_identity, take_identity, identity_at, identity_line;
         Made: made: MadeResult, made_file => made, set_made, take_made, made_at, made_line;
         Deleted: deleted: DeletedEntry, deleted_file => deleted, set_deleted, take_deleted, deleted_at, deleted_line;
     }
@@ -249,7 +254,6 @@ impl LibraryKept {
         PackageUse: package_use: SelectionUndo => package_use, set_package_use, take_package_use;
         Manifest: manifest: ManifestWrite => manifest, set_manifest, take_manifest;
         Identities: identities: (ContentEdits, Sentence) => identities, set_identities, take_identities;
-        Identity: identity: IdentityUndo => identity, set_identity, take_identity;
         NewDraft: new_draft: (Option<Uuid>, super::NewEntry) => new_draft, set_new_draft, take_new_draft;
         Discarded: discarded: DiscardedDraft => discarded, set_discarded, take_discarded;
         Removed: removed: LetGo => removed, set_removed, take_removed;
@@ -283,9 +287,9 @@ impl LibraryKept {
             &mut self.identities,
             |(edits, _)| edits.act(),
         );
-        self.marks.sweep_slot(
-            &KeptOwner::of(KeptKind::Identity),
+        self.marks.sweep_marked(
             &mut self.identity,
+            |undo| KeptOwner::file(KeptKind::Identity, identity_file(undo)),
             |undo| undo.write.act(),
         );
         self.marks.sweep_marked(
@@ -371,7 +375,8 @@ impl LibraryKept {
     #[cfg(test)]
     pub(super) fn ticket_of(&self, kind: KeptKind) -> Option<Ticket> {
         self.marks
-            .get(&KeptOwner::of(kind))
+            .newest_first(&())
+            .find(|shown| shown.value().0.kind == kind)
             .map(|shown| shown.ticket_for_caller_test())
     }
 
@@ -396,7 +401,8 @@ impl LibraryKept {
     #[cfg(test)]
     pub(super) fn order_of(&self, kind: KeptKind) -> Option<design::ResultOrder> {
         self.marks
-            .get(&KeptOwner::of(kind))
+            .newest_first(&())
+            .find(|shown| shown.value().0.kind == kind)
             .map(|shown| shown.order_for_caller_test())
     }
 
