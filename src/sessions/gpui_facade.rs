@@ -1615,11 +1615,9 @@ impl Sessions {
             }
             BannerAct::NoticeDismiss => self.end_notice(),
             BannerAct::Separate(copy) => match crate::sessions::new_identity(&copy) {
-                Ok(undo) => {
-                    self.separate.record(super::kept::Separate {
-                        page: self.page(),
-                        undo,
-                    });
+                Ok((note, undo)) => {
+                    self.separate
+                        .record(super::kept::Separate::new(self.page().root, note, undo));
                     self.refresh();
                 }
                 Err(error) => self.say(crate::design::Tone::Error, error, None),

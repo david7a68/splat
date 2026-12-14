@@ -65,6 +65,63 @@ impl WriteUndo {
     }
 }
 
+/// A separated copy belongs to the new note, never to the shared identity it left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeparationOwner<S> {
+    scope: S,
+    note: uuid::Uuid,
+}
+
+crate::design::results::result_scope!(SeparationOwner<std::path::PathBuf>, scope: Path);
+crate::design::results::result_scope!(SeparationOwner<()>, ());
+
+/// Pages keep the information they need to restore the editor alongside the guarded write.
+pub struct Separation<S, T> {
+    owner: SeparationOwner<S>,
+    pub data: T,
+}
+
+pub trait Separated {
+    fn write(&self) -> &FileAct<String, String>;
+}
+
+impl Separated for WriteUndo {
+    fn write(&self) -> &FileAct<String, String> {
+        self.act()
+    }
+}
+
+impl<S: Clone + Eq, T: Separated> Separation<S, T> {
+    pub fn new(scope: S, note: uuid::Uuid, data: T) -> Self {
+        Self {
+            owner: SeparationOwner { scope, note },
+            data,
+        }
+    }
+}
+
+impl<S: Clone + Eq, T: Separated> crate::design::results::Kept for Separation<S, T>
+where
+    SeparationOwner<S>: crate::design::results::Owner,
+{
+    type Owner = SeparationOwner<S>;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends::UNDO_WHILE_FILES_MATCH;
+    fn owner(&self) -> Self::Owner {
+        self.owner.clone()
+    }
+}
+
+impl<S: Clone + Eq, T: Separated> crate::design::results::FileResult for Separation<S, T>
+where
+    SeparationOwner<S>: crate::design::results::Owner,
+{
+    type Before = String;
+    type After = String;
+    fn act(&self) -> &FileAct<String, String> {
+        self.data.write()
+    }
+}
+
 /// A draft follows its current file. A package note must still resolve inside its
 /// root. Ready can include other files in the same batch.
 pub enum Restore<'a> {

@@ -1440,10 +1440,6 @@ impl Library {
                 None
             },
             identities: self.kept.identities().is_some(),
-            identity: self
-                .kept
-                .identity()
-                .is_some_and(|undo| undo.current(campaigns)),
         }
     }
 
@@ -1488,16 +1484,6 @@ impl Library {
                     None => Ok(()),
                 };
                 if let Err(error) = result {
-                    self.error = Some(error.into());
-                }
-            }
-            (LibraryPress::Undo, Some(KeptKind::Identity)) => {
-                if self
-                    .kept
-                    .identity()
-                    .is_some_and(|undo| undo.current(campaigns))
-                    && let Err(error) = self.undo_new_identity()
-                {
                     self.error = Some(error.into());
                 }
             }

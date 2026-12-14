@@ -2602,51 +2602,18 @@ fn roster_row(index: usize, slot: &Slot, snapshot: &Snapshot) -> String {
 /// the file changes or goes away, and
 /// a campaign switch hides it. The change's note text is behind an `Arc`: a draw copies none of
 /// it.
-struct Separation {
-    owner: SeparationOwner,
+struct SeparatedNote {
     change: Arc<IdentityChange>,
-    /// The note's path in its campaign, read again by the disk check.
     path: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct SeparationOwner {
-    root: std::path::PathBuf,
-    note: Uuid,
-}
-
-design::results::result_scope!(SeparationOwner, root: std::path::Path);
-
-impl design::results::Kept for Separation {
-    type Owner = SeparationOwner;
-    // The note was separated again: the newer separation replaces it (`record`).
-    // The result lasts while the file holds the exact words written.
-    // Its Undo writes the note back; it leaves only when that worked.
-    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> SeparationOwner {
-        self.owner.clone()
-    }
-}
-
-impl design::results::FileResult for Separation {
-    type Before = String;
-    type After = String;
-    fn act(&self) -> &crate::file_batch::FileAct<String, String> {
+impl splat_content_ui::file_act::Separated for SeparatedNote {
+    fn write(&self) -> &crate::file_batch::FileAct<String, String> {
         self.change.0.act()
     }
 }
 
-impl Separation {
-    /// The copy's file name, which tells two separations apart: `Rook copy.md`.
-    fn copy_name(&self) -> &str {
-        self.path.rsplit('/').next().unwrap_or(&self.path)
-    }
-
-    /// Its Undo: `Undo separate Rook copy.md`, whose accessible name names the copy.
-    fn undo_step(&self) -> design::outcome::UndoStep {
-        design::outcome::UndoStep::of(design::outcome::Verb::Separate, self.copy_name())
-    }
-}
+use splat_content_ui::file_act::{Separation, SeparationOwner};
 
 /// Why the last separation, or its Undo, failed: kept with its campaign and its copy, and shown
 /// only in that campaign.
@@ -4362,7 +4329,10 @@ pub struct Encounters {
     /// FF8: the creature search's separations of copied notes, each with its Undo (`Separation`).
     /// It lives with the page, so both editors show it and a reload does not drop it; the disk
     /// check ends one whose note changed (`refresh_file_results`).
-    separations: design::Results<SeparationOwner, Separation>,
+    separations: design::Results<
+        SeparationOwner<std::path::PathBuf>,
+        Separation<std::path::PathBuf, SeparatedNote>,
+    >,
     /// Why the last separation, or its Undo, failed, with its campaign and copy. A new
     /// separation or a working Undo ends it; it shows only in its campaign.
     separation_error: Option<SeparationFailure>,
@@ -7363,15 +7333,27 @@ impl Encounters {
         frame: &'f design::outcome::PaneFrame,
         root: &std::path::Path,
     ) -> Vec<design::outcome::KeptLine<'f, FooterPress>> {
+        let many = self.separations.newest_first(root).nth(1).is_some();
         self.separations
             .newest_first(root)
             .map(|shown| {
-                shown.outcome(frame, |separation| {
+                shown.outcome(frame, |result| {
+                    let separation = &result.data;
                     design::outcome::Said::new(outcome_words(separation.change.0.message()))
                         .undo(
-                            separation
-                                .undo_step()
-                                .pressed_as(FooterPress::UndoSeparation),
+                            design::outcome::UndoStep::of(
+                                design::outcome::Verb::Separate,
+                                if many {
+                                    &separation.path
+                                } else {
+                                    separation
+                                        .path
+                                        .rsplit('/')
+                                        .next()
+                                        .unwrap_or(&separation.path)
+                                },
+                            )
+                            .pressed_as(FooterPress::UndoSeparation),
                         )
                         .into()
                 })
@@ -7450,7 +7432,8 @@ impl Encounters {
         let Some(texts) = self.world_texts.clone() else {
             return;
         };
-        match self.separations.undo_by(ticket, |separation| {
+        match self.separations.undo_in(&active.path, ticket, |result| {
+            let separation = &result.data;
             separation
                 .change
                 .0

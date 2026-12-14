@@ -107,18 +107,21 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     let text = fs::read_to_string(root.join(&paths[1])).unwrap();
     let separated =
         crate::content_workspace::new_note_identity(&text, &paths[1], Uuid::new_v4()).unwrap();
-    library.kept.set_identity(IdentityUndo {
-        campaign: None,
-        root: root.clone(),
-        previous: Entry::parse(&paths[1], &text).unwrap(),
-        write: splat_content_ui::file_act::replace_entry(&root, &paths[1], &text, &separated)
-            .unwrap()
-            .1,
-    });
+    library.kept.set_identity(
+        Entry::parse(&paths[1], &separated).unwrap().id,
+        IdentityUndo {
+            owner: OwnerKey::Package(original.id),
+            root: root.clone(),
+            previous: Entry::parse(&paths[1], &text).unwrap(),
+            write: splat_content_ui::file_act::replace_entry(&root, &paths[1], &text, &separated)
+                .unwrap()
+                .1,
+        },
+    );
     library.forget_changed_undos();
-    assert!(library.kept.identity().is_some() && library.kept.marks() == 1);
+    assert!(!library.kept.separations.is_empty() && library.kept.marks() == 1);
     change_outside(&mut library);
-    assert!(library.kept.identity().is_none() && library.kept.marks() == 0);
+    assert!(library.kept.separations.is_empty() && library.kept.marks() == 0);
 
     fs::write(root.join(&paths[1]), text).unwrap();
 

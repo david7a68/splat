@@ -3145,8 +3145,6 @@ pub struct ReaderResults {
     pub manifest: bool,
     /// A folder's separate-entries result.
     pub identities: bool,
-    /// One file's separate-entry result.
-    pub identity: bool,
     /// Why Undo of a file change waits now: the open draft, or its changed file. The Undo
     /// paints it on its own line (ruling Q-u); while open, the line keeps its room.
     pub locked: Option<&'static design::outcome::Sentence>,

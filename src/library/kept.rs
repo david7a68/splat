@@ -7,6 +7,7 @@
 //! (data and mark in one call) or `take` it (data out, mark ended). No writer can store data
 //! without its mark, and no mark outlives its data.
 //!
+//! Separations keep their own tickets and data together in Results.
 //! Copies, creations and deletions have a result per file. For other kinds a new act
 //! of that kind replaces the older result, whose order (and ticket) ends with it. Copies are
 //! several per file, each owned by the file it linked and the path it copied. Made and deleted
@@ -33,7 +34,6 @@ pub(super) enum KeptKind {
     PackageUse,
     Manifest,
     Identities,
-    Identity,
     Discarded,
     NewDraft,
     Removed,
@@ -155,7 +155,10 @@ pub(super) struct LibraryKept {
     package_use: Option<SelectionUndo>,
     manifest: Option<ManifestWrite>,
     identities: Option<(ContentEdits, Sentence)>,
-    identity: Option<IdentityUndo>,
+    pub(super) separations: design::Results<
+        splat_content_ui::file_act::SeparationOwner<()>,
+        splat_content_ui::file_act::Separation<(), IdentityUndo>,
+    >,
     discarded: Option<DiscardedDraft>,
     new_draft: Option<(Option<Uuid>, super::NewEntry)>,
     removed: Option<LetGo>,
@@ -255,12 +258,17 @@ impl LibraryKept {
         PackageUse: package_use: SelectionUndo => package_use, set_package_use, take_package_use;
         Manifest: manifest: ManifestWrite, v => v.act() => manifest, set_manifest, take_manifest;
         Identities: identities: (ContentEdits, Sentence), v => v.0.act() => identities, set_identities, take_identities;
-        Identity: identity: IdentityUndo, v => v.write.act() => identity, set_identity, take_identity;
         NewDraft: new_draft: (Option<Uuid>, super::NewEntry) => new_draft, set_new_draft, take_new_draft;
         Discarded: discarded: DiscardedDraft => discarded, set_discarded, take_discarded;
         Removed: removed: LetGo => removed, set_removed, take_removed;
         Heading: heading: HeadingFix => heading, set_heading, take_heading;
         Vital: vital: StatFix => vital, set_vital, take_vital;
+    }
+
+    pub(super) fn set_identity(&mut self, note: Uuid, undo: IdentityUndo) {
+        self.sweep_files(&FileEvent::written(undo.write.act()));
+        self.separations
+            .record(splat_content_ui::file_act::Separation::new((), note, undo));
     }
 
     /// The open campaign, as the app gives it each frame: Remove's record keeps the first one it
@@ -290,12 +298,10 @@ impl LibraryKept {
             {
                 self.take_identities();
             }
-            if self
-                .identity()
-                .is_some_and(|undo| super::note_path_changed(&undo.root, &undo.previous.path))
-            {
-                self.take_identity();
-            }
+            self.separations.end_unreachable(|result| {
+                let undo = &result.data;
+                !super::note_path_changed(&undo.root, &undo.previous.path)
+            });
         }
         self.marks.sweep_slot(
             event,
@@ -309,12 +315,7 @@ impl LibraryKept {
             &mut self.identities,
             |(edits, _)| edits.act(),
         );
-        self.marks.sweep_slot(
-            event,
-            &KeptOwner::of(KeptKind::Identity),
-            &mut self.identity,
-            |undo| undo.write.act(),
-        );
+        self.separations.sweep_files(event);
         self.marks.sweep_marked(
             event,
             &mut self.made,
@@ -444,6 +445,6 @@ impl LibraryKept {
     /// How many marks the store holds, for the tests that no mark outlives its data.
     #[cfg(feature = "test-support")]
     pub(super) fn marks(&self) -> usize {
-        self.marks.newest_first(&()).count()
+        self.marks.newest_first(&()).count() + self.separations.newest_first(&()).count()
     }
 }
