@@ -1,6 +1,7 @@
 //! A note write and its result. Only the guarded writer makes the record. A draft
 //! and its Undo share that record even when the draft moves to another revision.
 
+use crate::design::outcome::{Sentence, Undo};
 use crate::file_batch::{self, FileAct, Written};
 use crate::library::{NOTE_CHANGED, ReadOnly, note_path};
 use crate::note_draft::{not_saved_because, not_saved_for_sure};
@@ -62,6 +63,35 @@ impl WriteUndo {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned()
+    }
+}
+
+pub static UNDO_WAITS_FOR_DRAFT: Sentence = crate::sentence!("Save or discard this draft to undo.");
+
+/// Drafts that block Undo for the same reason. A note can have a new path after a rename,
+/// and a file with an unreadable header may have no ID.
+pub struct FileUndoLock {
+    any_note: bool,
+    notes: std::collections::HashSet<uuid::Uuid>,
+    paths: std::collections::HashSet<std::path::PathBuf>,
+    reason: &'static Sentence,
+}
+
+impl FileUndoLock {
+    pub fn new(reason: &'static Sentence) -> Self {
+        Self {
+            any_note: false,
+            notes: Default::default(),
+            paths: Default::default(),
+            reason,
+        }
+    }
+
+    pub fn add(&mut self, note: Option<uuid::Uuid>, path: std::path::PathBuf) {
+        // Without an ID a renamed draft could belong to any of the separated notes.
+        self.any_note |= note.is_none();
+        self.notes.extend(note);
+        self.paths.insert(path);
     }
 }
 
@@ -164,12 +194,69 @@ impl Separated for WriteUndo {
 }
 
 impl<S: Clone + Eq, T: Separated> Separation<S, T> {
+    /// Check the same file when drawing Undo and when acting on a ticket from an earlier frame.
+    pub fn undo_lock<'a>(
+        &self,
+        locks: impl IntoIterator<Item = &'a FileUndoLock>,
+    ) -> Option<&'static Sentence> {
+        locks
+            .into_iter()
+            .find(|lock| {
+                lock.any_note
+                    || lock.notes.contains(&self.owner.note)
+                    || lock.paths.contains(&self.data.write().files()[0].path)
+            })
+            .map(|lock| lock.reason)
+    }
+
+    pub fn undo_step<'a, A>(
+        &self,
+        undo: Undo<A>,
+        locks: impl IntoIterator<Item = &'a FileUndoLock>,
+    ) -> Undo<A> {
+        match self.undo_lock(locks) {
+            Some(reason) => undo.blocked(reason.clone()),
+            None => undo,
+        }
+    }
+
     pub fn new(scope: S, note: uuid::Uuid, data: T) -> Self {
         Self {
             owner: SeparationOwner { scope, note },
             data,
         }
     }
+}
+
+#[test]
+fn separation_undo_waits_for_the_note_or_its_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Brand.md");
+    save(None, &path, None::<String>, "before").unwrap();
+    let write = WriteUndo(Arc::new(
+        save(None, &path, "before".to_owned(), "after").unwrap(),
+    ));
+    let note = uuid::Uuid::from_u128(1);
+    let other = uuid::Uuid::from_u128(2);
+    let result = Separation::new((), note, write);
+    let cases = [
+        ("ID only", Some(note), "Moved.md", true),
+        ("path only", Some(other), "Brand.md", true),
+        ("both", Some(note), "Brand.md", true),
+        ("case-only rename", Some(note), "brand.md", true),
+        ("neither", Some(other), "Other.md", false),
+        ("no ID: every separation waits", None, "Alias.md", true),
+    ];
+    let actual = cases.map(|(case, id, file, _)| {
+        let mut lock = FileUndoLock::new(&UNDO_WAITS_FOR_DRAFT);
+        lock.add(id, dir.path().join(file));
+        (case, result.undo_lock([&lock]).is_some())
+    });
+    assert_eq!(
+        actual,
+        cases.map(|(case, _, _, waits)| (case, waits)),
+        "Separation Undo waits for a matching ID or path or an unreadable ID"
+    );
 }
 
 impl<S: Clone + Eq, T: Separated> crate::design::results::Kept for Separation<S, T>
