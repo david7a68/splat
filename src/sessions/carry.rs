@@ -2057,6 +2057,26 @@ mod tests {
         );
         assert!(!before.contains("carried_"));
 
+        // The body and its carry markers must survive a failed write together.
+        draft.failing_write = Some(28);
+        let failed = draft.apply_with_properties(tonight.id, |text| {
+            carry(text, &source).ok().map(|(text, _)| text)
+        });
+        assert!(matches!(failed, Err(ActFault::NotSaved(..))));
+        let saved = serde_json::to_value(draft.backup()).unwrap();
+        let mut resumed = splat_content_ui::note_draft::FileDraft::recover(
+            &tonight.path,
+            crate::sessions::SessionNote,
+            Some(tonight.id),
+            serde_json::from_value(saved).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            resumed.save().published().is_some()
+                && fs::read_to_string(&tonight.path).unwrap() == after,
+            "recover the carry markers with the words"
+        );
+
         // The DM's own recap is kept, and a line this note has, with or without its box, is not
         // added twice. A missing heading is added at the end.
         let own = before

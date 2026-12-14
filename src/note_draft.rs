@@ -411,6 +411,11 @@ pub struct Backup {
     source: String,
     displaced: bool,
     words: String,
+    // Older drafts have only the original file and the edited words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head_end: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proposed_header: Option<String>,
 }
 
 impl<F: NoteFile> FileDraft<F> {
@@ -419,6 +424,8 @@ impl<F: NoteFile> FileDraft<F> {
             source: self.file_text().unwrap_or_else(|| self.header()).to_owned(),
             displaced: self.baseline.is_none(),
             words: self.body.as_str().to_owned(),
+            head_end: self.baseline.as_ref().map(|source| source.head_end),
+            proposed_header: self.proposed_header.clone(),
         }
     }
 
@@ -430,12 +437,26 @@ impl<F: NoteFile> FileDraft<F> {
         owner: Option<Uuid>,
         backup: Backup,
     ) -> Result<Self, String> {
-        let mut draft = Self::of_text(path, file, owner, backup.source)?;
+        let mut source =
+            Own::parse(&file, path, owner, backup.source, None).map_err(|error| error.words())?;
+        // A World title typed into the body can look like part of the
+        // header on a fresh read. Keep the boundary from the original save.
+        if let Some(end) = backup.head_end
+            && source.bytes.is_char_boundary(end)
+        {
+            source.head_end = end;
+        }
+        let mut draft = Self::of_own(path.to_owned(), file, source);
         if backup.displaced {
             draft.displaced();
         }
         let baseline = draft.baseline.take();
         draft.take_back(backup.words, baseline);
+        // A failed Carry over changed the properties the editor wants to
+        // save. They must not replace the bytes used for the disk check.
+        if let Some(header) = backup.proposed_header {
+            draft.propose_header(header);
+        }
         if let DraftState::Conflict { disk, .. } = &draft.state
             && disk.as_str() == normalise_line_endings(&draft.text())
         {

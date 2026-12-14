@@ -1520,11 +1520,41 @@ mod tests {
             "# Ash Cove\n\nWords continued",
             "a typed title stays in the same editor through the second save"
         );
+        let next = "# Ash Cove\n\nWords after a restart";
+        typed.edited(campaign.id, id, Place::World, next);
+        let mut checkpoint = splat_content::recovery::Drafts::new(Some(campaign.id));
+        typed.recover(&mut checkpoint, &campaign);
+        checkpoint.restart();
+        let reopened = Texts::new();
+        reopened.recover(&mut checkpoint, &campaign);
+        reopened.save_pending();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            next,
+            "recover the typed title exactly once"
+        );
 
         let file = WorldFile {
             root: dir.path().to_owned(),
             name: "Ash Cove".into(),
         };
+        let saved = serde_json::json!({
+            "source": "# Ash Cove\n\nOld",
+            "displaced": false,
+            "words": "Edited"
+        });
+        let earlier = FileDraft::recover(
+            &path,
+            file.clone(),
+            Some(id),
+            serde_json::from_value(saved).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            earlier.text(),
+            "# Ash Cove\n\nEdited",
+            "a draft without a saved boundary still keeps its original header"
+        );
         for mark in ["", "\u{feff}"] {
             let prose = "---\nLocation: Coast\n---\nPlan\n";
             let joined = file.join(mark, prose);
