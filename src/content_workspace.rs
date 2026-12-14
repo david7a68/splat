@@ -173,14 +173,108 @@ pub(crate) fn manifest_file_exists(module: &Module, path: &str) -> bool {
     full.exists() && !plain_package_readme(&full)
 }
 
-/// A copied note gets its file's name in the same write as its new identity.
+/// The file named by a duplicate warning. Keep the ID the file claimed, even when
+/// Lookup gives its row a temporary ID so it can list both copies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DuplicateCopy {
+    owner: OwnerKey,
+    root: PathBuf,
+    path: String,
+    expected: Uuid,
+}
+
+impl DuplicateCopy {
+    pub(crate) fn campaign(campaign: &Campaign, entry: &Entry) -> Self {
+        Self {
+            owner: OwnerKey::Campaign(campaign.id),
+            root: campaign.path.clone(),
+            path: entry.path.clone(),
+            expected: entry.id,
+        }
+    }
+
+    pub(crate) fn library(note: &crate::library::Note) -> Result<Self, String> {
+        let expected = note.entry.as_ref().ok_or("Repair this entry first.")?.id;
+        Ok(Self {
+            owner: note.owner.key(),
+            root: note
+                .owner
+                .root()
+                .ok_or("Built-in entries are read only.")?
+                .into(),
+            path: note.path.clone(),
+            expected,
+        })
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(crate) fn check_owner(&self, campaigns: &Campaigns) -> Result<(), String> {
+        let current = match self.owner {
+            OwnerKey::Campaign(id) => campaigns.original_campaign(id, &self.root).is_ok(),
+            OwnerKey::Package(id) => campaigns
+                .registered_module(id)
+                .is_some_and(|m| m.path == self.root),
+            OwnerKey::Builtin => false,
+        };
+        current.then_some(()).ok_or_else(|| self.changed())
+    }
+
+    pub(crate) fn changed(&self) -> String {
+        format!(
+            "{} is no longer the copy shown. Nothing was changed.",
+            self.path
+        )
+    }
+
+    /// Check the copy before the World writer is allowed to flush a draft.
+    pub(crate) fn in_campaign(&self, campaign: &Campaign) -> Result<Uuid, String> {
+        if self.owner != OwnerKey::Campaign(campaign.id) || self.root != campaign.path {
+            return Err(self.changed());
+        }
+        self.read()?;
+        Ok(self.expected)
+    }
+
+    fn read(&self) -> Result<(String, Entry), String> {
+        let before = crate::world::file_fault::read_note(&self.root, &self.path)?;
+        let entry = self.entry(&before)?;
+        Ok((before, entry))
+    }
+
+    fn entry(&self, text: &str) -> Result<Entry, String> {
+        Entry::parse(&self.path, text)
+            .ok()
+            .filter(|entry| entry.id == self.expected)
+            .ok_or_else(|| self.changed())
+    }
+
+    /// Patch only the expected entry. Library also keeps the old entry for Undo.
+    pub fn separate(&self, text: &str, id: Uuid) -> Result<(Entry, String), String> {
+        let entry = self.entry(text)?;
+        let after = separate_text(text, &entry, id)?;
+        Ok((entry, after))
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
 pub fn new_note_identity(text: &str, path: &str, id: Uuid) -> Result<String, String> {
-    let entry = Entry::parse(path, text)?;
-    let name = Path::new(path)
+    separate_text(text, &Entry::parse(path, text)?, id)
+}
+
+/// A copied note gets its file's name in the same write as its new identity.
+fn separate_text(text: &str, entry: &Entry, id: Uuid) -> Result<String, String> {
+    let name = Path::new(&entry.path)
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or("Invalid file name.")?;
-    let redirected = redirect_reference(text, &entry, id)?;
+    let redirected = redirect_reference(text, entry, id)?;
     let after = patch_fields(
         &redirected,
         &[
@@ -417,26 +511,27 @@ impl ContentEdits {
             .collect()
     }
 
-    pub fn new_identities(root: &Path, paths: &[String]) -> Result<Self, String> {
-        let entries = paths
-            .iter()
-            .map(|path| {
-                let before = fs::read_to_string(note_path(root, path)?)
-                    .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
-                let entry = Entry::parse(path, &before)?;
-                Ok((path.clone(), before, entry, crate::hermetic::new_uuid()))
+    pub fn new_identities<'a>(
+        copies: impl IntoIterator<Item = &'a DuplicateCopy>,
+    ) -> Result<Self, String> {
+        let entries = copies
+            .into_iter()
+            .map(|copy| {
+                let (before, entry) = copy.read()?;
+                Ok((copy, before, entry, crate::hermetic::new_uuid()))
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut files = Vec::new();
-        for (path, before, _, id) in &entries {
-            let mut after = new_note_identity(before, path, *id)?;
+        for (copy, before, entry, id) in &entries {
+            let mut after = separate_text(before, entry, *id)?;
             for (_, _, old, id) in &entries {
                 after = redirect_reference(&after, old, *id)?;
             }
-            files.push((root.to_path_buf(), path.clone(), before.clone(), after));
+            files.push((copy.root.clone(), copy.path.clone(), before.clone(), after));
         }
         Self::write(files)
     }
+
     pub fn write(files: Vec<(PathBuf, String, String, String)>) -> Result<Self, String> {
         Self::write_batch(files, true)
     }
@@ -3355,10 +3450,24 @@ mod tests {
         )
         .unwrap();
         fs::write(temp.path().join("Wolf.md"), &wolf).unwrap();
-        fs::write(temp.path().join("Rule.md"), &rule).unwrap();
-        let edits =
-            ContentEdits::new_identities(temp.path(), &["Wolf.md".into(), "Rule.md".into()])
-                .unwrap();
+        let second = temp.path().join("Rule.md");
+        fs::write(&second, &rule).unwrap();
+        let campaign = Campaign::local(Uuid::new_v4(), "Test", temp.path());
+        let copies = [
+            DuplicateCopy::campaign(&campaign, &old),
+            DuplicateCopy::campaign(&campaign, &Entry::parse("Rule.md", &rule).unwrap()),
+        ];
+        let repair = || ContentEdits::new_identities(&copies);
+        let other = note_text("Other", "rule", None);
+        fs::write(&second, &other).unwrap();
+        assert!(
+            repair().is_err_and(|why| why.contains("Rule.md"))
+                && fs::read_to_string(temp.path().join("Wolf.md")).unwrap() == wolf
+                && fs::read_to_string(&second).unwrap() == other,
+            "duplicate-folder-replaced: check the second file before writing the first"
+        );
+        fs::write(&second, &rule).unwrap();
+        let edits = repair().unwrap();
         let (entries, errors) = content::read_directory(temp.path()).unwrap();
         assert!(errors.is_empty());
         let new = entries.iter().find(|entry| entry.name == "Wolf").unwrap();

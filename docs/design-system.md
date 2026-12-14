@@ -2505,7 +2505,10 @@ says `Undo`. Its hint and accessible name give the full action. For one repair, 
 name. The full action is `Undo separate entry` in Library, `Undo separate session` in Sessions and
 `Undo separate <file>` in the encounter and group editors. For several repairs, the message and the
 full action give the path from the folder. Use full paths when two folders have the same relative path.
-In Sessions, refuse a repair if the copy is outside the current session folder. Say why.
+Each repair choice keeps the campaign or package, its folder, the relative path and the ID the file claimed.
+Check these before saving a draft and again in the bytes to change. Check every file of a folder repair before
+writing the first one. If a copy no longer matches, name the file and leave it alone. In Sessions, also refuse
+a copy outside the current session folder.
 A successful Undo, a new action on that file, a save of that file or a reload that confirms a change
 ends its result. A failed Undo keeps the result and says why. In the encounter and group editors, the creature search shows the
 campaign’s repairs and any failure in the editor’s footer. Folder repairs use `separate

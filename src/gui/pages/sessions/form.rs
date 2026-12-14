@@ -293,9 +293,8 @@ pub(super) fn delete_dialog(
             .pl(S)
             .items_start()
             .child(kit::secondary_text(name.clone()));
-        if at > 0 {
+        if let Some(action) = root.app.sessions.gv_delete_copy(at) {
             let path = path.clone();
-            let expected = ask.id;
             file = file.child(kit::button::line([kit::Button::quiet(
                 ("session-separate-copy", at),
                 "Separate copy",
@@ -310,10 +309,7 @@ pub(super) fn delete_dialog(
                         .is_some_and(|note| note.also.contains(&path))
                 {
                     app.sessions.gv_banner_act(
-                        crate::sessions::page::gpui_facade::BannerAct::Separate {
-                            copy: path.clone(),
-                            expected,
-                        },
+                        action.clone(),
                         &root.ctx,
                         &app.processing,
                         &app.timeline,

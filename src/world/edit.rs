@@ -419,7 +419,7 @@ impl EditDraft {
         }
         // The one World write: the values and any unsaved words of the note's text together.
         let written = texts
-            .write(campaign, &self.path, Some(self.id), |now| {
+            .write(campaign, &self.path, self.id, |now| {
                 if now == disk {
                     Ok(after)
                 } else {

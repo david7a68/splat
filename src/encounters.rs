@@ -10189,8 +10189,17 @@ mod tests {
         page.active = Some(active.clone());
         let earlier = "Folder 1/Copy.md";
         let later = "Folder 2/Copy.md";
-        page.separate_copy(&ctx, earlier);
-        page.separate_copy(&ctx, later);
+        let index = crate::lookup::ContentIndex::load(&[], Some(&active)).unwrap();
+        ctx.set(crate::requests::LINK_INDEX, Arc::new(index));
+        let repairs = page.duplicate_repairs(&ctx);
+        for path in [earlier, later] {
+            let (copy, _, _) = repairs[0]
+                .files
+                .iter()
+                .find(|(copy, _, _)| copy.path() == path)
+                .unwrap();
+            page.separate_copy(&ctx, &active, copy);
+        }
         let saved = fs::read(active.path.join(later)).unwrap();
         let frame = design::outcome::PaneFrame::new();
         let lines: Vec<_> = page

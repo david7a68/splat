@@ -1275,14 +1275,29 @@ impl Library {
         }
     }
 
-    /// A folder's batch repair: each of `paths` in `root` gets a new identity. Its result, with
-    /// Undo, is the newest kept result.
-    fn separate_entries(&mut self, owner: &Owner, paths: &[String]) -> Result<(), String> {
-        let root = owner
-            .root()
-            .ok_or("Built-in entries are read only.")?
-            .to_path_buf();
-        let edits = crate::content_workspace::ContentEdits::new_identities(&root, paths)?;
+    fn check_copy(&self, copy: &DuplicateEntry, campaigns: &Campaigns) -> Result<usize, String> {
+        if let Some(reason) = self.draft_lock() {
+            return Err(reason.as_str().to_owned());
+        }
+        copy.checked(self.loaded.as_ref(), campaigns)
+    }
+
+    /// Check the whole choice before changing any file.
+    fn separate_entries(
+        &mut self,
+        copies: &[DuplicateEntry],
+        campaigns: &Campaigns,
+    ) -> Result<(), String> {
+        let (first, rest) = copies.split_first().ok_or("No entries were selected.")?;
+        let at = self.check_copy(first, campaigns)?;
+        let owner = &self.loaded.as_ref().ok_or("The Library closed.")?.notes[at].owner;
+        for copy in rest {
+            self.check_copy(copy, campaigns)?;
+        }
+        let root = first.target().root().to_owned();
+        let edits = crate::content_workspace::ContentEdits::new_identities(
+            copies.iter().map(DuplicateEntry::target),
+        )?;
         let folder = root.file_name().unwrap_or_default().to_string_lossy();
         self.kept.set_identities(kept::FolderRepair {
             key: kept::RepairKey {
@@ -1292,7 +1307,7 @@ impl Library {
             edits,
             words: crate::sentence!(
                 "{} in {}/ are now separate entries.",
-                design::count(paths.len(), "file", "files"),
+                design::count(copies.len(), "file", "files"),
                 folder
             ),
         });
@@ -1355,33 +1370,33 @@ impl Library {
         Ok(Some(package.path.clone()))
     }
 
-    fn give_new_identity(&mut self) -> Result<(), String> {
-        let index = self.selected().ok_or("Open the copy first.")?;
+    fn give_new_identity(
+        &mut self,
+        copy: &DuplicateEntry,
+        campaigns: &Campaigns,
+    ) -> Result<(), String> {
+        let index = self.check_copy(copy, campaigns)?;
         let note = &self.loaded.as_ref().unwrap().notes[index];
-        let previous = note.entry.as_ref().ok_or("Repair this entry first.")?;
-        let root = note
-            .owner
-            .root()
-            .ok_or("Built-in entries are read only.")?
-            .to_path_buf();
-        let before = note.text.to_string();
+        let root = copy.target().root().to_owned();
         let id = crate::hermetic::new_uuid();
-        let after = crate::content_workspace::new_note_identity(&before, &note.path, id)?;
+        let (previous, after) = copy.target().separate(&note.text, id)?;
         #[allow(
             clippy::disallowed_methods,
             reason = "separate one Library entry with the bytes the reader holds"
         )]
         let (updated, write) =
-            splat_content_ui::file_act::replace_entry(&root, &note.path, &before, &after)?;
+            splat_content_ui::file_act::replace_entry(&root, &note.path, &note.text, &after)
+                .map_err(|error| format!("{}: {error}", note.path))?;
         self.kept.set_identity(
             id,
             IdentityUndo {
                 owner: note.owner.key(),
                 root: root.clone(),
-                previous: previous.clone(),
+                previous,
                 write,
             },
         );
+        self.open_entry(index);
         self.loaded.as_mut().unwrap().edit(index, |note| {
             note.entry = Some(updated);
             note.text = crate::design::memo::Revised::new(after.clone().into());
@@ -4553,12 +4568,55 @@ mod tests {
             .iter()
             .position(|n| n.path == "Wolf copy.md")
             .unwrap();
+        let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+        let shown = library
+            .loaded
+            .as_ref()
+            .unwrap()
+            .duplicate_entry(copy_index)
+            .unwrap();
+        let press = |library: &mut Library, campaigns: &mut Campaigns| {
+            library.press_footer(
+                Press {
+                    id: LibraryPress::SeparateEntry(shown.clone()),
+                    ticket: None,
+                },
+                &StateContext::new(),
+                campaigns,
+            );
+            library.error.take().map(|error| error.words().to_owned())
+        };
+        assert!(
+            press(&mut library, &mut campaigns).is_some_and(|error| error.contains("Wolf copy.md"))
+                && library.kept.separations.is_empty(),
+            "duplicate-library-scope: a removed registration ends this choice"
+        );
+        campaigns.register_module(module.clone()).unwrap();
+        let _ = library.draft.replace("Unsent words in Wolf.");
+        assert!(
+            press(&mut library, &mut campaigns).is_some()
+                && library.kept.separations.is_empty()
+                && library.draft.as_str() == "Unsent words in Wolf.",
+            "duplicate-library-draft: a newly dirty reader blocks an old press"
+        );
         library.set_open(Some(copy_index));
         let _ = library.draft.replace(format!("{copy}\nEdited copy.\n"));
         library.save_selected(false);
         let original = fs::read_to_string(module.path.join("Wolf.md")).unwrap();
         let saved_copy = library.draft.as_str().to_owned();
-        library.give_new_identity().unwrap();
+        assert!(
+            press(&mut library, &mut campaigns).is_some_and(|error| error.contains("Wolf copy.md"))
+                && library.kept.separations.is_empty()
+                && fs::read_to_string(module.path.join("Wolf copy.md")).unwrap() == saved_copy,
+            "duplicate-library-revision: a save changed the displayed copy in place"
+        );
+        let shown = library
+            .loaded
+            .as_ref()
+            .unwrap()
+            .duplicate_entry(copy_index)
+            .unwrap();
+        library.give_new_identity(&shown, &campaigns).unwrap();
         assert_ne!(crate::content_workspace::note_id(&library.draft), Some(id));
         let repaired = Entry::parse("Wolf copy.md", &library.draft).unwrap();
         assert_eq!(repaired.name, "Wolf copy");
@@ -4605,7 +4663,13 @@ mod tests {
                 .len(),
             1
         );
-        library.give_new_identity().unwrap();
+        let shown = library
+            .loaded
+            .as_ref()
+            .unwrap()
+            .duplicate_entry(copy_index)
+            .unwrap();
+        library.give_new_identity(&shown, &campaigns).unwrap();
         fs::write(module.path.join("Wolf copy.md"), "A later disk edit.").unwrap();
         let ticket = library
             .kept
@@ -4637,7 +4701,12 @@ mod tests {
         library.loaded = Some(broken);
         library.set_open(Some(index));
         assert_eq!(
-            library.give_new_identity().unwrap_err(),
+            library
+                .loaded
+                .as_ref()
+                .unwrap()
+                .duplicate_entry(index)
+                .unwrap_err(),
             "Repair this entry first."
         );
     }
@@ -6760,8 +6829,13 @@ mod tests {
         fs::write(&earlier, &initial).unwrap();
         library.loaded = Some(load_all(&[m.clone(), source.clone()], None).unwrap());
         for name in ["Earlier/Brand", "Brand"] {
-            library.set_open(Some(at(&library, name)));
-            library.give_new_identity().unwrap();
+            let copy = library
+                .loaded
+                .as_ref()
+                .unwrap()
+                .duplicate_entry(at(&library, name))
+                .unwrap();
+            library.give_new_identity(&copy, &campaigns).unwrap();
         }
         let brand = library
             .kept
@@ -6872,8 +6946,13 @@ mod tests {
         let local = campaign.path.join("Local.md");
         fs::write(&local, note_text("Local", "rule", None)).unwrap();
         other.loaded = Some(load_all(&[], Some(&campaign)).unwrap());
-        other.set_open(Some(at(&other, "Local")));
-        other.give_new_identity().unwrap();
+        let copy = other
+            .loaded
+            .as_ref()
+            .unwrap()
+            .duplicate_entry(at(&other, "Local"))
+            .unwrap();
+        other.give_new_identity(&copy, &campaigns).unwrap();
         let ticket = other
             .kept
             .separations
@@ -6922,9 +7001,20 @@ mod tests {
         let twin_file = twin.path.join("Local.md");
         fs::write(&twin_file, &separated).unwrap();
         let mut repairs = Library::default();
-        repairs
-            .separate_entries(&Owner::Campaign(campaign.clone()), &paths)
-            .unwrap();
+        let separate = |page: &mut Library, campaigns: &Campaigns, paths: &[String]| {
+            let active = campaigns.active_campaign().unwrap();
+            let loaded = load_all(&[], Some(&active)).unwrap();
+            let choices = paths
+                .iter()
+                .map(|path| {
+                    let row = loaded.file(OwnerKey::Campaign(active.id), path).unwrap();
+                    loaded.duplicate_entry(row).unwrap()
+                })
+                .collect::<Vec<_>>();
+            page.loaded = Some(loaded);
+            page.separate_entries(&choices, campaigns).unwrap();
+        };
+        separate(&mut repairs, &campaigns, &paths);
         let batch = |page: &Library, campaigns: &Campaigns| {
             page.empty_reader_footer(campaigns)
                 .into_iter()
@@ -6943,9 +7033,7 @@ mod tests {
             changed,
             "A delayed press in the copy cannot undo the original repair"
         );
-        repairs
-            .separate_entries(&Owner::Campaign(twin.clone()), &paths)
-            .unwrap();
+        separate(&mut repairs, &copied, &paths);
         let twin_bytes = fs::read(&twin_file).unwrap();
         let ticket = batch(&repairs, &copied).unwrap().ticket.unwrap();
         let delayed =
@@ -6974,9 +7062,7 @@ mod tests {
         for path in &later {
             fs::write(campaign.path.join(path), note_text(path, "rule", None)).unwrap();
         }
-        repairs
-            .separate_entries(&Owner::Campaign(successor), &later)
-            .unwrap();
+        separate(&mut repairs, &registered, &later);
         let later_ticket = batch(&repairs, &registered).unwrap().ticket.unwrap();
         let later_bytes = later
             .each_ref()
@@ -7002,9 +7088,7 @@ mod tests {
                     == later_bytes,
             "Undo restores only the original folder and keeps the copy and its ticket"
         );
-        repairs
-            .separate_entries(&Owner::Campaign(campaign.clone()), &later[..1])
-            .unwrap();
+        separate(&mut repairs, &campaigns, &later[..1]);
         assert!(
             repairs.kept.identities_at(&later_ticket).is_none(),
             "A write to one shared file ends the other owner’s batch"
@@ -7128,9 +7212,13 @@ mod tests {
         // Identities, by a folder's `separate_entries`.
         for name in ["Cinder", "Dusk"] {
             let before = library.kept.order_of(KeptKind::Identities);
-            library
-                .separate_entries(&Owner::Package(m.clone()), &[format!("{name}.md")])
+            let copy = library
+                .loaded
+                .as_ref()
+                .unwrap()
+                .duplicate_entry(at(&library, name))
                 .unwrap();
+            library.separate_entries(&[copy], &campaigns).unwrap();
             replaced(&library, KeptKind::Identities, before);
         }
         copied.register_module(m.clone()).unwrap();

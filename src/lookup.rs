@@ -6,7 +6,7 @@ use self::panel_view::Showing;
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{Catalogue, IndexedEntry},
+    content_workspace::{Catalogue, DuplicateCopy, IndexedEntry},
     design::{self, icons},
     history::{Step, Trail},
     library::{BuiltinName, presentation, view},
@@ -781,7 +781,7 @@ pub struct ContentIndex {
     /// the load's thread from the last load's (`WorldLists::follow`).
     world_lists: Arc<WorldLists>,
     pub broken_world: Vec<(String, String)>,
-    pub duplicate_world: BTreeMap<String, Vec<String>>,
+    pub duplicate_world: BTreeMap<String, Arc<[DuplicateCopy]>>,
     /// World notes whose name another World note also has, found once when the index loads, so
     /// a result or a chooser names their folder without a search on each frame.
     shared_world_names: Arc<HashMap<usize, String>>,
@@ -1809,12 +1809,22 @@ impl ContentIndex {
         );
         // The ids two files claim and each claiming file's paths, by id, made in one pass: one
         // look for each item.
-        let mut claimed: HashMap<Uuid, Vec<String>> = HashMap::new();
-        for entry in catalogue.duplicate_world() {
-            claimed
-                .entry(entry.entry.id)
-                .or_default()
-                .push(entry.entry.path.clone());
+        let mut claimed: HashMap<Uuid, Vec<DuplicateCopy>> = HashMap::new();
+        if let Some(campaign) = campaign {
+            for entry in catalogue.duplicate_world() {
+                claimed
+                    .entry(entry.entry.id)
+                    .or_default()
+                    .push(DuplicateCopy::campaign(campaign, &entry.entry));
+            }
+        }
+        let duplicate_ids: HashSet<_> = claimed.keys().copied().collect();
+        let mut duplicate_world = BTreeMap::new();
+        for group in claimed.into_values() {
+            let group: Arc<[DuplicateCopy]> = group.into();
+            for copy in group.iter() {
+                duplicate_world.insert(copy.path().to_owned(), group.clone());
+            }
         }
         let mut items: Vec<Item> = catalogue
             .entries
@@ -1823,13 +1833,8 @@ impl ContentIndex {
             .filter(|e| !["package", "campaign", "reference"].contains(&e.entry.kind.as_str()))
             .map(|e| {
                 let mut entry = e.entry.clone();
-                let duplicate_identity = claimed.contains_key(&entry.id);
-                if e.private
-                    && entry.kind == "world"
-                    && claimed
-                        .get(&entry.id)
-                        .is_some_and(|paths| paths.contains(&entry.path))
-                {
+                let duplicate_identity = duplicate_ids.contains(&entry.id);
+                if e.private && entry.kind == "world" && duplicate_world.contains_key(&entry.path) {
                     entry.id = world::note_id(&entry.path);
                 }
                 entry_item(
@@ -1915,15 +1920,7 @@ impl ContentIndex {
                     .map(|(id, entry)| (*id, entry.owner))
                     .collect(),
             ),
-            duplicate_world: catalogue
-                .duplicate_world()
-                .map(|entry| {
-                    (
-                        entry.entry.path.clone(),
-                        claimed.get(&entry.entry.id).cloned().unwrap_or_default(),
-                    )
-                })
-                .collect(),
+            duplicate_world,
             errors: catalogue
                 .errors
                 .iter()
@@ -3960,6 +3957,14 @@ impl ContentIndex {
             return (note, Some(heading.clone()));
         }
         (position, None)
+    }
+
+    /// A package can have a file at the same relative path as a campaign copy.
+    pub fn duplicate_copies(&self, item: &Item) -> Option<&[DuplicateCopy]> {
+        self.duplicate_world
+            .get(&item.entry.path)
+            .filter(|_| item.is_campaign_file())
+            .map(AsRef::as_ref)
     }
 
     pub fn position(&self, id: Uuid) -> Option<usize> {

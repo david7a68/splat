@@ -94,22 +94,47 @@ use splat_campaign::file_batch;
 use splat_campaign::note::first_number;
 pub use splat_content_ui::session_notes::*;
 
+/// A choice from the session list. Even a new folder containing the old one is a new scope.
+#[derive(Clone, Debug)]
+pub struct SessionCopy {
+    campaign: Option<Uuid>,
+    folder: PathBuf,
+    path: PathBuf,
+    expected: Uuid,
+}
+
 #[allow(
     clippy::disallowed_methods,
     reason = "assign a fresh identity to this session copy"
 )]
-fn new_identity(folder: &Path, path: &Path, expected: Uuid) -> Result<(Uuid, WriteUndo), String> {
+fn new_identity(
+    folder: &Path,
+    campaign: Option<Uuid>,
+    copy: &SessionCopy,
+) -> Result<(Uuid, WriteUndo), String> {
+    let path = &copy.path;
+    let name = path.strip_prefix(&copy.folder).unwrap_or(path).display();
     // A banner can outlive the folder it came from. A subfolder can also become a link.
-    let resolve = |path: &Path| path.canonicalize().map_err(|error| not_read(&error));
+    if folder != copy.folder || campaign != copy.campaign {
+        return Err(format!(
+            "The campaign or session folder changed. Splat left {name} alone."
+        ));
+    }
+    let unread = |error| format!("{name}: {}", not_read(&error));
+    let resolve = |path: &Path| path.canonicalize().map_err(unread);
     if folder.as_os_str().is_empty()
         || !path.starts_with(folder)
         || !resolve(path)?.starts_with(resolve(folder)?)
     {
-        return Err("This copy is outside the current session folder.".into());
+        return Err(format!(
+            "{name} is outside the current session folder. Nothing was changed."
+        ));
     }
-    let before = fs::read_to_string(path).map_err(|error| not_read(&error))?;
-    if note_identity(path, &before) != Some(expected) {
-        return Err("This file no longer belongs to that session. Nothing was changed.".into());
+    let before = fs::read_to_string(path).map_err(unread)?;
+    if note_identity(path, &before) != Some(copy.expected) {
+        return Err(format!(
+            "{name} no longer belongs to that session. Nothing was changed."
+        ));
     }
     let id = crate::hermetic::new_uuid();
     let after = patch_fields(&before, &[("session_id", Some(id.to_string().into()))])?;
@@ -3867,7 +3892,13 @@ mod tests {
         let copy = dir.path().join("Session 4.md");
         fs::copy(&note.path, &copy).unwrap();
         let before = fs::read(&copy).unwrap();
-        let (_, undo) = new_identity(dir.path(), &copy, note.id).unwrap();
+        let target = SessionCopy {
+            campaign: None,
+            folder: dir.path().into(),
+            path: copy.clone(),
+            expected: note.id,
+        };
+        let (_, undo) = new_identity(dir.path(), None, &target).unwrap();
         assert_eq!(list_notes(dir.path()).len(), 2);
         assert!(fs::read_to_string(&copy).unwrap().contains("DM's words"));
         use splat_content_ui::file_act::Restore;

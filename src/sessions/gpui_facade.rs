@@ -351,6 +351,22 @@ impl Sessions {
         self.selected
     }
 
+    fn copy_action(&self, expected: Uuid, path: &Path) -> BannerAct {
+        BannerAct::Separate(crate::sessions::SessionCopy {
+            campaign: self.campaign.as_ref().map(|c| c.id),
+            folder: self.page().root,
+            path: path.to_owned(),
+            expected,
+        })
+    }
+
+    /// Only a second file in the current deletion question offers Separate copy.
+    pub fn gv_delete_copy(&self, at: usize) -> Option<BannerAct> {
+        let ask = &self.delete_ask()?.target;
+        let (path, _) = ask.files.get(at)?;
+        (at > 0).then(|| self.copy_action(ask.id, path))
+    }
+
     /// Prefer the page’s shared index. An action can also run before the first frame.
     pub fn gv_selected_note(&self) -> Option<&Note> {
         let id = self.selected?;
@@ -1137,10 +1153,7 @@ pub enum BannerAct {
     /// The notice that arrived by itself: its close icon.
     NoticeDismiss,
     /// `Make <file> a separate session`.
-    Separate {
-        copy: PathBuf,
-        expected: Uuid,
-    },
+    Separate(crate::sessions::SessionCopy),
     /// The exact Markdown shown on the draft side of the comparison.
     CopyDraft(BodyRevision),
     /// The note's warning's choices; `true` for the template's.
@@ -1537,10 +1550,7 @@ impl Sessions {
                     choices: vec![choice(
                         &format!("Make {filename} a separate session"),
                         Kind::Choice,
-                        BannerAct::Separate {
-                            copy: copy.clone(),
-                            expected: note.id,
-                        },
+                        self.copy_action(note.id, copy),
                     )],
                 });
             }
@@ -1620,9 +1630,13 @@ impl Sessions {
                 }
             }
             BannerAct::NoticeDismiss => self.end_notice(),
-            BannerAct::Separate { copy, expected } => {
+            BannerAct::Separate(copy) => {
                 let root = self.page().root;
-                match crate::sessions::new_identity(&root, &copy, expected) {
+                match crate::sessions::new_identity(
+                    &root,
+                    self.campaign.as_ref().map(|c| c.id),
+                    &copy,
+                ) {
                     Ok((note, undo)) => {
                         self.separate
                             .record(super::kept::Separate::new(root, note, undo));

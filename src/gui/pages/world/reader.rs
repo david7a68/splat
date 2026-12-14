@@ -1263,8 +1263,8 @@ fn faults(
             kit::Tone::Warning,
             crate::world::model::duplicate_words(),
         ));
-        for (at, (path, words, help)) in facts.duplicates.iter().enumerate() {
-            let path = path.clone();
+        for (at, (copy, words, help)) in facts.duplicates.iter().enumerate() {
+            let copy = copy.clone();
             block = block.child(
                 div()
                     .pl(theme::S + theme::ICON_SLOT)
@@ -1276,7 +1276,7 @@ fn faults(
                         kit::Button::secondary(host.id(("world-separate", at)), words.clone())
                             .density(theme::Density::Read)
                             .on_click(act(cx, move |root, campaign, index, _, _| {
-                                if let Some(nav) = host.reader(root).separate(campaign, &path) {
+                                if let Some(nav) = host.reader(root).separate(campaign, &copy) {
                                     host.take_nav(root, nav, index);
                                 }
                             })),

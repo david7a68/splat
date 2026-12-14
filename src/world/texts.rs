@@ -1110,48 +1110,64 @@ impl Texts {
     ///
     /// `note` is the note the act is for: the write is bound to it, whatever path it is at now.
     /// A file at the path that holds another note is not this note, and nothing is written.
-    /// A plain note uses its path ID. Only a repair can take the file as found (`None`).
+    /// A plain note uses its path ID.
     pub fn write(
         &self,
         campaign: &Campaign,
         relative: &str,
-        note: Option<Uuid>,
+        note: Uuid,
         patch: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<Written, String> {
-        let other = || format!("{relative} now holds another note. Nothing was written.");
-        // The note the act is for: the given one, or the one the file holds now (an act that
-        // gives the file a new identity). Its draft is found by that note, never by the path.
-        let note = match note {
-            Some(note) => Some(note),
-            None => super::file_fault::read_note(&campaign.path, relative)
-                .ok()
-                .and_then(|bytes| file_id(relative, &bytes)),
-        };
         self.save_first(campaign, note)?;
         let before = super::file_fault::read_note(&campaign.path, relative)?;
-        if let Some(note) = note
-            && file_id(relative, &before) != Some(note)
-        {
-            return Err(other());
+        if file_id(relative, &before) != Some(note) {
+            return Err(format!(
+                "{relative} now holds another note. Nothing was written."
+            ));
         }
         let after = patch(&before)?;
+        let written = self.commit(campaign, relative, before, after)?;
+        if written.changed()
+            && let Some(text) = self.store.borrow_mut().find(campaign.id, note)
+        {
+            text.draft.follow_disk();
+        }
+        Ok(written)
+    }
+
+    /// An unreadable header has no reliable ID. Only the repair editor's exact
+    /// starting bytes can authorise replacing it. Never take a draft by path.
+    pub(super) fn repair(
+        &self,
+        campaign: &Campaign,
+        relative: &str,
+        baseline: &str,
+        draft: &str,
+    ) -> Result<Written, String> {
+        let before = super::file_fault::read_note(&campaign.path, relative)?;
+        if before != baseline {
+            return Err(crate::library::NOTE_CHANGED.as_str().into());
+        }
+        self.commit(campaign, relative, before, draft.to_owned())
+    }
+
+    fn commit(
+        &self,
+        campaign: &Campaign,
+        relative: &str,
+        before: String,
+        after: String,
+    ) -> Result<Written, String> {
         let mut undo = None;
         if after != before {
             #[allow(
                 clippy::disallowed_methods,
-                reason = "Texts has already checked both readers and the open draft"
+                reason = "Texts has checked the open draft or the repair's exact baseline"
             )]
             let (_, wrote) =
                 crate::file_act::save_entry(&campaign.path, relative, Some(&before), &after)?;
             undo = WriteUndo::of(&wrote);
             self.store.borrow_mut().writes += 1;
-            // The draft, whose words were saved first, takes the file's new words
-            // (`NoteBody::loaded`, which ends the text history as an act does).
-            if let Some(note) = note
-                && let Some(text) = self.store.borrow_mut().find(campaign.id, note)
-            {
-                text.draft.follow_disk();
-            }
         }
         Ok(Written {
             before,
@@ -1203,7 +1219,7 @@ impl Texts {
     /// edit form's Save): the unsaved words of the note's draft are saved first (`save_first`),
     /// so the file holds them, and the act's own write follows (`write`).
     pub fn whole(&self, campaign: &Campaign, relative: &str, note: Uuid) -> Result<String, String> {
-        self.save_first(campaign, Some(note))?;
+        self.save_first(campaign, note)?;
         super::file_fault::read_note(&campaign.path, relative)
     }
 
@@ -1212,9 +1228,9 @@ impl Texts {
     /// writes over what the save wrote, so Splat makes no conflict with itself, and the act's
     /// Undo puts back bytes that hold the DM's words. A text in conflict, or a save that fails,
     /// stops the act with its reason; a draft whose file went leaves the act to the file's read.
-    fn save_first(&self, campaign: &Campaign, note: Option<Uuid>) -> Result<(), String> {
+    fn save_first(&self, campaign: &Campaign, note: Uuid) -> Result<(), String> {
         let mut store = self.store.borrow_mut();
-        let Some(text) = note.and_then(|note| store.find(campaign.id, note)) else {
+        let Some(text) = store.find(campaign.id, note) else {
             return Ok(());
         };
         // While the note's text is in conflict, nothing else writes the note: the DM chooses
@@ -1228,7 +1244,7 @@ impl Texts {
         if text.save() {
             store.writes += 1;
         }
-        let Some(text) = note.and_then(|note| store.find(campaign.id, note)) else {
+        let Some(text) = store.find(campaign.id, note) else {
             return Ok(());
         };
         match &text.draft.state {

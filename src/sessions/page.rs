@@ -7876,10 +7876,16 @@ mod tests {
         fs::write(&path, &before).unwrap();
         // Round 30 B7e: a refused write says plain words, never the system's, and leaves the
         // file's bytes as they were.
+        let target = |path: &Path| super::super::SessionCopy {
+            campaign: None,
+            folder: dir.path().into(),
+            path: path.into(),
+            expected,
+        };
         let failing = |code: Option<i32>| super::super::FAILING_WRITES.with(|c| c.set(code));
         failing(Some(13));
         assert_eq!(
-            super::super::new_identity(dir.path(), &path, expected)
+            super::super::new_identity(dir.path(), None, &target(&path))
                 .err()
                 .as_deref(),
             Some(
@@ -7888,7 +7894,7 @@ mod tests {
         );
         failing(None);
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
-        let (id, undo) = super::super::new_identity(dir.path(), &path, expected).unwrap();
+        let (id, undo) = super::super::new_identity(dir.path(), None, &target(&path)).unwrap();
         let after = fs::read(&path).unwrap();
         failing(Some(28));
         assert_eq!(
@@ -7909,26 +7915,33 @@ mod tests {
         fs::write(&first, &before).unwrap();
         let separate = |sessions: &mut Sessions| {
             let _ = sessions.gv_banner_act(
-                super::gpui_facade::BannerAct::Separate {
-                    copy: first.clone(),
-                    expected,
-                },
+                super::gpui_facade::BannerAct::Separate(target(&first)),
                 &StateContext::new(),
                 &ProcessingSettings::default(),
                 &Book::default(),
             );
         };
         let elsewhere = tempfile::tempdir().unwrap();
-        sessions.folder = Some(elsewhere.path().into());
+        // The old path can still be inside the new folder.
+        for folder in [first.parent().unwrap(), elsewhere.path()] {
+            sessions.folder = Some(folder.into());
+            separate(&mut sessions);
+            assert!(
+                sessions.notice().is_some_and(|notice| notice.words
+                    == "The campaign or session folder changed. Splat left Earlier/Copy.md alone.")
+                    && sessions.separate.is_empty()
+                    && fs::read_to_string(&first).unwrap() == before,
+                "duplicate-session-root: a stale banner explains the folder change and leaves the copy alone"
+            );
+        }
+        sessions.folder = Some(dir.path().into());
+        sessions.campaign = Some(Campaign::local(Uuid::new_v4(), "Other", dir.path()));
         separate(&mut sessions);
         assert!(
-            sessions.notice().is_some_and(
-                |notice| notice.words == "This copy is outside the current session folder."
-            ) && sessions.separate.is_empty()
-                && fs::read_to_string(&first).unwrap() == before,
-            "A stale banner explains the folder change and leaves the copy alone"
+            sessions.separate.is_empty() && fs::read_to_string(&first).unwrap() == before,
+            "duplicate-session-scope: another campaign can use the same folder"
         );
-        sessions.folder = Some(dir.path().into());
+        sessions.campaign = None;
         for replacement in [
             "---\n{}\n---\nMy notes\n".to_owned(),
             format!(
@@ -7947,7 +7960,7 @@ mod tests {
                 (
                     replacement,
                     true,
-                    Some("This file no longer belongs to that session. Nothing was changed."),
+                    Some("Earlier/Copy.md no longer belongs to that session. Nothing was changed."),
                 ),
                 "a stale copy choice leaves the replacement unchanged and records no result"
             );
@@ -8117,7 +8130,7 @@ mod tests {
             let edit = dir.path().join(filename);
             fs::write(&edit, &before).unwrap();
             let (saved_id, saved) =
-                super::super::new_identity(dir.path(), &edit, expected).unwrap();
+                super::super::new_identity(dir.path(), None, &target(&edit)).unwrap();
             let note = super::super::note_identity(&edit, saved.written()).unwrap();
             let other = super::super::note_identity(&path, undo.written()).unwrap();
             sessions.refresh();

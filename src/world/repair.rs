@@ -350,14 +350,7 @@ impl Repair {
     fn save(&mut self, texts: &super::texts::Texts, campaign: &Campaign) -> bool {
         let result = match refusal(campaign, &self.path, &self.draft) {
             (Some(reason), _) => Err(reason),
-            // The one World write: a file Splat cannot read has no identity to bind to.
-            (None, _) => texts.write(campaign, &self.path, None, |now| {
-                if now == self.baseline.as_str() {
-                    Ok(self.draft.as_str().to_owned())
-                } else {
-                    Err(crate::library::NOTE_CHANGED.as_str().into())
-                }
-            }),
+            (None, _) => texts.repair(campaign, &self.path, &self.baseline, &self.draft),
         };
         match result {
             Ok(_) => {
@@ -637,6 +630,13 @@ mod tests {
             splat::content::Entry::parse("Broken.md", &other).is_ok(),
             "fixture parses"
         );
+        std::fs::write(&path, &other).unwrap();
+        assert!(
+            !repair.press_save(&crate::world::texts::Texts::new(), &campaign)
+                && std::fs::read_to_string(&path).unwrap() == other,
+            "duplicate-repair-baseline: repair only the inspected bytes"
+        );
+        std::fs::write(&path, before).unwrap();
         let _ = repair.draft.replace(other.clone());
         for attempt in ["before", "after"] {
             let (primary, words) = painted(&mut repair, &campaign, false);
@@ -669,9 +669,9 @@ mod tests {
         // place of `Unsaved` until the draft changes. The expected reason is the one the write
         // gives, which refuses before it writes anything.
         let failed_save = |repair: &mut Repair, case: &str| {
-            // The repair writes through the one World write (`texts::Texts::write`).
+            // The repair is bound to the bytes the DM inspected.
             let expected = crate::world::texts::Texts::new()
-                .write(&campaign, "Broken.md", None, |_| Ok(draft.clone()))
+                .repair(&campaign, "Broken.md", before, &draft)
                 .unwrap_err();
             let (_, words) = painted(repair, &campaign, false);
             assert!(

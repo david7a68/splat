@@ -1524,26 +1524,13 @@ impl Library {
                     self.edit_line(*line);
                 }
             }
-            (LibraryPress::SeparateEntry(note), _) => {
-                // A load or a Remove since the line was drawn: the press names no file now.
-                let Some(at) = self.loaded.as_ref().and_then(|loaded| loaded.at(*note)) else {
-                    return;
-                };
-                self.open_entry(at);
-                if let Err(error) = self.give_new_identity() {
+            (LibraryPress::SeparateEntry(copy), _) => {
+                if let Err(error) = self.give_new_identity(copy, campaigns) {
                     self.error = Some(error.into());
                 }
             }
-            (LibraryPress::SeparateEntries(note), _) => {
-                let paths = self.loaded.as_ref().and_then(|loaded| {
-                    let owner = &loaded.notes[loaded.at(*note)?].owner;
-                    loaded
-                        .duplicate_folder_paths(owner)
-                        .map(|paths| (paths, owner.clone()))
-                });
-                if let Some((paths, owner)) = paths
-                    && let Err(error) = self.separate_entries(&owner, &paths)
-                {
+            (LibraryPress::SeparateEntries(copies), _) => {
+                if let Err(error) = self.separate_entries(copies, campaigns) {
                     self.error = Some(error.into());
                 }
             }

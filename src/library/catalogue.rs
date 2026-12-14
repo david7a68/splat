@@ -16,7 +16,7 @@ pub mod spells;
 pub mod view;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{CampaignDocument, Catalogue},
+    content_workspace::{CampaignDocument, Catalogue, DuplicateCopy},
     design::{
         self, Tone, icons,
         outcome::{Choice, FaultMessage, MessageChoice, Messages, Notice, Sentence, UndoStep},
@@ -276,10 +276,35 @@ pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
         })
 }
 
+/// A Library choice also keeps the displayed revision. A row can move or change
+/// in place without a new layout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DuplicateEntry {
+    row: NoteAt,
+    revision: design::memo::Revision,
+    copy: DuplicateCopy,
+}
+
+impl DuplicateEntry {
+    pub fn target(&self) -> &DuplicateCopy {
+        &self.copy
+    }
+
+    pub fn checked(&self, loaded: Option<&Loaded>, campaigns: &Campaigns) -> Result<usize, String> {
+        self.copy.check_owner(campaigns)?;
+        loaded
+            .and_then(|loaded| {
+                let at = loaded.at(self.row)?;
+                (loaded.duplicate_entry(at).ok().as_ref() == Some(self)).then_some(at)
+            })
+            .ok_or_else(|| self.copy.changed())
+    }
+}
+
 /// What a press in a Library typed footer asks for (M-L0.4b). A kept result's press comes back
 /// with its ticket, which names the entry its line showed: the act runs only while that entry
 /// stands, so a press never reaches a newer result of the same kind or owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryPress {
     /// The Undo of a result in the Library's own store (`LibraryKept`): the ticket gives its kind.
     Undo,
@@ -304,11 +329,9 @@ pub enum LibraryPress {
     Repair,
     /// Move to a broken link in the file that showed this warning.
     EditLine(NoteAt, usize),
-    /// `Make <file> a separate entry`: that file's note, read at the press while its layout
-    /// lasts.
-    SeparateEntry(NoteAt),
-    /// `Make all N files in <folder>/ separate entries`: a note of that folder's owner.
-    SeparateEntries(NoteAt),
+    /// The exact choice shown, including every member of a folder repair.
+    SeparateEntry(DuplicateEntry),
+    SeparateEntries(std::sync::Arc<[DuplicateEntry]>),
     /// `Copy <entry> to <package>`: the campaign entry the open package entry links to.
     CopyDependency(Uuid),
 }
@@ -400,9 +423,12 @@ pub fn duplicate_notice(
         }
     };
     for (position, &at) in duplicate_indices.iter().enumerate() {
+        let Ok(copy) = loaded.duplicate_entry(at) else {
+            continue;
+        };
         let choice = locked(Choice::named(
             crate::world::separate_choice(crate::world::IdentityNoun::Entry, &in_folder(at)),
-            LibraryPress::SeparateEntry(loaded.note_at(at)),
+            LibraryPress::SeparateEntry(copy),
         ));
         let remaining = duplicate_indices.iter().copied().find(|&other| other != at);
         notice = notice.choice(match remaining.filter(|_| !users.is_empty()) {
@@ -420,7 +446,7 @@ pub fn duplicate_notice(
         if !shown.insert(owner.key()) {
             continue;
         }
-        let Some(paths) = loaded.duplicate_folder_paths(owner) else {
+        let Some(copies) = loaded.duplicate_folder(owner) else {
             continue;
         };
         // Encounters outside the batch whose source changes; worked out once per load.
@@ -438,17 +464,20 @@ pub fn duplicate_notice(
                 .sum::<usize>(),
         ));
         let users = ctx.get(slot).unwrap_or_else(|| {
-            let batch: std::collections::HashSet<&String> = paths.iter().collect();
+            let batch: std::collections::HashSet<_> =
+                copies.iter().map(|entry| entry.copy.path()).collect();
             let targets: Vec<&Entry> = loaded
                 .notes
                 .iter()
-                .filter(|target| target.owner.key() == owner.key() && batch.contains(&target.path))
+                .filter(|target| {
+                    target.owner.key() == owner.key() && batch.contains(target.path.as_str())
+                })
                 .filter_map(|target| target.entry.as_ref())
                 .collect();
             let mut users: Vec<String> = Vec::new();
             for other in &loaded.notes {
                 // An encounter inside the batch gets the new identities with it.
-                if other.owner.key() == owner.key() && batch.contains(&other.path) {
+                if other.owner.key() == owner.key() && batch.contains(other.path.as_str()) {
                     continue;
                 }
                 let Some(encounter) = other.entry.as_ref() else {
@@ -469,10 +498,10 @@ pub fn duplicate_notice(
         let choice = locked(Choice::named(
             crate::choice!(
                 "Make all {} files in {}/ separate entries",
-                paths.len(),
+                copies.len(),
                 owner.folder()
             ),
-            LibraryPress::SeparateEntries(loaded.note_at(at)),
+            LibraryPress::SeparateEntries(copies.into()),
         ));
         let remaining = duplicate_indices
             .iter()
@@ -1644,10 +1673,19 @@ impl Loaded {
         })
     }
 
-    pub fn duplicate_folder_paths(&self, owner: &Owner) -> Option<Vec<String>> {
+    pub fn duplicate_entry(&self, at: usize) -> Result<DuplicateEntry, String> {
+        let note = &self.notes[at];
+        Ok(DuplicateEntry {
+            row: self.note_at(at),
+            revision: note.text.revision(),
+            copy: DuplicateCopy::library(note)?,
+        })
+    }
+
+    fn duplicate_folder(&self, owner: &Owner) -> Option<Vec<DuplicateEntry>> {
         let root = owner.root()?;
         let mut other_root = None;
-        let mut paths = Vec::new();
+        let mut copies = Vec::new();
         for (at, note) in self.notes.iter().enumerate() {
             if note
                 .entry
@@ -1677,10 +1715,10 @@ impl Loaded {
             }
             other_root = Some(counterpart);
             if here == root {
-                paths.push(note.path.clone());
+                copies.push(self.duplicate_entry(at).ok()?);
             }
         }
-        (paths.len() > 1).then_some(paths)
+        (copies.len() > 1).then_some(copies)
     }
     pub fn duplicate_ids(&self) -> &std::collections::HashSet<Uuid> {
         self.duplicate_ids.get_or_init(|| {
