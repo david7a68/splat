@@ -94,6 +94,10 @@ use splat_campaign::file_batch;
 use splat_campaign::note::first_number;
 pub use splat_content_ui::session_notes::*;
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "assign a fresh identity to this session copy"
+)]
 pub fn new_identity(path: &Path) -> Result<WriteUndo, String> {
     let before = fs::read_to_string(path).map_err(|error| not_read(&error))?;
     let after = patch_fields(
@@ -103,12 +107,7 @@ pub fn new_identity(path: &Path) -> Result<WriteUndo, String> {
             Some(crate::hermetic::new_uuid().to_string().into()),
         )],
     )?;
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "assign a fresh identity to this session copy"
-    )]
-    let result = splat_content_ui::file_act::replace_session(path, &before, &after);
-    result
+    splat_content_ui::file_act::replace_session(path, &before, &after)
 }
 
 pub(crate) fn remember_notes(folder: &Path, notes: &[Note]) -> Result<(), String> {
@@ -3861,7 +3860,10 @@ mod tests {
         let undo = new_identity(&copy).unwrap();
         assert_eq!(list_notes(dir.path()).len(), 2);
         assert!(fs::read_to_string(&copy).unwrap().contains("DM's words"));
-        undo.undo().unwrap();
+        use splat_content_ui::file_act::Restore;
+        Restore::Session(&undo)
+            .put_back(Refusal::session_words)
+            .unwrap();
         assert_eq!(fs::read(copy).unwrap(), before);
         assert_eq!(list_notes(dir.path()).len(), 1);
     }

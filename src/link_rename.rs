@@ -420,8 +420,11 @@ impl LinkEdits {
         let mut restored = 0;
         let mut refused = 0;
         for file in &self.written {
-            match file.undo.undo_link(&file.root, &file.path) {
-                Ok(()) => restored += 1,
+            use crate::file_act::Restore;
+            match Restore::Entry(&file.undo, &file.root, &file.path)
+                .put_back(|error| error.link_words(&file.path))
+            {
+                Ok(_) => restored += 1,
                 Err(reason) => {
                     refused += 1;
                     kept.push(Kept {

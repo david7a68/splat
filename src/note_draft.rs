@@ -873,7 +873,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// Restore the outside file while keeping the DM's words in the editor. The draft
     /// remains based on what Overwrite wrote, so the restored file is a conflict even
     /// after a restart. A failed write leaves the draft and its history untouched.
-    pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<Wrote, Refusal> {
+    pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<Option<String>, Refusal> {
         if self.unsaved_for_undo() || self.file_text() != Some(undo.written()) {
             return Err(Refusal::Disk(crate::file_batch::Refusal::Changed));
         }
@@ -885,13 +885,14 @@ impl<F: NoteFile> FileDraft<F> {
         ) else {
             return Err(Refusal::Disk(crate::file_batch::Refusal::Changed));
         };
-        let wrote = undo.write_back(self.root.as_deref(), &self.path)?;
+        let warning = crate::file_act::Restore::Draft(undo, self.root.as_deref(), &self.path)
+            .put_back(std::convert::identity)?;
         self.writes += 1;
         self.wrote = None;
         self.record = None;
         self.edited();
         self.conflict(disk);
-        Ok(wrote)
+        Ok(warning)
     }
 
     /// Keep the draft's original baseline. Undo must ask again before it can replace

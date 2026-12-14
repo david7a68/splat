@@ -1388,7 +1388,9 @@ impl Library {
 
     fn undo_new_identity(&mut self, at: usize) -> Result<(), String> {
         let undo = &self.kept.separated()[at];
-        undo.write.undo_entry(&undo.root, &undo.previous.path)?;
+        use splat_content_ui::file_act::Restore;
+        let warning = Restore::Entry(&undo.write, &undo.root, &undo.previous.path)
+            .put_back(|error| error.note_words(&undo.previous.path))?;
         self.stale = true;
         self.content_changed.reload(Some(undo.root.clone()));
         if let Some(index) = self.selected() {
@@ -1404,6 +1406,9 @@ impl Library {
             }
         }
         let _ = self.kept.take_identity(at);
+        if let Some(warning) = warning {
+            self.report_error(warning);
+        }
         Ok(())
     }
 

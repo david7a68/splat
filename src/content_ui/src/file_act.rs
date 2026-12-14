@@ -63,48 +63,45 @@ impl WriteUndo {
             .to_string_lossy()
             .into_owned()
     }
-
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "put back a draft overwrite with its guarded baseline"
-    )]
-    pub fn write_back(&self, root: Option<&Path>, path: &Path) -> Result<Wrote, Refusal> {
-        write_guarded(root, path, Some(self.written()), self.replaced())
-    }
-
-    pub fn undo(&self) -> Result<(), String> {
-        writable(None, self.path()).map_err(|e| e.save_words().unwrap_or_default())?;
-        self.act()
-            .undo_with(|_, refusal, _| {
-                refusal.fault("").map_or_else(
-                    || "This session changed on disk. Undo did not replace it.".into(),
-                    |fault| not_saved_because(&fault),
-                )
-            })
-            .map(drop)
-    }
-
-    pub fn undo_entry(&self, root: &Path, relative: &str) -> Result<(), String> {
-        undo_entry(self.act(), root, relative).map(drop)
-    }
-
-    pub(crate) fn undo_link(&self, root: &Path, relative: &str) -> Result<(), String> {
-        let path = note_path(root, relative)?;
-        writable(Some(root), &path).map_err(|e| e.link_words(relative))?;
-        self.act()
-            .undo_with(|_, error, _| link_fault(error, relative))
-            .map(drop)
-    }
 }
 
-pub fn undo_entry<B: file_batch::FileBytes, A: file_batch::FileBytes>(
-    act: &FileAct<B, A>,
-    root: &Path,
-    relative: &str,
-) -> Result<Option<String>, String> {
-    let path = note_path(root, relative)?;
-    writable(Some(root), &path).map_err(|e| e.note_words(relative))?;
-    act.undo_with(|_, error, _| entry_fault(error, Path::new(relative)))
+/// A draft follows its current file. A package note must still resolve inside its
+/// root. Ready can include other files in the same batch.
+pub enum Restore<'a> {
+    Session(&'a WriteUndo),
+    Draft(&'a WriteUndo, Option<&'a Path>, &'a Path),
+    Entry(&'a WriteUndo, &'a Path, &'a str),
+    Ready(&'a FileAct, &'a Path, &'a str),
+}
+
+impl Restore<'_> {
+    pub fn put_back<E>(self, words: impl FnOnce(Refusal) -> E) -> Result<Option<String>, E> {
+        let restore = || {
+            let path;
+            let (undo, root, target) = match self {
+                Self::Session(undo) => (undo, None, undo.path()),
+                Self::Draft(undo, root, path) => (undo, root, path),
+                Self::Entry(undo, root, relative) => {
+                    path = note_path(root, relative).map_err(Refusal::Reason)?;
+                    (undo, Some(root), path.as_path())
+                }
+                Self::Ready(act, root, relative) => {
+                    let path = note_path(root, relative).map_err(Refusal::Reason)?;
+                    writable(Some(root), &path)?;
+                    return act
+                        .undo_with(|_, error, _| entry_fault(error, Path::new(relative)))
+                        .map_err(Refusal::Reason);
+                }
+            };
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "restore a replacement at the note's current guarded path"
+            )]
+            let wrote = write_guarded(root, target, Some(undo.written()), undo.replaced())?;
+            Ok(wrote.unsynced().map(str::to_owned))
+        };
+        restore().map_err(words)
+    }
 }
 
 pub fn replace_session(path: &Path, before: &str, after: &str) -> Result<WriteUndo, String> {
@@ -158,6 +155,11 @@ impl Refusal {
             Self::Reason(words) => Some(words),
             Self::Disk(error) => error.fault("").map(|fault| not_saved_because(&fault)),
         }
+    }
+
+    pub fn session_words(self) -> String {
+        self.save_words()
+            .unwrap_or_else(|| "This session changed on disk. Undo did not replace it.".into())
     }
 
     pub fn note_words(self, relative: &str) -> String {

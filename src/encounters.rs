@@ -7523,7 +7523,10 @@ impl Encounters {
                 else {
                     return false;
                 };
-                match splat_content_ui::file_act::undo_entry(&kept.act, &active.path, &kept.path) {
+                use splat_content_ui::file_act::Restore;
+                match Restore::Ready(&kept.act, &active.path, &kept.path)
+                    .put_back(|error| error.note_words(&kept.path))
+                {
                     Ok(warning) => {
                         self.kept_ready.remove(&id);
                         self.reload_snapshot(active, modules);

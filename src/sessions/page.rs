@@ -5158,9 +5158,9 @@ impl Sessions {
                 .undo_overwrite(&result.write)
                 .map_err(super::Refusal::save_words)
         }) {
-            Ok((_, wrote)) => {
+            Ok((_, warning)) => {
                 self.overwrites.remove(&draft.path);
-                wrote.unsynced().map(str::to_owned)
+                warning
             }
             Err(ByTicket::Failed(None)) => {
                 self.overwrites.remove(&draft.path);
@@ -6217,12 +6217,19 @@ impl Sessions {
                 }
             }
             SessionAct::UndoIdentity => {
+                use splat_content_ui::file_act::Restore;
                 if let Some(ticket) = press.ticket {
                     match self
                         .separate
-                        .undo_in(&self.page().root, ticket, |separate| separate.undo.undo())
-                    {
-                        Ok(_) => self.refresh(),
+                        .undo_in(&self.page().root, ticket, |separate| {
+                            Restore::Session(&separate.undo).put_back(super::Refusal::session_words)
+                        }) {
+                        Ok((_, warning)) => {
+                            self.refresh();
+                            if let Some(warning) = warning {
+                                self.say(Tone::Error, warning, None);
+                            }
+                        }
                         // The result stays, with its Undo, beside the reason.
                         Err(ByTicket::Failed(error)) => {
                             self.say(Tone::Error, error, None);
@@ -7756,7 +7763,10 @@ mod tests {
         let after = fs::read(&path).unwrap();
         failing(Some(28));
         assert_eq!(
-            undo.undo().err().as_deref(),
+            splat_content_ui::file_act::Restore::Session(&undo)
+                .put_back(super::super::Refusal::session_words)
+                .err()
+                .as_deref(),
             Some("Not saved. Disk is full. Free some space on the disk, then try again.")
         );
         failing(None);

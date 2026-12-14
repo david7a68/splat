@@ -1029,7 +1029,7 @@ impl Texts {
     }
 
     /// The one World Undo of a write (`Change::undo`): with the note's draft through
-    /// `FileDraft::undo_write`, else `WriteUndo::write_back`. Either way only while the file
+    /// `FileDraft::undo_write`, else `file_act::Restore::put_back`. Either way only while the file
     /// holds exactly the bytes the write left, and the file gets back exactly the bytes it
     /// replaced. A note whose text is in conflict, or holds unsaved words, refuses.
     pub fn undo_write(
@@ -1061,10 +1061,10 @@ impl Texts {
             return result;
         }
         drop(store);
-        let path = crate::library::note_path(&campaign.path, relative)?;
-        undo.write_back(Some(&campaign.path), &path)
+        use crate::file_act::Restore;
+        Restore::Entry(undo, &campaign.path, relative)
+            .put_back(|error| error.note_words(relative))
             .map(|_| self.store.borrow_mut().writes += 1)
-            .map_err(|refusal| refusal.note_words(relative))
     }
 
     /// The note's file at `relative`, whole, for an act that is made from it (a list change, the
