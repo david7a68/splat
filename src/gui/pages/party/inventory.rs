@@ -160,15 +160,22 @@ fn add_item(root: &mut SplatRoot, bag: Option<Bag>) {
 
 /// The reader loads one immutable catalogue. A definition's place in that
 /// source is stable, its position in the filtered list is not.
-struct Definitions(splat_content::matching::Shown);
+struct Definitions {
+    shown: splat_content::matching::Shown,
+    active: Option<usize>,
+}
 
 impl RowIds for Definitions {
     fn id(&self, row: usize) -> Option<SharedString> {
-        Some(self.0.at(row)?.to_string().into())
+        Some(self.shown.at(row)?.to_string().into())
     }
 
     fn row_of(&self, id: &str) -> Option<usize> {
-        self.0.row_of(id.parse().ok()?)
+        let place = id.parse().ok()?;
+        // On an unchanged frame the active row still holds the same definition.
+        self.active
+            .filter(|&row| self.shown.at(row) == Some(place))
+            .or_else(|| self.shown.row_of(place))
     }
 }
 
@@ -243,7 +250,10 @@ pub(super) fn pane(
     });
     let mut lines = count;
     if let Some(shown) = inv.catalog_matches() {
-        let definitions = std::rc::Rc::new(Definitions(shown.clone()));
+        let definitions = std::rc::Rc::new(Definitions {
+            shown: shown.clone(),
+            active: current.active(count),
+        });
         keys = keys.indexed(move |_| definitions.clone());
     } else if let Some((shown, items)) = inv.stacks() {
         let (index, changed) = state.stacks.of_changed(shown, |shown| {

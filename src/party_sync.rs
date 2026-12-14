@@ -582,6 +582,9 @@ impl Reader {
     pub(crate) fn accept_live(&mut self, record: EntitySnapshot) {
         let id = record.source.character_id.clone();
         self.errors.remove(&id);
+        if let Some(row) = self.members.iter_mut().find(|m| m.id == id) {
+            *row = member(&record);
+        }
         self.online_ids.insert(id.clone());
         self.sheets.insert(id, StoredSheet::live(record));
         self.glances_changed();
@@ -1023,9 +1026,6 @@ impl Reader {
                 Ok(Event::Sheet(id, _)) if self.superseded(&id) => {}
                 Ok(Event::Sheet(id, result)) => match *result {
                     Ok(record) => {
-                        if let Some(m) = self.members.iter_mut().find(|m| m.id == id) {
-                            *m = member(&record);
-                        }
                         self.accept_live(record);
                         self.backoff = 0;
                     }
@@ -1367,6 +1367,7 @@ mod tests {
         let a = HEROES[0].snapshot().unwrap();
         let b = HEROES[1].snapshot().unwrap();
         let other = b.definition.splat_name.clone();
+        party.reader.members = vec![member(&a), member(&b)];
         let mut corrected = a.clone();
         corrected.definition.splat_name = "Corrected".into();
         party
@@ -1383,13 +1384,11 @@ mod tests {
         }
         party.reader.poll();
         assert_eq!(
-            [HEROES[0].id, HEROES[1].id].map(|id| party
-                .sheet(id)
-                .unwrap()
-                .definition
-                .splat_name
-                .as_str()),
-            ["Corrected", other.as_str()],
+            [HEROES[0].id, HEROES[1].id].map(|id| (
+                party.reader.member_name(id),
+                party.sheet(id).unwrap().definition.splat_name.as_str()
+            )),
+            [("Corrected", "Corrected"), (other.as_str(), other.as_str())],
             "a delayed batch updates only the other sheet"
         );
         assert!(
@@ -1603,6 +1602,13 @@ mod tests {
     fn stream_driven_refresh_obeys_debounce_and_rate_limits() {
         let now = Instant::now();
         let mut reader = Reader::default();
+        let session = Session::for_test(INTERVAL, SAFETY_READ);
+        reader.scope = Some(Scope {
+            epoch: Some(session.epoch()),
+            local: Uuid::new_v4(),
+            remote: "12".into(),
+            path: "/unused".into(),
+        });
         reader.connection = live_rolls::Connection::Live;
         reader.last_check = Some(now);
         assert!(!reader.wants_refresh(now + Duration::from_secs(15)));
@@ -1617,7 +1623,6 @@ mod tests {
         assert!(!reader.wants_refresh(now + Duration::from_secs(60)));
         assert!(reader.wants_refresh(now + Duration::from_secs(120)));
         assert!(reader.refresh_wait().unwrap().starts_with("Retry in "));
-        let session = Session::for_test(INTERVAL, SAFETY_READ);
         reader.refresh_by_hand(session.clone(), &StateContext::new());
         assert_eq!(
             reader.last_check,
@@ -1626,6 +1631,14 @@ mod tests {
         );
         reader.cooldown = None;
         assert_eq!(reader.refresh_wait(), None);
+        reader.refresh_by_hand(
+            Session::for_test_epoch(2, INTERVAL, SAFETY_READ),
+            &StateContext::new(),
+        );
+        assert!(
+            reader.refresh_requested,
+            "another sign-in cannot take the read"
+        );
         reader.refresh_by_hand(session, &StateContext::new());
         assert!(!reader.refresh_requested, "a new press starts the read");
         reader.refresh_requested = false;
