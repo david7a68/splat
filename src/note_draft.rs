@@ -860,12 +860,11 @@ impl<F: NoteFile> FileDraft<F> {
             return self.writes != before;
         };
         let shown = disk.clone();
-        let prefix = self.file.split(&shown.0).map(|(head, _)| head);
-        let text = self
-            .file
-            .join(prefix.unwrap_or(&self.prefix), self.body.as_str());
+        // A template whose properties were removed has an empty header.
+        let prefix = self.file.split(&shown.0).map_or("", |(head, _)| head);
+        let text = self.file.join(prefix, self.body.as_str());
         let text = crate::note_editor::normalise_line_endings(&text).into_owned();
-        self.write_over(&shown, text, Writer::Other, prefix);
+        self.write_over(&shown, text, Writer::Other, Some(prefix));
         // A folder sync error still leaves the new file on disk. Keep its Undo.
         self.writes != before
     }

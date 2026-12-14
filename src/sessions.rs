@@ -4723,6 +4723,26 @@ mod tests {
         assert!(draft.reload().is_err(), "Y1: no reload");
         assert_eq!(draft.body.as_str(), "Mine again\n");
         assert_eq!(fs::read_to_string(&note.path).unwrap(), theirs);
+
+        // Overwrite chooses the template body. The file supplies the properties,
+        // even when the outside editor removed them all.
+        let path = dir.path().join("Journey.md");
+        fs::write(&path, "---\ntags: [coast]\n---\nStart\n").unwrap();
+        let mut template = Draft::without_id(&path).unwrap();
+        let _ = template.body.own(|body| body.replace("Mine\n"));
+        template.edited();
+        fs::write(&path, "From Obsidian\n").unwrap();
+        template.save();
+        template.overwrite();
+        let overwritten = fs::read_to_string(&path).unwrap();
+        template.body.own(|body| body.push_str("More\n"));
+        template.edited();
+        template.save();
+        assert_eq!(
+            [overwritten, fs::read_to_string(&path).unwrap()],
+            ["Mine\n", "Mine\nMore\n"],
+            "Overwrite and the next save keep removed template properties out of the file"
+        );
     }
 
     /// Section 4.1's path for one note act: an edit on disk a moment before, a failed save, a
