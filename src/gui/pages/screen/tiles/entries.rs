@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 /// The most results the `+` search lists.
 const RESULTS: usize = 8;
+pub(in crate::gui::pages::screen) const MORE_MATCH: &str =
+    "More entries match. Type more to narrow the list.";
 /// The search field's hint.
 pub(in crate::gui::pages::screen) const SEARCH_HINT: &str = "Search entries to pin";
 
@@ -52,6 +54,7 @@ struct Results {
     words: String,
     generation: u64,
     rows: Vec<usize>,
+    more: bool,
 }
 
 #[cfg(test)]
@@ -92,18 +95,25 @@ impl Search {
                     if seen.insert(index.items[entry].entry.id) {
                         rows.push(entry);
                     }
-                    if rows.len() == RESULTS {
+                    if rows.len() > RESULTS {
                         break;
                     }
                 }
             }
+            let more = rows.len() > RESULTS;
+            rows.truncate(RESULTS);
             self.found = Some(Results {
+                more,
                 words: self.words.clone(),
                 generation,
                 rows,
             });
         }
         &self.found.as_ref().expect("worked out above").rows
+    }
+
+    pub(in crate::gui::pages::screen) fn more(&self) -> bool {
+        self.found.as_ref().is_some_and(|found| found.more)
     }
 
     /// The chosen result's row among the results for the words now: the row of its entry, else
@@ -132,6 +142,26 @@ fn id(key: &TileKey, part: &str) -> ElementId {
 }
 
 /// The entry body and its own actions, below the shared tab strip.
+pub(in crate::gui::pages::screen) fn open_in_lookup(
+    root: &SplatRoot,
+    key: &TabKey,
+    pin: &Pin,
+    cx: &Context<SplatRoot>,
+) -> Option<impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static> {
+    let index = root.app.lookup.index()?;
+    let Resolved::One(one) = pin.entry.resolve(&index) else {
+        return None;
+    };
+    let entry = one.id();
+    let from = key.clone();
+    Some(tile::on(root, key, cx, move |root, _, window, cx| {
+        super::super::lookup_for_link(root, &from, window, cx, |root| {
+            root.app.lookup.open_id(entry);
+        });
+        cx.notify();
+    }))
+}
+
 pub(super) fn view(
     root: &mut SplatRoot,
     pin: &Pin,
@@ -141,18 +171,17 @@ pub(super) fn view(
     let index = root.app.lookup.index();
     let resolution = index.as_ref().map(|index| pin.entry.resolve(index));
     let mut actions = Vec::new();
-    if let Some(Resolved::One(one)) = &resolution {
-        let entry = one.id();
+    if !room.arranging
+        && !room.compact_entry
+        && let Some(open) = open_in_lookup(root, &room.key, pin, cx)
+    {
         actions.push(
             kit::IconButton::new(
                 id(room.key.tile_key(), "edit"),
                 icons::OPEN_OUT,
-                "Edit in Lookup",
+                "Open in Lookup",
             )
-            .on_click(tile::on(root, &room.key, cx, move |root, _, _, cx| {
-                root.app.lookup.open_id(entry);
-                cx.notify();
-            }))
+            .on_click(open)
             .into_any_element(),
         );
     }
@@ -172,7 +201,7 @@ pub(super) fn view(
                     pin.name,
                     files_named(index, &files)
                 ),
-                Resolved::None => format!("No package gives “{}”.", pin.name),
+                Resolved::None => format!("Splat cannot find “{}”.", pin.name),
                 Resolved::One(_) => unreachable!("drawn above"),
             };
             warning = Some(SharedString::from(words.clone()));
@@ -197,7 +226,11 @@ pub(super) fn view(
                 )
                 .into_any_element()
         }
-        _ => kit::text(Type::Body, colors().muted, "Reading content…").into_any_element(),
+        _ => kit::h_flex()
+            .gap(S)
+            .child(kit::icon(icons::BUSY, Type::Body, colors().connection.busy))
+            .child(kit::text(Type::Body, colors().muted, "Reading content…"))
+            .into_any_element(),
     };
     View {
         actions,
@@ -290,20 +323,6 @@ pub(in crate::gui::pages::screen) fn picker(
     Some((line, results))
 }
 
-pub(in crate::gui::pages::screen) fn search_button(
-    key: &TileKey,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let tile = key.clone();
-    kit::IconButton::new(id(key, "pin"), icons::SEARCH, "Pin an entry")
-        .hint("Pin an entry (Alt+N)")
-        .on_click(tile::on_tile(key, cx, move |root, _, _, cx| {
-            open_search(root, &tile, cx);
-            cx.notify();
-        }))
-        .into_any_element()
-}
-
 /// The `+` search's field, in the tabs' place.
 fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>) -> AnyElement {
     let search = search_of(root, tile, cx).expect("open");
@@ -388,6 +407,7 @@ fn results(
     let refused = search.refused.clone();
     let replacing = matches!(search.purpose, Purpose::Replace(_));
     let rows = search.rows(index).to_vec();
+    let more = search.more();
     if empty {
         return div().into_any_element();
     }
@@ -409,7 +429,7 @@ fn results(
         return kit::surface::raised(layer.child(kit::text(
             Type::Body,
             c.muted,
-            "Nothing found. Check the spelling, or try fewer words.",
+            crate::design::no_matches("entries"),
         )))
         .into_any_element();
     }
@@ -470,7 +490,12 @@ fn results(
         cx,
     );
     // Its rows lie on the raised surface (`kit::surface`).
-    kit::surface::raised(layer.child(div().h(height * count as f32).child(list))).into_any_element()
+    kit::surface::raised(
+        layer
+            .child(div().h(height * count as f32).child(list))
+            .children(more.then(|| kit::help(MORE_MATCH))),
+    )
+    .into_any_element()
 }
 
 /// A result row's state: what a press on it does.
@@ -700,7 +725,7 @@ fn follow_named(
 /// The shown entry, read only: the Reader with its live parts. A plain press on a link opens it
 /// in Lookup; Ctrl with the press pins it here.
 fn reader(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     index: &Arc<ContentIndex>,
     at: usize,
     tile: &TabKey,
@@ -764,7 +789,7 @@ fn reader(
         &tile.element_name(),
         index.clone(),
         at,
-        scroll,
+        (scroll, &root.pages.screen.tab(tile, cx).find),
         Rc::new(open),
         follow,
         bold,

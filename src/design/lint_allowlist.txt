@@ -99,8 +99,8 @@ src/gui/pages/reader/entry/mod.rs page-focus 2
 # controls (`Heal Guard 2`, `Initiative for Guard 2`), which tests find the row's controls by,
 # the roster plan's hash, and Setup's rows. What the DM reads shows the tag (`shown_name`).
 src/gui/pages/run/panel.rs plain-name 7
-src/gui/pages/run/roster.rs plain-name 12
-src/gui/pages/run/setup.rs plain-name 5
+src/gui/pages/run/roster.rs plain-name 9
+src/gui/pages/run/setup.rs plain-name 4
 # Run: Begin combat's button (Enter after the last initiative goes there) and the first
 # Conditions toggle (C moves the keyboard there).
 src/gui/pages/run/mod.rs page-focus 2
@@ -142,7 +142,7 @@ src/gui/pages/run/roster.rs hand-link 1
 # The lint found 19 drop-downs in 15 files with choices built from data (`dropdown-from-data`).
 # None lists a kind from the scale table. The fixed sets are the ways to resolve a change
 # (`changes.rs`), new-entry kinds (`forms.rs`), sections in the current scope (`list.rs`),
-# initiative modes (`run/setup.rs`) and recording services (`recording.rs`).
+# and recording services (`recording.rs`).
 # A recording has up to four views (summary, clean transcript, check and raw transcript).
 # Lists that grow with data and stay small by what they hold:
 # - Inspiration rule (`run_settings.rs` 1): one choice for each house rule note in play, in the
@@ -167,7 +167,6 @@ src/gui/pages/library/forms.rs dropdown-from-data 2
 src/gui/pages/library/list.rs dropdown-from-data 2
 src/gui/pages/party/inventory.rs dropdown-from-data 1
 src/gui/pages/run/panel.rs dropdown-from-data 1
-src/gui/pages/run/setup.rs dropdown-from-data 1
 src/gui/pages/sessions/form.rs dropdown-from-data 1
 src/gui/pages/sessions/recordings.rs dropdown-from-data 2
 src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
@@ -186,7 +185,6 @@ src/gui/rail.rs dropdown-from-data 1
 #   open dialog's draft, which a window owns, so no `Keys` owner function reaches it.
 # - A DM screen tile's rows (`screen/tile.rs` 4): Row::steady, two columns of rows whose arrows
 #   and row focus are the tile's, per window.
-src/gui/pages/campaigns/packages.rs list-row-by-hand 1
 src/gui/pages/encounters/loot/items.rs list-row-by-hand 1
 src/gui/pages/run/panel.rs list-row-by-hand 1
 src/gui/pages/screen/settings.rs list-row-by-hand 1

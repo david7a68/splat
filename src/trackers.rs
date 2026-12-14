@@ -188,6 +188,7 @@ pub fn result_words(rules: &Rules, ledger: &Ledger, state: &State, entries: &[En
 )]
 fn act_words(rules: &Rules, ledger: &Ledger, state: &State, entries: &[Entry]) -> Sentence {
     let label = label(rules, ledger, entries);
+    let mut done = None;
     // An act on a notice says what happened in a sentence; `Undo: <label>` keeps the label.
     if let Some(entry) = head(entries).filter(|e| e.notice.is_some())
         && let Some(notice) = &entry.notice
@@ -198,7 +199,7 @@ fn act_words(rules: &Rules, ledger: &Ledger, state: &State, entries: &[Entry]) -
             return crate::sentence!("{} is dismissed for {ends} days.", rules.day_title(mark));
         }
         if entry.done {
-            return crate::sentence!("{} is done.", short);
+            done = Some(crate::sentence!("{} is done.", short));
         }
         if entry.dismissed {
             return crate::sentence!("{} is dismissed.", short);
@@ -230,7 +231,11 @@ fn act_words(rules: &Rules, ledger: &Ledger, state: &State, entries: &[Entry]) -
             ))
         })
         .reduce(Sentence::then);
-    let mut words = values.unwrap_or_else(|| crate::sentence!("{}.", label));
+    let mut words = done
+        .into_iter()
+        .chain(values)
+        .reduce(Sentence::then)
+        .unwrap_or_else(|| crate::sentence!("{}.", label));
     for entry in entries {
         if let Some(Roll::Dice(text)) = &entry.roll {
             words = words.then(match &entry.row {
@@ -617,6 +622,8 @@ pub struct Trackers {
     pub played: Option<Uuid>,
     /// `Add to Timeline` for this entry, with this title: the shell has the Timeline.
     pub wants_timeline: Option<(String, String)>,
+    /// The event of the current Add, when its Show event link was pressed.
+    pub wants_event: Option<String>,
     /// The campaign's day count, as the Timeline held it when its count of changes was
     /// `clock_seen`. The shell reads it again at each act, so an act uses the day at the click.
     today: Today,
@@ -630,7 +637,7 @@ pub struct Trackers {
     /// `Campaign → Rules and runs` in the empty state: the shell shows that page.
     pub wants_rules: bool,
     /// `Make a house rule note`, from the empty state or from Rules and runs: the shell makes
-    /// it, puts it in play and opens it.
+    /// it and puts it in play.
     pub wants_house_rule_note: bool,
     /// Each tracker's history, by key: worked out when the ledger or the definitions change.
     history: HashMap<String, Vec<history::Row>>,

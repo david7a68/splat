@@ -1,7 +1,7 @@
 //! A member's history and the problems list in the house rule note's reader (F4 of the
 //! session-cycle design). Each tracker and each day mark of the note has a folded section with
 //! its entries in the ledger's order (a tracker's starts with its start value); a row with
-//! another session's stamp has `Remove` in its menu. `Remove` takes the entry out of
+//! another session's stamp has `Delete` in its menu. `Delete` takes the entry out of
 //! `Trackers.md` through `commit`, with the others of its press and the entries of each notice
 //! it raised, as Undo does, and it has one Undo, as the Timeline's removal has. The rows and the
 //! problems are worked out when the ledger or the definitions change, never per frame. The GPUI
@@ -25,14 +25,14 @@ pub struct Row {
     pub value: Option<i64>,
 }
 
-/// The last `Remove`: the entries it took, each with the entry it followed, for its one Undo.
+/// The last `Delete`: the entries it took, each with the entry it followed, for its one Undo.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Removed {
     /// The house rule note whose reader the DM acted in.
     pub note: Uuid,
     placed: Placed,
     pub words: String,
-    /// What its Undo names: the clicked entry's act (`Undo remove Take seal: Keyring +1`).
+    /// What its Undo names: the clicked entry's act (`Undo delete Take seal: Keyring +1`).
     name: String,
     /// The campaign it was made in: its owner in the store.
     owner: HistoryOwner,
@@ -110,7 +110,7 @@ fn amount(entry: &Entry) -> String {
     }
 }
 
-/// What a `Remove` names for one press: its label with each line it changed and by how much
+/// What a `Delete` names for one press: its label with each line it changed and by how much
 /// (`Take seal: Keyring +1`, the tracker's name for a tracker without lines), so the result says
 /// which of two rows with one label went. A notice's press is its label (`Bell done`).
 fn removed_words(rules: &Rules, ledger: &Ledger, press: &[Entry]) -> String {
@@ -196,7 +196,7 @@ pub fn in_play(rules: &Rules, note: Uuid) -> bool {
         || rules.problems.iter().any(|(owner, _)| *owner == Some(note))
 }
 
-/// The entries that `Remove` takes for the entry the DM clicked, as the file holds them now,
+/// The entries that `Delete` takes for the entry the DM clicked, as the file holds them now,
 /// with each one's place for its Undo, and the result's words.
 fn removal(
     rules: &Rules,
@@ -238,7 +238,7 @@ fn removal(
             names.push(name);
         }
     }
-    let mut words = crate::sentence!("Removed {}.", names[0]);
+    let mut words = crate::sentence!("Deleted “{}”.", names[0]);
     if names.len() > 1 {
         words = words.then(crate::sentence!("With it: {}.", names[1..].join("; ")));
     }
@@ -299,13 +299,13 @@ fn ended_notices(rules: &Rules, today: &Today, ledger: &Ledger, next: &Ledger) -
 }
 
 impl Trackers {
-    /// `Remove` on a row of a member's history in the reader of `note`: the entry it was drawn
-    /// from, exactly as read. It replaces the Undo of the last `Remove`.
+    /// `Delete` on a row of a member's history in the reader of `note`: the entry it was drawn
+    /// from, exactly as read. It replaces the Undo of the last `Delete`.
     pub fn remove(&mut self, note: Uuid, drawn: &Entry) {
         let today = self.today.clone();
         let mut made = None;
         // What the act was, for its refusal: the entry by its row's label, from `Trackers.md`.
-        let failed = crate::design::results::FailedAct::NotRemoved {
+        let failed = crate::design::results::FailedAct::NotDeleted {
             what: entry_thing(&label(
                 &self.rules,
                 &self.ledger,
@@ -337,7 +337,7 @@ impl Trackers {
         }
     }
 
-    /// `Undo remove`: the entries go back where they were. When one of them, or the entry
+    /// `Undo delete`: the entries go back where they were. When one of them, or the entry
     /// before it, changed or is gone on disk, it writes nothing, says so, and the Undo ends.
     /// When a notice raised since needs the entries to stay out, it writes nothing and names it.
     /// `ticket` is the press's: a Remove replaced since its line was drawn does nothing.
@@ -392,7 +392,7 @@ impl Trackers {
 
     /// The last Remove, when it was made in the reader of `note` in this campaign and that
     /// note is in play: the one selection the footer draws its kept line from, so a note out
-    /// of play shows no Undo remove (PR 676 review, P1).
+    /// of play shows no Undo delete (PR 676 review, P1).
     pub(crate) fn removed_in(
         &self,
         note: Uuid,
@@ -432,16 +432,16 @@ pub struct FooterLine {
 }
 
 enum LineKind {
-    /// Why the last `Remove` or its Undo wrote nothing: the act, its cause and the next step.
+    /// Why the last `Delete` or its Undo wrote nothing: the act, its cause and the next step.
     Refused(crate::design::results::Refusal),
     /// The save of the history failed, in `view::not_saved`'s words.
     NotSaved(crate::design::outcome::Sentence),
-    /// The last `Remove`: a kept line of its store (`footer`).
+    /// The last `Delete`: a kept line of its store (`footer`).
     Removed,
 }
 
-/// The footer messages of the history of `note`, in the footer's order: why the last `Remove`
-/// or its Undo wrote nothing, and the last `Remove` with `Undo remove`. A note turned off shows
+/// The footer messages of the history of `note`, in the footer's order: why the last `Delete`
+/// or its Undo wrote nothing, and the last `Delete` with `Undo delete`. A note turned off shows
 /// nothing. The one selection: `footer` draws exactly these, and the checks read them.
 pub fn footer_lines(trackers: &Trackers, note: Uuid) -> Vec<FooterLine> {
     let mut lines = Vec::new();
@@ -502,7 +502,7 @@ pub fn footer<'f, A: Clone + 'static>(
     if let Some(shown) = trackers.removed_in(note) {
         let line = shown.outcome(frame, |removed| {
             Said::new(said(&removed.words))
-                .undo(UndoStep::of(Verb::Remove, removed.name.clone()).pressed_as(undo.clone()))
+                .undo(UndoStep::of(Verb::Delete, removed.name.clone()).pressed_as(undo.clone()))
                 .into()
         });
         messages.kept(line);
@@ -521,10 +521,10 @@ impl crate::design::outcome::Fault for NotSaved {
     }
 }
 
-/// `Start 0`, or each name's start value.
+/// `Start: 0`, or each name's start value.
 pub fn start_words(def: &super::Definition) -> String {
     match &def.start {
-        super::Start::Value(value) => format!("Start {value}"),
+        super::Start::Value(value) => format!("Start: {value}"),
         super::Start::Per(_) => {
             let each: Vec<String> = def
                 .instances()
@@ -536,5 +536,5 @@ pub fn start_words(def: &super::Definition) -> String {
     }
 }
 
-/// Why `Remove` is off on a row of the session being played: its own Undo takes it back.
+/// Why `Delete` is off on a row of the session being played: its own Undo takes it back.
 pub const REMOVE_PLAYED: &str = "Use Undo in Trackers for a change of this session.";

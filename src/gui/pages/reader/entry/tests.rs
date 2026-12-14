@@ -393,15 +393,15 @@ fn the_end_sections_open_on_a_press() {
         "Spell · Level 3 · D&D 2024 · SRD 5.2.1",
         Rc::new(Cell::new(None)),
     );
-    // The support line: `Implemented`, `Reference only` and the like.
+    // What Splat can apply and what the DM handles.
     let support = |shell: &mut Shell| {
         shell.texts().iter().any(|(words, _)| {
             [
-                "Implemented",
-                "Incomplete",
-                "Reference only",
-                "Conversion incomplete",
-                "Not established",
+                "Splat applies the listed rules.",
+                "Apply the rules below by hand.",
+                "Read this entry for reference. Apply its rules by hand.",
+                "Some rules are missing. Check the source text.",
+                "Splat cannot tell which rules it applies here.",
             ]
             .contains(&words.as_str())
         })
@@ -543,6 +543,12 @@ fn the_reader_hides_storage_and_machine_lines() {
         if fields.contains("casting_time: Action") {
             for fact in ["Self", "V", "1 minute", "Action"] {
                 assert_eq!(once(fact), 1, "{fact}: {text:?}");
+                let value = shell.text_bounds(|s| s == fact).unwrap();
+                assert_eq!(
+                    value.size.height,
+                    crate::gui::theme::XL,
+                    "{fact} uses the stat row pitch"
+                );
             }
         }
     }

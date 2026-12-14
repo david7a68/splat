@@ -283,6 +283,8 @@ pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
 pub enum LibraryPress {
     /// The Undo of a result in the Library's own store (`LibraryKept`): the ticket gives its kind.
     Undo,
+    /// This reader's Add to fight. The run checks the ticket for its latest step.
+    UndoFight,
     /// The link offer's `Update <n> links`: a kept offer line (`KeptOutcome::Offer`), so its
     /// press comes back with the offer's ticket.
     UpdateLinks,
@@ -300,6 +302,8 @@ pub enum LibraryPress {
     UseVital(&'static str, &'static str, i64),
     /// A broken manifest's recovery (`Write the manifest again`, `Replace with a basic …`).
     Repair,
+    /// Move to a broken link in the file that showed this warning.
+    EditLine(NoteAt, usize),
     /// `Make <file> a separate entry`: that file's note, read at the press while its layout
     /// lasts.
     SeparateEntry(NoteAt),
@@ -724,6 +728,14 @@ pub fn reader_subtitle(
     class_level: Option<String>,
     spell: Option<(String, String)>,
 ) -> String {
+    match class_level {
+        Some(level) => format!("Class feature · {level} · {}", owner.source()),
+        None => rule_kind(listed, spell, *owner == Owner::Builtin),
+    }
+}
+
+/// A rule's subtitle in the entry reader, shared by Library and Lookup.
+pub fn rule_kind(listed: &str, spell: Option<(String, String)>, builtin: bool) -> String {
     let listed = match spell {
         Some((list, reader)) => listed
             .split(" · ")
@@ -732,10 +744,13 @@ pub fn reader_subtitle(
             .join(" · "),
         None => listed.to_owned(),
     };
-    match class_level {
-        Some(level) => format!("Class feature · {level} · {}", owner.source()),
-        None if *owner == Owner::Builtin => format!("{listed} · {BUILTIN_NAME}"),
-        None => listed,
+    if builtin {
+        let listed = listed
+            .strip_suffix(&format!(" · {BUILTIN_SHORT}"))
+            .unwrap_or(&listed);
+        format!("{listed} · {BUILTIN_NAME}")
+    } else {
+        listed
     }
 }
 
@@ -771,7 +786,7 @@ pub fn reader_kind_line(owner: &Owner, listed: &str) -> String {
 /// The scope's name, as its menu says it.
 pub fn scope_name(campaigns: &Campaigns, scope: Scope) -> String {
     match scope {
-        Scope::Uses => "Can use".to_owned(),
+        Scope::Uses => "This campaign can use".to_owned(),
         Scope::All => "Everything".to_owned(),
         Scope::Builtin => BUILTIN_NAME.to_owned(),
         Scope::Package(id) => campaigns
@@ -2938,7 +2953,7 @@ impl design::results::Reconcile for RostersUse {
     }
 }
 
-/// A draft that `Remove entry and lose draft` dropped after its file left the disk, for one step of undo, and
+/// A draft that `Close entry and lose draft` dropped after its file left the disk, for one step of undo, and
 /// whether this campaign used its entry then.
 pub struct LetGo {
     pub note: Note,
@@ -3071,25 +3086,16 @@ pub struct ReaderResults {
     /// Why Undo of a file change waits now: the open draft, or its changed file. The Undo
     /// paints it on its own line (ruling Q-u); while open, the line keeps its room.
     pub locked: Option<&'static design::outcome::Sentence>,
-    /// Whether that lock can come in place: in Edit Markdown, or with a draft already open. In
-    /// Read with no draft, it comes only with a change of mode, which lays the pane out again,
-    /// so the Undo keeps no room for it.
-    pub lock_can_come: bool,
 }
 
 impl ReaderResults {
-    /// `step`'s Undo, locked while the open entry's draft (or its changed file) holds it. Each
-    /// Undo says the reason under its own words, its room kept while open (R29), so the lock
-    /// coming or going moves nothing below it.
+    /// Keep the reason only while an open draft or changed file blocks Undo.
     pub fn draft_lock<A>(&self, step: UndoStep, id: A) -> design::outcome::Undo<A> {
         let undo = step.pressed_as(id);
-        if !self.lock_can_come && self.locked.is_none() {
-            return undo;
+        match self.locked {
+            Some(reason) => undo.blocked(reason.clone()),
+            None => undo,
         }
-        undo.locked_when(
-            self.locked.is_some(),
-            self.locked.unwrap_or(&UNDO_WAITS_FOR_DRAFT).clone(),
-        )
     }
 }
 
@@ -3328,15 +3334,23 @@ fn visit_folders(root: &Path, path: &Path, folders: &mut Vec<String>) {
     }
 }
 
+pub fn package_path_problem(path: &Path, name: &str, namespace: &str) -> Option<&'static str> {
+    if name.trim().is_empty() {
+        Some("Type a name first.")
+    } else if namespace == "dnd2024" {
+        Some("Dnd2024 is reserved. Choose another package name.")
+    } else if !content::resource_key(&format!("{namespace}:library")) {
+        Some("Choose a package name with letters and numbers, such as My Homebrew.")
+    } else if !path.is_absolute() {
+        Some("Enter an absolute path for the parent folder.")
+    } else {
+        None
+    }
+}
+
 pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
-    if !path.is_absolute()
-        || name.trim().is_empty()
-        || namespace == "dnd2024"
-        || !content::resource_key(&format!("{namespace}:library"))
-    {
-        return Err(
-            "Enter a name, a new absolute folder path, and a namespace such as my_homebrew.".into(),
-        );
+    if let Some(problem) = package_path_problem(path, name, namespace) {
+        return Err(problem.into());
     }
     fs::create_dir(path).map_err(splat_content::file_fault::on_make_folder(path))?;
     let text = note_text(name.trim(), "package", Some(namespace));

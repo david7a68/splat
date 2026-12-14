@@ -1,7 +1,7 @@
 //! The Setup phase: the title, Roll NPCs
 //! and Begin combat with its reason, Add to fight and Undo; each participant's row with its
-//! initiative, Roll, tie moves, place, Absent and menu; the message footer; Close run.
-use super::{Side, on_command, on_run, panel, plain, roster, save_status};
+//! initiative, Roll, tie moves, place, Absent and menu; the message footer; Close fight.
+use super::{Side, on_command, on_run, panel, plain, roster};
 use crate::encounter_run::{Command, Panel, Participant, Run, start, view};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -10,7 +10,7 @@ use gpui::{
     div, prelude::*, px,
 };
 use splat_encounters_ui::encounter_settings::GroupingWords as _;
-use theme::{Density, Type, colors};
+use theme::{Density, Type, TypeFace as _, colors};
 
 /// The Setup phase.
 pub(super) fn render(
@@ -48,7 +48,13 @@ pub(super) fn render(
         .w(width)
         .flex_none()
         .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
-        .child(header(run, root.pages.run.begin_focus.as_ref(), window, cx))
+        .child(header(
+            run,
+            root.pages.run.begin_focus.as_ref(),
+            width,
+            window,
+            cx,
+        ))
         .child(kit::rule())
         .children(roster_faults(run))
         .child(
@@ -64,21 +70,10 @@ pub(super) fn render(
                 )
                 .children(message_footer(run, cx)),
         )
-        .child(kit::rule())
-        .child(
-            kit::h_flex()
-                .pt(theme::XS)
-                .h(px(super::live::FOOTER_HEIGHT))
-                .flex_none()
-                .child(super::footer::close_button(run, "run-close", false, cx))
-                .children(super::footer::sync_party(run, cx))
-                .child(div().flex_1())
-                .child(save_status(run)),
-        )
         .child(kit::layer::room_end());
     let mut page = kit::flex_row().size_full().child(main);
     if !run.hide_panel {
-        let panel = panel::render(root, run, side, arrivals, window, cx);
+        let panel = panel::render(root, run, run.panel, side, arrivals, window, cx);
         page = page.child(div().w(theme::M).flex_none()).child(
             super::side_column(Side::Setup, room, window_width).render(room, panel, window, cx),
         );
@@ -98,11 +93,11 @@ fn message_footer(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> 
     })
 }
 
-/// The header: the title with the ties, Roll NPCs and Begin combat; the line with why Begin
-/// combat waits or who goes first; then Add to fight and Undo.
+/// The header keeps ties on the readiness line so they cannot change the title height.
 fn header(
     run: &Run,
     begin_focus: Option<&gpui::FocusHandle>,
+    width: gpui::Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
@@ -110,22 +105,23 @@ fn header(
     let blocked = run.setup_blocked();
     let default_roll = run.initiative.grouping;
     let tied = run.tied_count();
-    let mut title =
+    let title =
         kit::v_flex()
             .flex_1()
             .min_w_0()
             .child(kit::text::one_line(Type::Title, c.text, "Setup"));
-    if tied > 0 {
+    let ties = (tied > 0).then(|| {
         let words = crate::design::count(tied, "tied", "tied");
-        title = title.child(kit::target(
-            div().child(kit::status(&kit::Status::new(
+        kit::target(
+            kit::status(&kit::Status::new(
                 icons::WARN,
                 words.clone(),
                 c.result.warning,
-            ))),
+            ))
+            .flex_none(),
             words,
-        ));
-    }
+        )
+    });
     let mut modes = kit::MenuButton::new(
         "run-roll-npcs-menu",
         kit::Button::secondary("run-roll-npcs-more", "")
@@ -138,7 +134,7 @@ fn header(
         modes = modes.item(
             kit::MenuItem::new(mode.label())
                 .checked(mode == default_roll)
-                .on_click(on_command(cx, Command::RollNpcs(mode))),
+                .on_click(roll_npcs(cx, mode)),
         );
     }
     let roll = kit::flex_row()
@@ -188,7 +184,7 @@ fn header(
             |i| {
                 format!(
                     "Everyone is ready · {} goes first",
-                    run.state.participants[i].name
+                    run.state.participants[i].shown_name()
                 )
             },
         );
@@ -202,44 +198,55 @@ fn header(
             .child(kit::secondary_text(words).min_w_0())
             .into_any_element()
     };
-    let undo = kit::wrapping_row()
-        .flex_1()
-        .min_w_0()
-        .justify_end()
+    let ready = kit::h_flex()
+        .min_h(Type::Small.line_px() * 2.)
         .gap(theme::S)
-        .when(run.step_count() == 0, |row| {
-            row.child(kit::secondary_text(run.empty_undo_words().to_owned()))
-        })
-        .child(super::undo_button(
-            run,
-            &super::page_scope(),
-            ("run-undo", run.undo_label()),
-            Density::Read,
-            super::on_run_plain(cx, |run| {
-                run.undo();
-                run.return_focus = run.lookup_open;
-            }),
-        ))
-        .child(super::header::redo(run, window, cx));
-    let add = kit::Button::secondary("run-add-to-fight", "Add to fight")
+        .children(ties)
+        .child(div().flex_1().min_w_0().child(ready));
+    // Use the same fitted labels as the live header. Move both history
+    // buttons to the next line when the actions leave too little room.
+    let close = super::footer::close_button(run, "run-close", false, cx).line_start();
+    let add = kit::Button::quiet("run-add-to-fight", "Add to fight")
+        .opens_form()
         .icon(icons::ADD)
         .name("Add to fight")
         .hint("Add an encounter group or a creature (Ctrl+G)")
         .density(Density::Read)
         .selected(run.panel == Panel::Groups && !run.hide_panel)
         .on_click(on_run(cx, |run| run.show_arrivals()));
+    let sync = super::footer::sync_party(run, cx);
+    let action_width =
+        |button: &kit::Button| button.width(window).ceil() - button.hang() + theme::XS;
+    let actions =
+        action_width(&close) + action_width(&add) + sync.as_ref().map_or(px(0.), action_width);
+    let redo = super::header::redo_width(window);
+    let minimum = super::header::empty_undo_min_width(run, window) + redo;
+    let room = if width - actions >= minimum {
+        width - actions
+    } else {
+        width
+    };
+    let undo = kit::h_flex()
+        .flex_1()
+        .min_w(room)
+        .justify_end()
+        .child(super::header::undo(run, room - redo, window, cx));
     kit::v_flex()
         .flex_none()
         .gap(theme::XS)
         .pb(theme::XS)
-        .child(
-            super::header::path(run, cx)
-                .child(div().flex_1())
-                .child(panel::fight_tabs(run, cx)),
-        )
+        .child(super::header::path(run, cx))
         .child(first)
         .child(ready)
-        .child(kit::h_flex().gap(theme::S).child(add).child(undo))
+        .child(
+            kit::wrapping_row()
+                .gap(theme::XS)
+                .child(close)
+                .child(add)
+                .children(sync)
+                .child(undo),
+        )
+        .children(run.close_reason().map(kit::secondary_text))
 }
 
 /// Roll NPCs in a way: the step, then the keyboard goes to the first missing initiative.
@@ -264,7 +271,7 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement 
     let c = colors();
     // Two tie arrows and the menu each take one square icon button.
     let buttons = Density::Read.control() * 3.0;
-    let slots = roster::INITIATIVE_FIELD + buttons + place_width(run) + ABSENT;
+    let slots = roster::INITIATIVE_FIELD + buttons + place_width(run) + HERE;
     let mut column = kit::v_flex().w_full().child(
         kit::flex_row()
             .h(px(28.0))
@@ -292,19 +299,43 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement 
     // Each row's place in the order, worked out once for the list (`None` until every present
     // row has an initiative): a row never scans the roster, so a frame grows with the roster,
     // not with its square.
-    let everyone_set = run
-        .state
-        .participants
-        .iter()
-        .all(|p| !p.present || p.initiative.is_some());
+    let everyone_set = run.state.participants.iter().enumerate().all(|(index, p)| {
+        !p.present
+            || (p.initiative.is_some()
+                && !run
+                    .setup_inputs
+                    .get(&index)
+                    .is_some_and(|value| Run::invalid_total(value)))
+    });
     let mut places = vec![None; run.state.participants.len()];
+    let mut active = 0;
+    let mut shared = std::collections::HashMap::new();
     for (place, &index) in run.state.order.iter().enumerate() {
-        if let Some(slot) = places.get_mut(index) {
-            *slot = Some(place);
+        let row = &run.state.participants[index];
+        if row.present {
+            active += 1;
+            places[index] = Some((place, active));
+            if let Some(key) = row.shared_roll.as_deref() {
+                *shared.entry(key).or_insert(0) += 1;
+            }
         }
     }
     for (index, &place) in places.iter().enumerate() {
-        column = column.child(row(run, index, place, everyone_set, wide, cx));
+        let shared_roll = run.state.participants[index]
+            .shared_roll
+            .as_deref()
+            .and_then(|key| shared.get(key))
+            .is_some_and(|&count| count > 1);
+        let rank = place.filter(|_| everyone_set).map(|(_, rank)| rank);
+        column = column.child(row(
+            run,
+            index,
+            place.map(|(place, _)| place),
+            rank,
+            shared_roll,
+            wide,
+            cx,
+        ));
     }
     column
 }
@@ -344,8 +375,8 @@ fn stats(row: Option<&Participant>) -> gpui::Div {
         }))
 }
 
-/// Keep room for Absent's icon, word, padding and focus ring in both states.
-const ABSENT: gpui::Pixels = px(88.0);
+/// The Here checkbox keeps the same width in both states.
+const HERE: gpui::Pixels = px(88.0);
 
 /// Reserve the widest possible ordinal before anyone rolls, even with absent rows.
 fn place_width(run: &Run) -> gpui::Pixels {
@@ -381,7 +412,8 @@ fn row(
     run: &Run,
     index: usize,
     place: Option<usize>,
-    everyone_set: bool,
+    rank: Option<usize>,
+    shared_roll: bool,
     wide: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -391,7 +423,10 @@ fn row(
             run.panel,
             Panel::Reference | Panel::Conditions | Panel::Record
         );
-    let detail = detail_line(run, p, wide);
+    let mut detail = detail_line(run, p, wide);
+    if shared_roll && p.present {
+        detail.push(("Shared roll".to_owned(), colors().muted));
+    }
     let name = p.name.clone();
     let row_name = format!(
         "{name} · {}",
@@ -475,24 +510,15 @@ fn row(
         .flex()
         .flex_row()
         .children(tie_controls(run, index, place, cx));
-    let place = place
-        .filter(|_| everyone_set && p.present && p.initiative.is_some())
-        .map(|place| view::ordinal(place + 1))
-        .unwrap_or_default();
-    let (word, hint) = view::presence_action(p.present);
+    let place = rank.map(view::ordinal).unwrap_or_default();
     let present = p.present;
-    let absent = kit::Button::quiet(
+    let absent = kit::Checkbox::new(
         ElementId::Name(format!("run-setup-absent-{}", p.key).into()),
-        word,
+        "Here",
+        present,
     )
-    .icon(icons::ABSENT)
-    .plain()
-    .density(Density::Scan)
-    .name(format!("{word}: {name}"))
-    .hint(hint)
-    .selected(!present)
+    .name(format!("Here: {name}"))
     .on_click(on_command(cx, Command::Presence(index, !present)));
-    let expanded = run.setup_expanded == Some(index);
     let mut menu = kit::MenuButton::icon(
         row_menu_id(&p.key),
         kit::IconButton::new(
@@ -578,20 +604,23 @@ fn row(
             );
         }
     }
-    let mode_item = kit::MenuItem::new(if expanded {
-        "Hide NPC and roll mode"
-    } else {
-        "Change NPC and roll mode"
-    });
-    let mode_item = if p.npc {
-        mode_item.rule_before()
-    } else {
-        mode_item
-    };
-    let menu = menu.item(mode_item.on_click(on_run(cx, move |run| {
-        run.setup_expanded = if expanded { None } else { Some(index) };
-        run.return_focus = run.lookup_open;
-    })));
+    let npc = p.npc;
+    menu = menu.item(
+        kit::MenuItem::new("NPC")
+            .rule_before()
+            .checked(npc)
+            .on_click(on_command(cx, Command::Npc(index, !npc))),
+    );
+    for mode in [-1_i8, 0, 1] {
+        let item = kit::MenuItem::new(crate::encounter_run::mode_label(mode))
+            .checked(mode == p.initiative_mode)
+            .on_click(on_command(cx, Command::RollMode(index, mode)));
+        menu = menu.item(if mode == -1 {
+            item.heading_before("Initiative roll")
+        } else {
+            item
+        });
+    }
     let line = kit::h_flex()
         .w_full()
         .pt(theme::XS)
@@ -610,53 +639,28 @@ fn row(
                 .child(kit::secondary_text(place.clone())),
             format!("Place of {name}: {place}"),
         ))
-        .child(div().w(ABSENT).flex_none().child(absent))
-        .child(menu);
+        .child(div().w(HERE).flex_none().child(absent))
+        .child(
+            div()
+                .relative()
+                .child(kit::layer::body_height_start(theme::M))
+                .child(menu)
+                .child(kit::layer::room_end()),
+        );
     let mut context = gpui::KeyContext::default();
     context.set(ROW_KEY, p.key.clone());
-    let mut block = kit::v_flex()
+    let opener = row_menu_id(&p.key);
+    let block = kit::v_flex()
         .key_context(context)
         .w_full()
         .relative()
         .when(selected, kit::selected_look)
+        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+            kit::menu::open_popup(opener.clone(), window, cx);
+            cx.stop_propagation();
+        })
         .child(line)
         .child(detail);
-    if expanded {
-        let npc = p.npc;
-        let mode = p.initiative_mode;
-        let modes = [-1_i8, 0, 1];
-        block = block.child(
-            kit::h_flex()
-                .gap(theme::M)
-                .pl(theme::S)
-                .pb(theme::XS)
-                .child(
-                    kit::Checkbox::new(
-                        ElementId::Name(format!("run-setup-npc-{}", p.key).into()),
-                        "NPC",
-                        npc,
-                    )
-                    .on_click(on_command(cx, Command::Npc(index, !npc))),
-                )
-                .child(
-                    kit::Dropdown::keyed(
-                        ElementId::Name(format!("run-setup-mode-{}", p.key).into()),
-                        format!("Initiative roll for {name}"),
-                        modes.map(|m| (m, crate::encounter_run::mode_label(m))),
-                        Some(mode),
-                    )
-                    .width(px(170.0))
-                    .density(Density::Read)
-                    .on_select(kit::on_edit(cx, move |root, &picked| {
-                        if let Some(run) = root.app.encounters.run_mut()
-                            && picked != mode
-                        {
-                            run.run_command(Command::RollMode(index, picked));
-                        }
-                    })),
-                ),
-        );
-    }
     block.child(kit::rule()).into_any_element()
 }
 
@@ -711,7 +715,11 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
     let p = &run.state.participants[index];
     let typed = run.setup_inputs.get(&index).cloned();
     let value = match typed {
-        Some(text) if crate::design::parse_signed(&text) == p.initiative => text,
+        Some(text)
+            if Run::invalid_total(&text) || crate::design::parse_signed(&text) == p.initiative =>
+        {
+            text
+        }
         _ => p.initiative.map_or_else(String::new, |n| n.to_string()),
     };
     let focus = run.focus_field == Some(index);
@@ -729,17 +737,24 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
             .focus(focus)
             .on_change(kit::on_edit(cx, move |root, words: &str| {
                 if let Some(run) = root.app.encounters.run_mut() {
-                    let text = super::number_text(words);
+                    let text = words.to_owned();
                     let parsed = crate::design::parse_signed(&text);
                     run.setup_inputs.insert(index, text);
                     run.focus_field = None;
-                    if parsed != run.state.participants[index].initiative {
+                    if !Run::invalid_total(words)
+                        && parsed != run.state.participants[index].initiative
+                    {
                         run.run_command(Command::Initiative(index, parsed));
                     }
                 }
             }))
             .on_enter(plain(cx, move |root, _, cx| {
-                if let Some(run) = root.app.encounters.run_mut() {
+                if let Some(run) = root.app.encounters.run_mut()
+                    && !run
+                        .setup_inputs
+                        .get(&index)
+                        .is_some_and(|value| Run::invalid_total(value))
+                {
                     run.initiative_entered(index);
                 }
                 cx.notify();
@@ -762,11 +777,11 @@ fn tie_controls(
     };
     let p = &run.state.participants[index];
     let mut controls = Vec::new();
-    for (allowed, icon, destination, relation) in [
-        (up, icons::MOVE_UP, position.saturating_sub(1), "before"),
-        (down, icons::MOVE_DOWN, position + 1, "after"),
+    for (destination, icon, relation) in [
+        (up, icons::MOVE_UP, "before"),
+        (down, icons::MOVE_DOWN, "after"),
     ] {
-        if allowed {
+        if let Some(destination) = destination {
             let name = format!(
                 "Move {} {relation} {}",
                 p.name, run.state.participants[run.state.order[destination]].name

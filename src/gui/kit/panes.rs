@@ -42,8 +42,9 @@ pub struct Pane {
     footer: Vec<AnyElement>,
     scroll: BodyScroll,
     padded: bool,
-    /// The find in the pane's text: its bar above the scroll (`find`).
-    find: Option<(super::FindHandle, SharedString)>,
+    /// The find in the pane's text. A placeholder asks for a bar above the scroll.
+    /// Without it, the host swaps its own header for the bar.
+    find: Option<(super::FindHandle, Option<SharedString>)>,
     /// The Undo scope it is the surface of (`scope`).
     scope: Option<super::UndoScope>,
 }
@@ -94,7 +95,14 @@ impl Pane {
     /// part of the window with no search field, opens its bar above the scroll, with
     /// `placeholder` as its faint words. The text's documents take the same handle.
     pub fn find(mut self, find: &super::FindHandle, placeholder: impl Into<SharedString>) -> Self {
-        self.find = Some((find.clone(), placeholder.into()));
+        self.find = Some((find.clone(), Some(placeholder.into())));
+        self
+    }
+
+    /// Route Ctrl+F to this pane without adding a new row above the content.
+    /// The host draws a `FindBar` in place of one of its existing controls.
+    pub fn find_in_header(mut self, find: &super::FindHandle) -> Self {
+        self.find = Some((find.clone(), None));
         self
     }
 
@@ -124,7 +132,7 @@ impl ParentElement for Pane {
 }
 
 impl RenderOnce for Pane {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let body = v_flex().w_full().children(self.body);
         let body_id = ElementId::NamedChild(
             std::sync::Arc::new(self.id.clone()),
@@ -147,7 +155,7 @@ impl RenderOnce for Pane {
             BodyScroll::Fixed => body.size_full().into_any_element(),
             BodyScroll::Column => super::scroll::scroll_column(body_id, body).into_any_element(),
             BodyScroll::Tracked(handle) | BodyScroll::Ruled(handle) => {
-                super::scroll::scroll_column_with(body_id, &handle, body).into_any_element()
+                super::scroll::reading(body_id, &handle, body, true, window, cx).into_any_element()
             }
         };
         let find = self.find.map(|(find, placeholder)| {
@@ -155,7 +163,7 @@ impl RenderOnce for Pane {
                 std::sync::Arc::new(self.id.clone()),
                 SharedString::new_static("find"),
             );
-            let bar = super::FindBar::new(id, &find).placeholder(placeholder);
+            let bar = placeholder.map(|words| super::FindBar::new(id, &find).placeholder(words));
             (find, bar)
         });
         let (find, bar) = find.unzip();
@@ -179,7 +187,7 @@ impl RenderOnce for Pane {
                     .child(find.region())
             })
             .when_some(self.header, |pane, header| pane.child(header))
-            .children(bar)
+            .children(bar.flatten())
             .child(
                 div()
                     .relative()

@@ -60,6 +60,11 @@ impl Kept {
         self.prune(slot);
     }
 
+    /// Locate a ticket at a press, including a result shown on another note.
+    pub(super) fn get_by(&self, ticket: &Ticket) -> Option<Shown<'_, ReaderResult>> {
+        self.stores.values().find_map(|store| store.get_by(ticket))
+    }
+
     /// The results of `campaign` that `ends` names end (a rare event: a repair).
     pub(super) fn end_where(
         &mut self,

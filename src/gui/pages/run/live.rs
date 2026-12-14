@@ -4,13 +4,10 @@ use super::{Side, dock, footer, header, on_run, panel, roster};
 use crate::encounter_run::{Panel, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
+    div, prelude::*, px,
 };
 use theme::{Density, Type, colors};
-
-/// The footer's height.
-pub(super) const FOOTER_HEIGHT: f32 = 28.0 + 7.0;
 
 #[cfg(test)]
 thread_local! {
@@ -21,10 +18,11 @@ thread_local! {
 /// The Running phase.
 pub(super) fn render(
     root: &mut SplatRoot,
+    room: Pixels,
+    reading: Option<Pixels>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let room = super::page_width(root, window, cx);
     let window_width = window.viewport_size().width;
     let height = window.viewport_size().height - theme::S * 2.0;
     let side = super::side_width(Side::Live, room, window_width, cx);
@@ -35,10 +33,6 @@ pub(super) fn render(
         .encounters
         .run_mut()
         .is_some_and(|run| std::mem::take(&mut run.scroll_to_selected));
-    // Docking Lookup or arming a roll can shrink the roster without resizing
-    // the window. Reveal the selected row once the new bounds have landed.
-    let actual = px(root.pages.run.roster_box.get());
-    let resized = root.pages.run.roster_room.replace(actual) != Some(actual);
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };
@@ -94,13 +88,16 @@ pub(super) fn render(
     } else {
         plan.room
     };
+    // Opening Lookup or arming a roll can cost the roster its last line.
+    // Count the overflow label immediately, before the scroll handle has the
+    // new bounds. It can first appear without changing the outer box at all.
+    let resized = root.pages.run.roster_room.replace(px(list_height)) != Some(px(list_height));
     if (scroll || resized)
         && let Some(&(top, bottom, _)) = spans.iter().find(|(.., index)| *index == run.key_row())
     {
         // The next row too when it follows, so the DM sees who is coming; past a margin at
         // each end, so neither row is cut.
-        let shown = f32::from(handle.bounds().size.height);
-        let shown = if shown > 1.0 { shown } else { list_height };
+        let shown = list_height;
         let bottom = next_up
             .and_then(|next| spans.iter().find(|(.., index)| *index == next))
             .filter(|(next_top, next_bottom, _)| {
@@ -165,6 +162,9 @@ pub(super) fn render(
                 cx,
             ))
             .child(roster::labels(&plan, order.len()))
+            // A long participant menu may use the roster header above the scroll
+            // view, while staying clear of the scroll bar and panel splitter.
+            .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
             .child(
                 kit::v_flex()
                     .relative()
@@ -229,57 +229,30 @@ pub(super) fn render(
                         )
                     }),
             )
+            .child(kit::layer::room_end())
             .when(hide_panel, |page| {
                 page.child(kit::layer::room_start(px(0.0)))
                     .child(panel::compact_actions(run, roster_width, window, cx))
                     .child(kit::layer::room_end())
             })
-            .when(matches!(run.panel, Panel::Log | Panel::Encounter), |page| {
-                let scroll =
-                    root.pages
-                        .run
-                        .panel_scroll(&panel::body_id(run, run.panel, run.selected));
-                let (title, body) = if run.panel == Panel::Log {
-                    ("Combat log", panel::log(run, cx))
-                } else {
-                    ("Encounter prep", panel::prep(run, Some(&scroll), cx))
-                };
-                page.child(
-                    kit::v_flex()
-                        .flex_none()
-                        .h(height * 0.32)
-                        .child(kit::rule())
-                        .child(
-                            kit::h_flex()
-                                .justify_between()
-                                .child(kit::text(Type::Heading, colors().text, title))
-                                .child(
-                                    kit::IconButton::new(
-                                        "run-close-reference",
-                                        icons::CLOSE,
-                                        "Close reference",
-                                    )
-                                    .on_click(on_run(cx, |run| run.panel = Panel::Reference)),
-                                ),
-                        )
-                        .child(kit::scroll::scroll_column_with(
-                            "run-reference",
-                            &scroll,
-                            body,
-                        )),
-                )
-            })
             .when(hide_panel, |page| {
-                page.child(dock::render(run, roster_width, cx))
-                    .child(dock::dice(run, cx))
-            })
-            .when(run.ending, |page| page.child(footer::live(run, cx)));
+                page.child(dock::render(run, Panel::Reference, roster_width, cx))
+            });
     let mut page = kit::flex_row().size_full().child(main);
     if !hide_panel {
-        let panel = panel::render(root, run, side, arrivals, window, cx);
+        let card = match run.panel {
+            Panel::Log | Panel::Encounter if reading.is_some() => Panel::Reference,
+            panel => panel,
+        };
+        let panel = panel::render(root, run, card, side, arrivals, window, cx);
         page = page.child(div().w(theme::M).flex_none()).child(
             super::side_column(Side::Live, room, window_width).render(room, panel, window, cx),
         );
+        if let Some(width) = reading {
+            page = page
+                .child(div().w(theme::M).flex_none())
+                .child(panel::reading_column(root, run, width, height, cx));
+        }
     }
     page.into_any_element()
 }

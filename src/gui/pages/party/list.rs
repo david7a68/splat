@@ -17,7 +17,7 @@ const ROW_PORTRAIT: Pixels = px(38.0);
 /// gives each value with its whole name, so the keyboard reaches the words (`row`).
 const COMPARE: [(&str, &str); 3] = [
     ("PP", "Passive Perception"),
-    ("INS", "Passive Insight"),
+    ("Ins", "Passive Insight"),
     ("DC", "Spell save DC"),
 ];
 const STAT_WIDTH: Pixels = px(32.0);
@@ -41,13 +41,21 @@ pub(super) fn list(
 ) -> AnyElement {
     let c = colors();
     let wide = width >= COMPARE_FROM;
-    let label = |words: &'static str| kit::text(Type::Label, c.muted, words);
+    // Match the Session bar's spelling and case, including `Ins`.
+    let label = |words: &'static str| kit::secondary_text(words);
     // Match the key list's focus frame, scroll lane and row padding.
     let mut header = kit::h_flex()
         .h(MIN_TARGET)
         .pl(S + FOCUS_WIDTH)
         .pr(S + FOCUS_WIDTH + SCROLL_BAR_WIDTH)
-        .child(div().flex_1().child(label("NAME")));
+        .child(div().flex_1().child(label("Name")))
+        .child(kit::target(
+            kit::h_flex()
+                .w(HP_WIDTH)
+                .justify_center()
+                .child(label("HP")),
+            "party-compare-HP",
+        ));
     for (word, whole) in [("AC", "Armor class")]
         .into_iter()
         .chain(COMPARE.into_iter().take(if wide { 3 } else { 1 }))
@@ -78,7 +86,6 @@ pub(super) fn list(
         let heading = kit::target(heading, format!("party-compare-{word}"));
         header = header.child(stat(kit::target(heading, whole)));
     }
-    let header = header.child(kit::h_flex().w(HP_WIDTH).justify_end().child(label("HP")));
     let party = &root.app.party;
     let reader = &party.reader;
     // One member is open: a member made by hand, else a linked member's sheet.
@@ -86,8 +93,52 @@ pub(super) fn list(
     let unsaved = party.by_hand.unsaved();
     let selected = party.selected_sheet().filter(|_| !reader.inventory.open());
     let mut rows = Vec::new();
+    let connected = root.app.settings.campaign_session().1.is_some();
     for member in &reader.members {
-        let record = reader.sheet(&member.id);
+        use splat_party::combat_sync::SyncState;
+        let record = splat_party_page::most_recent_sheet(party, &member.id);
+        let sync = party.combat_for(&member.id);
+        let state = sync.map_or(SyncState::Off, |sync| sync.state());
+        let stale = |word: &str| {
+            let age = record
+                .map(|r| format!(" · {}", splat_party::party::record_age(r)))
+                .unwrap_or_default();
+            kit::Status::new(icons::ERROR, format!("{word}{age}"), c.result.error)
+        };
+        let attention = if reader.errors.contains_key(&member.id) {
+            Some(stale("Read failed"))
+        } else if sync.is_some_and(|sync| sync.enabled && sync.error.is_some()) {
+            Some(stale(
+                crate::encounter_run::view::sync_status(SyncState::Error).word,
+            ))
+        } else if reader.conflicts.contains_key(&member.id) {
+            Some(kit::Status::new(
+                icons::WARN,
+                "Local edits",
+                c.result.warning,
+            ))
+        } else {
+            match state {
+                SyncState::Off
+                    if connected
+                        && party.combat_sync()
+                        && record.is_some_and(|record| record.source.raw["canEdit"] == false) =>
+                {
+                    Some(kit::Status::of(&crate::encounter_run::view::sync_status(
+                        SyncState::ReadOnly,
+                    )))
+                }
+                SyncState::Matching | SyncState::Off => None,
+                SyncState::NotSent => Some(kit::Status::new(
+                    icons::DRAFT,
+                    splat_party::combat_sync::UNSENT_SHEET_CHANGES,
+                    c.document.unsaved,
+                )),
+                _ => Some(kit::Status::of(&crate::encounter_run::view::sync_status(
+                    state,
+                ))),
+            }
+        };
         let from_fights = record.and_then(|record| party.tonight_values(record));
         let level = record.map(|r| r.character.level).or(member.level);
         let classes = record.map_or_else(String::new, |r| {
@@ -105,7 +156,7 @@ pub(super) fn list(
                 splat_party::party_sync::portrait_path(reader.local_scope()?, record)
             }),
             summary: if record.is_none() {
-                "No local copy yet".to_owned()
+                super::sheet::missing_sheet(connected).to_owned()
             } else {
                 splat_party_page::classes_and_level(&classes, level)
             },
@@ -117,10 +168,7 @@ pub(super) fn list(
             ac: record.and_then(|r| r.stat("armor_class")),
             temp: from_fights.map_or_else(|| record.map_or(0, |r| r.initial.temporary_hp), |v| v.1),
             conditions: record.map_or_else(Vec::new, splat_party::party::sheet_conditions),
-            local_edits: reader.conflicts.contains_key(&member.id)
-                || party.combat_for(&member.id).is_some_and(|sync| {
-                    sync.state() == splat_party::combat_sync::SyncState::Conflict
-                }),
+            attention,
             guest: false,
             manual: false,
             selected: selected == Some(member.id.as_str()),
@@ -130,11 +178,8 @@ pub(super) fn list(
     }
     for member in party.by_hand.members() {
         let facts = &member.facts;
-        let from_fights = party
-            .tonight
-            .as_ref()
-            .and_then(|carry| carry.values.get(&member.id).copied());
-        let known = |n: Option<i64>| n.map_or_else(|| "—".to_owned(), |n| n.to_string());
+        let from_fights = party.manual_fight_hp(member.id);
+        let known = splat_party::party_bar::known;
         let data = RowData {
             id: member.id.to_string(),
             name: facts.name.clone(),
@@ -150,7 +195,7 @@ pub(super) fn list(
             ac: facts.armor_class,
             temp: from_fights.map_or(0, |(_, temp)| temp),
             conditions: Vec::new(),
-            local_edits: false,
+            attention: None,
             guest: member.guest,
             manual: !reader.members.is_empty(),
             selected: hand_selected == Some(member.id),
@@ -158,30 +203,29 @@ pub(super) fn list(
         };
         rows.push(data);
     }
-    let shared = root.app.settings.campaign_session().1.is_some() && reader.local_scope().is_some();
+    let shared = connected && reader.local_scope().is_some();
     let count = rows.len() + usize::from(shared);
     let inventory = reader.inventory.open();
     let summary = reader.inventory.count().map_or_else(
         || "D&D Beyond".to_owned(),
         |n| {
             let bags = reader.inventory.containers();
-            let stacks = n - bags;
-            let summary = if stacks == 1 {
-                "1 stack".into()
-            } else {
-                format!("{stacks} stacks")
-            };
-            match bags {
-                0 => summary,
-                1 => format!("{summary} · 1 container"),
-                _ => format!("{summary} · {bags} containers"),
+            if n == 0 {
+                return "Empty".to_owned();
             }
+            [
+                crate::design::count(n - bags, "item", "items"),
+                crate::design::count(bags, "container", "containers"),
+            ]
+            .into_iter()
+            .filter(|label| !label.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
         },
     );
-    let open = rows
-        .iter()
-        .find(|data| data.selected)
-        .map(|data| data.id.clone())
+    let opened_row = rows.iter().position(|data| data.selected);
+    let open = opened_row
+        .map(|at| rows[at].id.clone())
         .or_else(|| inventory.then(|| "inventory".to_owned()));
     // A party is small (exempt from the scale rules): its index is built with its rows.
     let index = std::rc::Rc::new(kit::RowIndex::new(
@@ -219,6 +263,14 @@ pub(super) fn list(
     )
     .start_at(open)
     .rows(move |_| index.clone(), commands);
+    // History and a jump from another page open a sheet without clicking its row.
+    // Set its keyboard position by id before the first arrow, just as a row press does.
+    if root.pages.party.sheet_open
+        && keys.active(root).is_none()
+        && let Some(at) = opened_row
+    {
+        keys.set_active(root, at);
+    }
     let row_keys = keys.clone();
     let list = keys.fill(
         "party_members_list",
@@ -264,7 +316,7 @@ pub(super) fn list(
     );
     kit::v_flex()
         .size_full()
-        .pr(crate::gui::theme::M)
+        .pr(M)
         .child(header)
         .child(kit::rule())
         .child(div().flex_1().min_h_0().child(list))
@@ -294,8 +346,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
                 cx.notify();
             },
         )
-        .blocked(unsaved.then_some(SAVE_OR_DISCARD))
-        .destructive(),
+        .blocked(unsaved.then_some(SAVE_OR_DISCARD)),
     ]
 }
 
@@ -315,7 +366,7 @@ struct RowData {
     ac: Option<i64>,
     temp: i64,
     conditions: Vec<String>,
-    local_edits: bool,
+    attention: Option<kit::Status>,
     guest: bool,
     /// Mark manually added members when both sources share the roster.
     manual: bool,
@@ -343,17 +394,20 @@ fn row(
         ac,
         temp,
         conditions,
-        local_edits,
+        attention,
         guest,
         manual,
         selected,
         unsaved,
     } = data;
-    let compared = if compare[2] == "—" {
-        format!("Insight {}", compare[1])
-    } else {
-        format!("Insight {} · DC {}", compare[1], compare[2])
-    };
+    let compared = compare
+        .iter()
+        .zip(COMPARE)
+        .skip(1)
+        .filter(|(value, _)| !matches!(value.as_str(), "—" | "?"))
+        .map(|(value, (word, _))| format!("{word} {value}"))
+        .collect::<Vec<_>>()
+        .join(" · ");
     let compared_whole = compare
         .iter()
         .zip(COMPARE)
@@ -361,12 +415,20 @@ fn row(
         .map(|(value, (_, whole))| format!("{whole} {value}"))
         .collect::<Vec<_>>()
         .join(" · ");
-    let known = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    let known = splat_party::party_bar::known;
+    let temporary = if temp > 0 {
+        format!(" · Temp HP {temp}")
+    } else {
+        String::new()
+    };
     let name = format!(
-        "{member_name}{}{}{} · {summary} · {compared_whole} · HP {} · AC {}{}",
+        "{member_name}{}{}{} · {summary} · HP {}{temporary} · AC {} · {compared_whole}{}",
         if guest { " · Guest" } else { "" },
         if manual { " · Made by hand" } else { "" },
-        if local_edits { " · Local edits" } else { "" },
+        attention
+            .as_ref()
+            .map(|s| format!(" · {}", s.word))
+            .unwrap_or_default(),
         splat_party::combat_sync::fraction(known(hp), known(max_hp)),
         known(ac),
         conditions
@@ -379,54 +441,54 @@ fn row(
     let mut detail = kit::h_flex()
         .flex_none()
         .whitespace_nowrap()
-        .child(kit::secondary_text(summary));
+        .children(attention.as_ref().map(kit::status))
+        .when(attention.is_none() || wide, |line| {
+            line.when(attention.is_some(), |line| {
+                line.child(kit::secondary_text(" · "))
+            })
+            .child(kit::secondary_text(summary))
+        });
     if guest {
         detail = detail
             .child(kit::secondary_text(" · "))
             .child(status(kit::Status::new(icons::PARTY, "Guest", c.muted)));
     }
-    if local_edits {
-        detail = detail
-            .child(kit::secondary_text(" · "))
-            .child(status(kit::Status::new(
-                icons::DRAFT,
-                "Local edits",
-                c.document.unsaved,
-            )));
-    }
+    // Use one line for all conditions. A missing stat adds neither words nor a separator.
+    let mut extra = kit::h_flex().whitespace_nowrap();
+    let mut has_words = wide;
+    let info = if wide { &mut detail } else { &mut extra };
+    let mut add = |part: AnyElement| {
+        if has_words {
+            info.extend([kit::secondary_text(" · ").into_any_element()]);
+        }
+        info.extend([part]);
+        has_words = true;
+    };
     match crate::design::hp_state(hp, max_hp) {
         crate::design::HpState::Bloodied => {
-            detail = detail
-                .child(kit::secondary_text(" · "))
-                .child(status(kit::Status::new(
-                    icons::BLOODIED,
-                    "Bloodied",
-                    c.hp.bloodied,
-                )));
+            add(status(kit::Status::new(
+                icons::BLOODIED,
+                "Bloodied",
+                c.hp.bloodied,
+            )));
         }
         crate::design::HpState::Zero => {
-            detail = detail.child(kit::text(Type::Small, c.hp.zero, " · 0 HP"));
+            add(kit::text(Type::Small, c.hp.zero, "0 HP").into_any_element());
         }
         _ => {}
     }
-    // On compact rows the comparison line has more room for conditions and source.
-    let mut extra = kit::h_flex()
-        .whitespace_nowrap()
-        .child(kit::secondary_text(compared));
-    let info = if wide { &mut detail } else { &mut extra };
-    if manual {
-        info.extend([
-            kit::secondary_text(" · ").into_any_element(),
-            status(kit::Status::new(icons::EDIT, "Made by hand", c.muted)),
-        ]);
-    }
     for condition in &conditions {
-        info.extend([kit::text(
-            Type::Small,
-            c.participant.condition,
-            format!(" · {condition}"),
-        )
-        .into_any_element()]);
+        add(kit::text(Type::Small, c.participant.condition, condition.clone()).into_any_element());
+    }
+    if !wide && !compared.is_empty() {
+        add(kit::secondary_text(compared).into_any_element());
+    }
+    if manual {
+        add(status(kit::Status::new(
+            icons::EDIT,
+            "Made by hand",
+            c.muted,
+        )));
     }
     let stats = kit::h_flex()
         .flex_none()
@@ -437,30 +499,30 @@ fn row(
                 .take(if wide { 3 } else { 1 })
                 .map(|value| stat(kit::text(Type::Numeral, c.muted, value))),
         );
-    // The compare columns and AC on the name's line, and the detail line under them, as wide as
-    // the row less HP and `M` before it, so a long detail ("Bloodied · Poisoned") is whole.
+    // The detail line runs under all numbers, so a long detail ("Bloodied · Poisoned") is whole.
     let detail_name = format!("{member_name} detail");
     let detail = kit::target(
         kit::flex_row()
             .overflow_hidden()
-            .mr(M - S)
             .child(kit::target(detail, format!("{detail_name} words"))),
         detail_name,
     );
-    let mut readout = kit::flex_row().items_baseline().gap(S);
+    let mut readout = kit::flex_row()
+        .items_baseline()
+        .gap(S)
+        .child(kit::hp::readout(
+            hp,
+            max_hp,
+            Type::NumeralLarge,
+            Type::Numeral,
+        ));
     if temp > 0 {
         readout = readout.child(kit::hp::temp(temp, Type::Numeral));
     }
-    readout = readout.child(kit::hp::readout(
-        hp,
-        max_hp,
-        Type::NumeralLarge,
-        Type::Numeral,
-    ));
     let hp_cell = kit::v_flex()
         .w(HP_WIDTH)
         .flex_none()
-        .items_end()
+        .items_center()
         .gap(XS)
         .child(readout)
         .child(kit::hp::bar(hp, max_hp, temp, px(86.0)));
@@ -497,12 +559,14 @@ fn row(
                         .when(unsaved, |line| {
                             line.child(div().mr(S).child(kit::unsaved_mark("party-row-unsaved")))
                         })
+                        .child(kit::target(hp_cell, format!("{member_name} HP")))
                         .child(stats),
                 )
                 .child(detail)
-                .when(!wide, |column| column.child(extra.overflow_hidden())),
-        )
-        .child(hp_cell.ml(-S));
+                .when(!wide && has_words, |column| {
+                    column.child(extra.overflow_hidden())
+                }),
+        );
     div()
         .border_b(crate::gui::theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)

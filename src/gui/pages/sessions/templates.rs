@@ -1,6 +1,6 @@
 //! The templates view (`Sessions::templates_view`): the list of templates beside the shown one
 //! (a built-in template read-only with `Customize`; a campaign template in an editor that saves
-//! after a pause, with its menu's `Delete`), and the New template form.
+//! after a pause, with `Delete`), and the New template form.
 use super::footer;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -27,7 +27,8 @@ pub(super) fn render(
     }
     let editor = editor(root, template, window, cx);
     if narrow {
-        let back = kit::Button::quiet("templates-all", "All templates")
+        let back = kit::Button::quiet("templates-all", "Templates")
+            .name("All templates")
             .icon(icons::HISTORY_BACK)
             .on_click(kit::clicked(cx, |root| {
                 root.app.sessions.gv_set_templates_list_only(true);
@@ -138,7 +139,7 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
 }
 
 /// What a template's row does from its keys and its menu: a campaign template's `Delete` (or
-/// `Go back to built-in`), as its editor's menu offers it, with its Undo.
+/// `Go back to built-in`), as its editor offers it, with its Undo.
 fn commands(root: &mut SplatRoot, name: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let Some(word) = root.app.sessions.gv_template_delete_word(name) else {
         return Vec::new();
@@ -149,19 +150,16 @@ fn commands(root: &mut SplatRoot, name: &str) -> Vec<kit::RowCommand<SplatRoot>>
         return Vec::new();
     };
     let name = name.to_owned();
-    vec![
-        kit::RowCommand::keyed(
-            kit::RowAction::Delete,
-            word,
-            move |root: &mut SplatRoot, _, cx| {
-                root.app
-                    .sessions
-                    .gv_delete_template_row(&name, read.clone());
-                cx.notify();
-            },
-        )
-        .destructive(),
-    ]
+    vec![kit::RowCommand::keyed(
+        kit::RowAction::Delete,
+        word,
+        move |root: &mut SplatRoot, _, cx| {
+            root.app
+                .sessions
+                .gv_delete_template_row(&name, read.clone());
+            cx.notify();
+        },
+    )]
 }
 
 /// The shown template, or the New template form; the template's results in its footer.
@@ -182,20 +180,7 @@ fn editor(
             .min_h(Density::Scan.control())
             .child(kit::text(Type::Section, c.text, template.name.clone()).flex_1());
         let words: AnyElement = if let Some((path, now, state, word)) = template.file {
-            let status = crate::sessions::page::Sessions::gv_template_status(&state);
-            line = line.child(kit::status(&kit::Status::of(&status))).child(
-                kit::MenuButton::new(
-                    "template-more",
-                    kit::Button::quiet("template-more-button", "More")
-                        .name(format!("More actions for {}", template.name)),
-                )
-                .item(kit::MenuItem::new(word).on_click(kit::clicked(
-                    cx,
-                    |root| {
-                        root.app.sessions.gv_delete_template();
-                    },
-                ))),
-            );
+            let status = crate::sessions::page::Sessions::note_state_status(&state);
             let id = id(format!("template-text-{}", path.display()));
             let handle = window
                 .use_keyed_state(id.clone(), cx, |window, cx| {
@@ -207,6 +192,29 @@ fn editor(
                 handle.follow(&now, window, cx);
                 handle.focus(window, cx);
             }
+            let source = handle.is_source(cx);
+            let toggle = handle.clone();
+            let deleting = path.clone();
+            line = line
+                .flex_wrap()
+                .child(kit::status(&kit::Status::of(&status)))
+                .child(
+                    kit::Button::quiet(
+                        "template-source",
+                        if source { "Formatted" } else { "Source" },
+                    )
+                    .hint("Switch between Source and Formatted (Ctrl+E)")
+                    .on_click(move |_, window, cx| {
+                        toggle.focus(window, cx);
+                        toggle.toggle_source(window, cx);
+                    }),
+                )
+                .child(
+                    kit::Button::quiet("template-delete", word)
+                        .on_click(kit::clicked(cx, move |root| {
+                            root.app.sessions.gv_delete_shown_template(&deleting)
+                        })),
+                );
             let path = Rc::<std::path::Path>::from(path);
             let edited = path.clone();
             let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
@@ -251,13 +259,16 @@ fn editor(
             .into_any_element()
         } else {
             let read_only = kit::Status::new(icons::READ_ONLY, "Read-only", c.document.read_only);
-            line = line.child(kit::status(&read_only)).child(
-                kit::Button::secondary("template-customize", "Customize")
-                    .name("Customize this template")
-                    .on_click(kit::clicked(cx, |root| {
-                        root.app.sessions.gv_customize_template();
-                    })),
-            );
+            line = line
+                .max_w(theme::READER_MEASURE)
+                .child(kit::status(&read_only))
+                .child(
+                    kit::Button::secondary("template-customize", "Customize")
+                        .name("Customize this template")
+                        .on_click(kit::clicked(cx, |root| {
+                            root.app.sessions.gv_customize_template();
+                        })),
+                );
             kit::scroll_column(
                 "template-built-in",
                 div().max_w(theme::READER_MEASURE).child(
@@ -296,6 +307,11 @@ fn editor(
         .into_any_element()
 }
 
+fn create_template(root: &mut SplatRoot) {
+    root.app.sessions.gv_create_template();
+    root.pages.sessions.focus_template = !root.app.sessions.gv_new_template_open();
+}
+
 /// `New template`: its name, Create template and Cancel.
 fn new_template(name: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let entity = cx.entity().downgrade();
@@ -308,15 +324,13 @@ fn new_template(name: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         }))
         .on_enter(move |_, cx| {
             let _ = entity.update(cx, |root, cx| {
-                root.app.sessions.gv_create_template();
+                create_template(root);
                 cx.notify();
             });
         });
     let create = kit::Button::primary("template-create", "Create template")
         .blocked(blocked)
-        .on_click(kit::clicked(cx, |root| {
-            root.app.sessions.gv_create_template();
-        }));
+        .on_click(kit::clicked(cx, create_template));
     super::form::controls(cx)
         .pl(L - S)
         .w(theme::FORM_WIDTH)
@@ -328,10 +342,13 @@ fn new_template(name: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyEl
             None,
             field,
         ))
-        .child(kit::h_flex().gap(S).child(create).child(
-            kit::Button::quiet("template-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
-                root.app.sessions.gv_cancel_new_template();
-            })),
+        .child(kit::button::form_actions(
+            kit::Button::quiet("template-cancel", "Cancel")
+                .line_start()
+                .on_click(kit::clicked(cx, |root| {
+                    root.app.sessions.gv_cancel_new_template();
+                })),
+            create,
         ))
         .children(blocked.map(|reason| kit::secondary_text(reason).pt(crate::gui::theme::XS)))
         .into_any_element()

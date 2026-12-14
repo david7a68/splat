@@ -7,6 +7,59 @@ use std::time::Duration;
 
 pub(super) const SUBMITTED: Slot<()> = Slot::new("checkpoint-after-action");
 
+/// The rail and close prompt identify each local file and give the same remedy.
+pub(super) fn fault_details(recovery: &crate::recovery::Recovery) -> gpui::Div {
+    use super::{kit, theme};
+    use gpui::{InteractiveElement, ParentElement, Styled, div};
+    use kit::WithTooltip;
+    let mut details = kit::v_flex().min_w_0().gap(theme::S);
+    for fault in recovery.faults() {
+        let (name, key) = if fault.campaign {
+            ("Campaign", "campaign")
+        } else {
+            ("Global", "global")
+        };
+        let words = if fault.writing {
+            "Splat cannot save its local draft."
+        } else {
+            "Splat cannot read its local draft."
+        };
+        let path = fault.path.display().to_string();
+        let folder = fault
+            .path
+            .parent()
+            .unwrap_or(fault.path)
+            .display()
+            .to_string();
+        let reason = format!("{path} · {}", fault.reason);
+        let line = kit::text::path_line(theme::Type::Small, theme::colors().muted, folder)
+            .id(format!("draft-folder-{key}"))
+            .with_tooltip(reason.clone());
+        details = details.child(
+            kit::v_flex()
+                .min_w_0()
+                .child(kit::body_text(format!("{name} · {words}")))
+                .child(
+                    kit::h_flex()
+                        .gap(theme::S)
+                        .child(div().flex_1().min_w_0().child(line))
+                        .child(
+                            kit::Button::secondary(format!("copy-{key}-draft"), "Copy path")
+                                .name(format!("Copy {key} draft path"))
+                                .hint(reason)
+                                .density(theme::Density::Read)
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        path.clone(),
+                                    ))
+                                }),
+                        ),
+                ),
+        );
+    }
+    details.child(kit::secondary_text(recovery.advice()))
+}
+
 impl SplatRoot {
     /// Both the rail and Settings can leave this campaign. Open forms which
     /// allow that move must reach the old campaign file before its pages reset.

@@ -19,6 +19,7 @@ pub struct Checkbox {
     focus: Option<gpui::FocusHandle>,
     mixed: bool,
     name: Option<SharedString>,
+    hint: Option<SharedString>,
     blocked: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -32,6 +33,7 @@ impl Checkbox {
             focus: None,
             mixed: false,
             name: None,
+            hint: None,
             blocked: None,
             on_click: None,
         }
@@ -49,6 +51,8 @@ impl Checkbox {
         /// An accessible name that says more than its words (`Filter Habitat: Underdark` for a box
         /// whose words are `Underdark (12)`); the harness finds it by this name too.
         name(text),
+        /// The choice and what pressing it will do, on hover and keyboard focus.
+        hint(text),
         /// Partly chosen (an indeterminate box): a dash in place of the check.
         mixed(bool),
     }
@@ -82,8 +86,15 @@ impl RenderOnce for Checkbox {
             (window, cx, self.focus),
             self.id,
             self.label,
-            self.name,
-            (mark, gpui::accesskit::Toggled::from(self.checked)),
+            (self.name, self.hint),
+            (
+                mark,
+                if self.mixed {
+                    gpui::accesskit::Toggled::Mixed
+                } else {
+                    self.checked.into()
+                },
+            ),
             self.blocked,
             self.on_click,
         )
@@ -145,7 +156,7 @@ impl RenderOnce for Switch {
             (window, cx, None),
             self.id,
             self.label,
-            None,
+            (None, None),
             (track, gpui::accesskit::Toggled::from(self.on)),
             self.blocked,
             self.on_click,
@@ -157,7 +168,7 @@ fn line(
     (window, cx, focus): (&mut Window, &mut App, Option<gpui::FocusHandle>),
     id: ElementId,
     label: SharedString,
-    name: Option<SharedString>,
+    (name, hint): (Option<SharedString>, Option<SharedString>),
     (mark, toggled): (gpui::Div, gpui::accesskit::Toggled),
     blocked: Option<SharedString>,
     on_click: Option<OnClick>,
@@ -174,23 +185,38 @@ fn line(
         .min_h(MIN_TARGET)
         .pr(XS)
         .rounded(RADIUS_CONTROL)
-        .when(always, |line| {
-            line.focus(|s| {
-                s.border(crate::gui::theme::FOCUS_WIDTH)
-                    .border_color(c.focus)
-            })
-        })
+        .when(
+            always && keyboard.is_focused(window) && !window.last_input_was_keyboard(),
+            |line| line.child(super::focus::stroke(c.focus)),
+        )
         .role(gpui::Role::CheckBox)
         .aria_label(name.clone().unwrap_or_else(|| label.clone()))
         .aria_toggled(toggled)
         .child(mark)
         .child(div().ty(Type::Body).text_color(c.text).child(label.clone()));
-    let line = super::button::action(line, keyboard, blocked, window, cx, |line| {
-        line.when_some(on_click, |line, on_click| {
-            line.cursor_pointer()
-                .on_click(move |event, window, cx| on_click(event, window, cx))
-        })
-    });
+    let show = keyboard.is_focused(window) && window.last_input_was_keyboard();
+    let line = super::button::action(
+        line,
+        keyboard,
+        super::focus::Ring::Border,
+        blocked,
+        window,
+        cx,
+        |line| {
+            let line = line.when_some(hint, |line, hint| {
+                line.aria_description(hint.clone())
+                    .tooltip(super::tooltip::tip(hint.clone()))
+                    .when(show, |line| {
+                        line.relative()
+                            .child(super::tooltip::anchored("choice-hint", hint))
+                    })
+            });
+            line.when_some(on_click, |line, on_click| {
+                line.cursor_pointer()
+                    .on_click(move |event, window, cx| on_click(event, window, cx))
+            })
+        },
+    );
     let line = target(line, label.clone());
     let line = match name.filter(|name| *name != label) {
         Some(name) => target(line, name),

@@ -3,6 +3,11 @@
 use super::comparison::aligned;
 use super::{icons, tokens::*};
 
+/// A search with no results, when the next step is to change the words.
+pub fn no_matches(things: &str) -> String {
+    format!("No {things} match. Try fewer words.")
+}
+
 /// [`words_that_fit`] with any measure of a line's width (the GPUI text system's).
 pub fn words_that_fit_by(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
     let mut words: Vec<_> = text.split_whitespace().collect();
@@ -34,8 +39,7 @@ pub fn temp_hp_text(temp: i64) -> String {
 // Reader toolbar (M2): one availability value per action gives its lock, its hover, its
 // accessible description and its painted reason.
 
-/// What an open draft blocks, so the part says why in its own words: a long whole sentence,
-/// and a short whole one for a narrow save row. The words belong to the part, not to a call.
+/// Why an action waits for the open draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DraftBlocks {
     /// A campaign entry's draft: copying, a new entry, the package list and the campaign switch.
@@ -53,11 +57,6 @@ impl DraftBlocks {
             }
             Self::EntryInPackage => "Save or discard to copy, add an entry or change packages.",
         }
-    }
-
-    /// The short whole reason, for a save row with less room; hover keeps the long one.
-    pub const fn short(self) -> &'static str {
-        "Save or discard first."
     }
 }
 

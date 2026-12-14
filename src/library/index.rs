@@ -276,6 +276,27 @@ impl Found {
             .as_deref()
     }
 
+    /// Explain a fact hit on the visible row. A matching name already explains itself.
+    pub fn matched_fact<'a>(
+        &self,
+        note: &Note,
+        facts: &'a splat::content::creature_filter::Facets,
+    ) -> Option<(&'static str, &'a str)> {
+        if self.terms.is_empty() || crate::matching::first_found(note.name(), &self.terms).is_some()
+        {
+            return None;
+        }
+        for facet in splat::content::creature_filter::Facet::ALL {
+            if let Some(value) = facts
+                .values(facet)
+                .find(|value| crate::matching::first_found(value, &self.terms).is_some())
+            {
+                return Some((facet.label(), value));
+            }
+        }
+        None
+    }
+
     /// The note on row `row`.
     pub fn note(&self, row: usize) -> Option<usize> {
         self.notes.get(row).map(|&at| at as usize)

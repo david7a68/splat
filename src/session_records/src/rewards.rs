@@ -125,11 +125,15 @@ pub fn rewards(
     {
         return Err("This file no longer holds the ended fight.".into());
     }
-    let prep = crate::encounter_run::prep_parts(&saved.setup_details).0;
-    Ok(Rewards::of(&saved.name, prep, &saved.state))
+    Ok(Rewards::from_saved(&saved))
 }
 
 impl Rewards {
+    pub fn from_saved(saved: &splat_campaign::encounter_run::SavedRun) -> Self {
+        let prep = crate::encounter_run::prep_parts(&saved.setup_details).0;
+        Self::of(&saved.name, prep, &saved.state)
+    }
+
     /// The rewards of a fight named `name`, with its prep text, from its state: the saved run
     /// (`rewards`) and the open run's ended view read this one function.
     pub fn of<C>(name: &str, prep: &str, state: &State<C>) -> Self {

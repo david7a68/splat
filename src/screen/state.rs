@@ -304,6 +304,8 @@ pub struct DmScreen {
     /// What the file gave: the DM screen, or why it cannot be read. The built-in DM screen
     /// while there is no file.
     pub(super) read: Result<Screen, Unreadable>,
+    /// Available for viewing only. Holds and commits always use the actual file.
+    temporary: Option<Screen>,
     /// The bytes Splat read: `None` while it has not read the file, `Some(None)` when there was
     /// no file.
     pub(super) bytes: Option<Option<Vec<u8>>>,
@@ -326,6 +328,7 @@ impl Default for DmScreen {
         Self {
             root: None,
             read: Ok(file::built_in()),
+            temporary: None,
             bytes: None,
             follow: Follow::default(),
             revision: crate::design::memo::Revised::new(0),
@@ -418,6 +421,9 @@ impl DmScreen {
                 screen
             }),
         };
+        if read.is_ok() {
+            self.temporary = None;
+        }
         self.read = read;
         self.bytes = Some(bytes);
         // What Splat took is what the file holds now: the next look is a second away.
@@ -436,6 +442,22 @@ impl DmScreen {
     /// The revision of what was read.
     pub fn revision(&self) -> crate::design::memo::Revision {
         self.revision.revision()
+    }
+
+    /// Use the starter grid without replacing or ignoring changes to the broken file.
+    pub fn use_temporary(&mut self) {
+        if self.read.is_err() && self.temporary.is_none() {
+            self.temporary = Some(file::built_in());
+            self.changed();
+        }
+    }
+
+    pub fn temporary(&self) -> bool {
+        self.temporary.is_some()
+    }
+
+    pub(super) fn displayed(&self) -> Result<&Screen, &Unreadable> {
+        self.temporary.as_ref().map_or_else(|| self.screen(), Ok)
     }
 
     /// The DM screen, or why its file cannot be read.

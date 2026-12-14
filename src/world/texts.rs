@@ -68,7 +68,7 @@ pub const CHANGED_AGAIN: &str =
 
 /// An entry keeps its ID through a move. A plain World note has the ID of its
 /// campaign-relative path only while the file is still a plain World note.
-fn file_id(relative: &str, text: &str) -> Option<Uuid> {
+pub(super) fn file_id(relative: &str, text: &str) -> Option<Uuid> {
     splat::content::file_id(text).whole().or_else(|| {
         let front = crate::session_notes::split_note(text).map(|(front, _)| front);
         (super::role_of(relative, front, None) == Some(super::Role::World))
@@ -303,8 +303,16 @@ impl Written {
 }
 
 #[derive(Default)]
+struct Names {
+    by_note: std::collections::HashMap<Uuid, String>,
+    changed: bool,
+}
+
+#[derive(Default)]
 struct Store {
     texts: Vec<Text>,
+    /// A pending rename follows the note's identity in both readers.
+    names: std::collections::HashMap<Uuid, Names>,
     /// The draw now going on (`Texts::begin_draw`): the facts "shown" and "has the keyboard"
     /// are of a draw, never of a pass of the frame logic.
     draw: u64,
@@ -346,6 +354,17 @@ impl Texts {
     pub fn recover(&self, drafts: &mut splat_content::recovery::Drafts, campaign: &Campaign) {
         use std::collections::BTreeMap;
         let mut store = self.store.borrow_mut();
+        const NAMES: &str = "world-renames";
+        let names = store.names.entry(campaign.id).or_default();
+        if !names.changed && drafts.is_open(NAMES) {
+            drafts.unchanged(NAMES);
+        } else {
+            if let Some(kept) = drafts.restore::<std::collections::HashMap<Uuid, String>>(NAMES) {
+                names.by_note.extend(kept);
+            }
+            drafts.keep(NAMES, (!names.by_note.is_empty()).then_some(&names.by_note));
+            names.changed = false;
+        }
         if let Some(mut saved) =
             drafts.restore::<BTreeMap<Uuid, SavedText>>(splat_content::recovery::key::WORLD_TEXT)
         {
@@ -736,6 +755,57 @@ impl Texts {
         }
     }
 
+    pub(super) fn rename_draft(&self, campaign: Uuid, note: Uuid) -> Option<String> {
+        self.store
+            .borrow()
+            .names
+            .get(&campaign)?
+            .by_note
+            .get(&note)
+            .cloned()
+    }
+
+    pub(super) fn set_rename(&self, campaign: Uuid, note: Uuid, words: Option<String>) {
+        let mut store = self.store.borrow_mut();
+        let names = store.names.entry(campaign).or_default();
+        if let Some(words) = words {
+            names.by_note.insert(note, words);
+        } else {
+            names.by_note.remove(&note);
+        }
+        names.changed = true;
+    }
+
+    /// Every path that can remove the note or give it another identity asks
+    /// this store. Otherwise its F2 draft would lose the row that opens it.
+    pub(super) fn guard_rename(&self, campaign: Uuid, note: Uuid) -> Result<(), String> {
+        if self.rename_draft(campaign, note).is_some() {
+            Err(
+                "This note has an unsaved name. Press F2 on its World row to finish or discard it."
+                    .into(),
+            )
+        } else {
+            Ok(())
+        }
+    }
+
+    /// A linking note can be dirty even after the DM removed the old link in
+    /// its draft. Do not force a disk conflict with the rename or its Undo.
+    pub(super) fn writing_files<'a>(
+        &self,
+        campaign: Uuid,
+        mut paths: impl Iterator<Item = &'a str>,
+    ) -> bool {
+        let store = self.store.borrow();
+        let dirty = store
+            .texts
+            .iter()
+            .filter(|text| text.campaign == campaign && text.draft.unsaved())
+            .map(|text| text.relative.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        !dirty.is_empty() && paths.any(|path| dirty.contains(path))
+    }
+
     /// Do these shared drafts still need the newly made note?
     pub(super) fn protects(&self, target: &super::creation::Target, campaign: Uuid) -> bool {
         self.store.borrow().texts.iter().any(|text| {
@@ -1064,6 +1134,9 @@ impl Texts {
         {
             text.relative = to.to_owned();
             text.draft.path = campaign.path.join(to);
+            if !text.draft.unsaved() {
+                text.draft.follow_disk();
+            }
         }
     }
 

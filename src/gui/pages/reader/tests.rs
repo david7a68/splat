@@ -815,8 +815,8 @@ fn written_markdown_keeps_the_source_line_positions() {
     let first = title + Type::Title.line_px() + line * 2.0;
     let section = first + line * 5.0;
     let comment = section + Type::Section.line_px() * 2.0 + line;
-    // The words in the code block follow its first fence line.
-    let code = comment + line * 4.0;
+    // The comment folds to one line, followed by a blank line and the code fence.
+    let code = comment + line * 3.0;
     for (words, y) in [
         ("First line\nsecond linked words", first),
         ("One bird", first + line * 2.0),
@@ -1156,6 +1156,12 @@ fn a_figure_opens_full_size() {
     // editing gives it to a draft): the picture goes, so typing never reaches what it covers.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.expect_no_target(full, "the picture closes when the keyboard goes under it");
+    assert!(
+        shell.update(|root, window, cx| {
+            root.focus.is_focused(window) && !kit::dialog::any_open(window, cx)
+        }),
+        "the page keeps focus and Escape"
+    );
     // Open again for the steps below.
     shell.click("The keep");
     assert!(shell.has_target(full));
@@ -1237,12 +1243,14 @@ fn a_dice_link_and_a_roll_table_roll() {
         })),
         "the dice link asked for its roll"
     );
+    shell.expect_unclipped("Roll result");
     assert!(!shell.has_target(crate::gui::kit::markdown::ROLL_RESULT));
     shell.click("Roll 1d20");
     assert!(
         shell.has_target(crate::gui::kit::markdown::ROLL_RESULT),
         "the table's roll came back to this reader"
     );
+    assert!(!shell.has_target("Roll result"));
     assert_eq!(pressed.get(), 0, "a roll control reports no source byte");
     shell.capture("markdown-links__08-roll-table-rolled__1200x800");
     // A reader with no press handler and no written spacing.
@@ -1443,6 +1451,39 @@ Read the row for your class level. A slot is spent when you cast a spell of that
             "the header ends with the table"
         );
     }
+    // The same table in a tracked pane. Tab reaches the whole reading area,
+    // then the strip of columns. Neither step requires a cell with a link.
+    let mut shell = Shell::small("reader-table-keys", Seed::Empty);
+    let scroll = gpui::ScrollHandle::new();
+    let column = scroll.clone();
+    shell.show_preview(Rc::new(move |_, _, _| {
+        let note = format!("{TABLE}{}", "More words below.\n\n".repeat(60));
+        div()
+            .h_full()
+            .w(px(380.))
+            .child(
+                kit::Pane::new("keyboard-reader")
+                    .header(kit::Button::secondary("before-table", "Read note"))
+                    .scroll(&column)
+                    .child(kit::Markdown::new("table-keys", note).wide_tables()),
+            )
+            .into_any_element()
+    }));
+    shell.click("Read note");
+    shell.press("tab pagedown");
+    assert!(scroll.offset().y < -px(100.));
+    shell.press("end");
+    assert_eq!(-scroll.offset().y, scroll.max_offset().y);
+    shell.press("home");
+    assert_eq!(scroll.offset().y, px(0.));
+    let before = line(&mut shell, "Features");
+    shell.press("tab right");
+    assert!(line(&mut shell, "Features").left() < before.left());
+    shell.press("left");
+    assert_eq!(line(&mut shell, "Features"), before);
+    shell.press("end");
+    assert!(shell.text_bounds(|s| s == "9th").is_some());
+    assert_eq!(scroll.offset().y, px(0.));
 }
 
 /// The note the typed-jump checks' documents are.
@@ -3248,6 +3289,11 @@ fn a_link_card_names_what_its_press_opens() {
         let link = shell.bounds(words).unwrap();
         rest_pointer(&mut shell, link.center());
         shell.wait(WAIT + std::time::Duration::from_millis(50));
+        let facts = if kind == "Creature" {
+            &["CR 2 · AC 14 · HP 27 · 20 ft., fly 60 ft."][..]
+        } else {
+            facts
+        };
         for fact in facts
             .iter()
             .chain([&line].into_iter().filter(|line| !line.is_empty()))

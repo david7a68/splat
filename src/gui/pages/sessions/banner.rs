@@ -10,7 +10,7 @@ use gpui::{
 };
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::time::{Duration, Instant};
-use theme::{M, S, Type, XS, colors};
+use theme::{S, Type, XS};
 
 const COPIED_FOR: Duration = Duration::from_secs(2);
 
@@ -41,7 +41,6 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let banner = root.pages.sessions.banner.take()?;
-    let c = colors();
     let other = banner.other.map(|other| {
         kit::flex_row()
             .items_baseline()
@@ -69,14 +68,7 @@ pub(crate) fn render(
     }
     let most = window.viewport_size().height / 3.0;
     Some(
-        div()
-            .w_full()
-            .flex_none()
-            .bg(c.raised)
-            .border_t(theme::HAIRLINE_WIDTH)
-            .border_color(c.hairline)
-            .px(M)
-            .py(XS)
+        kit::status::page_notice()
             .max_h(most)
             .child(kit::scroll_column(
                 "session-banner",
@@ -111,11 +103,26 @@ fn message(
             blocked,
             act,
         } = choice;
-        if let BannerAct::AlertRetry { destination, .. } = &act {
+        if let BannerAct::AlertRetry {
+            destination,
+            settings_link,
+            ..
+        } = &act
+        {
             if !destination.is_empty() {
                 shown = shown.detail(kit::help(destination.clone()));
             }
-            if let Some(why) = &blocked {
+            if let Some((words, slot)) = settings_link {
+                let slot = *slot;
+                shown = shown.after(
+                    kit::Link::new(format!("retry-settings-{at}"), words.clone())
+                        .small()
+                        .wrap()
+                        .on_click(kit::clicked(cx, move |root| {
+                            root.app.sessions.gv_open_processing_settings(slot);
+                        })),
+                );
+            } else if let Some(why) = &blocked {
                 shown = shown.after(kit::help(why.clone()));
             }
         }

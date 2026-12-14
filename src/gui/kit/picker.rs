@@ -21,8 +21,8 @@
 //! outside closes it and does nothing else (`menu::dismiss_outside`). Tab leaves the search for
 //! the list, and the list as a key list does.
 //!
-//! **Optional rows.** `clear` adds a row for no choice, first; `create` adds `Create “words”`
-//! while words are typed, after it. Both are rows of the key list.
+//! **Optional rows.** Show Clear first unless the picker offers Create. In that case
+//! put matches first, followed by Clear and Create. All are rows of the same key list.
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{KeyList, ListEffect};
 use super::{Row, TextField, target};
@@ -158,6 +158,8 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
     create: Option<SharedString>,
     density: Density,
     trigger_type: Type,
+    shortcut: Option<SharedString>,
+    one_line: bool,
     width: Option<Pixels>,
     blocked: Option<SharedString>,
     on_pick: Option<OnPick<V, S::Key>>,
@@ -184,6 +186,8 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
             create: None,
             density: Density::Read,
             trigger_type: Type::Body,
+            shortcut: None,
+            one_line: false,
             width: None,
             blocked: None,
             on_pick: None,
@@ -209,7 +213,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
-    /// A first row for no choice, with these words (`Any encounter`).
+    /// A row for no choice, with these words (`Any encounter`).
     pub fn clear(mut self, words: impl Into<SharedString>) -> Self {
         self.clear = Some(words.into());
         self
@@ -224,6 +228,17 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
 
     pub fn density(mut self, density: Density) -> Self {
         self.density = density;
+        self
+    }
+
+    /// Include the keyboard shortcut with the full name on hover.
+    pub fn shortcut(mut self, chord: impl Into<SharedString>) -> Self {
+        self.shortcut = Some(chord.into());
+        self
+    }
+
+    pub fn one_line(mut self) -> Self {
+        self.one_line = true;
         self
     }
 
@@ -257,7 +272,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     }
 }
 
-/// Which row of the list a place is: the optional rows first, then the matches.
+/// A row in the list. Layout maps these choices to their visible positions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
     Clear,
@@ -274,29 +289,35 @@ struct Layout {
 }
 
 impl Layout {
+    // Empty search keeps Clear in sight. When the user types a new name, the
+    // matches come first and the commands follow them.
     fn lead(self) -> usize {
-        usize::from(self.clear) + usize::from(self.create)
+        usize::from(self.clear && !self.create)
     }
 
     fn count(self) -> usize {
-        self.lead() + self.matches
+        usize::from(self.clear) + usize::from(self.create) + self.matches
     }
 
     fn slot(self, row: usize) -> Option<Slot> {
-        match row {
-            0 if self.clear => Some(Slot::Clear),
-            row if self.create && row == usize::from(self.clear) => Some(Slot::Create),
-            row => {
-                let at = row.checked_sub(self.lead())?;
-                (at < self.matches).then_some(Slot::Match(at))
-            }
+        if self.row(Slot::Clear) == Some(row) {
+            return Some(Slot::Clear);
         }
+        if self.row(Slot::Create) == Some(row) {
+            return Some(Slot::Create);
+        }
+        let at = row.checked_sub(self.lead())?;
+        (at < self.matches).then_some(Slot::Match(at))
     }
 
     fn row(self, slot: Slot) -> Option<usize> {
         match slot {
-            Slot::Clear => self.clear.then_some(0),
-            Slot::Create => self.create.then_some(usize::from(self.clear)),
+            Slot::Clear => self
+                .clear
+                .then_some(if self.create { self.matches } else { 0 }),
+            Slot::Create => self
+                .create
+                .then_some(self.matches + usize::from(self.clear)),
             Slot::Match(at) => (at < self.matches).then_some(self.lead() + at),
         }
     }
@@ -543,6 +564,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         let column = ChoiceFrame {
             id: self.id.clone(),
             name: self.name.clone(),
+            trigger_label: None,
             words,
             placeholder: self.placeholder.clone(),
             blocked: self.blocked.clone(),
@@ -550,6 +572,8 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             density: self.density,
             locked_look: false,
             focus: false,
+            one_line: self.one_line,
+            shortcut: self.shortcut,
             ty: self.trigger_type,
         }
         .column(window, cx);
@@ -621,10 +645,12 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             content = content.child(super::menu::blocked_reason(why));
         }
         if layout.matches == 0 && !words.trim().is_empty() {
-            content = content.child(div().px(S).py(XS).child(super::secondary_text(format!(
-                "Nothing matches “{}”.",
-                words.trim()
-            ))));
+            content = content.child(
+                div()
+                    .px(S)
+                    .py(XS)
+                    .child(super::secondary_text(crate::design::no_matches("choices"))),
+            );
         }
         if layout.count() > 0 {
             let rows = part.clone();
@@ -790,7 +816,8 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         let version = state.version;
         let matched: Range<usize> = {
             let lead = layout.lead();
-            range.start.max(lead) - lead..range.end.max(lead) - lead
+            range.start.saturating_sub(lead).min(layout.matches)
+                ..range.end.saturating_sub(lead).min(layout.matches)
         };
         let found = state
             .found
@@ -1126,7 +1153,7 @@ mod tests {
             ..PickerState::default()
         };
         state.refresh(&Names, &view, ROWS, None);
-        // The draw: Clear, Create, then Bridge Ambush (key 0) at row 2.
+        // The draw starts with Bridge Ambush (key 0), followed by Clear and Create.
         let drawn = Drawn {
             choice: Active::Row(0),
             version: state.version,
@@ -1162,7 +1189,7 @@ mod tests {
     }
 
     #[test]
-    fn the_optional_rows_come_first_and_the_matches_after() {
+    fn matches_precede_clear_and_create_when_typing_a_name() {
         let layout = Layout {
             clear: true,
             create: true,
@@ -1173,11 +1200,11 @@ mod tests {
         assert_eq!(
             slots,
             [
-                Some(Slot::Clear),
-                Some(Slot::Create),
                 Some(Slot::Match(0)),
                 Some(Slot::Match(1)),
                 Some(Slot::Match(2)),
+                Some(Slot::Clear),
+                Some(Slot::Create),
                 None
             ]
         );
@@ -1189,8 +1216,8 @@ mod tests {
             create: true,
             matches: 1,
         };
-        assert_eq!(plain.slot(0), Some(Slot::Create));
-        assert_eq!(plain.slot(1), Some(Slot::Match(0)));
+        assert_eq!(plain.slot(0), Some(Slot::Match(0)));
+        assert_eq!(plain.slot(1), Some(Slot::Create));
         assert_eq!(plain.row(Slot::Clear), None);
     }
 }

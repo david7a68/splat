@@ -286,7 +286,7 @@ impl Repair {
                 messages.kept(shown.outcome(frame, |undo| {
                     match undo {
                         RepairUndo::Discard { .. } => KeptOutcome::Notice(
-                            Notice::new(crate::sentence!("{} draft discarded.", name)),
+                            Notice::new(crate::design::outcome::discarded_draft(&name)),
                             // `Undo discard of Broken.md`: the name every discarded draft's Undo
                             // has in the app.
                             UndoStep::of(Verb::Discard, name.clone()).pressed_as(RepairAct::Undo),

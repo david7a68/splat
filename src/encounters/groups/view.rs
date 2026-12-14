@@ -44,6 +44,7 @@ impl ChangeHow {
 pub struct ChangeRowView {
     pub label: &'static str,
     pub how: ChangeHow,
+    pub inherited: Option<i64>,
     /// `Set to` is a choice (a bonus only changes by an amount).
     pub can_set: bool,
     /// The set value or the amount.
@@ -182,7 +183,7 @@ pub fn changes_form(
     let overrides = match Overrides::parse(block) {
         Ok(overrides) => overrides,
         Err(error) => {
-            form.unreadable = Some(format!("{error} Repair it in Campaign → Campaign entries."));
+            form.unreadable = Some(format!("{error} Repair it in Library → Campaign entries."));
             return form;
         }
     };
@@ -200,6 +201,13 @@ pub fn changes_form(
             ChangeRowView {
                 label,
                 how: ChangeHow::of(value),
+                inherited: match label {
+                    "Maximum HP" => base.max_hp,
+                    "AC" => base.armor_class,
+                    "Initiative bonus" => base.initiative_bonus,
+                    "Speed" => base.speed,
+                    _ => None,
+                },
                 can_set: set.is_some(),
                 number: match value {
                     Some(Change::Set(number) | Change::Add(number)) => number,
@@ -627,6 +635,36 @@ impl Encounters {
         .unwrap_or_default()
     }
 
+    /// Only consume a request when the roster pane is visible. A small window can
+    /// show the finder alone while the DM adds several creatures.
+    pub fn take_added_row(&mut self, narrow: bool) -> Option<String> {
+        if narrow
+            && matches!(
+                self.narrow_pane(),
+                crate::encounters::model::NarrowPane::Add
+            )
+        {
+            return None;
+        }
+        if let Some(draft) = &mut self.draft {
+            return draft.reveal_added.take().or_else(|| {
+                draft
+                    .groups
+                    .iter_mut()
+                    .find_map(|group| group.reveal_added.take())
+            });
+        }
+        self.group_draft.as_mut()?.reveal_added.take()
+    }
+
+    pub fn take_row_focus(&mut self) -> Option<String> {
+        self.row_focus.take()
+    }
+
+    pub fn has_open_form(&self) -> bool {
+        self.expanded.is_some()
+    }
+
     fn group_at(&self, at: GroupAt) -> Option<&GroupDraft> {
         match at {
             GroupAt::Open => self.group_draft.as_ref(),
@@ -860,9 +898,11 @@ impl Encounters {
         match act {
             MemberAct::Up(index) if index > 0 && index < total => {
                 group.setup.members.swap(index, index - 1);
+                self.row_focus = Some(member_key(&group.setup.members[index - 1]));
             }
             MemberAct::Down(index) if index + 1 < total => {
                 group.setup.members.swap(index, index + 1);
+                self.row_focus = Some(member_key(&group.setup.members[index + 1]));
             }
             MemberAct::Remove(index) if index < total => {
                 // Only the removed member's own form closes: a form is keyed by its member.
@@ -1070,7 +1110,11 @@ fn member_row(
             if member.overrides.contains_key("name") {
                 detail.push_str(&format!(" · as {}", entry.name));
             }
-            (detail, hp_missing)
+            let role = overrides
+                .and_then(|values| values.side.as_deref())
+                .unwrap_or(side);
+            let role = crate::design::reader::human_label(role);
+            (format!("{role} · {detail}"), hp_missing)
         })
         .unwrap_or_default();
     let key = member_key(member);
@@ -1378,7 +1422,7 @@ impl Encounters {
                 });
         }
         self.editor_pane = EditorPane::Roster;
-        draft.add_to = Some(group.path.clone());
+        draft.add_to = source.is_none().then(|| group.path.clone());
         draft.focus_group = Some(group.path.clone());
         draft.groups.push(group);
     }

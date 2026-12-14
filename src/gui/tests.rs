@@ -79,7 +79,9 @@ fn the_shell_at_its_sizes() {
     std::fs::write(&path, "incomplete draft").unwrap();
     let mut shell = shell.restart("gpui-shell", super::harness::Exit::Crash);
     shell.click("Draft not read");
-    assert!(shell.has_text(|s| s.contains("drafts.json") && s.contains("read")));
+    assert!(shell.shows_text("Global · Splat cannot read its local draft."));
+    shell.click("Copy global draft path");
+    assert_eq!(shell.clipboard_text().as_deref(), path.to_str());
     assert!(shell.has_text(|s| s.contains("reopen Splat")));
     check_draft_advice(&mut shell);
     shell.capture("gpui-shell__02-draft-not-read__960x640");
@@ -98,7 +100,8 @@ fn the_shell_at_its_sizes() {
     shell.capture("gpui-shell__03-draft-errors__960x640");
     let file = format!("drafts-{}.json", shell.campaign().id);
     shell.press("end");
-    assert!(shell.has_text(|s| s.contains(&file)));
+    shell.click("Copy campaign draft path");
+    assert!(shell.clipboard_text().unwrap().ends_with(&file));
     shell.press("escape");
     assert!(shell.has_text(|s| s.contains("drafts.json") && s.contains(&file)));
 
@@ -111,21 +114,86 @@ fn the_shell_at_its_sizes() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), "incomplete draft");
 }
 
+#[test]
+fn window_settings_retry_without_a_page_change() {
+    use super::StateRetry;
+    let mut shell = Shell::new("window-settings-retry", Seed::Campaign);
+    let path = shell.home().join("unavailable.json");
+    std::fs::create_dir(&path).unwrap();
+    shell.update_and_notify(|root| root.app.ui_store = crate::ui_state::Store::at(path.clone()));
+    assert!(shell.read(|root| matches!(root.state_retry, Some(StateRetry::First(_)))));
+    let retry = |shell: &mut Shell| {
+        shell.update_and_notify(|root| {
+            let expired = std::time::Instant::now() - std::time::Duration::from_secs(6);
+            root.state_retry = Some(StateRetry::First(expired));
+        })
+    };
+    retry(&mut shell);
+    assert!(shell.shows_text("Window settings not saved. Retrying."));
+    std::fs::remove_dir(&path).unwrap();
+    retry(&mut shell);
+    assert!(!shell.shows_text("Window settings not saved. Retrying."));
+    assert!(shell.read(|root| root.state_retry.is_none()));
+    assert_eq!(
+        crate::ui_state::Store::at(path).load().page.as_deref(),
+        Some(shell.page().name())
+    );
+}
+
+/// A campaign write and a global read failure need separate paths even at minimum width.
+#[test]
+fn draft_recovery_layout() {
+    let sizes = super::harness::layout(
+        "draft-recovery",
+        Seed::Campaign,
+        |shell| {
+            shell.update_app(|app| {
+                let path = app.ui_store.draft_path(None).unwrap();
+                std::fs::write(path, "incomplete draft").unwrap();
+                app.recovery
+                    .open(&app.ui_store, app.campaigns.active_campaign().as_ref());
+            });
+            shell.block_campaign_drafts();
+            shell.click_through(&["Session", "id:session-empty-new"]);
+            shell.type_in("Session title", "Bridge night");
+            shell.update_and_notify(|root| root.checkpoint());
+            shell.click("Draft not saved");
+        },
+        |shell| {
+            check_draft_advice(shell);
+            let first = shell.expect_unclipped("Copy global draft path");
+            let second = shell.expect_unclipped("Copy campaign draft path");
+            assert!(first.bottom() <= second.top());
+            let advice = shell.read_app(|app| app.recovery.advice());
+            shell.text_bounds(|line| line == advice).unwrap().size
+        },
+    );
+    // The help reaches its reading width at the minimum size. Taller pages need no more rows.
+    assert!(
+        sizes.minimum.width == sizes.narrow.width
+            && sizes.compact.width == sizes.desktop.width
+            && sizes.desktop.height == sizes.tall.height
+            && sizes.tall.width == sizes.full_4k.width
+    );
+}
+
 fn check_draft_advice(shell: &mut Shell) {
-    let (cause, advice) = shell.read_app(|app| {
+    let (advice, folder) = shell.read_app(|app| {
+        let fault = app.recovery.faults().next().unwrap();
         (
-            app.recovery.error().unwrap().to_owned(),
             app.recovery.advice(),
+            fault.path.parent().unwrap().display().to_string(),
         )
     });
     let edge = shell.update(|root, window, cx| root.rail_width(window, cx));
-    for words in [cause.as_str(), advice] {
+    let room = shell.size();
+    for words in [folder.as_str(), advice] {
         let label = shell
             .text_bounds(|line| line == words)
-            .expect("the full draft message");
+            .expect("the full draft advice and folder");
         assert!(
-            label.right() <= edge,
-            "draft message {label:?} exceeds rail {edge:?}"
+            label.right() > edge && label.right() <= room.width && label.bottom() <= room.height,
+            "the recovery panel extends over the page within the window: {label:?}, {room:?}"
         );
     }
 }
@@ -133,7 +201,7 @@ fn check_draft_advice(shell: &mut Shell) {
 /// A first launch (no campaign, no page kept) opens on the no-campaign state: the page's purpose
 /// line, what a campaign is, then Add campaign with the Library beside it. Every page that needs
 /// a campaign starts with its own line (`Page::purpose`), and so does each empty page of a
-/// campaign, with its first step. Add campaign opens Settings on its account tab.
+/// campaign, with its first step. The add form stays on the page where it opened.
 #[test]
 fn each_page_says_what_it_is_for() {
     let shows = |shell: &mut Shell, words: &str| shell.has_text(|text| text.starts_with(words));
@@ -172,8 +240,9 @@ fn each_page_says_what_it_is_for() {
         shell.click("Open the Library");
         assert_eq!(shell.page(), Page::Library);
         shell.show_page(Page::Encounters);
-        shell.click("Add campaign");
-        assert_eq!(shell.page(), Page::Settings);
+        shell.expect_unclipped("Campaign name");
+        shell.expect_unclipped("Add campaign");
+        shell.click("Settings");
         assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Account));
         // Campaigns exist, but none is open (the DM closed it, or its folder went): each page
         // that needs one says what it is for and offers a choice of campaign; the Library says
@@ -213,6 +282,25 @@ fn each_page_says_what_it_is_for() {
                 slug(page)
             ));
         }
+        shell.show_page(Page::World);
+        shell.click("Open a campaign");
+        let name = shell.read_app(|app| app.campaigns.labeled_campaigns().next().unwrap().1);
+        shell.click(&name);
+        assert_eq!(
+            shell.page(),
+            Page::World,
+            "the campaign switcher keeps the page"
+        );
+        assert!(shell.read_app(|app| app.campaigns.active_id().is_some()));
+    }
+    for (w, h) in [
+        super::WINDOW_MIN_SIZE,
+        (960., 1080.),
+        super::WINDOW_SIZE,
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+    ] {
         // A campaign with no sessions, events or World notes: each page's empty state starts
         // with the same line, and its first step is a control.
         let mut shell = Shell::sized("gpui-empty-pages", Seed::Campaign, w, h);
@@ -227,10 +315,41 @@ fn each_page_says_what_it_is_for() {
                 shows(&mut shell, page.purpose()),
                 "{page:?} says what it is for"
             );
-            shell.expect_bounds(first, &format!("{page:?} offers {first}"));
+            shell.expect_unclipped(first);
+            if page == Page::World {
+                shell.expect_primary(&format!("New {}", super::icons::DOWN));
+                shell.expect_no_target("Storylines", "an empty World has no views to switch");
+            }
             shell.capture(&format!("gpui-empty-pages__01-{}__{w}x{h}", slug(page)));
         }
     }
+}
+
+/// The first step on a work page keeps its action and the Library in reach.
+#[test]
+fn first_campaign_layout() {
+    let sizes = super::harness::layout(
+        "gpui-first-campaign",
+        Seed::Empty,
+        |shell| {
+            shell.show_page(Page::World);
+            shell.type_in("Campaign name", "Salt Road");
+        },
+        |shell| {
+            let name = shell.expect_unclipped("Campaign name");
+            let add = shell.expect_unclipped("Add campaign");
+            let library = shell.expect_unclipped("Open the Library");
+            assert!(
+                name.bottom() <= add.top() && add.bottom() <= library.top(),
+                "local setup stays in order"
+            );
+            name.size.width
+        },
+    );
+    assert_eq!(
+        sizes.desktop, sizes.full_4k,
+        "the first form keeps its readable width"
+    );
 }
 
 /// The rail switches pages, and the Settings tabs switch tabs.
@@ -250,10 +369,29 @@ fn the_rail_switches_pages() {
     ] {
         shell.click(word);
         assert_eq!(shell.page(), page, "after {word}");
+        if page == Page::Library {
+            assert!(
+                shell.update(|root, window, cx| root.focus.contains_focused(window, cx)),
+                "a pointer press puts the keyboard on the Library page"
+            );
+        }
+    }
+    for (shortcut, page) in [
+        ("ctrl-alt-1", Page::Screen),
+        ("ctrl-alt-2", Page::Encounters),
+        ("ctrl-alt-3", Page::Sessions),
+        ("ctrl-alt-4", Page::Timeline),
+        ("ctrl-alt-5", Page::World),
+        ("ctrl-alt-6", Page::Party),
+        ("ctrl-alt-7", Page::Library),
+        ("ctrl-alt-8", Page::Campaign),
+    ] {
+        shell.press(shortcut);
+        assert_eq!(shell.page(), page, "{shortcut} follows rail order");
     }
     shell.click_through(&["Settings", "Touchpad"]);
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Touchpad));
-    shell.click("8×");
+    shell.click_through(&["Scrolling speed", "8×"]);
     assert_eq!(
         shell.read_app(|app| app.touchpad_speed),
         crate::touchpad::TouchpadSpeed::Eight
@@ -271,13 +409,15 @@ fn the_rail_switches_pages() {
         crate::touchpad::TouchpadSpeed::Eight,
         "a choice in the page heads no tabs"
     );
-    // A step starts where Left and Right start: from the tab with the keyboard, chosen or not.
-    shell.click("Account and campaigns");
+    // Tab leaves the tab strip. Ctrl+Tab in the page starts at the chosen tab.
+    shell.click("Campaigns and account");
     shell.press("tab ctrl-tab");
     assert!(
-        shell.read(|root| root.app.settings_tab == SettingsTab::Touchpad),
-        "Ctrl+Tab on Recording and processing (not chosen) steps to the tab after it"
+        shell.read(|root| root.app.settings_tab == SettingsTab::Recording),
+        "Tab leaves the tab strip"
     );
+    shell.press("ctrl-tab");
+    assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Touchpad));
     // Lookup is beside the page, outside the Settings tabs' scope: Ctrl+Tab in it changes no tab.
     shell.press("ctrl-k");
     assert!(shell.read(|root| root.app.lookup.open));
@@ -289,6 +429,19 @@ fn the_rail_switches_pages() {
     shell.press("escape");
     shell.click("Touchpad");
     shell.capture("gpui-rail__01-settings-touchpad__1200x800");
+    let sample = shell.expect_unclipped("Touchpad sample");
+    let first = shell.text_bounds(|word| word == "Sample row 1").unwrap();
+    shell.scroll(
+        sample.center(),
+        gpui::ScrollDelta::Pixels(point(px(0.0), px(-20.0))),
+        gpui::Modifiers::default(),
+    );
+    assert!(
+        shell
+            .text_bounds(|word| word == "Sample row 1")
+            .is_none_or(|after| after.top() < first.top()),
+        "sample rows scroll"
+    );
     // The chosen speed moves every scroll area: a touchpad's scroll goes 8× as far; a mouse
     // wheel's lines and a scroll with Ctrl held (a zoom) keep their distance.
     let handle = gpui::ScrollHandle::new();
@@ -353,6 +506,187 @@ fn the_rail_switches_pages() {
     );
 }
 
+/// Faults and work in progress can fill the rail without moving its controls.
+#[test]
+fn rail_status_layout() {
+    let views = super::harness::layout(
+        "shell-statuses",
+        Seed::Campaign,
+        |shell| {
+            shell.block_campaign_drafts();
+            shell.click_through(&["Session", "id:session-empty-new"]);
+            shell.type_in("Session title", "Bridge night");
+            shell.click_through(&["Party", "id:party-add"]);
+            shell.type_in("Name", "Taryn");
+            shell.click("Library");
+            super::pages::library::tests::loaded(shell);
+            shell.click("Manage packages…");
+            shell.type_in("Package folder", "Sources/Weather");
+            shell.press("escape");
+            shell.update_and_notify(|root| {
+                let app = &mut root.app;
+                let path = app.timeline.path().expect("the campaign's Timeline");
+                std::fs::write(path, "---\ntimeline_version: 1\ntimeline: []\n---\n").unwrap();
+                app.timeline.read_if_changed();
+                app.party.reader.simulate_connection(false);
+                app.party.sync_stopped = true;
+                root.checkpoint();
+            });
+        },
+        |shell| {
+            let page = shell.expect_unclipped("id:nav-Campaign");
+            let lower = shell.expect_unclipped("id:nav-lookup");
+            let settings = shell.expect_unclipped("id:nav-settings");
+            let fault =
+                shell.expect_bounds("Timeline not readable", "an unsupported Timeline file");
+            let first = shell.expect_bounds("Session draft", "an unsent session");
+            let last = shell.expect_bounds("Package draft", "an unsent package");
+            assert!(
+                fault.bottom() <= first.top() && first.bottom() <= last.top(),
+                "faults precede drafts"
+            );
+            // A click only needs the middle of its target. Scroll the rail to the
+            // end so the whole last status must fit above the fixed controls.
+            shell.scroll(
+                fault.center(),
+                gpui::ScrollDelta::Lines(point(0.0, -10.0)),
+                gpui::Modifiers::default(),
+            );
+            assert!(shell.expect_unclipped("Package draft").bottom() <= lower.top());
+            assert_eq!(lower, shell.expect_unclipped("id:nav-lookup"));
+            assert_eq!(settings, shell.expect_unclipped("id:nav-settings"));
+            shell.click("Timeline not readable");
+            assert_eq!(shell.page(), Page::Timeline);
+            (
+                lower.top() - page.bottom(),
+                last.bottom() > lower.top(),
+                settings.size.width,
+            )
+        },
+    );
+    assert!(
+        views.minimum.1 && !views.narrow.1 && !views.compact.1,
+        "{views:?}"
+    );
+    assert!(
+        views.minimum.0 < views.compact.0
+            && views.compact.0 < views.desktop.0
+            && views.desktop.0 < views.tall.0
+            && views.tall.0 == views.full_4k.0,
+        "{views:?}"
+    );
+    assert!(
+        views.narrow.2 < views.desktop.2 && views.desktop.2 == views.full_4k.2,
+        "{views:?}"
+    );
+}
+
+/// At a short window the open roster gets the space left by a narrow search.
+/// At the default width Lookup keeps both panes side by side.
+#[test]
+fn encounter_lookup_layout() {
+    let views = super::harness::layout(
+        "shell-encounter-reference",
+        Seed::Campaign,
+        |shell| {
+            super::pages::encounters::tests::ready(shell);
+            shell.type_in("id:encounters-list-search", "Shrine of Cinders");
+            shell.press("ctrl-k");
+        },
+        |shell| {
+            let search = shell.expect_unclipped("id:encounters-list-search");
+            shell.expect_unclipped("Select Shrine of Cinders");
+            let list = shell.expect_unclipped("Encounters, groups and runs");
+            let detail = shell.expect_unclipped("Selected encounter pane");
+            shell.expect_unclipped("Resize Lookup column");
+            let stacked = detail.top() >= list.bottom();
+            if stacked {
+                assert!(
+                    detail.top() - search.top() < detail.size.height,
+                    "a short list leaves room for the roster: {list:?} {detail:?}"
+                );
+            } else {
+                assert!(
+                    detail.left() >= search.right(),
+                    "the roster stays beside the list"
+                );
+            }
+            (stacked, detail.size.width, detail.size.height)
+        },
+    );
+    assert!(
+        views.minimum.0 && views.narrow.0 && !views.compact.0 && !views.desktop.0,
+        "{views:?}"
+    );
+    assert!(
+        views.narrow.2 > views.minimum.2
+            && views.desktop.1 > views.compact.1
+            && views.tall.2 > views.desktop.2
+            && views.full_4k.1 >= views.tall.1,
+        "{views:?}"
+    );
+}
+
+#[test]
+fn keyboard_help_layout() {
+    let views = super::harness::layout(
+        "shell-keys",
+        Seed::Campaign,
+        |shell| {
+            shell.click("Library");
+            shell.press("f1");
+        },
+        |shell| {
+            let panel = shell.expect_bounds("Keys panel", "the shortcut table");
+            let scroll = shell
+                .update(|_, window, cx| super::kit::menu::layer_scroll(window, cx))
+                .unwrap();
+            let page = shell
+                .text_bounds(|line| line == "In the Library list")
+                .expect("the page keys");
+            let common = shell
+                .text_bounds(|line| line == "On every page")
+                .expect("common keys");
+            assert!(
+                page.top() < common.top(),
+                "the page leads the shortcut table"
+            );
+            // The panel opens at the top. Look for the thumb inside its right edge.
+            let picture = shell.screenshot();
+            let scale = picture.width() as f32 / f32::from(shell.size().width);
+            let bounds = scroll.bounds();
+            let x = bounds.right()
+                - super::theme::HAIRLINE_WIDTH
+                - super::theme::SCROLL_BAR_WIDTH / 2.0;
+            let y = bounds.top() + super::theme::L;
+            let ink =
+                picture.get_pixel((f32::from(x) * scale) as u32, (f32::from(y) * scale) as u32);
+            let color = gpui::Rgba::from(super::theme::colors().field_border);
+            let rgb = [color.r, color.g, color.b].map(|channel| (channel * 255.).round() as i32);
+            let thumb = (0..3).all(|i| (i32::from(ink[i]) - rgb[i]).abs() <= 8);
+            assert_eq!(
+                thumb,
+                scroll.max_offset().y > px(0.),
+                "thumb at {x:?}, {y:?} painted {ink:?}"
+            );
+            (panel.size.width, scroll.max_offset().y)
+        },
+    );
+    assert!(
+        views.minimum.1 > views.narrow.1
+            && views.desktop.1 < views.compact.1
+            && views.desktop.0 > views.compact.0,
+        "{views:?}"
+    );
+    assert_eq!(
+        views.desktop.1,
+        px(0.0),
+        "the last actions fit at 1080p: {views:?}"
+    );
+    assert_eq!(views.tall.1, px(0.0), "{views:?}");
+    assert_eq!(views.full_4k, views.tall, "both columns already fit");
+}
+
 /// Ctrl+K opens Lookup beside the page, and Escape closes it; Ctrl+J opens the notes.
 #[test]
 fn the_global_keys_open_and_close_panels() {
@@ -366,6 +700,10 @@ fn the_global_keys_open_and_close_panels() {
     // Lookup takes the notes' place, and they come back when it closes.
     shell.press("ctrl-k");
     assert!(shell.read_app(|app| app.lookup.open && !app.sessions.notes_open));
+    shell.expect_unclipped("Notes (waiting)");
+    for key in ["Ctrl+K", "Ctrl+T", "Ctrl+J"] {
+        assert!(shell.shows_text(key), "{key} remains on the narrow rail");
+    }
     shell.press("escape");
     assert!(shell.read_app(|app| !app.lookup.open && app.sessions.notes_open));
     // The keyboard in the notes panel's editor, then the panel closed by its own key: the
@@ -456,6 +794,21 @@ fn the_global_keys_open_and_close_panels() {
         );
         shell.press("escape");
     }
+    // Escape in another page's search leaves the reference open.
+    shell.click("Library");
+    shell.press("ctrl-k");
+    shell.type_in("id:library-search", "dragon");
+    assert_eq!(shell.library_search(), "dragon");
+    shell.press("escape");
+    assert_eq!(shell.library_search(), "");
+    assert!(shell.lookup_open(), "the field took Escape before Lookup");
+    shell.press("escape");
+    assert!(
+        shell.update(|root, window, _| root.focus.is_focused(window)),
+        "an empty field gives the keyboard to the page"
+    );
+    shell.press("escape");
+    assert!(!shell.lookup_open());
     // Ctrl+, opens Settings.
     shell.press("ctrl-,");
     assert_eq!(
@@ -463,9 +816,12 @@ fn the_global_keys_open_and_close_panels() {
         crate::Page::Settings,
         "Ctrl+, opens Settings"
     );
-    // Report a problem says what it put on the clipboard, and the address for when no browser
-    // opened.
+    // Reporting keeps the failing words. Copying is a separate, deliberate action.
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Failing words".into()))
+    });
     shell.click("id:settings-report-problem");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Failing words"));
     let page = super::keys::issue_page();
     assert!(
         shell
@@ -474,10 +830,45 @@ fn the_global_keys_open_and_close_panels() {
             .any(|(text, _)| text.contains(page.as_str())),
         "Report a problem shows the issue address"
     );
+    shell.click("id:settings-report-problem-copy");
+    assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
+
+    // New uses the active list, including the first note in an empty World.
+    shell.click("World");
+    shell.expect_index();
+    shell.press("f1 ctrl-n");
+    assert!(keys_open(&mut shell));
+    assert!(shell.read_app(|app| app.world_page.new_kind().is_none()));
+    shell.press("escape ctrl-n");
+    assert_eq!(
+        shell.read_app(|app| app.world_page.new_kind()),
+        Some("note")
+    );
+    shell.click("Library");
+    shell.press("ctrl-k ctrl-n");
+    assert!(shell.lookup_open());
+    assert_eq!(shell.read_app(|app| app.library.forms()), (false, false));
+    shell.press("ctrl-k ctrl-n");
+    assert_eq!(shell.read_app(|app| app.library.forms()), (false, true));
+    shell.click("Session");
+    shell.press("ctrl-n");
+    shell.expect_unclipped("Session title");
+    shell.click("Templates");
+    shell.press("ctrl-n");
+    assert!(shell.read_app(|app| app.sessions.gv_new_template_open()));
+    shell.click("Encounters");
+    shell.press("ctrl-n");
+    assert!(shell.encounter_editor_open());
+    shell.type_text("Ambush");
+    shell.press("ctrl-n");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+        Some("Ambush")
+    );
 }
 
-/// The Keys panel's list scrolls by key while the panel has the keyboard: its one Tab stop is
-/// `Report a problem`, so Down and Up scroll it by a line, Page Down and Page Up by its view, and
+/// The Keys panel's list scrolls by key while the panel has the keyboard.
+/// Down and Up scroll it by a line, Page Down and Page Up by its view, and
 /// Home and End go to its ends. Tab and Shift+Tab bring the button back into view. Down alone
 /// reaches the last row. At the size where the list first ran past the panel, and at the
 /// narrowest window.
@@ -526,14 +917,18 @@ fn the_keys_panel_scrolls_by_key() {
         assert!(end_shown(&mut shell), "{w}x{h}: End shows the last row");
         shell.capture(&format!("gpui-keys__01-panel-end__{w}x{h}"));
         // Reading the list must not press Report, even after Tab once gave it the keyboard.
-        for tab in ["tab", "shift-tab"] {
+        for (tab, name) in [
+            ("tab", "Report a problem"),
+            ("shift-tab", "Copy system details"),
+        ] {
             shell.press("end space enter");
             assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
             shell.press(tab);
-            let button = shell.bounds("Report a problem").expect("the button");
+            let button = shell.expect_unclipped(name);
             assert!(
-                button.top() >= scroll.bounds().top() - px(1.0),
-                "{w}x{h}: {tab} brings Report a problem into view: {button:?}"
+                button.top() >= scroll.bounds().top() - px(1.0)
+                    && button.bottom() <= scroll.bounds().bottom() + px(1.0),
+                "{w}x{h}: {tab} brings {name} into view: {button:?}"
             );
         }
         shell.press("home");
@@ -551,6 +946,9 @@ fn the_keys_panel_scrolls_by_key() {
             shell.update(|_, window, cx| super::kit::menu::keyboard_inside(window, cx)),
             "{w}x{h}: the keyboard stays in the panel"
         );
+        shell.press("tab enter");
+        assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
+        assert!(shell.read(|root| matches!(root.reported, Some((_, super::keys::Report::Issue)))));
         shell.press("tab enter");
         assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
         shell.press("escape");
@@ -593,17 +991,19 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     assert!(!close(&mut shell), "the typed title keeps the window open");
     let file = format!("drafts-{}.json", shell.campaign().id);
     let cause = shell.read_app(|app| app.recovery.error().unwrap().to_owned());
-    assert!(cause.contains(&file) && shell.shows_text(&cause));
+    assert!(cause.contains(&file));
+    assert!(shell.shows_text("Campaign · Splat cannot save its local draft."));
+    shell.expect_unclipped("Copy campaign draft path");
     shell.press("escape");
     assert!(form_open(&mut shell), "Keep editing keeps the form");
     shell.click("Session title");
     shell.press("ctrl-q");
     assert!(
-        shell.read(|root| root.app.confirm_close),
+        shell.read(|root| root.app.close_state == crate::CloseState::Prompt),
         "Ctrl+Q asks first about the new session"
     );
     shell.press("escape");
-    assert!(!shell.read(|root| root.app.confirm_close));
+    assert!(!shell.read(|root| root.app.close_state == crate::CloseState::Prompt));
     assert!(form_open(&mut shell), "Keep editing keeps the form");
     assert!(
         shell
@@ -612,10 +1012,14 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
         "and its title"
     );
     shell.click_through(&["Library", "Draft not saved"]);
-    assert!(shell.shows_text(&cause));
+    assert!(shell.shows_text("Campaign · Splat cannot save its local draft."));
     check_draft_advice(&mut shell);
     shell.capture("gpui-escape__01-local-write-error__1200x800");
     shell.press("escape");
+    assert!(
+        shell.has_text(|line| line.contains(&cause)),
+        "the focused link keeps the file and system words"
+    );
     shell.press("enter");
     assert!(menu_open(&mut shell), "Enter opens the recovery advice");
     shell.press("escape");
@@ -635,16 +1039,8 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     assert!(!form_open(&mut shell), "Escape leaves the form");
 }
 
-/// The campaign switcher's menu opens from the rail and changes the campaign. At the smallest
-/// window, with 12 campaigns and a long name: the campaigns come first, one line each and
-/// inside the window, then `No campaign` and `Add campaign` after them.
-#[test]
-fn the_switcher_changes_the_campaign() {
-    let mut shell = Shell::sized("gpui-switcher", Seed::Campaign, 960.0, 1080.0);
-    let before = shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.name));
-    assert_eq!(before.as_deref(), Some("The Emberfall Marches"));
-    const LONG: &str = "The Lanterns Under the Ninefold Bridges of the Ashen Reach";
-    let names: Vec<String> = std::iter::once(LONG.to_owned())
+fn switcher_campaigns(shell: &mut Shell, long: &str) {
+    let names: Vec<String> = std::iter::once(long.to_owned())
         .chain((1..=8).map(|n| format!("Campaign {n:02}")))
         .collect();
     shell.update_and_notify(|root| {
@@ -665,6 +1061,61 @@ fn the_switcher_changes_the_campaign() {
         }
         root.app.campaigns.choose(Some(active.id));
     });
+}
+
+#[test]
+fn switcher_menu_layout() {
+    let name = "The Lanterns Under the Ninefold Bridges of the Ashen Reach ".repeat(4);
+    let name = name.trim_end();
+    let views = super::harness::layout(
+        "switcher-menu",
+        Seed::Campaign,
+        |shell| {
+            switcher_campaigns(shell, name);
+            shell.click("id:active-campaign");
+        },
+        |shell| {
+            let row = shell.expect_unclipped(name);
+            let next = shell.expect_unclipped("No campaign");
+            let required = shell.in_window(|window, _| {
+                super::kit::measure::width(window, super::theme::Type::Small, name)
+            });
+            shell.press("home");
+            let index = shell.read_app(|app| {
+                app.campaigns
+                    .all()
+                    .iter()
+                    .position(|c| c.name == name)
+                    .unwrap()
+            });
+            for _ in 0..index {
+                shell.press("down");
+            }
+            assert_eq!(shell.expect_unclipped(name), row);
+            assert_eq!(shell.expect_unclipped("No campaign"), next);
+            if row.size.width < required {
+                assert!(shell.shows_text(name));
+            }
+            assert!(row.right() <= shell.size().width);
+            row.size.width
+        },
+    );
+    assert!(views.minimum < views.compact && views.compact < views.desktop);
+    assert_eq!(views.narrow, views.minimum);
+    assert_eq!(views.desktop, views.tall);
+    assert_eq!(views.desktop, views.full_4k);
+}
+
+/// The campaign switcher's menu opens from the rail and changes the campaign. At the smallest
+/// window, with 12 campaigns and a long name: the campaigns come first, one line each and
+/// inside the window, then `No campaign` and `Add campaign` after them.
+#[test]
+fn the_switcher_changes_the_campaign() {
+    let mut shell = Shell::sized("gpui-switcher", Seed::Campaign, 960.0, 1080.0);
+    let before = shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.name));
+    assert_eq!(before.as_deref(), Some("The Emberfall Marches"));
+    const LONG: &str = "The Lanterns Under the Ninefold Bridges of the Ashen Reach";
+    switcher_campaigns(&mut shell, LONG);
     let all: Vec<String> = shell.read_app(|app| {
         app.campaigns
             .all()
@@ -673,9 +1124,14 @@ fn the_switcher_changes_the_campaign() {
             .collect()
     });
     assert_eq!(all.len(), 12);
-    // The room the menu has: the rail's column, up to its splitter, and the window's height.
+    // The menu can extend beyond the rail to show complete campaign names.
     let splitter = shell.expect_bounds("Resize navigation column", "the rail's splitter");
     shell.click("id:active-campaign");
+    let row = shell.expect_unclipped(LONG);
+    let required = shell
+        .in_window(|window, _| super::kit::measure::width(window, super::theme::Type::Small, LONG));
+    assert!(row.right() > splitter.right());
+    assert!(row.size.width >= required + super::theme::S * 2. + super::theme::ICON_SLOT);
     shell.capture("gpui-switcher__01-menu__960x1080");
     // A hovered row on the raised layer takes `raised_hover`, which stands apart from it.
     let hovered = shell.bounds("Campaign 03").expect("a campaign row");
@@ -685,6 +1141,11 @@ fn the_switcher_changes_the_campaign() {
         gpui::Modifiers::default(),
     );
     let path = shell.capture("gpui-switcher__01b-hovered-row__960x1080");
+    assert_eq!(
+        shell.expect_unclipped("Campaign 03"),
+        hovered,
+        "hover keeps the row in place"
+    );
     // The row's fill, beside its words, is `raised_hover` (the layer sets the surface).
     let picture = image::open(&path).expect("the capture").to_rgba8();
     let scale = picture.width() as f32 / f32::from(shell.size().width);
@@ -698,11 +1159,22 @@ fn the_switcher_changes_the_campaign() {
         (0..3).all(|at| (i32::from(fill[at]) - want[at]).abs() <= 3),
         "the hovered row on the raised layer is raised_hover: {fill:?}, not {want:?}"
     );
+    let mark = gpui::Rgba::from(super::theme::colors().selected_mark);
+    let mark = [mark.r, mark.g, mark.b].map(|channel| (channel * 255.).round() as i32);
+    let ink = picture.get_pixel(
+        (f32::from(hovered.left()) * scale) as u32,
+        (f32::from(hovered.center().y) * scale) as u32,
+    );
+    assert!(
+        (0..3).all(|at| (i32::from(ink[at]) - mark[at]).abs() <= 3),
+        "hover edge {ink:?} expected {mark:?}"
+    );
     // One line of a menu row: the token's height, not another row's.
     let one_line = super::theme::Density::Read.control();
     let none = shell.expect_unclipped("No campaign");
     let add = shell.expect_unclipped("Add campaign");
     assert!(none.bottom() <= add.top(), "Add campaign is the last item");
+    let size = shell.size();
     for (name, bounds) in all
         .iter()
         .map(|name| (name.as_str(), shell.expect_unclipped(name)))
@@ -716,8 +1188,8 @@ fn the_switcher_changes_the_campaign() {
         }
         assert_eq!(bounds.size.height, one_line, "{name} keeps one line");
         assert!(
-            bounds.right() <= splitter.left() && bounds.bottom() <= px(1080.0),
-            "{name} stays inside the rail's room {splitter:?} and the window: {bounds:?}"
+            bounds.right() <= size.width && bounds.bottom() <= size.height,
+            "{name} stays inside the window: {bounds:?}"
         );
     }
     shell.click(LONG);
@@ -730,9 +1202,10 @@ fn the_switcher_changes_the_campaign() {
     for _ in 0..all.iter().position(|name| name == LONG).unwrap() {
         shell.press("down");
     }
-    assert!(
-        shell.expect_unclipped(LONG).size.height > one_line,
-        "the keyboard reveals the full campaign name"
+    assert_eq!(
+        shell.expect_unclipped(LONG),
+        row,
+        "the keyboard keeps the whole label on one line"
     );
     shell.capture("gpui-switcher__01d-by-key__960x1080");
     shell.press("escape");
@@ -789,10 +1262,16 @@ fn the_switcher_changes_the_campaign() {
     data.campaigns.reverse();
     let outside = serde_json::to_vec(&data).unwrap();
     std::fs::write(&settings, &outside).unwrap();
+    let screen = shell.expect_unclipped("id:nav-screen");
     shell.click_through(&["id:active-campaign", "The Emberfall Marches"]);
     assert_eq!(shell.campaign().id, original);
     assert_eq!(std::fs::read(&settings).unwrap(), outside);
     shell.expect_unclipped("Switch failed");
+    assert_eq!(
+        screen,
+        shell.expect_unclipped("id:nav-screen"),
+        "a switch failure never moves the pages"
+    );
     shell.capture("gpui-switcher__02-switch-failed__960x1080");
     shell.click("Switch failed");
     assert_eq!(shell.page(), Page::Settings);
@@ -827,7 +1306,7 @@ fn the_switcher_changes_the_campaign() {
     );
     shell.click("Create session");
     let created = locked(&mut shell);
-    shell.click_through(&["Scenes and events", "Add a scene"]);
+    shell.click_through(&["Plan", "Add a scene"]);
     shell.type_text("A warning");
     let scene = locked(&mut shell);
     shell.click_through(&["Library", "Scene draft"]);
@@ -859,11 +1338,11 @@ fn the_switcher_changes_the_campaign() {
     shell.click("Template name");
     shell.press("ctrl-a backspace");
     assert!(!locked(&mut shell));
-    shell.click_through(&["Party", "id:party-add"]);
+    shell.click_through(&["Party", "id:party-empty-add"]);
     shell.type_in("Name", "Taryn");
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
-    shell.click_through(&["Packages", "Manage packages…"]);
+    shell.click_through(&["Manage packages…"]);
     shell.type_in("Package folder", "Sources/Weather");
     shell.press("escape");
     assert!(!shell.read_app(|app| app.library.forms().0));
@@ -926,6 +1405,59 @@ fn the_switcher_changes_the_campaign() {
         before
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), "An outside edit.");
+}
+
+/// Warnings stay readable by keyboard while the safe action and the other choices stay put.
+#[test]
+fn long_dialog_layout() {
+    use super::kit;
+    use gpui::ParentElement as _;
+    let views = super::harness::layout(
+        "long-dialog",
+        Seed::Empty,
+        |shell| {
+            shell.show_preview(std::rc::Rc::new(|_, window, cx| {
+                kit::Dialog::new("many-warnings", "Close with unsaved changes?")
+                    .children(
+                        (1..=120)
+                            .map(|n| kit::body_text(format!("Session {n} has unsaved changes."))),
+                    )
+                    .action(kit::Button::secondary("keep", "Keep editing"))
+                    .destructive(kit::Button::destructive(
+                        "discard",
+                        "Close and lose changes",
+                    ))
+                    .present(window, cx)
+            }));
+        },
+        |shell| {
+            let safe = shell.expect_unclipped("Keep editing");
+            let loss = shell.expect_unclipped("Close and lose changes");
+            assert_eq!(
+                loss.left() - safe.right(),
+                super::theme::L + super::theme::HAIRLINE_WIDTH * 2.
+            );
+            let lines = shell
+                .texts()
+                .iter()
+                .filter(|(text, _)| text.starts_with("Session "))
+                .count();
+            assert!(lines > 0 && lines < 120);
+            assert!(shell.shows_text("Session 1 has unsaved changes."));
+            shell.press("shift-tab pagedown");
+            assert!(!shell.shows_text("Session 1 has unsaved changes."));
+            shell.press("end");
+            assert!(shell.shows_text("Session 120 has unsaved changes."));
+            assert_eq!(safe, shell.expect_unclipped("Keep editing"));
+            assert_eq!(loss, shell.expect_unclipped("Close and lose changes"));
+            shell.press("home");
+            assert!(shell.shows_text("Session 1 has unsaved changes."));
+            lines
+        },
+    );
+    assert!(views.minimum < views.compact && views.compact < views.desktop);
+    assert_eq!(views.narrow, views.desktop);
+    assert!(views.desktop < views.tall && views.tall == views.full_4k);
 }
 
 /// Every kit part, and the parts that keep state working: a text field takes typed words into the
@@ -1074,14 +1606,20 @@ fn the_kit_parts_work() {
     assert!(gallery(&mut shell, |g| g.name.clone()).contains("Reset"));
     shell.click_through(&["id:g-kind", "Spell"]);
     assert_eq!(gallery(&mut shell, |g| g.kind.unwrap().to_owned()), "Spell");
-    // A press outside an open menu closes it and does nothing else: on another menu's trigger it
-    // opens nothing, and on a control it does not press it.
+    assert_eq!(shell.accessible("ComboBox", "Kind")["value"], "Spell");
+    assert_eq!(shell.accessible("ComboBox", "Fight")["value"], "No fight");
+    // A press on another trigger switches menus. Other actions only dismiss.
     shell.click("Packages");
     shell.expect_bounds("Rename", "the menu is open");
+    assert_eq!(shell.accessible("Button", "Packages")["expanded"], true);
     shell.click("id:g-kind");
     shell.expect_no_target("Rename", "the menu closed");
-    shell.expect_no_target("Spell", "the press that closed the menu opened nothing");
-    shell.click_through(&["Packages", "Remember my sign-in"]);
+    shell.expect_unclipped("Spell");
+    assert_eq!(shell.accessible("Button", "Packages")["expanded"], false);
+    shell.click("Packages");
+    shell.expect_unclipped("Rename");
+    shell.expect_no_target("Spell", "the other menu closed");
+    shell.click("Remember my sign-in");
     shell.expect_no_target("Rename", "the menu closed");
     assert_eq!(
         gallery(&mut shell, |g| g.remember.to_string()),
@@ -1210,6 +1748,11 @@ fn the_kit_parts_work() {
     shell.click("Open dialog");
     shell.capture("gpui-kit__03-dialog__1200x800");
     shell.expect_primary("Save and close");
+    let safe = frame(&mut shell, "id:g-keep-editing");
+    let commit = shell.expect_unclipped("id:g-save");
+    let discard = frame(&mut shell, "id:g-discard");
+    assert!(safe.right() < commit.left() && safe.top() == discard.top());
+    assert_eq!(discard.left() - commit.right(), super::theme::L);
     // The safe action has the keyboard when the dialog opens: Enter keeps editing.
     shell.press("enter");
     assert_eq!(
@@ -1226,6 +1769,15 @@ fn the_kit_parts_work() {
             .expect("the dialog has the keyboard")
     };
     let start = focused(&mut shell);
+    shell.press("tab");
+    let path = shell.capture("gpui-kit__03b-focused-primary__1200x800");
+    assert_eq!(
+        shell.expect_unclipped("id:g-save"),
+        commit,
+        "focus keeps the control in place"
+    );
+    shell.expect_ring_color(&path, "id:g-save", super::theme::colors().on_accent);
+    shell.press("shift-tab");
     for keys in ["tab", "shift-tab"] {
         let mut seen = vec![start.clone()];
         for _ in 0..3 {
@@ -1275,7 +1827,7 @@ fn blocked_button(shell: &mut Shell, size: &str) {
     shell.press("tab");
     assert!(shell.shows_text(reason), "Tab shows why Connect is blocked");
     let path = shell.capture(&format!("gpui-kit__01a-blocked__{size}"));
-    shell.expect_focus_ring(&path, "id:g-blocked");
+    shell.expect_ring_color(&path, "id:g-blocked", super::theme::colors().focus);
     shell.press("enter space tab");
     assert!(
         !shell.shows_text(reason),
@@ -1348,7 +1900,7 @@ fn the_picker_works(shell: &mut Shell) {
     // With no match it says so, and Enter creates.
     shell.type_in("id:g-picker", "zzz");
     assert!(
-        shell.shows_text("Nothing matches “zzz”."),
+        shell.shows_text("No choices match. Try fewer words."),
         "no match says so"
     );
     shell.capture("gpui-kit__05-picker-no-match__1200x800");
@@ -1507,20 +2059,15 @@ fn gallery_pressed(shell: &mut Shell) -> Vec<&'static str> {
 }
 
 /// The rail, the side panel and a page's columns keep the widths the DM drags them to
-/// (`design::Column`): the side panel's natural width is the window's share (`side_panel_width`,
-/// 432 px at 1200), a drag stops at the column's range, the widths are saved for the next start
+/// (`design::Column`): the panel leaves room for both encounter panes at 1200.
+/// A drag stops at the column's range, the widths are saved for the next start
 /// under their column ids, and Home or a double-click on a splitter gives the natural width back.
 #[test]
 fn columns_keep_the_widths_the_dm_drags() {
     let mut shell = Shell::new("gpui-columns", Seed::Campaign);
     super::pages::encounters::tests::ready(&mut shell);
-    let saved = |shell: &mut Shell, key: &str| {
-        shell.read(|root| {
-            root.remembered
-                .as_ref()
-                .and_then(|state| state.column_widths.get(key).copied())
-        })
-    };
+    let saved =
+        |shell: &mut Shell, key: &str| shell.read(|root| root.app.ui_store.saved_width(key));
     // The rail: dragged wider, then only as far as its range.
     assert_eq!(
         shell.update(|root, window, cx| root.rail_width(window, cx)),
@@ -1586,30 +2133,38 @@ fn columns_keep_the_widths_the_dm_drags() {
     shell.click_at_count(edge.center(), 1);
     shell.click_at_count(edge.center(), 2);
     assert_eq!(saved(&mut shell, "navigation"), None);
-    // Lookup beside the page at the window's share; dragged wider; Left on its splitter. Its
+    // Lookup beside the ledger, dragged wider, then Left on its splitter. Its
     // rail toggle gives its state apart from its name.
     shell.expect_no_target("Lookup (open)", "Lookup is closed");
     shell.press("ctrl-k");
     shell.expect_bounds("Lookup (open)", "the toggle's state is open");
     assert_eq!(
         shell.update(|root, window, cx| root.side_width(window, cx)),
-        Some(px(432.0))
+        Some(px(340.0))
     );
     shell.capture("gpui-columns__02-lookup__1200x800");
     let edge = shell.expect_bounds("Resize Lookup column", "Lookup's splitter");
     shell.drag(edge.center(), point(edge.center().x - px(60.0), y));
     assert_eq!(
         shell.update(|root, window, cx| root.side_width(window, cx)),
-        Some(px(492.0))
+        Some(px(400.0))
     );
-    assert_eq!(saved(&mut shell, "lookup"), Some(492.0));
+    assert_eq!(saved(&mut shell, "lookup"), Some(400.0));
     let edge = shell.expect_bounds("Resize Lookup column", "Lookup's splitter");
     shell.click_at(edge.center());
     shell.press("left");
     assert_eq!(
         shell.update(|root, window, cx| root.side_width(window, cx)),
-        Some(px(508.0))
+        Some(px(416.0))
     );
+    shell.press("ctrl-j");
+    assert!(shell.notes_open());
+    assert_eq!(
+        shell.update(|root, window, cx| root.side_width(window, cx)),
+        Some(px(416.0)),
+        "Notes uses the same dragged width"
+    );
+    shell.press("ctrl-j ctrl-k");
     shell.press("escape");
     assert_eq!(
         shell.update(|root, window, cx| root.side_width(window, cx)),
@@ -1707,13 +2262,15 @@ fn columns_keep_the_widths_the_dm_drags() {
 fn a_menu_keeps_inside_its_pane() {
     use super::kit::{Button, MenuButton, MenuItem, Pane};
     use gpui::{IntoElement, ParentElement, Styled};
+    const PACKAGE: &str = "Storms of the Northern Sea · The winter crossing · Appendix";
     let mut shell = Shell::new("gpui-menu-room", Seed::Campaign);
     shell.update_and_notify(|root| {
         root.pages.reader.preview = Some(std::rc::Rc::new(|_, _, _| {
             let menu = MenuButton::new("room-menu", Button::secondary("room-more", "More"))
                 .item(MenuItem::new("Rename"))
                 .item(MenuItem::new("Move this creature to another encounter"))
-                .item(MenuItem::new("Remove"));
+                .item(MenuItem::new("Remove"))
+                .item(MenuItem::new(PACKAGE).one_line());
             flex_row()
                 .size_full()
                 .child(gpui::div().flex_1())
@@ -1736,6 +2293,7 @@ fn a_menu_keeps_inside_its_pane() {
         "Rename",
         "Move this creature to another encounter",
         "Remove",
+        PACKAGE,
     ] {
         let bounds = shell.expect_unclipped(item);
         assert!(
@@ -1744,6 +2302,19 @@ fn a_menu_keeps_inside_its_pane() {
         );
         assert!(bounds.right() <= right, "{item} keeps inside the pane");
     }
+    let row = shell.expect_unclipped(PACKAGE);
+    let width = shell.in_window(|window, _| {
+        super::kit::measure::width(window, super::theme::Type::Body, PACKAGE)
+    });
+    assert!(width > row.size.width);
+    assert!(!shell.shows_text(PACKAGE));
+    shell.press("end");
+    assert!(
+        shell.shows_text(PACKAGE),
+        "the full name shows on keyboard focus"
+    );
+    assert_eq!(shell.expect_unclipped(PACKAGE), row);
+    shell.capture("gpui-menu-room__02-full-name__1200x800");
 }
 
 /// A scroll bar paints only inside the lane its column keeps (`SCROLL_BAR_WIDTH`, a solid 8 px
@@ -1797,7 +2368,7 @@ fn a_scroll_bar_paints_inside_its_lane() {
     }
     let thumb = content.right() + super::theme::SCROLL_BAR_WIDTH / 2.0;
     assert!(
-        near(pixel(thumb), rgb(super::theme::colors().rule)),
+        near(pixel(thumb), rgb(super::theme::colors().field_border)),
         "the thumb fills the lane at {thumb:?}: {:?}",
         pixel(thumb)
     );
@@ -2006,7 +2577,7 @@ fn ctrl_s_saves_only_the_page_shown() {
         "id:library-scope",
         "Ashen Marches",
         "Ash Exposure · Rule",
-        "Edit Markdown",
+        "Edit",
         "Markdown editor",
     ]);
     shell.press("ctrl-end");
@@ -2036,6 +2607,9 @@ fn ctrl_s_saves_only_the_page_shown() {
     let was = active(&mut shell);
     shell.click("Active campaign: The Emberfall Marches");
     assert!(says(&mut shell), "the reason heads the list");
+    shell.expect_unclipped("Resume Library draft");
+    let encounter = shell.read_app(|app| format!("Resume {}", app.encounters.draft_word()));
+    shell.expect_unclipped(&encounter);
     shell.capture("gpui-switcher-locked__01-reason__1200x800");
     shell.click("No campaign");
     assert_eq!(active(&mut shell), was, "a blocked choice changes nothing");
@@ -2063,7 +2637,11 @@ fn ctrl_s_saves_only_the_page_shown() {
         says(&mut shell),
         "Escape gave the keyboard back to the switcher"
     );
-    shell.press("escape");
+    shell.click("Resume Library draft");
+    assert_eq!(shell.page(), Page::Library);
+    shell.click_through(&["id:active-campaign", &encounter]);
+    assert_eq!(shell.page(), Page::Encounters);
+    assert_eq!(was, active(&mut shell));
     // A menu over the page: Ctrl+S waits.
     shell.click_starting("id:roster-menu:");
     shell.press("ctrl-s");
@@ -2082,8 +2660,22 @@ fn ctrl_s_saves_only_the_page_shown() {
     shell.press("escape ctrl-s");
     assert!(!encounter_dirty(&mut shell), "Ctrl+S saved the encounter");
     assert!(library_dirty(&mut shell), "and not the Library's draft");
-    // The keyboard on the rail item just pressed: Ctrl+S saves the Library's draft.
-    shell.click("Library");
+    // Give the Library rail item the keyboard. Enter leaves it there and Ctrl+S
+    // saves the one visible draft.
+    shell.click("id:active-campaign");
+    shell.press("escape");
+    let library = shell.expect_unclipped("id:nav-Library");
+    let on_library = || super::kit::probe::focused().is_some_and(|(focused, _)| focused == library);
+    assert!(
+        (0..10).any(|_| {
+            shell.press("tab");
+            on_library()
+        }),
+        "Tab reaches Library from the switcher"
+    );
+    shell.press("enter");
+    assert!(on_library(), "Enter keeps the keyboard on Library");
+    assert_eq!(shell.page(), Page::Library);
     shell.press("ctrl-s");
     super::pages::library::tests::loaded(&mut shell);
     assert!(
@@ -2396,27 +2988,30 @@ fn a_wrapped_link_gives_way_in_a_row() {
     use super::kit::{Button, Link};
     use gpui::{IntoElement, ParentElement, Styled};
     let mut shell = Shell::new("gpui-link-wrap", Seed::Campaign);
-    shell.update_and_notify(|root| {
-        root.pages.reader.preview = Some(std::rc::Rc::new(|_, _, _| {
-            gpui::div()
-                .w(px(320.0))
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(super::theme::S)
-                .child(
-                    gpui::div().flex_1().min_w_0().child(
-                        Link::new(
-                            "long-title",
-                            "Wolves at the Ford Below the Burning Shrine Road",
-                        )
-                        .wrap(),
-                    ),
-                )
-                .child(Button::quiet("beside", "Add rewards"))
-                .into_any_element()
-        }));
-    });
+    let draw = |shell: &mut Shell, selected| {
+        shell.update_and_notify(move |root| {
+            root.pages.reader.preview = Some(std::rc::Rc::new(move |_, _, _| {
+                gpui::div()
+                    .w(px(320.0))
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap(super::theme::S)
+                    .child(
+                        gpui::div().flex_1().min_w_0().child(
+                            Link::new(
+                                "long-title",
+                                "Wolves at the Ford Below the Burning Shrine Road",
+                            )
+                            .wrap(),
+                        ),
+                    )
+                    .child(Button::quiet("beside", "Add rewards").selected(selected))
+                    .into_any_element()
+            }));
+        })
+    };
+    draw(&mut shell, false);
     let link = shell.expect_bounds(
         "Wolves at the Ford Below the Burning Shrine Road",
         "the link",
@@ -2429,6 +3024,19 @@ fn a_wrapped_link_gives_way_in_a_row() {
     assert!(
         link.size.height > super::theme::Type::Body.line_px() * 1.5,
         "its words wrap: {link:?}"
+    );
+    draw(&mut shell, true);
+    // The probe reports the inside of the selected button's border.
+    let selected = shell
+        .expect_unclipped("Add rewards")
+        .dilate(super::theme::HAIRLINE_WIDTH);
+    assert_eq!(
+        selected, button,
+        "the selected border takes no room from the wrapped link"
+    );
+    assert_eq!(
+        shell.expect_unclipped("Wolves at the Ford Below the Burning Shrine Road"),
+        link
     );
 }
 
@@ -2548,13 +3156,14 @@ fn dialogs() {
     );
     shell.capture("dialogs__03-copy-renamed__1200x800");
     let before = shell.read_app(|app| app.library.total());
-    shell.click("Create copy");
+    shell.expect_unclipped("Copy");
+    shell.press("enter");
     assert!(
         shell.read_app(|app| app
             .copy_dialog
             .as_ref()
             .is_some_and(|dialog| dialog.completed().is_some())),
-        "Create copy writes the copy"
+        "Enter in Copy name writes the reviewed copy"
     );
     // The copy reloads the Library behind the dialog; the step waits until the page is still, so
     // the full Library shows with the copy in it.
@@ -2575,7 +3184,7 @@ fn dialogs() {
         "id:library-scope",
         "Ashen Marches",
         "Ash Exposure · Rule",
-        "Edit Markdown",
+        "Edit",
         "Markdown editor",
     ]);
     shell.press("ctrl-end");
@@ -2585,26 +3194,39 @@ fn dialogs() {
     shell.click("Markdown editor");
     let close = |shell: &mut Shell| shell.close_window();
     assert!(!close(&mut shell), "the draft keeps the window open");
-    assert!(shell.read_app(|app| app.confirm_close));
+    assert!(shell.read_app(|app| app.close_state == crate::CloseState::Prompt));
     let path = shell.capture("dialogs__06-unsaved-changes-on-close__1200x800");
     // The safe default that has the keyboard shows the focus ring, though a press opened the
     // prompt, so the DM sees what Enter does.
-    shell.expect_focus_ring(&path, "Keep editing");
+    shell.expect_ring_color(&path, "Keep editing", super::theme::colors().focus);
     shell.press("escape");
     assert!(
-        !shell.read_app(|app| app.confirm_close),
+        !shell.read_app(|app| app.close_state == crate::CloseState::Prompt),
         "Escape keeps editing"
     );
     assert!(shell.library_dirty());
     shell.capture("dialogs__07-kept-editing__1200x800");
+    shell.show_page(Page::Timeline);
+    assert!(!close(&mut shell));
+    shell.press("escape");
+    assert_eq!(
+        shell.page(),
+        Page::Timeline,
+        "Escape stays on the original page"
+    );
     // Keep editing has the keyboard when the prompt opens: Enter keeps editing too.
     assert!(!close(&mut shell));
     shell.press("enter");
     assert!(
-        !shell.read_app(|app| app.confirm_close),
+        !shell.read_app(|app| app.close_state == crate::CloseState::Prompt),
         "Enter keeps editing"
     );
     assert!(shell.read(|root| root.app.library.dirty()));
+    assert_eq!(
+        shell.page(),
+        Page::Library,
+        "Keep editing opens the named draft"
+    );
     // Ctrl+Q takes the close button's path: the same prompt, and the draft stays. The Keys panel,
     // open first, closes, so it never covers the prompt.
     shell.press("f1");
@@ -2625,7 +3247,12 @@ fn dialogs() {
             super::kit::menu::any_open(window, cx),
             super::kit::layer::raised_drawn(window, cx),
             super::kit::menu::escape_open_popup(window, cx),
-            super::kit::menu::press_outside(gpui::point(gpui::px(1.0), gpui::px(1.0)), window, cx),
+            super::kit::menu::press_outside(
+                gpui::point(gpui::px(1.0), gpui::px(1.0)),
+                gpui::MouseButton::Left,
+                window,
+                cx,
+            ),
         )
     });
     assert_eq!(
@@ -2662,7 +3289,8 @@ fn dialogs() {
     let under = focused(&mut shell);
     shell.press("f6 shift-f6");
     assert!(
-        focused(&mut shell) == under && shell.read(|root| root.app.confirm_close),
+        focused(&mut shell) == under
+            && shell.read(|root| root.app.close_state == crate::CloseState::Prompt),
         "F6 moves nothing under the close prompt"
     );
     let elsewhere = shell.in_another_window(|window, cx| {
@@ -2677,7 +3305,7 @@ fn dialogs() {
         "the close prompt is this window's: another window has no dialog and its Escape takes none"
     );
     assert!(
-        shell.read(|root| root.app.confirm_close),
+        shell.read(|root| root.app.close_state == crate::CloseState::Prompt),
         "the prompt stays"
     );
     assert!(
@@ -2685,7 +3313,7 @@ fn dialogs() {
         "the Keys panel closed under the prompt"
     );
     shell.press("escape");
-    assert!(!shell.read(|root| root.app.confirm_close));
+    assert!(!shell.read(|root| root.app.close_state == crate::CloseState::Prompt));
     assert!(shell.read(|root| root.app.library.dirty()));
     // Save and close writes the draft to its file and closes the window.
     let file = file_holding(shell.home(), "Ash Exposure");
@@ -2707,7 +3335,7 @@ fn dialogs() {
     );
 }
 
-/// The close prompt's `Discard and close`: the window closes and the draft's file on disk keeps
+/// The close prompt's `Close and lose changes`: the window closes and the draft's file on disk keeps
 /// its words (the `dialogs` scenario's draft, discarded instead of saved).
 #[test]
 fn discard_and_close_leaves_the_file() {
@@ -2719,7 +3347,7 @@ fn discard_and_close_leaves_the_file() {
         "id:library-scope",
         "Ashen Marches",
         "Ash Exposure · Rule",
-        "Edit Markdown",
+        "Edit",
         "Markdown editor",
     ]);
     shell.press("ctrl-end");
@@ -2739,8 +3367,8 @@ fn discard_and_close_leaves_the_file() {
         "a Library save cannot also create a new template"
     );
     assert!(
-        shell.click_to_close("Discard and close"),
-        "Discard and close closes the window"
+        shell.click_to_close("Close and lose changes"),
+        "Close and lose changes closes the window"
     );
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
@@ -2972,12 +3600,16 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
                 })
                 .collect();
             let scope = super::kit::UndoScope::new("footer-quiet");
-            let results = super::kit::v_flex().children(super::kit::messages::lines(
-                "footer-quiet",
-                &scope,
-                lines,
-                move |press, _, _| pressed.set(Some(press.id)),
-            ));
+            // Keep the pane footer's inset for the buttons centred on the first text line.
+            let results =
+                super::kit::v_flex()
+                    .pt(super::theme::S)
+                    .children(super::kit::messages::lines(
+                        "footer-quiet",
+                        &scope,
+                        lines,
+                        move |press, _, _| pressed.set(Some(press.id)),
+                    ));
             scope
                 .column()
                 .size_full()
@@ -3004,12 +3636,21 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
         super::kit::messages::KEPT_SHOWN,
         "a quiet frame makes only the newest results"
     );
-    shell.click("197 older results");
+    assert_eq!(
+        shell.expect_unclipped("Undo"),
+        shell.expect_unclipped("Undo remove note 200"),
+        "the short button keeps the action’s accessible name"
+    );
+    shell.click("199 older results");
+    assert!(
+        shell.expect_unclipped("Undo remove note 199").top()
+            < shell.expect_unclipped("Undo remove note 198").top()
+    );
     assert!(shows("Removed note 1."), "open, the oldest shows");
     assert_eq!(per_frame(&mut shell), 200, "open, every result is made");
     // Leave the latest Undo outside the viewport with older actions still visible.
     let newest = "Undo remove note 200";
-    shell.scroll_into_view("Undo remove note 185");
+    shell.scroll_into_view("Undo remove note 15");
     let (button, mask) = super::kit::probe::find_in_view(newest).unwrap();
     assert!(!mask.contains(&button.center()));
     shell.press("ctrl-z");
@@ -3288,20 +3929,20 @@ fn a_list_keeps_its_place_after_a_visit() {
         root.app.encounters.is_read()
     });
     shell.click("Groups 16");
-    let top = shell
-        .bounds("In progress 2")
-        .unwrap_or_else(|| panic!("the first heading: {:?}", super::kit::probe::names()));
+    // The tab opens at its first group. The runs above it can be out of view.
+    let group = "Select Goblin Wave";
+    let top = shell.expect_bounds(group, "the first group");
     shell.scroll(
         top.center(),
         gpui::ScrollDelta::Pixels(point(px(0.0), px(-6.0))),
         gpui::Modifiers::default(),
     );
     shell.settle();
-    let place = shell.bounds("In progress 2").expect("the first heading");
+    let place = shell.expect_bounds(group, "the first group after scrolling");
     assert!(place.top() < top.top(), "Encounters: the list scrolled");
     shell.click_through(&["Timeline", "Encounters"]);
     assert_eq!(
-        shell.bounds("In progress 2"),
+        shell.bounds(group),
         Some(place),
         "Encounters: the list keeps its place after a visit to another page"
     );

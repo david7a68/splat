@@ -137,6 +137,7 @@ pub(super) fn rows(
                 after: gpui::Pixels::default(),
                 size: ty.size_px(),
                 section_rule: rules.binary_search(&span.end).is_ok(),
+                code_block: false,
                 fold,
             })),
             Some(source),

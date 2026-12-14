@@ -412,8 +412,8 @@ pub fn install(cx: &mut App) {
         t.list_even = k.page;
         t.list_head = k.page;
         t.scrollbar = k.page;
-        t.scrollbar_thumb = k.rule;
-        t.scrollbar_thumb_hover = k.field_border;
+        t.scrollbar_thumb = k.field_border;
+        t.scrollbar_thumb_hover = k.faint;
         t.sidebar = k.rail;
         t.sidebar_foreground = k.muted;
         t.sidebar_border = k.hairline;

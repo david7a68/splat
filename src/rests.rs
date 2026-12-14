@@ -14,7 +14,7 @@
 //!   result (`Book::record_added`): its `Undo add` is the Timeline's (`Book::undo_added`), which
 //!   takes only that event off, while it is as the add left it. The result stays with what the
 //!   sheets answered, and takes the answers still to come. The sheets keep the rest, and the
-//!   words say so. In the plan, the Timeline's own Add line shows the event and its Undo.
+//!   words say so. The plan combines that event and the sheet replies on the same line.
 //!   A rest for one player adds no event and has no Undo. The result says
 //!   what each sheet answered, and a fault line names each sheet that did not take it.
 //!
@@ -349,6 +349,7 @@ impl Rests {
         campaign: Option<&Path>,
         asked_in: &AskedIn,
         press: impl Fn(RestPress) -> A,
+        event_words: impl FnOnce(&Ticket) -> Option<String>,
     ) -> RestLines<'f, A> {
         let mut lines = RestLines {
             kept: Vec::new(),
@@ -392,7 +393,8 @@ impl Rests {
                         words.push_str(&format!(" Skip {} on D&D Beyond.", names_list(&skipped)));
                     }
                     if ask.rest == Rest::Long {
-                        words.push_str(" Everyone starts the next fight at full HP in Splat.");
+                        words.push(' ');
+                        words.push_str(crate::timeline::page::REST_RESTORES_WORDS);
                     }
                 }
                 if ask.rest == Rest::Short {
@@ -418,14 +420,9 @@ impl Rests {
                 }
             }
         {
-            // In the plan, the Timeline's own Add line shows the event and its Undo; the rests'
-            // line says only what the sheets answered.
-            let with_event = matches!(asked_in, AskedIn::Tile { .. });
             lines.fault = fault_line(shown.value(), press(RestPress::Dismiss));
-            if result_line(shown.value(), with_event).is_some() {
-                let line = shown.outcome(frame, |rested| {
-                    result_line(rested, with_event).expect("checked above")
-                });
+            if let Some(result) = result_line(shown.value(), event_words) {
+                let line = shown.outcome(frame, |_| result);
                 lines.kept.push(line.map(&press));
             }
         }
@@ -444,28 +441,30 @@ impl Rests {
     }
 }
 
-/// The result's line: what the rest did on the Timeline (`with_event`: not in the plan, whose
-/// own Add line shows it), and which sheets took it or are still waiting. A sheet that did not
+/// The result's line: what the rest did on the Timeline and which sheets took it
+/// or are still waiting. A sheet that did not
 /// take it is the fault line's (`fault_line`). `None` when there is nothing else to say.
-fn result_line(rested: &Rested, with_event: bool) -> Option<KeptOutcome<RestPress>> {
+fn result_line(
+    rested: &Rested,
+    event_words: impl FnOnce(&Ticket) -> Option<String>,
+) -> Option<KeptOutcome<RestPress>> {
     let mut words = Vec::new();
     let sending = rested.names(|answer| *answer == Answer::Sending);
     // The Timeline's part, with its Undo, shows while its add stands. Its Undo takes only the
     // event: the result keeps what the sheets answered, and those still to come.
-    let added = rested
-        .event
-        .as_ref()
-        .filter(|added| added.stands && with_event);
+    let added = rested.event.as_ref().filter(|added| added.stands);
     let undo = added.is_some();
     if let Some(added) = added {
         if let Some(refused) = &added.refused {
             words.push(refused.words().as_str().to_owned());
         }
-        words.push(crate::timeline::page::added_message(
-            rested.rest.title(),
-            added.to.as_deref(),
-            added.restores.then(Vec::new),
-        ));
+        words.push(event_words(&added.ticket).unwrap_or_else(|| {
+            crate::timeline::page::added_message(
+                rested.rest.title(),
+                added.to.as_deref(),
+                added.restores.then(Vec::new),
+            )
+        }));
         if rested.rest == Rest::Short && rested.sheets.is_empty() {
             words.push("No Hit Dice spent.".to_owned());
         }
@@ -493,9 +492,9 @@ fn result_line(rested: &Rested, with_event: bool) -> Option<KeptOutcome<RestPres
             "D&D Beyond took the {} for {whom}.",
             rested.rest.word()
         ));
-        if undo {
-            words.push("Undo takes it off the Timeline only.".to_owned());
-        }
+    }
+    if undo && (!sending.is_empty() || !took.is_empty()) {
+        words.push("Undo takes it off the Timeline only.".to_owned());
     }
     if words.is_empty() {
         return None;
@@ -629,7 +628,7 @@ impl crate::Splat {
             return Some("No players in this campaign’s party yet.".into());
         }
         if self.encounters.has_run() {
-            return Some("Close the run before a rest.".to_owned());
+            return Some(crate::encounters::REST_BLOCKED_BY_RUN.to_owned());
         }
         if self.rests.waiting() {
             return Some("Wait for D&D Beyond to answer the last rest.".to_owned());

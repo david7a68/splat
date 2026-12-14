@@ -140,6 +140,21 @@ impl Message {
         )
     }
 
+    /// Keep both texts available before a reload. Copy exactly the version in the comparison.
+    pub fn copy_draft(
+        self,
+        id: impl Into<gpui::ElementId>,
+        draft: impl Into<SharedString>,
+    ) -> Self {
+        let draft = draft.into();
+        self.detail(super::secondary_text("Overwrite replaces the changed text in the file. To keep both edits, copy your draft, reload, then paste the words you want."))
+            .action(super::Button::secondary(id, "Copy my draft")
+                .density(Density::Read)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(draft.to_string()));
+                }))
+    }
+
     /// A line under the actions, at the words' edge (a blocked Undo's reason).
     pub fn after(mut self, line: impl IntoElement) -> Self {
         self.after.push(line.into_any_element());
@@ -298,12 +313,19 @@ fn actions_band(
                 .children(destructive),
         );
     }
+    Some(choices(actions, destructive))
+}
+
+/// One reading and keyboard order for messages and dialogs. A destructive
+/// choice always follows the safe choices, with its own gap.
+pub(super) fn choices(
+    actions: Vec<impl IntoElement>,
+    destructive: impl IntoIterator<Item = impl IntoElement>,
+) -> Div {
     let safe = (!actions.is_empty()).then(|| wrapping_row().gap(S).children(actions));
-    Some(
-        wrapping_row()
-            .gap_x(L)
-            .gap_y(S)
-            .children(safe)
-            .children(destructive),
-    )
+    wrapping_row()
+        .gap_x(L)
+        .gap_y(S)
+        .children(safe)
+        .children(destructive)
 }

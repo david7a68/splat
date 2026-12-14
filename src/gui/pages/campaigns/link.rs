@@ -1,15 +1,12 @@
 //! Campaign → Link and folder: the active campaign and its link, then the four
 //! folder drafts. The page lock and footer belong to both groups.
 use crate::CombatFolder;
-use crate::gui::kit::{
-    self, Button, HeadingNote, HeadingRow, Link, Pane, TextField, ValueBlock, WithTooltip as _,
-};
+use crate::gui::kit::{self, Button, HeadingNote, HeadingRow, Link, Pane, TextField, ValueBlock};
 use crate::gui::pages::settings::{self, campaign_list};
-use crate::gui::theme::{L, S, Type, XS, colors};
+use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
 };
 
 /// The Undo scope of the page's one pane: its results and its controls share it.
@@ -52,6 +49,7 @@ pub(super) fn render(
             )))
             .action(
                 Button::quiet("link-edit-details", "Edit details")
+                    .opens_form()
                     .blocked(lock)
                     .on_click(kit::clicked(cx, move |root| {
                         root.app.campaigns.start_edit(&edited, true);
@@ -86,11 +84,12 @@ pub(super) fn render(
             cx,
         ))
         .child(kit::gap(S))
-        .child(details);
+        .child(details)
+        .child(session_folder(root, lock, cx));
     root.app
         .encounters
         .run_settings_prepare(&root.ctx, &root.app.campaigns);
-    let mut folders = kit::v_flex().child(session_folder(root, lock, cx));
+    let mut folders = kit::v_flex();
     for kind in CombatFolder::ALL {
         folders = folders.child(combat_folder(root, &campaign, kind, cx));
     }
@@ -104,6 +103,48 @@ pub(super) fn render(
         pane = pane.footer(line);
     }
     pane.into_any_element()
+}
+
+/// Browsing changes only the draft. Keep a path inside the campaign portable.
+fn folder_input(
+    field: TextField,
+    kind: Option<CombatFolder>,
+    disabled: bool,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let label = kind
+        .map_or("Session folder", |kind| kind.label())
+        .to_lowercase();
+    let browse = Button::secondary(
+        gpui::ElementId::Name(format!("browse-{label}").into()),
+        "Browse…",
+    )
+    .name(format!("Browse for {label}"))
+    .density(Density::Read)
+    .blocked(disabled.then_some("Finish the current action before changing this folder."))
+    .on_click(kit::clicked(cx, move |root| {
+        let Some(campaign) = root.app.campaigns.active_campaign() else {
+            return;
+        };
+        let Some(path) = crate::hermetic::pick_folder_from(Some(&campaign.path)) else {
+            return;
+        };
+        let words = path
+            .strip_prefix(&campaign.path)
+            .ok()
+            .filter(|relative| !relative.as_os_str().is_empty())
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        match kind {
+            None => root.app.sessions.set_folder_text(&words),
+            Some(kind) => root.app.encounters.set_folder(kind, &words),
+        }
+    }));
+    kit::h_flex()
+        .gap(S)
+        .child(div().flex_1().min_w_0().child(field))
+        .child(browse)
 }
 
 /// The Session folder's block: its field and help, its save row, and its own messages under it.
@@ -120,51 +161,44 @@ fn session_folder(
     };
     let lines = sessions.folder_lines(timeline, lock.is_some());
     let field = TextField::new("session_folder", sessions.folder_text().to_owned())
-        .name("Folder")
+        .name("Session folder")
+        .focus(std::mem::take(
+            &mut root.pages.campaigns.focus_session_folder,
+        ))
         .disabled(lock.is_some())
         .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.sessions.set_folder_text(words);
         }));
-    let mut field = kit::v_flex()
+    let field = kit::v_flex()
         .gap(XS)
-        .child(field)
+        .child(folder_input(field, None, lock.is_some(), cx))
         .child(kit::help(
             "Use a folder inside the campaign or an absolute path for notes, Timeline.md, Templates and Recordings.",
         ));
-    if let Some(folder) = sessions.folder_now() {
-        let path = folder.display().to_string();
-        let now = format!("Now: {path}");
-        field = field.child(
-            kit::h_flex()
-                .id("session-folder-now")
-                .gap(XS)
-                .role(gpui::Role::Label)
-                .aria_label(now.clone())
-                .child(kit::secondary_text("Now:").flex_none())
-                .child(kit::text::path_line(Type::Small, colors().muted, path).min_w_0())
-                .with_tooltip(now),
-        );
-    }
     let owns_key = campaign_list::campaign_save(root) == Some(crate::SettingsForm::SessionFolder);
     // The page's lock is said once, at the tab's top.
     let block = ValueBlock::new(HeadingRow::new("Session folder"), true)
         .field(field)
         .save_row(
-            kit::SaveRow::new(crate::SettingsForm::SessionFolder, "Save folder", &state)
-                .shared_key(owns_key)
-                .discard_locked(lock.is_some())
-                .reason_said_above(lock.is_some())
-                .on_save(cx.listener(|root, _, _, cx| {
-                    let crate::Splat {
-                        sessions, timeline, ..
-                    } = &mut root.app;
-                    sessions.folder_act(timeline, crate::sessions::page::FolderAct::Save);
-                    cx.notify();
-                }))
-                .on_discard(cx.listener(|root, _, _, cx| {
-                    root.app.sessions.discard_folder();
-                    cx.notify();
-                })),
+            kit::SaveRow::new(
+                crate::SettingsForm::SessionFolder,
+                "Save session folder",
+                &state,
+            )
+            .shared_key(owns_key)
+            .discard_locked(lock.is_some())
+            .reason_said_above(lock.is_some())
+            .on_save(cx.listener(|root, _, _, cx| {
+                let crate::Splat {
+                    sessions, timeline, ..
+                } = &mut root.app;
+                sessions.folder_act(timeline, crate::sessions::page::FolderAct::Save);
+                cx.notify();
+            }))
+            .on_discard(cx.listener(|root, _, _, cx| {
+                root.app.sessions.discard_folder();
+                cx.notify();
+            })),
         );
     let messages = kit::messages::lines(
         "session-folder-messages",
@@ -204,14 +238,14 @@ fn combat_folder(
         ),
         CombatFolder::Encounters => (
             "encounter_folder",
-            "New encounters go here. If you move existing notes, update their path links.",
+            "Use a folder inside the campaign, outside Campaign Package. If you move existing encounters, update their path links.",
         ),
         CombatFolder::Groups => (
             "group_folder",
-            "New groups go here. Existing notes stay in place.",
+            "Use a folder inside the campaign, outside Campaign Package. Existing groups stay in place.",
         ),
     };
-    let block = ValueBlock::new(HeadingRow::new(kind.label()), false);
+    let block = ValueBlock::new(HeadingRow::new(kind.label()), kind == CombatFolder::Runs);
     let encounters = &mut root.app.encounters;
     let (Some(words), Some(row)) = (
         encounters.folder(kind).map(str::to_owned),
@@ -242,7 +276,12 @@ fn combat_folder(
     let owns_key = campaign_list::campaign_save(root) == Some(form);
     let save_active = active.clone();
     let block = block
-        .field(kit::v_flex().gap(XS).child(field).child(kit::help(help)))
+        .field(
+            kit::v_flex()
+                .gap(XS)
+                .child(folder_input(field, Some(kind), closed, cx))
+                .child(kit::help(help)),
+        )
         .save_row(
             kit::SaveRow::new(
                 form,
@@ -362,7 +401,7 @@ fn dndbeyond(
         block = block.child(facts);
     }
     if root.app.dndbeyond.loaded() && root.app.dndbeyond.remotes().next().is_none() {
-        block = block.child(kit::body_text("No campaigns returned for this account."));
+        block = block.child(kit::body_text("This account has no campaigns."));
     }
     ValueBlock::new(heading, false)
         .field(block)

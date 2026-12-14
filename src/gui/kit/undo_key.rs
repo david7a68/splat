@@ -413,6 +413,7 @@ pub struct Undo {
     order: Option<ResultOrder>,
     press: Option<Press>,
     label: bool,
+    reserve_key: bool,
 }
 
 impl Undo {
@@ -439,6 +440,7 @@ impl Undo {
             order,
             press: Some(press),
             label: true,
+            reserve_key: false,
         }
     }
 
@@ -448,6 +450,12 @@ impl Undo {
             self.button = self.button.blocked(Some(reason));
             self.press = None;
         }
+        self
+    }
+
+    /// Reserve the shortcut's space while a field temporarily owns Ctrl+Z.
+    pub(super) fn reserve_key(mut self, reserve: bool) -> Self {
+        self.reserve_key = reserve;
         self
     }
 
@@ -471,8 +479,11 @@ impl RenderOnce for Undo {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.button.element_id().clone();
         let mut button = self.button;
-        if self.label && !button.has_key() && shows_key(&id, window, cx) {
-            button = button.key(KEY);
+        if self.label && !button.has_key() {
+            let shown = shows_key(&id, window, cx);
+            if shown || self.reserve_key {
+                button = button.key_when(KEY, shown);
+            }
         }
         if let Some(press) = self.press.clone() {
             button = button.on_click(move |_, window, cx| press(window, cx));

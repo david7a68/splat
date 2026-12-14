@@ -320,6 +320,7 @@ impl RerollUndo {
 pub enum Move {
     Reroll(Part),
     Rename(String),
+    Edit(Attribute, String),
 }
 
 impl Generated {
@@ -337,12 +338,24 @@ impl Generated {
         let (part, words) = match mv {
             Move::Reroll(part) => (part, roll_part(tables, part, random)?),
             Move::Rename(words) => (Part::Name, words),
+            Move::Edit(attribute, words) => (Part::Attribute(attribute), words),
         };
         match part {
             Part::Name => self.name = words,
             Part::Attribute(attribute) => self.attributes[attribute.at()] = words,
         }
         Ok(())
+    }
+
+    /// Edit only the named attribute, leaving the other rolls in place.
+    pub fn edit_attribute(&mut self, index: usize, words: &str) {
+        if let Some(&attribute) = Attribute::ALL.get(index) {
+            let _ = self.apply(
+                Move::Edit(attribute, words.to_owned()),
+                &Tables::default(),
+                &mut Random::controlled([]),
+            );
+        }
     }
 
     /// The DM's own name (`Move::Rename`), which rolls nothing.

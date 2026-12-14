@@ -73,6 +73,7 @@ impl Asker {
 struct Asking {
     asked: Asked,
     typed: String,
+    original: String,
     invalid: bool,
     asker: Asker,
 }
@@ -138,6 +139,7 @@ impl ViewState {
     fn start_asking(&mut self, asked: Asked, typed: String, asker: Asker) {
         self.asking = Some(Asking {
             asked,
+            original: typed.clone(),
             typed,
             invalid: false,
             asker,
@@ -323,8 +325,20 @@ impl Trackers {
         self.takes_escape(from) && std::mem::take(&mut self.view.focus_asking)
     }
 
+    /// A focus change may close an untouched field. Keep a typed command for Enter or Escape.
+    pub fn blur_asking(&mut self, from: &AskedIn) {
+        if self
+            .view
+            .asking
+            .as_ref()
+            .is_some_and(|ask| !ask.invalid && ask.typed == ask.original)
+        {
+            self.end_asking(from, false);
+        }
+    }
+
     /// Enter applies a whole number or keeps the field open for correction.
-    /// Escape and blur cancel only the field in this view.
+    /// Escape cancels only the field in this view.
     pub fn end_asking(&mut self, from: &AskedIn, enter: bool) {
         if !self.takes_escape(from) {
             return;
@@ -414,6 +428,14 @@ impl Trackers {
         &self.problems
     }
 
+    /// A paused clock has no forecast. Existing due notices are handled separately.
+    pub fn next_day(&self, mark: &super::DayMark) -> Option<u64> {
+        match self.today {
+            super::Today::Day(today) => mark.next_day(today),
+            super::Today::NotRead(_) => None,
+        }
+    }
+
     /// `Try again` on a ledger that cannot be read, pressed by `asker`: read it again now.
     pub fn read_again(&mut self, asker: Asker) {
         self.press_in_view(Act::ReadAgain, asker);
@@ -441,12 +463,14 @@ pub enum TrackerPress {
     UndoSet,
     /// Go to the first open notice named by the result.
     ShowNotice,
+    /// Reveal the event made by Add to Timeline.
+    ShowEvent,
 }
 
 impl TrackerPress {
     /// Every press, in one order: a view that carries a press by number (a DM screen tile's
     /// footer) gets the same press back by its place here.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::UndoAct,
         Self::AddToTimeline,
         Self::UndoAdd,
@@ -454,6 +478,7 @@ impl TrackerPress {
         Self::ShowFile,
         Self::UndoSet,
         Self::ShowNotice,
+        Self::ShowEvent,
     ];
 
     /// Its place in [`Self::ALL`].
@@ -570,8 +595,11 @@ const EACH_ROLLED: &str = "Each name has its roll.";
 pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DueParts {
     let mut by_table = std::collections::HashMap::new();
     let mut headings = std::collections::HashMap::new();
+    let mut named = std::collections::HashMap::new();
     for table in mark.tables {
-        *headings.entry(rules.table_name(table.key())).or_insert(0) += 1;
+        let heading = rules.table_name(table.key());
+        *headings.entry(heading).or_insert(0) += 1;
+        *named.entry((heading, table.names())).or_insert(0) += 1;
     }
     let mut rolls: Vec<_> = mark
         .tables
@@ -584,7 +612,13 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
             DueRoll {
                 table: key.to_owned(),
                 label: if headings[name] > 1 {
-                    format!("Roll {name} · {key}")
+                    let names = table.names();
+                    let which = if !names.is_empty() && named[&(name, names)] == 1 {
+                        names.join(", ")
+                    } else {
+                        key.to_owned()
+                    };
+                    format!("Roll {name} · {which}")
                 } else {
                     format!("Roll {name}")
                 },
@@ -700,17 +734,13 @@ fn work_out_quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
     for tracker in &rules.trackers {
         let Ok(def) = &tracker.def else { continue };
         let instances = def.instances();
+        let labels = def.repeated_labels();
         for (at, &line) in instances.iter().enumerate() {
             if instances[..at].contains(&line) {
                 continue;
             }
             for quick in &def.quick {
-                let marked = def
-                    .quick
-                    .iter()
-                    .filter(|other| other.label == quick.label)
-                    .nth(1)
-                    .is_some();
+                let marked = labels.contains(quick.label.as_str());
                 actions.push(QuickAction {
                     reference: super::ActionRef::of(&tracker.key, line, quick),
                     asks: quick.asks(),
@@ -851,6 +881,13 @@ impl Trackers {
         if press == TrackerPress::ShowNotice {
             return result_notice(self, &self.newest).cloned();
         }
+        if press == TrackerPress::ShowEvent {
+            let added = self.added.as_ref()?;
+            if added.entry == self.newest.first()?.id {
+                self.wants_event = Some(added.event.clone());
+            }
+            return None;
+        }
         if let Some(act) = footer_act(self, press) {
             self.press_in_view(act, from);
         }
@@ -971,10 +1008,10 @@ pub fn line_words(
     lines
 }
 
-/// A result names notices raised by its changes, except for a roll, Done or Dismiss,
-/// whose sentence is about the notice it acted on. A later act may have ended the notice.
+/// Done can raise a new notice through a checked change. Follow only notices
+/// that the entries in this result raised and that are still open.
 fn result_notice<'a>(trackers: &'a Trackers, entries: &[Entry]) -> Option<&'a NoticeRef> {
-    if trackers.due() == 0 || super::head(entries)?.notice.is_some() {
+    if trackers.due() == 0 {
         return None;
     }
     entries
@@ -1107,6 +1144,13 @@ pub fn kept<'f>(
                 UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd),
             ),
             (None, None) => Said::new(crate::sentence!("Added to the Timeline."))
+                .choice(Choice::new(
+                    MessageChoice::Link {
+                        word: "Show event",
+                        hover: None,
+                    },
+                    TrackerPress::ShowEvent,
+                ))
                 .undo(
                     UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd),
                 )
@@ -1116,7 +1160,7 @@ pub fn kept<'f>(
             let words = if trackers.reason.is_some()
                 || trackers.view.asking.as_ref().is_some_and(|ask| ask.invalid)
             {
-                crate::sentence!("Last saved change was “{}”.", label).then(words.clone())
+                crate::sentence!("Last saved.").then(words.clone())
             } else {
                 words.clone()
             };

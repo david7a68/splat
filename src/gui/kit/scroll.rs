@@ -20,6 +20,7 @@ use gpui_component::scroll::{ScrollableElement, ScrollableMask};
 /// bar's lane, is the room of the layers its content opens (`scroll_column_with`).
 pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> ScrollColumn {
     ScrollColumn {
+        fill: true,
         id: id.into(),
         content: content.into_any_element(),
     }
@@ -28,8 +29,18 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> Scr
 /// The column `scroll_column` makes.
 #[derive(IntoElement)]
 pub struct ScrollColumn {
+    fill: bool,
     id: ElementId,
     content: AnyElement,
+}
+
+impl ScrollColumn {
+    /// Let a short column end after its content. In a bounded flex column, only
+    /// overflow scrolls and receives the usual keyboard focus requests.
+    pub fn fit(mut self) -> Self {
+        self.fill = false;
+        self
+    }
 }
 
 impl RenderOnce for ScrollColumn {
@@ -39,7 +50,9 @@ impl RenderOnce for ScrollColumn {
             .use_keyed_state(key, cx, |_, _| ScrollHandle::new())
             .read(cx)
             .clone();
-        scroll_column_with(self.id, &handle, self.content).into_any_element()
+        column(self.id, &handle, self.content, self.fill)
+            .vertical_scrollbar(&handle)
+            .into_any_element()
     }
 }
 
@@ -56,7 +69,16 @@ pub fn scroll_column_with(
     handle: &ScrollHandle,
     content: impl IntoElement,
 ) -> impl IntoElement {
-    let id = id.into();
+    column(id.into(), handle, content, true).vertical_scrollbar(handle)
+}
+
+/// A pane fills its parent. A short dialog only uses the height of its text.
+fn column(
+    id: ElementId,
+    handle: &ScrollHandle,
+    content: impl IntoElement,
+    fill: bool,
+) -> gpui::Stateful<gpui::Div> {
     let (before, after) = takes_asks(handle, gpui::Axis::Vertical);
     div()
         .id(ElementId::NamedChild(
@@ -64,22 +86,97 @@ pub fn scroll_column_with(
             "frame".into(),
         ))
         .relative()
-        .size_full()
+        .w_full()
+        .when(fill, |frame| frame.h_full())
+        .when(!fill, |frame| frame.flex().flex_col().flex_shrink(1.))
         .min_h_0()
         .child(before)
-        // Its view, less the bar's lane, is the room of the layers its content opens.
-        .child(super::layer::room_start(SCROLL_BAR_WIDTH))
+        // A short dialog lets its menus extend into the surrounding window.
+        .when(fill, |frame| {
+            frame.child(super::layer::room_start(SCROLL_BAR_WIDTH))
+        })
         .child(
             div()
                 .id(id)
-                .size_full()
+                .w_full()
+                .when(fill, |scroll| scroll.h_full())
+                .when(!fill, |scroll| scroll.min_h_0().flex_shrink(1.))
                 .overflow_y_scroll()
                 .track_scroll(handle)
                 .child(lane(content)),
         )
-        .child(super::layer::room_end())
+        .when(fill, |frame| frame.child(super::layer::room_end()))
         .child(after)
-        .vertical_scrollbar(handle)
+}
+
+/// Long reader text and a dialog's review get the same keys and bar.
+pub(super) fn reading(
+    id: ElementId,
+    handle: &ScrollHandle,
+    content: impl IntoElement,
+    fill: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let frame = column(id.clone(), handle, content, fill);
+    keys(frame, &id, handle, gpui::Axis::Vertical, window, cx).vertical_scrollbar(handle)
+}
+
+/// A stop only for overflow. A field, list or link inside keeps its own keys.
+fn keys(
+    frame: gpui::Stateful<gpui::Div>,
+    id: &ElementId,
+    handle: &ScrollHandle,
+    axis: gpui::Axis,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Stateful<gpui::Div> {
+    let sideways = axis == gpui::Axis::Horizontal;
+    let overflows = move |handle: &ScrollHandle| {
+        let most = handle.max_offset();
+        (if sideways { most.x } else { most.y }) > px(0.5)
+    };
+    let needed = overflows(handle);
+    let check = handle.clone();
+    let frame = frame.child(super::on_paint(move |_, window, _| {
+        if needed != overflows(&check) {
+            super::refresh_next_frame(window);
+        }
+    }));
+    if !needed {
+        return frame;
+    }
+    let focus = super::focus::own_stop(id, window, cx);
+    let handle = handle.clone();
+    let name = if sideways {
+        "Table columns"
+    } else {
+        "Reading area"
+    };
+    let frame = super::focus::tab_stop(frame, &focus, super::focus::Ring::Border, window, cx)
+        .role(gpui::Role::Group)
+        .aria_label(name)
+        .on_key_down(move |event, window, cx| {
+            if !focus.is_focused(window) || event.keystroke.modifiers.modified() {
+                return;
+            }
+            let key = event.keystroke.key.as_str();
+            if sideways {
+                let line = crate::gui::theme::Type::Body.line_px();
+                let by = match key {
+                    "left" => line,
+                    "right" => -line,
+                    "home" => handle.max_offset().x,
+                    "end" => -handle.max_offset().x,
+                    _ => return,
+                };
+                pan_by(&handle, gpui::point(by, px(0.)), window);
+            } else if !key_step(&handle, key, window) {
+                return;
+            }
+            cx.stop_propagation();
+        });
+    super::target(frame, name)
 }
 
 /// A two-dimensional layout with one offset. Clip before both scrollbar tracks so
@@ -496,6 +593,7 @@ impl RenderOnce for Sideways {
             .w_full()
             .min_w_0()
             .overflow_x_hidden()
+            .map(|frame| keys(frame, &self.id, &handle, gpui::Axis::Horizontal, window, cx))
             .child(before)
             .child(
                 super::flex_row()

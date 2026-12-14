@@ -77,7 +77,7 @@ impl FormDiscard {
         use crate::design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
         KeptOutcome::Notice(
             Notice::new(crate::sentence!(
-                "Recording and processing changes discarded."
+                "Discarded the recording and processing changes."
             )),
             UndoStep::of(Verb::Discard, "recording and processing changes")
                 .pressed_as(Press::UndoDiscard),
@@ -129,8 +129,8 @@ impl PromptReset {
 pub enum Recorder {
     /// Still looking.
     Looking,
-    /// None installed (the footer says so).
-    None,
+    /// No recorder is installed.
+    None(String),
     /// Found: its words, and the inputs when it can choose one.
     Found {
         help: String,
@@ -219,7 +219,9 @@ impl ProcessingSettings {
     pub fn recorder(&self) -> Recorder {
         match &self.probe {
             None => Recorder::Looking,
-            Some(Probe { tool: None, .. }) => Recorder::None,
+            Some(Probe { tool: None, .. }) => {
+                Recorder::None(SettingsFault::NoRecorder.cause().as_str().to_owned())
+            }
             Some(Probe {
                 tool: Some(tool),
                 inputs,
@@ -723,9 +725,9 @@ impl ProcessingSettings {
             remove,
             retry: match (&field.directory, state) {
                 (_, Some(KeyState::Held(..))) if !field.pasted() && !field.writing() => {
-                    Some("Retry saving")
+                    Some("Try again")
                 }
-                (Directory::Unavailable(_), _) => Some("Check again"),
+                (Directory::Unavailable(_), _) => Some("Try again"),
                 _ => None,
             },
             pending,
@@ -753,9 +755,9 @@ impl ProcessingSettings {
         }
     }
 
-    /// The speech key field asked for the keyboard (once, from a session's notice).
-    pub fn take_focus_speech_key(&mut self) -> bool {
-        std::mem::take(&mut self.focus_speech_key)
+    /// Only the requested field takes the keyboard after a missing-key link.
+    pub fn take_focus_key(&mut self, slot: KeySlot) -> bool {
+        self.focus_key.take_if(|key| *key == slot).is_some()
     }
 
     pub fn retry_key(&mut self, slot: KeySlot) {

@@ -725,9 +725,9 @@ pub enum Step {
     EnterEncounterName,
     /// `Put those lines in the Loot list, or rename the heading`
     MoveLootLines,
-    /// `Repair this encounter in Campaign → Campaign entries`
+    /// `Repair this encounter in Library → Campaign entries`
     RepairInEntries,
-    /// `Edit those rows in Campaign → Campaign entries`
+    /// `Edit those rows in Library → Campaign entries`
     EditPartyRows,
     /// `Fix the changes of the Cinder Wolf row in the roster`
     FixChanges(Rows),
@@ -756,7 +756,7 @@ pub enum Step {
     AddLine { tracker: Name, line: Name },
     /// `Type the amount in the action’s field`
     TypeAmount,
-    /// `Choose how to keep this run`: Save as a new run, or Replace the file with this run, in
+    /// `Choose how to keep this run`: Save as a new run, or Replace the file with this fight, in
     /// the run's footer, after its file changed on disk.
     KeepRun,
 }
@@ -781,9 +781,9 @@ impl Step {
                 "Put those lines in the Loot list, or rename the heading".to_owned()
             }
             Self::RepairInEntries => {
-                "Repair this encounter in Campaign → Campaign entries".to_owned()
+                "Repair this encounter in Library → Campaign entries".to_owned()
             }
-            Self::EditPartyRows => "Edit those rows in Campaign → Campaign entries".to_owned(),
+            Self::EditPartyRows => "Edit those rows in Library → Campaign entries".to_owned(),
             Self::FixChanges(rows) => format!("Fix the changes of {} in the roster", rows.words()),
             Self::FixStartingValues(rows) => {
                 format!(
@@ -846,7 +846,7 @@ pub enum Recovery {
     First(Step),
     /// `Add it in Arrivals with its HP instead.`
     Instead(Way),
-    /// `Start a new run to play it again.` Continue fight is for the last fight played.
+    /// `Start another fight to play it again.` Continue fight is for the last fight played.
     StartNewRun,
     /// `Press it again to record it for this session.` A press for a session no longer played.
     PressAgain,
@@ -1259,9 +1259,15 @@ impl Refusal {
             Recovery::ByHand { file, change } => {
                 crate::sentence!("Open {} and {} there.", file.words().opens, change.words())
             }
+            Recovery::First(Step::ReplaceRows(rows))
+                if rows.count() > 1
+                    && matches!(&self.0.cause, Cause::CreatureDeleted(missing) if missing == rows) =>
+            {
+                crate::sentence!("Choose replacements first.")
+            }
             Recovery::First(step) => crate::sentence!("{} first.", step.words()),
             Recovery::Instead(way) => crate::sentence!("{} instead.", way.words()),
-            Recovery::StartNewRun => crate::sentence!("Start a new run to play it again."),
+            Recovery::StartNewRun => crate::sentence!("Start another fight to play it again."),
             Recovery::PressAgain => {
                 crate::sentence!("Press it again to record it for this session.")
             }
@@ -1411,19 +1417,19 @@ mod tests {
             start_fight(
                 Cause::SideUnnamed,
                 Recovery::First(Step::RepairInEntries),
-                "A side has no name. Repair this encounter in Campaign → Campaign entries first.",
+                "A side has no name. Repair this encounter in Library → Campaign entries first.",
                 Tone::Warning,
             ),
             start_fight(
                 Cause::HostileSideMissing,
                 Recovery::First(Step::RepairInEntries),
-                "A hostile side is missing. Repair this encounter in Campaign → Campaign entries first.",
+                "A hostile side is missing. Repair this encounter in Library → Campaign entries first.",
                 Tone::Warning,
             ),
             start_fight(
                 Cause::SideWithoutFoes,
                 Recovery::First(Step::RepairInEntries),
-                "A side has no list of the sides it fights. Repair this encounter in Campaign → Campaign \
+                "A side has no list of the sides it fights. Repair this encounter in Library → Campaign \
                     entries first.",
                 Tone::Warning,
             ),
@@ -1431,14 +1437,14 @@ mod tests {
                 Cause::RowKeyShared(wolf_row()),
                 Recovery::First(Step::RepairInEntries),
                 "The key of the Cinder Wolf row is missing or shared with another row. Repair this \
-                    encounter in Campaign → Campaign entries first.",
+                    encounter in Library → Campaign entries first.",
                 Tone::Warning,
             ),
             start_fight(
                 Cause::RowSideMissing(wolf_row()),
                 Recovery::First(Step::RepairInEntries),
                 "The side of the Cinder Wolf row is not in this encounter. Repair this encounter in \
-                    Campaign → Campaign entries first.",
+                    Library → Campaign entries first.",
                 Tone::Warning,
             ),
             start_fight(
@@ -1451,14 +1457,14 @@ mod tests {
             start_fight(
                 Cause::PartyFromCampaign,
                 Recovery::First(Step::EditPartyRows),
-                "This encounter fills some rows from the campaign’s party. Edit those rows in Campaign → \
+                "This encounter fills some rows from the campaign’s party. Edit those rows in Library → \
                     Campaign entries first.",
                 Tone::Warning,
             ),
             start_fight(
                 Cause::RowWithoutCreature(name("Row 3")),
                 Recovery::First(Step::RepairInEntries),
-                "Row 3 needs one creature or one party member. Repair this encounter in Campaign → Campaign \
+                "Row 3 needs one creature or one party member. Repair this encounter in Library → Campaign \
                     entries first.",
                 Tone::Warning,
             ),
@@ -1510,7 +1516,7 @@ mod tests {
             start_fight(
                 Cause::EncounterUnreadable(name("Bridge Ambush.md")),
                 Recovery::First(Step::RepairInEntries),
-                "Splat cannot read Bridge Ambush.md. Repair this encounter in Campaign → Campaign entries \
+                "Splat cannot read Bridge Ambush.md. Repair this encounter in Library → Campaign entries \
                     first.",
                 Tone::Error,
             ),
@@ -1531,7 +1537,7 @@ mod tests {
                     Recovery::StartNewRun,
                 ),
                 "The ending of Bridge Ambush was not undone. A later fight or rest was played. \
-                 Start a new run to play it again.",
+                 Start another fight to play it again.",
                 Tone::Warning,
             ),
             continue_fight(
@@ -1543,13 +1549,13 @@ mod tests {
             continue_fight(
                 Cause::LaterPlayed,
                 Recovery::StartNewRun,
-                "A later fight or rest was played. Start a new run to play it again.",
+                "A later fight or rest was played. Start another fight to play it again.",
                 Tone::Warning,
             ),
             continue_fight(
                 Cause::NotOnTimeline,
                 Recovery::StartNewRun,
-                "It is not on the Timeline. Start a new run to play it again.",
+                "It is not on the Timeline. Start another fight to play it again.",
                 Tone::Warning,
             ),
             // Carry over (N1).
@@ -1941,7 +1947,7 @@ mod tests {
                     RunRule::LaterPlayed,
                     true,
                 ),
-                "Bridge Ambush did not go on. A later fight or rest was played. Start a new run \
+                "Bridge Ambush did not go on. A later fight or rest was played. Start another fight \
                  to play it again.",
                 Tone::Warning,
             ),
@@ -1953,8 +1959,8 @@ mod tests {
                     RunRule::NotOnTimeline,
                     true,
                 ),
-                "The ending of Bridge Ambush was not undone. It is not on the Timeline. Start a \
-                 new run to play it again.",
+                "The ending of Bridge Ambush was not undone. It is not on the Timeline. \
+                 Start another fight to play it again.",
                 Tone::Warning,
             ),
             case(

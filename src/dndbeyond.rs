@@ -132,7 +132,7 @@ crate::design::results::result_scope!(LinkSaved, ());
 
 impl crate::design::results::Kept for SavedLink {
     type Owner = LinkSaved;
-    // A refresh ends it (`owner_changed`); a new link is a new result.
+    // A new link replaces this result. A refresh leaves the link alone.
     // Undo leaves the store only when it works.
     const ENDS: crate::design::results::Ends =
         crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
@@ -262,20 +262,14 @@ impl DndBeyond {
         }
     }
 
-    /// The DM's Refresh: a new list, and the link's result ends.
-    fn refresh(&mut self, session: Session, ctx: &StateContext) {
-        self.end_link_result();
-        self.fetch(session, ctx);
-    }
-
-    /// A read of the list.
+    /// Refresh the list without changing the saved link or its Undo.
     fn fetch(&mut self, session: Session, ctx: &StateContext) {
         self.error = None;
         self.pending = Some(ctx.background(move || fetch(session)));
     }
 
     /// Round 26: the D&D Beyond list's error and, on Link and folder (`link`), the link's result,
-    /// in the footer of the pane that shows them. Both live until the next refresh or link.
+    /// in the footer of the pane that shows them. Refresh clears only the error.
     /// The messages are typed data, so the pane's body can change this list while the footer
     /// waits for it (`Messages::pane`). `frame` is the pane's. `link` is the open campaign on
     /// the Link and folder pane, read when the footer is built, after the campaign switcher
@@ -338,6 +332,15 @@ mod tests {
         assert_eq!(campaigns[0].id, "12");
         assert_eq!(campaigns[1].id, "34");
         assert_eq!(campaigns[0].player_count, Some(3));
+        let mut list = DndBeyond::listed_for_test(&[
+            ("1", "Road"),
+            ("2", "Road"),
+            ("3", "Road"),
+            ("4", "Gate"),
+        ]);
+        list.campaigns[0].dm_username = Some("Lee".into());
+        let labels: Vec<_> = list.labeled_remotes().map(|(_, label)| label).collect();
+        assert_eq!(labels, ["Road · DM Lee", "Road · #2", "Road · #3", "Gate"]);
     }
 
     #[test]

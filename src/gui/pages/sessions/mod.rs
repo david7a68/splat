@@ -40,6 +40,7 @@ pub(crate) use plan::act as plan_act;
 /// The list's default width and the widths the DM can drag it to (`LIST_WIDTH`, `LIST_WIDTHS`).
 const LIST_WIDTH: Pixels = px(216.0);
 const LIST_MIN: Pixels = px(170.0);
+const SWITCH_BLOCKED: &str = "Other sessions wait until you choose what to keep.";
 const LIST_MAX: Pixels = px(420.0);
 /// Templates use a separate list and editor above this width.
 const TWO_COLUMNS_FROM: Pixels = px(640.0);
@@ -59,8 +60,9 @@ pub struct State {
     /// The note editor's last words as the editor sent them, by session, so a change the
     /// program made (a load, an act) replaces the editor's words and the DM's typing never does.
     pub(super) note: note::State,
-    /// One opening of a recording's text has its own scroll place.
-    reading: gpui::ScrollHandle,
+    copied_folder: Option<kit::Copied<String>>,
+    /// Summary, clean, review and raw keep separate places for one open recording.
+    reading: [gpui::ScrollHandle; 4],
     /// Focus the template editor or name field once (New template or Keep editing).
     pub(in crate::gui) focus_template: bool,
     /// The plan's scroll and what its last frame measured.
@@ -155,7 +157,7 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
     kit::KeyRow::new(
         SessionKey::Draft,
         &[kit::Chord::CtrlShift("o")],
-        "Find a draft",
+        "Find a session",
     ),
     kit::KeyRow::new(
         SessionKey::Compare,
@@ -197,6 +199,22 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
     )
 }
 
+/// The header and the first session use the same forms.
+pub(super) fn new_item(root: &mut SplatRoot) {
+    let sessions = &mut root.app.sessions;
+    if sessions.folder_missing() {
+        return;
+    }
+    if sessions.gv_templates_shown() {
+        if !sessions.gv_new_template_open() {
+            sessions.gv_new_template();
+            root.pages.sessions.focus_template = true;
+        }
+    } else if !sessions.gv_form_open() && !sessions.gv_locked() {
+        sessions.gv_open_form();
+    }
+}
+
 /// The page's keys as the Keys panel shows them.
 pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     vec![
@@ -204,7 +222,7 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
         kit::key_table::Section::in_mode(
             "On a row of the plan",
             "a row of the plan has the keyboard",
-            plan::ORDER_KEYS,
+            kit::key_list::ORDER_KEYS,
         ),
     ]
 }
@@ -275,6 +293,7 @@ pub(crate) fn with_plan<R>(
         group_open,
         group_discard,
         arrivals_open,
+        arrivals_source: encounters.run().and_then(crate::encounter_run::Run::source),
         blocked,
         run_directory,
         open_run: app.run_fact.as_ref().map(|fact| fact.id),
@@ -315,7 +334,18 @@ pub(crate) fn render(
     let sessions = &root.app.sessions;
     let folder_missing = sessions.folder_missing();
     let templates = sessions.gv_templates_shown();
-    let header = header::render(root, width, folder_missing, cx);
+    let inset = if !folder_missing && !templates && sessions.gv_selected().is_some() {
+        session::inset(root, width, window, cx)
+    } else {
+        px(0.)
+    };
+    let width = width - inset;
+    let header = header::render(root, width - inset, folder_missing, window, cx);
+    let live = if root.app.sessions.recording() {
+        session::record_line(root, window, false, cx)
+    } else {
+        None
+    };
     let body = if folder_missing {
         folder_fault(root, cx)
     } else if templates {
@@ -325,23 +355,34 @@ pub(crate) fn render(
     };
     let dialog = recordings::delete_dialog(root, window, cx)
         .or_else(|| form::delete_dialog(root, window, cx));
+    // The header's menus can use the full page height, up to Lookup's splitter.
     kit::v_flex()
+        .relative()
         .size_full()
-        .child(header)
-        .child(div().flex_1().min_h_0().child(body))
+        .child(kit::layer::room_start(px(0.0)))
+        .child(
+            kit::v_flex()
+                .flex_none()
+                .px(inset)
+                .child(header)
+                .children(live),
+        )
+        .child(kit::layer::room_end())
+        .child(div().pl(inset).flex_1().min_h_0().child(body))
         .children(dialog)
         .into_any_element()
 }
 
-/// The session folder cannot be used: the page says why, with `Choose folder`.
+/// The session folder cannot be used: the page says why, with `Edit session folder`.
 fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let words = root.app.sessions.gv_folder_fault();
     kit::v_flex()
         .items_start()
         .max_w(theme::READER_MEASURE)
         .child(kit::Message::new(kit::Tone::Warning, words).action(
-            kit::Button::secondary("session-choose-folder", "Choose folder").on_click(
+            kit::Button::secondary("session-choose-folder", "Edit session folder").on_click(
                 kit::clicked(cx, |root| {
+                    root.pages.campaigns.focus_session_folder = true;
                     root.app.sessions.wants_campaign_link = true;
                 }),
             ),
@@ -359,11 +400,9 @@ fn notes_view(
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
     if sessions.gv_notes().is_empty() && !sessions.gv_form_open() && !holding {
-        let button = kit::Button::primary("session-empty-new", "New session").on_click(
-            kit::clicked(cx, |root| {
-                root.app.sessions.gv_open_form();
-            }),
-        );
+        let button = kit::Button::primary("session-empty-new", "New session")
+            .opens_form()
+            .on_click(kit::clicked(cx, new_item));
         // The last session's delete keeps its result and Undo here: its place needs no other
         // session.
         // Ctrl+Z on the empty page (its New session, or an Undo) presses the newest Undo.
@@ -392,7 +431,33 @@ fn notes_view(
             .into_any_element();
     }
     if sessions.gv_form_open() && !sessions.gv_editing_details() {
-        return kit::scroll_column("session-form", form::fields(root, cx)).into_any_element();
+        let has_notes = !sessions.gv_notes().is_empty();
+        let previous = sessions.gv_selected_note().map(|note| {
+            kit::secondary_text(format!("{} · {}", note.label(), note.date)).pb(theme::S)
+        });
+        let form = kit::scroll_column(
+            "session-form",
+            kit::v_flex()
+                .pl(theme::S)
+                .children(previous)
+                .child(form::fields(root, cx)),
+        );
+        if !has_notes || width < TWO_COLUMNS_FROM {
+            return form.into_any_element();
+        }
+        let left = session::left_column(width, width);
+        let list = list::render(root, window, cx);
+        return kit::flex_row()
+            .size_full()
+            .gap(theme::L)
+            .child(left.render(
+                width,
+                div().size_full().pr(theme::S).child(list),
+                window,
+                cx,
+            ))
+            .child(div().flex_1().min_w_0().h_full().child(form))
+            .into_any_element();
     }
     if sessions.gv_selected().is_none() && !holding {
         return list::render(root, window, cx);

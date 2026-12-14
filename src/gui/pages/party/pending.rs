@@ -2,7 +2,7 @@
 use super::{SplatRoot, kit};
 use crate::gui::theme::{L, READER_MEASURE, S, Type, XS, colors};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled};
-use splat_party::party::SheetOwner;
+use splat_party::party::{SheetOwner, SheetStep};
 
 #[derive(Default, PartialEq)]
 pub(super) enum Review {
@@ -12,8 +12,14 @@ pub(super) enum Review {
     Discard(SheetOwner),
 }
 
-pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn pane(
+    root: &SplatRoot,
+    header: &super::PartyHeader,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let mut changes = kit::v_flex().gap(L).pt(S).max_w(READER_MEASURE);
+    let mut refresh = header.refresh;
+    let mut start = true;
     for sheet in root.app.party.pending_sheets() {
         let owner = sheet.owner;
         let id = |part| {
@@ -25,10 +31,34 @@ pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
         let mut row = kit::v_flex()
             .gap(XS)
             .child(kit::text(Type::Heading, colors().text, sheet.name.clone()))
-            .children(sheet.detail.map(kit::secondary_text))
             .children(sheet.values.into_iter().map(kit::body_text))
             .child(kit::help(sheet.advice));
         let mut actions = kit::wrapping_row().gap(S);
+        // Refresh and Start apply to the whole party, so offer each only once.
+        match sheet.step {
+            SheetStep::Link => {
+                actions = actions.child(
+                    kit::Button::secondary(id("link"), "Open Link and folder").on_click(
+                        kit::clicked(cx, |root| root.app.party_page.wants_link_page = true),
+                    ),
+                );
+            }
+            SheetStep::Start if std::mem::take(&mut start) => {
+                actions = actions.child(
+                    kit::Button::secondary(id("start"), "Turn on Combat sync").on_click(
+                        kit::clicked(cx, move |root| {
+                            if root.app.party.can_open(owner) {
+                                root.app.party.request_combat_sync(true);
+                            }
+                        }),
+                    ),
+                );
+            }
+            SheetStep::Refresh if std::mem::take(&mut refresh) => {
+                actions = actions.child(super::refresh_party(header, cx));
+            }
+            _ => {}
+        }
         if can_open {
             actions = actions.child(
                 kit::Button::secondary(id("open"), "Open Sync")
@@ -45,7 +75,7 @@ pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
         if root.app.party.can_discard(owner) {
             if root.pages.party.review == Review::Discard(owner) {
                 row = row.child(kit::Message::new(kit::Tone::Warning,
-                    format!("Discard the local changes to {}? You cannot undo this. Check the sheet for changes already sent.",sheet.name))
+                    format!("Discard the unsent sheet changes for {}? You cannot undo this. Check the sheet for changes already sent.",sheet.name))
                     .actions_under()
                     .action(kit::Button::secondary(id("keep"), "Keep changes")
                         .on_click(kit::clicked(cx, |root| root.pages.party.review = Review::Open)))
@@ -74,13 +104,16 @@ pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
             kit::wrapping_row()
                 .gap(S)
                 .child(
-                    kit::Button::quiet("party-review-back", "Back to the party")
+                    kit::Button::quiet("party-review-back", "Party")
+                        .name("Back to the party")
+                        .icon(super::icons::HISTORY_BACK)
                         .line_start()
                         .on_click(kit::clicked(cx, |root| {
                             root.pages.party.review = Review::Closed
                         })),
                 )
-                .children((!root.app.party.connected()).then(|| {
+                .children(refresh.then(|| super::refresh_party(header, cx)))
+                .children(header.connect.then(|| {
                     kit::Link::new("party-review-connect", "Connect D&D Beyond").on_click(
                         kit::clicked(cx, |root| {
                             root.app.party_page.wants_settings = true;
@@ -91,7 +124,7 @@ pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
         .child(kit::text(
             Type::Section,
             colors().text,
-            "Unconfirmed sheet changes",
+            splat_party::combat_sync::UNSENT_SHEET_CHANGES,
         ))
         .child(kit::scroll_column("party-review-scroll", changes))
         .into_any_element()

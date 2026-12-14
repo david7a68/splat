@@ -176,23 +176,20 @@ pub(crate) fn render_in(
     let block = logic::block(&view);
     // The block is its own Undo scope: Ctrl+Z with the keyboard in it presses its result's Undo.
     let scope = kit::UndoScope::new(part(host, id, "block"));
-    let mut column = scope.column().pb(L);
+    // The table trigger starts the line in either host's scroll view.
+    let mut column = scope.column().pl(S).pb(L);
     // The label, then the table menu and the dice words.
     let trigger = kit::Button::quiet(part(host, id, "table-button"), word)
         .line_start()
         .density(Density::Read);
-    // The Timeline form scrolls at the text edge, with no gutter for a leading icon.
-    let trigger = match host {
-        Host::Timeline => trigger.icon_after(icons::DOWN).fit(),
-        Host::Plan => trigger.icon(icons::DOWN),
-    };
+    let trigger = trigger.icon_after(icons::DOWN).fit();
     let mut menu = kit::MenuButton::new(part(host, id, "table"), trigger);
-    let mut names: Vec<_> = tables.iter().collect();
-    names.sort_by(|a, b| a.name().cmp(b.name()).then(a.key.cmp(&b.key)));
-    for table in names {
+    let mut names: Vec<_> = tables.iter().zip(logic::table_labels(&tables)).collect();
+    names.sort_by(|(a, _), (b, _)| a.name().cmp(b.name()).then(a.key.cmp(&b.key)));
+    for (table, label) in names {
         let (key, owner) = (table.key.clone(), id.to_owned());
         menu = menu.item(
-            kit::MenuItem::new(table.name().to_owned())
+            kit::MenuItem::new(label)
                 .checked(block.table.is_some_and(|chosen| chosen.key == table.key))
                 .on_click(cx.listener(move |root, _, _, cx| {
                     act(root, host, &owner, Act::Choose(Some(key.clone())), cx);
@@ -202,6 +199,7 @@ pub(crate) fn render_in(
     let owner = id.to_owned();
     menu = menu.item(
         kit::MenuItem::new("No checks")
+            .checked(!logic::shown(&event))
             .blocked((!event.checks.is_empty()).then_some("Clear the results first."))
             .on_click(
                 cx.listener(move |root, _, _, cx| act(root, host, &owner, Act::Choose(None), cx)),
@@ -224,13 +222,16 @@ pub(crate) fn render_in(
                         "Cannot roll",
                         c.document.external,
                     )))
-                    .tooltip(kit::tooltip::tip(fault.to_string().into())),
+                    .child(kit::secondary_text(fault.to_string())),
             );
         } else if let Some(warning) = table.per.warning() {
             column = column.child(kit::Message::new(kit::Tone::Warning, warning).small());
         }
     }
     column = column.children(result_message(root, host, id, &scope, cx));
+    if !logic::shown(&event) {
+        return column.into_any_element();
+    }
     // The label column: as wide as the widest name, and `S`.
     let names = block
         .rows
@@ -361,6 +362,7 @@ fn check_line(
             let owner = id.to_owned();
             let field = kit::TextField::new(part(host, id, &format!("enter-{at}")), typed)
                 .placeholder("Enter a roll")
+                .focus_selected(state(root, host).select_error(at))
                 .name(format!("Enter a roll for {label}"))
                 .width(XXL * 3.0)
                 .disabled(blocked.is_some())
@@ -374,6 +376,7 @@ fn check_line(
                             if let Some(found) = state(root, host).enter(at) {
                                 act(root, host, &owner, found, cx);
                             }
+                            state(root, host).submitted(at);
                             cx.notify();
                         });
                     }

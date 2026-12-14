@@ -38,6 +38,11 @@ pub fn restore_column_widths(mut widths: BTreeMap<String, f32>, cx: &mut App) {
     if let Some(width) = widths.remove("session_comparison") {
         widths.entry(SESSIONS.key().to_owned()).or_insert(width);
     }
+    // Lookup, Trackers and Notes take turns in one column. Keep its Lookup width,
+    // or the old Notes width when that was the only one the DM dragged.
+    if let Some(width) = widths.remove("session_notes") {
+        widths.entry(LOOKUP.key().to_owned()).or_insert(width);
+    }
     cx.set_global(ColumnWidths(widths));
 }
 
@@ -94,7 +99,7 @@ pub const SESSIONS: ColumnId = ColumnId::new("session_list_panel", "sessions");
 pub const TEMPLATES: ColumnId = ColumnId::new("template_list_panel", "templates");
 pub const PACKAGES: ColumnId = ColumnId::new("campaign_modules", "campaign packages");
 pub const MEMBERS: ColumnId = ColumnId::new("party_members", "party members");
-pub const NOTES: ColumnId = ColumnId::new("session_notes", "session notes");
+pub const NOTES: ColumnId = ColumnId::new(LOOKUP.key(), "session notes");
 pub const NOTE: ColumnId = ColumnId::new("session_note_frame", "note");
 pub const LOOKUP: ColumnId = ColumnId::new("lookup", "Lookup");
 pub const TIMELINE: ColumnId = ColumnId::new("timeline_detail_panel", "timeline details");

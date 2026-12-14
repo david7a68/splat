@@ -7,12 +7,12 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::library::model::{EmptyList, ListHeading, ListMove, ListView, Section, SectionRow};
 use crate::lookup::ContentIndex;
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollStrategy,
-    SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, ScrollStrategy, SharedString,
+    Styled, Window, div, prelude::*, px,
 };
 use std::sync::Arc;
 
-const BROWSE_HELP: &str = "Choosing a section clears the search.";
+pub(super) const SEARCH_HINT: &str = "Name or text…";
 
 /// The scope drop-down (`Library::scope_menu`): what the catalogue shows. Choosing here never
 /// changes the active campaign.
@@ -25,6 +25,9 @@ fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement
         Some(chosen),
     )
     .group_at(group)
+    .trigger_label(crate::library::Scope::Uses, "Available here")
+    .trigger_label(crate::library::Scope::Campaign, "Campaign only")
+    .one_line()
     .on_select(kit::on_edit(cx, |root, scope: &crate::library::Scope| {
         root.app.library.choose_scope(*scope)
     }))
@@ -120,11 +123,6 @@ pub(super) fn sections_column(
         .size_full()
         .gap(XS)
         .child(div().pr(SCROLL_BAR_WIDTH).child(scope_menu(root, cx)))
-        .when(list.searching, |column| {
-            column
-                .child(kit::label("Browse", 0).pt(S))
-                .child(kit::help(BROWSE_HELP))
-        })
         .child(
             div()
                 .flex_1()
@@ -250,22 +248,31 @@ fn sections_list(
 /// A row's second line: a leading warning mark in its tone, then the words.
 fn subtitle(words: &str) -> impl IntoElement {
     let c = colors();
-    let (mark, rest) = match words.strip_prefix(icons::WARN) {
-        Some(rest) => (true, rest.trim_start()),
-        None => (false, words),
+    let (mark, rest, color) = if let Some(rest) = words.strip_prefix(icons::ERROR) {
+        (
+            Some((icons::ERROR, c.result.error)),
+            rest.trim_start(),
+            c.result.error,
+        )
+    } else if let Some(rest) = words.strip_prefix(icons::WARN) {
+        (
+            Some((icons::WARN, c.result.warning)),
+            rest.trim_start(),
+            c.muted,
+        )
+    } else {
+        (None, words, c.muted)
     };
     let (head, folder) = folder_last(rest);
     kit::h_flex()
         .gap(XS)
         .min_w_0()
-        .when(mark, |line| {
-            line.child(kit::icon(icons::WARN, Type::Small, c.result.warning))
-        })
+        .children(mark.map(|(icon, tone)| kit::icon(icon, Type::Small, tone)))
         .child(
             kit::flex_row()
                 .min_w_0()
                 .ty(Type::Small)
-                .text_color(c.muted)
+                .text_color(color)
                 .child(div().min_w_0().truncate().child(head.to_owned()))
                 .children(folder.map(|folder| {
                     div()
@@ -340,32 +347,14 @@ pub(super) fn entries_column(
     let keys = entry_keys(root, list);
     let field = kit::TextField::search_for(
         "library-search",
-        search.clone(),
+        search,
         "Search the Library",
-        "Search by name or detail…",
+        SEARCH_HINT,
         cx,
         |root, words| root.app.library.set_search(words),
-    );
-    // Escape clears the words first; with none, it goes on to the page. Down, Up, Page Down and
-    // Page Up move the list's active row, as in every key list (`kit::Keys`); Enter opens it.
-    let field = div()
-        .capture_key_down(kit::handle_list_key(cx, |root, keystroke, _, _| {
-            let escape = keystroke.key == "escape"
-                && !keystroke.modifiers.modified()
-                && !root.app.library.search_text().is_empty();
-            if escape {
-                root.app.library.set_search("");
-            }
-            escape
-        }))
-        .child(keys.field(field, cx));
-    let clear = kit::clear_search("library-search-clear", &search, cx, |root| {
-        root.app.library.set_search("");
-    });
-    column = column.child(kit::search_line(field, clear));
-    if compact && list.searching {
-        column = column.child(kit::help(BROWSE_HELP).pt(XS));
-    }
+    )
+    .clearable("library-search-clear", "Clear");
+    column = column.child(keys.field(field, cx));
     if compact && list.about.is_some() {
         column = column.child(sections_list(root, list, false, window, cx));
     }
@@ -426,7 +415,8 @@ pub(super) fn entries_column(
                 format!("No entries in {name} yet"),
                 "Create the first entry.",
                 Some(
-                    kit::Button::secondary("library-empty-new", "New entry")
+                    kit::Button::primary("library-empty-new", "New entry")
+                        .opens_form()
                         .icon(icons::ADD)
                         .on_click(kit::clicked(cx, |root| {
                             root.app.library.start_package_entry();
@@ -594,6 +584,27 @@ fn entry_keys(root: &mut SplatRoot, list: &ListView) -> kit::Keys<SplatRoot> {
 /// What an entry's row does from its keys and its menu: the one list of its commands, so a new
 /// command is one more item here.
 fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
+    let Some((row, _)) = root.app.library.listed_note(id) else {
+        return Vec::new();
+    };
+    let mut commands = entry_links(root, id);
+    if let Some(revision) = root.app.library.delete_version(row) {
+        commands.push(
+            kit::RowCommand::keyed(
+                kit::RowAction::Delete,
+                "Delete entry",
+                move |root: &mut SplatRoot, _, cx| {
+                    root.app.library.delete_row(row, revision);
+                    cx.notify();
+                },
+            )
+            .blocked(root.app.library.page_locked()),
+        );
+    }
+    commands
+}
+
+fn entry_links(root: &SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let Some((_, Some(file))) = root.app.library.listed_note(id) else {
         return Vec::new();
     };
@@ -615,6 +626,7 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
         return Vec::new();
     };
     let link = link.text().to_owned();
+    let owner = SharedString::from(id.to_owned());
     let entry = &index.items[position].entry;
     let to = crate::lookup::card::Destination::Object {
         id: entry.id,
@@ -625,8 +637,11 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
         kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
             "Copy link",
-            move |_: &mut SplatRoot, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+            move |root: &mut SplatRoot, window, cx| {
+                root.pages
+                    .library
+                    .keys
+                    .copy_link(owner.clone(), link.clone(), window, cx);
             },
         ),
         kit::RowCommand::keyed(
@@ -669,9 +684,10 @@ pub(super) fn empty_scope(
             )
             .child(
                 kit::Button::primary("library-empty-scope-new", "New entry")
+                    .opens_form()
                     .icon(icons::ADD)
                     .on_click(kit::clicked(cx, |root| {
-                        root.app.library.start_entry();
+                        root.app.library.open_new_entry();
                     })),
             )
             .into_any_element()

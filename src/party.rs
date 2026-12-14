@@ -1,7 +1,7 @@
 //! The Party page and its view state.
 use crate::design::{self, icons};
 use splat_character::character::EntitySnapshot;
-use splat_party::party::{Party as PartyState, SyncStopped, record_age, spell_dc, text, val};
+use splat_party::party::{Party as PartyState, SyncStopped, record_age, spell_dc, text};
 
 #[derive(Default)]
 pub struct PartyPage {
@@ -35,12 +35,12 @@ impl PartyPage {
 
 /// The Party page's header: its state words and which actions it offers.
 pub struct PartyHeader {
-    /// `Not connected · Fetched 3 min ago`, with its icon first.
+    /// The last read of the selected linked sheet only.
     pub context: String,
     pub icon: &'static str,
     /// Why Refresh party waits.
     pub refresh_reason: Option<String>,
-    /// `Connect to refresh` shows.
+    /// `Open Settings` shows.
     pub connect: bool,
     /// `Refresh party` shows.
     pub refresh: bool,
@@ -50,34 +50,29 @@ impl PartyHeader {
     pub fn of(party: &PartyState, connected: bool, linked: bool, showing_sheet: bool) -> Self {
         let reader = &party.reader;
         let selected = party.selected_sheet().filter(|_| showing_sheet);
-        let ready = selected.is_some() && party.combat().is_some_and(|sync| sync.ready());
+        let sync = selected.and_then(|id| party.combat_for(id));
+        let failed = reader.error.is_some()
+            || selected.is_some_and(|id| reader.errors.contains_key(id))
+            || sync.is_some_and(|s| s.enabled && s.error.is_some());
+        let ready = sync.is_some_and(|s| s.ready());
         let fetched = selected
-            .and_then(|id| reader.sheet(id))
-            .filter(|_| !ready)
-            .map(|record| format!(" · Fetched {}", record_age(record)))
+            .and_then(|id| most_recent_sheet(party, id))
+            .filter(|_| !ready || failed)
+            .map(|record| format!(" · Last read {}", record_age(record)))
             .unwrap_or_default();
-        let refresh_reason = if !connected {
-            Some(format!("Not connected{fetched} · Connect to refresh"))
-        } else if !linked {
-            Some("Link this campaign to D&D Beyond first.".to_owned())
-        } else if reader.loading() {
-            Some("Already refreshing.".to_owned())
-        } else {
-            None
-        };
-        let checked = selected
-            .is_some_and(|id| reader.online_ids.contains(id) && !reader.errors.contains_key(id))
-            && reader.error.is_none();
+        let refresh_reason = reader.refresh_wait();
         let (icon, word) = if !connected {
             (icons::OFFLINE, "Not connected")
+        } else if reader.loading() {
+            (icons::BUSY, "Refreshing…")
+        } else if failed {
+            (icons::ERROR, "Read failed")
         } else if ready {
-            (icons::ONLINE, "Connected · Sync reads this sheet")
-        } else if !checked {
-            (icons::ONLINE, "Connected")
-        } else if reader.stream_open() {
-            (icons::ONLINE, "Live updates")
+            (icons::ONLINE, "Connected · Sheet ready")
+        } else if selected.is_some() && reader.stream_open() {
+            (icons::ONLINE, "Connected · Live updates")
         } else {
-            (icons::ONLINE, "Connected · Checking for updates")
+            (icons::ONLINE, "Connected")
         };
         // Another computer saves the sheets from automatic reads. Say so, because this
         // computer's notes change only through that computer and Obsidian Sync.
@@ -87,13 +82,12 @@ impl PartyHeader {
             .map(|name| format!(" · Sheets save on {name}"))
             .unwrap_or_default();
         // A linked party with no member yet: connected, or once read, Refresh reads it (again).
-        let refresh = linked && (!reader.members.is_empty() || reader.loaded || connected);
         Self {
-            context: format!("{icon} {word}{fetched}{writer}"),
+            context: format!("{word}{fetched}{writer}"),
             icon,
             refresh_reason,
-            connect: refresh && !connected && reader.conflicts.is_empty(),
-            refresh,
+            connect: linked && !connected && reader.conflicts.is_empty(),
+            refresh: linked && connected,
         }
     }
 }
@@ -152,9 +146,9 @@ impl Party<'_> {
             if let Some(error) = &reader.error {
                 messages.outcome(FaultMessage::new(&PartyFault::Read(error)));
             }
-            for id in reader.conflicts.keys() {
-                if reader.selected.as_ref() != Some(id)
-                    && let Some(error) = reader.errors.get(id)
+            for (id, error) in &reader.errors {
+                if self.party.selected_sheet() == Some(id.as_str())
+                    || reader.conflicts.contains_key(id)
                 {
                     messages.outcome(FaultMessage::new(&PartyFault::Character {
                         name: reader.member_name(id),
@@ -213,6 +207,19 @@ impl Party<'_> {
                 messages.outcome(FaultMessage::new(&PartyFault::Storage(warning)));
             }
         }
+        for shown in self.party.discarded.newest_first(&()) {
+            messages.kept(shown.outcome(frame, |discarded| {
+                Said::new(crate::sentence!(
+                    "Discarded unsent sheet changes for “{}”.",
+                    discarded.name
+                ))
+                .choice(Choice::new(
+                    MessageChoice::Dismiss(Lost::Nothing),
+                    PartyPress::DismissDiscarded,
+                ))
+                .into()
+            }));
+        }
         // A member made by hand that Delete removed, each with its Undo (`ByHand::deleted`); a
         // refused Undo keeps its line, which then says why.
         // While a note holds the member's id again (a sync brought a copy back), its Undo waits
@@ -220,9 +227,11 @@ impl Party<'_> {
         let by_hand = &self.party.by_hand;
         for shown in by_hand.deleted() {
             messages.kept(shown.outcome(frame, |deleted| {
-                let done =
-                    design::outcome::Done::new(design::outcome::Verb::Delete, deleted.name.clone())
-                        .undo(PartyPress::UndoDelete);
+                let done = design::outcome::Done::named(
+                    design::outcome::Verb::Delete,
+                    deleted.name.clone(),
+                )
+                .undo(PartyPress::UndoDelete);
                 if by_hand.files_of(deleted.id).is_empty() {
                     done.into()
                 } else {
@@ -248,6 +257,11 @@ impl Party<'_> {
         let design::outcome::Press { id, ticket } = pressed;
         match id {
             PartyPress::DismissStopped => self.party.sync_stopped = false,
+            PartyPress::DismissDiscarded => {
+                if let Some(ticket) = ticket {
+                    let _ = self.party.discarded.use_press_by(ticket);
+                }
+            }
             // Its own result only: a newer one keeps its line.
             PartyPress::DismissArchived => {
                 if let Some(ticket) = ticket {
@@ -276,6 +290,7 @@ impl Party<'_> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PartyPress {
     DismissStopped,
+    DismissDiscarded,
     /// The close icon of a moved-aside sheet's result (the press's ticket names which).
     DismissArchived,
     /// Undo of a Delete of a member made by hand (the press's ticket names which).
@@ -398,12 +413,13 @@ pub fn class_line(record: &EntitySnapshot) -> String {
 
 pub fn compare_values(record: Option<&EntitySnapshot>) -> [String; 3] {
     let Some(record) = record else {
-        return ["—"; 3].map(str::to_owned);
+        return [None; 3].map(splat_party::party_bar::known);
     };
     let dc = spell_dc(record).map_or_else(|| "—".to_owned(), |dc| dc.to_string());
+    let passive = |key| splat_party::party_bar::known(record.stat(key));
     [
-        val(record, "passive_perception"),
-        val(record, "passive_insight"),
+        passive("passive_perception"),
+        passive("passive_insight"),
         dc,
     ]
 }

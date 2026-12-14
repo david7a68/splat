@@ -84,20 +84,30 @@ impl Lookup {
             .map_or(&[][..], |found| found.hits.as_slice());
         self.results_open = matches.len() != 1;
         match matches.first().copied() {
-            Some(Hit::Entry(top)) => {
-                let (position, heading) = self.index.as_ref().unwrap().target_of(top);
-                self.show_typed(Landing::Entry(position));
-                self.reader.show_heading(heading);
-            }
-            Some(Hit::Heading(at, n)) => {
-                let heading = self.index.as_ref().unwrap().items[at].headings[n].clone();
-                self.show_typed(Landing::Entry(at));
-                self.reader.show_heading(Some(heading));
-            }
-            Some(Hit::Written(top)) => self.show_typed(Landing::Written(top)),
+            Some(hit) => self.preview_result(&self.index.clone().unwrap(), hit),
             None => self.show_nothing_typed(),
         }
         self.remember_result(0);
+    }
+
+    pub(in crate::lookup) fn preview_result(
+        &mut self,
+        index: &super::super::ContentIndex,
+        hit: Hit,
+    ) {
+        match hit {
+            Hit::Entry(top) => {
+                let (position, heading) = index.target_of(top);
+                self.show_typed(Landing::Entry(position));
+                self.reader.show_heading(heading);
+            }
+            Hit::Heading(at, n) => {
+                let heading = index.items[at].headings[n].clone();
+                self.show_typed(Landing::Entry(at));
+                self.reader.show_heading(Some(heading));
+            }
+            Hit::Written(top) => self.show_typed(Landing::Written(top)),
+        }
     }
 
     /// Display an explicit name without opening a search hit. The caller

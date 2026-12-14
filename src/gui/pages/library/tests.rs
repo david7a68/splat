@@ -31,6 +31,18 @@ fn scope(shell: &mut Shell, words: &str) {
     shell.click(words);
 }
 
+fn scope_label_fits(shell: &mut Shell, label: &str) {
+    let room = shell.expect_unclipped("What the Library shows value");
+    assert_eq!(shell.expect_unclipped(label), room);
+    let width = shell.update(|_, window, _| {
+        crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, label)
+    });
+    assert!(
+        room.size.width >= width,
+        "{label} needs {width:?} in {room:?}"
+    );
+}
+
 /// Search the Library for `words`, typed in one input (`steps::search_library`): Clear first
 /// when the field has words.
 fn search(shell: &mut Shell, words: &str) {
@@ -81,23 +93,35 @@ fn fireball_matches(shell: &mut Shell) {
 /// Keep a long result list beside an open entry, even in the tallest window.
 #[test]
 fn library_search_layout() {
+    use crate::gui::theme::{READER_MEASURE, SCROLL_BAR_WIDTH, XL};
     #[derive(Debug)]
     struct Results {
         rows: usize,
         width: gpui::Pixels,
+        reader: gpui::Bounds<gpui::Pixels>,
+        table: Option<gpui::Bounds<gpui::Pixels>>,
     }
     let views = crate::gui::harness::layout(
         "library-search",
         Seed::Empty,
         |shell| {
             library(shell);
+            let field = shell.expect_unclipped("Search the Library");
             search(shell, "dragon");
+            assert_eq!(
+                shell.expect_unclipped("Search the Library").size,
+                field.size
+            );
+            let clear = shell.expect_unclipped("id:library-search-clear");
+            assert!(field.contains(&clear.center()));
         },
         |shell| {
             let first = shell.target_starting("Dragon Orb · ");
             Results {
                 rows: shell.whole_rows("library-row-"),
                 width: shell.expect_unclipped(&first).size.width,
+                reader: shell.read(|root| root.pages.library.reader_scroll.bounds()),
+                table: shell.bounds(crate::gui::kit::markdown::TABLE),
             }
         },
     );
@@ -117,6 +141,86 @@ fn library_search_layout() {
             && views.full_4k.width >= views.tall.width,
         "result rows grow until the column reaches its width limit: {views:?}"
     );
+    for room in [&views.desktop, &views.tall, &views.full_4k] {
+        let table = room
+            .table
+            .expect("the Dragon Orb's table fits in the second column");
+        assert!(
+            table.left() >= room.reader.left() + READER_MEASURE + XL - px(1.)
+                && table.size.width <= READER_MEASURE + px(1.)
+                && table.bottom() <= room.reader.bottom(),
+            "the spell costs stay with the second column, in full view: {room:?}"
+        );
+        assert!(
+            room.reader.size.width <= READER_MEASURE * 2. + XL + SCROLL_BAR_WIDTH + px(1.),
+            "the scroll bar stays alongside the last column: {room:?}"
+        );
+    }
+}
+
+/// The two forms use the same reader width. Once the fields reach the reading measure,
+/// extra width stays available to the list. A taller pane can show more of the form.
+#[test]
+fn library_form_layout() {
+    for packages in [false, true] {
+        let views = crate::gui::harness::layout(
+            if packages {
+                "library-package-form"
+            } else {
+                "library-entry-form"
+            },
+            Seed::Campaign,
+            |shell| {
+                library(shell);
+                shell.type_in(
+                    if packages {
+                        "Manage packages…"
+                    } else {
+                        "New entry"
+                    },
+                    "Grey hills",
+                );
+            },
+            |shell| {
+                shell.expect_unclipped("Reload from disk");
+                let name = shell.expect_unclipped(if packages {
+                    "id:library-package-name"
+                } else {
+                    "id:library-new-name"
+                });
+                let close = shell.expect_bounds(
+                    if packages {
+                        "Close the package form"
+                    } else {
+                        "Discard draft"
+                    },
+                    "the way out sits below the fields",
+                );
+                assert!(close.top() > name.bottom());
+                if packages {
+                    let clear = shell
+                        .expect_bounds("id:library-package-clear", "the new package has a name");
+                    let create = shell.expect_bounds("Create package", "commit the same form");
+                    let folder = shell.expect_bounds("Parent folder", "the last field");
+                    assert!(
+                        clear.right() < create.left()
+                            && clear.bottom() > create.top()
+                            && folder.bottom() < create.top()
+                    );
+                }
+                let visible = shell.visible_words().count();
+                (name.size.width, visible)
+            },
+        );
+        assert!(
+            views.desktop.0 >= views.compact.0 && views.full_4k.0 == views.desktop.0,
+            "fields grow to the form measure: {views:?}"
+        );
+        assert!(
+            views.narrow.1 >= views.minimum.1,
+            "the taller pane exposes the bottom actions: {views:?}"
+        );
+    }
 }
 
 /// A scope with no entries of its own still shows the edited package note.
@@ -130,7 +234,7 @@ fn library_draft_in_empty_scope() {
             library(shell);
             scope(shell, "Ashen Marches");
             shell.click("Ash Exposure · Rule");
-            reader_action(shell, "Edit Markdown");
+            reader_action(shell, "Edit");
             shell.click("Markdown editor");
             shell.press("ctrl-end");
             shell.type_text(DRAFT_WORDS);
@@ -139,6 +243,9 @@ fn library_draft_in_empty_scope() {
         |shell| {
             assert!(shell.library_dirty());
             assert_eq!(shell.read_app(|app| app.library.total()), 0);
+            assert!(shell.shows_text("No campaign entries yet."));
+            scope_label_fits(shell, "Campaign only");
+            assert!(!shell.has_text(|line| line.contains("create one with New entry")));
             let editor = shell.expect_unclipped("Markdown editor");
             shell.expect_unclipped("id:library-save");
             shell.press("ctrl-s");
@@ -162,12 +269,19 @@ fn library_browse() {
     library(&mut shell);
     assert_eq!(shell.page(), Page::Library);
     shell.capture("library-browse__01-first-launch__1200x800");
+    let section = shell.expect_bounds("Creatures", "the creature section");
     // A search opens its first result, which is the highlighted row.
     search(&mut shell, "dragon");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Dragon Orb"));
     assert!(
         shell.has_target("Copy to…") && !shell.has_text(|s| s.contains("to copy entries into.")),
         "the copy restriction belongs to the disabled action"
+    );
+    assert_eq!(
+        shell
+            .expect_bounds("Creatures", "the section stays put")
+            .top(),
+        section.top()
     );
     shell.capture("library-browse__02-search-dragon__1200x800");
     open_row(&mut shell, "Adult Black Dragon · ");
@@ -178,13 +292,29 @@ fn library_browse() {
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
     fireball_matches(&mut shell);
     shell.capture("library-browse__04-spell__1200x800");
+    search(&mut shell, "dragon");
+    assert_ne!(open_name(&mut shell).as_deref(), Some("Fireball"));
     search(&mut shell, "wizard");
+    shell.press("alt-left");
+    assert_eq!(
+        open_name(&mut shell).as_deref(),
+        Some("Fireball"),
+        "Back skips previews selected by the list"
+    );
+    search(&mut shell, "wizard");
+    let matched = shell.read(|root| {
+        (0..root.pages.library.list_rows)
+            .filter_map(|row| root.app.library.entry_row(row, None))
+            .any(|row| row.name == "Acid Arrow" && row.subtitle.contains("Class: Wizard"))
+    });
+    assert!(matched, "a class hit explains why the spell matched");
     open_row(&mut shell, "Wizard · Class");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Wizard"));
     shell.capture("library-browse__05-class-traits-and-features__1200x800");
     // A built-in entry's Markdown source reads, but takes no typing.
-    shell.click("Markdown source");
+    shell.click("Source");
     assert!(shell.library_source_open());
+    assert!(shell.has_text(|text| text.contains("Copy to… makes one you can edit.")));
     // The words and the caret: typing would move the caret even when the words go back.
     let words = |shell: &mut Shell| {
         shell.update(|root, _, cx| {
@@ -292,12 +422,59 @@ fn library_browse() {
     library(&mut empty);
     scope(&mut empty, "Campaign entries");
     assert!(empty.shows_text("No entries of your own yet"));
-    empty.click_through(&["Packages", "Manage packages…"]);
+    empty.expect_primary("New entry…");
+    empty.click("id:library-empty-scope-new");
+    empty.type_text("Morning watch");
+    assert!(
+        empty.read_app(|app| app.library.entry_draft()),
+        "Name took the keyboard"
+    );
+    empty.click("id:library-new-cancel");
+    empty.click("Manage packages…");
     empty.type_in("Package folder", "Sources/Weather");
     empty.press("escape");
     empty.click("Package draft");
     empty.expect_bounds("Package folder", "the empty scope shows the package draft");
     empty.capture("library-browse__06-empty-scope-package__1200x800");
+}
+
+#[test]
+fn library_conflict_layout() {
+    let sizes = crate::gui::harness::layout(
+        "library-conflict",
+        Seed::Campaign,
+        |shell| {
+            library(shell);
+            scope(shell, "Ashen Marches");
+            shell.click_through(&["Ash Exposure · Rule", "Edit", "Markdown editor"]);
+            shell.press("ctrl-end");
+            shell.insert_text(SECOND_WORDS);
+            let path = shell.read_app(|app| {
+                app.campaigns
+                    .modules()
+                    .iter()
+                    .find(|module| module.name == "Ashen Marches")
+                    .unwrap()
+                    .path
+                    .join("Rules/Ash Exposure.md")
+            });
+            let saved = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(path, format!("{saved}\nEdited elsewhere.\n")).unwrap();
+            shell.press("ctrl-s");
+        },
+        |shell| {
+            shell.expect_unclipped("Copy my draft");
+            shell.expect_unclipped("Overwrite with my draft");
+            shell.expect_unclipped("Reload and lose my draft");
+            shell.expect_unclipped("Library file comparison").size
+        },
+    );
+    assert!(sizes.minimum.height < sizes.narrow.height && sizes.desktop.height < sizes.tall.height);
+    assert!(
+        sizes.minimum.width < sizes.compact.width
+            && sizes.narrow.width < sizes.desktop.width
+            && sizes.tall.width <= sizes.full_4k.width
+    );
 }
 
 #[test]
@@ -311,7 +488,7 @@ fn library_author() {
         Some("Ash Exposure".to_owned())
     );
     shell.capture("library-author__01-local-package__1200x800");
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     assert!(shell.library_source_open());
     shell.capture("library-author__02-edit-markdown__1200x800");
     // Type at the end of the draft.
@@ -320,6 +497,23 @@ fn library_author() {
     shell.type_text(DRAFT_WORDS);
     assert!(shell.library_dirty(), "typing makes a draft");
     shell.expect_bounds("Discard", "a draft offers Discard");
+    let caret = |shell: &mut Shell| {
+        shell.update(|root, _, cx| root.pages.library.editor.as_ref().unwrap().1.selected(cx))
+    };
+    let before_preview = caret(&mut shell);
+    shell.click_through(&["Read", "Edit"]);
+    assert_eq!(
+        caret(&mut shell),
+        before_preview,
+        "preview preserves the caret"
+    );
+    shell.press("ctrl-f");
+    shell.expect_bounds("Find", "the editor has its own Find");
+    shell.type_text("splat_id");
+    let (selected, _) = caret(&mut shell);
+    assert_eq!(&shell.library_draft()[selected], "splat_id");
+    shell.press("escape");
+    shell.press("ctrl-end");
     shell.capture("library-author__03-dirty__1200x800");
     // The other route to package management cannot put a form over the draft.
     shell.click("Campaign");
@@ -366,6 +560,13 @@ fn library_author() {
     );
     shell.expect_bounds("No line", "a missing line is named");
     shell.capture("library-author__06-save-conflict__1200x800");
+    shell.click("Copy my draft");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some(shell.library_draft().as_str())
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    assert!(shell.has_target("Reload and lose my draft"));
     // Reload and lose my draft: the file wins, and Discard's Undo gives the draft back.
     shell.click("Reload and lose my draft");
     loaded(&mut shell);
@@ -412,13 +613,23 @@ fn library_author() {
             .filter(|name| name.contains("Undo") || name.contains("footer"))
             .collect::<Vec<_>>()
     );
+    let undo = shell.expect_unclipped("Undo discard of Ash Exposure");
+    let editor = shell.expect_unclipped("Markdown editor");
+    assert!(
+        undo.bottom() <= editor.top(),
+        "discard gives Undo above the editor"
+    );
     shell.capture("library-author__07-library-draft-discarded__1200x800");
-    // Manage packages, from the Packages menu.
-    shell.click("Packages");
+    // Reload applies to the whole catalogue and is alongside Manage packages.
+    shell.expect_unclipped("Reload from disk");
     shell.capture("library-author__08-package-actions__1200x800");
     shell.click("Manage packages…");
     assert!(shell.read_app(|app| app.library.forms().0));
     shell.capture("library-author__09-manage-packages__1200x800");
+    shell.replace_in("id:library-package-name", "Dnd2024");
+    assert!(shell.has_text(|text| text.contains("Choose another package name.")));
+    shell.expect_unclipped("Parent folder");
+    shell.click("id:library-package-clear");
     assert!(
         shell
             .texts()
@@ -451,8 +662,7 @@ fn library_author() {
     );
     // The folder's suggestions: the package's folders, read when the menu opens; a choice
     // fills the field, and `Main folder` empties it.
-    // The menu lists the folders whose names hold the field's words, so the field is emptied
-    // first (it starts at the kind's folder).
+    // The initial default does not filter the menu.
     std::fs::create_dir_all(package_folder(&mut shell).join("Beasts/Ash")).unwrap();
     // An editable combo: its chevron is inside the field's frame.
     let field = shell.expect_bounds("id:library-new-folder", "the Folder field");
@@ -461,12 +671,12 @@ fn library_author() {
         field.contains(&chevron.center()) && chevron.right() <= field.right(),
         "the chevron {chevron:?} is inside the Folder field {field:?}"
     );
-    shell.click("id:library-new-folder");
-    shell.press("ctrl-a backspace");
     shell.click("Suggestions for Folder");
     shell.expect_bounds("Beasts/Ash", "a folder made outside Splat is suggested");
     shell.press("escape");
-    shell.type_in("id:library-new-folder", "ash");
+    shell.click("id:library-new-folder");
+    shell.press("ctrl-a");
+    shell.type_text("ash");
     shell.click("Suggestions for Folder");
     assert!(
         shell.has_target("Beasts/Ash") && !shell.has_target("id:library-new-folder-menu-Creatures"),
@@ -516,6 +726,11 @@ fn library_author() {
     );
     assert!(shell.library_source_open());
     assert!(!shell.read_app(|app| app.library.campaign_draft()));
+    shell.update(|root, window, cx| {
+        let handle = &root.pages.library.editor.as_ref().unwrap().1;
+        assert!(handle.focused(window, cx));
+        assert!(handle.words(cx)[..handle.caret(cx)].ends_with("| Armor Class | "));
+    });
     shell.capture("library-author__11-new-entry-created__1200x800");
     // A package creature offers Make NPC note, waiting with the step that makes it possible.
     show_action(&mut shell, "Make NPC note");
@@ -530,7 +745,7 @@ fn library_author() {
     let made = package_folder(&mut shell).join("Creatures/Cinder Hound.md");
     assert!(made.is_file(), "Create entry wrote {}", made.display());
     assert!(
-        shell.has_text(|text| text.contains("Cinder Hound created.")),
+        shell.has_text(|text| text.contains("Created “Cinder Hound”.")),
         "{:?}",
         names_starting("Undo")
     );
@@ -555,15 +770,16 @@ fn library_author() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
     };
+    shell.click("1 older result");
     mode(0o555);
-    shell.click("Undo add Cinder Hound");
+    shell.click("Undo create Cinder Hound");
     loaded(&mut shell);
     mode(0o755);
     assert!(
         made.is_file() && std::fs::read(&campaign_file).unwrap() == chosen,
         "a refused Undo changes no file"
     );
-    shell.click("Undo add Cinder Hound");
+    shell.click("Undo create Cinder Hound");
     loaded(&mut shell);
     assert!(!made.exists(), "Undo removed the new entry's file");
     assert_eq!(
@@ -582,7 +798,7 @@ fn library_author() {
         "the other entry stays open"
     );
     assert!(
-        shell.has_target("Undo add Ember Hound"),
+        shell.has_target("Undo create Ember Hound"),
         "the other entry keeps its Undo: {:?}",
         names_starting("Undo")
     );
@@ -599,7 +815,7 @@ fn library_author_small() {
     scope(&mut shell, "Ashen Marches");
     shell.click("Ash Exposure · Rule");
     shell.capture("library-author__01-local-package__960x640");
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     shell.capture("library-author__02-edit-markdown__960x640");
     shell.type_in("id:library-new", "Ember cat");
     shell.press("escape");
@@ -613,7 +829,7 @@ fn library_author_small() {
     });
     shell.press("escape");
     scope(&mut shell, "Ashen Marches");
-    shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Ash Exposure · Rule", "Edit", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     shell.click_through(&["Read", "Entry draft"]);
@@ -666,9 +882,9 @@ fn package_folder(shell: &mut Shell) -> std::path::PathBuf {
     })
 }
 
-/// Reload from disk, from the Packages menu.
+/// Reload the catalogue from the page header.
 fn reload(shell: &mut Shell) {
-    shell.click_through(&["Packages", "Reload from disk"]);
+    shell.click_through(&["Reload from disk"]);
     loaded(shell);
 }
 
@@ -704,12 +920,33 @@ fn library_scope() {
     shell.capture("library-scope__02-scope-everything__1200x800");
     open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     shell.expect_bounds("Show file", "the campaign's Fireball is open");
-    shell.expect_bounds("id:library-back", "Back returns to the built-in Fireball");
+    shell.expect_bounds("id:nav-back", "Back returns to the built-in Fireball");
+    shell.expect_no_target("id:library-back", "one Back button");
     shell.expect_no_target(
         "Delete entry",
         "Delete stays inside More even with room beside Copy",
     );
     shell.capture("library-scope__03-campaign-fireball__1200x800");
+    // Two visits with one title must identify their package, including for a screen reader.
+    shell.click("Timeline");
+    shell.screen_reader();
+    shell.right_click("id:nav-back");
+    let tree = shell.accessibility_tree();
+    let labels = tree["nodes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|node| node["aria"]["label"].as_str())
+        .filter(|label| label.starts_with("Fireball · Library"))
+        .collect::<Vec<_>>();
+    assert!(
+        labels.iter().any(|name| name.contains("Campaign"))
+            && labels.iter().any(|name| name.contains("SRD")),
+        "history sources: {labels:?}"
+    );
+    shell.press("enter");
+    assert_eq!(shell.page(), Page::Library);
+    shell.expect_bounds("Show file", "the first visit is the campaign entry");
     shell.click("id:library-more");
     shell.capture("library-scope__03b-delete-in-more__1200x800");
     shell.press("escape");
@@ -765,11 +1002,16 @@ fn library_scope() {
         Some(&file),
         "the reload keeps the campaign's Fireball open"
     );
-    reader_action(&mut shell, "Delete entry");
+    let selected = shell.read_app(|app| app.library.selected().unwrap());
+    shell.click(&format!("id:library-row-{selected}"));
+    shell.press("shift-f10");
+    shell.expect_unclipped("Delete entry");
+    assert!(shell.shows_text(crate::gui::icons::REMOVE));
+    shell.press("escape delete");
     loaded(&mut shell);
     assert!(!file.exists(), "Delete entry removed {}", file.display());
     assert!(
-        shell.has_text(|text| text.contains("Fireball deleted.")),
+        shell.has_text(|text| text.contains("Deleted “Fireball”.")),
         "{:?}",
         names_starting("Undo")
     );
@@ -876,11 +1118,31 @@ fn library_scope() {
         shell.read_app(|app| app.library.open_file()).as_ref(),
         Some(&encounter)
     );
-    shell.click("Open in Encounters");
-    assert!(
-        shell.page() == Page::Library
-            && says(&mut shell, crate::library::model::OPEN_NEEDS_ONE_FILE),
-        "Open in Encounters waits for one file with the id"
+    // Read the reason from the control the DM can reach. A toolbar button
+    // describes its reason. A menu item shows it and includes it in its name.
+    let press_blocked = |shell: &mut Shell, label: &str, why: &str| {
+        if shell.has_target(label) {
+            assert_eq!(
+                shell.accessible("Button", label)["description"],
+                why,
+                "{label}"
+            );
+        } else {
+            show_action(shell, label);
+            shell.accessible("MenuItem", &format!("{label}. {why}"));
+            assert!(shell.shows_text(why), "{label} shows the reason in More");
+        }
+        reader_action(shell, label);
+    };
+    press_blocked(
+        &mut shell,
+        "Open in Encounters",
+        crate::library::model::OPEN_NEEDS_ONE_FILE,
+    );
+    assert_eq!(
+        shell.page(),
+        Page::Library,
+        "Open waits for one file with the id"
     );
     std::fs::remove_file(&conflict).unwrap();
     reload(&mut shell);
@@ -906,12 +1168,11 @@ fn library_scope() {
     library(&mut shell);
     search(&mut shell, "Ash Wraith");
     open_row(&mut shell, "Ash Wraith · ");
-    show_action(&mut shell, "Compare in Lookup");
-    assert!(
-        says(&mut shell, crate::library::model::COMPARE_NEEDS_USE),
-        "the disabled Compare command says how to enable it"
+    press_blocked(
+        &mut shell,
+        "Compare in Lookup",
+        crate::library::model::COMPARE_NEEDS_USE,
     );
-    reader_action(&mut shell, "Compare in Lookup");
     assert!(in_lookup(&mut shell).is_none(), "Compare stays blocked");
     // A second file with the creature's id and another name (a sync conflict): Lookup finds a
     // creature by its id, so Compare waits, and says why, until the two are separate entries.
@@ -926,11 +1187,14 @@ fn library_scope() {
     reload(&mut shell);
     search(&mut shell, "Cinder Wolf");
     open_row(&mut shell, "Cinder Wolf · ");
-    reader_action(&mut shell, "Compare in Lookup");
+    press_blocked(
+        &mut shell,
+        "Compare in Lookup",
+        crate::library::model::OPEN_NEEDS_ONE_FILE,
+    );
     shell.expect_index();
     assert!(
-        says(&mut shell, crate::library::model::OPEN_NEEDS_ONE_FILE)
-            && in_lookup(&mut shell).is_none(),
+        in_lookup(&mut shell).is_none(),
         "Compare waits for one file with the id"
     );
     std::fs::remove_file(&wolf_copy).unwrap();
@@ -969,19 +1233,20 @@ fn library_scope() {
     cold.capture("library-scope__06-first-visit-from-lookup__1200x800");
 
     // Opening an entry reveals its reader over either form. Neither form loses its words.
-    cold.click("id:nav-lookup");
+    assert!(!cold.lookup_open(), "An explicit transfer closes Lookup");
     scope(&mut cold, "Ashen Marches");
     let open_from_form = |shell: &mut Shell, name: &str| {
         shell.press("ctrl-k ctrl-a");
         shell.type_text(name);
         assert_eq!(shell.lookup_entry_name().as_deref(), Some(name));
-        shell.click_through(&["Open in Library", "id:nav-lookup"]);
+        shell.click("Open in Library");
+        assert!(!shell.lookup_open());
         assert_eq!(open_name(shell).as_deref(), Some(name));
         assert!(reader_shows(shell, name));
     };
     cold.type_in("id:library-new", "Smoke Drake");
     open_from_form(&mut cold, "Ember Cultist");
-    cold.click_through(&["Packages", "Manage packages…"]);
+    cold.click_through(&["Manage packages…"]);
     cold.type_text("Smoke Coast");
     open_from_form(&mut cold, "Cinder Wolf");
     cold.click("id:library-new");
@@ -992,7 +1257,7 @@ fn library_scope() {
     });
     cold.press("alt-left");
     assert!(reader_shows(&mut cold, "Ember Cultist"));
-    cold.click_through(&["Packages", "Manage packages…"]);
+    cold.click_through(&["Manage packages…"]);
     cold.update(|root, _, _| {
         let app = &mut root.app;
         let package = app.library.package_form_view(&app.campaigns);
@@ -1007,7 +1272,7 @@ fn library_scope() {
     assert!(cold.has_target("Create entry"));
     open_row(&mut cold, "Ember Cultist · ");
     assert!(reader_shows(&mut cold, "Ember Cultist"));
-    cold.click_through(&["Packages", "Manage packages…", "About Ashen Marches"]);
+    cold.click_through(&["Manage packages…", "About Ashen Marches"]);
     assert!(reader_shows(&mut cold, "Ashen Marches"));
 }
 
@@ -1029,12 +1294,30 @@ fn library_file_fault() {
     shell.click(&row);
     // The reader names the fault, with Try again; Edit Markdown waits.
     shell.expect_bounds("Try again", "the fault offers Try again");
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     assert!(
         !shell.library_source_open(),
         "a file that cannot be read has no Markdown to edit"
     );
     shell.capture("library-file-fault__01-package-file-not-text__1200x800");
+    search(&mut shell, "Ash Exposure");
+    open_row(&mut shell, "Ash Exposure · ");
+    shell.click("Edit");
+    shell.press("ctrl-end");
+    shell.type_text(DRAFT_WORDS);
+    let kept = shell.library_draft();
+    shell.click("id:library-about");
+    assert!(shell.has_text(|text| text.contains("to read the package details.")));
+    search(&mut shell, "Cinder Wolf");
+    shell.click(&row);
+    assert!(shell.has_text(|text| text.contains("Lookup cannot read this file.")));
+    assert_eq!(
+        shell.library_draft(),
+        kept,
+        "neither press replaced the draft"
+    );
+    shell.click("Discard");
+    shell.click(&row);
     let other = shell.campaign().path.join("Creatures/Cinder Wolf.md");
     std::fs::create_dir_all(other.parent().unwrap()).unwrap();
     std::fs::write(
@@ -1192,7 +1475,10 @@ fn library_to_encounter_copy() {
         shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| d.plan().is_some()))
     });
     // The dialog opens with the copy's name selected: typing replaces it.
+    let field = shell.expect_unclipped("Copy name");
+    assert!(shell.shows_text("Copy “Aboleth” to…"));
     shell.type_text("Deep Aboleth");
+    assert_eq!(field, shell.expect_unclipped("Copy name"));
     assert_eq!(
         shell.read_app(|app| app
             .copy_dialog
@@ -1215,13 +1501,18 @@ fn library_to_encounter_copy() {
     shell.press("ctrl-a");
     shell.type_text("Aboleth");
     assert!(keeps_name(&mut shell), "a copy that keeps its name says so");
-    shell.click("Create copy");
+    assert!(
+        shell.has_text(|words| words.contains("prefer the copy over the original")
+            && words.contains("ID links keep their target."))
+    );
+    assert_eq!(field, shell.expect_unclipped("Copy name"));
+    shell.click("Copy");
     assert!(
         shell.read_app(|app| app
             .copy_dialog
             .as_ref()
             .is_some_and(|dialog| dialog.completed().is_some())),
-        "Create copy writes the copy"
+        "Copy writes the reviewed copy"
     );
     // The Library reads the copy in; the list behind the dialog shows both Aboleths.
     loaded(&mut shell);
@@ -1250,7 +1541,12 @@ fn library_to_encounter_copy() {
     let before = shell.read_app(|app| app.encounters.roster_names().map_or(0, |names| names.len()));
     shell.click("Add to Deep Ford");
     assert!(shell.read_app(|app| app.copy_dialog.is_none()));
-    shell.show_page(Page::Encounters);
+    assert_eq!(shell.page(), Page::Library);
+    assert!(shell.shows_text("Added “Aboleth” to “Deep Ford”."));
+    shell.expect_unclipped("Open draft");
+    shell.capture("library-to-encounter__03a-added-in-library__1200x800");
+    shell.click("Open draft");
+    assert_eq!(shell.page(), Page::Encounters);
     assert_eq!(
         shell.read_app(|app| app.encounters.roster_names().map_or(0, |names| names.len())),
         before + 1,
@@ -1266,7 +1562,8 @@ fn library_to_encounter_copy() {
     // The copy left its result in the Library, with Undo: Undo takes the copy's file away.
     library(&mut shell);
     assert!(copied.is_file());
-    shell.click("Undo copy Aboleth");
+    shell.expect_no_target("Open draft", "leaving Library ends the addition notice");
+    shell.click("Undo copy Aboleth to The Emberfall Marches");
     loaded(&mut shell);
     assert!(!copied.exists(), "Undo removed {}", copied.display());
 }
@@ -1274,14 +1571,12 @@ fn library_to_encounter_copy() {
 #[test]
 fn remove_package_in_use() {
     let mut shell = Shell::new("remove-package-in-use", Seed::Campaign);
-    let more =
-        shell.read_app(|app| format!("id:library-package-more-{}", app.campaigns.modules()[0].id));
+    let remove = "Unregister Ashen Marches";
     library(&mut shell);
-    shell.click_through(&["Packages", "Manage packages…"]);
-    shell.click(&more);
+    shell.click_through(&["Manage packages…"]);
     let reads = || crate::library::model::UNREGISTER_READS.get();
     let before = reads();
-    shell.click("Unregister…");
+    shell.click(remove);
     assert!(shell.read_app(|app| app.library.unregister_open()));
     // The packages are read once as the dialog opens, not on each frame it shows.
     shell.frame_cost(5);
@@ -1290,8 +1585,7 @@ fn remove_package_in_use() {
     // Escape keeps the package.
     shell.press("escape");
     assert!(!shell.read_app(|app| app.library.unregister_open()));
-    shell.click(&more);
-    shell.click_through(&["Unregister…", "id:library-unregister-confirm"]);
+    shell.click_through(&[remove, "id:library-unregister-confirm"]);
     loaded(&mut shell);
     assert!(shell.read_app(|app| app.campaigns.modules().is_empty()));
     shell.capture("remove-package-in-use__02-package-unregistered-with-undo__1200x800");
@@ -1447,6 +1741,8 @@ fn library_keys() {
     shell.press("ctrl-c");
     let clipboard = shell.clipboard_text();
     assert_eq!(clipboard, Some(link), "Ctrl+C copied the row's link");
+    let copied = shell.read_app(|app| app.library.selected().expect("the first row"));
+    shell.expect_copied_on(&format!("id:library-row-{copied}"));
     shell.press("shift-f10");
     shell.expect_bounds("Copy link", "the row's menu lists its commands");
     shell.press("escape");
@@ -1454,6 +1750,10 @@ fn library_keys() {
     shell.click("id:library-search");
     shell.press("escape");
     assert_eq!(shell.library_search(), "", "Escape clears the search");
+    assert!(
+        !shell.shows_text("Copied"),
+        "the new list has no copy receipt"
+    );
     // Back shows the list where the DM left it, not the entry centred.
     scope(&mut shell, "Everything");
     shell.click("id:library-search");
@@ -1539,7 +1839,7 @@ fn library_keys() {
         root.app.library.press_entry(row.note);
     });
     assert_eq!(open(&mut shell), Some(third.clone()));
-    shell.click_through(&["Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Edit", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     shell.click("Timeline");
@@ -1550,7 +1850,7 @@ fn library_keys() {
         shell.read(|root| root.app.library.dirty()),
         "the draft stays"
     );
-    // The draft's row has the unsaved mark, and the reader's title line the same; no other row.
+    // Only the draft's own list row has the mark. The save row spells it out.
     let (row, other) = shell.read(|root| {
         let library = &root.app.library;
         let at = library.unsaved_entry().expect("the entry with the draft");
@@ -1574,17 +1874,26 @@ fn library_keys() {
         !marks.iter().any(|mark| other.contains(&mark.center())),
         "another row has none"
     );
-    let title = shell
-        .bounds("id:library-reader-unsaved")
-        .expect("the reader's title has the mark");
-    assert!(
-        marks.iter().any(|mark| title.contains(&mark.center())),
-        "the title's mark is one of the marks: {marks:?}"
+    shell.expect_no_target(
+        "id:library-reader-unsaved",
+        "the toolbar has no second mark",
     );
+    assert!(
+        shell.has_text(|text| text == "Unsaved"),
+        "the save row names the state"
+    );
+    assert_eq!(marks.len(), 1, "only the draft row: {marks:?}");
+    let draft = shell.library_draft();
+    shell.click("Markdown editor");
+    shell.press("ctrl-n ctrl-e");
+    assert_eq!(shell.read_app(|app| app.library.forms()), (false, false));
+    assert!(!shell.library_source_open(), "Ctrl+E shows Read");
+    shell.press("ctrl-e");
+    assert!(shell.library_source_open(), "Ctrl+E returns to Markdown");
     assert_eq!(
-        marks.len(),
-        2,
-        "the row and the reader's title line, no more: {marks:?}"
+        shell.library_draft(),
+        draft,
+        "both commands preserve the draft"
     );
     shell.press("alt-right");
     assert_eq!(
@@ -1618,8 +1927,14 @@ fn library_find() {
         .next()
         .expect("the spell's prose");
     shell.click_at(gpui::point(prose.left() + px(4.0), prose.top() + px(4.0)));
+    let before = shell.read(|root| root.pages.library.reader_scroll.bounds());
     shell.press("ctrl-f");
     shell.expect_bounds("Find", "Ctrl+F after a press in the entry opens its bar");
+    assert_eq!(
+        shell.read(|root| root.pages.library.reader_scroll.bounds()),
+        before,
+        "Find takes the toolbar row without moving the text"
+    );
     shell.type_text("THE");
     let count = |shell: &mut Shell| shell.visible_words().find(|words| words.contains(" of "));
     let first = count(&mut shell).expect("the count");
@@ -1641,6 +1956,10 @@ fn library_find() {
     shell.capture("library-find__01-entry__960x1080");
     shell.press("escape");
     shell.expect_no_target("Find", "Escape closes the bar");
+    assert_eq!(
+        shell.read(|root| root.pages.library.reader_scroll.bounds()),
+        before
+    );
     // The keyboard on a list row: Ctrl+F goes to the search field, its words selected, so
     // typing replaces them.
     open_row(&mut shell, "Fireball · ");
@@ -1736,11 +2055,35 @@ fn stat_formats() {
         "the check was rolled for Slate Wolf"
     );
     shell.expect_unclipped("id:rail-preview");
+    shell.expect_unclipped("Roll result");
     assert!(shell.has_text(|words| words.ends_with(" Dexterity check")));
+    shell.press("ctrl-f");
+    shell.type_text("DEX");
+    assert!(
+        shell
+            .expect_unclipped("Current fact")
+            .intersects(&shell.expect_unclipped(&modifier))
+    );
+    shell.press("ctrl-a");
+    shell.type_text("Bite");
+    assert!(
+        shell
+            .expect_unclipped("Current fact")
+            .intersects(&shell.expect_unclipped("Bite"))
+    );
+    shell.press("escape");
     shell.click("Bite");
     shell.expect_no_target("id:rail-preview", "the next roll has its own tile result");
     open_found(&mut shell, "Flagged Wolf");
     shell.capture("stat-formats__02-flagged-hp-cell__1200x800");
+    let fixes = names_starting("Fix line ");
+    shell.click(fixes.first().expect("repair the flagged HP cell"));
+    shell.update(|root, window, cx| {
+        let editor = &root.pages.library.editor.as_ref().unwrap().1;
+        assert!(editor.focused(window, cx));
+        assert!(editor.words(cx)[editor.caret(cx)..].starts_with("| Hit Points |"));
+    });
+    shell.click("Read");
     open_found(&mut shell, "Flagged Spark");
     shell.capture("stat-formats__03-flagged-spell-cell__1200x800");
     open_found(&mut shell, "Bound Charm");
@@ -1819,7 +2162,7 @@ fn creature_filter() {
     shell.type_text("Wolf");
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Wolf"));
     shell.click("Open in Library");
-    shell.click("id:nav-lookup");
+    assert!(!shell.lookup_open());
     assert_eq!(open_name(&mut shell).as_deref(), Some("Wolf"));
     let wolf = shell.read_app(|app| app.library.selected().unwrap());
     let wider = shell.read_app(|app| app.library.filter());
@@ -1946,32 +2289,46 @@ fn creature_filter() {
     assert!(shell.read_app(|app| app.library.filter().is_empty()));
     assert_eq!(list_heading(&mut shell), (None, 336));
 
-    // Search terms find by facts; the bar stays under the search, with every kind's facts: the
-    // spells' and items' chosen values are in force there, as chips.
+    // Search takes the current section's facts only. The other sections keep theirs.
     shell.type_in("id:library-search", "immune:fire cr:17+");
     assert!(shell.has_target("Filter entries"));
-    assert!(shell.has_target("Remove filter Rarity: Legendary"));
-    assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
-    // A spell fact and an item fact chosen together match nothing in a search: the words name
-    // the two kinds. Escape clears the words, and the section's own filter is in force again.
-    assert!(
-        shell.texts().iter().any(|(text, _)| text
-            == "These filters are for spells and items, and no entry is both. Remove a filter."),
-        "the empty list names the two kinds"
-    );
+    assert!(!shell.has_target("Remove filter Rarity: Legendary"));
+    assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
     shell.press("escape");
     assert_eq!(list_heading(&mut shell), (None, 336), "Escape gets out");
     shell.type_text("immune:fire cr:17+");
-    assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
-    shell.click("Clear filters");
     assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
     shell.capture("creature-filter__02-search-terms__1200x800");
+
+    shell.press("escape");
+    shell.click("Items");
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), legendary));
+    shell.click("Spells");
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), third));
+    shell.type_in("id:library-search", "wizard");
+    assert!(shell.has_target("Remove filter Level: 3"));
+    assert!(!shell.has_target("Remove filter Rarity: Legendary"));
+    // Explicitly combining the two still explains why there are no matches.
+    shell.update_app(|app| {
+        let mut filter = app.library.filter();
+        filter.toggle(
+            splat_content::content::creature_filter::Facet::Rarity,
+            "Legendary",
+        );
+        app.library.set_filter(filter);
+    });
+    assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
+    assert!(shell.has_text(|text| text
+        == "These filters are for spells and items, and no entry is both. Remove a filter."));
+    shell.click("Clear filters");
+    shell.click("Spells");
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), third));
 
     // A fact the scope's creatures lack is not in the menu, and Escape does not close it: the
     // first Escape closes the menu, and the fact is open again in a scope that has it.
     let mut campaign = Shell::new("creature-filter", Seed::Campaign);
     library(&mut campaign);
-    scope(&mut campaign, "Can use");
+    scope(&mut campaign, "This campaign can use");
     campaign.click("Creatures");
     campaign.click("Filter creatures");
     campaign.click("Habitat");
@@ -1992,7 +2349,7 @@ fn creature_filter() {
         campaign.bounds("Type").is_none(),
         "one Escape closes the menu"
     );
-    scope(&mut campaign, "Can use");
+    scope(&mut campaign, "This campaign can use");
     if campaign.bounds("Filter creatures").is_none() {
         campaign.click("Creatures");
     }
@@ -2051,11 +2408,15 @@ fn reader_tables_in_library() {
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n\
 | 5 | +3 | Memorize Spell | 4 | 9 | 4 | 3 | 2 | 0 | 0 | 0 | 0 | 0 | Ninth-slot |\n\n\
 The table leaves this note readable.\n\n\
-Read the row for your class level. A slot is spent when you cast a spell of that level or higher, and every slot comes back when you finish a Long Rest, so plan the hardest fights of the day around the slots you still have.\n";
+Read the row for your class level. A slot is spent when you cast a spell of that level or higher, and every slot comes back when you finish a Long Rest, so plan the hardest fights of the day around the slots you still have.\n\n\
+| Rest | Slots regained |\n| --- | --- |\n| Long | All |\n";
     for (w, h, scrolls) in [
         (1200.0, 800.0, true),
         (960.0, 640.0, true),
+        (960.0, 1080.0, true),
         (1920.0, 1080.0, false),
+        (1920.0, 2160.0, false),
+        (3840.0, 2160.0, false),
     ] {
         let mut shell = Shell::sized("reader-tables", Seed::Campaign, w, h);
         let name = format!("reader-tables__01-wide-table-in-library__{w}x{h}");
@@ -2101,6 +2462,15 @@ Read the row for your class level. A slot is spent when you cast a spell of that
             scrolls,
             "{name}: a table scrolls sideways only where it does not fit"
         );
+        if !scrolls {
+            let tables = crate::gui::kit::probe::find_all(crate::gui::kit::markdown::TABLE);
+            let measure = crate::gui::theme::READER_MEASURE;
+            assert_eq!(tables.len(), 2, "{name}: wide and short tables in view");
+            assert!(
+                tables[0].size.width > measure && tables[1].size.width <= measure,
+                "{name}: only the progression table goes beyond the text: {tables:?}"
+            );
+        }
         shell.capture(&name);
     }
 }
@@ -2186,7 +2556,7 @@ fn package_about() {
     assert!(!shell.has_target("Undo package choice"));
     // 04: the package renamed in its About's Markdown, with words of its own.
     let folder = package_folder(&mut shell);
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     let original = shell.library_draft();
     let renamed = crate::content_workspace::patch_fields(
         &original,
@@ -2195,22 +2565,23 @@ fn package_about() {
     .unwrap();
     let edited = format!("{renamed}\nA package for the watch at Emberfall.\n");
     shell.update_app(move |app| app.library.edit_draft(&edited));
-    // The About row and the reader's title have the unsaved mark, each by its place.
+    // The About row has the unsaved mark and the save row names the state.
     let about = shell.bounds("id:library-about").expect("the About row");
     let marks = crate::gui::kit::probe::find_all("Unsaved");
     assert!(
         marks.iter().any(|mark| about.contains(&mark.center())),
         "the About row has the mark: {marks:?}"
     );
-    shell.expect_bounds(
+    shell.expect_no_target(
         "id:library-reader-unsaved",
-        "the reader's title has the mark",
+        "the toolbar has no second mark",
     );
+    assert!(shell.has_text(|text| text == "Unsaved"));
     shell.click("id:library-save");
     loaded(&mut shell);
     assert!(
         crate::gui::kit::probe::find_all("Unsaved").is_empty(),
-        "Save clears both marks"
+        "Save clears the mark"
     );
     shell.click("Read");
     let path = folder.join("Module.md");
@@ -2297,7 +2668,7 @@ fn package_about() {
     shell.capture("package-about__07-legacy-manifest-replaced-in-library__1200x800");
     // 08: the write's Undo stays while Save refuses an invalid draft, beside its reason.
     if !shell.library_source_open() {
-        shell.click("Edit Markdown");
+        shell.click("Edit");
     }
     let written = shell.library_draft();
     let invalid = written.replacen("splat_kind: package", "splat_kind: [", 1);
@@ -2305,8 +2676,8 @@ fn package_about() {
     shell.update_app(move |app| app.library.edit_draft(&invalid));
     assert!(shell.library_dirty());
     assert!(shell.has_target("Undo write Module.md"));
-    // The footer's one order: the write's result with its live Undo first, then Save's
-    // reason for refusing the draft.
+    // The reason stays at the save row. The earlier write still has its own Undo below the editor.
+    let editor = shell.expect_unclipped("Markdown editor");
     let seen = |shell: &mut Shell, words: &str| shell.text_bounds(|text| text == words);
     let written = seen(
         &mut shell,
@@ -2316,10 +2687,11 @@ fn package_about() {
     assert!(
         written
             .zip(refusal)
-            .is_some_and(|(written, refusal)| written.bottom() <= refusal.top()),
-        "the write's result, then the refusal, both laid out in view: {written:?} {refusal:?}"
+            .is_some_and(|(written, refusal)| refusal.bottom() <= editor.top()
+                && editor.bottom() <= written.top()),
+        "the refusal and the write's result surround the editor: {written:?} {refusal:?} {editor:?}"
     );
-    shell.capture("package-about__08-manifest-footer-undo-then-reason__1200x800");
+    shell.capture("package-about__08-manifest-draft-error-and-undo__1200x800");
     // 09: Discard adds its own Undo; both live Undos stay.
     shell.click("Discard");
     assert!(!shell.library_dirty());
@@ -2408,7 +2780,7 @@ fn package_rename() {
     // stat block, and its result keeps an Undo.
     search(&mut shell, "Cinder Wolf");
     open_row(&mut shell, "Cinder Wolf · ");
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     let draft = shell.library_draft();
     let typed = format!("{draft}\nHit Points 24 (4d8 + 4)\n");
     let edit = |shell: &mut Shell, words: &str| {
@@ -2523,7 +2895,7 @@ fn package_rename() {
         !reader_shows(&mut shell, "Links now say") && !shell.has_target("Undo link update"),
         "A's result is not in B's reader"
     );
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     const LAMP: &str = "Veilglass Lamp";
     let lantern = shell.library_draft();
     let lamp =
@@ -2634,7 +3006,7 @@ fn package_rename() {
     assert!(
         shown(
             &mut shell,
-            "Ashen Marches recovered in modules/watch-package/."
+            "Recovered “Ashen Marches” in modules/watch-package/."
         ) && shell.has_target(undo),
         "{:?}",
         names_starting("Undo")
@@ -2663,7 +3035,7 @@ fn package_rename() {
     // 12: a Library draft whose file moved outside Splat keeps the draft, with the two ways on.
     search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     shell.update_app(|app| {
         let draft = format!("{}My moved draft.\n", app.library.draft_text());
         app.library.edit_draft(&draft);
@@ -2777,14 +3149,14 @@ fn package_delete_entry() {
     // 03: a new fight is refused: the answer says no fight started, then the cause and the
     // next step, once.
     let runs = shell.read_app(|app| app.encounters.run().map(|run| run.id));
-    shell.click_through(&["More actions for Bridge Ambush", "Start another fight"]);
+    shell.click("Start another fight");
     assert_eq!(
         shell.read_app(|app| app.encounters.run().map(|run| run.id)),
         runs,
         "no fight started"
     );
     let words = footer(&mut shell);
-    let next_act = "No fight started from Bridge Ambush. The creature of the 2 Cinder Wolf rows was deleted. Choose replacements for the 2 Cinder Wolf rows first.";
+    let next_act = "No fight started from Bridge Ambush. The creature of the 2 Cinder Wolf rows was deleted. Choose replacements first.";
     assert!(
         shell.texts().iter().any(|(text, _)| text == next_act),
         "the editor lays out the refusal"
@@ -2797,6 +3169,7 @@ fn package_delete_entry() {
         vec![next_act],
         "{words:?}"
     );
+    shell.expect_unclipped("Replace missing creature");
     shell.capture("package-delete-entry__03-deleted-package-blocks-new-fight__1200x800");
     // 04: the Library note that linked the creature keeps its words; the link is gone.
     library(&mut shell);
@@ -2860,11 +3233,7 @@ fn package_delete_entry() {
     );
     shell.click_through(&["id:roster-edit:actor_wolf_1", "Replacement creature"]);
     shell.type_text("Guard");
-    shell.click_through(&[
-        "Use Guard",
-        "More actions for Bridge Ambush",
-        "Start another fight",
-    ]);
+    shell.click_through(&["Use Guard", "Save and start another fight"]);
     assert!(
         shell.read_app(|app| app.encounters.run().map(|run| run.id)) != runs,
         "the new fight opened"
@@ -2875,7 +3244,7 @@ fn package_delete_entry() {
         names_starting("B")
     );
     shell.capture("package-delete-entry__08-replacement-starts-another-fight__1200x800");
-    shell.click("Close run");
+    shell.click("Close fight");
     // 09: a Library draft whose file is deleted outside Splat: the draft stays, with the two
     // ways on.
     let append = |shell: &mut Shell, words: &'static str| {
@@ -2887,13 +3256,13 @@ fn package_delete_entry() {
     library(&mut shell);
     search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     append(&mut shell, "The draft survives a deleted file.\n");
     std::fs::remove_file(&rules).unwrap();
     shell.focus_window_again();
     loaded(&mut shell);
     assert!(
-        shell.has_target("Save my draft again") && shell.has_target("Remove entry and lose draft"),
+        shell.has_target("Save my draft again") && shell.has_target("Close entry and lose draft"),
         "{:?}",
         names_starting("Save")
     );
@@ -2910,7 +3279,7 @@ fn package_delete_entry() {
     shell.capture("package-delete-entry__10-deleted-draft-file-saved__1200x800");
     // 11: deleted again under a new draft, the DM lets the draft go: the entry leaves the list,
     // with an Undo.
-    shell.click_through(&["Read", "Edit Markdown"]);
+    shell.click_through(&["Read", "Edit"]);
     append(&mut shell, "A draft to let go.\n");
     // A second match of the search, in the campaign (which the scope `Can use` holds), so the
     // list opens it by itself after the Remove.
@@ -2933,7 +3302,7 @@ fn package_delete_entry() {
     std::fs::remove_file(&rules).unwrap();
     shell.focus_window_again();
     loaded(&mut shell);
-    shell.click("Remove entry and lose draft");
+    shell.click("Close entry and lose draft");
     loaded(&mut shell);
     assert_eq!(
         open_name(&mut shell).as_deref(),
@@ -2946,12 +3315,12 @@ fn package_delete_entry() {
         "the removed entry leaves the list"
     );
     // That is no act of the DM's on the removed entry: its Undo and draft stay.
-    let undo = names_starting("Undo remove");
+    let undo = names_starting("Undo close");
     shell.capture("package-delete-entry__11-deleted-draft-let-go__1200x800");
     // 12: Undo brings the draft back, with the two ways on.
     shell.click(&undo[0]);
     loaded(&mut shell);
-    assert!(shell.has_target("Remove entry and lose draft"));
+    assert!(shell.has_target("Close entry and lose draft"));
     assert!(
         shell.read_app(|app| app.library.draft_text().contains("A draft to let go.")),
         "Undo gives the draft back"
@@ -2982,7 +3351,7 @@ fn duplicate_repair_layout() {
             library(shell);
             search(shell, "Cinder Wolf");
             open_row(shell, "Cinder Wolf · ");
-            shell.click("Edit Markdown");
+            shell.click("Edit");
         },
         |shell| {
             let editor = shell.expect_unclipped("Markdown editor");
@@ -3079,9 +3448,17 @@ fn package_duplicate_id() {
         );
     }
     open_row(&mut shell, "Cinder Wolf · ");
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     assert!(shell.library_source_open());
     shell.capture("package-duplicate-id__02-duplicate-original-editor__1200x800");
+    let before_fold = shell.expect_unclipped("Markdown editor");
+    shell.click("Repair duplicate entry");
+    shell.expect_no_target(
+        "Make Cinder Wolf.md a separate entry",
+        "hide the repair choices",
+    );
+    assert!(shell.expect_unclipped("Markdown editor").size.height > before_fold.size.height);
+    shell.click("Repair duplicate entry");
     // 03: a Save writes only the original; the encounter that uses the creature marks both
     // rows with the short cause.
     let original = package.join("Creatures/Cinder Wolf.md");
@@ -3319,7 +3696,7 @@ fn package_file_changed() {
     // Quiet Harbor has not chosen this package, so read it there under Everything.
     for (campaign, entries) in [
         (crate::fixtures::QUIET_CAMPAIGN, "Everything"),
-        (crate::fixtures::CAMPAIGN, "Can use"),
+        (crate::fixtures::CAMPAIGN, "This campaign can use"),
     ] {
         shell.click_through(&["id:active-campaign", campaign]);
         library(&mut shell);
@@ -3419,7 +3796,7 @@ fn package_file_changed() {
     shell.capture("package-file-changed__03-changed-package-in-lookup__1200x800");
     // 04: a draft open while the file changes again keeps the draft, with the two ways on.
     shell.press("escape");
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     shell.update_app(|app| {
         let draft = format!("{}The draft stays safe.\n", app.library.draft_text());
         app.library.edit_draft(&draft);
@@ -3464,14 +3841,14 @@ fn package_file_changed() {
     assert!(
         reader_shows(&mut shell, "Cannot be read")
             && reader_shows(&mut shell, "Line 4 opens a list")
-            && shell.has_target("Fix in Edit Markdown"),
+            && shell.has_target("Fix in editor"),
         "the unreadable entry, its error and its repair: {:?}",
         names_starting("Fix")
     );
     shell.capture("package-file-changed__06-package-yaml-broken-on-disk__1200x800");
-    // 07: Fix in Edit Markdown opens the editor at the faulty line; the discarded draft's Undo
+    // 07: Fix in editor opens the editor at the faulty line; the discarded draft's Undo
     // has gone.
-    shell.click("Fix in Edit Markdown");
+    shell.click("Fix in editor");
     assert!(shell.library_source_open());
     assert!(names_starting("Undo discard").is_empty());
     let fault = broken.find("splat_kind: [").unwrap();
@@ -3480,7 +3857,12 @@ fn package_file_changed() {
     let problem = shell
         .text_bounds(|line| line.contains("Line 4 opens a list"))
         .expect("the YAML correction");
-    assert!(save.bottom() <= problem.top() && problem.bottom() <= editor.top());
+    assert!(
+        save.top() <= problem.center().y
+            && problem.center().y <= save.bottom()
+            && problem.bottom() <= editor.top(),
+        "the correction shares the save line"
+    );
     let place = shell.update(move |root, _, cx| {
         let (_, handle) = root.pages.library.editor.as_ref().expect("the editor");
         handle.bounds_at(fault, cx)
@@ -3521,6 +3903,13 @@ fn package_file_changed() {
         "no line fault; the owner line still says the file cannot be read"
     );
     assert!(shell.library_dirty(), "Unsaved");
+    assert_eq!(
+        shell
+            .expect_bounds("Markdown editor", "the fixed draft")
+            .top(),
+        editor.top(),
+        "fixing the error keeps the editor still"
+    );
     // The save row lays out Unsaved, not Invalid: its state word on Save's line.
     let save = shell.expect_bounds("id:library-save", "the save row's Save");
     let row: Vec<String> = shell
@@ -3559,7 +3948,7 @@ fn package_file_changed() {
     shell.capture("package-file-changed__10-invalid-package-in-encounter__1200x800");
     // 11: a new fight is refused, and the answer says the next act once.
     let runs = shell.read_app(|app| app.encounters.run().map(|run| run.id));
-    shell.click_through(&["More actions for Bridge Ambush", "Start another fight"]);
+    shell.click("Start another fight");
     assert_eq!(
         shell.read_app(|app| app.encounters.run().map(|run| run.id)),
         runs,
@@ -3605,11 +3994,11 @@ fn package_file_changed() {
     );
     shell.capture("package-file-changed__13-invalid-package-in-paused-run__1200x800");
     // The file repaired in Library.
-    shell.click_through(&["Run options", "Pause fight"]);
+    shell.click_through(&["Fight options", "Pause fight"]);
     library(&mut shell);
     search(&mut shell, "Cinder Wolf");
     open_row(&mut shell, "Creatures/Cinder Wolf.md · ");
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     edit(&mut shell, &valid);
     shell.click("id:library-save");
     loaded(&mut shell);
@@ -3885,39 +4274,13 @@ fn library_navigation() {
 #[test]
 fn share_to_package() {
     let mut shell = Shell::new("share-to-package", Seed::Campaign);
-    let root = shell.campaign().path;
-    let (entries, _) = splat::content::read_directory(&root).unwrap();
-    let varra = entries
-        .iter()
-        .find(|entry| entry.name == "Captain Varra")
-        .unwrap();
-    let varra_id = varra.id;
-    let text = crate::library::note_text("Watch Orders", "rule", None);
-    let text = splat::content::formats::patch_model(
-        &text,
-        &[(
-            "splat_requires",
-            Some(
-                serde_yaml_ng::to_value(vec![crate::content_workspace::EntryRef::id(varra.id)])
-                    .unwrap(),
-            ),
-        )],
-    )
-    .unwrap();
-    std::fs::write(root.join("Watch Orders.md"), text).unwrap();
-    library(&mut shell);
-    scope(&mut shell, "Campaign entries");
-    search(&mut shell, "Watch Orders");
-    open_row(&mut shell, "Watch Orders · ");
-    shell.click("Copy to…");
-    wait_for_copy_plan(&mut shell);
-    shell.click_through(&["Destination", "Package · Ashen Marches"]);
-    wait_for_copy_plan(&mut shell);
+    let varra_id = share_orders(&mut shell, false);
     assert!(
-        shell.has_target("Copy both"),
+        shell.has_target("Copy 2 entries"),
         "the dependency is copied with it: {:?}",
         names_starting("C")
     );
+    assert!(shell.has_text(|words| words.contains("name links ask you to choose.")));
     shell.capture("share-to-package__01-private-dependency-shared-together__1200x800");
     // 02: both go to a new folder of the package.
     shell.replace_in("Folder", "Watch/Captains");
@@ -3927,8 +4290,8 @@ fn share_to_package() {
         Some("Watch/Captains".to_owned())
     );
     shell.capture("share-to-package__02-share-to-new-folder__1200x800");
-    // 03: Copy both copies the dependency and points the new rule at the new copy.
-    shell.click("Copy both");
+    // 03: the dependency is copied and the new rule points at the new copy.
+    shell.click("Copy 2 entries");
     wait_for_copy(&mut shell);
     // The copy reloads the Library behind the dialog; the step waits for a still page.
     loaded(&mut shell);
@@ -3982,6 +4345,82 @@ fn share_to_package() {
     shell.capture("share-to-package__04-shared-entry-ready__1200x800");
 }
 
+fn share_orders(shell: &mut Shell, two_dependencies: bool) -> uuid::Uuid {
+    let root = shell.campaign().path;
+    let (entries, _) = splat::content::read_directory(&root).unwrap();
+    let varra = entries
+        .iter()
+        .find(|entry| entry.name == "Captain Varra")
+        .unwrap();
+    let mut required = vec![crate::content_workspace::EntryRef::id(varra.id)];
+    if two_dependencies {
+        let note = crate::library::note_text("Night Watch", "rule", None);
+        let id = splat::content::Entry::parse("Night Watch.md", &note)
+            .unwrap()
+            .id;
+        std::fs::write(root.join("Night Watch.md"), note).unwrap();
+        required.push(crate::content_workspace::EntryRef::id(id));
+    }
+    let text = crate::library::note_text("Watch Orders", "rule", None);
+    let text = splat::content::formats::patch_model(
+        &text,
+        &[(
+            "splat_requires",
+            Some(serde_yaml_ng::to_value(required).unwrap()),
+        )],
+    )
+    .unwrap();
+    std::fs::write(root.join("Watch Orders.md"), text).unwrap();
+    library(shell);
+    scope(shell, "Campaign entries");
+    search(shell, "Watch Orders");
+    open_row(shell, "Watch Orders · ");
+    show_action(shell, "Copy to…");
+    shell.click("Copy to…");
+    shell.wait_until("the copy destinations", |root| {
+        root.app.copy_dialog.as_ref().is_some_and(|d| !d.busy())
+    });
+    shell.expect_unclipped("Copy");
+    assert!(shell.shows_text("Choose a destination first."));
+    shell.click_through(&["Destination", "Package · Ashen Marches"]);
+    wait_for_copy_plan(shell);
+    varra.id
+}
+
+#[test]
+fn copy_review_layout() {
+    let views = crate::gui::harness::layout(
+        "copy-review",
+        Seed::Campaign,
+        |shell| {
+            share_orders(shell, true);
+        },
+        |shell| {
+            let field = shell.expect_unclipped("Copy name");
+            let commit = shell.expect_unclipped("Copy 3 entries");
+            shell.expect_unclipped("Cancel");
+            if shell.size().height >= px(1080.) {
+                assert!(shell.has_text(|words| words.starts_with("# Watch Orders")));
+                assert!(!shell.has_text(|words| words.contains("splat_schema")));
+                for file in ["Watch Orders", "Night Watch", "Captain Varra"] {
+                    assert!(shell.shows_text(&format!("Will create Ashen Marches/{file}.md")));
+                }
+            }
+            shell.replace_in("Copy name", "Orders for the Ford");
+            wait_for_copy_plan(shell);
+            assert_eq!(field, shell.expect_unclipped("Copy name"));
+            (commit.origin.y, field.size.width)
+        },
+    );
+    assert!(
+        views.minimum.0 < views.compact.0 && views.compact.0 <= views.desktop.0,
+        "the taller dialog gives the review more room: {views:?}"
+    );
+    assert_eq!(views.desktop, views.narrow, "one reading width");
+    assert_eq!(views.desktop, views.tall, "the full review fits");
+    assert_eq!(views.tall, views.full_4k, "the form stays at reading width");
+}
+
 /// Wait while the copy dialog works out its plan (on a thread).
 fn wait_for_copy_plan(shell: &mut Shell) {
     shell.poll_until(100, |shell| {
@@ -4014,7 +4453,7 @@ fn book_to_package() {
     shell.capture("book-to-package__01-book-copy-to-package__1200x800");
     // 02: the copy in its editor; the printed stat block is a record that nothing reads, so
     // changing its HP is not checked against the table.
-    shell.click("Create copy");
+    shell.click("Copy");
     wait_for_copy(&mut shell);
     shell.click("Edit the copy");
     shell.poll_until(100, |shell| {
@@ -4023,7 +4462,7 @@ fn book_to_package() {
     loaded(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Watch Aboleth"));
     if !shell.library_source_open() {
-        shell.click("Edit Markdown");
+        shell.click("Edit");
     }
     let original = shell.library_draft();
     assert!(
@@ -4079,7 +4518,7 @@ fn book_to_package() {
     );
     shell.capture("book-to-package__03-book-creature-printed-record-ignored__1200x800");
     // 04: a change to the table is the creature's; Save writes it to the package.
-    shell.click("Edit Markdown");
+    shell.click("Edit");
     let edited = archived.replace(
         "| Hit Points | 150 (20d10 + 40) |",
         "| Hit Points | 180 (20d10 + 40) |",
@@ -4108,7 +4547,7 @@ fn book_to_package() {
     shell.capture("book-to-package__05-same-name-destinations__1200x800");
     shell.click("Package · other-ashes · Ashen Marches");
     wait_for_copy_plan(&mut shell);
-    shell.click("Create copy");
+    shell.click("Copy");
     wait_for_copy(&mut shell);
     assert!(second.join("Watch Aboleth.md").is_file());
     let campaign = crate::content_workspace::CampaignDocument::load(&shell.campaign()).unwrap();
@@ -4118,6 +4557,179 @@ fn book_to_package() {
         .find(|s| s.package.id == Some(id))
         .unwrap();
     assert_eq!(choice.name.as_deref(), Some("Ashen Marches"));
+
+    // The same source can go to another campaign. An unchosen destination cannot create a copy.
+    shell.click("Copy again to…");
+    shell.wait_until("new destination prompt", |root| {
+        root.app.copy_dialog.as_ref().is_some_and(|d| !d.busy())
+    });
+    assert!(shell.shows_text("Choose a destination first."));
+    assert!(!shell.has_text(|words| words.contains("already exists")));
+    shell.expect_unclipped("Copy");
+    shell.type_text("River Watch");
+    shell.press("enter");
+    assert!(
+        shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| {
+            d.name() == "River Watch" && d.destination().is_none() && d.completed().is_none()
+        }))
+    );
+    shell.click_through(&["Destination", "Campaign · Hollow Keep"]);
+    wait_for_copy_plan(&mut shell);
+    shell.click("Copy");
+    wait_for_copy(&mut shell);
+    shell.expect_no_target("Edit the copy", "Hollow Keep is not active");
+    assert!(shell.shows_text("Open Hollow Keep to edit this copy."));
+    assert!(shell.has_text(|words| words.ends_with("River Watch.md")));
+    assert_eq!(shell.campaign().name, crate::fixtures::CAMPAIGN);
+    shell.capture("book-to-package__06-copy-other-campaign__1200x800");
+}
+
+/// An unavailable campaign blocks the choice only. Its retry does not write a second copy.
+#[test]
+fn copy_retries() {
+    let mut shell = Shell::new("copy-retries", Seed::Campaign);
+    library(&mut shell);
+    search(&mut shell, "Aboleth");
+    open_row(&mut shell, "Aboleth · ");
+    shell.click("Copy to…");
+    wait_for_copy_plan(&mut shell);
+    shell.click_through(&["Destination", "Package · Ashen Marches"]);
+    shell.replace_in("Copy name", "River Watch");
+    wait_for_copy_plan(&mut shell);
+    let manifest = shell.campaign().path.join("Campaign.md");
+    let campaign = std::fs::read(&manifest).unwrap();
+    let file = package_folder(&mut shell).join("River Watch.md");
+    let before = shell.read_app(|app| app.library.total());
+    std::fs::write(&manifest, "Campaign note under repair.").unwrap();
+    shell.click("Copy");
+    let written = std::fs::read(&file).expect("the package copy was saved");
+    shell.expect_no_target("id:copy-create", "the copy is complete");
+    shell.expect_unclipped("Try again to choose for this campaign");
+    shell.capture("copy-retries__01-choice-failed__1200x800");
+    std::fs::write(&manifest, &campaign).unwrap();
+    let mut changed = written.clone();
+    changed.extend_from_slice(
+        b"
+A new paragraph from outside.
+",
+    );
+    std::fs::write(&file, &changed).unwrap();
+    shell.click("Try again to choose for this campaign");
+    assert!(
+        shell.has_text(|words| words.contains("River Watch.md changed since the copy was saved."))
+    );
+    assert_eq!(std::fs::read(&manifest).unwrap(), campaign);
+    assert_eq!(std::fs::read(&file).unwrap(), changed);
+    shell.expect_unclipped("Try again to choose for this campaign");
+    std::fs::write(&file, &written).unwrap();
+    shell.click("Try again to choose for this campaign");
+    shell.expect_no_target(
+        "Try again to choose for this campaign",
+        "the campaign choice now stands",
+    );
+    assert!(shell.has_text(|words| words.contains("Chosen for this campaign.")));
+    assert_ne!(std::fs::read(&manifest).unwrap(), campaign);
+    assert_eq!(std::fs::read(&file).unwrap(), written);
+    shell.click("Close");
+    loaded(&mut shell);
+    assert_eq!(shell.read_app(|app| app.library.total()), before + 1);
+    shell.click("Undo copy River Watch to Ashen Marches");
+    assert!(!file.exists());
+    assert_eq!(
+        std::fs::read(&manifest).unwrap(),
+        campaign,
+        "one Undo for the whole copy"
+    );
+}
+
+/// The dependency check reads the source campaign again. A sync put another campaign's
+/// manifest there after the Library opened. Editing a field does not clear this failure.
+#[test]
+fn copy_dependency_retry() {
+    let mut shell = Shell::new("copy-dependency-retry", Seed::Campaign);
+    let active = shell.campaign();
+    let path = active.path.join("Campaign.md");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let other = original.replace(&active.id.to_string(), &uuid::Uuid::new_v4().to_string());
+    assert_ne!(original, other);
+    library(&mut shell);
+    scope(&mut shell, "Campaign entries");
+    search(&mut shell, "Captain Varra");
+    open_row(&mut shell, "Captain Varra · ");
+    std::fs::write(&path, other).unwrap();
+    shell.click("Copy to…");
+    shell.wait_until("the dependency check stops", |root| {
+        root.app.copy_dialog.as_ref().is_some_and(|d| !d.busy())
+    });
+    let fault = "Campaign manifest identity differs from settings.";
+    assert!(shell.shows_text(fault));
+    shell.replace_in("Copy name", "West Watch");
+    shell.press("enter");
+    assert!(
+        shell.shows_text(fault),
+        "editing the name must keep the failure"
+    );
+    assert!(!shell.has_text(|words| words.contains("Checking content dependencies")));
+    shell.expect_unclipped("Copy");
+    shell.capture("copy-dependency-retry__01-stopped__1200x800");
+    std::fs::write(&path, original).unwrap();
+    shell.click("id:copy-retry");
+    shell.click_through(&["Destination", "Package · Ashen Marches"]);
+    wait_for_copy_plan(&mut shell);
+    assert!(shell.shows_text("Will create Ashen Marches/West Watch.md"));
+    assert!(!shell.shows_text(fault));
+    shell.expect_no_target("id:copy-retry", "the new check succeeded");
+}
+
+/// Same name, two destinations. Each narrow result keeps its own folder and Undo.
+#[test]
+fn copy_to_two_folders() {
+    let mut shell = Shell::sized("copy-two-folders", Seed::Campaign, 960., 640.);
+    library(&mut shell);
+    search(&mut shell, "Aboleth");
+    open_row(&mut shell, "Aboleth · ");
+    show_action(&mut shell, "Copy to…");
+    shell.click("Copy to…");
+    let root = shell.campaign().path;
+    for folder in ["North", "South"] {
+        if folder == "South" {
+            shell.click("Copy again to…");
+            shell.click_through(&["Destination", "Campaign · The Emberfall Marches"]);
+        }
+        wait_for_copy_plan(&mut shell);
+        shell.replace_in("Folder", folder);
+        wait_for_copy_plan(&mut shell);
+        shell.click("Copy");
+        wait_for_copy(&mut shell);
+        assert!(root.join(format!("{folder}/Aboleth.md")).is_file());
+    }
+    shell.click("Close");
+    loaded(&mut shell);
+    if shell.has_target("1 older result") {
+        shell.click("1 older result");
+    }
+    for folder in ["North", "South"] {
+        assert!(shell.shows_text(&format!(
+            "Copied Aboleth to The Emberfall Marches/{folder}."
+        )));
+        shell.expect_unclipped(&format!(
+            "Undo copy Aboleth to The Emberfall Marches/{folder}"
+        ));
+    }
+    shell.capture("copy-two-folders__01-two-undos__960x640");
+    let south = root.join("South/Aboleth.md");
+    let saved = std::fs::read(&south).unwrap();
+    let north_undo = "Undo copy Aboleth to The Emberfall Marches/North";
+    shell.click(north_undo);
+    loaded(&mut shell);
+    assert!(!root.join("North/Aboleth.md").exists());
+    shell.expect_no_target(north_undo, "the North result ends with its copy");
+    assert_eq!(
+        std::fs::read(south).unwrap(),
+        saved,
+        "the South copy is unchanged"
+    );
+    shell.expect_unclipped("Undo copy Aboleth to The Emberfall Marches/South");
 }
 
 /// Wait while the copy dialog writes the copy (on a thread).
@@ -4153,7 +4765,7 @@ fn package_folder_copied() {
     let copied = original.with_file_name("ashen-marches-copy");
     copy_folder(&original, &copied);
     library(&mut shell);
-    shell.click_through(&["Packages", "Manage packages…", "Package folder"]);
+    shell.click_through(&["Manage packages…", "Package folder"]);
     shell.insert_text(&copied.to_string_lossy());
     shell.click("Add folder");
     assert_eq!(
@@ -4199,6 +4811,7 @@ fn package_folder_copied() {
         "{:?}",
         names_starting("Re")
     );
+    assert!(shell.expect_unclipped("Cancel").right() < shell.expect_unclipped("Register").left());
     shell.capture("package-folder-copied__03-copied-package-new-name__1200x800");
     // 04: chosen for this campaign, the copy will use every entry.
     shell.click("Choose for this campaign");
@@ -4357,6 +4970,7 @@ fn package_folder_copied() {
             .any(|path| path.to_string_lossy().contains("Encounters/")),
         "Use the copy in encounters rewrote an encounter: {rewritten:?}"
     );
+    shell.click("1 older result");
     assert!(
         shown(&mut shell, crate::library::USE_COPY_RESULT.as_str())
             && shell.has_target("Undo source change")
@@ -4614,7 +5228,7 @@ fn package_to_table() {
     shell.click_through(&["id:nav-Encounters", "New encounter"]);
     assert!(shell.encounter_editor_open());
     library(&mut shell);
-    shell.click_through(&["Packages", "Manage packages…"]);
+    shell.click_through(&["Manage packages…"]);
     assert!(shell.read_app(|app| app.library.forms().0));
     shell.type_text("Copper Coast");
     shell.capture("package-to-table__01-create-package-location__1200x800");
@@ -4664,7 +5278,7 @@ fn package_to_table() {
     // 05: its stat block filled in and saved, then read.
     library(&mut shell);
     if !shell.library_source_open() {
-        shell.click("Edit Markdown");
+        shell.click("Edit");
     }
     let text = shell.library_draft();
     let edited = text
@@ -4752,13 +5366,13 @@ fn package_to_table() {
         shell.read_app(|app| app.encounters.busy()),
         "a read is in flight"
     );
-    shell.click("Start fight");
+    shell.click("Save and start");
     assert!(
         shell.read_app(|app| app.encounters.run().is_none()),
         "no run opened while the read was in flight"
     );
     shell.update_app(|app| app.encounters.hold_reads = false);
-    shell.click("Start fight");
+    shell.click("Save and start");
     assert!(
         shell.read_app(|app| app.encounters.run().is_some_and(|run| run
             .state
@@ -5306,9 +5920,17 @@ fn a_link_to_a_missing_heading_ends_at_once() {
 
 #[test]
 fn reader_more_follows_the_open_file() {
-    for (w, h) in [(960, 640), (960, 1080), (1200, 800), (1920, 1080)] {
+    for (w, h) in [
+        (960, 640),
+        (960, 1080),
+        (1200, 800),
+        (1920, 1080),
+        (1920, 2160),
+        (3840, 2160),
+    ] {
         let mut shell = Shell::sized("library-more", Seed::Campaign, w as f32, h as f32);
         library(&mut shell);
+        scope_label_fits(&mut shell, "Available here");
         let open = |shell: &mut Shell, name: &str, key: &str| {
             shell.update_app(|app| {
                 assert!(app.library.open_link_to(
@@ -5321,25 +5943,28 @@ fn reader_more_follows_the_open_file() {
         };
         open(&mut shell, "Cinder Wolf", "cinder_wolf");
         open(&mut shell, "Ember Cultist", "ember_cultist");
+        let sections = shell.bounds("column library_sections");
+        shell.expect_unclipped("Start a fight with Ember Cultist");
         let challenge = shell
             .text_bounds(|s| s == "Challenge")
             .expect("the last stat");
         let actions = shell
             .text_bounds(|s| s == "Actions")
             .expect("the rules heading");
-        if w == 1920 {
+        if w >= 1920 {
             assert!(
                 actions.left() >= challenge.right() && actions.top() < challenge.top(),
                 "rules start beside the stats: {challenge:?}, {actions:?}"
             );
             assert!(shell.has_target("Compare in Lookup"));
             shell.expect_no_target("id:library-more", "the whole toolbar fits");
-            shell.capture("library-more__01-reader-actions__1920x1080");
+            shell.capture(&format!("library-more__01-reader-actions__{w}x{h}"));
             shell.click("Compare in Lookup");
             shell.expect_index();
             search(&mut shell, "Cinder Wolf");
             open_row(&mut shell, "Cinder Wolf · ");
-            shell.capture("library-more__02-beside-lookup__1920x1080");
+            shell.capture(&format!("library-more__02-beside-lookup__{w}x{h}"));
+            assert!(sections.is_some() && shell.has_target("column library_sections"));
             continue;
         }
         assert!(
@@ -5377,11 +6002,35 @@ fn reader_more_follows_the_open_file() {
         assert!(shell.lookup_open());
         let more = shell.expect_bounds("id:library-more", "More beside Lookup");
         if w == 960 {
-            shell.expect_no_target(
-                "id:library-back",
-                "the new width already moved Back into More",
+            shell.expect_no_target("id:library-back", "Back stays in the window header");
+        }
+        if w == 1200 {
+            let sections = sections.expect("sections beside the list");
+            assert_eq!(
+                shell.expect_unclipped("column library_sections").left(),
+                sections.left()
+            );
+            assert_eq!(
+                shell.update(|root, window, cx| root.side_width(window, cx)),
+                Some(crate::gui::theme::PANEL_MIN_WIDTH)
             );
         }
+        scope_label_fits(&mut shell, "Available here");
+        let room = shell
+            .expect_unclipped("Search the Library words")
+            .size
+            .width;
+        let hint = shell.update(|_, window, _| {
+            crate::gui::kit::measure::width(
+                window,
+                crate::gui::theme::Type::Body,
+                super::list::SEARCH_HINT,
+            )
+        });
+        assert!(
+            room >= hint,
+            "Library search has {room:?} for a {hint:?} hint at {w}×{h}"
+        );
         shell.click("id:library-more");
         let compare = shell.expect_bounds("Compare in Lookup", "More stays usable beside Lookup");
         assert!(
@@ -5390,10 +6039,43 @@ fn reader_more_follows_the_open_file() {
         );
         shell.capture(&format!("library-more__02-beside-lookup__{w}x{h}"));
         if w == 960 {
-            shell.click("Edit Markdown");
+            shell.press("escape");
+            reader_action(&mut shell, "Edit");
             assert!(shell.library_source_open());
             shell.press("ctrl-tab");
             assert!(!shell.library_source_open());
+        }
+        if w == 1200 {
+            shell.press("escape");
+            shell.click("Close Lookup");
+            reader_action(&mut shell, "Start a fight with Cinder Wolf");
+            assert_eq!(shell.page(), Page::Run);
+            assert!(shell.read_run(|run| {
+                run.state
+                    .participants
+                    .iter()
+                    .any(|p| p.name == "Cinder Wolf")
+            }));
+            let before = shell.read_run(|run| run.state.participants.len());
+            library(&mut shell);
+            open(&mut shell, "Ember Cultist", "ember_cultist");
+            reader_action(&mut shell, "Add Ember Cultist to the fight");
+            assert_eq!(shell.page(), Page::Library);
+            assert_eq!(
+                shell.read_run(|run| run.state.participants.len()),
+                before + 1
+            );
+            let undo = crate::gui::kit::probe::first_name(|name| {
+                name.starts_with("Undo") && name.contains("add Ember Cultist")
+            })
+            .expect("the run owns Undo after adding from the Library");
+            shell.expect_unclipped(&undo);
+            open(&mut shell, "Cinder Wolf", "cinder_wolf");
+            shell.expect_no_target(&undo, "the wolf did not add the cultist");
+            open(&mut shell, "Ember Cultist", "ember_cultist");
+            shell.click(&undo);
+            assert_eq!(shell.read_run(|run| run.state.participants.len()), before);
+            shell.expect_no_target(&undo, "Undo ends the addition");
         }
     }
 }

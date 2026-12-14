@@ -195,7 +195,7 @@ impl DmScreen {
         if !grid {
             return Some(View::NotPlayed);
         }
-        let screen = match self.screen() {
+        let screen = match self.displayed() {
             Ok(screen) => screen,
             Err(unreadable) => return Some(View::Fault(unreadable.clone())),
         };
@@ -205,7 +205,7 @@ impl DmScreen {
 
     /// Preview a destination without changing the window's current grid.
     pub fn preview(&self, campaign: Uuid, at: usize) -> Option<ShownGrid> {
-        let screen = self.screen().ok()?;
+        let screen = self.displayed().ok()?;
         // When names repeat, number the whole list in shortcut order. A grid may
         // itself be named “2 · Table”. Keep the original names for editing.
         let mut names = HashSet::new();
@@ -245,7 +245,7 @@ impl DmScreen {
         if self.file().as_ref() != Some(&key.file) {
             return None;
         }
-        let screen = self.screen().ok()?;
+        let screen = self.displayed().ok()?;
         screen
             .grids()
             .iter()

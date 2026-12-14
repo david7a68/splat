@@ -47,7 +47,7 @@ pub type OnPress<A> = Rc<dyn Fn(Press<A>, &mut Window, &mut App)>;
 /// its Undo. The older ones fold under one quiet section, `N older results`, closed until the DM
 /// opens it, so a clean-up of twenty notes never pushes the page up by twenty lines and every
 /// Undo is still a Tab away.
-pub const KEPT_SHOWN: usize = 3;
+pub const KEPT_SHOWN: usize = 1;
 
 /// Lines with their places in a footer's lines.
 type Placed<A> = Vec<(usize, PlainLine<A>)>;
@@ -55,24 +55,13 @@ type Placed<A> = Vec<(usize, PlainLine<A>)>;
 /// The lines a footer shows at once, and the kept results it folds (`KEPT_SHOWN`): those
 /// older than the newest `KEPT_SHOWN` by their tickets. Each keeps its place in `lines`, for
 /// its id (`line_id`). A line that is not a kept result always shows. One pass, with no sort:
-/// it keeps only the newest `KEPT_SHOWN` tickets it has met.
+/// it keeps only the newest ticket.
 fn fold<A>(lines: Vec<PlainLine<A>>) -> (Placed<A>, Placed<A>) {
-    let mut newest = Vec::with_capacity(KEPT_SHOWN + 1);
-    for order in lines.iter().filter_map(PlainLine::ticket_order) {
-        let at = newest.partition_point(|kept| *kept > order);
-        if at < KEPT_SHOWN {
-            newest.insert(at, order);
-            newest.truncate(KEPT_SHOWN);
-        }
-    }
-    let oldest_shown = newest.get(KEPT_SHOWN - 1).copied();
+    let newest = lines.iter().filter_map(PlainLine::ticket_order).max();
     lines
         .into_iter()
         .enumerate()
-        .partition(|(_, line)| match (line.ticket_order(), oldest_shown) {
-            (Some(order), Some(oldest)) => order >= oldest,
-            _ => true,
-        })
+        .partition(|(_, line)| line.ticket_order().is_none() || line.ticket_order() == newest)
 }
 
 /// The quiet section that holds the `count` folded results (`fold`), when there are any. `make`
@@ -105,25 +94,117 @@ pub fn lines<A: Clone + 'static>(
     lines: Vec<PlainLine<A>>,
     on_press: impl Fn(Press<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
-    let id: ElementId = id.into();
-    let on_press: OnPress<A> = Rc::new(on_press);
-    let (shown, older) = fold(lines);
+    footer_lines(
+        id.into(),
+        scope,
+        lines,
+        Rc::new(on_press),
+        FooterLayout::Normal,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FooterLayout {
+    Older,
+    Normal,
+    ReserveKey,
+    Compact,
+}
+
+/// Keep results for other objects reachable without displacing the selected object's result.
+pub fn older_lines<A: Clone + 'static>(
+    id: impl Into<ElementId>,
+    scope: &UndoScope,
+    lines: Vec<PlainLine<A>>,
+    on_press: impl Fn(Press<A>, &mut Window, &mut App) + 'static,
+) -> Vec<AnyElement> {
+    footer_lines(
+        id.into(),
+        scope,
+        lines,
+        Rc::new(on_press),
+        FooterLayout::Older,
+    )
+}
+
+/// A panel can put the newest result's one secondary action in a menu if it
+/// would wrap. Reserve Ctrl+Z even while a text field owns the shortcut.
+pub fn panel_lines<A: Clone + 'static>(
+    id: impl Into<ElementId>,
+    scope: &UndoScope,
+    lines: Vec<PlainLine<A>>,
+    window: &Window,
+    width: gpui::Pixels,
+    on_press: impl Fn(Press<A>, &mut Window, &mut App) + 'static,
+) -> Vec<AnyElement> {
+    let id = id.into();
+    let wraps = lines.iter().any(|line| {
+        let Some(undo) = &line.undo else { return false };
+        if !line
+            .choices
+            .iter()
+            .any(|choice| choice.form == ChoiceForm::Choice)
+        {
+            return false;
+        }
+        let button = undo_button(undo_id(&id), &undo.label, &undo.visible, UndoLabel::Whole)
+            .key(super::undo_key::KEY);
+        let mut required = Message::lead(window) + button.width(window) - button.hang();
+        for choice in &line.choices {
+            required += crate::gui::theme::S
+                + match choice.form {
+                    ChoiceForm::Link => super::measure::width(window, Type::Body, &choice.words),
+                    _ => Button::secondary("choice", choice.words.clone()).width(window),
+                };
+        }
+        required > width
+    });
+    footer_lines(
+        id,
+        scope,
+        lines,
+        Rc::new(on_press),
+        if wraps {
+            FooterLayout::Compact
+        } else {
+            FooterLayout::ReserveKey
+        },
+    )
+}
+
+fn footer_lines<A: Clone + 'static>(
+    id: ElementId,
+    scope: &UndoScope,
+    lines: Vec<PlainLine<A>>,
+    on_press: OnPress<A>,
+    layout: FooterLayout,
+) -> Vec<AnyElement> {
+    let (shown, mut older) = if layout == FooterLayout::Older {
+        (Vec::new(), lines.into_iter().enumerate().collect())
+    } else {
+        fold(lines)
+    };
     let make = {
         let (id, scope, on_press) = (id.clone(), scope.clone(), on_press.clone());
         move |(at, line): (usize, PlainLine<A>)| {
-            message(
+            message_in(
                 line_id(&id, at, &line),
                 &scope,
                 line,
                 on_press.clone(),
                 false,
+                UndoLabel::Whole,
+                layout,
             )
             .into_any_element()
         }
     };
     let older = folded(&id, older.len(), {
         let make = make.clone();
-        move |_, _| older.into_iter().map(make).collect()
+        move |_, _| {
+            older.sort_by_key(|(_, line)| std::cmp::Reverse(line.ticket_order()));
+            older.into_iter().map(make).collect()
+        }
     });
     shown.into_iter().map(make).chain(older).collect()
 }
@@ -148,12 +229,21 @@ pub fn lines_in<A: Clone + 'static>(
     let id: ElementId = id.into();
     let on_press: OnPress<A> = Rc::new(on_press);
     let Room { width, widths } = room;
-    let (shown, older) = fold(lines);
+    let (shown, mut older) = fold(lines);
     let mut make = |(at, line): (usize, PlainLine<A>)| {
         let id = line_id(&id, at, &line);
         let keyed = super::undo_key::shows_key(&undo_id(&id), window, cx);
         let label = label_of(&line, window, widths, width, keyed);
-        message_in(id, scope, line, on_press.clone(), false, label).into_any_element()
+        message_in(
+            id,
+            scope,
+            line,
+            on_press.clone(),
+            false,
+            label,
+            FooterLayout::Normal,
+        )
+        .into_any_element()
     };
     let mut made: Vec<AnyElement> = shown.into_iter().map(&mut make).collect();
     // The folded results' Undos are fitted when the DM opens them, with widths of their own.
@@ -161,13 +251,23 @@ pub fn lines_in<A: Clone + 'static>(
         let (id, scope) = (id.clone(), scope.clone());
         move |window, cx| {
             let mut widths = UndoWidths::default();
+            older.sort_by_key(|(_, line)| std::cmp::Reverse(line.ticket_order()));
             older
                 .into_iter()
                 .map(|(at, line)| {
                     let id = line_id(&id, at, &line);
                     let keyed = super::undo_key::shows_key(&undo_id(&id), window, cx);
                     let label = label_of(&line, window, &mut widths, width, keyed);
-                    message_in(id, &scope, line, on_press.clone(), false, label).into_any_element()
+                    message_in(
+                        id,
+                        &scope,
+                        line,
+                        on_press.clone(),
+                        false,
+                        label,
+                        FooterLayout::Normal,
+                    )
+                    .into_any_element()
                 })
                 .collect()
         }
@@ -195,9 +295,11 @@ fn undo_id(line: &ElementId) -> ElementId {
 }
 
 /// An Undo of `words` with `label`: a quiet button that may start a line.
-fn undo_button(id: ElementId, words: &str, label: UndoLabel) -> Button {
+fn undo_button(id: ElementId, words: &str, visible: &str, label: UndoLabel) -> Button {
     super::undo_key::look(match label {
-        UndoLabel::Whole => Button::quiet(id, words.to_owned()),
+        UndoLabel::Whole => Button::quiet(id, visible.to_owned())
+            .name(words.to_owned())
+            .hint(words.to_owned()),
         UndoLabel::Short => Button::quiet(id, UNDO_SHORT)
             .name(words.to_owned())
             .hint(words.to_owned()),
@@ -237,7 +339,7 @@ fn label_of<A>(
     keyed: bool,
 ) -> UndoLabel {
     line.undo.as_ref().map_or(UndoLabel::Whole, |undo| {
-        undo_label(window, widths, width, &undo.label, keyed)
+        undo_label(window, widths, width, &undo.visible, keyed)
     })
 }
 
@@ -296,7 +398,7 @@ impl UndoWidths {
 
     /// The whole button of the Undo of `words`, and how far it hangs left of its place.
     fn whole(&mut self, window: &Window, words: &str) -> (gpui::Pixels, gpui::Pixels) {
-        let button = undo_button(ElementId::Name("undo".into()), "", UndoLabel::Whole);
+        let button = undo_button(ElementId::Name("undo".into()), "", "", UndoLabel::Whole);
         let (font, hang) = (button.font(), button.hang());
         if let Some(kept) = self
             .undos
@@ -346,7 +448,15 @@ pub fn message<A: Clone + 'static>(
     on_press: OnPress<A>,
     small: bool,
 ) -> Message {
-    message_in(id, scope, line, on_press, small, UndoLabel::Whole)
+    message_in(
+        id,
+        scope,
+        line,
+        on_press,
+        small,
+        UndoLabel::Whole,
+        FooterLayout::Normal,
+    )
 }
 
 /// `message`, with its Undo's label as `undo_label` gave it.
@@ -357,6 +467,7 @@ fn message_in<A: Clone + 'static>(
     on_press: OnPress<A>,
     small: bool,
     undo_label: UndoLabel,
+    layout: FooterLayout,
 ) -> Message {
     #[cfg(test)]
     MADE.with(|made| made.set(made.get() + 1));
@@ -425,9 +536,13 @@ fn message_in<A: Clone + 'static>(
         };
         // It may start a line (under the words, or wrapped there): its words start at the text
         // edge, and beside the words the band's gap takes its hang back (`Message::action`).
-        let button = undo_button(undo_id(&id), &undo.label, undo_label);
+        let button = undo_button(undo_id(&id), &undo.label, &undo.visible, undo_label);
         message = message.action(
             Undo::with_press(scope, line.ticket_order(), button, press)
+                .reserve_key(matches!(
+                    layout,
+                    FooterLayout::Compact | FooterLayout::ReserveKey
+                ))
                 .blocked(undo.lock.reason().map(str::to_owned)),
         );
     }
@@ -460,6 +575,22 @@ fn message_in<A: Clone + 'static>(
         };
         let id = child(&format!("choice-{at}"));
         match choice.form {
+            ChoiceForm::Choice if layout == FooterLayout::Compact && !helped => {
+                let menu = super::MenuButton::new(
+                    id,
+                    Button::quiet(child(&format!("more-{at}")), "")
+                        .icon(icons::EXPAND)
+                        .name("More result actions")
+                        .hint(choice.words.clone())
+                        .density(Density::Read),
+                )
+                .item(
+                    super::MenuItem::new(choice.words.clone())
+                        .blocked(choice.lock.reason().map(str::to_owned))
+                        .on_click(press),
+                );
+                message = message.action(menu.into_any_element());
+            }
             ChoiceForm::Link => {
                 let mut link = Link::new(id, choice.words.clone()).on_click(press);
                 if let Some(hover) = choice.help.as_ref().or(choice.hover.as_ref()) {
@@ -544,19 +675,16 @@ mod tests {
         assert_eq!(
             (words(&shown), words(&older)),
             (
-                vec![
-                    (0, "A notice.".to_owned()),
-                    (2, "Removed 7.".to_owned()),
-                    (4, "Removed 6.".to_owned()),
-                    (6, "Removed 5.".to_owned()),
-                ],
+                vec![(0, "A notice.".to_owned()), (2, "Removed 7.".to_owned()),],
                 vec![
                     (1, "Removed 2.".to_owned()),
                     (3, "Removed 4.".to_owned()),
+                    (4, "Removed 6.".to_owned()),
                     (5, "Removed 1.".to_owned()),
+                    (6, "Removed 5.".to_owned()),
                 ],
             ),
-            "the three newest results and the notice show; the older three fold"
+            "only the newest result and the notice show. All five older results remain available"
         );
     }
 }

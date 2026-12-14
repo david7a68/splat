@@ -185,6 +185,8 @@ pub(super) struct GroupDraft {
     #[serde(skip)]
     member_new: Vec<MemberUndo>,
     #[serde(skip)]
+    reveal_added: Option<String>,
+    #[serde(skip)]
     pub(super) drop_refusal: Option<super::model::RefusedDrop>,
     #[serde(skip)]
     pub(super) results_ended: bool,
@@ -482,18 +484,18 @@ impl MemberUndo {
     pub(super) fn words(&self) -> String {
         match self {
             Self::Added { member, name } if member.count > 1 => {
-                format!("Added {name}. Count is now {}.", member.count)
+                format!("Added “{name}”. Count is now {}.", member.count)
             }
-            Self::Added { name, .. } => format!("Added {name}."),
+            Self::Added { name, .. } => format!("Added “{name}”."),
             Self::Replaced(result) => result.words.clone(),
-            Self::Removed { name, .. } => format!("Removed {name}."),
+            Self::Removed { name, .. } => format!("Removed “{name}”."),
         }
     }
     /// Its Undo's words.
-    pub(super) fn step(&self) -> design::outcome::UndoStep {
+    pub(super) fn step(&self, place: Option<String>) -> design::outcome::UndoStep {
         use design::outcome::{UndoStep, Verb};
         match self {
-            Self::Added { name, .. } => UndoStep::of(Verb::Add, name.clone()),
+            Self::Added { name, .. } => super::add_step(name, place),
             Self::Replaced(_) => UndoStep::of(Verb::Replace, "member"),
             Self::Removed { .. } => UndoStep::of(Verb::Remove, "member"),
         }
@@ -571,6 +573,7 @@ impl GroupDraft {
             same_notes: KeptCompare::default(),
             flags: Vec::new(),
             member_new: Vec::new(),
+            reveal_added: None,
             drop_refusal: None,
             results_ended: false,
             results_key: super::results_key::ResultsKey::new(),
@@ -615,7 +618,7 @@ impl GroupDraft {
         }
         let setup: GroupSetup =
             serde_yaml_ng::from_value(entry.fields["splat_encounter_group"].clone())
-                .map_err(|e| format!("{path} needs repair in Campaign → Campaign entries: {e}"))?;
+                .map_err(|e| format!("{path} needs repair in Library → Campaign entries: {e}"))?;
         let notes = splat::content::list_formats::prose(&entry);
         Ok(Self {
             recovery: Default::default(),
@@ -627,6 +630,7 @@ impl GroupDraft {
             source: text,
             flags: entry.flags.clone(),
             member_new: Vec::new(),
+            reveal_added: None,
             drop_refusal: None,
             results_ended: false,
             results_key: super::results_key::ResultsKey::new(),
@@ -686,6 +690,9 @@ impl GroupDraft {
             .members
             .iter()
             .position(|member| member.id.0 == result.member.0 && member.creature == result.after)
+    }
+    pub(super) fn member_ids(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.setup.members.iter().map(|member| member.id.0)
     }
     fn added_member(&self, member: &MemberDraft) -> Option<usize> {
         self.setup
@@ -823,6 +830,7 @@ impl GroupDraft {
             )
         {
             member.count = count;
+            self.reveal_added = Some(member_key(member));
             return;
         }
         self.setup.members.push(MemberDraft {
@@ -832,6 +840,7 @@ impl GroupDraft {
             count: 1,
             overrides: Mapping::new(),
         });
+        self.reveal_added = self.setup.members.last().map(member_key);
     }
     pub(super) fn check_delete(
         &self,
@@ -874,6 +883,7 @@ impl GroupDraft {
             count: 1,
             overrides: Mapping::from_iter([("name".into(), name.into())]),
         });
+        self.reveal_added = self.setup.members.last().map(member_key);
     }
     /// An encounter being saved with this group counts as there, though it is not on disk yet.
     pub(super) fn validate(&self, snapshot: &Snapshot, saving: Option<Uuid>) -> Result<(), String> {
@@ -2109,7 +2119,7 @@ fn members_heading(draft: &GroupDraft, snapshot: &Snapshot) -> String {
 pub(crate) const EDIT_GROUP: &str = "Edit group";
 
 /// Where a missing creature's package is chosen.
-pub(crate) const PACKAGES_LINK: &str = "Campaign → Packages";
+pub(crate) const PACKAGES_LINK: &str = "Open Campaign packages";
 
 /// The group editor's save-row diagnosis: the cached check's one ranked result (E2), owned and
 /// passed through whole (E4). An empty group says its reason beside Save (`Add a creature
@@ -2138,9 +2148,8 @@ pub struct GroupView {
     pub save_blocked: Option<String>,
     pub state: (String, String, crate::design::Color),
     pub discard: bool,
-    /// `Add a creature first.` beside Save, and the campaign-switch reason.
+    /// `Add a creature first.` beside Save.
     pub empty_reason: Option<&'static str>,
-    pub lock_reason: Option<&'static str>,
     /// The words beside Save while its refusal is said in a row or under Belongs to.
     pub elsewhere: Option<&'static str>,
     /// Default side, Belongs to, the members and the notes.
@@ -2231,7 +2240,6 @@ impl Encounters {
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
             discard: state.discard_shown() || self.has_staged(),
             empty_reason: empty.then_some(EMPTY_REASON),
-            lock_reason: state.lock_reason(),
             elsewhere,
             fields,
             summary,
@@ -2807,21 +2815,21 @@ mod tests {
         encounters.active = Some(campaign.clone());
         encounters.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
-        encounters.recover(&mut drafts, |_, _| false);
+        encounters.recover(&mut drafts, |_, _| Default::default());
         drafts.restart();
         let mut encounters = Encounters {
             active: Some(campaign.clone()),
             snapshot: encounters.snapshot.take(),
             ..Default::default()
         };
-        encounters.recover(&mut drafts, |_, _| false);
+        encounters.recover(&mut drafts, |_, _| Default::default());
         let restored = encounters.group_draft.as_ref().unwrap();
         assert_eq!(restored.notes.as_str(), "They join at dawn.");
         assert_eq!(member_key(&restored.setup.members[0]), key);
         assert!(encounters.group_open_in_plan());
         assert!(encounters.saved_for_plan.is_none());
         encounters.save_group_draft(&ctx, &campaign, &[]);
-        encounters.recover(&mut drafts, |_, _| false);
+        encounters.recover(&mut drafts, |_, _| Default::default());
         assert!(drafts.is_empty());
         let path = "Encounter Groups/Ash Pack.md".to_owned();
         assert_eq!(

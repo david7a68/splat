@@ -1,15 +1,15 @@
 //! The party tile: one item for each player, with the party bar's parts (`party::bar::parts`)
-//! and its order of what gives way (`party_bar::steps`). In a tile at least as wide as it is
-//! tall the items are rows of one `Scan` height, and the rows are a table: each part starts at
+//! and its order of what gives way (`party_bar::steps`). When the table fits the width, the
+//! items are rows of one `Scan` height. Each part starts at
 //! one x in every row (the name, the HP readout, a slot for temporary HP and the HP state, then
-//! `AC`, `PP`, `Ins`, `DC`), each column as wide as its widest value in the party. In a taller
-//! tile an item wraps: portrait and name, then HP, then the stats. The rows are the contract's
+//! `AC`, `PP`, `Ins`, `DC`), each column as wide as its widest value in the party. In a narrow
+//! tile an item wraps: name, then HP, then stats or conditions if present. The rows are the contract's
 //! (`tile::rows`): Up and Down move the keyboard between players, and Enter or a press opens
 //! the sheet on Party. The source status stands at the title line's end, in its short form when
 //! the full one does not fit.
 //!
 //! **Rests.** Each row has its player's short rest and long rest beside it, as icons named
-//! `Short rest for Mira` (hover and accessible name), while the table at its fullest fits beside
+//! `Short rest for Mira` (hover and accessible name), while the sheet can take a rest and the table fits beside
 //! them; else they go, and the table takes the room. Its menu (a right-click, Shift+F10, the Menu
 //! key) always holds them, and the party's rests after a rule. The foot under the rows holds the
 //! party's label and both icons only when the whole line fits. Rests sent to D&D Beyond ask first in the footer.
@@ -26,7 +26,7 @@ use super::super::tile::{
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::pages::party::bar;
 use crate::gui::theme::{Density, S, Type, XS};
-use crate::gui::{SplatRoot, kit, theme};
+use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::rests::{AskedIn, Rest, Who};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
@@ -59,9 +59,9 @@ struct Inputs {
     connected: bool,
     /// The minute, for how old the sheets are.
     minute: u64,
-    /// The room for the items, in whole pixels, and whether they are rows or wrap.
+    /// The room for the items, in whole pixels. Growing taller reveals more rows.
     room: u32,
-    wide: bool,
+    shortcuts: bool,
 }
 
 /// The tile's items, measured and fitted.
@@ -73,7 +73,8 @@ struct Projection {
     step: Step,
     /// The table's columns, for rows.
     columns: Columns,
-    /// Whether a row of the table leaves room for the conditions (`CONDITIONS_LEAST`).
+    layout: Layout,
+    /// Enough room for condition names. With less, keep a flag and a count.
     conditions_fit: bool,
     /// Each row's rests stand beside it (`Short rest`, `Long rest`).
     asides: bool,
@@ -81,8 +82,13 @@ struct Projection {
     foot: Option<&'static str>,
 }
 
-/// The least room a row's conditions take: a short word. With less they are left out (they are
-/// in the row's hover and name), so no row shows a lone `…`.
+#[derive(Clone, Copy)]
+enum Layout {
+    Table,
+    Wrapped { detail: bool },
+}
+
+/// The least room for a short condition name.
 const CONDITIONS_LEAST: f32 = 64.0;
 
 /// The widths of the table's columns at one step: each as wide as its widest value.
@@ -152,7 +158,7 @@ pub(super) fn view(
     cx: &mut Context<SplatRoot>,
 ) -> View {
     let projection = project(root, room, window, cx);
-    let actions = source_status(&projection.source, room.actions, window);
+    let actions = source_status(&projection.source, room.actions - S, window);
     if projection.glances.is_empty() {
         let open = kit::Link::new(id(room, "open-party"), "Open Party").on_click(
             super::super::tile::on(root, &room.key, cx, |root, _, _, cx| {
@@ -168,14 +174,14 @@ pub(super) fn view(
             },
         };
     }
-    let wide = room.width >= room.height;
     let name = room.key.tile().0.clone();
-    let height = if wide {
-        Density::Scan.row()
-    } else {
-        Density::Scan.row() * 3.0
+    let height = match projection.layout {
+        Layout::Table => Density::Scan.row(),
+        Layout::Wrapped { detail: false } => Density::Scan.row() * 2.0,
+        Layout::Wrapped { detail: true } => Density::Scan.row() * 3.0,
     };
     let list = projection.rows.clone();
+    let room_key = room.key.clone();
     let asked_in = asked_in(&room.key);
     let foot = projection
         .foot
@@ -185,7 +191,18 @@ pub(super) fn view(
         room,
         list,
         height,
-        move |root, at, _, window, _| item(root, &projection, &name, &asked_in, wide, at, window),
+        move |root, at, _, window, cx| {
+            let focused = window.last_input_was_keyboard()
+                && root
+                    .pages
+                    .screen
+                    .tab(&room_key, cx)
+                    .row_focus
+                    .held(window, cx)
+                    == Some(at)
+                && !kit::menu::any_open(window, cx);
+            item(root, &projection, &name, &asked_in, focused, at, window)
+        },
         window,
         cx,
     );
@@ -279,6 +296,7 @@ pub(super) fn footer<'f>(
         campaign.as_deref(),
         &asked_in(key),
         tile::TileAct::Rest,
+        |_| None,
     );
     for line in rests.kept {
         lines.kept(line);
@@ -304,7 +322,6 @@ fn project(
     cx: &mut Context<SplatRoot>,
 ) -> Arc<Projection> {
     let SplatRoot { app, pages, .. } = root;
-    let wide = room.width >= room.height;
     let inputs = Inputs {
         run: app
             .encounters
@@ -314,7 +331,9 @@ fn project(
         connected: app.party.connected(),
         minute: crate::hermetic::now() / 60,
         room: f32::from(room.content_width()) as u32,
-        wide,
+        shortcuts: app.rest_on_sheets(&Who::Party)
+            && !app.encounters.has_run()
+            && !app.rests.waiting(),
     };
     let kept = &mut pages.screen.tab(&room.key, cx).kind.party;
     match &mut kept.inputs {
@@ -340,7 +359,7 @@ fn project(
                 .map(|item| item.stats.len())
                 .max()
                 .unwrap_or(0);
-            let steps = party_bar::steps(most);
+            let mut steps = party_bar::steps(most);
             // The foot has no scroll bar. Measure the label, its margin, the
             // two buttons and their gaps against the full width of the tile.
             let beside = asides_width(window);
@@ -352,53 +371,107 @@ fn project(
             let foot = (kit::measure::width(window, Type::Small, label) + XS + px(beside)
                 <= room.width)
                 .then_some(label);
-            // Conditions have priority over the extra shortcuts on each row.
-            let reserve = if glances.iter().any(|g| !g.conditions.is_empty()) {
-                S_F + CONDITIONS_LEAST
+            // A condition is visible even before fitting optional stats. The rest
+            // shortcuts only return when they leave the words room.
+            let count = glances
+                .iter()
+                .map(|g| g.conditions.len())
+                .max()
+                .unwrap_or(0);
+            // Keep AC beside a condition marker when the HP icon alone is enough.
+            if count > 0
+                && let Some(at) = steps.iter().position(|step| step.shown == 0)
+            {
+                steps.insert(
+                    at,
+                    Step {
+                        shown: 1,
+                        portrait: false,
+                        names: Names::First,
+                        state_word: false,
+                    },
+                );
+            }
+            let reserve = if count > 0 {
+                S_F + f32::from(
+                    kit::measure::icon_width(window, Type::Small, icons::CAMPAIGN)
+                        + XS
+                        + kit::measure::width(window, Type::Small, &count.to_string()),
+                )
             } else {
                 0.0
             };
-            let asides = inputs.wide
+            let asides = inputs.shortcuts
                 && steps.first().is_some_and(|full| {
-                    Columns::of(&measured, *full).width(*full) + reserve <= whole - beside
+                    Columns::of(&measured, *full).width(*full)
+                        + if count > 0 {
+                            S_F + CONDITIONS_LEAST
+                        } else {
+                            0.0
+                        }
+                        <= whole - beside
                 });
             let room = if asides { whole - beside } else { whole };
-            let fits = |step: Step| {
-                if inputs.wide {
-                    Columns::of(&measured, step).width(step) <= room
-                } else {
-                    measured
-                        .iter()
-                        .all(|item| wrapped_width(item, step) <= room)
-                }
-            };
-            let mut step = steps
+            let table = steps
                 .iter()
                 .copied()
-                .find(|step| fits(*step))
+                .find(|step| Columns::of(&measured, *step).width(*step) + reserve <= room);
+            let mut step = table
+                .or_else(|| {
+                    steps.iter().copied().find(|step| {
+                        // Dropping the HP word solely to keep AC helps a table. On a
+                        // wrapped row, use that room to remove the third line instead.
+                        (step.state_word || step.shown == 0)
+                            && measured
+                                .iter()
+                                .all(|item| wrapped_width(item, *step, reserve) <= room)
+                    })
+                })
                 .or_else(|| steps.last().copied())
                 .expect("at least one step");
             // The HP line can be wider than the name line. Shortening the
             // name would not make room there.
-            if !inputs.wide
+            if table.is_none()
                 && step.names == Names::Initial
-                && measured
-                    .iter()
-                    .all(|item| item.first.unwrap_or_default() + 2.0 * XS_F <= room)
+                && measured.iter().zip(&glances).all(|(item, glance)| {
+                    let marker = if step.shown == 0 && !glance.conditions.is_empty() {
+                        reserve
+                    } else {
+                        0.0
+                    };
+                    item.first.unwrap_or_default() + 2.0 * XS_F + marker <= room
+                })
             {
                 step.names = Names::First;
             }
-            let parts = RowParts {
-                asides: if asides { Rest::BOTH.len() as u8 } else { 0 },
-                menu: true,
-                ..RowParts::default()
-            };
+            let rows = RowList::new(glances.iter().map(|glance| {
+                (
+                    glance.id.clone(),
+                    RowParts {
+                        asides: if asides && !glance.by_hand {
+                            Rest::BOTH.len() as u8
+                        } else {
+                            0
+                        },
+                        menu: true,
+                        ..RowParts::default()
+                    },
+                )
+            }));
             let columns = Columns::of(&measured, step);
-            let conditions_fit = room - columns.width(step) >= S_F + CONDITIONS_LEAST;
+            let (layout, free) = if table.is_some() {
+                (Layout::Table, room - columns.width(step) - S_F)
+            } else if step.shown == 0 {
+                (Layout::Wrapped { detail: false }, 0.0)
+            } else {
+                let stats = columns.stats.iter().map(|w| *w + S_F).sum::<f32>();
+                (Layout::Wrapped { detail: true }, room - XS_F * 2.0 - stats)
+            };
             Arc::new(Projection {
-                conditions_fit,
+                layout,
+                conditions_fit: free >= CONDITIONS_LEAST,
                 columns,
-                rows: RowList::new(glances.iter().map(|g| (g.id.clone(), parts))),
+                rows,
                 glances,
                 source,
                 step,
@@ -439,7 +512,7 @@ fn item(
     projection: &Projection,
     tile: &str,
     asked_in: &AskedIn,
-    wide: bool,
+    focused: bool,
     at: usize,
     window: &mut Window,
 ) -> RowContent {
@@ -458,12 +531,9 @@ fn item(
         };
     };
     let parts = bar::parts(glance, projection.step, &projection.source.word, window);
-    // The room first: words that would not be shown are not made.
-    let conditions = (!wide || projection.conditions_fit)
-        .then(|| conditions(glance))
-        .flatten();
+    let conditions = conditions(glance, projection.conditions_fit);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
-    let content = if wide {
+    let content = if matches!(projection.layout, Layout::Table) {
         table_row(
             parts,
             &projection.columns,
@@ -474,12 +544,28 @@ fn item(
     } else {
         wrapped(parts, conditions)
     };
+    let content = if focused && !glance.conditions.is_empty() {
+        let id = ElementId::Name(format!("party-conditions-{tile}-{at}").into());
+        let words = hover.clone();
+        div()
+            .relative()
+            .w_full()
+            .child(content)
+            .child(kit::layer::passive(&id, move |width, _| {
+                let tip =
+                    kit::tooltip::tip_box(words.into()).max_w(width.min(theme::TOOLTIP_WIDTH));
+                kit::target(tip, "Party conditions").into_any_element()
+            }))
+            .into_any_element()
+    } else {
+        content
+    };
     let member = glance.id.clone();
     let one = Who::One(member.clone());
     let for_one = root.app.tile_rest_blocker(&one);
     let for_party = root.app.tile_rest_blocker(&Who::Party);
     let first = glance.name.clone();
-    let asides = if projection.asides {
+    let asides = if projection.asides && for_one.is_none() {
         Rest::BOTH
             .into_iter()
             .map(|rest| Aside {
@@ -571,7 +657,7 @@ fn table_row(
 
 /// A player's conditions on one line, as the run writes each one (`Condition::words`), in the
 /// run's condition colour; none when the player has none. It shortens with `…` to its room.
-fn conditions(glance: &Glance) -> Option<AnyElement> {
+fn conditions(glance: &Glance, names: bool) -> Option<AnyElement> {
     if glance.conditions.is_empty() {
         return None;
     }
@@ -581,6 +667,23 @@ fn conditions(glance: &Glance) -> Option<AnyElement> {
         .map(splat_campaign::encounter_run::effect::Condition::words)
         .collect::<Vec<_>>()
         .join(" · ");
+    if !names {
+        let color = theme::colors().participant.condition;
+        return Some(
+            kit::target(
+                kit::h_flex()
+                    .gap(XS)
+                    .child(kit::icon(icons::CAMPAIGN, Type::Small, color))
+                    .child(kit::text(
+                        Type::Small,
+                        color,
+                        glance.conditions.len().to_string(),
+                    )),
+                format!("conditions {words}"),
+            )
+            .into_any_element(),
+        );
+    }
     Some(
         kit::target(
             kit::text::one_line(
@@ -595,7 +698,7 @@ fn conditions(glance: &Glance) -> Option<AnyElement> {
 }
 
 /// A wrapped item's widest line: portrait and name; HP, temporary HP and its state; its stats.
-fn wrapped_width(item: &Measured, step: Step) -> f32 {
+fn wrapped_width(item: &Measured, step: Step, reserve: f32) -> f32 {
     let one = Measured {
         stats: Vec::new(),
         hp: 0.0,
@@ -624,16 +727,16 @@ fn wrapped_width(item: &Measured, step: Step) -> f32 {
         ..step
     };
     [
-        one.width(step),
+        one.width(step) + if step.shown == 0 { reserve } else { 0.0 },
         two.width(no_portrait),
-        three.width(no_portrait),
+        three.width(no_portrait) + reserve,
     ]
     .into_iter()
     .fold(0.0, f32::max)
 }
 
-/// An item in three lines; the conditions end its second line, in the room HP leaves.
-fn wrapped(parts: bar::Parts, conditions: Option<AnyElement>) -> AnyElement {
+/// With no stats line the flag and count sit beside the name.
+fn wrapped(parts: bar::Parts, mut conditions: Option<AnyElement>) -> AnyElement {
     let line = || kit::h_flex();
     let mut first = line();
     if let Some(portrait) = parts.portrait {
@@ -642,6 +745,11 @@ fn wrapped(parts: bar::Parts, conditions: Option<AnyElement>) -> AnyElement {
     if let Some(name) = parts.name {
         first = first.child(name);
     }
+    if parts.stats.is_empty()
+        && let Some(marker) = conditions.take()
+    {
+        first = first.child(div().ml(S).child(marker));
+    }
     let mut second = line().child(parts.hp);
     if let Some(temp) = parts.temp {
         second = second.child(div().ml(XS).child(temp));
@@ -649,16 +757,20 @@ fn wrapped(parts: bar::Parts, conditions: Option<AnyElement>) -> AnyElement {
     if let Some(state) = parts.state {
         second = second.child(div().ml(S).child(state));
     }
-    if let Some(conditions) = conditions {
-        second = second.child(div().ml(S).flex_1().min_w_0().child(conditions));
-    }
-    let third = line().gap(S).children(parts.stats);
+    let third = (!parts.stats.is_empty() || conditions.is_some()).then(|| {
+        line()
+            .w_full()
+            .gap(S)
+            .children(parts.stats)
+            .children(conditions.map(|item| div().flex_1().min_w_0().child(item)))
+    });
     kit::v_flex()
+        .w_full()
         .py(XS)
         .gap(XS)
         .child(first)
         .child(second)
-        .child(third)
+        .children(third)
         .into_any_element()
 }
 

@@ -195,14 +195,35 @@ pub(super) struct Picker {
     origin: Option<FocusHandle>,
     focus: FocusHandle,
     error: Option<String>,
-    scroll: gpui::ScrollHandle,
+    pub(super) scroll: gpui::ScrollHandle,
     reveal: Cell<bool>,
 }
 
 impl Picker {
+    /// Enter never covers an unrelated tile by default. Add tile starts in free space.
+    fn preferred(&self, root: &SplatRoot) -> usize {
+        if root.pages.screen.grid_search.is_none()
+            && let Some(at) = self
+                .zones
+                .iter()
+                .position(|zone| zone.existing(root, &self.grid.grid, &self.kind).is_some())
+        {
+            return at;
+        }
+        self.zones
+            .iter()
+            .position(|z| z.side == Side::Free)
+            .unwrap_or(0)
+    }
+
+    fn select(&mut self, at: usize) {
+        self.at = at;
+        self.error = None;
+    }
+
     fn selection(&self, revision: Revision) -> Result<&Zone, &str> {
         if self.revision != revision {
-            return Err("DM screen.json changed. Close the map and choose again.");
+            return Err("The grid changed. Refresh the map and choose again.");
         }
         if let Some(why) = self.error.as_deref() {
             return Err(why);
@@ -229,7 +250,7 @@ impl Picker {
             })
             .min();
         if let Some((_, _, at)) = next {
-            self.at = at;
+            self.select(at);
         }
     }
 }
@@ -246,7 +267,7 @@ pub(crate) fn open(
     let arranging =
         root.app.page == crate::Page::Screen && super::mode(root, window, cx).arranging();
     root.pages.screen.pin_selection = None;
-    root.pages.screen.placement = Some(Picker {
+    let mut picker = Picker {
         revision: root.app.screen.revision(),
         arranging,
         zones: zones(&grid.grid, &kind, arranging),
@@ -258,8 +279,22 @@ pub(crate) fn open(
         error: None,
         scroll: Default::default(),
         reveal: Cell::new(true),
-    });
+    };
+    picker.at = picker.preferred(root);
+    root.pages.screen.placement = Some(picker);
     cx.notify();
+}
+
+fn pin_control(element: impl Into<ElementId>) -> kit::Button {
+    kit::Button::quiet(element, "Pin")
+        .icon(icons::PIN)
+        .density(Density::Read)
+        .name("Pin to DM screen")
+        .hint("Pin to DM screen")
+}
+
+pub(crate) fn pin_width(window: &Window) -> gpui::Pixels {
+    pin_control("pin").width(window)
 }
 
 pub(crate) fn pin_button(
@@ -279,20 +314,17 @@ pub(crate) fn pin_button(
     } else {
         None
     };
-    let button = kit::Button::quiet(element, "Pin")
-        .icon(icons::PIN)
-        .density(Density::Read)
-        .name("Pin to DM screen")
-        .hint("Pin to DM screen")
-        .blocked(blocked)
-        .on_click(cx.listener(move |root, _, window, cx| {
-            if let Some(index) = root.app.lookup.index()
-                && let Some(at) = index.position(id)
-                && let Resolved::One(found) = screen::resolve_at(&index, at)
-            {
-                open(root, Kind::Entry(Pin::of(&index, found)), window, cx);
-            }
-        }));
+    let button =
+        pin_control(element)
+            .blocked(blocked)
+            .on_click(cx.listener(move |root, _, window, cx| {
+                if let Some(index) = root.app.lookup.index()
+                    && let Some(at) = index.position(id)
+                    && let Resolved::One(found) = screen::resolve_at(&index, at)
+                {
+                    open(root, Kind::Entry(Pin::of(&index, found)), window, cx);
+                }
+            }));
     Some(
         kit::drag::source(
             div().id(("drag-pin", id.as_u128() as u64)).child(button),
@@ -330,6 +362,7 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
         cx.notify();
         return;
     }
+    let (picker_campaign, picker_grid) = (p.grid.campaign, p.grid.at);
     let grid = p.grid.grid_key();
     let tile = z.tile.as_ref().and_then(|id| p.grid.tile_key(id));
     let centre = tile.clone().filter(|_| z.side == Side::Tab);
@@ -396,6 +429,9 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
             }
             super::tab_changed::<()>(root, Ok(result), window, cx);
             close(root, window, cx);
+            if root.pages.screen.grid_search.is_some() {
+                super::grid_search::close_grid_search(root, window, cx);
+            }
             if root.app.page == crate::Page::Screen
                 && let Some(id) = root.app.campaigns.active_id()
             {
@@ -408,6 +444,11 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
                     }
                     key.tile().clone()
                 } else {
+                    if let Some(shown) = root.app.screen.preview(picker_campaign, picker_grid)
+                        && let Some(key) = shown.tile_key(&new_id)
+                    {
+                        window.focus(&root.pages.screen.tile(&key, cx).focus, cx);
+                    }
                     new_id
                 };
                 root.pages.screen.grid(grid.grid()).reveal = Some(destination);
@@ -421,6 +462,7 @@ fn map(
     root: &SplatRoot,
     p: &Picker,
     titles: &super::Titles,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -490,7 +532,7 @@ fn map(
             Side::Top => target.top_0().left(edge).right(edge).h(edge),
             Side::Bottom => target.bottom_0().left(edge).right(edge).h(edge),
             Side::Tab | Side::Free => {
-                let label = tile.map_or_else(|| "+ Tile".into(), |t| titles[&t.id].to_string());
+                let label = tile.map_or_else(|| "New tile".into(), |t| titles[&t.id].to_string());
                 let inset = |side| {
                     if tile.is_some()
                         && p.zones
@@ -518,13 +560,19 @@ fn map(
                 target.child(kit::reveal::reveal(kit::reveal::Align::Least))
             })
             .hover(move |style| style.border_color(c.accent))
-            .on_click(cx.listener(move |root, _, window, cx| {
-                if let Some(p) = &mut root.pages.screen.placement {
-                    p.at = at;
-                    window.focus(&p.focus, cx);
-                    cx.notify();
-                }
-            }));
+            .on_click(
+                cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
+                    if let Some(p) = &mut root.pages.screen.placement {
+                        let twice = event.click_count() == 2 && p.at == at;
+                        p.select(at);
+                        window.focus(&p.focus, cx);
+                        if twice {
+                            confirm(root, window, cx);
+                        }
+                        cx.notify();
+                    }
+                }),
+            );
         let label = match tile {
             Some(tile) if z.existing(root, &p.grid.grid, &p.kind).is_some() => {
                 format!("{SELECT_EXISTING} in {}", titles[&tile.id])
@@ -548,9 +596,12 @@ fn map(
         map = map.child(rect(z.place).child(div().size_full().bg(c.accent).opacity(0.12)));
     }
     let focus = p.focus.clone();
+    // Leave room for the title, grid, hint, selection, buttons and dialog insets.
+    let room = (window.viewport_size().height - theme::DIALOG_INSET * 2.0 - theme::XXL * 7.0)
+        .max(MIN_TARGET);
     let area = div()
         .id("pin-map-keys")
-        .h((row * bottom as f32).min(MIN_TARGET * 14.0) + theme::FOCUS_WIDTH * 2.)
+        .h((row * bottom as f32).min(room) + theme::FOCUS_WIDTH * 2.)
         .child(kit::scroll::scroll_column_with(
             "placement-map",
             &p.scroll,
@@ -567,8 +618,10 @@ fn map(
                     "left" => p.step(-1, 0),
                     "right" => p.step(1, 0),
                     // A staggered grid can have destinations off every arrow's path.
-                    "pageup" => p.at = p.at.saturating_sub(1),
-                    "pagedown" => p.at = (p.at + 1).min(p.zones.len().saturating_sub(1)),
+                    "pageup" => p.select(p.at.saturating_sub(1)),
+                    "pagedown" => p.select((p.at + 1).min(p.zones.len().saturating_sub(1))),
+                    "home" => p.select(0),
+                    "end" => p.select(p.zones.len().saturating_sub(1)),
                     "enter" => {
                         confirm(root, window, cx);
                         cx.stop_propagation();
@@ -595,7 +648,7 @@ pub(crate) fn dialog(
     window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    if root.pages.screen.grid_search.is_some() {
+    if root.pages.screen.placement.is_none() {
         return super::grid_search::grid_dialog(root, window, cx);
     }
     let p = root.pages.screen.placement.as_ref()?;
@@ -606,8 +659,9 @@ pub(crate) fn dialog(
     let entity = cx.entity().downgrade();
     let mut grids = kit::MenuButton::new(
         "pin-grids",
-        kit::Button::secondary("pin-grid", p.grid.label().to_owned())
-            .icon(icons::DOWN)
+        kit::Button::quiet("pin-grid", p.grid.label().to_owned())
+            .line_start()
+            .icon_after(icons::DOWN)
             .fit(),
     );
     for (i, (id, name)) in p.grid.grids.iter().enumerate() {
@@ -615,18 +669,21 @@ pub(crate) fn dialog(
             kit::MenuItem::keyed(id.0.clone(), name.clone())
                 .checked(i == p.grid.at)
                 .on_click(cx.listener(move |root, _, window, cx| {
-                    if let Some(p) = &mut root.pages.screen.placement
-                        && root.app.screen.revision() == p.revision
+                    let Some(mut p) = root.pages.screen.placement.take() else {
+                        return;
+                    };
+                    if root.app.screen.revision() == p.revision
                         && let Some(grid) = root.app.screen.preview(p.grid.campaign, i)
                     {
                         p.zones = zones(&grid.grid, &p.kind, p.arranging);
                         p.grid = grid;
-                        p.at = 0;
+                        p.select(p.preferred(root));
                         p.scroll = Default::default();
                         p.reveal.set(true);
                         window.focus(&p.focus, cx);
                         cx.notify();
                     }
+                    root.pages.screen.placement = Some(p);
                 })),
         );
     }
@@ -640,6 +697,9 @@ pub(crate) fn dialog(
         if existing {
             return format!("Already pinned · {}{name}", p.grid.label());
         }
+        if z.side == Side::Tab {
+            return format!("Add tab{name}");
+        }
         format!(
             "{}{name} · {} × {}",
             z.side.label(),
@@ -647,29 +707,53 @@ pub(crate) fn dialog(
             z.place.span().rows
         )
     });
-    Some(
-        kit::Dialog::new("pin-map", "Pin to DM screen")
+    let mut frame = kit::Dialog::new("pin-map", "Pin to DM screen")
+            .wide(theme::LIST_MEASURE)
             .initial_focus(p.focus.clone())
-            .child(kit::h_flex().gap(S).child(grids).child(kit::text::one_line(
+            .child(kit::h_flex().gap(S).pl(S).child(grids).child(kit::text::one_line(
                 Type::Strong,
                 colors().text,
                 p.kind.title().to_string(),
             )))
             .child(kit::secondary_text(if p.arranging {
-                "Click or use arrows. Page Up and Page Down visit every destination. Choose an edge to split."
+                "Arrows move. Page Up and Page Down reach every place. An edge splits the tile."
             } else {
-                "Choose a tile to add a tab or use free space. Page Up and Page Down visit every destination. To split a tile, use Arrange."
+                "Choose a tile for a tab or an empty space for a new tile. Use arrows or Page Up and Page Down."
             }))
-            .child(map(root, p, &titles, cx))
+            .child(map(root, p, &titles, window, cx))
             .child(kit::secondary_text(description))
             .action(
-                kit::Button::secondary("pin-cancel", "Cancel")
+                kit::Button::secondary("pin-cancel", if root.pages.screen.grid_search.is_some() {
+                    "Back to results"
+                } else {
+                    "Cancel"
+                })
                     .on_click(cx.listener(|root, _, window, cx| close(root, window, cx))),
-            )
+            );
+    if p.revision != root.app.screen.revision() {
+        let kind = p.kind.clone();
+        frame = frame.action(
+            kit::Button::secondary("pin-refresh", "Refresh map").on_click(cx.listener(
+                move |root, _, window, cx| {
+                    close(root, window, cx);
+                    open(root, kind.clone(), window, cx);
+                },
+            )),
+        );
+    }
+    Some(
+        frame
             .action(
-                kit::Button::primary("pin-confirm", if existing { SELECT_EXISTING } else { "Pin here" })
-                    .blocked(selection.err().map(str::to_string))
-                    .on_click(cx.listener(|root, _, window, cx| confirm(root, window, cx))),
+                kit::Button::primary(
+                    "pin-confirm",
+                    if existing {
+                        SELECT_EXISTING
+                    } else {
+                        "Pin here"
+                    },
+                )
+                .blocked(selection.err().map(str::to_string))
+                .on_click(cx.listener(|root, _, window, cx| confirm(root, window, cx))),
             )
             .on_escape(move |window, cx| {
                 let _ = entity.update(cx, |root, cx| close(root, window, cx));

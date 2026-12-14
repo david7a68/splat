@@ -154,7 +154,7 @@ fn broken_link_warnings(
     entry: &Entry,
     index: &crate::lookup::ContentIndex,
     skip: Option<usize>,
-) -> Vec<Sentence> {
+) -> Vec<(usize, Sentence)> {
     #[cfg(any(test, feature = "test-support"))]
     BROKEN_LINE_SCANS.with(|count| count.set(count.get() + 1));
     let mut lines = Vec::new();
@@ -180,9 +180,9 @@ fn broken_link_warnings(
         }
         for target in crate::world::links_in(line) {
             if index.link_is_missing(&target, &from) && skip != Some(at + 1) {
-                lines.push(crate::sentence!(
-                    "Line {}: This link names no entry.",
-                    at + 1
+                lines.push((
+                    at + 1,
+                    crate::sentence!("Line {}: This link names no entry.", at + 1),
                 ));
             }
         }
@@ -198,7 +198,7 @@ type BrokenLines = (
     // The index's load (`ContentIndex::generation`), never its address.
     u64,
     Option<usize>,
-    Vec<Sentence>,
+    Vec<(usize, Sentence)>,
 );
 
 /// A worker can only propose edits. The next Library frame needs both the
@@ -224,17 +224,19 @@ struct NewEntry {
     name: String,
     kind: String,
     folder: String,
+    #[serde(default)]
+    folder_changed: bool,
     destination: Option<OwnerKey>,
     not_used: bool,
 }
 
 impl NewEntry {
     fn changed(&self) -> bool {
-        !self.name.is_empty()
-            || self.destination.is_some()
-            || self.not_used
-            || (!self.kind.is_empty()
-                && (self.kind != "creature" || self.folder != kind_folder(&self.kind)))
+        !self.name.is_empty() || (!self.folder.is_empty() && self.custom_folder())
+    }
+
+    fn custom_folder(&self) -> bool {
+        self.folder_changed || (!self.kind.is_empty() && self.folder != kind_folder(&self.kind))
     }
 }
 
@@ -335,8 +337,10 @@ pub struct Library {
     /// The list's matches (the index's answer), with what they were found for; `Found::of`
     /// says whether they are of the index the notes have now.
     matches: Option<(ListQuery, std::sync::Arc<index::Found>)>,
-    /// Chosen creature facts. They apply in Creatures and to search results.
+    /// Choices by section, for All entries and for the current text search.
     filter: Filter,
+    all_filter: Filter,
+    search_filter: Filter,
     /// The list's place in the window as last drawn (`kit::ListPlaces::place`), for the trail's
     /// places (`place`).
     list_place: Option<design::list_place::ListPlace>,
@@ -364,6 +368,7 @@ pub struct Library {
     /// (`take_editor_focus`), once.
     focus_body: bool,
     focus_repair: bool,
+    focus_line: Option<usize>,
     focus_markdown: bool,
     /// The New entry form's last create error. It shows in the pane's message footer and ends
     /// when the form closes, the name changes, or an entry is created.
@@ -470,6 +475,9 @@ pub struct Place {
     section: Section,
     unreadable_kind: Option<Section>,
     filter: Filter,
+    all_filter: Filter,
+    search_filter: Filter,
+    preview: bool,
     search: String,
     /// The list's place as it was shown with the entry.
     list: Option<design::list_place::ListPlace>,
@@ -507,6 +515,11 @@ impl Place {
         loaded.file(self.owner, &self.path)
     }
 
+    /// The list selected this result automatically and the DM has not acted on it yet.
+    pub fn preview(&self) -> bool {
+        self.preview
+    }
+
     /// Whether `other` names the same file, whatever the list showed there.
     pub fn is(&self, other: &Self) -> bool {
         self.owner == other.owner && self.path == other.path
@@ -516,7 +529,7 @@ impl Place {
 /// Delete's result: the entry went, and what still uses it, by kind (`Loaded::users_of`). A file
 /// Splat could not read may use it too: the words name it, so no clean answer is shown.
 fn deleted_words(name: &str, users: &EntryUsers) -> Sentence {
-    let mut words = crate::sentence!("{} deleted.", name);
+    let mut words = crate::sentence!("Deleted “{}”.", name);
     if !users.requires.is_empty() {
         words = words.then(crate::sentence!(
             "{} now needs a missing entry.",
@@ -592,17 +605,17 @@ impl Library {
                     .map(|loaded| loaded.dependents(note))
                     .unwrap_or_default();
                 let words = if names.is_empty() {
-                    crate::sentence!("{} removed. Its draft was discarded.", note.name())
+                    crate::sentence!("{} closed. Its draft was discarded.", note.name())
                 } else {
                     crate::sentence!(
-                        "{} removed. Its draft was discarded. {} now needs a missing entry.",
+                        "{} closed. Its draft was discarded. {} now needs a missing entry.",
                         note.name(),
                         name_list(&names)
                     )
                 };
                 KeptOutcome::Notice(
                     Notice::new(words),
-                    undo(UndoStep::of(Verb::Remove, note.name())),
+                    undo(UndoStep::of(Verb::Close, note.name())),
                 )
             }
             KeptKind::Identities => {
@@ -1643,8 +1656,14 @@ impl Library {
                     self.open_entry(at);
                     self.source = true;
                     self.focus_body = true;
+                } else if self.dirty() {
+                    self.error = Some(PageError::Own(crate::sentence!(
+                        "Save or discard your changes before editing the copy."
+                    )));
                 } else {
-                    self.pending_entry = Some(PendingEntry::Edit(id));
+                    self.error = Some(PageError::Own(crate::sentence!(
+                        "Library cannot find the copy. Reload and check its file."
+                    )));
                 }
             }
         }
@@ -2275,10 +2294,12 @@ impl Library {
                 }
             }
             // The editor's own presses act in `editor_pane`.
-            LibraryPress::UpdateLinks
+            LibraryPress::UndoFight
+            | LibraryPress::UpdateLinks
             | LibraryPress::FixHeading
             | LibraryPress::UseVital(..)
             | LibraryPress::Repair
+            | LibraryPress::EditLine(_, _)
             | LibraryPress::SeparateEntry(_)
             | LibraryPress::SeparateEntries(_)
             | LibraryPress::CopyDependency(_) => {}
@@ -2345,6 +2366,9 @@ impl Library {
             section: self.section,
             unreadable_kind: self.unreadable_kind,
             filter: self.filter.clone(),
+            all_filter: self.all_filter.clone(),
+            search_filter: self.search_filter.clone(),
+            preview: !self.open_note?.by_dm(),
             search: self.search.clone(),
             list: self.list_place.clone(),
         })
@@ -2388,6 +2412,17 @@ impl Library {
         Some(loaded.notes.get(place.find(loaded)?)?.name())
     }
 
+    /// Disambiguate a visit without reading the file again.
+    pub fn place_source(&self, place: &Place) -> Option<String> {
+        let loaded = self.loaded.as_ref()?;
+        let note = loaded.notes.get(place.find(loaded)?)?;
+        let source = note.owner.source();
+        Some(match place.path.rsplit_once('/') {
+            Some((folder, _)) => format!("{source} · {folder}"),
+            None => source.to_owned(),
+        })
+    }
+
     /// Whether the notes loaded now hold `place`'s file. Before the first load nothing is
     /// known to be gone.
     pub fn has_place(&self, place: &Place) -> bool {
@@ -2418,6 +2453,11 @@ impl Library {
             && self.section == place.section
             && self.unreadable_kind == place.unreadable_kind
             && self.filter == place.filter
+            && self.all_filter == place.all_filter
+            && self.search_filter == place.search_filter
+            && self
+                .open_note
+                .is_some_and(|open| open.by_dm() != place.preview)
             && self.search == place.search
             && self.list_place == place.list
             && self.loaded.as_ref().is_some_and(|loaded| {
@@ -2454,6 +2494,8 @@ impl Library {
         self.section = target.section;
         self.unreadable_kind = target.unreadable_kind;
         self.filter.clone_from(&target.filter);
+        self.all_filter.clone_from(&target.all_filter);
+        self.search_filter.clone_from(&target.search_filter);
         self.search.clone_from(&target.search);
         self.matches = None;
         true
@@ -2807,12 +2849,13 @@ impl Library {
         &mut self,
         made: crate::content_workspace::Made,
         name: String,
+        destination: String,
         campaign: Option<Uuid>,
     ) {
         self.kept.set_made((
             made,
-            crate::sentence!("{} copied.", name),
-            UndoStep::of(Verb::Copy, name),
+            crate::sentence!("Copied {} to {}.", name, destination),
+            UndoStep::of(Verb::Copy, name).tell_apart(format!("to {destination}")),
             campaign,
         ));
     }
@@ -4107,6 +4150,7 @@ mod tests {
         };
         library.open_new_entry();
         library.set_new_kind("spell");
+        assert!(!library.entry_draft(), "a default folder is not a draft");
         let reads = || FOLDER_READS.get();
         let before = reads();
         let (root, folders) = library.new_folder_choices_if(&campaigns, None).unwrap();
@@ -4131,7 +4175,13 @@ mod tests {
         let (_, folders) = library.new_folder_choices_if(&campaigns, None).unwrap();
         assert!(folders.contains(&"Items".to_owned()));
         // Another kind, and another root, are other lists.
+        library.set_new_folder("Spells");
         library.set_new_kind("rule");
+        assert!(library.entry_draft());
+        assert_eq!(
+            library.new_entry.folder, "Spells",
+            "a typed folder survives a kind change"
+        );
         let at = reads();
         let (_, folders) = library
             .new_folder_choices_if(&campaigns, Some((&root, "spell")))
@@ -4144,6 +4194,26 @@ mod tests {
             .expect("another root reads again");
         assert_eq!(other_root, other.path);
         assert!(!folders.contains(&"Items".to_owned()) && reads() > at);
+        library.close_new_entry();
+        library.ask_unregister(other.id, &mut campaigns);
+        assert!(
+            !library.unregister_open(),
+            "an unused package needs no confirmation"
+        );
+        assert!(
+            campaigns
+                .modules()
+                .iter()
+                .all(|module| module.id != other.id)
+        );
+        assert!(other.path.exists(), "the folder stays on disk");
+        library.undo_unregister(&mut campaigns);
+        assert!(
+            campaigns
+                .modules()
+                .iter()
+                .any(|module| module.id == other.id)
+        );
     }
 
     /// Round 30 B11 F4, Astra F8, and the B2b review's F1 and F2: Save on the draft of a
@@ -4230,7 +4300,7 @@ mod tests {
         );
 
         // A saved choice can disappear before restart. Keep the inputs, then
-        // ask for a new destination, without replaying Create copy.
+        // ask for a new destination, without replaying Copy.
         let ctx = StateContext::new();
         let text = note_text("Watch", "rule", None);
         let source = crate::content_workspace::CopySource {
@@ -4258,6 +4328,18 @@ mod tests {
         assert!(!dialog.used() && dialog.plan().is_none() && dialog.completed().is_none());
         CopyDialog::recover(&mut None, &mut drafts, &campaigns, &ctx);
         assert!(drafts.is_empty());
+
+        // A missing copy gets one answer. A later refresh must not silently open it.
+        let mut library = Library {
+            loaded: Some(load(None).unwrap()),
+            ..Default::default()
+        };
+        library.edit_copy(Uuid::new_v4());
+        library.open_pending(None);
+        assert!(
+            library.pending_entry.is_none() && library.error.is_some(),
+            "missing copy ended with a reason"
+        );
     }
 
     #[test]
@@ -4593,10 +4675,42 @@ mod tests {
         library.save_selected(false);
         assert!(library.error.is_none(), "{:?}", library.error);
         assert!(library.stale, "the next frame must rebuild campaign uses");
-        let loaded = load_all(&[module], Some(&campaign)).unwrap();
+        let loaded = load_all(std::slice::from_ref(&module), Some(&campaign)).unwrap();
         assert!(
-            loaded.uses.unwrap().contains(&id),
+            loaded.uses.as_ref().unwrap().contains(&id),
             "the repaired note is Chosen for this campaign"
+        );
+        let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+        let mut library = sd1_select(loaded, OwnerKey::Package(module.id), "Rule.md");
+        let status = |library: &mut Library, campaigns: &Campaigns| {
+            let (view, _) = library.reader_view(campaigns, None, "").unwrap();
+            view.file_line.status.1
+        };
+        assert_eq!(
+            status(&mut library, &campaigns),
+            "Test package · No campaign open"
+        );
+        campaigns.open_for_test(&campaign);
+        assert_eq!(
+            status(&mut library, &campaigns),
+            "Test package · Chosen for this campaign"
+        );
+        library
+            .loaded
+            .as_mut()
+            .unwrap()
+            .chosen
+            .as_mut()
+            .unwrap()
+            .remove(&id);
+        assert_eq!(
+            status(&mut library, &campaigns),
+            "Test package · Required by this campaign"
+        );
+        library.loaded.as_mut().unwrap().chosen = None;
+        assert_eq!(
+            status(&mut library, &campaigns),
+            "Test package · Campaign choices unknown"
         );
     }
 
@@ -4641,7 +4755,7 @@ mod tests {
                 .map(|(_, words)| words.as_str())
                 .collect::<Vec<_>>(),
             [
-                "Can use",
+                "This campaign can use",
                 "Everything",
                 BUILTIN_NAME,
                 "First package",
@@ -4654,7 +4768,11 @@ mod tests {
         assert_eq!(chosen(&library, &campaigns), "Campaign entries");
         library.scope = Scope::Package(second.id);
         campaigns.unregister_module(second.id).unwrap();
-        assert_eq!(chosen(&library, &campaigns), "Can use", "missing selection");
+        assert_eq!(
+            chosen(&library, &campaigns),
+            "This campaign can use",
+            "missing selection"
+        );
     }
 
     #[test]
@@ -4941,6 +5059,10 @@ mod tests {
         assert_eq!(
             reader_subtitle(&package, "Spell · Level 3 · Ashen Marches", None, None),
             "Spell · Level 3 · Ashen Marches"
+        );
+        assert_eq!(
+            reader_subtitle(&Owner::Builtin, "Spell · Level 3 · SRD", None, None),
+            format!("Spell · Level 3 · {BUILTIN_NAME}")
         );
         // Round 30 FD10: the reader names a spell's school with its level, as the books do;
         // the list keeps its short line.
@@ -5365,7 +5487,7 @@ mod tests {
     }
 
     #[test]
-    fn library_toolbar_says_the_draft_reason_once() {
+    fn library_toolbar_explains_the_draft_at_each_blocked_control() {
         let loaded = load(None).unwrap();
         let mut library = Library {
             loaded: Some(loaded),
@@ -5380,9 +5502,8 @@ mod tests {
             "Missing Read: {painted}"
         );
 
-        // M2 (packet E1): a campaign creature's draft with changes and a heading that no longer
-        // matches its name: `Make NPC note` waits for the draft, and the draft's reason is said
-        // once, by the save row's slot, whatever the footer holds (here the heading warning).
+        // Make NPC note waits for the open creature's draft. Only the blocked control
+        // explains the wait. The heading warning belongs to the draft itself.
         let text = note_text("Cinder Wolf", "creature", None);
         let note = Note::from_entry(
             Entry::parse("Cinder Wolf.md", &text).unwrap(),
@@ -5406,11 +5527,12 @@ mod tests {
             "the footer holds the heading warning: {painted}"
         );
         let reason = design::DraftBlocks::EntryInCampaign.long();
-        assert_eq!(
-            painted.lines().filter(|text| *text == reason).count(),
-            1,
-            "the draft's reason is said once: {painted}"
-        );
+        assert!(!painted.lines().any(|text| text == reason));
+        let campaigns = Campaigns::default();
+        let (view, _) = library.reader_view(&campaigns, None, "").unwrap();
+        assert!(view.toolbar.actions.iter().any(|(label, _, why)| {
+            *label == "Make NPC note" && why.as_deref() == Some(reason)
+        }));
     }
 
     #[test]
@@ -5830,6 +5952,11 @@ mod tests {
     fn create_register_and_edit_preserves_identity_and_external_changes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("module");
+        assert_eq!(
+            create_module(&root, "Dnd2024", "dnd2024").unwrap_err(),
+            "Dnd2024 is reserved. Choose another package name."
+        );
+        assert!(!root.exists());
         let m = create_module(&root, "My Homebrew", "my_homebrew").unwrap();
         assert_eq!(local_module(&root).unwrap().id, m.id);
         assert!(create_module(&root, "Overwrite", "other").is_err());
@@ -6508,7 +6635,7 @@ mod tests {
 
     #[test]
     fn the_empty_readers_undos_name_their_object_whole() {
-        // M-L0.4b, the M9 labels (`Undo unregister <package>`, `Undo remove <name>`) in the
+        // M-L0.4b, the M9 labels (`Undo unregister <package>`, `Undo close <name>`) in the
         // empty reader's typed footer: each Undo carries its whole label (the GPUI footer shows
         // its short form where the whole one does not fit), and an unchanged frame does no
         // content-sized work for the Remove line's words.
@@ -6558,7 +6685,7 @@ mod tests {
         let words = reader_words(&mut library, &campaigns);
         for whole in [
             format!("Undo unregister {package}"),
-            format!("Undo remove {entry}"),
+            format!("Undo close {entry}"),
         ] {
             assert_eq!(
                 words.iter().filter(|text| **text == whole).count(),
@@ -7025,8 +7152,6 @@ mod tests {
             for (label, ..) in &bar.actions {
                 words.push((*label).into());
             }
-            words.extend(bar.draft_reason.clone());
-            words.extend(bar.duplicate_reason.clone());
             let line = &view.file_line;
             words.push(format!("{} {}", line.status.0, line.status.1));
             if let Some((_, relative)) = &line.file {
@@ -7049,12 +7174,7 @@ mod tests {
                 if row.discard {
                     words.push("Discard".into());
                 }
-                words.extend(
-                    row.reason
-                        .as_ref()
-                        .map(|(long, _)| long.clone())
-                        .or(row.lock.clone()),
-                );
+                words.extend(row.problem.clone());
                 words.push("Save".into());
             }
             for notice in &view.notices {
@@ -7077,6 +7197,8 @@ mod tests {
                     words.push(details.clone());
                 }
             }
+            words.extend(footer_words(view.discarded.as_slice()));
+            words.extend(footer_words(view.duplicate.as_slice()));
             words.extend(footer_words(&lines));
         }
         words
@@ -7320,7 +7442,7 @@ mod tests {
             "row-125-cannot-be-read"
         );
         let yaml_painted = sd1_painted(&mut library);
-        for words in ["Edit in Obsidian", "Fix in Edit Markdown", "Show file"] {
+        for words in ["Edit in Obsidian", "Fix in editor", "Show file"] {
             assert!(
                 yaml_painted.contains(words),
                 "control: {words}\n{yaml_painted}"
@@ -7373,7 +7495,7 @@ mod tests {
             );
         }
         assert!(
-            !painted.contains("Fix in Edit Markdown"),
+            !painted.contains("Fix in editor"),
             "SD1-reader-fix\n{painted}"
         );
         // Edited back to a new fault: the notice names the draft's line, not the saved one.
@@ -7750,7 +7872,7 @@ mod tests {
         }
         for words in [
             "Edit in Obsidian",
-            "Fix in Edit Markdown",
+            "Fix in editor",
             "Missing YAML frontmatter",
             "Missing frontmatter",
             "Save",

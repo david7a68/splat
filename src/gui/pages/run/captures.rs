@@ -6,7 +6,7 @@
 use crate::encounter_settings::CombatFolder;
 
 use super::test_open::{open_saved, start};
-use super::tests::current_name;
+use super::tests::{conflict_choice, current_name};
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
@@ -121,9 +121,13 @@ fn run_rolls() {
         "the lone Bite tile fills its line: {width:?}"
     );
     shell.capture("run-rolls__01-tiles-in-the-stat-block__1200x800");
+    let target_before = shell.expect_unclipped(TARGET);
+    let bite_top = shell.expect_unclipped(&bite).top();
 
     shell.click_starting("Bite");
     assert!(shell.read_run(|run| run.armed.is_some()), "Bite arms");
+    assert_eq!(shell.expect_unclipped(&bite).top(), bite_top);
+    let stop = shell.expect_unclipped("Stop");
     // Enter on the tile (the press gave it the keyboard) does what its click does: it arms
     // Bite for the attacker, not a preview.
     shell.press("escape");
@@ -132,6 +136,11 @@ fn run_rolls() {
     assert!(
         shell.read_run(|run| run.armed.is_some()),
         "Enter on the tile arms Bite again"
+    );
+    assert_eq!(
+        shell.expect_unclipped(TARGET),
+        target_before,
+        "arming keeps the target in place"
     );
     shell.capture("run-rolls__02-attack-armed__1200x800");
 
@@ -142,6 +151,8 @@ fn run_rolls() {
         "the attack stays armed after its roll"
     );
     assert!(shell.read_run(Run::log_len) > lines, "the attack is rolled");
+    assert_eq!(shell.expect_unclipped(&bite).top(), bite_top);
+    assert_eq!(shell.expect_unclipped("Stop"), stop);
     shell.capture("run-rolls__03-attack-rolled__1200x800");
     shell.press("enter");
     // A second attack and its damage, then Escape stops the action.
@@ -165,6 +176,8 @@ fn run_rolls() {
         Some(crate::rolls::Mode::Advantage),
         "Shift arms Bite with advantage"
     );
+    assert_eq!(shell.expect_unclipped("Stop"), stop);
+    assert_eq!(shell.expect_unclipped(&bite).top(), bite_top);
 
     // 05: the target's row menu, with Bite armed (a right-click on the row opens it).
     let target = index(&mut shell, TARGET);
@@ -184,6 +197,11 @@ fn run_rolls() {
 
     // A damage that depends on what the DM knows asks before it rolls.
     select(&mut shell, CASTER);
+    let damage = shell.expect_unclipped("5\u{a0}(1d6\u{a0}+\u{a0}2)");
+    assert!(
+        damage.size.width > px(60.),
+        "a damage link stays on one line: {damage:?}"
+    );
     shell.click_starting("Scorching Sickle");
     shell.click(TARGET);
     assert!(
@@ -206,6 +224,16 @@ fn run_rolls() {
     shell.click(ATTACKER);
     shell.click(TARGET);
     assert_eq!(shell.read_run(|run| run.targets().len()), 2);
+    assert_eq!(
+        shell.read_run(|run| run.save_outcome(target)).as_deref(),
+        Some("Saved (15)")
+    );
+    assert_eq!(
+        shell
+            .read_run(|run| run.save_outcome(index_in(run, ATTACKER)))
+            .as_deref(),
+        Some("Failed (4)")
+    );
     let wolf = shell.expect_unclipped("Selected: Cinder Wolf 1");
     let caster = shell
         .text_bounds(|words| words == "Action by Ember Cultist")
@@ -276,6 +304,10 @@ fn run_rolls() {
     shell.click(ATTACKER);
     assert!(shell.read_run(|run| run.armed.is_some()));
     assert!(shell.shows_text("Action by Iselle Marrowind"));
+    assert!(
+        shell.expect_unclipped("Stop").bottom()
+            <= shell.expect_unclipped("id:run-sheet-pages-Actions").top()
+    );
     shell.capture("run-rolls__09-player-attack__1200x800");
     shell.press("enter escape");
 
@@ -360,6 +392,8 @@ fn run_rolls() {
             "drag on compact Bite"
         );
         shell.click_at_with(at, keys);
+        assert!(!shell.has_text(|words| words.contains("Escape stops.")));
+        assert!(shell.has_text(|words| words.contains("Choose Stop to finish.")));
         assert_eq!(
             shell.read_run(|run| run.armed.as_ref().map(|armed| (armed.actor, armed.mode))),
             Some((index(&mut shell, ATTACKER), mode)),
@@ -529,7 +563,9 @@ fn save_damage_layout() {
         |shell| {
             open_saved(shell, RUN);
             shell.click(CASTER);
+            let stats = shell.expect_unclipped("Init +1");
             shell.press("ctrl-2");
+            assert_eq!(shell.expect_unclipped("Init +1"), stats);
             on_run(shell, |run| {
                 run.state.random = splat::execution::dice::Random::controlled([9, 10, 3, 4])
             });
@@ -547,22 +583,50 @@ fn save_damage_layout() {
                 .map(|name| shell.expect_unclipped(name))
             };
             let before = controls(shell, "Roll damage");
+            assert_eq!(shell.expect_unclipped("Init +1"), stats);
             shell.click("Roll damage");
             assert_eq!(controls(shell, "Reroll damage"), before);
+            assert_eq!(shell.expect_unclipped("Init +1"), stats);
             shell.click("Half damage for Cinder Wolf 2");
             assert_eq!(controls(shell, "Reroll damage"), before);
             shell.click("Half for those at or above DC");
             assert_eq!(controls(shell, "Reroll damage"), before);
+            assert_eq!(shell.expect_unclipped("Init +1"), stats);
         },
         |shell| {
             shell.expect_unclipped("Apply");
             shell.expect_unclipped("Half damage for Cinder Wolf 2");
             shell.expect_unclipped("Cinder Wolf 2 · Saved · 3 damage (half)");
             shell.expect_unclipped("Cinder Wolf 1 · Failed · 7 damage");
-            (
+            assert!(shell.shows_text("H halves one share."));
+            assert!(shell.shows_text("2 targets. Enter applies the damage shown for each target."));
+            assert_eq!(
+                shell
+                    .visible_words()
+                    .filter(|words| words.starts_with("2 targets."))
+                    .count(),
+                1
+            );
+            let layout = (
                 shell.expect_unclipped(TARGET).size.width,
                 shell.expect_unclipped("Roll dice").top() - shell.expect_unclipped("Stop").bottom(),
-            )
+                shell.shows_text("Recent log"),
+            );
+            shell.click("id:run-edit");
+            assert!(shell.shows_text("2 targets. Enter deals damage. H halves one share."));
+            shell.click("id:run-edit");
+            for key in ["ctrl-k", "ctrl-j"] {
+                shell.press(key);
+                assert!(shell.read_run(|run| run.lookup_open));
+                assert!(
+                    shell.shows_text("Click a mark for half or full damage."),
+                    "{key}"
+                );
+                shell.expect_unclipped("Half damage for Cinder Wolf 2");
+                shell.press(key);
+                assert!(!shell.read_run(|run| run.lookup_open));
+            }
+            layout
         },
     );
     assert!(
@@ -572,6 +636,18 @@ fn save_damage_layout() {
     assert!(
         views.narrow.1 > views.minimum.1 && views.tall.1 > views.desktop.1,
         "taller windows show more of the caster’s card below the controls: {views:?}"
+    );
+    assert_eq!(
+        [
+            views.minimum.2,
+            views.narrow.2,
+            views.compact.2,
+            views.desktop.2,
+            views.tall.2,
+            views.full_4k.2
+        ],
+        [false, false, false, false, false, true],
+        "only 4K also fits the Log next to the caster’s card"
     );
 }
 
@@ -585,7 +661,8 @@ fn reader_drags(shell: &mut Shell) {
         entry.fields.get_mut("splat_creature").unwrap()["skills_text"] = "Perception +11".into();
         run.count_step();
     });
-    shell.click("Saves, skills and details");
+    assert!(shell.has_target("Saves, skills and details"));
+    shell.target_starting("Perception");
     for label in ["Bite", "Strength +1", "Init +2", "Perception", "Dagger"] {
         if label == "Dagger" {
             select(shell, PLAYER);
@@ -725,11 +802,7 @@ fn party_sync_layout() {
                         });
                     }
                     if matches!(name, "run-sync-ended" | "run-sync-no-reply") {
-                        shell.click_through(&[
-                            "Run options",
-                            "End encounter…",
-                            "id:run-end-confirm",
-                        ]);
+                        shell.click_through(&["Fight options", "End fight…", "id:run-end-confirm"]);
                         if name == "run-sync-no-reply" {
                             on_run(shell, |run| {
                                 let who = index_in(run, "Iselle Marrowind");
@@ -738,7 +811,7 @@ fn party_sync_layout() {
                         }
                     } else {
                         shell.click_through(&["Iselle Marrowind", "Correct"]);
-                        // Reveal the sheet values below Check now. Scrolling to
+                        // Reveal the sheet values below Read now. Scrolling to
                         // the button alone can leave its lower half out of view.
                         shell.scroll_into_view("Increase Temporary HP");
                     }
@@ -746,13 +819,22 @@ fn party_sync_layout() {
             },
             |shell| {
                 if name == "run-sync-no-reply" {
-                    assert!(
-                        shell.has_text(|t| t.contains("No reply about the rest")),
-                        "the failed rest stays visible after End"
+                    let rest = "No reply about the rest";
+                    assert_eq!(
+                        shell.visible_words().filter(|t| t.contains(rest)).count(),
+                        1,
+                        "the failed rest appears once after End"
                     );
                     shell.expect_no_target("Stop sync", "the request has finished");
                     assert_eq!(shell.read_run(|run| run.close_block()), None);
-                    return shell.expect_unclipped("run-ended-panel-body").size;
+                    let size = shell.expect_unclipped("run-ended-panel-body").size;
+                    let read = "The next sheet read failed.";
+                    on_run(shell, |run| {
+                        let who = index_in(run, "Iselle Marrowind");
+                        run.syncs.get_mut(&who).unwrap().simulate_read_error(read);
+                    });
+                    assert!(shell.shows_text(read) && shell.has_text(|t| t.contains(rest)));
+                    return size;
                 }
                 shell.expect_unclipped("Stop sync");
                 assert_eq!(kit::probe::find_all("Stop sync").len(), 1);
@@ -767,9 +849,20 @@ fn party_sync_layout() {
                         "Sync this sheet with D&D Beyond",
                         "no individual opt-in",
                     );
-                    shell.expect_unclipped("Check now");
+                    shell.expect_unclipped("Read now");
                 } else {
-                    shell.expect_unclipped("Use D&D Beyond values");
+                    let choice = conflict_choice(shell, "Brannoch Vale", true);
+                    shell.expect_unclipped(&choice);
+                    assert_eq!(kit::probe::find_all(&choice).len(), 1);
+                    if name == "run-sync-setup" {
+                        shell.expect_unclipped("Review 1 sync conflict");
+                        shell.click("Review 1 sync conflict");
+                        assert_eq!(selected(shell), "Brannoch Vale");
+                        shell.expect_unclipped(&choice);
+                        shell.click("Correct");
+                        assert_eq!(kit::probe::find_all(&choice).len(), 1);
+                        shell.expect_unclipped(&choice);
+                    }
                 }
                 if name == "run-sync-ended" {
                     shell.expect_unclipped("run-ended-panel-body").size
@@ -813,7 +906,7 @@ fn run_sync_states() {
             .simulate_sync_state("Sable Harrowgate", SyncState::Error);
         app.encounters.simulate_sync_conflict("Iselle Marrowind");
     });
-    shell.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight options", "End fight…", "id:run-end-confirm"]);
     assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
     // The ended view keeps the sync's choices and a way to stop it, or the run cannot close.
     assert!(
@@ -821,11 +914,20 @@ fn run_sync_states() {
         "the ended view shows the unsettled sync: {:?}",
         kit::probe::names()
     );
+    let close = shell.expect_unclipped("Close fight");
+    let why = shell
+        .read_run(|run| run.close_reason())
+        .expect("a conflict blocks closing");
+    let reason = shell
+        .text_bounds(|words| words == why)
+        .expect("the close reason stays visible");
+    assert!(reason.top() >= close.bottom());
     shell.capture("run-sync-states__03-ended-with-conflict__1200x800");
 
     // Keep Splat's value, stop the rest, and the ended run can close; Undo takes the end back, and
     // a new conflict shows on the strip of another page.
-    shell.click("Keep Splat values and retry");
+    let choice = conflict_choice(&mut shell, "Iselle Marrowind", false);
+    shell.click(&choice);
     shell.click("Stop sync");
     shell.expect_unclipped("id:confirm-stop-sync");
     assert!(
@@ -837,7 +939,7 @@ fn run_sync_states() {
     assert!(
         shell.read_run(|run| !run.syncs.is_empty() && run.syncs.values().all(|sync| !sync.enabled))
     );
-    shell.click_starting("Undo: end encounter");
+    shell.click_starting("Undo: end fight");
     assert_eq!(phase(&mut shell), Phase::Running, "Undo takes the end back");
     shell.update_app(|app| {
         for (name, state) in SYNC_STATES {
@@ -954,7 +1056,11 @@ fn search_large_catalogue(shell: &mut Shell) {
             let at = shell
                 .update(|root, _, _| root.pages.run.creature_keys.active(100))
                 .unwrap();
-            at >= 20 && shell.has_target(&format!("id:run-creature-Quill {at:02}"))
+            let quill = format!("Quill {at:02} · ");
+            at >= 20
+                && kit::probe::names()
+                    .iter()
+                    .any(|name| name.starts_with(&quill))
         })
         .unwrap();
 
@@ -1009,7 +1115,7 @@ fn search_large_catalogue(shell: &mut Shell) {
 }
 
 /// A package change can change the answer without changing the query. Two packages can
-/// supply Wolf. Keep the first whole match for Add and let the keyboard pick the other.
+/// supply Wolf. Add must wait for an explicit choice of source.
 fn package_wolves(shell: &mut Shell) {
     let path = shell.read_app(|app| {
         app.campaigns.modules()[0]
@@ -1040,15 +1146,24 @@ fn package_wolves(shell: &mut Shell) {
     ids.sort();
     assert_eq!([wolves[0].entry.id, wolves[1].entry.id], ids);
     shell.screen_reader();
-    for (at, wolf) in wolves.iter().take(2).enumerate() {
+    for wolf in wolves.iter().take(2) {
         let label = format!("Wolf · {}", wolf.detail);
         assert_eq!(
             shell.accessible("ListBoxOption", &label)["selected"].as_bool(),
-            Some(at == 0)
+            Some(false)
         );
     }
     shell.capture("run-add-creature__09b-two-sources__1200x800");
     let hp = |id| if id == module { 22 } else { 11 };
+    let before = count(shell);
+    assert!(shell.shows_text("Several creatures have this name. Choose one from the list."));
+    shell.type_in("New creature HP", "99");
+    shell.press("enter");
+    assert_eq!(count(shell), before, "HP alone cannot choose a source");
+    shell.press("ctrl-a backspace");
+    shell.click(FIELD);
+    shell.press("down enter");
+    assert!(shell.shows_text(&wolves[0].detail));
     assert!(shell.has_target(&format!("id:run-creature-hp-{}", hp(ids[0]))));
     let add = |shell: &mut Shell, id| {
         let at = count(shell);
@@ -1101,8 +1216,10 @@ fn run_add_creature() {
     shell.press("ctrl-g");
 
     search_large_catalogue(&mut shell);
+    let search_width = shell.expect_unclipped(FIELD).size.width;
     shell.click(FIELD);
     shell.type_text("Ghost of the Mill");
+    assert_eq!(shell.expect_unclipped(FIELD).size.width, search_width);
     assert!(shell.read_run(|run| run.creature_add().made_up));
     shell.capture("run-add-creature__02-arrivals-made-up-needs-hp__1200x800");
     let before_add = shell.expect_unclipped("id:run-creature-add");
@@ -1152,6 +1269,9 @@ fn run_add_creature() {
     shell.press("end backspace");
     shell.click("Add Ghost of the Mill to the initiative list");
     assert_eq!(count(&mut shell), before + 1, "the ghost joins");
+    let result = shell.expect_unclipped("run-creature-result");
+    assert!(result.top() >= shell.expect_unclipped(FIELD).bottom());
+    assert!(result.bottom() <= shell.expect_unclipped("Find a group").top());
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
 
     select(&mut shell, "Ghost of the Mill");
@@ -1254,7 +1374,7 @@ fn run_add_creature() {
     assert!(found > 30, "e finds many creatures: {found}");
     let ids: std::collections::HashSet<String> = matches
         .iter()
-        .map(|creature| format!("id:run-creature-{}", creature.entry.name))
+        .map(|creature| format!("{} · {}", creature.entry.name, creature.detail))
         .collect();
     shell.click(FIELD);
     let drawn = kit::probe::names()
@@ -1262,7 +1382,7 @@ fn run_add_creature() {
         .filter(|name| ids.contains(name))
         .count();
     assert!(
-        drawn <= 12,
+        (1..=12).contains(&drawn),
         "only the rows in view are built: {drawn} of {found}"
     );
     for _ in 0..4 {
@@ -1274,14 +1394,14 @@ fn run_add_creature() {
     assert!(active >= 20, "Page Down moved far: row {active}");
     let name = matches[active].entry.name.clone();
     shell.expect_bounds(
-        &format!("id:run-creature-{name}"),
+        &format!("{name} · {}", matches[active].detail),
         &format!("the active row {name} is in view"),
     );
     on_run(&mut shell, |run| {
         run.ad_hoc.query = "wolf".to_owned();
         run.ad_hoc.show_all = None;
     });
-    shell.click("id:run-creature-Wolf");
+    shell.click_starting("Wolf · ");
     assert!(shell.read_run(|run| run.ad_hoc.picked.is_some()));
     // The chosen Wolf's HP shows in the field (a field keeps its first placeholder, so the
     // new one is a new field).
@@ -1310,7 +1430,7 @@ fn run_add_creature() {
     );
     shell.click(FIELD);
     shell.type_text("wolf");
-    shell.click("id:run-creature-Wolf");
+    shell.click_starting("Wolf · ");
     assert!(shell.read_run(|run| run.creature_add().blocked().is_some()));
     shell.click("New creature initiative total");
     shell.press("ctrl-a backspace");
@@ -1350,8 +1470,26 @@ fn run_add_creature() {
         }
     });
     arrivals_made_up(&mut shell);
+    let waits = shell.read_run(|run| {
+        let group = run
+            .groups
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|group| group.name == RIDERS)
+            .unwrap();
+        run.add_waits_words(group).unwrap()
+    });
+    assert!(
+        !shell.has_text(|text| text.contains(&waits)),
+        "a hidden group takes no room"
+    );
     choose_group(&mut shell, RIDERS);
     let add = format!("Add {RIDERS} to the initiative list");
+    let reason = shell
+        .text_bounds(|text| text == waits)
+        .expect("the visible row explains its own wait");
+    assert!(reason.top() >= shell.expect_unclipped(&add).bottom());
     assert!(shell.has_target(&add), "Arrivals lists {RIDERS}");
     assert!(
         kit::probe::names()
@@ -1399,6 +1537,155 @@ fn long_effect(shell: &mut Shell) {
     );
 }
 
+/// The same long effect and condition controls beside the roster at each width.
+#[test]
+fn run_conditions_layout() {
+    let views = crate::gui::harness::layout(
+        "run-conditions",
+        Seed::Campaign,
+        |shell| {
+            rolls_tiles(shell);
+            let before = shell.expect_unclipped("Rule: Poisoned");
+            shell.click_starting("Bite");
+            assert_eq!(
+                shell.expect_unclipped("Rule: Poisoned"),
+                before,
+                "aiming keeps conditions still"
+            );
+            let chance = shell.read_run(|run| run.row_badge(index_in(run, TARGET)).unwrap());
+            let hit = shell.expect_unclipped(&format!("{TARGET} · {chance}"));
+            let header = shell
+                .text_bounds(|text| text.split_whitespace().collect::<String>() == "HIT")
+                .expect("odds replace PP");
+            assert_eq!(hit.left(), header.left());
+            let size = shell.size();
+            shell.capture(&format!(
+                "run-conditions__aiming__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            shell.click("Stop");
+            select(shell, EDGE_TARGET);
+            let before = shell.expect_unclipped(EDGE_TARGET);
+            on_run(shell, |run| {
+                run.run_command(Command::Condition(run.selected, LONG_EFFECT.into()));
+                run.open_conditions_tab();
+            });
+            assert_eq!(
+                shell.expect_unclipped(EDGE_TARGET),
+                before,
+                "an effect cannot move the target"
+            );
+        },
+        |shell| {
+            let remove = shell.expect_unclipped("Remove");
+            let first = shell.expect_unclipped("Blinded");
+            let second = shell.expect_unclipped("Charmed");
+            assert!(
+                remove.bottom() <= first.top(),
+                "the whole effect comes first"
+            );
+            assert!(first.right() <= second.left());
+            // A focused button has an inset ring. The action centres still align.
+            assert_eq!(first.center().y, second.center().y);
+            let id = shell.read_run(|run| super::panel::body_id(run, run.panel, run.selected));
+            let height = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size.height);
+            (shell.expect_unclipped(EDGE_TARGET).size.width, height)
+        },
+    );
+    assert!(views.desktop.0 > views.compact.0 && views.full_4k.0 >= views.desktop.0);
+    assert!(views.narrow.1 > views.minimum.1 && views.tall.1 > views.desktop.1);
+}
+
+/// Keep the same controls and roster while opening and cancelling the end step.
+#[test]
+fn fight_phases_layout() {
+    let panels = crate::gui::harness::layout(
+        "fight-phases",
+        Seed::Groups,
+        |shell| {
+            let capture = |shell: &mut Shell, step: &str| {
+                let size = shell.size();
+                shell.capture(&format!(
+                    "fight-phases__{step}__{}x{}",
+                    f32::from(size.width),
+                    f32::from(size.height)
+                ));
+            };
+            start(shell, SHRINE);
+            for name in [
+                "View encounters",
+                "Log",
+                "Prep",
+                "Close fight",
+                "Add to fight",
+            ] {
+                shell.expect_unclipped(name);
+            }
+            capture(shell, "01-setup");
+            open_saved(shell, RUN);
+            shell.click("Add to fight");
+            choose_group(shell, "Goblin Wave");
+            shell.type_in(FIELD, "Ghost of the Mill");
+            shell.expect_unclipped("Clear the creature search");
+            capture(shell, "02-add");
+            shell.click("Close Add to fight");
+            let row = shell.read_run(|run| run.state.participants[run.state.order[0]].name.clone());
+            shell.click(&row);
+            shell.click("Correct");
+            shell.scroll_into_view("DM note");
+            shell.type_in("DM note", "Holds the door");
+            let note = shell.expect_unclipped("DM note");
+            let add = shell.expect_unclipped("Add note");
+            assert!(
+                note.right() <= add.left()
+                    && note.top() < add.bottom()
+                    && add.top() < note.bottom()
+            );
+            capture(shell, "03-note");
+            shell.press("enter");
+            shell.click("Close Correct");
+            let roster = shell.read(|root| root.pages.run.roster_scroll.bounds());
+            shell.click_through(&["Fight options", "End fight…"]);
+            shell.type_text("Fled");
+            assert_eq!(
+                shell.read(|root| root.pages.run.roster_scroll.bounds()),
+                roster
+            );
+            shell.expect_unclipped("Outcome");
+            shell.expect_unclipped("Keep running");
+            capture(shell, "04-outcome");
+            shell.press("enter");
+            assert!(shell.read_run(Run::ended));
+        },
+        |shell| {
+            for name in [
+                "View encounters",
+                "Log",
+                "Prep",
+                "Close fight",
+                "Copy log",
+                "Close Log",
+            ] {
+                shell.expect_unclipped(name);
+            }
+            for word in ["AC", "PP", "HP"] {
+                assert!(
+                    shell.has_text(|text| text.replace('\u{200a}', "") == word),
+                    "the read-only roster keeps {word}"
+                );
+            }
+            shell.expect_unclipped("run-ended-panel-body").size
+        },
+    );
+    assert!(
+        panels.narrow.height > panels.minimum.height && panels.tall.height > panels.desktop.height
+    );
+    assert!(
+        panels.desktop.width >= panels.compact.width && panels.full_4k.width >= panels.tall.width
+    );
+}
+
 /// Scenario `run-edge-states`: a long effect, Conc on and off with its Undo, every row absent,
 /// the run changed on disk, the close dialog while not saved, and saving it as a new run.
 #[test]
@@ -1440,7 +1727,28 @@ fn run_edge_states() {
         }
     });
     assert!(shell.read_run(|run| run.state.participants.iter().all(|p| !p.present)));
+    assert!(shell.read_run(|run| run.current().is_none()));
+    shell.expect_no_target("id:run-turn-name", "there is no current turn");
+    let crowded = shell.expect_unclipped(EDGE_TARGET);
+    let absent = format!("{} Absent", crate::gui::icons::ABSENT);
+    assert!(
+        kit::probe::find_all(&absent)
+            .iter()
+            .any(|label| crowded.contains(&label.center())),
+        "Kestrel’s conditions leave her attendance visible"
+    );
     shell.capture("run-edge-states__05-all-absent__1200x800");
+    shell.show_page(Page::Encounters);
+    assert!(shell.shows_text("Nobody present"));
+    let before = shell.read_run(|run| (run.state.round, run.error.clone()));
+    let next = shell.expect_unclipped("id:run-strip-next-turn");
+    shell.click_at(next.center());
+    assert_eq!(
+        shell.read_run(|run| (run.state.round, run.error.clone())),
+        before,
+        "a blocked turn never reaches the run"
+    );
+    shell.click("Back to fight");
     on_run(&mut shell, |run| {
         for at in 0..all {
             run.run_command(Command::Presence(at, true));
@@ -1462,15 +1770,31 @@ fn run_edge_states() {
     change_on_disk(&mut shell, &path, "3");
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
 
-    shell.click_through(&["Run options", "Pause fight"]);
-    assert!(shell.has_target("Save as a new run and close"));
+    shell.click_through(&["Fight options", "Pause fight"]);
+    assert!(shell.has_target("Save as a new run and pause"));
     shell.capture("run-edge-states__07-close-while-not-saved__1200x800");
+    let id = shell.read_run(Run::id);
+    let directory = path.parent().unwrap();
+    let moved = directory.with_file_name("Moved runs");
+    crate::gui::pages::sessions::tests::move_run_outside(directory, &moved);
+    shell.click("Save as a new run and pause");
+    assert!(
+        shell.read_run(|run| run.id() == id && run.has_disk_conflict() && run.closing.is_open())
+    );
+    assert!(
+        shell.has_text(|words| words.contains("could not save a new run")
+            && words.contains(&directory.display().to_string())
+            && words.contains("try again"))
+    );
+    crate::gui::pages::sessions::tests::move_run_outside(&moved, directory);
 
     // Escape keeps the run, Replace saves over the changed file; a second change on disk is saved
     // as a new run beside it; a third, to the new file, opens the same close choices for it.
     shell.press("escape");
     assert!(!shell.has_target("Keep running"), "Escape keeps the run");
-    shell.click("Replace the file with this run");
+    assert!(shell.has_text(|words| words.contains("could not save a new run")));
+    shell.click("Replace the file with this fight");
+    assert!(shell.read_run(|run| run.copy_failure.is_none()));
     assert!(!shell.read_run(Run::has_disk_conflict));
     change_on_disk(&mut shell, &path, "1");
     shell.click("Save as a new run");
@@ -1483,16 +1807,21 @@ fn run_edge_states() {
     );
     let before = std::fs::read_to_string(&new_path).expect("read the new run");
     change_on_disk(&mut shell, &new_path, "1");
-    shell.click_through(&["Run options", "Pause fight"]);
-    assert!(shell.has_target("Save as a new run and close"));
+    shell.click_through(&["Fight options", "Pause fight"]);
+    assert!(shell.has_target("Save as a new run and pause"));
     shell.capture("run-edge-states__08-save-new-run-before-close__1200x800");
 
-    // 09: Save as a new run and close keeps the other file as it was and closes the run; the
+    // 09: Save as a new run and pause keeps the other file as it was and closes the run; the
     // paused runs show the recovery copy's number and mark the kept file Changed on disk.
-    shell.click("Save as a new run and close");
+    shell.click("Save as a new run and pause");
     assert!(
         !shell.read_app(|app| app.encounters.has_run()),
-        "the run closes"
+        "the run closes: {:?}",
+        shell.read_app(|app| app.encounters.run().map(|run| (
+            run.id(),
+            run.error.clone(),
+            run.draft_fields()
+        )))
     );
     assert_eq!(
         std::fs::read_to_string(&new_path).expect("the changed file"),
@@ -1550,9 +1879,9 @@ fn run_edge_states() {
             .is_some_and(|copy| *copy != new_path && *copy != path),
         "Resume opens the recovery copy: {resumed:?}, not {new_path:?} or {path:?}"
     );
-    shell.click("Run options");
+    shell.click("Fight options");
     assert!(
-        shell.has_target("End encounter…") && shell.has_target("Pause fight"),
+        shell.has_target("End fight…") && shell.has_target("Pause fight"),
         "End stays beside Pause fight"
     );
     shell.capture("run-edge-states__10-resumed-last-closed-copy__1200x800");
@@ -1671,20 +2000,20 @@ fn run_overrides() {
     shell.capture("run-overrides__01-overridden-participant__1200x800");
     shell.click_starting("+4,");
     assert_eq!(
-        shell.read_run(|run| run.dock_roll.as_ref().unwrap().flat),
+        shell.read_run(|run| run.card_roll().unwrap().flat),
         4,
         "the direct attack has the changed bonus"
     );
     assert!(
         shell.read_run(|run| {
-            let rolled = run.dock_roll.as_ref().unwrap();
+            let rolled = run.card_roll().unwrap();
             rolled.natural.is_some() && rolled.headline().ends_with("to hit") && run.armed.is_none()
         }),
         "the attack number rolls a standalone attack"
     );
     shell.click_starting("1d6+3");
     assert_eq!(
-        shell.read_run(|run| run.dock_roll.as_ref().unwrap().pieces[0].dice.clone()),
+        shell.read_run(|run| run.card_roll().unwrap().pieces[0].dice.clone()),
         "1d6+3",
         "the damage expression has the bonus without its average"
     );
@@ -1728,6 +2057,48 @@ fn run_overrides() {
 fn in_the_run(shell: &mut Shell) {
     open_saved(shell, RUN);
     select(shell, CASTER);
+}
+
+/// At the last participant, opening Lookup and then arming a save each take
+/// height from the roster. Keep the selected participant and controls in view.
+#[test]
+fn run_lookup_layout() {
+    let views = crate::gui::harness::layout(
+        "run-lookup-dock",
+        Seed::Campaign,
+        |shell| {
+            in_the_run(shell);
+            open_lookup(shell);
+            shell.expect_unclipped(CASTER);
+            on_run(shell, |run| run.arm_by_number(2));
+        },
+        |shell| {
+            shell.expect_unclipped(CASTER);
+            shell.expect_unclipped("Selected: Ember Cultist");
+            shell.expect_unclipped("Amount");
+            shell.expect_unclipped("Stop");
+            if shell.read_run(|run| run.hide_panel) {
+                shell.expect_no_target("Dice", "Lookup leaves more room for targets");
+                shell.expect_no_target(
+                    "id:run-edit",
+                    "the compact dock keeps the target and amount on one line",
+                );
+                shell.expect_unclipped("Effect: words for this row");
+                assert!(shell.shows_text("Ember Cultist · Ember Burst"));
+            } else {
+                shell.expect_unclipped("Roll dice");
+            }
+            shell.read(|root| root.pages.run.roster_scroll.bounds().size)
+        },
+    );
+    assert!(
+        views.narrow.height > views.minimum.height && views.tall.height > views.desktop.height,
+        "more height for targets: {views:?}"
+    );
+    assert!(
+        views.compact.width > views.minimum.width && views.full_4k.width >= views.desktop.width,
+        "more room for the roster up to its width limit: {views:?}"
+    );
 }
 
 /// Scenario `run-lookup`: the run, a spell read beside it, entries found, the run back, a spell
@@ -1816,7 +2187,7 @@ fn run_lookup() {
     // Lookup does not touch the draft.
     const DRAFT_WORDS: &str = "Unfinished ruling. ";
     library_entry(&mut shell, "Ash Exposure");
-    shell.click_through(&["Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Edit", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     assert!(shell.library_dirty(), "a draft");
@@ -1879,10 +2250,14 @@ fn run_lookup() {
     shell.type_text("fireball");
     shell.expect_unclipped("Ember Burst DC 12");
     shell.expect_no_target("Cinder Dart +3", "no partial button beside Lookup");
-    shell.expect_unclipped("1 more");
+    shell.expect_unclipped("+1 action");
+    shell.expect_unclipped(CASTER);
+    shell.expect_unclipped("Selected: Ember Cultist");
+    shell.expect_unclipped("Amount");
+    shell.expect_no_target("Dice", "the compact dock leaves room for targets");
     let caster = index(&mut shell, CASTER);
     shell.capture("run-lookup__02-reading-spell-beside-run__960x640");
-    shell.click("1 more");
+    shell.click("+1 action");
     let item = shell.expect_unclipped("Cinder Dart +3");
     let edge = shell.read(|root| root.pages.run.roster_scroll.bounds().right());
     assert!(
@@ -1968,13 +2343,7 @@ fn column_resize() {
     open_saved(&mut shell, RUN);
     // The panel's splitter (`kit::EdgeColumn`): a drag moves its edge, the width is saved under
     // its id for the next start, Left widens it by `L`, and Home gives the natural width back.
-    let saved = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.remembered
-                .as_ref()
-                .and_then(|state| state.column_widths.get("run_panel").copied())
-        })
-    };
+    let saved = |shell: &mut Shell| shell.read(|root| root.app.ui_store.saved_width("run_panel"));
     let splitter = "Resize fight panel column";
     let edge = shell.expect_bounds(splitter, "the panel splitter");
     let natural = edge.center().x;
@@ -2091,7 +2460,7 @@ fn npc_in_encounter() {
     assert!(!shell.encounter_dirty());
     shell.click("Back to setup");
     assert_eq!(shell.page(), Page::Run);
-    shell.click("Back to Encounters");
+    shell.click("View encounters");
     assert_eq!(shell.page(), Page::Encounters);
     assert!(
         !shell.encounter_editor_open(),
@@ -2110,6 +2479,7 @@ fn npc_in_encounter() {
         shell.has_target("Initiative for Rook Ambry"),
         "the fight keeps its setup"
     );
+    shell.expect_unclipped("Edit encounter");
     shell.capture("npc-in-encounter__05-prep-after-encounter-save__1200x800");
 }
 
@@ -2223,7 +2593,7 @@ fn run_large_roster() {
     // The ended view's final state is a virtual list too, and keeps its plan while nothing it
     // reads changes: a quiet frame builds only the rows near the view and fits none again.
     let live_fits = made();
-    shell.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight options", "End fight…", "id:run-end-confirm"]);
     assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
     shell.settle();
     assert!(
@@ -2289,6 +2659,17 @@ fn run_absent_player() {
     };
     fits_total(&mut shell, "Initiative for Kestrel Dunmoor");
     shell.capture("run-absent-player__01-ready-with-one-absent__1200x800");
+    shell.click_through(&["Roll NPC initiative another way", "Individually"]);
+    assert!(
+        shell.update(|root, window, _| root
+            .pages
+            .run
+            .begin_focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))),
+        "an alternate roll also focuses Begin"
+    );
+    shell.click("Undo: NPC initiative roll");
 
     shell.click("Begin combat");
     assert_eq!(phase(&mut shell), Phase::Running);
@@ -2296,10 +2677,9 @@ fn run_absent_player() {
 
     shell.click("Next turn");
     let at = index(&mut shell, ABSENT);
-    on_run(&mut shell, |run| {
-        run.select(at);
-        run.run_command(Command::Presence(at, true));
-    });
+    shell.right_click(ABSENT);
+    shell.expect_unclipped("Mark present");
+    shell.click("Mark present");
     assert!(shell.read_run(|run| run.state.participants[at].present));
     assert_eq!(
         shell.read_run(|run| run.state.participants[at].initiative),
@@ -2308,7 +2688,10 @@ fn run_absent_player() {
     shell.capture("run-absent-player__03-back-with-no-initiative__1200x800");
 
     shell.click(&format!("No initiative for {ABSENT}"));
-    assert_eq!(shell.read_run(|run| run.live_initiative), Some(at));
+    assert_eq!(
+        shell.read_run(|run| run.live_initiative.as_ref().map(|(row, _)| *row)),
+        Some(at)
+    );
     fits_total(&mut shell, &format!("Initiative for {ABSENT}"));
     // The field stays in the initiative column, clear of the side's mark.
     let field = shell
@@ -2368,7 +2751,7 @@ fn run_restart() {
     let current = current_name(&mut shell);
     shell.capture("run-restart__01-before-restart__1200x800");
 
-    shell.click_through(&["Run options", "Pause fight"]);
+    shell.click_through(&["Fight options", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     open_saved(&mut shell, RUN);
     assert_eq!(
@@ -2791,13 +3174,34 @@ fn a_prep_link_comes_into_view_on_tab() {
             );
             for control in [TARGET, "Next turn"] {
                 shell.click(control);
+                if control == TARGET {
+                    assert_eq!(shell.read_run(|run| run.panel), Panel::Reference);
+                    shell.click("Prep");
+                }
                 assert_eq!(
                     shell.expect_unclipped("+6").top(),
                     place.top(),
                     "Prep keeps its place after {control}"
                 );
             }
-            return;
+            shell.click_through(&["Fight options", "End fight…", "id:run-end-confirm", "Prep"]);
+            assert!(shell.read_run(|run| run.ended() && run.panel == Panel::Encounter));
+            let ended = shell.expect_unclipped("run-ended-panel-body");
+            shell.update(|root, window, cx| window.focus(&root.focus, cx));
+            let start = shell.expect_bounds("+6", "the distant Prep link is a Tab stop in Results");
+            assert!(
+                start.top() >= ended.bottom(),
+                "the link starts below Results: {start:?} in {ended:?}"
+            );
+            for _ in 0..120 {
+                shell.press("tab");
+                if let Some(link) = shell.bounds(&ring) {
+                    assert!(link.top() >= ended.top() && link.bottom() <= ended.bottom());
+                    shell.expect_unclipped("+6");
+                    return;
+                }
+            }
+            panic!("Tab never reached the Prep link in Results");
         }
     }
     panic!("Tab never reached the Prep link");
@@ -2807,7 +3211,14 @@ fn a_prep_link_comes_into_view_on_tab() {
 /// of one definition. A direct roll never spends a use or applies damage.
 #[test]
 fn live_spellbook() {
-    for (w, h) in [(960, 640), (960, 1080), (1200, 800), (1920, 1080)] {
+    for (w, h) in [
+        (960, 640),
+        (960, 1080),
+        (1200, 800),
+        (1920, 1080),
+        (1920, 2160),
+        (3840, 2160),
+    ] {
         let mut shell = Shell::sized("run-spells", Seed::Campaign, w as f32, h as f32);
         open_saved(&mut shell, RUN);
         let capture = |shell: &mut Shell, step: &str| {
@@ -2834,20 +3245,41 @@ fn live_spellbook() {
         });
         shell.settle();
         capture(&mut shell, "01-stats");
-        shell.click("Run options");
+        shell.click("Fight options");
         capture(&mut shell, "02-menu");
         shell.press("escape");
-        shell.click("More");
-        capture(&mut shell, "02-more");
+        shell.click("Amount");
+        shell.press("shift-f10");
+        for name in ["Conditions", "Correct…", "Tag…", "Mark absent"] {
+            shell.expect_unclipped(name);
+        }
+        capture(&mut shell, "02-row-menu");
         shell.press("escape");
+        let roster = shell.read(|root| root.pages.run.roster_scroll.bounds());
         shell.click("Log");
+        shell.expect_unclipped("Close Log");
+        assert_eq!(
+            shell.read(|root| root.pages.run.roster_scroll.bounds()),
+            roster
+        );
         capture(&mut shell, "03-log");
         shell.click("Prep");
+        shell.expect_unclipped("Close Prep");
+        assert_eq!(
+            shell.read(|root| root.pages.run.roster_scroll.bounds()),
+            roster
+        );
         capture(&mut shell, "04-prep");
         assert_eq!(shell.read_run(|run| run.selected), mage);
-        shell.click("Close reference");
+        shell.click("Close Prep");
         shell.click("Spells");
         capture(&mut shell, "05-spells");
+        let fly = shell.expect_bounds("Fly", "the concentration spell");
+        let cast = shell.expect_bounds("Cast Fly", "the Cast for that spell");
+        assert!(
+            (cast.top() - fly.top()).abs() <= crate::gui::theme::Density::Read.control(),
+            "Cast stays in the same spell’s cell: {cast:?} and {fly:?}"
+        );
         shell.click("Lightning Bolt");
         capture(&mut shell, "06-lightning");
         let left = |shell: &mut Shell, row: usize, name: &str| {
@@ -2871,7 +3303,9 @@ fn live_spellbook() {
         assert_eq!(shell.read_run(Run::log_len), before + 1);
         assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 2);
         assert!(shell.read_run(|run| run.amount.is_empty()));
-        let result = shell.read_run(|run| run.dock_roll().unwrap().0);
+        let result = shell.read_run(|run| run.card_roll().unwrap().total);
+        shell.expect_unclipped("Roll result");
+        assert!(shell.read_run(|run| run.dock_roll().is_none()));
         shell.click("id:run-transfer");
         assert_eq!(shell.read_run(|run| run.amount.clone()), result.to_string());
         shell.click("12d6");
@@ -2887,11 +3321,20 @@ fn live_spellbook() {
             "17",
             "a roll keeps typed damage"
         );
+        shell.scroll_into_view("Spend Lightning Bolt · 2 of 2 left");
+        let card = shell.expect_bounds("12d6", "the open spell’s roll");
+        let restore = shell.expect_unclipped("Restore Lightning Bolt");
         shell.click_starting("Spend Lightning Bolt");
+        assert_eq!(shell.expect_bounds("12d6", "the spell stays open"), card);
         let pip = shell.scroll_into_view("Spend Lightning Bolt · 1 of 2 left");
         shell.click_at(pip);
         shell.click_at(pip);
         assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 0);
+        assert_eq!(
+            shell.expect_bounds("12d6", "the spent spell stays open"),
+            card
+        );
+        assert_eq!(shell.expect_unclipped("Restore Lightning Bolt"), restore);
         assert_eq!(left(&mut shell, twin, "Lightning Bolt"), 2);
         assert!(
             !kit::probe::names()
@@ -2911,10 +3354,10 @@ fn live_spellbook() {
         assert!(shell.read_run(|run| run.amount.is_empty()));
         shell.click_through(&["Teleport", "1d100"]);
         assert_eq!(
-            shell.read_run(|run| run.dock_roll.as_ref().unwrap().expression.clone()),
+            shell.read_run(|run| run.card_roll().unwrap().expression.clone()),
             "1d100"
         );
-        let line = shell.read_run(|run| run.dock_roll.as_ref().unwrap().line());
+        let line = shell.read_run(|run| run.card_roll().unwrap().line());
         assert!(
             line.contains("Teleport: 1d100: ["),
             "one destination roll: {line}"

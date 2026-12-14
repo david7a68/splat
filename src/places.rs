@@ -7,15 +7,19 @@
 //! changed, so a new way to move (a link, a search result, `Open in …`, Start fight) cannot skip
 //! the history. Only a settled page is a place: a page that is loading gives none.
 //!
-//! The arrows, menus and Library's Back button use `Places::visits`. It skips missing items,
+//! The arrows and their menus use `Places::visits`. It skips missing items,
 //! other campaigns and consecutive visits to the same place. A jump opens only the chosen
 //! visit. Each page keeps its own rules for unsaved work.
+use crate::design::memo::{Memo, Revision};
 use crate::history::{Step, Trail};
 use crate::{Page, Splat};
 use uuid::Uuid;
 
 /// How many places the trail keeps; the oldest leave first.
 const KEPT: usize = 200;
+
+/// Arrow hints and destination checks share the roster's names until either roster changes.
+pub(crate) type SheetNames = Memo<(Revision, Revision), std::collections::HashMap<String, String>>;
 
 /// A place in the window: a campaign, a page and what was open on it, by its identity (not a
 /// list row).
@@ -35,12 +39,16 @@ enum Item {
     World(Box<crate::world::page::Place>),
     /// A session's note.
     Session(Uuid),
+    /// The open event, independent of the list cursor.
+    Event(String),
+    /// A character the DM opened, never the roster's default preview.
+    Sheet(String),
     /// A saved encounter in the editor.
     Encounter(Uuid),
     /// The open fight.
     Run(Uuid),
     /// A Library entry, with the list as it was shown with it.
-    Library(crate::library::Place),
+    Library(Box<crate::library::Place>),
 }
 
 impl Item {
@@ -52,6 +60,7 @@ impl Item {
             (Self::Page, Self::Page) => true,
             (Self::Page, _) | (_, Self::Page) => page != Page::Encounters,
             (Self::World(a), Self::World(b)) => a.is(b),
+            (Self::Event(a), Self::Event(b)) | (Self::Sheet(a), Self::Sheet(b)) => a == b,
             (Self::Session(a), Self::Session(b))
             | (Self::Encounter(a), Self::Encounter(b))
             | (Self::Run(a), Self::Run(b)) => a == b,
@@ -88,11 +97,6 @@ impl Place {
             && self.page == other.page
             && self.item.holds(&other.item, self.page)
     }
-
-    /// Whether this is an entry of the Library, for the reader's Back button.
-    pub(crate) fn in_library(&self) -> bool {
-        matches!(self.item, Item::Library(_))
-    }
 }
 
 /// The window's history: the places Back and Forward go to, and the place shown now.
@@ -104,6 +108,12 @@ pub(crate) struct Places {
 }
 
 impl Places {
+    pub(crate) fn on_sheet(&self) -> bool {
+        self.here
+            .as_ref()
+            .is_some_and(|here| matches!(here.item, Item::Sheet(_)))
+    }
+
     /// After a draw: what the window shows. When it is another place than the last one, the
     /// last one goes on the trail, and nothing is ahead. A frame that shows what the last one
     /// showed copies nothing.
@@ -115,7 +125,16 @@ impl Places {
             return;
         };
         match &mut self.here {
-            Some(here) if here.is(&now) => *here = now,
+            // A search may preview several first matches before the DM chooses one.
+            // Replace those previews in place, leaving the last deliberate visit on Back.
+            Some(here)
+                if here.is(&now)
+                    || (here.campaign == now.campaign
+                        && now.page == Page::Library
+                        && matches!(&here.item, Item::Library(place) if place.preview())) =>
+            {
+                *here = now;
+            }
             _ => {
                 if let Some(left) = self.here.replace(now) {
                     self.trail.leave(Some(left));
@@ -126,7 +145,7 @@ impl Places {
     }
 
     /// Where a step goes now: the nearest place that is still there and is not the place
-    /// shown. The step and the Library's Back button both ask this, so they agree.
+    /// shown. The window's Back and Forward buttons use the same rule.
     pub(crate) fn destination(&self, step: Step, app: &mut Splat) -> Option<&Place> {
         self.visits(step, app).next().map(|(_, place)| place)
     }
@@ -205,13 +224,15 @@ impl Place {
                         .is_none_or(|index| index.position(id).is_some())
                 }),
                 Item::Session(id) => app.sessions.gv_note_of(*id).is_some(),
+                Item::Event(id) => app.timeline.position(id).is_some(),
+                Item::Sheet(id) => app.sheet_title(id).is_some(),
                 Item::Encounter(id) => app.encounters.has_encounter(*id),
                 Item::Run(id) => app.encounters.run().is_some_and(|run| run.id() == *id),
                 Item::Library(at) => app.library.has_place(at),
             }
     }
 
-    /// Resolve names only for an open menu, so a renamed item has its current title.
+    /// Arrow hints and the open menu use the same current name, by index.
     pub(crate) fn label(&self, app: &mut Splat) -> (String, Option<&'static str>) {
         let page = self.page.name();
         let title = match &self.item {
@@ -221,6 +242,11 @@ impl Place {
                 .sessions
                 .gv_note_of(*id)
                 .map(|note| format!("{} · {}", note.number, note.title)),
+            Item::Event(id) => app
+                .timeline
+                .position(id)
+                .map(|at| app.timeline.events()[at].label(app.timeline.shape().days()[at])),
+            Item::Sheet(id) => app.sheet_title(id).map(str::to_owned),
             Item::Encounter(id) => app.encounters.encounter_name(*id).map(str::to_owned),
             Item::Run(_) => app.encounters.run().map(|run| run.name.clone()),
             Item::Library(at) => app.library.place_name(at).map(str::to_owned),
@@ -230,17 +256,64 @@ impl Place {
             _ => (page.to_owned(), None),
         }
     }
+
+    /// World already uses the index's folder-qualified name. Library entries may
+    /// have the same name in different packages, or in two folders of one package.
+    pub(crate) fn source(&self, app: &Splat) -> Option<String> {
+        match &self.item {
+            Item::Library(at) => app.library.place_source(at),
+            _ => None,
+        }
+    }
 }
 
 impl Splat {
+    fn sheet_title(&mut self, id: &str) -> Option<&str> {
+        let party = &self.party;
+        let revisions = (party.reader.revision.revision(), party.by_hand.revision());
+        self.sheet_names
+            .get_or(revisions, || {
+                party
+                    .reader
+                    .members
+                    .iter()
+                    .map(|member| (member.id.clone(), member.name.clone()))
+                    .chain(
+                        party
+                            .by_hand
+                            .members()
+                            .iter()
+                            .map(|member| (member.id.to_string(), member.facts.name.clone())),
+                    )
+                    .collect()
+            })
+            .get(id)
+            .map(String::as_str)
+    }
+
+    fn opened_sheet(&self) -> Option<&str> {
+        let id = self.party.opened.get(&self.campaigns.active_id()?)?;
+        let shown = if let Some(form) = self.party.by_hand.form.as_ref() {
+            form.of
+                .as_ref()
+                .is_some_and(|(current, ..)| id.parse::<Uuid>().ok() == Some(*current))
+        } else {
+            self.party.selected_sheet() == Some(id.as_str())
+        };
+        shown.then_some(id)
+    }
+
     /// What `page` has open now.
     fn item_on(&self, page: Page) -> Item {
         let item = match page {
             Page::World => self.world_page.place().map(Box::new).map(Item::World),
             Page::Sessions => self.sessions.selected().map(Item::Session),
+            Page::Timeline => self.timeline_page.selected.clone().map(Item::Event),
+            Page::Party if self.party.reader.inventory.open() => None,
+            Page::Party => self.opened_sheet().map(|id| Item::Sheet(id.to_owned())),
             Page::Encounters => self.encounters.open_encounter().map(Item::Encounter),
             Page::Run => self.encounters.run().map(|run| Item::Run(run.id())),
-            Page::Library => self.library.place().map(Item::Library),
+            Page::Library => self.library.place().map(Box::new).map(Item::Library),
             _ => None,
         };
         item.unwrap_or(Item::Page)
@@ -274,6 +347,10 @@ impl Splat {
             && match &place.item {
                 Item::World(at) => self.world_page.shows(at),
                 Item::Library(at) => self.library.shows(at),
+                Item::Event(id) => self.timeline_page.selected.as_ref() == Some(id),
+                Item::Sheet(id) => {
+                    !self.party.reader.inventory.open() && self.opened_sheet() == Some(id.as_str())
+                }
                 Item::Page if self.page == Page::Library => self.library.selected().is_none(),
                 item => self.page != Page::Library && *item == self.item_on(self.page),
             }
@@ -308,6 +385,15 @@ impl Splat {
             Item::Session(id) => {
                 self.sessions.select(Some(*id));
                 self.sessions.selected() == Some(*id)
+            }
+            Item::Event(id) => {
+                self.timeline_page.reveal(id, &self.timeline);
+                self.timeline_page.focus_title = false;
+                true
+            }
+            Item::Sheet(id) => {
+                self.party.choose(id.clone());
+                self.opened_sheet() == Some(id.as_str())
             }
             Item::Encounter(id) => match self.campaigns.active_campaign() {
                 Some(active) => self.encounters.return_to(Some(*id), &active),

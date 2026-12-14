@@ -11,10 +11,7 @@ use gpui::{
 use uuid::Uuid;
 
 pub(super) fn label(note: &Note) -> String {
-    match note.title.trim() {
-        "" => format!("#{}", note.number),
-        title => format!("#{} · {title}", note.number),
-    }
+    note.label()
 }
 
 fn picker(
@@ -24,13 +21,20 @@ fn picker(
 ) -> AnyElement {
     let mut picker = kit::Picker::new(
         "draft-session",
-        "Draft session",
+        "Session picker",
         comparison::choices(root, None),
         cx,
     )
     .title()
-    .placeholder("Choose a draft")
-    .search_name("Find a draft")
+    .placeholder("Choose a session")
+    .search_name("Find a session")
+    .shortcut("Ctrl+Shift+O")
+    .blocked(
+        root.app
+            .sessions
+            .gv_locked()
+            .then_some(super::SWITCH_BLOCKED),
+    )
     .on_pick(|root, pick, _, cx| {
         if let kit::Pick::Row(id) = pick {
             super::choose_draft(root, id);
@@ -45,9 +49,20 @@ fn picker(
 }
 
 fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> kit::MenuButton {
+    let blocked = if root.app.sessions.gv_locked() {
+        Some(super::SWITCH_BLOCKED)
+    } else if root.app.sessions.gv_editing_details() {
+        Some("Finish editing the session details first.")
+    } else {
+        None
+    };
     let mut menu = kit::MenuButton::icon(
         gpui::ElementId::Name(format!("session-actions-{id}").into()),
-        kit::IconButton::new("session-actions-button", icons::EXPAND, "Session actions"),
+        kit::IconButton::new(
+            "session-actions-button",
+            icons::EXPAND,
+            "More actions for this session",
+        ),
     );
     if root
         .app
@@ -69,15 +84,16 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
         );
     }
     menu.item(
-        kit::MenuItem::new("Change date")
+        kit::MenuItem::new("Edit date…")
             .icon(icons::DAY)
+            .blocked(blocked)
             .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_date())),
     )
     .item(
         kit::MenuItem::new("Delete session")
+            .blocked(blocked.or_else(|| root.app.sessions.delete_blocked(&root.app.timeline, id)))
             .rule_before()
-            .icon(icons::REMOVE)
-            .destructive()
+            .removal()
             .on_click(kit::clicked(cx, move |root| {
                 // A menu can outlive its note if a sync changes the selection.
                 if root.app.sessions.gv_selected() == Some(id) {
@@ -91,6 +107,7 @@ pub(super) fn render(
     root: &mut SplatRoot,
     width: Pixels,
     folder_missing: bool,
+    window: &mut gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let sessions = &mut root.app.sessions;
@@ -98,8 +115,10 @@ pub(super) fn render(
     let form = sessions.gv_form_heading();
     let editing = !templates && sessions.gv_editing_details();
     let locked = sessions.gv_locked();
-    let browsing =
-        !templates && !folder_missing && form.is_none() && !sessions.gv_notes().is_empty();
+    let browsing = !templates
+        && !folder_missing
+        && (form.is_none() || editing)
+        && !sessions.gv_notes().is_empty();
     let selected = sessions
         .gv_selected()
         .and_then(|id| sessions.gv_note_of(id))
@@ -107,29 +126,26 @@ pub(super) fn render(
     let id = selected.as_ref().map(|(id, _)| *id);
     let can_play = browsing && sessions.gv_has_draft();
 
-    let new = browsing.then(|| {
+    let new = (browsing && !editing).then(|| {
         kit::Button::quiet("session-new", "New")
+            .opens_form()
             .icon(icons::ADD)
             .name("New session")
             .hint("New session")
-            .blocked(locked.then_some("Other sessions wait until you choose what to keep."))
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.gv_open_form();
-            }))
+            .blocked(locked.then_some(super::SWITCH_BLOCKED))
+            .on_click(kit::clicked(cx, super::new_item))
     });
     let mut actions = Vec::new();
     if templates && !sessions.gv_new_template_open() {
         actions.push(
             kit::Button::secondary("template-new", "New template")
+                .opens_form()
                 .icon(icons::ADD)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_new_template();
-                    root.pages.sessions.focus_template = true;
-                }))
+                .on_click(kit::clicked(cx, super::new_item))
                 .into_any_element(),
         );
     }
-    if !templates && !editing {
+    if !templates {
         actions.push(
             kit::Button::quiet("session-templates", "Templates")
                 .on_click(kit::clicked(cx, |root| {
@@ -138,7 +154,7 @@ pub(super) fn render(
                 .into_any_element(),
         );
     }
-    if sessions.party_hidden && !editing {
+    if sessions.party_hidden {
         actions.push(
             kit::Button::quiet("session-show-party", "Show party")
                 .icon(icons::PARTY)
@@ -149,12 +165,12 @@ pub(super) fn render(
         );
     }
     let record = if sessions.recording() || (browsing && id.is_some()) {
-        session::record_control(sessions.gv_record_control(&root.app.processing), cx)
+        Some(session::record_control(root, window, cx))
     } else {
         None
     };
     if templates {
-        let count = sessions.gv_templates().len();
+        let count = root.app.sessions.gv_templates().len();
         let context = (count > 0 && !folder_missing)
             .then(|| crate::design::count(count, "template", "templates").into());
         actions.extend(record);
@@ -164,14 +180,14 @@ pub(super) fn render(
         actions.push(planner::play_button(root, id, cx).into_any_element());
     }
     actions.extend(record);
-    let editable = id.filter(|_| browsing && !locked);
+    let editable = id.filter(|_| browsing);
     if let Some(id) = editable {
         actions.push(action_menu(root, id, cx).into_any_element());
     }
 
     let title = if editing {
         super::form::fields(root, cx)
-    } else if browsing && !locked {
+    } else if browsing {
         picker(root, selected, cx)
     } else {
         let words = selected
@@ -189,6 +205,7 @@ pub(super) fn render(
         .gap(S)
         .children(actions);
     let heading = kit::h_flex()
+        .min_h(Density::Glance.control())
         .min_w_0()
         .gap(XS)
         .child(
@@ -197,9 +214,10 @@ pub(super) fn render(
                 .when(editing, |slot| slot.flex_1())
                 .child(title),
         )
-        .children(editable.map(|_| {
+        .children(editable.filter(|_| !editing).map(|_| {
             kit::IconButton::new("session-rename", icons::EDIT, "Rename session")
                 .hint("Edit title and number")
+                .blocked(locked.then_some(super::SWITCH_BLOCKED))
                 .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_details()))
         }))
         .children(new);
@@ -207,7 +225,11 @@ pub(super) fn render(
         .min_h(Density::Scan.control())
         .justify_end()
         .gap_x(S)
-        .child(heading.flex_1().min_w(super::LIST_WIDTH))
+        .child(
+            heading
+                .flex_1()
+                .min_w(crate::gui::theme::PANEL_MIN_WIDTH.min(width)),
+        )
         .child(actions);
     kit::v_flex()
         .w_full()

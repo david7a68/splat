@@ -97,7 +97,7 @@ impl RunFolderFault {
     }
 
     /// The footer's sentence: what is wrong, with the folder, and what the DM can do. The
-    /// footer offers Choose folder beside it.
+    /// footer offers Edit run folder beside it.
     pub fn message(&self) -> String {
         match self {
             Self::Missing(folder) => format!(

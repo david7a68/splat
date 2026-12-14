@@ -1,6 +1,6 @@
 //! The account's reads and acts, free of any toolkit, for the GPUI Settings page
 //! (`src/gui/pages/settings/`).
-use super::{Account, SESSION_ENDED, Settings};
+use super::{Account, Request, SESSION_ENDED, Settings};
 use crate::state_context::StateContext;
 use zeroize::Zeroizing;
 
@@ -37,14 +37,45 @@ impl Settings {
 
     /// The sign-in form shows: asked for again, or no working account.
     pub fn sign_in_open(&self) -> bool {
-        self.sign_in_again || matches!(self.account(), Account::NotConnected | Account::Failed)
+        self.sign_in_again
+            || matches!(
+                self.account(),
+                Account::NotConnected | Account::Failed | Account::Busy
+            )
     }
 
-    /// `Disconnect` (or `Cancel` while busy) shows: there is something to forget.
+    /// A Disconnect removes a saved or working sign-in. Closing the form
+    /// and cancelling authentication never touch the vault.
     pub fn can_forget(&self) -> bool {
-        !matches!(self.account(), Account::NotConnected | Account::Failed)
-            || self.warning.is_some()
-            || self.saved_session
+        !self.connecting() && (self.session.is_some() || self.saved_session)
+    }
+
+    pub fn cancel_sign_in(&mut self) {
+        if matches!(self.request, Request::Restore | Request::Connect { .. }) {
+            self.generation += 1;
+            // Restore may have found a saved sign-in before its reply was cancelled.
+            self.saved_session |= self.request == Request::Restore;
+            self.request = Request::Idle;
+        }
+        self.set_cookie("");
+        self.sign_in_again = false;
+        self.focus_cookie = false;
+        self.error = None;
+        self.connect_failed = false;
+    }
+
+    pub fn retry_removal(&mut self, ctx: &StateContext) {
+        if self.account() == Account::RemovalWarning
+            && let Some(session) = &self.session
+        {
+            self.send(
+                crate::credentials::Action::Store {
+                    cookie: session.cookie(),
+                    remember: false,
+                },
+                ctx,
+            );
+        }
     }
 
     /// The pasted cookie, as typed.
@@ -82,6 +113,9 @@ impl Settings {
 
     /// `Connect` with the pasted cookie.
     pub fn connect(&mut self, ctx: &StateContext) {
+        if self.connecting() || self.connect_reason().is_some() {
+            return;
+        }
         self.sign_in_again = false;
         let cookie = Zeroizing::new(self.cookie_input.trim().to_owned());
         self.send(
@@ -93,7 +127,7 @@ impl Settings {
         );
     }
 
-    /// `Disconnect`, or `Cancel` while busy.
+    /// The confirmed Disconnect.
     pub fn forget(&mut self, ctx: &StateContext) {
         self.disconnect(ctx);
     }

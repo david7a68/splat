@@ -21,6 +21,15 @@ pub(super) fn pressed(root: &mut SplatRoot, press: Press<FooterAct>, cx: &mut Co
         return;
     };
     let app = &mut root.app;
+    if matches!(press.id, FooterAct::UndoDelete | FooterAct::DeletedPage(_)) {
+        if let Some(ticket) = press.ticket {
+            app.world_page
+                .files
+                .press(press.id, ticket, index, &root.ctx);
+            cx.notify();
+        }
+        return;
+    }
     if press.id == FooterAct::UndoThread {
         if let (Some(id), Some(ticket)) = (app.world_page.selected(), press.ticket) {
             app.sessions.undo_thread(id, ticket);
@@ -57,7 +66,7 @@ impl SplatRoot {
     /// Recheck the drafts in this window after the disk check answers.
     pub(in crate::gui::pages) fn follow_creation_undo(&mut self) {
         let app = &mut self.app;
-        if !app.world_page.creations.checking() {
+        if !app.world_page.creations.checking() && !app.world_page.files.checking() {
             return;
         }
         let open = app.campaigns.active_campaign();

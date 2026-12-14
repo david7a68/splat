@@ -1,10 +1,8 @@
-//! Settings → Account and campaigns, and Recording and processing (state: `src/settings.rs`,
+//! Settings → Campaigns and account, and Recording and processing (state: `src/settings.rs`,
 //! `src/campaigns.rs`). The shell draws the header, the tabs
 //! and Touchpad (`SplatRoot::settings_page`).
 //!
-//! With room for two columns, the tab has two panes, each with its own footer: the campaigns
-//! (their results, the list's and D&D Beyond's errors) and the account (its errors). Narrow, the
-//! two stack in one pane with one footer, in the page's order.
+//! Each group owns its results. The groups stack in a single scroll when narrow.
 pub(crate) mod account;
 mod archives;
 pub(crate) mod campaign_list;
@@ -16,7 +14,7 @@ use crate::campaigns::CampaignAct;
 use crate::design::outcome::{Messages, PaneFrame, plain::PlainLine};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Pane};
-use crate::gui::theme::{FORM_WIDTH, L, LIST_MEASURE, READER_MEASURE, SCROLL_BAR_WIDTH, XL};
+use crate::gui::theme::{FORM_WIDTH, L, READER_MEASURE, SCROLL_BAR_WIDTH, XL};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
 /// This area's GPUI-only state, kept in `root.pages.settings`.
@@ -24,7 +22,8 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div}
 pub struct State {
     archives: Option<archives::Cleanup>,
     scan: Option<archives::Scan>,
-    /// The DM opened the sign-in form or the connected account's details.
+    disconnect: bool,
+    /// The DM opened the sign-in form.
     account_open: bool,
     /// `How to get your sign-in cookie` is open.
     pub(crate) cookie_help_open: bool,
@@ -81,9 +80,6 @@ pub(crate) fn save_key(root: &mut SplatRoot) {
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     archives::poll(root);
-    // The account column is the one place that tells the account form whether a campaign form is
-    // open (its Connect stays secondary then).
-    root.app.settings.campaign_form_open = root.app.campaigns.form_open();
 }
 
 /// The campaign messages of a footer (`Campaigns::footer_messages`), then the account's
@@ -156,7 +152,7 @@ pub(crate) fn footer(
     )
 }
 
-/// Settings → Account and campaigns.
+/// Settings → Campaigns and account.
 pub(crate) fn render_account(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -164,8 +160,7 @@ pub(crate) fn render_account(
 ) -> AnyElement {
     let blocked = root.app.blocked_switch();
     let (_, session) = root.app.settings.campaign_session();
-    let dialog = archives::dialog(root, window, cx)
-        .or_else(|| campaign_list::remove_dialog(root, window, cx));
+    let dialog = archives::dialog(root, window, cx).or_else(|| account::dialog(root, window, cx));
     let wide = root.page_width(window, cx) >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2.0 + XL;
     let list = campaign_list::list(root, session, blocked, !wide, window, cx);
     let account = account::render(root, wide, window, cx);
@@ -179,17 +174,17 @@ pub(crate) fn render_account(
         let scope = kit::UndoScope::new("settings-campaigns");
         let mut campaigns = campaigns.scope(&scope).child(list);
         for line in footer("settings-campaign-footer", &scope, campaign_lines, cx) {
-            campaigns = campaigns.footer(line);
+            campaigns = campaigns.child(line);
         }
         let scope = kit::UndoScope::new("settings-account");
         let mut account_pane = Pane::new("settings-account")
             .flush()
             .scope(&scope)
-            .child(account)
-            .child(about(root, cx));
+            .child(account);
         for line in footer("settings-account-footer", &scope, account_lines, cx) {
-            account_pane = account_pane.footer(line);
+            account_pane = account_pane.child(line);
         }
+        account_pane = account_pane.child(about(root, cx));
         kit::flex_row()
             .size_full()
             .pt(L)
@@ -205,18 +200,26 @@ pub(crate) fn render_account(
             .child(div().flex_1().min_w_0().h_full().child(account_pane))
             .into_any_element()
     } else {
-        let lines = campaign_lines(root, true, true, None, blocked);
+        let scope = kit::UndoScope::new("settings-narrow");
         let column = kit::v_flex()
             .w_full()
             .child(kit::gap(L))
             .child(list)
+            .children(footer(
+                "settings-footer",
+                &scope,
+                campaign_lines(root, true, false, None, blocked),
+                cx,
+            ))
             .child(account)
+            .children(footer(
+                "settings-account-footer",
+                &scope,
+                account_lines(root),
+                cx,
+            ))
             .child(about(root, cx));
-        let scope = kit::UndoScope::new("settings-narrow");
-        let mut pane = campaigns.scope(&scope).child(column.max_w(LIST_MEASURE));
-        for line in footer("settings-footer", &scope, lines, cx) {
-            pane = pane.footer(line);
-        }
+        let pane = campaigns.scope(&scope).child(column.max_w(FORM_WIDTH));
         pane.into_any_element()
     };
     // A reveal this frame did not draw (its form went with a resize) ends here, so it never
@@ -233,9 +236,14 @@ pub(crate) fn render_account(
 /// as F1 opens it) and `Report a problem` (`gui::keys`), with what the report does.
 fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     kit::v_flex()
+        .pl(crate::gui::theme::S)
         .pt(L)
         .gap(crate::gui::theme::XS)
-        .child(kit::help(format!("Splat {}", crate::commands::VERSION)))
+        .child(kit::group_heading("About Splat", 0, true))
+        .child(kit::body_text(format!(
+            "Splat {}",
+            crate::commands::VERSION
+        )))
         .child(
             kit::flex_row()
                 .flex_wrap()
@@ -243,7 +251,6 @@ fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 .gap(L)
                 .child(
                     kit::Button::quiet("settings-keys", "Keys")
-                        .icon(crate::gui::icons::KEYS)
                         .density(crate::gui::theme::Density::Read)
                         .line_start()
                         .key("F1")
@@ -271,18 +278,22 @@ pub(crate) fn render_recording(
     recording::render(root, window, cx)
 }
 
-/// The add-campaign form that the Campaign page shows when there is no campaign
+/// The shared local add form for pages that need a campaign
 /// (`Campaigns::show_add_form`, `form_error_inline`).
 pub(crate) fn render_add_campaign_form(
     root: &mut SplatRoot,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    if root.app.campaigns.import_open() {
+        root.app.campaigns.focus_add();
+    }
     root.app.campaigns.set_form_open(true);
     let locked = root.app.campaigns.list_lock(root.app.blocked_switch());
     let form = campaign_list::add_form(root, true, locked, cx);
     let error = campaign_list::form_error_inline(root, cx);
     kit::v_flex()
         .w_full()
+        .pl(crate::gui::theme::S)
         .child(form)
         .children(error)
         .into_any_element()

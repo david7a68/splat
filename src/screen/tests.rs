@@ -956,7 +956,7 @@ fn the_built_in_screen() {
         .into_iter()
         .map(|tile| match tile.tabs().as_slice() {
             [tab] if tab.kind() == &Kind::Party => "a party tile",
-            [tab] if tab.kind() == &Kind::CurrentScene => "a Current scene tile",
+            [tab] if tab.kind() == &Kind::CurrentScene => "a Current section tile",
             [tab] if tab.kind() == &Kind::Encounters => "an encounter tile",
             [section, rolls] => {
                 assert_eq!(section.id().as_str(), "view");
@@ -1452,7 +1452,7 @@ fn each_tile_keeps_its_last_undo() {
     let (words, _) = footer_of(&screen);
     assert_eq!(
         words,
-        ["Added “Grid 2”.", "Moved “Party”.", "Removed “Fight”."]
+        ["Added “Grid 2”.", "Moved “Party”.", "Removed tile “Fight”."]
     );
     // D: a new span for the party, replacing B alone.
     let before_resize = disk();

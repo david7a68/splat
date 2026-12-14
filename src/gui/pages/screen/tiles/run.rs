@@ -1,6 +1,6 @@
-//! The run tile, `Fight`: while a fight is open, its round, whose turn it is in `Name`, `Next:`
-//! and the next name in muted `Small`, then one line for each side with its count and its HP
-//! states. It reads the run and changes nothing. Enter, or a press on `Open the fight` (an icon
+//! The run tile, `Fight`: each side with its count and HP states first, then the round and
+//! current turn, then reminders or the next name. It reads the run and changes nothing.
+//! Enter, or a press on `Back to fight` (an icon
 //! button at the title line's end, so the body fits the kind's default span), shows the Run page.
 //! With no fight open: `No fight open`.
 use super::super::tile::{Body, Room, View};
@@ -19,14 +19,19 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
     };
     let strip = run.strip();
     let mut column = kit::v_flex().gap(XS).w_full();
+    for side in crate::screen::fight::of_run(run) {
+        column = column.child(kit::text::one_line(Type::Small, c.text, side));
+    }
     if strip.running {
-        column = column
-            .child(kit::secondary_text(format!("Round {}", strip.round)))
-            .child(kit::text::one_line(
-                Type::Name,
-                c.turn.current,
-                strip.current.clone().unwrap_or_else(|| "?".to_owned()),
-            ));
+        column = column.child(kit::text::one_line(
+            Type::Name,
+            c.turn.current,
+            format!(
+                "Round {} · {}",
+                strip.round,
+                strip.current.as_deref().unwrap_or("?")
+            ),
+        ));
         if let Some((words, _, full)) = run.turn_reminders() {
             column = column.child(crate::gui::pages::run::turn_reminder(
                 ElementId::Name(
@@ -54,11 +59,6 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
             format!("{} · {}", run.state_words(false), strip.name),
         ));
     }
-    let sides = crate::screen::fight::of_run(run);
-    column = column.child(kit::gap(XS));
-    for side in sides {
-        column = column.child(kit::text::one_line(Type::Small, c.text, side));
-    }
     let open = kit::IconButton::new(
         ElementId::Name(
             format!(
@@ -69,9 +69,9 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
             .into(),
         ),
         icons::OPEN_OUT,
-        "Open the fight",
+        "Back to fight",
     )
-    .hint("Open the fight (Enter)")
+    .hint("Back to fight (Enter)")
     .on_click(super::super::tile::on(
         root,
         &room.key,

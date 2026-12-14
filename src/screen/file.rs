@@ -72,29 +72,27 @@ struct RawGrid {
     tiles: Vec<Map<String, Value>>,
 }
 
-/// The DM screen of a campaign that has no `DM screen.json`. Each tile takes its name and
-/// default span from its first tab. The DM's first arrange act writes the layout.
+/// The DM screen of a campaign that has no `DM screen.json`. Keep the IDs stable
+/// across changes to the labels. The DM's first arrange act writes the layout.
 pub fn built_in() -> Screen {
     let mut grid = Grid::new(GridId("table".to_owned()), "Table");
     let section = Kind::Section(super::Section::this_session(crate::sessions::WHAT_HAPPENED));
-    for tabs in [
-        Tabs::single(Kind::Party),
-        Tabs::single(Kind::CurrentScene),
-        Tabs::from_fields([
-            ("view".to_owned(), section, Map::new()),
-            ("rolls".to_owned(), Kind::Rolls, Map::new()),
-        ]),
-        Tabs::single(Kind::Encounters),
-        Tabs::single(Kind::Lookup),
+    for (id, tabs) in [
+        ("party", Tabs::single(Kind::Party)),
+        ("current-scene", Tabs::single(Kind::CurrentScene)),
+        (
+            "what-happened",
+            Tabs::from_fields([
+                ("view".to_owned(), section, Map::new()),
+                ("rolls".to_owned(), Kind::Rolls, Map::new()),
+            ]),
+        ),
+        ("fights-and-groups", Tabs::single(Kind::Encounters)),
+        ("lookup", Tabs::single(Kind::Lookup)),
     ] {
         let kind = tabs.as_slice()[0].kind();
         let place = grid.first_free(kind.spec().default);
-        let id = TileId(
-            kind.title()
-                .words()
-                .to_lowercase()
-                .replace(char::is_whitespace, "-"),
-        );
+        let id = TileId(id.to_owned());
         grid.apply(Change::Add(Tile::with_tabs(id, place, tabs, Map::new())))
             .expect("a first free place is free");
     }

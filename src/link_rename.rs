@@ -80,6 +80,19 @@ pub struct PlannedEdits {
 }
 
 impl PlannedEdits {
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.changes.iter().map(|file| file.path.as_str())
+    }
+
+    /// A note that changes title takes its own link edits in the title write.
+    pub(crate) fn take_after(&mut self, root: &Path, path: &str) -> Option<String> {
+        let at = self
+            .changes
+            .iter()
+            .position(|file| file.root == root && file.path == path)?;
+        Some(self.changes.remove(at).after)
+    }
+
     /// One file with its own format (the Timeline) supplies its own edit. It shares the
     /// same guarded write, refusal and Undo as a note.
     pub(crate) fn include(
@@ -289,7 +302,7 @@ fn refused(path: &str, refusal: crate::note_draft::Refusal) -> String {
 }
 
 /// Write `after` over `before` at `path` in `root`, only while the file holds `before`.
-fn write(root: &Path, path: &str, before: &str, after: &str) -> Result<(), String> {
+pub(crate) fn write(root: &Path, path: &str, before: &str, after: &str) -> Result<(), String> {
     let file = crate::library::note_path(root, path)?;
     crate::note_draft::write_guarded(Some(root), &file, Some(before), after)
         .map(|_| ())
@@ -367,6 +380,10 @@ impl LinkEdits {
     /// How many files the rename changed and its Undo still owns.
     pub fn files(&self) -> usize {
         self.written.len()
+    }
+
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.written.iter().map(|file| file.path.as_str())
     }
 
     /// What the rename wrote in the file at `path`, while its Undo owns that file.

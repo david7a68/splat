@@ -50,6 +50,7 @@ pub(crate) struct Preview {
 #[derive(Default)]
 pub(crate) struct Report {
     pub deleted: usize,
+    pub trashed: usize,
     pub faults: Vec<String>,
 }
 
@@ -255,6 +256,7 @@ impl Preview {
             let written = file_batch::discard_seen(path, &archive.print, &archive.bin);
             if matches!(written, Written::Done(()) | Written::Unsynced(..)) {
                 report.deleted += 1;
+                report.trashed += usize::from(archive.bin.is_trash());
             }
             report.faults.extend(written.words(relative));
         }
@@ -375,6 +377,7 @@ mod tests {
         std::os::unix::fs::symlink(&outside, &folder).unwrap();
         let report = preview.delete(&campaign);
         assert_eq!(report.deleted, 1, "{:?}", report.faults);
+        assert_eq!(report.trashed, 1, "count only files moved to Trash");
         assert_eq!(report.faults.len(), 1);
         assert_eq!(fs::read(outside.join(kept)).unwrap(), b"sheet");
         assert_eq!(

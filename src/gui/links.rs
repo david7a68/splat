@@ -234,13 +234,27 @@ fn plan(root: &SplatRoot, made: Made, context: LinkContext) -> Result<NewNote, S
         .active_campaign()
         .ok_or_else(|| "Open a campaign first.".to_owned())?;
     let (name, kind) = match &made {
-        Made::Note(name) => (name.clone(), WorldType::from_words("")),
+        Made::Note { name, .. } => (name.clone(), WorldType::from_words("")),
         Made::Npc(npc) => (npc.name.clone(), WorldType::NPC),
         Made::Storyline { name, .. } => (name.clone(), WorldType::STORYLINE),
     };
-    let relative = crate::world::planned_entry(&campaign, &name, &kind)?;
     let index = root.app.lookup.index();
-    let link = for_context(&planned_link(index.as_deref(), &relative, &name), context);
+    let relative = crate::world::planned_entry(&campaign, index.as_deref(), &name, &kind)?;
+    let mut link = planned_link(index.as_deref(), &relative, &name);
+    if let Made::Note {
+        shown: Some(label), ..
+    } = &made
+    {
+        let unreadable = || "A link cannot show these words. Select plain text.".to_owned();
+        let (target, given) = parsed(&link).ok_or_else(unreadable)?;
+        if given != *label {
+            link = format!("[[{target}|{label}]]");
+            if parsed(&link).is_none_or(|(to, words)| to != target || words != *label) {
+                return Err(unreadable());
+            }
+        }
+    }
+    let link = for_context(&link, context);
     Ok(NewNote { made, link })
 }
 
@@ -253,16 +267,32 @@ fn make(root: &mut SplatRoot, new: &NewNote) -> Result<crate::world::MadeNote, S
         .campaigns
         .active_campaign()
         .ok_or_else(|| "Open a campaign first.".to_owned())?;
+    let index = root.app.lookup.index();
     let made = match &new.made {
-        Made::Note(name) => {
-            crate::world::create_made(&campaign, name, &WorldType::from_words(""), "")?
-        }
-        Made::Storyline { name, summary } => {
-            crate::world::create_made(&campaign, name, &WorldType::STORYLINE, summary)?
-        }
-        Made::Npc(npc) => {
-            crate::world::create_made(&campaign, &npc.name, &WorldType::NPC, &npc.details())?
-        }
+        Made::Note { name, .. } => crate::world::create_placed(
+            &campaign,
+            index.as_deref(),
+            None,
+            name,
+            &WorldType::from_words(""),
+            "",
+        )?,
+        Made::Storyline { name, summary } => crate::world::create_placed(
+            &campaign,
+            index.as_deref(),
+            None,
+            name,
+            &WorldType::STORYLINE,
+            summary,
+        )?,
+        Made::Npc(npc) => crate::world::create_placed(
+            &campaign,
+            index.as_deref(),
+            None,
+            &npc.name,
+            &WorldType::NPC,
+            &npc.details(),
+        )?,
     };
     root.app.lookup.refresh();
     root.app.lookup.files_changed = true;
@@ -667,14 +697,14 @@ impl kit::LinkSource for CampaignLinks {
     fn make(&self, new: &NewNote, cx: &mut App) -> Result<kit::MadeFile, String> {
         let (made, campaign) = self.in_root(cx, |root| {
             let made = make(root, new)?;
-            let campaign = root.app.campaigns.active_campaign().map(|c| c.path.clone());
+            let campaign = root.app.campaigns.active_campaign();
             Ok((made, campaign))
         })?;
         let Some(campaign) = campaign else {
             return Err("Open a campaign first.".to_owned());
         };
         let root = self.root.clone();
-        let (checked, checked_in) = (made.clone(), campaign.clone());
+        let (checked, checked_in) = (made.clone(), campaign.path.clone());
         Ok(kit::MadeFile {
             name: made.name.clone(),
             kind: kit::MadeKind::Note,
@@ -685,7 +715,11 @@ impl kit::LinkSource for CampaignLinks {
                 if entity.read(cx).app.world_note_unsaved(made.id) {
                     return Err(format!("“{}” has unsaved changes, so it stays.", made.name));
                 }
-                crate::world::unmake(&campaign, &made)?;
+                crate::world::unmake(
+                    &campaign,
+                    &made,
+                    entity.read(cx).app.world_page.reader.texts(),
+                )?;
                 entity.update(cx, |root, cx| {
                     root.app.lookup.refresh();
                     root.app.lookup.files_changed = true;
@@ -790,6 +824,10 @@ impl kit::LinkSource for CampaignLinks {
         None
     }
 
+    fn npc_destination(&self, name: &str) -> Result<String, String> {
+        crate::world::npc_destination(self.index().as_deref(), name)
+    }
+
     fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
         let index = self
             .index()
@@ -881,7 +919,7 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
             .unwrap_or_else(|| Err("That note is gone from the campaign.".to_owned()))
             .map(|link| link.text().to_owned()),
         kit::Pick::Create(name) => {
-            let new = plan(root, Made::Note(name), LinkContext::Prose)?;
+            let new = plan(root, Made::Note { name, shown: None }, LinkContext::Prose)?;
             // The Scene field's Create has no Undo of its own yet.
             make(root, &new)?;
             Ok(new.link)
@@ -1129,7 +1167,7 @@ mod tests {
         let make = |shell: &mut Shell, name: &str| {
             let (links, name) = (links.clone(), name.to_owned());
             outside(shell, move |cx| {
-                let new = links.plan(Made::Note(name), LinkContext::Prose, cx)?;
+                let new = links.plan(Made::Note { name, shown: None }, LinkContext::Prose, cx)?;
                 links.make(&new, cx)
             })
             .expect("the note is made")

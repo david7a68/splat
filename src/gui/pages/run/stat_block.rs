@@ -15,7 +15,7 @@ use std::rc::Rc;
 use theme::{Type, colors};
 
 /// Where the run's copy of a stat block comes from.
-const OWNER: &str = "Starting snapshot, saved with this run";
+const OWNER: &str = "Starting snapshot, saved with this fight";
 
 /// The tab's body for a stat block (not a sheet, and not a creature made up in the fight).
 pub(super) fn render(

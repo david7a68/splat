@@ -15,12 +15,23 @@ pub(super) fn render(
 ) -> (AnyElement, Option<super::note::NoteText>) {
     let mut text = None;
     let c = colors();
-    let (title, date) = root.app.sessions.gv_panel_title();
+    let panel = root.app.sessions.gv_panel();
+    let (title, date) = match &panel {
+        PanelState::Note { title, date } => (title.clone(), date.clone()),
+        _ => ("Notes".to_owned(), None),
+    };
     let status = root
         .app
         .sessions
         .gv_note_status()
-        .map(|status| kit::status(&kit::Status::of(&status)));
+        .filter(|_| matches!(panel, PanelState::Note { .. }))
+        .map(|status| {
+            kit::target(
+                kit::status(&kit::Status::of(&status)).ml_auto(),
+                "Notes panel state",
+            )
+        });
+    // Let a long status move below the title and date. Only Close needs a fixed slot.
     let head = kit::h_flex()
         .gap(S)
         .child(
@@ -30,31 +41,44 @@ pub(super) fn render(
                 .gap_x(S)
                 .flex_1()
                 .min_w_0()
-                .child(kit::text(Type::Section, c.text, title))
-                .children(date.map(kit::secondary_text)),
+                .child(
+                    kit::text(Type::Section, c.text, title)
+                        .min_w_0()
+                        .max_w_full(),
+                )
+                .children(date.map(kit::secondary_text))
+                .children(status),
         )
         .child(
-            kit::IconButton::new("notes-panel-close", crate::gui::icons::CLOSE, "Close notes")
+            kit::IconButton::new("notes-panel-close", crate::gui::icons::CLOSE, "Close Notes")
                 .on_click(cx.listener(|root, _, window, cx| {
                     root.app.sessions.notes_open = false;
                     root.return_from_notes(window, cx);
                     cx.notify();
                 })),
         );
-    let body: AnyElement = match root.app.sessions.gv_panel() {
+    let body: AnyElement = match panel {
         PanelState::NoSession => kit::Message::new(kit::Tone::Info, "No session yet.")
             .action(
-                kit::Button::primary("notes-panel-new", "New session").on_click(kit::clicked(
-                    cx,
-                    |root| {
+                kit::Button::primary("notes-panel-new", "New session")
+                    .opens_form()
+                    .on_click(kit::clicked(cx, |root| {
                         root.app.sessions.gv_start_new_session();
-                    },
-                )),
+                    })),
             )
             .into_any_element(),
         PanelState::NoCurrent => kit::Message::new(
             kit::Tone::Info,
             "Choose Play on the Session page or Resume on the DM screen to open the note.",
+        )
+        .action(
+            kit::Button::secondary("notes-panel-sessions", "Open Sessions").on_click(cx.listener(
+                |root, _, _, cx| {
+                    root.app.sessions.notes_open = false;
+                    root.app.sessions.gv_show_notes();
+                    root.show_page(crate::Page::Sessions, cx);
+                },
+            )),
         )
         .into_any_element(),
         PanelState::Note { .. } => {
@@ -79,7 +103,6 @@ pub(super) fn render(
         .p(M)
         .bg(c.page)
         .child(head)
-        .children(status)
         .child(kit::rule().my(S))
         .child(div().flex_1().min_h_0().child(body))
         .children(footer::section(footer))

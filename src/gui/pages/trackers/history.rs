@@ -2,7 +2,7 @@
 //! `src/trackers/history.rs`). World's reader calls `render` under the note and `footer` in its
 //! pane's footer. Each tracker and each day mark of the note has a folded section with its entries
 //! in the ledger's order (a tracker's says its start value first); a row with another session's
-//! stamp has `Remove` in its menu, whose result and one Undo stand in the footer.
+//! stamp has `Delete entry` in its menu, whose result and one Undo stand in the footer.
 #![allow(dead_code, reason = "World’s reader of a house rule note calls these")]
 use super::{TrackerFault, fault_message, focused_heading, measure};
 use crate::design::outcome::{Messages, PaneFrame};
@@ -52,7 +52,7 @@ thread_local! {
 /// What a press in the history's footer asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HistoryPress {
-    /// `Undo remove …`: the last Remove, by its line's ticket.
+    /// `Undo delete …`: the last deletion, by its line's ticket.
     UndoRemove,
 }
 
@@ -133,12 +133,15 @@ pub(crate) fn render(
     let played = trackers.played;
     for (key, name, start) in sections {
         let rows = trackers.history_rows(&key);
-        let toggle = (id, key.clone());
+        let toggle = (host, id, key.clone());
         let heading = host.id(ElementId::Name(
             format!("tracker-history-{id}-{key}").into(),
         ));
         let focus = kit::focus::own_stop(&heading, window, cx);
-        let reveal = (jump.as_ref() == Some(&toggle)).then(|| {
+        let reveal = (jump
+            .as_ref()
+            .is_some_and(|(note, member)| *note == id && member == &key))
+        .then(|| {
             root.pages.trackers.history_open.insert(toggle.clone());
             window.focus(&focus, cx);
             kit::reveal::Align::Top
@@ -154,14 +157,11 @@ pub(crate) fn render(
             cx.listener(move |root, _, _, cx| {
                 let open = &mut root.pages.trackers.history_open;
                 if open.remove(&toggle) {
-                    // Closed (in both readers, which share the open flag): its visible ranges
-                    // end with it.
-                    let (note, member) = &toggle;
                     root.pages
                         .trackers
                         .history_shown
                         .borrow_mut()
-                        .retain(|(_, shown, key), _| shown != note || key != member);
+                        .remove(&toggle);
                 } else {
                     open.insert(toggle.clone());
                 }
@@ -186,7 +186,20 @@ pub(crate) fn render(
         let shown = shown.start.min(rows.len())..shown.end.min(rows.len());
         let built: Vec<AnyElement> = rows[shown.clone()]
             .iter()
-            .map(|row| history_row(row, id, played, window, cx))
+            .enumerate()
+            .map(|(offset, row)| {
+                let stamp = row.entry.session;
+                let start = offset == 0 || rows[shown.start + offset - 1].entry.session != stamp;
+                let session = start.then(|| match stamp {
+                    Some(_) if stamp == played => "This session".to_owned(),
+                    Some(session) => root.app.sessions.gv_note_of(session).map_or_else(
+                        || format!("Session {session}"),
+                        |note| format!("Session {}", note.number),
+                    ),
+                    None => "No session".to_owned(),
+                });
+                history_row(row, session, id, played, window, cx)
+            })
             .collect();
         column = column.child(rows_in_view(
             rows.len(),
@@ -259,10 +272,11 @@ fn near_view(
     first.min(last)..last
 }
 
-/// One history row: its words, its value, and its menu with `Remove` (off for a row of the
+/// One history row: its words, its value, and its menu with `Delete entry` (off for a row of the
 /// session being played).
 fn history_row(
     row: &Row,
+    session: Option<String>,
     id: uuid::Uuid,
     played: Option<uuid::Uuid>,
     window: &mut Window,
@@ -283,7 +297,8 @@ fn history_row(
             .density(Density::Read),
     )
     .item(
-        kit::MenuItem::new("Remove")
+        kit::MenuItem::new("Delete entry")
+            .removal()
             .blocked((!removable).then_some(REMOVE_PLAYED))
             .on_click(kit::clicked(cx, move |root| {
                 root.app.trackers.remove(id, &entry);
@@ -301,6 +316,14 @@ fn history_row(
     kit::h_flex()
         .gap(S)
         .h(Density::Read.control())
+        .children(session.map(|session| {
+            kit::secondary_text(session.clone())
+                .id(row_id("session"))
+                .max_w(measure::width(window, Type::Small, "This session"))
+                .flex_none()
+                .truncate()
+                .tooltip(kit::tooltip::tip(session.into()))
+        }))
         .child(words)
         .children(row.value.map(|value| {
             let value = value.to_string();
@@ -316,7 +339,7 @@ fn history_row(
 }
 
 /// The reader's footer messages of the history of `note` (`history::footer`): why the last
-/// Remove or its Undo wrote nothing, and the last Remove with `Undo remove`.
+/// Delete or its Undo wrote nothing, and the last deletion with `Undo delete`.
 pub(crate) fn footer(
     root: &mut SplatRoot,
     note: uuid::Uuid,

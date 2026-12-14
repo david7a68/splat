@@ -111,11 +111,26 @@ struct Words {
     sentences: BTreeSet<String>,
 }
 
+/// A cursor is a row's sort key. Navigation never walks the preceding pages.
+pub type Requested = (Reverse<usize>, String);
+
+#[derive(Default)]
+pub struct ProblemPages {
+    pub dates: usize,
+    pub requests: Option<Requested>,
+    pub notes: [usize; 2],
+    pub phrases: [String; 2],
+}
+
 impl Checks {
     pub fn wanted(&self) -> impl ExactSizeIterator<Item = (&str, usize, &[usize])> {
         self.wanted
             .iter()
             .map(|((Reverse(count), name), pages)| (name.as_str(), *count, pages.as_slice()))
+    }
+
+    pub fn requests(&self) -> &OrdMap<Requested, Vec<usize>> {
+        &self.wanted
     }
 
     pub fn problems(&self) -> usize {
@@ -254,7 +269,10 @@ impl Checks {
                 open_box: None,
             };
             if line.task == Some(true) {
-                resolved.push(found(line.words()));
+                resolved.push(Found {
+                    open_box: line.open_box.clone(),
+                    ..found(line.words())
+                });
             } else if line.task == Some(false) {
                 questions.push(Found {
                     open_box: line.open_box.clone(),
@@ -407,6 +425,12 @@ pub fn tick_file(text: &str, at: usize, question: &str, done: bool) -> Option<St
     decide_file(text, at, question, "", done)
 }
 
+/// A resolved box may use either letter case. Preserve that choice for Undo.
+pub fn reopening(line: &str) -> bool {
+    line.split_once('[')
+        .is_some_and(|(_, rest)| rest.starts_with("x]") || rest.starts_with("X]"))
+}
+
 /// The decision stays on the original task. Undo verifies the decision as well as the box.
 pub fn decide_file(
     text: &str,
@@ -418,7 +442,11 @@ pub fn decide_file(
     if answer.contains(['\r', '\n']) {
         return None;
     }
-    let mut decided = crate::session_notes::ticked(question, true);
+    let reopen = reopening(question);
+    if reopen && !answer.is_empty() {
+        return None;
+    }
+    let mut decided = crate::session_notes::ticked(question, !reopen);
     if !answer.is_empty() {
         let visible = super::lines::visible(&decided);
         let end = visible.trim_end();
@@ -447,10 +475,11 @@ pub fn decide_file(
     }
     out.extend(lines);
     // The saved lines can still be the prefix of a longer task after an outside edit.
-    // Check the open side of the edit for both Answer and Undo.
-    let open = if done { body } else { &out[front.len()..] };
-    super::lines::lines(open, "", &Default::default())
+    // Check the original side for Tick, Answer, Reopen and all their Undos.
+    let original = if done { body } else { &out[front.len()..] };
+    super::lines::lines(original, "", &Default::default())
         .into_iter()
+        .filter(|line| line.task == Some(reopen))
         .filter_map(|line| line.open_box)
         .any(|(number, words)| number == at && words == question)
         .then_some(out)
@@ -583,6 +612,14 @@ mod tests {
         assert_eq!(
             ticked,
             file.replacen("- [ ] Who rules it now?", "- [x] Who rules it now?", 1)
+        );
+        let checked = line.replacen("[ ]", "[X]", 1);
+        let capital = file.replacen(&line, &checked, 1);
+        let reopened = decide_file(&capital, at, &checked, "", true).expect("reopen");
+        assert_eq!(reopened, file);
+        assert_eq!(
+            decide_file(&reopened, at, &checked, "", false).as_ref(),
+            Some(&capital)
         );
         // An unrelated edit of the note after the tick stays when Undo opens the box again.
         let edited = format!("{ticked}- More words.\n");

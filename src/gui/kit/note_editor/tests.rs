@@ -227,9 +227,12 @@ impl super::LinkSource for TestLinks {
         _: &mut gpui::App,
     ) -> Result<super::NewNote, String> {
         match made {
-            super::Made::Note(name) => Ok(super::NewNote {
-                link: format!("[[{name}]]"),
-                made: super::Made::Note(name),
+            super::Made::Note { name, shown } => Ok(super::NewNote {
+                link: match &shown {
+                    Some(label) if label != &name => format!("[[{name}|{label}]]"),
+                    _ => format!("[[{name}]]"),
+                },
+                made: super::Made::Note { name, shown },
             }),
             super::Made::Npc(_) | super::Made::Storyline { .. } => {
                 Err("No World in a test.".to_owned())
@@ -238,7 +241,7 @@ impl super::LinkSource for TestLinks {
     }
 
     fn make(&self, new: &super::NewNote, _: &mut gpui::App) -> Result<super::MadeFile, String> {
-        let super::Made::Note(name) = &new.made else {
+        let super::Made::Note { name, .. } = &new.made else {
             return Err("No World in a test.".to_owned());
         };
         if self.created.borrow().contains(name) {
@@ -275,6 +278,10 @@ impl super::LinkSource for TestLinks {
             embed: format!("![[{name}]]"),
             made: Some(made),
         })
+    }
+
+    fn npc_destination(&self, _: &str) -> Result<String, String> {
+        Err("No tables in a test.".to_owned())
     }
 
     fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
@@ -1479,6 +1486,17 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
         after - data <= f32::from(Type::Prose.line_px()) * 2.0 + 1.0,
         "one line, and the blank line after it: {data} then {after}"
     );
+    pair.reset_note_at(&mut shell, words, words.find("\n\n").unwrap() + 1);
+    shell.press("down");
+    shell.settle();
+    assert!(
+        pair.note_selection(&mut shell).start >= words.find("\n\nAfter").unwrap(),
+        "Down crosses the managed data"
+    );
+    assert!(
+        !shell.has_text(|text| text.contains("hp: 12")),
+        "Down leaves managed data folded"
+    );
     let inside = words.find("hp: 12").unwrap();
     pair.reset_note_at(&mut shell, words, inside);
     let seat = shell.inspect(|cx| pair.note.model(cx, |model| model.seat().unwrap().range()));
@@ -1721,7 +1739,7 @@ pub(crate) fn controls_art(shell: &mut Shell) -> tempfile::TempDir {
 
 /// R1 in a host: each control of `controls_note` in `note`, pressed, held past a long press's
 /// time and released, acts as a click does. The task box ticks; the Roll button rolls (`rolls`:
-/// the host draws it; Lookup draws the marker as a managed line); the figure opens full size;
+/// the host draws it; Lookup keeps only the table in view); the figure opens full size;
 /// the note link follows (the caller checks where it went).
 pub(crate) fn long_presses_act(shell: &mut Shell, note: &NoteHandle, rolls: bool) {
     use crate::gui::harness::MouseInput::{Down, Up};
@@ -1749,8 +1767,12 @@ pub(crate) fn long_presses_act(shell: &mut Shell, note: &NoteHandle, rolls: bool
         );
     } else {
         assert!(
-            shell.has_text(|words| words.contains("Splat rolls")),
-            "the host draws the roll marker as a managed line"
+            shell.inspect(|cx| note
+                .read(cx)
+                .words
+                .contains("<!-- splat:rolls key=gate_check dice=1d20 -->"))
+                && !shell.has_text(|words| words.contains("Splat rolls")),
+            "the roll marker stays in the source without adding a line before the table"
         );
     }
     hold(shell, "Watchtower");
@@ -2154,14 +2176,15 @@ fn stale_frames(shell: &mut Shell) {
             ),
         ),
         ("ctrl-a", (0..DRAG_NOTE.len(), "Q".to_owned())),
-        // Keys that set no selection: the drag goes on, and the release keeps its selection.
+        // Escape drops the selection at its active end. The release must not restore it.
         (
             "escape",
             (
-                gate..gate + 4,
-                format!("{}Q{}", &DRAG_NOTE[..gate], &DRAG_NOTE[gate + 4..]),
+                gate + 4..gate + 4,
+                format!("{}Q{}", &DRAG_NOTE[..gate + 4], &DRAG_NOTE[gate + 4..]),
             ),
         ),
+        // Copy leaves the selected bytes in place.
         (
             "ctrl-c",
             (
@@ -2192,6 +2215,11 @@ fn stale_frames(shell: &mut Shell) {
             "the drag over gate"
         );
         shell.press(key);
+        assert_eq!(
+            pair.note_selection(shell),
+            wanted.0,
+            "S2: {key} during the hold"
+        );
         shell.mouse(Up, to, none);
         assert_eq!(
             pair.note_selection(shell),
@@ -2648,12 +2676,17 @@ fn drags(shell: &mut Shell) {
         ended(shell, anchor, head),
         "R2: a quick drag from a drawn word"
     );
-    // A right press in the open text is the text area's: its menu opens at the pressed byte.
+    // A right press in the open text opens the editor menu at the pressed byte.
     pair.reset_note_at(shell, DRAG_NOTE, 0);
     let at = spot(shell, 6);
     mouse_batch(shell, Right, &[(Down, at), (Up, at)]);
-    let menu = shell.inspect(|cx| note.input(cx).read(cx).context_menu_offset());
-    assert!(menu.is_some(), "a right press opens the text area's menu");
+    shell.expect_unclipped("Paste");
+    shell.expect_unclipped("Select all");
+    assert_eq!(
+        pair.note_selection(shell),
+        6..6,
+        "the menu is for the pressed byte"
+    );
     shell.press("escape");
     // A press in the open text brings the keyboard back from another control.
     pair.reset_note_at(shell, DRAG_NOTE, 0);
@@ -6431,11 +6464,21 @@ fn random_walk(
                 }
                 Walk::TabAway => {
                     // The note's Escape, then Tab, leaves it (Tab alone nests a list item); the
-                    // plain editor's keyboard leaves by a focus elsewhere.
+                    // plain editor has no Escape action, so model its collapse at the
+                    // active end from the plain editor's own selection before leaving.
                     match which {
                         Which::Note => shell.press("escape tab"),
                         Which::Plain => {
-                            shell.update(|root, window, cx| window.focus(&root.focus, cx));
+                            shell.update(|root, window, cx| {
+                                let (range, reversed) = plain.selected(cx);
+                                if !range.is_empty() {
+                                    plain.set_caret(
+                                        if reversed { range.start } else { range.end },
+                                        cx,
+                                    );
+                                }
+                                window.focus(&root.focus, cx);
+                            });
                         }
                     }
                     shell.update(move |_, window, cx| match which {
@@ -8978,7 +9021,9 @@ fn tint_oracle(
             }
         };
         match () {
-            () if lone && (text.trim().is_empty() || text.starts_with("<!--")) => {
+            // A folded comment has one visible mark for its whole source.
+            () if lone && text.starts_with("<!--") => whole(line.clone(), &mut boxes),
+            () if lone && text.trim().is_empty() => {
                 if line.end < words.len() && holds(line.end) {
                     boxes.push((top, x, Some(x), height, true));
                 }
@@ -10619,22 +10664,20 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
         "a press in the open block keeps the window's text selection from starting"
     );
     shell.mouse(Up, at, none);
-    // (state.rs:3027, 3071) The right button is the text area's: a right press outside the
+    // (state.rs:3027, 3071) The editor follows the text area: a right press outside the
     // selection moves the caret there, one inside keeps it, and the menu opens at the release.
     for (name, at, kept) in [("outside", 13, 13..13), ("inside", 6, 4..8)] {
         pair.reset(&mut shell, Which::Note, words, 4..8, false);
         let point = place(&mut shell, at);
-        let menu =
-            |shell: &mut Shell| shell.inspect(|cx| note.input(cx).read(cx).context_menu_offset());
-        let before = menu(&mut shell);
         shell.pointer_batch(vec![Down.event(point, none, gpui::MouseButton::Right)]);
-        if before.is_none() {
-            assert!(menu(&mut shell).is_none(), "{name}: no menu at the press");
-        }
+        shell.expect_no_target("Paste", "no menu at the press");
         shell.pointer_batch(vec![Up.event(point, none, gpui::MouseButton::Right)]);
-        assert!(
-            menu(&mut shell).is_some(),
-            "{name}: the menu opens at the release"
+        shell.expect_unclipped("Paste");
+        shell.expect_unclipped("Select all");
+        assert_eq!(
+            shell.has_target("Copy"),
+            !kept.is_empty(),
+            "{name}: actions match the selection"
         );
         assert_eq!(
             pair.note_selection(&mut shell),
@@ -10793,7 +10836,7 @@ fn the_link_picker() {
     assert_eq!(
         rows(&mut shell, &pair),
         Some(3),
-        "two notes of one name are two rows, after Create"
+        "two notes of one name are two rows, then Create"
     );
     let names = crate::gui::kit::probe::names();
     let bran = |folder: &str| {
@@ -10961,6 +11004,7 @@ fn the_link_picker() {
     shell.type_text("[[Brook Mill");
     shell.press("enter");
     assert_eq!(words(&pair), "[[Ash Tower]] and [[Brook Mill]]");
+    shell.click("Earlier additions (1)");
     shell.click("Undo add “Ash Tower”");
     assert_eq!(
         words(&pair),
@@ -11109,6 +11153,9 @@ fn the_link_picker() {
         !says(&mut shell, "so nothing was added"),
         "a new paste or drop ends the line that said why the last went in as nothing"
     );
+    // Each of the two earlier pastes also keeps its files after text Undo.
+    shell.click("Earlier additions (6)");
+    shell.scroll_into_view("Undo add “Ford.png”");
     shell.click("Undo add “Ford.png”");
     assert_eq!(
         words(&pair),
@@ -11255,7 +11302,8 @@ fn the_link_picker() {
         Some(3),
         "Create and both suggestions"
     );
-    shell.press("down down enter");
+    // With no row selected, Down reaches the first suggestion. Create is last.
+    shell.press("down enter");
     assert_eq!(words(&pair), "At [[Creatures/Dust Mephit|dusk]]");
     // The search words and the shown words are two values: the DM searches `bran` for `the
     // smith`; the words shown keep every letter.
@@ -11353,7 +11401,10 @@ fn table_cells_in_a_note() {
     let original = "Before\n\n\n\nAfter";
     pair.reset_note_at(&mut shell, original, 8);
     shell.type_text("/");
-    shell.type_text("4x3");
+    shell.type_text("4x");
+    assert!(shell.shows_text("Type the number of columns."));
+    assert!(!shell.shows_text("Insert table"));
+    shell.type_text("3");
     shell.capture("note-table__01-size__1200x800");
     shell.press("enter");
     let blank =
@@ -11468,6 +11519,36 @@ fn table_cells_in_a_note_with_the_mouse() {
         assert_eq!(active(&mut shell), Some((1, 2)));
         shell.capture(&format!("note-table__06-styled__{width}x800"));
         shell.press("ctrl-z ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), words);
+        for (action, removed) in [("Delete row", "First"), ("Delete column", "Post")] {
+            shell.click_at(gate);
+            shell.press("shift-f10");
+            shell.expect_unclipped(action);
+            shell.click(action);
+            let now = pair.note_text(&mut shell);
+            assert!(!now.contains(removed) && !now.contains("North gate"));
+            assert!(now.contains("Torch"), "unrelated cells stay");
+            shell.press("ctrl-z");
+            assert_eq!(
+                pair.note_text(&mut shell),
+                words,
+                "Undo {action} restores exact bytes"
+            );
+        }
+        shell.click_at(gate);
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("North\nRoad".into()))
+        });
+        shell.press("end ctrl-v");
+        assert!(shell.shows_text("A cell holds one line."));
+        assert_eq!(pair.note_text(&mut shell), words, "wait for a choice");
+        shell.expect_unclipped("Edit table as source");
+        shell.click("Paste as one line");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            words.replace("North gate", "North gateNorth Road")
+        );
+        shell.press("ctrl-z");
         assert_eq!(pair.note_text(&mut shell), words);
         shell.click_at(gate);
         shell.press("shift-f10");
@@ -11675,6 +11756,27 @@ fn note_link_and_selection_menus() {
         assert_eq!(pair.note_selection(&mut shell), 9..13);
 
         let dusk = words.find("dusk").unwrap();
+        pair.reset_note_at(&mut shell, words, dusk);
+        shell.press("ctrl-b");
+        assert!(shell.shows_text("Bold"));
+        shell.press("ctrl-i");
+        assert!(shell.shows_text("Bold and italic"));
+        shell.press("right");
+        assert!(!shell.shows_text("Bold and italic"));
+        for pointer in [false, true] {
+            if pointer {
+                let at = line(&mut shell, dusk + 2).center();
+                right(&mut shell, at);
+            } else {
+                shell.press("shift-f10");
+            }
+            shell.expect_unclipped("Paste");
+            shell.expect_unclipped("Select all");
+            shell.press("escape");
+        }
+        shell.press("ctrl-a ctrl-b");
+        assert!(shell.shows_text("Select words in one paragraph."));
+        assert_eq!(pair.note_text(&mut shell), words);
         pair.reset(&mut shell, Which::Note, words, dusk..dusk + 4, false);
         let middle = line(&mut shell, dusk + 2);
         right(&mut shell, middle.center());
@@ -11694,7 +11796,7 @@ fn note_link_and_selection_menus() {
             "Cut",
             "Copy",
             "Paste",
-            "Select All",
+            "Select all",
         ] {
             shell.expect_unclipped(action);
         }
@@ -11722,6 +11824,12 @@ fn note_link_and_selection_menus() {
             "Toggle italic",
             "Link the selected words to a note",
             "Follow the link at the caret",
+            "Switch between Source and Formatted throughout this editor",
+            "Move a list item one level in",
+            "Move a list item one level out",
+            "Clear the selection. Press Tab next to leave the note",
+            "Find a note to link",
+            "Paste as plain text",
         ] {
             assert!(shell.shows_text(command), "{command} is in F1");
         }
@@ -11816,6 +11924,13 @@ fn spelling_in_drawn_words_and_source() {
         shell.press("shift-f10");
         shell.expect_bounds("Insert row below", "cell actions remain available");
         shell.expect_bounds("bridge", "cell suggestions");
+        let add = shell.expect_bounds("Add to campaign words", "the spelling group");
+        let insert = shell.expect_bounds("Insert row above", "the table group");
+        let below = shell.expect_bounds("Insert row below", "the next action");
+        assert!(
+            insert.top() - add.bottom() > below.top() - insert.bottom(),
+            "a rule separates spelling from table actions"
+        );
         shell.capture(&format!("note-spelling__cell__{width}x800"));
         shell.press("escape");
         let wrapped = "W".repeat(60);

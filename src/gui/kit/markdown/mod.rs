@@ -431,7 +431,10 @@ fn block_rows(block: &Block) -> BlockRows {
         | Block::Heading(_)
         | Block::Anchor(_) => BlockRows::None,
         Block::Section { .. } => BlockRows::OneRow,
-        Block::Blank | Block::Hidden { .. } => BlockRows::SourceLines(source::Look::Blank),
+        Block::Hidden { comment: true } => BlockRows::OneRow,
+        Block::Blank | Block::Hidden { comment: false } => {
+            BlockRows::SourceLines(source::Look::Blank)
+        }
         Block::Rule { .. } => BlockRows::SourceLines(source::Look::Whole),
         // A managed block is drawn as one line, however many lines its source has.
         Block::Figures(..) | Block::Managed(_) | Block::Embed(_) => BlockRows::OneRow,
@@ -535,6 +538,11 @@ impl Markdown {
     pub fn row_words(mut self, muted: bool) -> Self {
         self.mode = Mode::Row { muted };
         self.measure = None;
+        self
+    }
+
+    pub(super) fn prose_width(mut self, width: Pixels) -> Self {
+        self.measure = Some(width);
         self
     }
 
@@ -745,7 +753,7 @@ impl Markdown {
     }
 
     /// The headings that fold in a note (`HeadingFolds`): each heading of the note's own words
-    /// with words under it draws a fold control at its row's right, and the rows of a section
+    /// with words under it draws a fold control beside its title, and the rows of a section
     /// the caller hides take no room. The blocks, the controls, the find and the jumps keep the
     /// whole note: a fold only hides rows. The hidden sections are compared by their revision.
     pub(crate) fn heading_folds(mut self, folds: HeadingFolds) -> Self {
@@ -1136,6 +1144,7 @@ struct Prepared {
     #[cfg(test)]
     checked_text: std::cell::Cell<Vec<gpui::TextLayout>>,
     copy: Option<Rc<select::Document>>,
+    copied_roll: Option<super::Copied<(ControlId, String)>>,
     /// The words the blocks were made from, and their generation.
     words_from: KeptWords,
     /// What the words were resolved against.
@@ -2364,6 +2373,11 @@ impl RenderOnce for Markdown {
         // with another entry in this reader, a figure that went closes its viewer, and the
         // keyboard goes back to the reader (the window root's fallback when it was in it).
         let gone = kept.read(cx).viewing.as_ref().is_some_and(|viewing| {
+            // Another layer can put focus back in a draft. Drop the picture
+            // before it covers the draft or claims Escape in this same frame.
+            if !viewing.has_focus(window, cx) {
+                return true;
+            }
             let controls = &kept.read(cx).controls;
             let shown = controls.block(viewing.control).zip(controls.control(viewing.control));
             let Some((at, control)) = shown else {
@@ -2394,13 +2408,6 @@ impl RenderOnce for Markdown {
         if let Some(viewing) = kept.read(cx).viewing.clone() {
             let kept = kept.clone();
             let opener = viewing.opener.clone();
-            let dismiss: super::OnAct = {
-                let kept = kept.clone();
-                Rc::new(move |window: &mut Window, cx: &mut App| {
-                    kept.update(cx, |kept, _| kept.viewing = None);
-                    window.refresh();
-                })
-            };
             let close: super::OnAct = Rc::new(move |window: &mut Window, cx: &mut App| {
                 // The keyboard goes back to the figure: its row is the focused one, so the next
                 // frame builds it wherever the view is.
@@ -2414,7 +2421,7 @@ impl RenderOnce for Markdown {
                 window.refresh();
             });
             let id = draw.part(Part::Viewer);
-            document = document.child(viewer::viewer(id, &viewing, (close, dismiss), window, cx));
+            document = document.child(viewer::viewer(id, &viewing, close, window, cx));
         }
         document
     }
@@ -2995,10 +3002,34 @@ impl Draw {
             let source = self.source_of(at);
             let element: Option<AnyElement> = match block {
                 Block::Gap(gap) if !hidden => Some(super::gap(*gap).into_any_element()),
+                // The roll controls already identify a registered table. Its metadata
+                // stays in source and does not displace the controls after registration.
+                Block::Managed(name)
+                    if !hidden
+                        && self.on_table.is_some()
+                        && name == "Splat rolls"
+                        && matches!(self.blocks.get(at + 1), Some(Block::Blank))
+                        && matches!(self.blocks.get(at + 2), Some(Block::Table(_))) =>
+                {
+                    None
+                }
+                Block::Blank
+                    if !hidden
+                        && self.on_table.is_some()
+                        && at > 0
+                        && matches!(&self.blocks[at - 1], Block::Managed(name) if name == "Splat rolls")
+                        && matches!(self.blocks.get(at + 1), Some(Block::Table(_))) =>
+                {
+                    None
+                }
                 Block::Blank | Block::Hidden { .. } if !hidden => {
-                    let height =
-                        Type::Prose.line_px() * source.map_or(1, |block| block.line_count) as f32;
                     let comment = matches!(block, Block::Hidden { comment: true });
+                    let rows = if comment {
+                        1
+                    } else {
+                        source.map_or(1, |block| block.line_count)
+                    };
+                    let height = Type::Prose.line_px() * rows as f32;
                     let body = div().w_full().h(height).when(comment, |body| {
                         body.child(super::secondary_text(parse::COMMENT_MARK))
                     });
@@ -3057,6 +3088,25 @@ impl Draw {
                         .into_any_element(),
                 ),
                 // A typed jump to a heading lands by the rows' heights (`placed::Jump`).
+                // A stand-alone folded comment occupies one line even when its
+                // hidden source spans many. Keep the whole source as its hit target.
+                Block::Paragraph(paragraph)
+                    if !hidden
+                        && source.is_some_and(|block| block.line_count > 1)
+                        && paragraph.words.text.trim() == parse::COMMENT_MARK =>
+                {
+                    Some(
+                        self.source_block(
+                            at,
+                            &Block::Hidden { comment: true },
+                            div()
+                                .w_full()
+                                .h(Type::Prose.line_px())
+                                .child(super::secondary_text(parse::COMMENT_MARK))
+                                .into_any_element(),
+                        ),
+                    )
+                }
                 Block::Paragraph(paragraph) => {
                     if hidden && paragraph.links.is_empty() {
                         continue;
@@ -3068,6 +3118,14 @@ impl Draw {
                         && (self.mode != Mode::Dense || at + 1 != self.blocks.len());
                     let body = v_flex()
                         .when_some(self.prose_measure, |block, measure| block.max_w(measure))
+                        .when(paragraph.code_block, |body| {
+                            body.bg(colors().well)
+                                .rounded(RADIUS_CONTROL)
+                                .border_l(HAIRLINE_WIDTH)
+                                .border_r(HAIRLINE_WIDTH)
+                                .border_color(colors().rule)
+                                .px(S)
+                        })
                         .child(self.paragraph(at, paragraph, hidden, window, cx))
                         .when(own_spacing, |block| {
                             block.pb(self.spacing).child(super::gap(paragraph.after))
@@ -3448,12 +3506,20 @@ impl Draw {
         };
         let control = super::target(control, name);
         if heading {
-            // A heading's control is at its row's right, clear of its words, so they start
-            // where the open block's source does; it takes no height, so the row is as tall as
-            // its words, open or drawn.
+            // Keep the control beside the title, reserving its target even on a
+            // wrapped heading. The words start at the same edge as the input.
+            let width = match &self.blocks[at] {
+                Block::Paragraph(p) => window
+                    .text_system()
+                    .shape_line(p.words.text.clone().into(), p.size, &runs(&p.words), None)
+                    .width
+                    .ceil(),
+                _ => super::measure::width(window, Type::Section, title),
+            };
             let lift = ((line - MIN_TARGET) / 2.0).min(px(0.0));
             return div()
                 .relative()
+                .max_w(width + MIN_TARGET + S)
                 .pr(MIN_TARGET)
                 .child(words)
                 .child(div().absolute().right_0().top(lift).child(control))
@@ -3756,7 +3822,13 @@ impl Draw {
             let drawn = super::link_card::prepare(&link_id, &to, keyboard, window, cx);
             (to, drawn)
         });
+        let answer = self
+            .follow
+            .ctx
+            .clone()
+            .filter(|_| matches!(target, LinkTarget::Roll(_)));
         let press: super::OnAct = {
+            let control = focus.clone();
             let to = to.clone();
             let target = target.clone();
             let handlers = self.follow.clone();
@@ -3767,6 +3839,12 @@ impl Draw {
                     file: file.as_ref(),
                     entry: entry.as_ref(),
                 };
+                if handlers.on_target.is_none()
+                    && matches!(target, LinkTarget::Roll(_))
+                    && let Some(ctx) = handlers.ctx.as_ref()
+                {
+                    super::roll_link::pressed(ctx, &control);
+                }
                 follow(&target, to.as_ref(), from, &handlers, window, cx);
             })
         };
@@ -3850,7 +3928,10 @@ impl Draw {
                             stop_row.report();
                             element = element.track_focus(&focus);
                         }
-                        element = element.role(gpui::Role::Link).aria_label(name.clone());
+                        element = element
+                            .role(gpui::Role::Link)
+                            .aria_label(name.clone())
+                            .children(super::roll_link::result(answer.as_ref(), &focus));
                         let element = super::target(element, words.clone());
                         // The harness sees which link shows the ring (`Focus: <words>`).
                         if ring {
@@ -3909,11 +3990,13 @@ impl Draw {
                     let kept = self.kept.clone();
                     let viewing = (path.clone(), name.clone(), focus.clone());
                     move |window: &mut Window, cx: &mut App| {
-                        let viewing = viewer::Viewing::new(
+                        let viewing = viewer::Viewing::open(
                             viewing.0.clone(),
                             viewing.1.clone(),
                             viewing.2.clone(),
                             id,
+                            window,
+                            cx,
                         );
                         kept.update(cx, |kept, _| kept.viewing = Some(viewing));
                         window.refresh();
@@ -4027,18 +4110,29 @@ impl Draw {
                 crate::roll_table::matched_in(ctx, self.roll_reader(control), &rolls.marker.key)
             });
         let recorder = self.recorder(at);
-        let mut block = v_flex().w_full().child(super::target(
-            div().child(table::draw(
-                (self.part(Part::Table(at)), at),
-                table,
-                laid,
-                matched,
-                recorder.as_ref().zip(self.source_of(at)),
-                (self.table_editor.as_ref(), area, self.spelling.is_some()),
-                (window, cx),
-            )),
-            TABLE,
-        ));
+        let mut block = v_flex()
+            .w_full()
+            .when_some(
+                self.prose_measure.filter(|_| {
+                    self.mode != Mode::Tile
+                        && self.table_editor.is_none()
+                        && !laid.scrolls
+                        && laid.grid.is_none()
+                }),
+                |block, measure| block.max_w(measure.max(laid.width)),
+            )
+            .child(super::target(
+                div().child(table::draw(
+                    (self.part(Part::Table(at)), at),
+                    table,
+                    laid,
+                    matched,
+                    recorder.as_ref().zip(self.source_of(at)),
+                    (self.table_editor.as_ref(), area, self.spelling.is_some()),
+                    (window, cx),
+                )),
+                TABLE,
+            ));
         // A marked table has its Roll unless the preparation refused its control
         // (`parse::Controls::at`).
         match (table.roll(), table.control) {
@@ -4165,15 +4259,28 @@ impl Draw {
             });
         let result_acts = result.as_ref().filter(|_| rolled).map(|result| {
             let words = result.clone();
-            let copy = super::Button::quiet(self.part(Part::Copy(id)), "Copy")
-                .density(Density::Read)
-                .name(format!(
-                    "Copy the roll on {}",
-                    crate::design::reader::human_label(&marker.key)
-                ))
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(words.clone()));
-                });
+            let copied = self
+                .kept
+                .read(cx)
+                .copied_roll
+                .as_ref()
+                .and_then(super::Copied::owner)
+                .is_some_and(|(owner, copied)| *owner == id && copied == result);
+            let kept = self.kept.clone();
+            let copy = super::Button::quiet(
+                self.part(Part::Copy(id)),
+                if copied { "Copied" } else { "Copy" },
+            )
+            .reserve_label("Copied")
+            .density(Density::Read)
+            .name(format!(
+                "Copy the roll on {}",
+                crate::design::reader::human_label(&marker.key)
+            ))
+            .on_click(move |_, window, cx| {
+                let receipt = super::Copied::write((id, words.clone()), words.clone(), window, cx);
+                kept.update(cx, |kept, _| kept.copied_roll = Some(receipt));
+            });
             let log = self.on_table.clone().map(|on_table| {
                 let words = result.clone();
                 super::Button::quiet(self.part(Part::Log(id)), "Add to Log")
@@ -4411,7 +4518,7 @@ pub(crate) const FOCUSED: &str = "Focus: ";
 pub(crate) const YOUR_ROLL: &str = "Your roll";
 
 /// The harness's name for a roll table's result line.
-pub(crate) const ROLL_RESULT: &str = "Roll result";
+pub(crate) const ROLL_RESULT: &str = "Table roll result";
 
 /// The act under a table that rolls with no marker: it writes the marker, so loot, journeys
 /// and the NPC generator can roll the table by its key.

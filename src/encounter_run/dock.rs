@@ -1,7 +1,33 @@
 //! What the run's dock reads (the GPUI dock is `gui::pages::run::dock`): the last roll beside
 //! the dice field, and the words while several rows are targets.
 use super::{Command, Run};
-use crate::design::icons;
+
+/// Only the most recent standalone roll can be offered again. An actor's
+/// result is never the result of an expression typed by the DM.
+#[derive(Clone, Debug)]
+pub(super) enum StandaloneRoll {
+    Dice(crate::rolls::Rolled),
+    Card {
+        key: String,
+        roll: crate::rolls::Rolled,
+    },
+}
+
+/// A participant's draft and the reason the last attempt to add it failed.
+#[derive(Clone, Debug, Default)]
+pub struct EffectField {
+    pub words: String,
+    pub focus: bool,
+    pub error: Option<String>,
+}
+
+impl EffectField {
+    pub fn edit(&mut self, words: &str) {
+        self.words = words.to_owned();
+        self.focus = false;
+        self.error = None;
+    }
+}
 
 /// What the DM typed in Amount, read once (`Amount::read`). A leading sign is the verb.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +119,7 @@ impl Amount {
             (Self::Damage(n), Press::Enter | Press::Damage) => Ok((Act::Damage, n)),
             (Self::SetHp(n), Press::Enter | Press::ShiftEnter) => Ok((Act::SetHp, n)),
             (Self::Heal(n), _) => Err(format!(
-                "+{n} heals. Press Enter or Heal, or type the amount without a sign."
+                "+{n} heals. Press Enter or choose Heal, or type the amount without a sign."
             )),
             (Self::Damage(n), _) => Err(format!(
                 "\u{2212}{n} deals damage. Press Enter or Damage, or type the amount without a sign."
@@ -146,9 +172,13 @@ impl Run {
                 self.focus_amount = true;
             }
             Ok((act, amount)) => {
-                self.amount_refused = None;
                 let command = self.amount_command(amount, act);
-                self.run_command(command);
+                if let Err(reason) = self.apply(command) {
+                    self.amount_refused = Some((self.amount.clone(), reason));
+                    self.focus_amount = true;
+                    return;
+                }
+                self.amount_refused = None;
                 self.amount.clear();
                 self.clear_targets();
                 self.follow_with_keyboard();
@@ -164,34 +194,68 @@ impl Run {
             .map(|(_, reason)| reason.as_str())
     }
 
+    /// A number the DM typed can precede the choice of targets. A roll belongs to
+    /// the targets it was made for. Beside Lookup a click starts a fresh number.
+    pub(super) fn changed_targets(&mut self) {
+        self.amount_refused = None;
+        if self.lookup_open || self.amount_source != super::rolling::AmountSource::Typed {
+            self.amount.clear();
+        }
+    }
+
+    /// Only the reference card and its compact version already show the armed
+    /// action. The other panels need the full instruction beside Amount.
+    pub fn target_hint(&self, panel: super::Panel) -> Option<String> {
+        let set = self.amount.trim_start().starts_with('=');
+        if self.also.is_empty() {
+            return set.then(|| "Enter sets current HP.".to_owned());
+        }
+        let count = self.also.len() + 1;
+        Some(if set {
+            format!("Enter sets current HP on {count} targets.")
+        } else if self.amount.trim_start().starts_with('+') {
+            format!("Enter heals {count} targets.")
+        } else {
+            let share = if self.lookup_open {
+                "Click a mark for half or full damage."
+            } else {
+                "H halves one share."
+            };
+            if panel == super::Panel::Reference && self.save_caster().is_some() {
+                share.to_owned()
+            } else {
+                format!("{count} targets. Enter deals damage. {share}")
+            }
+        })
+    }
+
     /// The dice field's last roll: its total and its Log line.
     /// The last roll beside the dice, as its total, its hover and its accessible name: a
     /// recharge's while its act is the newest (X4), named by its participant and effect; else
     /// the dice field's.
     pub fn dock_roll(&self) -> Option<(i64, String, String)> {
-        match (self.recharge_result(), &self.dock_roll) {
+        match (self.recharge_result(), &self.standalone) {
             (Some(recharged), _) => Some((
                 recharged.die,
                 recharged.words.clone(),
                 recharged.name.clone(),
             )),
-            (None, rolled) => rolled.as_ref().map(|rolled| {
-                (
-                    rolled.total,
-                    rolled.line(),
-                    format!("Rolled {}", rolled.total),
-                )
-            }),
+            (None, Some(StandaloneRoll::Dice(rolled))) => Some((
+                rolled.total,
+                rolled.line(),
+                format!("Rolled {}", rolled.total),
+            )),
+            _ => None,
         }
     }
-}
 
-/// The dock's words while several rows are targets: the mark the rows paint, and what it does.
-pub fn target_hint() -> String {
-    format!(
-        "Press a target’s {} to give it half, rounded down.",
-        icons::OK
-    )
+    pub fn card_roll(&self) -> Option<&crate::rolls::Rolled> {
+        let StandaloneRoll::Card { key, roll } = self.standalone.as_ref()? else {
+            return None;
+        };
+        let actor = self.state.participants.get(self.panel_row())?;
+        (&actor.key == key).then_some(roll)
+    }
 }
 
 #[cfg(test)]
@@ -282,5 +346,58 @@ mod tests {
         );
         run.amount = "+".into();
         assert_eq!(run.amount_refusal(), None);
+
+        // Select after typing, then include a target whose maximum refuses the edit.
+        run.select(2);
+        run.edit_amount("7".into());
+        run.select(0);
+        run.toggle_target(1);
+        assert_eq!(run.amount, "7");
+        run.toggle_key_row_half();
+        assert!(run.takes_half(0));
+        run.edit_amount("+5".into());
+        assert_eq!(
+            run.target_hint(run.panel).as_deref(),
+            Some("Enter heals 2 targets.")
+        );
+        assert!(!run.can_toggle_half(0));
+        let blocked = run.state.participants[1].shown_name();
+        run.state.participants[1]
+            .set_health(Some(8), Some(8))
+            .unwrap();
+        run.edit_amount("=9".into());
+        assert_eq!(
+            run.target_hint(run.panel).as_deref(),
+            Some("Enter sets current HP on 2 targets.")
+        );
+        let targets = run.targets();
+        assert_eq!(targets.len(), 2);
+        run.use_amount(Press::Enter);
+        assert_eq!(run.amount, "=9");
+        assert_eq!(run.targets(), targets);
+        assert!(run.halved.contains(&0));
+        assert_eq!(run.history.len(), steps);
+        assert_eq!(hp(&run, 0), Some(start - 5));
+        assert_eq!(
+            run.amount_refusal(),
+            Some(format!("{blocked} needs 0 to 8 HP.").as_str())
+        );
+        run.toggle_target(1);
+        assert_eq!(run.amount_refusal(), None);
+        assert_eq!(run.amount, "=9");
+        run.use_amount(Press::Enter);
+        assert_eq!(hp(&run, 0), Some(9));
+        assert!(run.amount.is_empty());
+        run.offer_for_test(6);
+        run.take_hit_offer();
+        run.select(2);
+        assert!(
+            run.amount.is_empty(),
+            "offered damage belonged to the first row"
+        );
+        run.edit_amount("5".into());
+        run.lookup_open = true;
+        run.select(1);
+        assert!(run.amount.is_empty(), "a new number beside Lookup");
     }
 }

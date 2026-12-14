@@ -29,7 +29,14 @@ impl CombatSync {
         }
     }
 
-    /// `Check now`: the next read starts at once.
+    /// After a failed read, show the actual retry interval until the next read starts.
+    pub fn retry_in(&self) -> Option<u64> {
+        self.error.as_ref()?;
+        let remaining = self.next?.checked_duration_since(Instant::now())?;
+        Some(remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0))
+    }
+
+    /// `Read now`: the next read starts at once.
     pub fn check_now(&mut self) {
         self.refresh_only = true;
         self.next = None;
@@ -124,19 +131,40 @@ impl CombatSync {
             _ => None,
         };
         let mut slots = Vec::new();
-        for (key, label, levels) in [("slots", "Spell slots", 9), ("pact", "Pact slots", 5)] {
+        // The transport pads every group to its wire width. The sheet's resource
+        // pools hold the actual capacities. A spent slot is evidence of a level
+        // even on a multiclass sheet where D&D Beyond gives no limit.
+        for (key, pool, label, levels) in [
+            ("slots", "spell_slots", "Spell slots", 9),
+            ("pact", "pact_slots", "Pact slots", 5),
+        ] {
             for level in 1..=levels {
                 if let Some(group) = groups.get(key) {
                     let field = SLOT_FIELDS[level - 1];
+                    let value = group[field].as_i64().unwrap_or(0);
+                    let capacity = remote
+                        .record
+                        .as_ref()
+                        .and_then(|r| r.definition.splat_resources.get(&format!("{pool}_{level}")))
+                        .map(|resource| resource.max);
+                    if capacity.is_none()
+                        && value == 0
+                        && remote.groups.get(key).is_none_or(|g| g[field] == 0)
+                    {
+                        continue;
+                    }
                     let label = format!("{label}, level {level}");
                     slots.push(Step {
                         key: key.to_owned(),
                         field: Field::Value(field),
                         name: label.clone(),
                         label,
-                        value: group[field].as_i64().unwrap_or(0),
-                        range: 0..=99,
-                        note: None,
+                        value,
+                        range: 0..=capacity.unwrap_or(99),
+                        note: Some(
+                            capacity
+                                .map_or_else(|| "Limit unknown".into(), |max| format!("of {max}")),
+                        ),
                     });
                 }
             }
@@ -274,7 +302,7 @@ impl CombatSync {
         self.changed = Some(Instant::now());
     }
 
-    /// `Has inspiration`.
+    /// `Inspiration`.
     pub fn set_inspiration(&mut self, on: bool) {
         if !self.remote_writable().unwrap_or(false) {
             return;
@@ -311,7 +339,10 @@ impl CombatSync {
     }
 
     pub fn preparing_rest(&self) -> bool {
-        self.rest_form.is_some()
+        matches!(
+            self.rest_form,
+            Some(RestForm::Short { .. } | RestForm::Long { .. })
+        )
     }
 
     /// A rest is a form until Take rest. Neither the request queue nor the
@@ -359,13 +390,22 @@ impl CombatSync {
                 Some(form)
             });
         }
-        drafts.keep(key, self.rest_form.as_ref());
+        drafts.keep(
+            key,
+            self.rest_form.as_ref().filter(|_| self.preparing_rest()),
+        );
     }
 
     fn changed_dice(&self) -> Option<&'static str> {
-        let RestForm::Short { hit_dice, .. } = self.rest_form.as_ref()? else {
+        let RestForm::Short {
+            hit_dice, rejected, ..
+        } = self.rest_form.as_ref()?
+        else {
             return None;
         };
+        if !rejected.is_empty() {
+            return Some("Correct the Hit Dice amounts or cancel this rest.");
+        }
         self.remote
             .as_ref()?
             .check_rest_dice(hit_dice)
@@ -376,18 +416,21 @@ impl CombatSync {
     /// Rests and recovery: the buttons, or the rest the DM is setting up.
     pub fn rest(&self) -> Rest {
         let blocker = self.action_blocker().or_else(|| self.changed_dice());
-        let max_hp = self.max_hp().unwrap_or(0);
         match &self.rest_form {
+            Some(RestForm::Restore { full }) => Rest::Restore {
+                full: *full,
+                blocker: blocker.or_else(|| {
+                    (!self.at_zero_hp()).then_some("The character is no longer at 0 HP.")
+                }),
+            },
             None => Rest::Choose {
                 blocker,
-                restore: self
-                    .desired
-                    .get("hp")
-                    .is_some_and(|hp| current_hp(hp, max_hp) == 0),
+                restore: self.at_zero_hp(),
             },
             Some(RestForm::Short {
                 hit_dice,
                 reset_max_hp_bonus,
+                ..
             }) => Rest::Short {
                 dice: self
                     .hit_dice()
@@ -437,9 +480,32 @@ impl CombatSync {
         } else {
             RestForm::Short {
                 hit_dice: BTreeMap::new(),
+                rejected: BTreeMap::new(),
                 reset_max_hp_bonus: false,
             }
         });
+    }
+
+    pub fn rejected_dice(&self, class: u64) -> Option<&str> {
+        let RestForm::Short { rejected, .. } = self.rest_form.as_ref()? else {
+            return None;
+        };
+        rejected.get(&class).map(String::as_str)
+    }
+
+    pub fn review_rest_dice(&mut self, class: u64, amount: &Result<i64, String>) {
+        match amount {
+            Ok(spend) => self.set_rest_dice(class, *spend),
+            Err(words) => {
+                if let Some(RestForm::Short {
+                    hit_dice, rejected, ..
+                }) = &mut self.rest_form
+                {
+                    hit_dice.remove(&class);
+                    rejected.insert(class, words.clone());
+                }
+            }
+        }
     }
 
     /// The hit dice of one class to spend in the short rest being set up.
@@ -449,7 +515,14 @@ impl CombatSync {
             .iter()
             .find(|dice| dice.class == class)
             .map(|dice| (dice.level - dice.used).max(0));
-        if let (Some(left), Some(RestForm::Short { hit_dice, .. })) = (left, &mut self.rest_form) {
+        if let (
+            Some(left),
+            Some(RestForm::Short {
+                hit_dice, rejected, ..
+            }),
+        ) = (left, &mut self.rest_form)
+        {
+            rejected.remove(&class);
             hit_dice.insert(class, spend.clamp(0, left));
         }
     }
@@ -465,7 +538,7 @@ impl CombatSync {
                     reset_max_hp_bonus, ..
                 },
             ) => *reset_max_hp_bonus = on,
-            None => {}
+            None | Some(RestForm::Restore { .. }) => {}
         }
     }
 
@@ -481,13 +554,13 @@ impl CombatSync {
 
     /// `Take short rest` or `Take long rest`: the rest goes with the next exchange, once.
     pub fn take_rest(&mut self) -> Result<(), &'static str> {
-        let Some(form) = self.rest_form.clone() else {
-            return Err("No rest is set up.");
-        };
         if let Some(reason) = self.changed_dice() {
             return Err(reason);
         }
-        self.request(form.into_action())?;
+        let Some(action) = self.rest_form.clone().and_then(RestForm::into_action) else {
+            return Err("No rest is set up.");
+        };
+        self.request(action)?;
         self.rest_form = None;
         Ok(())
     }
@@ -497,9 +570,32 @@ impl CombatSync {
         self.rest_form = None;
     }
 
-    /// `Restore to life with full HP` or `with 1 HP`.
+    fn at_zero_hp(&self) -> bool {
+        self.desired
+            .get("hp")
+            .is_some_and(|hp| current_hp(hp, self.max_hp().unwrap_or(0)) == 0)
+    }
+
+    pub fn open_restore(&mut self) {
+        if self.rest_form.is_none() && self.at_zero_hp() && self.action_blocker().is_none() {
+            self.rest_form = Some(RestForm::Restore { full: false });
+        }
+    }
+
+    pub fn set_restore_full(&mut self, choice: bool) {
+        if let Some(RestForm::Restore { full }) = &mut self.rest_form {
+            *full = choice;
+        }
+    }
+
+    /// The DM confirmed the amount shown on the button.
     pub fn restore_life(&mut self, full: bool) -> Result<(), &'static str> {
-        self.request(SheetAction::RestoreLife { full })
+        if self.rest_form != Some(RestForm::Restore { full }) || !self.at_zero_hp() {
+            return Err("Review this character at 0 HP before restoring life.");
+        }
+        self.request(SheetAction::RestoreLife { full })?;
+        self.rest_form = None;
+        Ok(())
     }
 }
 
@@ -539,9 +635,9 @@ pub struct Step {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     Step(Step),
-    /// Help in the value column, under the stepper it explains.
+    /// Help under the stepper it explains.
     Help(&'static str),
-    /// `Inspiration`, with its `Has inspiration` box.
+    /// One checkbox labelled `Inspiration`.
     Inspiration(bool),
 }
 
@@ -573,7 +669,7 @@ pub struct Editor {
     pub slots: Vec<Step>,
     /// `Limited uses spent`.
     pub limited: Vec<Step>,
-    /// `Currency`, when the sheet has a purse.
+    /// `Coins`, when the sheet has a purse.
     pub currency: Option<Vec<Step>>,
     /// The items the sheet lists, for the section's title.
     pub inventory_items: usize,
@@ -586,7 +682,11 @@ pub struct Editor {
 /// Rests and recovery.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Rest {
-    /// `Short rest…`, `Long rest…`, and at 0 HP the two ways back to life.
+    Restore {
+        full: bool,
+        blocker: Option<&'static str>,
+    },
+    /// `Short rest…`, `Long rest…`, and at 0 HP the review of a return to life.
     Choose {
         blocker: Option<&'static str>,
         restore: bool,
@@ -658,7 +758,17 @@ mod tests {
         assert!(editor.life.iter().any(|row| matches!(row, Row::Help(_))));
         let conditions = editor.conditions.as_ref().expect("conditions");
         assert_eq!(conditions.exhaustion.as_ref().map(|s| s.value), Some(2));
-        assert_eq!(editor.slots.len(), 9);
+        assert_eq!(
+            sync.values()["slots"].as_object().unwrap().len(),
+            9,
+            "send the complete group"
+        );
+        assert_eq!(
+            editor.slots.len(),
+            1,
+            "only a spent level is known without a capacity"
+        );
+        assert_eq!(editor.slots[0].note.as_deref(), Some("Limit unknown"));
         assert_eq!(editor.currency.as_ref().map(Vec::len), Some(5));
         assert_eq!(editor.inventory_items, 1);
         let wand = &editor.inventory[0];
@@ -674,6 +784,42 @@ mod tests {
             editor.companions[0].steps[0].note.as_deref(),
             Some("Stat block average 5 HP")
         );
+    }
+
+    #[test]
+    fn editable_slots_follow_the_sheet_pools() {
+        let mut sync = read(true);
+        let mut record = crate::test_support::sheets::HEROES[0].snapshot().unwrap();
+        for (name, max) in [
+            ("spell_slots_1", 4),
+            ("spell_slots_2", 2),
+            ("pact_slots_3", 1),
+        ] {
+            record.definition.splat_resources.insert(
+                name.into(),
+                serde_json::from_value(json!({"name": name, "max": max})).unwrap(),
+            );
+        }
+        let remote = sync.remote.as_mut().unwrap();
+        remote.attach(record);
+        let pact = json!({"level1":0, "level2":0, "level3":0, "level4":0, "level5":0});
+        remote.groups.insert("pact".into(), pact.clone());
+        sync.desired.write().insert("pact".into(), pact);
+        let slots = sync.editor().unwrap().slots;
+        assert_eq!(slots.len(), 3);
+        for (step, (label, max)) in slots.iter().zip([
+            ("Spell slots, level 1", 4),
+            ("Spell slots, level 2", 2),
+            ("Pact slots, level 3", 1),
+        ]) {
+            assert_eq!(step.label, label);
+            assert_eq!(step.range, 0..=max);
+            assert_eq!(step.note, Some(format!("of {max}")));
+            sync.step(step, 99);
+        }
+        assert_eq!(sync.values()["slots"]["level1"], 4);
+        assert_eq!(sync.values()["slots"]["level2"], 2);
+        assert_eq!(sync.values()["pact"]["level3"], 1);
     }
 
     #[test]
@@ -729,6 +875,30 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn restore_requires_the_reviewed_amount_and_zero_hp() {
+        for full in [true, false] {
+            let mut sync = read(true);
+            sync.simulate_read(7, 62, 62);
+            assert!(sync.restore_life(full).is_err());
+            sync.open_restore();
+            sync.set_restore_full(full);
+            assert!(sync.restore_life(!full).is_err());
+            assert!(!sync.awaiting_action());
+            sync.simulate_read(7, 62, 61);
+            assert!(sync.restore_life(full).is_err());
+            sync.cancel_rest();
+            sync.simulate_read(7, 62, 62);
+            sync.open_restore();
+            sync.set_restore_full(full);
+            sync.restore_life(full).unwrap();
+            assert!(
+                matches!(sync.action, super::super::ActionState::Queued(SheetAction::RestoreLife {full: chosen}) if chosen == full)
+            );
+            assert!(sync.restore_life(full).is_err());
+        }
     }
 
     #[test]
@@ -801,6 +971,20 @@ mod tests {
         second.recover_party_rest(&mut drafts, 22, 7);
         assert!(matches!(second.rest(), Rest::Long { .. }));
         assert!(matches!(second.action, super::super::ActionState::Idle));
+        sync.open_rest(false);
+        sync.review_rest_dice(6, &Ok(1));
+        sync.review_rest_dice(6, &Err("12".into()));
+        sync.recover_party_rest(&mut drafts, 11, 7);
+        drafts.restart();
+        sync = read(true);
+        sync.recover_party_rest(&mut drafts, 11, 7);
+        assert_eq!(sync.rejected_dice(6), Some("12"));
+        assert_eq!(
+            sync.take_rest(),
+            Err("Correct the Hit Dice amounts or cancel this rest.")
+        );
+        assert!(matches!(sync.action, super::super::ActionState::Idle));
+        sync.cancel_rest();
         sync.open_rest(true);
         sync.set_rest_exhaustion(false);
         assert!(matches!(

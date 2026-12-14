@@ -17,12 +17,19 @@ the Markdown files when you open the app.
 
 The built-in D&D 2024 SRD is read-only. At the end of an entry, open **What
 Splat applies** to see whether Splat applies the entry and the data it reads,
-and **Source and identifiers** for where it comes from. Open **Edit Markdown**
-to edit local entries. [Built-in SRD source package](srd-import.md)
+and **Source and identifiers** for where it comes from. Use **Edit** to work
+on local entries or **Source** to read the Markdown of a built-in entry.
+[Built-in SRD source package](srd-import.md)
 
 Readers accept links such as `[[Name]]`, `[[Name#Heading]]` and `[[Name|text]]`.
 If several entries have the same name, choose one. Use Alt+Left and Alt+Right
-to go back and forward.
+to go back and forward. These keys follow Lookup’s history while the keyboard
+is in Lookup. Elsewhere they follow the window’s history.
+
+Use **Compare in Lookup** to keep one creature in view as you browse others
+in Library. In either place, **Start fight** starts a fight with the creature.
+During a fight, **Add to fight** adds it to the current fight. Use **Undo**
+in Library or on the run to take it back.
 
 ## Register or create a package
 
@@ -51,7 +58,7 @@ both names hold notes, free one of the names before writing a new manifest.
 
 ## Create, choose or share an entry
 
-- Select **New entry** and check the kind and path before saving. Use **Choose
+- Select **New entry…** and check the kind and path before saving. Use **Choose
   for this campaign** to make the entry available from encounter search.
 - In **Campaign → Packages**, choose the whole package or individual entries.
   A whole package includes future additions. Required entries appear with the
@@ -69,13 +76,13 @@ Package** folder. Review proposed moves under **Campaign → Packages**.
 
 ## Repair an entry or recover a draft
 
-- For invalid Markdown or YAML, select **Fix in Edit Markdown** to go to the
+- For invalid Markdown or YAML, select **Fix in editor** to go to the
   error line. If Splat cannot read the file at all, use **Show file** and
   **Try again**.
 - If a file changed on disk, compare the draft and disk versions. Choose
   **Overwrite with my draft** or **Reload and lose my draft**. **Discard**
   offers **Undo discard** until the next edit or disk change.
-- If a file was deleted, use **Save my draft again** or **Remove entry and
+- If a file was deleted, use **Save my draft again** or **Close entry and
   lose draft**. If it moved, saving follows its new path.
 - If two files share an identity, select **Make `filename` a separate entry**.
   Review which encounters would change source. The repair offers Undo.

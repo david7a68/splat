@@ -16,7 +16,7 @@
 //! design lint's `page-focus` rule counts every focus handle in this folder).
 use super::SplatRoot;
 use crate::Page;
-use gpui::{AnyElement, Context, Div, IntoElement, Stateful, Window, div};
+use gpui::{AnyElement, Context, Div, InteractiveElement, IntoElement, Stateful, Window, div};
 
 pub mod campaigns;
 pub mod encounters;
@@ -133,6 +133,38 @@ pub(crate) fn page_empty(
     super::kit::empty_state(icon, title, page.says(then), action)
 }
 
+/// Only pages with a New command show or handle Ctrl+N.
+pub(super) struct NewItem {
+    pub(super) label: &'static str,
+    open: fn(&mut SplatRoot),
+}
+
+pub(super) fn new_item(page: Page) -> Option<NewItem> {
+    Some(match page {
+        Page::Sessions => NewItem {
+            label: "New session or template",
+            open: sessions::new_item,
+        },
+        Page::Encounters => NewItem {
+            label: "New encounter or group",
+            open: encounters::new_item,
+        },
+        Page::World => NewItem {
+            label: "New note",
+            open: |root| {
+                if let Some(index) = root.app.lookup.index() {
+                    root.app.world_page.press_new("note", Some(&index));
+                }
+            },
+        },
+        Page::Library => NewItem {
+            label: "New entry",
+            open: library::new_item,
+        },
+        _ => return None,
+    })
+}
+
 /// The keys of the page shown, on the shell's page area (`SplatRoot::page_area`): its key
 /// context and its key and action listeners. They hear a key while the page area holds the
 /// keyboard and while a control inside the page does. A new page does not compile until it says
@@ -142,7 +174,20 @@ pub(crate) fn keys(
     area: Stateful<Div>,
     cx: &mut Context<SplatRoot>,
 ) -> Stateful<Div> {
-    match root.app.page {
+    let page = root.app.page;
+    let area = if let Some(action) = new_item(page) {
+        area.on_action(
+            cx.listener(move |root, _: &super::keys::NewItem, window, cx| {
+                if root.app.page == page && !root.modal_open(window, cx) {
+                    (action.open)(root);
+                    cx.notify();
+                }
+            }),
+        )
+    } else {
+        area
+    };
+    match page {
         Page::Run => run::page_keys(root, area, cx),
         Page::Library => library::page_keys(area, cx),
         // The DM screen's keys are the root's, wherever the keyboard is (`screen::key_down`);

@@ -107,20 +107,28 @@ impl RenderOnce for Section {
                 )
             })
             .child(div().ty(ty).child(self.title.clone()));
-        let header = super::button::action(header, keyboard, self.blocked, window, cx, |header| {
-            let on_toggle = self.on_toggle;
-            header
-                .cursor_pointer()
-                .hover(|s| s.text_color(c.text))
-                .on_click(move |_, window, cx| match (&kept, &on_toggle) {
-                    (Some(kept), _) => {
-                        kept.update(cx, |open, _| *open = !*open);
-                        window.refresh();
-                    }
-                    (None, Some(on_toggle)) => on_toggle(&!open, window, cx),
-                    (None, None) => {}
-                })
-        });
+        let header = super::button::action(
+            header,
+            keyboard,
+            super::focus::Ring::Border,
+            self.blocked,
+            window,
+            cx,
+            |header| {
+                let on_toggle = self.on_toggle;
+                header
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(c.text))
+                    .on_click(move |_, window, cx| match (&kept, &on_toggle) {
+                        (Some(kept), _) => {
+                            kept.update(cx, |open, _| *open = !*open);
+                            window.refresh();
+                        }
+                        (None, Some(on_toggle)) => on_toggle(&!open, window, cx),
+                        (None, None) => {}
+                    })
+            },
+        );
         let header = target(header, self.title.clone());
         let header = target(header, element_name(&self.id));
         v_flex().child(header).when(open, |section| {

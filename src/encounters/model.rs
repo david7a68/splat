@@ -31,6 +31,15 @@ pub enum PageShown {
     Group,
 }
 
+/// A saved encounter can keep a loot preview while another editor takes its place.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum DraftChoices {
+    #[default]
+    None,
+    Preview,
+    Editing,
+}
+
 /// The one button that shows and handles Ctrl+S.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SaveTarget {
@@ -107,8 +116,8 @@ pub struct Ledger {
     /// (#1165). Whether it holds an unfinished fight is unknown, so In progress names it apart.
     pub unread: Vec<crate::encounter_run::UnreadRunFile>,
     pub ready: Vec<ReadyRow>,
-    /// Why every Start waits (an unsaved draft).
-    pub ready_blocked: Option<&'static str>,
+    /// At least one encounter has moved out of Ready after play.
+    pub played: bool,
     pub groups: Vec<GroupSet>,
     pub history: History,
 }
@@ -122,7 +131,7 @@ pub struct Preview {
     pub loot: Vec<String>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct Participant {
     pub name: String,
     pub side: String,
@@ -163,6 +172,7 @@ impl Preview {
             body: notes, loot, ..
         } = list::notes_and_loot(prose);
         let mut roster: Vec<(u64, Participant)> = Vec::new();
+        let mut positions = std::collections::HashMap::new();
         for slot in &setup.roster {
             let entry = slot.definition(catalogue);
             let count = slot.count();
@@ -179,14 +189,13 @@ impl Preview {
                     note: None,
                 },
             };
-            if let Some((total, last)) = roster.last_mut()
-                && *last == member
-            {
-                *total = total.saturating_add(count);
-            } else {
-                roster.push((count, member));
-            }
+            let at = *positions.entry(member.clone()).or_insert_with(|| {
+                roster.push((0, member));
+                roster.len() - 1
+            });
+            roster[at].0 = roster[at].0.saturating_add(count);
         }
+        roster.sort_by(|(_, a), (_, b)| a.side.cmp(&b.side).then_with(|| a.name.cmp(&b.name)));
         Self {
             file: crate::lookup::NoteFile::of(entry),
             roster,
@@ -415,6 +424,7 @@ pub struct History {
 }
 
 pub struct PastRow {
+    pub id: Option<Uuid>,
     pub path: PathBuf,
     pub name: String,
     pub label: String,
@@ -552,6 +562,27 @@ impl Encounters {
         })
     }
 
+    /// A selection reads only the final state. Never resume a changed save by focusing it.
+    pub fn history_recap(&self, row: &PastRow) -> Result<ReadRun, String> {
+        let active = self
+            .active
+            .as_ref()
+            .ok_or_else(|| "Choose a campaign.".to_owned())?;
+        let mut summary = crate::encounter_run::fight_summary(&row.path, active.id)?;
+        if !summary.ended || Some(summary.id) != row.id {
+            return Err("This saved fight changed. Reload from disk.".into());
+        }
+        summary.log.clear();
+        Ok(read_run(&summary, None, None))
+    }
+
+    pub fn history_rewards(&self, id: Uuid) -> Option<&splat_session_records::rewards::Rewards> {
+        self.history_read
+            .as_ref()
+            .filter(|read| read.summary.id == id)
+            .map(|read| &read.rewards)
+    }
+
     /// Whether an ended run is read in History.
     pub fn history_open(&self) -> bool {
         self.history_read.is_some()
@@ -560,7 +591,7 @@ impl Encounters {
     /// Select a newly opened run once, including when a plan opens the same file again.
     pub fn take_history_reveal(&mut self) -> Option<PathBuf> {
         if std::mem::take(&mut self.history_reveal) {
-            self.history_read.as_ref().map(|(path, _)| path.clone())
+            self.history_read.as_ref().map(|read| read.path.clone())
         } else {
             None
         }
@@ -568,10 +599,7 @@ impl Encounters {
 
     /// The one writer of the ended run read in History: each change is a new revision of it,
     /// so the ledger is made again (`LedgerInputs::history_read`).
-    pub(super) fn set_history_read(
-        &mut self,
-        read: Option<(PathBuf, crate::encounter_run::FightSummary)>,
-    ) {
+    pub(super) fn set_history_read(&mut self, read: Option<HistoryRead>) {
         self.history_read.revise(|kept| {
             *kept = read;
             crate::design::memo::Changed::Yes
@@ -725,7 +753,7 @@ impl Encounters {
         let in_progress_reason = match page.runs_unread {
             Some(fault) => Some(fault.list_words(false).to_owned()),
             None if page.in_progress.is_empty() => {
-                Some("No unfinished runs. Start a fight from Ready to run.".to_owned())
+                Some("No unfinished fights yet. Start one from Ready to run.".to_owned())
             }
             None => None,
         };
@@ -737,14 +765,11 @@ impl Encounters {
             (start_blocked, story.planned, names),
         );
         let groups = group_sets(snapshot, group_blocked);
-        let read = self
-            .history_read
-            .as_ref()
-            .map(|(path, summary)| list::Reading {
-                path,
-                summary,
-                not_last: history_blocked,
-            });
+        let read = self.history_read.as_ref().map(|read| list::Reading {
+            path: &read.path,
+            summary: &read.summary,
+            not_last: history_blocked,
+        });
         let history = history_view(
             &page,
             start_blocked,
@@ -759,7 +784,10 @@ impl Encounters {
             in_progress,
             in_progress_reason,
             unread: snapshot.unread_files.clone(),
-            ready_blocked: start_blocked,
+            played: history
+                .sessions
+                .iter()
+                .any(|(_, rows)| rows.iter().any(|row| row.keep_ready.is_some())),
             ready,
             groups,
             history,
@@ -852,9 +880,9 @@ fn ready_rows(
             let (open, short_reason) = list::ready_reason(runs, row, live);
             let start_blocked = if row.unfinished_run {
                 Some(if open {
-                    "This encounter has an open run. Go back to the run."
+                    "This fight is open. Choose Back to fight."
                 } else {
-                    "This encounter has an unfinished run. Resume it in In progress."
+                    "This fight is unfinished. Resume it in In progress."
                 })
             } else if let Some(reason) = template.start_blocked() {
                 Some(reason)
@@ -867,7 +895,7 @@ fn ready_rows(
                 .as_ref()
                 .filter(|_| !row.unfinished_run)
                 .and_then(|roster| {
-                    crate::difficulty::Line::roster(&template.difficulty, &roster.parts)
+                    crate::difficulty::Line::ledger(&template.difficulty, &roster.parts)
                         .fit(|_| true)
                 });
             let (detail, form) = match line {
@@ -1016,11 +1044,13 @@ fn history_view(
                             read_run(read.summary, blocked.filter(|_| !here), not_last)
                         });
                     PastRow {
+                        id: run.id,
                         path: run.path.clone(),
                         name: run.encounter.clone(),
                         label: run.label.clone(),
                         detail: until.note(list::history_detail(past, now)),
-                        delete_blocked: here.then_some("Close this run before deleting its save."),
+                        delete_blocked: here
+                            .then_some("Close this fight before deleting its save."),
                         keep_ready: past
                             .template
                             .filter(|template| !template.repeatable)
@@ -1129,19 +1159,17 @@ pub struct EditorView {
     pub save_blocked: Option<String>,
     pub start_word: &'static str,
     pub start_primary: bool,
+    pub replace_missing: Option<String>,
     pub start_blocked: Option<String>,
     pub start_hint: &'static str,
-    /// `Start another fight` in a menu beside an unfinished run, with its reason.
+    /// `Start another fight` beside an unfinished fight, with its reason.
     pub start_another: Option<Option<String>>,
     /// Another encounter's open run holds Start: its reason shows before Start. This
-    /// encounter's own open run does not hold it; Start goes to it (`Go to the run`).
+    /// encounter's own open run does not hold it; Start goes to it (`Back to fight`).
     pub run_open: bool,
     /// The save row: the state's icon, word and colour; Discard (shown, and why it waits).
     pub state: (String, String, crate::design::Color),
     pub discard: Option<Option<&'static str>>,
-    /// The campaign-switch reason and the row's other reason.
-    pub lock_reason: Option<&'static str>,
-    pub other_reason: Option<&'static str>,
     /// The unfinished run's state, at the row's end.
     pub run_state: Option<String>,
     /// What a Save does to an unfinished run.
@@ -1238,9 +1266,9 @@ impl RosterRow {
     /// The Count control already shows the number. Only a missing row has no control.
     pub fn title(&self) -> String {
         if self.count > 1 && self.missing.is_some() {
-            format!("{}. {} × {}", self.index + 1, self.count, self.name)
+            format!("{} × {}", self.count, self.name)
         } else {
-            format!("{}. {}", self.index + 1, self.name)
+            self.name.clone()
         }
     }
 }
@@ -1277,6 +1305,7 @@ pub struct AddView {
     pub roster: Roster,
     pub party: PartyButton,
     pub adding_to: Option<String>,
+    pub targets: Vec<(Uuid, String, bool)>,
     pub search: String,
     pub filter: Filter,
     pub sort: ResultSort,
@@ -1337,7 +1366,7 @@ pub enum RosterAct {
 impl Draft {
     /// A roster change from a row's menu (`Encounters::roster`). `name` is the name the row
     /// shows: a removal keeps it, with the row, for its Undo.
-    fn roster_act(&mut self, act: RosterAct, name: String) -> bool {
+    fn roster_act(&mut self, act: RosterAct, name: String) -> Option<String> {
         let roster = &mut self.setup.roster;
         match act {
             RosterAct::Remove(i) if i < roster.len() => {
@@ -1358,23 +1387,23 @@ impl Draft {
                     slot: Box::new(slot),
                     name,
                 });
-                false
+                None
             }
             RosterAct::Duplicate(i) if i < roster.len() => {
                 let mut slot = roster[i].clone();
                 slot.key = format!("actor_{}", Uuid::new_v4().simple());
                 roster.insert(i + 1, slot);
-                true
+                Some(roster[i + 1].key.clone())
             }
             RosterAct::Up(i) if i > 0 && i < roster.len() => {
                 roster.swap(i, i - 1);
-                false
+                Some(roster[i - 1].key.clone())
             }
             RosterAct::Down(i) if i + 1 < roster.len() => {
                 roster.swap(i, i + 1);
-                false
+                Some(roster[i + 1].key.clone())
             }
-            _ => false,
+            _ => None,
         }
     }
 
@@ -1478,7 +1507,6 @@ impl Encounters {
             .unwrap_or(&no_names);
         let dirty = self.encounter_dirty();
         let creature_dirty = self.creature_dirty();
-        let has_run = self.has_run();
         // An ended run closes at Start; only one that goes on blocks it (`open_fight`).
         let open_fight = self.open_fight();
         let run_blocks = open_fight == super::OpenFight::Going;
@@ -1494,6 +1522,20 @@ impl Encounters {
         let roster_reason = Entry::parse(&draft.path, &draft.source)
             .ok()
             .and_then(|entry| roster_fault_reason(&draft.path, &roster_faults(&entry, names)));
+        let replace_missing = self.current_start_refusal().and_then(|_| {
+            let snapshot = self.snapshot.as_ref()?;
+            draft
+                .setup
+                .roster
+                .iter()
+                .find(|slot| {
+                    slot.definition(&snapshot.catalogue).is_none()
+                        && slot.creature.as_ref().is_none_or(|reference| {
+                            snapshot.catalogue.unreadable_ref(reference).is_none()
+                        })
+                })
+                .map(|slot| slot.key.clone())
+        });
         let pending_move = draft.pending_move.clone();
         let empty_group = draft.empty_group_reason();
         let roster_empty = draft.setup.roster.is_empty();
@@ -1567,33 +1609,35 @@ impl Encounters {
             .as_ref()
             .and_then(crate::encounter_run::Run::source)
             .is_some_and(|source| source == draft_id);
-        let creature_here = creature_dirty && head.held_by() != Some(design::Unsaved::Creature);
         Some(EditorView {
             draft: draft_id,
             name,
             back: BackLine {
                 word,
                 name: back_name,
-                held: head
-                    .held_by()
-                    .map(|draft| self.held_reason(draft)),
+                held: head.held_by().map(|draft| self.held_reason(draft)),
             },
-            save_primary: matches!(
-                state.save_weight(),
-                design::save_row::SaveWeight::Primary
-            ),
-            save_blocked: pending_move.clone().or_else(|| state.save_blocked().map(str::to_owned)),
+            save_primary: matches!(state.save_weight(), design::save_row::SaveWeight::Primary),
+            save_blocked: pending_move
+                .clone()
+                .or_else(|| state.save_blocked().map(str::to_owned)),
             // Its press saves a changed draft first, and its word says so.
             start_word: if own_open && dirty {
-                "Save and go to the run"
+                "Save and return to fight"
             } else if own_open {
-                "Go to the run"
+                "Back to fight"
+            } else if unfinished.is_some() && dirty {
+                "Save and resume"
             } else if unfinished.is_some() {
                 "Resume"
+            } else if dirty {
+                "Save and start"
             } else {
                 START_FIGHT
             },
-            start_primary: own_open || !(run_blocks || dirty),
+            start_primary: self.current_start_refusal().is_none()
+                && (own_open || !(run_blocks || dirty)),
+            replace_missing,
             start_blocked: if pending_move.is_some() {
                 pending_move.clone()
             } else if own_open {
@@ -1608,31 +1652,25 @@ impl Encounters {
                 start_blocked.clone()
             },
             start_hint: if own_open {
-                "Save this encounter and go back to its open run."
+                "Return to the open fight."
             } else if unfinished.is_some() {
-                "Save this encounter and resume its unfinished run."
+                "Resume this fight."
             } else if open_fight == super::OpenFight::Ended {
                 super::CLOSES_ENDED_RUN
             } else {
-                "Save this encounter and start a run."
+                "Start a fight from this encounter."
             },
             start_another: unfinished.as_ref().map(|_| pending_move.or(start_blocked)),
             run_open: run_blocks && !own_open,
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
             discard: (state.discard_shown() || self.has_staged())
                 .then(|| creature_dirty.then_some(BLOCKED_BY_CREATURE)),
-            lock_reason: state.lock_reason(),
-            other_reason: creature_here
-                .then_some(BLOCKED_BY_CREATURE)
-                .or(loading.then_some(STILL_READING))
-                .or((!has_run && unfinished.is_none() && roster_empty)
-                    .then_some(ADD_PARTICIPANTS_FIRST)),
             run_state,
             unfinished_note: unfinished.as_ref().map(|_| {
                 if follows {
-                    "Save gives this fight’s Prep the new read-aloud text and notes. Other changes apply to the next fight. To add to this fight, use Add to fight in the run."
+                    "Save updates this fight’s notes. Other changes apply to the next fight."
                 } else {
-                    "Changes apply to the next fight. To add to this fight, use Add to fight in the run."
+                    "Changes apply to the next fight."
                 }
             }),
             reading: self.snapshot.is_none(),
@@ -1796,9 +1834,7 @@ impl Encounters {
             _ => String::new(),
         };
         if let Some(draft) = self.draft.as_mut() {
-            if draft.roster_act(act, name) {
-                self.focus_search = true;
-            }
+            self.row_focus = draft.roster_act(act, name);
             draft.keep_sides();
         }
     }
@@ -1901,12 +1937,55 @@ impl Encounters {
             roster,
             party,
             adding_to,
+            targets: self
+                .draft
+                .as_ref()
+                .filter(|_| roster == Roster::Encounter)
+                .map(|draft| {
+                    draft
+                        .groups
+                        .iter()
+                        .map(|group| {
+                            (
+                                group.id(),
+                                group.name(),
+                                draft.add_to.as_deref() == Some(group.path()),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             search: self.search.clone(),
             filter,
             sort: self.result_sort,
             close_names: ranked.as_typed == 0 && !ranked.rows.is_empty(),
             results: ranked.rows.clone(),
         })
+    }
+
+    /// Use a stable group identity, even while its card moves or is renamed.
+    pub fn add_destination(&self) -> Option<String> {
+        let draft = self.draft.as_ref()?;
+        let path = draft.add_to.as_deref()?;
+        draft
+            .groups
+            .iter()
+            .find(|group| group.path() == path)
+            .map(GroupDraft::name)
+    }
+
+    pub fn choose_destination(&mut self, group: Option<Uuid>) {
+        let Some(draft) = &mut self.draft else { return };
+        draft.add_to = match group {
+            None => None,
+            Some(id) => {
+                let Some(target) = draft.groups.iter().find(|group| group.id() == id) else {
+                    return;
+                };
+                Some(target.path().to_owned())
+            }
+        };
+        self.ask_focus_search();
     }
 
     /// The search's words.
@@ -1956,7 +2035,7 @@ impl Encounters {
             .map(|c| c.entry.id)
             .filter(|id| !draft.roster_ids().any(|present| present == *id))
             .collect();
-        draft.add_rows("party".to_owned(), |draft| {
+        draft.add_rows(super::Addition::Party, |draft| {
             for id in missing {
                 draft.add(id, true);
             }
@@ -2370,7 +2449,7 @@ fn roster_row(
         help: if synced {
             "D&D Beyond decides this player’s HP while this encounter syncs."
         } else {
-            "With a value off, the creature’s own starting state applies."
+            "Leave a box clear to use the creature’s usual value."
         },
     });
     RosterRow {
@@ -2516,6 +2595,10 @@ impl GroupMatches {
         self.groups.get(self.shown.at(at)?).map(Arc::as_ref)
     }
 
+    pub fn preview(&self, at: usize) -> Option<&RunGroup> {
+        self.group(at).filter(|group| !group.warnings.is_empty())
+    }
+
     pub fn copy_blocked(&self, at: usize) -> Option<&'static str> {
         let group = self.group(at)?;
         (group.problem.is_some() || !group.warnings.is_empty())
@@ -2577,7 +2660,7 @@ impl Encounters {
         let Some(group) = matches.group(at).filter(|group| group.problem.is_none()) else {
             return;
         };
-        draft.add_rows(format!("{} to the roster", group.name), |draft| {
+        draft.add_rows(super::Addition::Group(group.name.clone()), |draft| {
             for member in &group.members {
                 let side = member.overrides.side.as_deref().unwrap_or(&group.side);
                 let party = row_count::is_party(side);
@@ -2625,7 +2708,9 @@ impl Encounters {
                 slot.creature.as_ref().and_then(|reference| reference.id) == Some(id)
             });
         match (include, position) {
-            (true, None) => draft.add_rows(member.name.clone(), |draft| draft.add(id, true)),
+            (true, None) => draft.add_rows(super::Addition::Named(member.name.clone()), |draft| {
+                draft.add(id, true)
+            }),
             (false, Some(at)) => self.roster_act(RosterAct::Remove(at)),
             _ => {}
         }

@@ -5,11 +5,12 @@
 use super::{Command, Panel, Participant, PartySync, Phase, Run, SHEET_SOURCE};
 use crate::{
     combat_sync::SyncState,
-    design::{self, RunScale, Status, colors, icons, reader as style},
+    design::{self, Status, colors, icons, reader as style},
     encounter_settings::{Grouping, GroupingWords},
 };
 use splat::content::overrides::{BY_HAND, Row};
 use splat::content::{Entry, Reference, sides::Role};
+#[cfg(test)]
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -26,25 +27,16 @@ pub const DOCK_HEIGHT: f32 = 36.0 + 4.0 + 28.0 + 8.0;
 pub const OVERFLOW_LINE: f32 = 22.0;
 /// A name-only row when the list has no other way to fit. Still a 24 px target and more.
 pub const TIGHT_ROW: f32 = 25.0;
-/// The name column a row needs, in units of its name size, to keep a state column too.
-const NAME_ROOM: f32 = 8.0;
 /// X8: the Conditions field's words while the dock has no room for `Effect`.
 pub const OTHER_EFFECT_TIMED: &str = "Other effect, such as Bless 10 rounds";
 /// X7: what the Conditions tab records, and what Splat does with a time the DM types.
-pub const CONDITIONS_HELP: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
+pub const CONDITIONS_HELP: &str = "Bless 10 rounds counts down by itself.";
+pub const CONDITIONS_HINT: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many times a group row scanned the run's participants for that group's joins.
     static GROUP_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// How often the Arrivals summaries and the Arrivals reasons were worked out (Astra 2): an
-    /// unchanged frame works out none of them.
-    pub(super) static PREPARED: std::cell::Cell<(usize, usize)> =
-        const { std::cell::Cell::new((0, 0)) };
 }
 
 /// Where an official condition is among a participant's conditions (Exhaustion at any level).
@@ -239,8 +231,7 @@ const NO_BONUS: &str = "The first member has no initiative bonus. Type a total."
 
 /// Why a group's Add, its drop and its Enter do not run now (R35, ruling M1). This ONE value
 /// gives the lock, the hover and the accessible description, and the painted words: the
-/// member-fault rows under the group paint `Faults`; the footer below the list paints the
-/// others, named by the group (`AddWaits::footer`), so no group row moves when they come or go.
+/// group row shows either the member faults or its own reason for waiting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AddWaits<'a> {
     /// The group's own faults (`RunGroup::problem`).
@@ -257,15 +248,6 @@ impl<'a> AddWaits<'a> {
             Self::Faults(words) => words,
             Self::Total(words) => words,
             Self::NoBonus => NO_BONUS,
-        }
-    }
-
-    /// The footer's line for it: `<group>: <reason>`. `None` for the faults, which the
-    /// group's own rows say.
-    fn footer(self, group: &str) -> Option<String> {
-        match self {
-            Self::Faults(_) => None,
-            Self::Total(_) | Self::NoBonus => Some(format!("{group}: {}", self.words())),
         }
     }
 }
@@ -424,6 +406,10 @@ pub enum ExhaustionStep {
     Lower,
 }
 
+pub fn raise_exhaustion_blocked(level: u8) -> Option<&'static str> {
+    (level >= EXHAUSTION_MAX).then_some("Exhaustion stops at 6.")
+}
+
 impl Run {
     /// One press on a row's Exhaustion stepper, as one Undo step: Raise adds a level and
     /// stops at the highest with the reason; Lower takes one off, and at level 1 takes
@@ -443,11 +429,13 @@ impl Run {
             return;
         };
         let command = match step {
-            ExhaustionStep::Raise if level >= EXHAUSTION_MAX => {
-                self.error = Some("Exhaustion stops at 6.".into());
-                return;
+            ExhaustionStep::Raise => {
+                if let Some(reason) = raise_exhaustion_blocked(level) {
+                    self.error = Some(reason.into());
+                    return;
+                }
+                set_exhaustion(index, level + 1)
             }
-            ExhaustionStep::Raise => set_exhaustion(index, level + 1),
             ExhaustionStep::Lower if level <= 1 => Command::RemoveCondition(index, at),
             ExhaustionStep::Lower => set_exhaustion(index, level - 1),
         };
@@ -478,9 +466,24 @@ impl Run {
             Command::Note(index, _) => self.state.participants.get(*index).map(|p| p.key.clone()),
             _ => None,
         };
+        let replace_setup = match &command {
+            Command::RollInitiative(index) => vec![*index],
+            Command::InitiativeBy(index, _) => super::start::creature_rows(&self.state, *index),
+            Command::RollNpcs(_) => self
+                .state
+                .participants
+                .iter()
+                .enumerate()
+                .filter_map(|(index, p)| p.npc.then_some(index))
+                .collect(),
+            _ => Vec::new(),
+        };
         match self.apply(command) {
             Err(error) => self.error = Some(error),
             Ok(()) => {
+                for index in replace_setup {
+                    self.setup_inputs.remove(&index);
+                }
                 if let Some(key) = noted {
                     self.note_fields.remove(&key);
                 }
@@ -493,9 +496,6 @@ impl Run {
                     self.scroll_to_selected = true;
                     self.amount.clear();
                     self.clear_targets();
-                    if self.panel == Panel::Conditions {
-                        self.panel = Panel::Reference;
-                    }
                 }
             }
         }
@@ -569,11 +569,12 @@ impl Run {
     /// A single target can switch between the full roll and half of it. A group can
     /// also split a typed amount by hand.
     pub fn can_toggle_half(&self, row: usize) -> bool {
-        (!self.also.is_empty()
-            || self
-                .armed
-                .as_ref()
-                .is_some_and(|armed| armed.damage.is_some()))
+        !self.amount.trim_start().starts_with(['=', '+'])
+            && (!self.also.is_empty()
+                || self
+                    .armed
+                    .as_ref()
+                    .is_some_and(|armed| armed.damage.is_some()))
             && self.is_target(row)
     }
 
@@ -600,15 +601,39 @@ impl Run {
         self.use_amount(press);
     }
 
+    pub fn invalid_total(text: &str) -> bool {
+        !text.trim().is_empty() && crate::design::parse_signed(text).is_none()
+    }
+
+    pub fn open_initiative(&mut self, index: usize) {
+        let value = self.state.participants[index].initiative;
+        self.live_initiative = Some((
+            index,
+            value.map_or_else(String::new, |value| value.to_string()),
+        ));
+        self.focus_field = Some(index);
+    }
+
     /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
     /// keyboard goes on to the first row still without a total.
     pub fn roll_npcs(&mut self, mode: Grouping) {
         self.run_command(Command::RollNpcs(mode));
+        if self.error.is_some() {
+            return;
+        }
         self.focus_field = self
             .state
             .participants
             .iter()
-            .position(|p| p.initiative.is_none() && p.present);
+            .enumerate()
+            .position(|(i, p)| {
+                p.present
+                    && (p.initiative.is_none()
+                        || self
+                            .setup_inputs
+                            .get(&i)
+                            .is_some_and(|v| Self::invalid_total(v)))
+            });
         if self.focus_field.is_none() {
             self.after_last_initiative();
         }
@@ -620,7 +645,12 @@ impl Run {
         let count = self.state.participants.len();
         self.focus_field = (1..count).map(|step| (index + step) % count).find(|i| {
             let p = &self.state.participants[*i];
-            p.initiative.is_none() && p.present
+            p.present
+                && (p.initiative.is_none()
+                    || self
+                        .setup_inputs
+                        .get(i)
+                        .is_some_and(|v| Self::invalid_total(v)))
         });
         if self.focus_field.is_none() {
             self.after_last_initiative();
@@ -654,7 +684,7 @@ impl Run {
         if self.also.is_empty() {
             self.halved.clear();
         }
-        self.amount.clear();
+        self.changed_targets();
         self.focus_amount = true;
     }
 
@@ -744,23 +774,18 @@ impl Run {
     }
 
     pub fn select(&mut self, index: usize) {
-        // Only Arrivals covers the live card. Log and Prep stay below the roster.
-        if self.panel == Panel::Groups {
+        // Choosing a participant brings their card back from any fight-wide panel.
+        if matches!(self.panel, Panel::Groups | Panel::Log | Panel::Encounter) {
             self.panel = Panel::Reference;
         }
         self.selection_left_save();
+        if self.selected != index || !self.also.is_empty() || self.lookup_open {
+            self.changed_targets();
+        }
         self.clear_targets();
         if self.selected != index {
             self.selected = index;
-            self.amount.clear();
             self.scroll_to_selected = true;
-            if self.panel == Panel::Conditions {
-                self.panel = Panel::Reference;
-            }
-        }
-        // Beside a panel, the digits of an earlier number must not join this one.
-        if self.lookup_open {
-            self.amount.clear();
         }
         self.focus_amount = true;
     }
@@ -866,6 +891,9 @@ impl Run {
             messages.kept(shown.outcome(frame, |_| Said::new(words).into()));
         }
         if disk {
+            if let Some(words) = self.copy_failure.clone().and_then(outside_words) {
+                messages.outcome(FaultMessage::new(&RunFault::Error(words)));
+            }
             // The run cannot save until the DM chooses, so this cannot be dismissed. The safe
             // choice first; the one that loses the file's changes after it.
             messages.outcome(
@@ -875,7 +903,7 @@ impl Run {
                         RunPress::SaveAsNew,
                     ))
                     .choice(Choice::new(
-                        MessageChoice::Lose("Replace the file with this run"),
+                        MessageChoice::Lose("Replace the file with this fight"),
                         RunPress::Replace,
                     )),
             );
@@ -896,7 +924,7 @@ impl Run {
                 let mut message = FaultMessage::new(&RunFault::Error(words));
                 if repair {
                     message = message.choice(Choice::new(
-                        MessageChoice::Choice("Campaign → Packages"),
+                        MessageChoice::Choice("Open Campaign packages"),
                         RunPress::ToPackages,
                     ));
                 }
@@ -1097,13 +1125,13 @@ impl Run {
         self.focus_conditions = true;
     }
 
-    /// A refusal, a hit offer or a multi-target hint takes the second line.
+    /// Only a refusal or a target hint takes the second line.
     pub fn inline_effect(&self) -> bool {
-        self.also.is_empty() && self.hit_offer().is_none() && self.amount_refusal().is_none()
+        self.target_hint(self.panel).is_none() && self.amount_refusal().is_none()
     }
 
     /// Both effect fields edit the same participant's draft.
-    pub fn submit_effect(&mut self, key: &str) {
+    pub fn submit_effect(&mut self, key: &str, inline: bool) {
         let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
             return;
         };
@@ -1111,18 +1139,26 @@ impl Run {
             return;
         };
         let typed = field.words.trim().to_owned();
-        if !typed.is_empty() {
-            self.run_command(other_effect_command(
+        if !typed.is_empty()
+            && let Err(reason) = self.apply(other_effect_command(
                 &self.state.participants[index],
                 index,
                 typed,
-            ));
-            if self.error.is_some() {
-                return;
-            }
-            self.focus_amount = self.state.phase == Phase::Running;
+            ))
+        {
+            let field = self.effect_fields.entry(key.to_owned()).or_default();
+            field.error = Some(reason);
+            field.focus = inline;
+            self.focus_other_effect = !inline;
+            return;
         }
         self.effect_fields.remove(key);
+        if self.effect_open.as_deref() == Some(key) {
+            self.effect_open = None;
+        }
+        if self.state.phase == Phase::Running {
+            self.follow_with_keyboard();
+        }
     }
 
     /// E focuses the visible effect field, opening Conditions when needed.
@@ -1212,7 +1248,7 @@ impl Run {
         }
     }
 
-    /// Whether Close run closes it at once, with nothing to ask the DM first: it is saved, and
+    /// Whether Close fight closes it at once, with nothing to ask the DM first: it is saved, and
     /// no change waits to reach D&D Beyond.
     pub fn closes_without_asking(&self) -> bool {
         !self.strip().not_saved
@@ -1298,8 +1334,7 @@ impl Run {
 
     // ---- Side panel -------------------------------------------------------------
 
-    /// The Arrivals footer's lines (both views): the newest arrival's result with a tie's Move,
-    /// then each group's reason its Add waits for.
+    /// Only the newest arrival and a tie's Move belong in the result.
     pub fn arrival_lines<'f>(
         &mut self,
         messages: &mut design::outcome::Messages<'f, ArrivalPress>,
@@ -1313,12 +1348,6 @@ impl Run {
             && let Some(shown) = self.newest_step_result()
         {
             messages.kept(shown.outcome(frame, |_| said.into()));
-        }
-        for reason in self.arrival_reasons().iter() {
-            // The group faults' words, named by their group, in the warning tone.
-            if let Some(words) = outside_words(reason.clone()) {
-                messages.outcome(design::outcome::FaultMessage::new(&RunFault::Total(words)));
-            }
         }
     }
 
@@ -1349,43 +1378,6 @@ impl Run {
     /// The revision of the scale's read, as `groups_revision` is for the groups.
     pub fn scale_revision(&self) -> design::memo::Revision {
         self.scale_read.revision()
-    }
-
-    /// Each offered group whose Add waits for the DM: `<group>: <reason>`, in list order, from
-    /// the value that locks that Add (`add_waits`; R35, M1). Worked out again only after an edit
-    /// of the typed totals, a new read of the groups, another encounter, a step or its Undo
-    /// (which can give a side its initiative) or another grouping rule (`totals_revision`,
-    /// `groups_revision`, `source`, `revision`, `initiative.grouping`).
-    pub fn arrival_reasons(&mut self) -> Arc<[String]> {
-        let groups_revision = self.groups_revision();
-        let Some(groups) = self.groups.as_ref() else {
-            return Arc::from([]);
-        };
-        let key = (
-            self.totals_revision,
-            groups_revision,
-            self.source,
-            *self.revision,
-            self.initiative.grouping,
-        );
-        if let Some((_, reasons)) = self.arrival_reasons.as_ref().filter(|(at, _)| *at == key) {
-            return reasons.clone();
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            let (a, b) = PREPARED.get();
-            PREPARED.with(|count| count.set((a, b + 1)));
-        }
-        let offered = super::OfferedGroups::of(groups, self.source);
-        let reasons: Arc<[String]> = offered
-            .own
-            .iter()
-            .chain(&offered.any)
-            .chain(&offered.other)
-            .filter_map(|group| self.add_waits(group)?.footer(&group.name))
-            .collect();
-        self.arrival_reasons = Some((key, reasons.clone()));
-        reasons
     }
 
     /// The words of `add_waits`, for a view in any toolkit.
@@ -1531,11 +1523,12 @@ impl Run {
     /// `arrival_result_shown` says when it shows.
     fn arrival_said(&mut self) -> Option<design::outcome::Said<ArrivalPress>> {
         use design::outcome::{Choice, Said};
-        if let Some(previous) = self
-            .history
-            .last()
-            .filter(|_| self.arrival_now() == Some(super::Arrival::Joined))
-        {
+        if let Some(previous) = self.history.last().filter(|_| {
+            matches!(
+                self.arrival_now(),
+                Some(super::Arrival::Joined | super::Arrival::Creature)
+            )
+        }) {
             let start = previous.before.participants.len();
             let tied = self
                 .state
@@ -1578,17 +1571,14 @@ impl Run {
             } else {
                 String::new()
             };
-            let line = format!(
-                "{line}{tie}{}",
-                if waits {
-                    " ·\u{a0}acts next round if moved before"
-                } else {
-                    ""
-                }
-            );
-            // The name the `joined at` message uses, so one arrival has one name.
             let parts = Self::arrival_parts(&self.state, first, &name);
             let arrival = parts.whole();
+            let mut line = format!("{line}{tie}");
+            if waits {
+                line.push_str(&format!(
+                    " If you move {arrival} ahead of {name}, it acts next round."
+                ));
+            }
             // Its forms are made once for these two names (review of PR 490): an unchanged
             // frame clones the kept words (their forms are shared) and builds none.
             let words = match &self.tie_choice {
@@ -1646,6 +1636,17 @@ impl Run {
         let revision = self.groups_revision();
         self.arrival_offer
             .keep(self.groups.as_ref(), revision, self.source, &self.planned);
+        if self.groups.is_some()
+            && let Some(id) = self.arrival_offer.requested.take()
+        {
+            if self.arrival_offer.choices.place(&id).is_some() {
+                self.ad_hoc.focus.set(None);
+                self.arrival_offer.pick(id);
+            } else {
+                self.error =
+                    Some("That group is no longer available for this encounter.".to_owned());
+            }
+        }
     }
 
     /// Point 1 of the fourth review: a group that is no longer offered here
@@ -1736,7 +1737,8 @@ impl Run {
         small: impl Fn(&str) -> f32,
         strong: impl Fn(&str) -> f32,
     ) -> ArrivalHeading {
-        let name = &group.name;
+        let label = self.arrival_offer.label(group);
+        let name = label.as_str();
         let rating = self
             .arrival_words
             .as_ref()
@@ -1952,7 +1954,6 @@ impl Run {
         self.run_command(Command::AddGroup(group, total));
         if self.error.is_none() {
             self.group_totals.remove(&id);
-            self.totals_revision += 1;
             self.return_focus = self.lookup_open;
         }
     }
@@ -2019,12 +2020,16 @@ impl Run {
     /// and does not share its roll. Counted by total and by total with shared roll, so a frame
     /// grows with the roster, not with its square.
     pub fn tied_count(&self) -> usize {
+        self.count_ties(0..self.state.participants.len())
+    }
+
+    fn count_ties(&self, rows: impl Iterator<Item = usize>) -> usize {
         if self.initiative.roster_ties {
             return 0;
         }
         let mut totals = std::collections::HashMap::<i64, usize>::new();
         let mut shared = std::collections::HashMap::<(i64, &str), usize>::new();
-        for p in &self.state.participants {
+        for p in self.state.participants.iter().filter(|p| p.present) {
             if let Some(total) = p.initiative {
                 *totals.entry(total).or_default() += 1;
                 if let Some(roll) = &p.shared_roll {
@@ -2032,9 +2037,8 @@ impl Run {
                 }
             }
         }
-        self.state
-            .participants
-            .iter()
+        rows.map(|index| &self.state.participants[index])
+            .filter(|p| p.present)
             .filter(|p| {
                 p.initiative.is_some_and(|total| {
                     let same = p
@@ -2047,9 +2051,11 @@ impl Run {
             .count()
     }
 
-    pub fn setup_tied(&self, index: usize) -> bool {
+    #[cfg(test)]
+    fn setup_tied(&self, index: usize) -> bool {
         let p = &self.state.participants[index];
         !self.initiative.roster_ties
+            && p.present
             && p.initiative.is_some()
             && self
                 .state
@@ -2058,6 +2064,7 @@ impl Run {
                 .enumerate()
                 .any(|(other, q)| {
                     index != other
+                        && q.present
                         && p.initiative == q.initiative
                         && !self.shared_initiative(index, other)
                 })
@@ -2071,7 +2078,7 @@ impl Run {
                     && self.state.participants[i].initiative.is_none()
             })
             .count();
-        let tied = rows.iter().filter(|&&i| self.setup_tied(i)).count();
+        let tied = self.count_ties(rows.iter().copied());
         let mut words = String::new();
         if missing > 0 {
             words.push_str(&format!(
@@ -2091,26 +2098,33 @@ impl Run {
         p.shared_roll.is_some() && p.shared_roll == q.shared_roll
     }
 
-    pub fn setup_tie_directions(&self, index: usize) -> Option<(usize, bool, bool)> {
+    pub fn setup_tie_directions(
+        &self,
+        index: usize,
+    ) -> Option<(usize, Option<usize>, Option<usize>)> {
         let position = self.state.order.iter().position(|i| *i == index)?;
         self.setup_tie_directions_at(index, position)
     }
 
-    /// `setup_tie_directions` for a row whose place in the order the caller already knows.
+    /// Only present rows ask for neighbours. Each gap of absent rows is skipped at most
+    /// once in each direction across the whole roster.
     pub fn setup_tie_directions_at(
         &self,
         index: usize,
         position: usize,
-    ) -> Option<(usize, bool, bool)> {
+    ) -> Option<(usize, Option<usize>, Option<usize>)> {
         let p = &self.state.participants[index];
-        let tied = |other: Option<&usize>| {
-            !self.initiative.roster_ties
-                && p.initiative.is_some()
-                && other.is_some_and(|i| self.state.participants[*i].initiative == p.initiative)
-        };
-        let up = position > 0 && tied(self.state.order.get(position - 1));
-        let down = tied(self.state.order.get(position + 1));
-        (up || down).then_some((position, up, down))
+        if self.initiative.roster_ties || !p.present || p.initiative.is_none() {
+            return None;
+        }
+        let row = |at: &usize| &self.state.participants[self.state.order[*at]];
+        let present = |at: &usize| row(at).present;
+        let tied = |at: &usize| row(at).initiative == p.initiative;
+        let up = (0..position).rev().find(present).filter(tied);
+        let down = (position + 1..self.state.order.len())
+            .find(present)
+            .filter(tied);
+        (up.is_some() || down.is_some()).then_some((position, up, down))
     }
 
     // ---- Ended ------------------------------------------------------------------
@@ -2155,7 +2169,7 @@ pub fn snapshot_values_line(notice_shown: bool) -> &'static str {
     if notice_shown {
         "The roster has the current values."
     } else {
-        "Saved when this run began. The roster has the current values."
+        "Saved when this fight began. The roster has the current values."
     }
 }
 
@@ -2203,8 +2217,6 @@ enum RunFault {
     UndoUnread,
     /// Party HP that a carry-over could not bring.
     Carry(design::outcome::Sentence),
-    /// FI5: a typed initiative total that cannot be read, named by its group.
-    Total(design::outcome::Sentence),
     /// A refused Continue fight or Undo of the ending (#507): its tone is its diagnosis's.
     Refused(design::results::Refusal),
 }
@@ -2215,7 +2227,7 @@ impl design::outcome::Fault for RunFault {
         match self {
             Self::DiskConflict => Severity::NotSaved,
             Self::Error(_) => Severity::CannotRead,
-            Self::UndoUnread | Self::Carry(_) | Self::Total(_) => Severity::NeedsFixing,
+            Self::UndoUnread | Self::Carry(_) => Severity::NeedsFixing,
             Self::Refused(refusal) => match refusal.tone() {
                 design::Tone::Error => Severity::CannotRead,
                 _ => Severity::NeedsFixing,
@@ -2227,7 +2239,7 @@ impl design::outcome::Fault for RunFault {
             Self::DiskConflict => crate::sentence!(
                 "This run changed on disk, perhaps from another copy of Splat or a sync tool. Your run is safe until you choose. Saving has stopped."
             ),
-            Self::Error(words) | Self::Carry(words) | Self::Total(words) => words.clone(),
+            Self::Error(words) | Self::Carry(words) => words.clone(),
             Self::Refused(refusal) => refusal.words(),
             Self::UndoUnread => crate::sentence!(
                 "Splat could not read this run’s saved Undo steps, so Undo starts again from here. No turn, HP or condition was lost."
@@ -2483,7 +2495,7 @@ fn conflict_close_words(blocked: bool, hp_only: bool) -> Option<&'static str> {
 /// nothing here may say that closing ends Undo.
 pub fn close_saved_words(sync: bool) -> String {
     if sync {
-        "The run stays saved. Sync stops."
+        "The fight stays saved. Sync stops."
     } else {
         "The fight stays saved. Resume it from Encounters."
     }
@@ -2808,11 +2820,11 @@ fn name_words(name: &str) -> Vec<String> {
 pub fn presence_action(present: bool) -> (&'static str, &'static str) {
     if present {
         (
-            "Absent",
+            "Mark absent",
             "Skip this participant’s turns until marked present",
         )
     } else {
-        ("Absent", "Give this participant turns again")
+        ("Mark present", "Give this participant turns again")
     }
 }
 
@@ -2865,62 +2877,6 @@ pub struct RowColumns {
     /// How far the HP bar starts after the temporary HP column's edge, so the second line
     /// keeps the width the turn word took.
     pub bar_inset: f32,
-}
-
-/// The columns of every row of a roster `width` wide at `scale`. `narrow` rows (a list that
-/// compresses, or the compact scale) put `TURN` on the number's line and give the picture up
-/// first. `longest_name` is the list's widest name at the name's size; `state_width` the widest
-/// state word with its gap.
-pub fn row_columns(
-    scale: RunScale,
-    narrow: bool,
-    width: f32,
-    longest_name: f32,
-    state_width: f32,
-) -> RowColumns {
-    // The current-row bar, the gap after it, and room for the word `TURN` at this size. In
-    // narrow columns the word can sit on the number's line, so that a row's height never
-    // depends on whose turn it is.
-    let word = scale.mark * 3.2;
-    let initiative_right = 6.0 + design::XS + if narrow { word + scale.stat } else { word };
-    let gap = if narrow { 6.0 } else { 12.0 };
-    // Its bar starts later, still under the digits, so its second line has the width that
-    // the turn word took and a condition does not wrap again.
-    let bar_inset = if narrow { 8.0 } else { 0.0 };
-    // Compressed rows have a roster to fit, so the picture gives up what it can.
-    let picture = if narrow {
-        scale.name * 1.25
-    } else {
-        (scale.row - 10.0).min(scale.name * 1.75)
-    };
-    let name_left = initiative_right + gap + scale.name * 0.7 + picture + PICTURE_GAP;
-    let hp_width = scale.hp * 1.9 + scale.hp_max * 2.0 + 4.0;
-    let temp_width = scale.stat * 2.6 + 12.0;
-    let ac_width = scale.stat * 1.5 + 22.0;
-    let numbers = name_left + ac_width + temp_width + hp_width + design::S;
-    let inline_state = width - numbers - state_width < scale.name * NAME_ROOM;
-    let name_room = (width - numbers - if inline_state { 0.0 } else { state_width }).max(90.0);
-    // Near its HP in a wide window, unless a name in this list needs more.
-    let name_width = name_room.min((scale.name * 12.5).max(longest_name));
-    let ac_right = name_left + name_width + ac_width;
-    let temp_right = ac_right + temp_width;
-    let hp_right = temp_right + hp_width;
-    RowColumns {
-        initiative_right,
-        gap,
-        picture,
-        name_left,
-        name_width,
-        ac_width,
-        temp_width,
-        hp_width,
-        state_width,
-        inline_state,
-        ac_right,
-        temp_right,
-        hp_right,
-        bar_inset,
-    }
 }
 
 /// The height that makes these rows, none shorter than it is now, fill `room`, up to `cap`.
@@ -3087,7 +3043,7 @@ mod tests {
         );
         assert_eq!(
             snapshot_values_line(false),
-            "Saved when this run began. The roster has the current values."
+            "Saved when this fight began. The roster has the current values."
         );
     }
 
@@ -3190,6 +3146,23 @@ mod tests {
             .count();
         assert_eq!(each, 3);
         assert_eq!(run.tied_count(), each);
+        run.state.participants[2].present = false;
+        assert_eq!(run.tied_count(), 0);
+        assert_eq!(run.setup_hidden_attention(&[0, 1, 2]), "");
+        run.state.participants[2].present = true;
+        run.state.participants[1].present = false;
+        assert_eq!(run.setup_tie_directions(0), Some((0, None, Some(2))));
+        assert!(run.setup_tie_directions(1).is_none());
+        run.state.participants[0].present = false;
+        run.state.participants[2].present = false;
+        assert_eq!(
+            run.setup_blocked().as_deref(),
+            Some("Mark at least one participant present.")
+        );
+        assert_eq!(
+            run.apply(Command::Begin).unwrap_err(),
+            run.setup_blocked().unwrap()
+        );
     }
 
     #[test]
@@ -3575,7 +3548,10 @@ mod tests {
             close_saved_words(false),
             "The fight stays saved. Resume it from Encounters."
         );
-        assert_eq!(close_saved_words(true), "The run stays saved. Sync stops.");
+        assert_eq!(
+            close_saved_words(true),
+            "The fight stays saved. Sync stops."
+        );
         // AL1: a close keeps Undo, so no close words say that it ends.
         for sync in [false, true] {
             assert!(!close_saved_words(sync).contains("Undo"));

@@ -4,7 +4,7 @@
 //! draws the same view ([`view`]) under the tile's own title line, which holds Back and the open
 //! action, with no Close.
 use crate::gui::kit::{self, Button, IconButton, Link, Message, Row, TextField, Tone};
-use crate::gui::theme::{Density, L, M, S, Type, TypeFace, XS, colors};
+use crate::gui::theme::{Density, L, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::lookup::panel_view::{Showing, search_hint};
 use gpui::{
@@ -31,7 +31,21 @@ pub(crate) enum Host {
     Panel,
     /// The DM screen's Lookup tile, under the tile's title line. `open_line`: the title line
     /// did not hold the open action, so it stands on a line of its own above the entry.
-    Tile { open_line: bool },
+    Tile { open_line: bool, rows: usize },
+}
+
+impl Host {
+    /// Leave at least half a short tile for the controls and the reader.
+    /// Start with the selected row. Show all expands the scrollable list.
+    pub(crate) fn tile_rows(lookup: &crate::lookup::Lookup, height: gpui::Pixels) -> usize {
+        let full = crate::lookup::Lookup::rows_listed();
+        let room = (f32::from(height) / f32::from(RESULT_ROW * 2.0)) as usize;
+        if room < full && lookup.highlighted().is_some() && !lookup.all_results() {
+            1
+        } else {
+            room.clamp(1, full)
+        }
+    }
 }
 
 /// Lookup's view in `host`, `width` wide inside its sides.
@@ -43,6 +57,7 @@ pub(crate) fn view(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
+    let owns_back = super::has_keyboard(root, window, cx);
     let lookup = &mut root.app.lookup;
     let query = lookup.refresh_matches();
     // Opening the side panel can coincide with a grid dialog. Let the dialog
@@ -60,7 +75,7 @@ pub(crate) fn view(
     let back = lookup.can_go_back().then(|| {
         Button::quiet("lookup-back", "Back")
             .icon(icons::HISTORY_BACK)
-            .key("Alt+Left")
+            .key_when("Alt+Left", owns_back)
             .density(Density::Read)
             .on_click(kit::clicked(cx, |root| {
                 root.app.lookup.go(crate::history::Step::Back);
@@ -77,12 +92,21 @@ pub(crate) fn view(
         .child(div().flex_1())
         .children(open)
         .children((root.app.page == crate::Page::Sessions).then(|| {
-            IconButton::new("lookup-keep", icons::READ_ONLY, "Keep Lookup open")
-                .toggled(root.pages.lookup.keep_open)
-                .hint("Keep Lookup open while you change scenes")
-                .on_click(kit::clicked(cx, |root| {
-                    root.pages.lookup.keep_open = !root.pages.lookup.keep_open
-                }))
+            let keep = root.pages.lookup.keep_open;
+            IconButton::new(
+                "lookup-keep",
+                if keep { icons::OK } else { icons::PIN },
+                "Keep Lookup open",
+            )
+            .toggled(keep)
+            .hint(if keep {
+                "Close Lookup when you change sections"
+            } else {
+                "Keep Lookup open while you change sections"
+            })
+            .on_click(kit::clicked(cx, |root| {
+                root.pages.lookup.keep_open = !root.pages.lookup.keep_open
+            }))
         }))
         .child(
             IconButton::new("lookup-close", icons::CLOSE, "Close Lookup").on_click(kit::clicked(
@@ -97,10 +121,20 @@ pub(crate) fn view(
     // shows and the held NPC; only Clear empties the reader too.
     let has_words = !lookup.query().is_empty();
     let query_words = lookup.query().to_owned();
-    let keys = result_keys(root);
+    let page = match host {
+        Host::Panel => crate::lookup::Lookup::rows_listed(),
+        Host::Tile { rows, .. } => rows,
+    };
+    let keys = result_keys(root, page, focus);
+    let column = kit::v_flex().size_full().gap(XS).bg(c.page);
+    let (mut column, width) = match host {
+        Host::Panel => (column.p(M).child(title), width),
+        // Keep the padding of quiet actions at the start of a line inside the tile.
+        Host::Tile { .. } => (column.pl(S), width - S),
+    };
     let field = TextField::search_for(
         "lookup_search",
-        query_words.clone(),
+        query_words,
         crate::lookup::SEARCH_NAME,
         search_hint(f32::from(width)),
         cx,
@@ -108,28 +142,48 @@ pub(crate) fn view(
     )
     .focus_selected(focus == crate::lookup::SearchFocus::Selected)
     .focus(focus == crate::lookup::SearchFocus::End)
+    .clear_with(
+        "lookup-search-clear",
+        super::super::settings::act(cx, |root, _, cx| {
+            root.app.lookup.clear_search();
+            cx.notify();
+        }),
+    )
     .on_enter(super::super::settings::act(cx, |root, _, cx| {
         root.app.lookup.close_results();
         cx.notify();
     }));
     // Up and Down move over the results from the field, and each match opens as they reach
     // it (`result_keys`).
-    let field = if root.app.lookup.results_shown() {
+    let search = if root.app.lookup.results_shown() {
         keys.field(field, cx)
     } else {
         div().child(field)
     };
-    let clear = kit::clear_search("lookup-search-clear", &query_words, cx, |root| {
-        root.app.lookup.clear_search();
-    });
-    let search = kit::search_line(field, clear);
-    let mut column = kit::v_flex().size_full().gap(XS).bg(c.page);
-    column = match host {
-        Host::Panel => column.p(M).child(title),
-        Host::Tile { .. } => column,
-    };
-    column = column.child(search);
     let lookup = &root.app.lookup;
+    // Keep the reader still. Find temporarily takes the search row, without
+    // changing the query, selection or results. A new Lookup request takes it back.
+    let find = &root.pages.lookup.jump.find;
+    if find.is_open()
+        && (focus != crate::lookup::SearchFocus::Keep
+            || !matches!(lookup.showing(), Showing::Entry(_) | Showing::Written(_)))
+    {
+        find.leave();
+    }
+    column = if find.is_open() {
+        let placeholder = if matches!(lookup.showing(), Showing::Written(_)) {
+            "Find in note"
+        } else {
+            "Find in entry"
+        };
+        column.child(
+            kit::FindBar::new("lookup-find", find)
+                .in_header()
+                .placeholder(placeholder),
+        )
+    } else {
+        column.child(search)
+    };
     // A failed read says why and offers Retry, over the content read before it if there is any.
     if let Some(error) = lookup.error() {
         column = column.child(
@@ -137,11 +191,11 @@ pub(crate) fn view(
                 Tone::Error,
                 format!("Lookup could not read the content: {error}"),
             )
-            .action(
-                Button::secondary("lookup-retry", "Retry").on_click(kit::clicked(cx, |root| {
+            .action(Button::secondary("lookup-retry", "Try again").on_click(
+                kit::clicked(cx, |root| {
                     root.app.lookup.retry_load();
-                })),
-            ),
+                }),
+            )),
         );
     }
     if lookup.index().is_none() {
@@ -174,7 +228,9 @@ pub(crate) fn view(
                 ),
         );
     }
-    if let Some(error) = lookup.create_error() {
+    if let Some(error) = lookup.create_error()
+        && !(lookup.generated_on_screen() && crate::world::entry_name_error(error))
+    {
         column = column.child(Message::new(Tone::Error, error.to_owned()));
     }
     // The NPC that Discard let go, with its Undo, until the next roll or another view.
@@ -186,7 +242,11 @@ pub(crate) fn view(
             cx.notify();
         });
         column = column.child(
-            Message::new(Tone::Info, format!("{name} draft discarded.")).action(kit::Undo::new(
+            Message::new(
+                Tone::Info,
+                crate::design::outcome::discarded_draft(name).to_string(),
+            )
+            .action(kit::Undo::new(
                 &root.pages.lookup.undo_scope(),
                 None,
                 Button::quiet("lookup-undo-discard-npc", step.label())
@@ -208,54 +268,50 @@ pub(crate) fn view(
             .name("Show the results")
             .density(Density::Read)
             .line_start()
-            .on_click(kit::clicked(cx, |root| {
+            .on_click(kit::clicked(cx, move |root| {
                 root.app.lookup.open_results();
+                if page == 1 {
+                    root.app.lookup.show_all_results();
+                }
             })),
         );
     }
     if lookup.search_pending() {
         column = column.child(kit::searching());
     } else if lookup.results_shown() {
-        column = column.child(results(root, width, &keys, cx));
-    } else if !has_words {
+        column = column.child(results(root, width, &keys, page, cx));
+    } else if !has_words && !lookup.generated_on_screen() {
         column = column.children(recent(root, window, cx));
     }
     column = column.children(creation(root, window, cx));
     let lookup = &root.app.lookup;
     if lookup.generated_on_screen() {
         return column
-            .child(
-                div()
-                    .key_context(GENERATED)
-                    .child(card(root, generated_focused(window), cx)),
-            )
+            .child(div().flex_1().min_h_0().key_context(GENERATED).child(card(
+                root,
+                generated_focused(window),
+                cx,
+            )))
             .into_any_element();
     }
     column = column.child(kit::rule());
-    if host == (Host::Tile { open_line: true })
-        && let Some(open) = open_action(&root.app.lookup, true, cx)
+    if matches!(
+        host,
+        Host::Tile {
+            open_line: true,
+            ..
+        }
+    ) && let Some(open) = open_action(&root.app.lookup, true, cx)
     {
         column = column.child(open);
     }
     let lookup = &root.app.lookup;
     if let Some(npc) = lookup.generated() {
-        column = column.child(
-            kit::wrapping_row()
-                .gap(S)
-                .pb(S)
-                .child(kit::body_text(npc.name.clone()))
-                .child(kit::status(&kit::Status::new(
-                    icons::DRAFT,
-                    "Unsaved NPC",
-                    c.document.unsaved,
-                )))
-                .child(kit::text(Type::Body, c.muted, "·"))
-                .child(
-                    Link::new("lookup-unsaved-show", "Show").on_click(kit::clicked(cx, |root| {
-                        root.app.lookup.show_card();
-                    })),
-                ),
-        );
+        column = column.child(kit::npc_card::held_row(
+            &npc.name,
+            Link::new("lookup-unsaved-show", "Show")
+                .on_click(kit::clicked(cx, |root| root.app.lookup.show_card())),
+        ));
     }
     let body = match lookup.showing() {
         Showing::Written(at) => written(root, at, &query, cx),
@@ -461,6 +517,7 @@ fn results(
     root: &mut SplatRoot,
     width: gpui::Pixels,
     keys: &kit::Keys<SplatRoot>,
+    page: usize,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -471,11 +528,12 @@ fn results(
         list = list.child(kit::text(
             Type::Body,
             c.muted,
-            "Nothing found. Check the spelling, or try fewer words.",
+            crate::design::no_matches("entries or notes"),
         ));
     }
-    // A row's room: the panel less the row's sides and the list's scroll bar lane.
-    let room = width - S * 2.0 - crate::gui::theme::SCROLL_BAR_WIDTH;
+    // The list reserves its focus border even while the search field has the keyboard.
+    let room =
+        width - (S + crate::gui::theme::FOCUS_WIDTH) * 2.0 - crate::gui::theme::SCROLL_BAR_WIDTH;
     let room_px = f32::from(room).floor() as i32;
     if root.pages.lookup.fitted.0 != room_px {
         root.pages.lookup.fitted = (room_px, std::collections::HashMap::new());
@@ -495,7 +553,7 @@ fn results(
         list = list.child(column);
     }
     let lookup = &root.app.lookup;
-    if lookup.more_results() {
+    if lookup.more_results() || (page == 1 && count > 1 && !lookup.all_results()) {
         list = list.child(
             Button::quiet(
                 "lookup-show-all",
@@ -573,12 +631,9 @@ fn result_row(
                             )
                             .when(!fitted.is_empty(), |line| line.child(detail_line(&fitted))),
                     )
-                    // Reserve the second baseline even for a title-only match.
-                    .child(
-                        div().h(Type::Small.line_px()).children(
-                            row.line
-                                .map(|line| kit::marked(Type::Small, c.muted, line, &row.terms)),
-                        ),
+                    .children(
+                        row.line
+                            .map(|line| kit::marked(Type::Small, c.muted, line, &row.terms)),
                     ),
             ),
     )
@@ -597,6 +652,18 @@ fn recent(
     if recent.is_empty() {
         return None;
     }
+    let showing = root.app.lookup.showing();
+    if showing != Showing::Nothing && root.pages.lookup.expanded_recent != Some(showing) {
+        return Some(
+            Button::quiet("lookup-recent-open", format!("Recent ({})", recent.len()))
+                .line_start()
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, move |root| {
+                    root.pages.lookup.expanded_recent = Some(showing)
+                }))
+                .into_any_element(),
+        );
+    }
     // A few rows (exempt from the scale rules): the index is built with them. A row is known by
     // its place on Back's trail (`Recent`), one per row; two rows can read the same.
     let index = std::rc::Rc::new(kit::RowIndex::new(
@@ -612,6 +679,7 @@ fn recent(
         |root: &mut SplatRoot| &mut root.pages.lookup.recent_keys,
         move |root: &mut SplatRoot, row, _, cx| {
             if let Some(place) = places.get(row) {
+                root.pages.lookup.expanded_recent = None;
                 root.app.lookup.open_recent(place);
                 cx.notify();
             }
@@ -651,7 +719,20 @@ fn recent(
     Some(
         kit::v_flex()
             .pt(S)
-            .child(kit::text(Type::Label, c.muted, "Recent").pb(XS))
+            .when_else(
+                showing == Showing::Nothing,
+                |list| list.child(kit::text(Type::Label, c.muted, "Recent").pb(XS)),
+                |list| {
+                    list.child(
+                        Button::quiet("lookup-recent-close", "Hide recent")
+                            .line_start()
+                            .density(Density::Read)
+                            .on_click(kit::clicked(cx, |root| {
+                                root.pages.lookup.expanded_recent = None
+                            })),
+                    )
+                },
+            )
             .child(list)
             .into_any_element(),
     )
@@ -661,7 +742,11 @@ fn recent(
 /// shows, and each match opens as they reach it, the list staying open; Enter on the active row
 /// reads it and closes the list, as a press does. An entry's row copies its `[[link]]` on Ctrl+C,
 /// and its menu (Shift+F10, right-click) lists it.
-fn result_keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
+fn result_keys(
+    root: &mut SplatRoot,
+    page: usize,
+    focus: crate::lookup::SearchFocus,
+) -> kit::Keys<SplatRoot> {
     let lookup = &root.app.lookup;
     let made = lookup.results_made();
     let count = made.1;
@@ -673,7 +758,7 @@ fn result_keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     let rows = std::rc::Rc::clone(&index);
     let keys = kit::Keys::new(
         count,
-        crate::lookup::Lookup::rows_listed(),
+        page,
         |root: &mut SplatRoot| &mut root.pages.lookup.result_keys,
         |root: &mut SplatRoot, row, _, cx| {
             root.app.lookup.choose_result(row, false);
@@ -692,13 +777,14 @@ fn result_keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
                 return Vec::new();
             }
             rows.row_of(id)
-                .map_or_else(Vec::new, |row| result_commands(root, row))
+                .map_or_else(Vec::new, |row| result_commands(root, id, row))
         },
     );
-    if new {
-        // New matches: the keys start on the match they opened, so Down goes on to the next.
+    // Reopening can reuse the same matches. Restore the selected row then, and
+    // let a context menu on another row keep its keyboard position between frames.
+    if new || focus == crate::lookup::SearchFocus::Selected {
         root.pages.lookup.result_keys.reset();
-        if let Some(open) = root.app.lookup.highlighted().filter(|&row| row < count) {
+        if let Some(open) = lookup.highlighted().filter(|&row| row < count) {
             keys.set_active(root, open);
         }
     }
@@ -706,45 +792,81 @@ fn result_keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
 }
 
 /// What a result's row does from its keys and its menu: the one list of its commands.
-fn result_commands(root: &mut SplatRoot, row: usize) -> Vec<kit::RowCommand<SplatRoot>> {
+fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCommand<SplatRoot>> {
     // Copy names exactly the file and heading a drag of this result carries.
-    let Some(link) = root.app.lookup.result_file(row).and_then(|file| {
-        let index = root.app.lookup.index()?;
-        crate::gui::links::written_entry_link(
+    let mut commands = Vec::new();
+    let Some(file) = root.app.lookup.result_file(row) else {
+        return commands;
+    };
+    if let Some(index) = root.app.lookup.index()
+        && let Ok(link) = crate::gui::links::written_entry_link(
             &index,
             &file,
             None,
             splat_content_ui::note_editor::LinkContext::Prose,
         )
-        .ok()
-    }) else {
-        return Vec::new();
-    };
-    let link = link.text().to_owned();
-    vec![kit::RowCommand::keyed(
-        kit::RowAction::CopyLink,
-        "Copy link",
-        move |_: &mut SplatRoot, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
-        },
-    )]
+    {
+        let link = link.text().to_owned();
+        let owner = SharedString::from(id.to_owned());
+        commands.push(kit::RowCommand::keyed(
+            kit::RowAction::CopyLink,
+            "Copy link",
+            move |root: &mut SplatRoot, window, cx| {
+                root.pages
+                    .lookup
+                    .result_keys
+                    .copy_link(owner.clone(), link.clone(), window, cx);
+            },
+        ));
+    }
+    // Offer exactly the same file and eligibility rule as dropping the row.
+    if let Some(roster) = open_roster(root)
+        && root.app.encounters.drop_adds(roster, &file).is_some()
+    {
+        commands.push(kit::RowCommand::menu(
+            "Add to roster",
+            move |root: &mut SplatRoot, _, cx| {
+                if open_roster(root) == Some(roster) {
+                    root.app.encounters.add_dropped(roster, &file);
+                    cx.notify();
+                }
+            },
+        ));
+    }
+    commands
 }
 
-/// The field already shows the proposed name. Keep it in each action's help and accessible name.
+fn open_roster(root: &SplatRoot) -> Option<splat_encounters_ui::encounters::model::Roster> {
+    use splat_encounters_ui::encounters::model::Roster;
+    let app = &root.app;
+    if app.page == crate::Page::Encounters && app.encounters.builder_open() {
+        Some(if app.encounters.editor_open() {
+            Roster::Encounter
+        } else {
+            Roster::Group
+        })
+    } else if app.page == crate::Page::Sessions && app.encounters.group_open_in_plan() {
+        Some(Roster::Group)
+    } else {
+        None
+    }
+}
+
+/// Show the name above the creation choices and in each action's accessible name.
 fn creation(
     root: &SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let lookup = &root.app.lookup;
-    let name = lookup.new_name();
+    let name = lookup.new_name().filter(|_| lookup.match_count() == 0);
     let generate = lookup.offers_generate();
     if name.is_none() && !generate {
         return None;
     }
     let mut actions = Vec::new();
     let mut hint = None;
-    if let Some(name) = name {
+    if let Some(name) = &name {
         let hovered = window.use_keyed_state("lookup-new-hover", cx, |_, _| None::<usize>);
         for (at, (word, kind)) in [
             ("New NPC", crate::world::WorldType::NPC),
@@ -786,7 +908,8 @@ fn creation(
     }
     if generate {
         actions.push(
-            Button::quiet("lookup-generate", "Generate NPC")
+            Button::secondary("lookup-generate", "Generate NPC")
+                .icon(icons::DICE)
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, |root| {
                     root.app.lookup.generate();
@@ -795,9 +918,16 @@ fn creation(
     }
     // A wrapped action starts its line at the text edge, as the first does.
     // Anchor the hint to the whole row so it clears both actions, even when they wrap.
-    let row = kit::button::line(actions).relative();
+    let row = kit::button::line(actions)
+        .relative()
+        .children(hint.map(|words| kit::tooltip::anchored("lookup-new-hint", words)));
     Some(
-        row.children(hint.map(|words| kit::tooltip::anchored("lookup-new-hint", words)))
+        kit::v_flex()
+            .min_w_0()
+            .children(name.map(|name| {
+                kit::text::one_line(Type::Body, colors().text, format!("Create “{name}”"))
+            }))
+            .child(row)
             .into_any_element(),
     )
 }
@@ -824,6 +954,11 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
                     .lookup
                     .save_generated(&mut root.app.world_page.creations);
             })),
+            |at| {
+                Box::new(kit::on_edit(cx, move |root, words: &str| {
+                    root.app.lookup.set_generated_attribute(at, words);
+                }))
+            },
             |part| {
                 Box::new(kit::clicked(cx, move |root| {
                     root.app.lookup.reroll_generated(part);
@@ -884,49 +1019,45 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
             ),
         );
     }
-    if let Some(path) = lookup.generated_path() {
-        column = column.child(kit::secondary_text(format!("Will save {path}")));
-    }
-    let save = Button::primary("lookup-save-npc", "Save NPC").key_when("Ctrl+S", shortcut);
-    // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
-    // (`kit::button::line`).
-    column
-        .child(kit::button::line(
-            [
-                Some(
-                    save.density(Density::Read)
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app
-                                .lookup
-                                .save_generated(&mut root.app.world_page.creations);
-                        })),
-                ),
-                Some(
-                    Button::secondary("lookup-reroll", "Reroll all")
-                        .icon(icons::DICE)
-                        .density(Density::Read)
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app.lookup.generate();
-                        })),
-                ),
-                lookup.can_undo_reroll().then(|| {
-                    crate::gui::kit::npc_card::undo_reroll_button("lookup-undo-reroll").on_click(
-                        kit::clicked(cx, |root| {
-                            root.app.lookup.undo_reroll_generated();
-                        }),
-                    )
-                }),
-                Some(
-                    Button::quiet("lookup-discard-npc", "Discard")
-                        .density(Density::Read)
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app.lookup.discard_generated();
-                        })),
-                ),
-            ]
-            .into_iter()
-            .flatten(),
-        ))
+    let destination = match lookup
+        .create_error()
+        .filter(|error| crate::world::entry_name_error(error))
+    {
+        Some(reason) => Err(reason.to_owned()),
+        None => crate::world::npc_destination(lookup.index().as_deref(), &npc.name),
+    };
+    let actions = kit::npc_card::actions(
+        [
+            "lookup-save-npc",
+            "lookup-reroll",
+            "lookup-discard-npc",
+            "lookup-undo-reroll",
+        ]
+        .map(Into::into),
+        &destination,
+        shortcut,
+        kit::clicked(cx, |root| {
+            root.app
+                .lookup
+                .save_generated(&mut root.app.world_page.creations)
+        }),
+        kit::clicked(cx, |root| root.app.lookup.generate()),
+        kit::clicked(cx, |root| root.app.lookup.discard_generated()),
+        lookup
+            .can_undo_reroll()
+            .then(|| kit::clicked(cx, |root| root.app.lookup.undo_reroll_generated())),
+    );
+    // Leave room for the wrapped Undo below Discard. Keep the path with the pinned
+    // buttons while table sources and fields scroll in the remaining space.
+    kit::v_flex()
+        .size_full()
+        .gap(S)
+        .child(div().flex_1().min_h_0().child(kit::scroll::scroll_column(
+            "lookup-generated-details",
+            column.pr(S),
+        )))
+        .child(kit::npc_card::destination(&destination))
+        .child(actions.min_h(Density::Read.control() * 2.0 + S))
         .into_any_element()
 }
 
@@ -943,6 +1074,18 @@ fn written(
     let SplatRoot { app, pages, .. } = root;
     let Some(note) = app.lookup.written_at(at) else {
         return div().into_any_element();
+    };
+    let find = pages.lookup.jump.find.clone();
+    let document = match note.place {
+        crate::lookup::WrittenIn::Session(id) => app.sessions.gv_note_of(id).and_then(|note| {
+            let campaign = app.lookup.campaign()?;
+            let path = crate::world::indexed_path(&campaign.path, &note.path);
+            Some(crate::lookup::NoteFile::new(
+                crate::world::note_id(&path),
+                &path,
+            ))
+        }),
+        crate::lookup::WrittenIn::Event(_) => None,
     };
     let (view, found) = pages
         .lookup
@@ -969,8 +1112,13 @@ fn written(
         .child(kit::gap(L));
     if !found.lines.is_empty() && found.long {
         column = column.child(kit::label("Found here", 0));
-        for line in found.lines.iter() {
-            column = column.child(kit::body_text(line.clone()));
+        for (number, (line, word, occurrence)) in found.lines.iter().enumerate() {
+            let (find, word, occurrence) = (find.clone(), word.clone(), *occurrence);
+            column = column.child(
+                Link::new(("lookup-found", number), line.clone())
+                    .wrap()
+                    .on_click(move |_, window, cx| find.excerpt(&word, occurrence, window, cx)),
+            );
         }
         column = column.child(kit::rule());
     }
@@ -978,6 +1126,9 @@ fn written(
     let text = SharedString::from(note.text.clone());
     column = column.child(
         kit::markdown::Markdown::new(("lookup-written-text", at), text)
+            .document(document)
+            .find(&find)
+            .jump_in(&view.scroll)
             .when(
                 matches!(note.place, crate::lookup::WrittenIn::Session(_)),
                 |reader| reader.read_note().spelling(Default::default()),
@@ -987,6 +1138,7 @@ fn written(
     kit::Pane::new(("lookup-written", at))
         .flush()
         .scroll_ruled(&view.scroll)
+        .find_in_header(&find)
         .child(column.pr(S).child(kit::markdown::select::end()))
         .into_any_element()
 }

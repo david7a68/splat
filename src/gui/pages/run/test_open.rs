@@ -3,7 +3,7 @@
 use crate::Page;
 use crate::gui::harness::Shell;
 
-/// Close the open run, if any, as Close run does when nothing waits.
+/// Close the open run, if any, as Close fight does when nothing waits.
 fn close(shell: &mut Shell) {
     shell.update(|root, _, cx| {
         if root.app.encounters.has_run() {

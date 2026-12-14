@@ -280,11 +280,11 @@ pub enum FolderFault {
     NotSaved(String),
     /// The open session note or template could not be saved before a folder change.
     NoteNotSaved,
-    /// Save folder found files in the current folder that the form did not show yet.
+    /// Save session folder found files in the current folder that the form did not show yet.
     FilesCame,
     /// Save without moving found other files in the current folder than its warning named.
     FilesChanged,
-    /// Save without moving found no file left in the current folder: Save folder is the way on.
+    /// Save without moving found no file left in the current folder: Save session folder is the way on.
     FilesGone,
 }
 
@@ -326,7 +326,7 @@ impl Fault for FolderFault {
                 "Not changed. The files in the current folder changed. Check the new counts, then choose again."
             ),
             Self::FilesGone => crate::sentence!(
-                "Not changed. The current folder has no files now. Use Save folder."
+                "Not changed. The current folder has no files now. Use Save session folder."
             ),
         }
     }

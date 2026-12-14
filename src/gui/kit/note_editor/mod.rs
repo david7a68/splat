@@ -75,6 +75,11 @@ use moves::NoteState;
 #[cfg(test)]
 pub(crate) use moves::{FRAMES_ASKED, POINTED, ROWS_ASKED, SET_VALUES};
 
+/// Distance from a framed editor's side to its scroll column.
+pub(crate) fn frame_inset() -> Pixels {
+    XS + FOCUS_WIDTH
+}
+
 /// The DM's edit, in bytes of the whole note, from the view at revision `base`: the draft's
 /// answer, in the same call (`None`: no draft takes edits).
 type OnEdit = Rc<dyn Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer>>;
@@ -165,11 +170,13 @@ pub struct NoteEditor {
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The caller marks the keyboard, not the editor's ring (`marked_by_caller`).
     marked_by_caller: bool,
-    focus_line: bool,
+    local_bar: SearchBar,
+    separate_results: bool,
     /// Words typed on the page come here (`typed_here`): the ring shows.
     typed_here: bool,
     /// A heading draws its rule (`unruled_headings` leaves it out).
     heading_rules: bool,
+    prose_measure: Option<Pixels>,
     /// The pane's side of its typed jump to a heading (`lands`).
     landing: Option<super::markdown::Landing>,
     /// The find whose matches the drawn blocks mark (`find`).
@@ -190,6 +197,20 @@ pub(super) struct Given {
     pub managed: Option<splat_content_ui::note_editor::Managed>,
     pub note_links: NoteLinks,
     pub file: Option<Rc<std::path::Path>>,
+}
+
+impl NoteHandle {
+    pub(crate) fn result_lines(
+        &self,
+        id: &ElementId,
+        window: &Window,
+        cx: &App,
+    ) -> (Option<gpui::AnyElement>, Option<gpui::AnyElement>) {
+        (
+            moves::made_lines(&self.0, id, cx),
+            moves::spell_result(&self.0, id, window, cx),
+        )
+    }
 }
 
 impl NoteEditor {
@@ -213,9 +234,11 @@ impl NoteEditor {
             entry: None,
             managed: None,
             marked_by_caller: false,
-            focus_line: false,
+            local_bar: SearchBar::Adaptive,
+            separate_results: false,
             typed_here: false,
             heading_rules: true,
+            prose_measure: None,
             landing: None,
             find: None,
             note_links: links,
@@ -236,8 +259,12 @@ impl NoteEditor {
         /// (the Notes panel's). It shows the focus ring as if it had the keyboard, so the DM sees
         /// where the words go.
         typed_here(bool),
-        /// Mark keyboard focus with a line below the note.
-        focus_line(bool),
+    }
+
+    /// The caller draws the same editor's results in a separate footer.
+    pub(crate) fn separate_results(mut self) -> Self {
+        self.separate_results = true;
+        self
     }
 
     /// The editor fills its parent and scrolls inside it.
@@ -361,8 +388,9 @@ impl NoteEditor {
 
     /// No rule under a heading, drawn or open, in a host whose own title rule is the only rule
     /// across it (a DM screen tile: `Markdown::unruled_headings`).
-    pub(super) fn unruled_headings(mut self) -> Self {
+    pub(super) fn in_tile(mut self, measure: Pixels) -> Self {
         self.heading_rules = false;
+        self.prose_measure = Some(measure);
         self
     }
 
@@ -372,6 +400,22 @@ impl NoteEditor {
     /// changes the note through its one edit path: each replace is one Undo step.
     pub fn find(mut self, find: &super::find::FindHandle) -> Self {
         self.find = Some(find.clone());
+        self.local_bar = SearchBar::External;
+        self
+    }
+
+    /// Keep the search with this editor while its host owns the query and scope.
+    pub(crate) fn search_in(
+        mut self,
+        find: &super::find::FindHandle,
+        stack_if_narrow: bool,
+    ) -> Self {
+        self.find = Some(find.clone());
+        self.local_bar = if stack_if_narrow {
+            SearchBar::Adaptive
+        } else {
+            SearchBar::Inline
+        };
         self
     }
 
@@ -398,6 +442,15 @@ impl NoteEditor {
     }
 }
 
+enum SearchBar {
+    /// The caller owns the bar (World, Lookup, a tile).
+    External,
+    /// Keep fields and controls together when the host guarantees panel width.
+    Inline,
+    /// Stack controls in a narrow editor.
+    Adaptive,
+}
+
 impl RenderOnce for NoteEditor {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = match &self.handle {
@@ -406,6 +459,10 @@ impl RenderOnce for NoteEditor {
                 NoteState::new(SharedString::default(), NoteModel::new(""), window, cx)
             }),
         };
+        let find = self
+            .find
+            .clone()
+            .unwrap_or_else(|| state.read(cx).search.clone());
         let given = Given {
             links: self.links.clone(),
             on_edit: self.on_edit.clone(),
@@ -464,6 +521,9 @@ impl RenderOnce for NoteEditor {
                 .relative()
                 .ml(-side)
                 .mr(-(side + LIBRARY_WRAP_MARGIN))
+                .when_some(self.prose_measure, |area, measure| {
+                    area.max_w(measure + side * 2.0 + LIBRARY_WRAP_MARGIN)
+                })
                 .ty(ty)
                 .line_height(line)
                 .text_color(colors().text)
@@ -564,9 +624,7 @@ impl RenderOnce for NoteEditor {
                     &probe,
                     &scroll,
                     self.landing.as_ref(),
-                    self.find
-                        .as_ref()
-                        .map(|find| (find, drawn, state.read(cx).find_input())),
+                    Some((&find, drawn, state.read(cx).find_input())),
                 ),
             )
         };
@@ -593,7 +651,9 @@ impl RenderOnce for NoteEditor {
         // Filling its column, at least as tall as the column was last laid out, so the room
         // below the last block takes a press. In the caller's column (`scroll_in`) the column
         // holds more than the note: the note is as tall as its words and one line below them.
-        let room = if scrolls {
+        // A section tile gives its whole scroll column to this editor. A press below
+        // the final paragraph uses the same end-of-note input as the full document.
+        let room = if scrolls || self.prose_measure.is_some() {
             scroll.bounds().size.height
         } else {
             px(0.0)
@@ -629,6 +689,13 @@ impl RenderOnce for NoteEditor {
                 });
                 let ups = state.clone();
                 window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                    if phase.capture()
+                        && event.button == gpui::MouseButton::Right
+                        && ups.update(cx, |state, cx| state.release_menu(window, cx))
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
                     // Files held in the window land on the note the release is inside, wherever
                     // the last move was (a drop's release comes with no move).
                     if phase.capture()
@@ -676,6 +743,20 @@ impl RenderOnce for NoteEditor {
         // (`hold_drop`). The note under the release takes the drop (`watch`).
         let held = state.clone();
         let held_entry = state.clone();
+        let style_hint = (focused && menu.is_none())
+            .then(|| state.read(cx).style_hint(cx))
+            .flatten()
+            .map(|(label, at)| {
+                let width = super::measure::width(window, Type::Small, label) + S;
+                let left = at.x.min(scroll.bounds().size.width - width).max(px(0.));
+                div()
+                    .absolute()
+                    .left(left)
+                    .top(at.y)
+                    .px(XS)
+                    .bg(colors().selected)
+                    .child(super::text(Type::Small, colors().text, label))
+            });
         let content = div()
             .id(ElementId::NamedChild(
                 std::sync::Arc::new(self.id.clone()),
@@ -707,6 +788,7 @@ impl RenderOnce for NoteEditor {
                 area.children(state.read(cx).link_hints(cx))
             })
             .children(after)
+            .children(style_hint)
             .children(menu)
             .child(watch);
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
@@ -729,16 +811,14 @@ impl RenderOnce for NoteEditor {
             page_frame(marked && !self.marked_by_caller)
         } else {
             // The open block's text area stays clear of the focus edge drawn over the frame's.
-            field::input_frame(
-                marked,
-                Type::Prose.line_px(),
-                self.focus_line && !state.read(cx).holds_drop(),
-            )
-            .px(XS + FOCUS_WIDTH - HAIRLINE_WIDTH)
-            .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
+            field::frame(marked, Type::Prose.line_px())
+                .px(frame_inset() - HAIRLINE_WIDTH)
+                .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         }
         .key_context(if moves::link_open(&state, cx) {
             "NoteEditor LinkPicker"
+        } else if state.read(cx).escape_armed {
+            "NoteEditor NoteEscaped"
         } else {
             NOTE_EDITOR
         })
@@ -779,14 +859,51 @@ impl RenderOnce for NoteEditor {
                 cx.stop_propagation();
             }
         });
-        frame = moves::keys(frame, &state);
+        let (search, replace) = (find.clone(), find.clone());
+        let (reading, editing) = (NoteHandle(state.clone()), NoteHandle(state.clone()));
+        frame = moves::keys(frame, &state)
+            .on_action(move |_: &super::find::Find, window, cx| {
+                search.in_editor(&reading, false, window, cx)
+            })
+            .on_action(move |_: &super::find::FindReplace, window, cx| {
+                replace.in_editor(&editing, true, window, cx)
+            });
         // The link picker, while it is open, under the place it opened at.
         frame = frame.children(moves::link_layer(&state, &self.id, window, cx));
+        // Reserve space at the foot of this editor only. The scroll viewport
+        // still reveals each match, including the first and last lines.
+        let frame = if !matches!(self.local_bar, SearchBar::External) {
+            let fill = self.height == Height::Fill;
+            let column = super::v_flex()
+                .w_full()
+                .when(fill, |col| col.h_full())
+                .child(if fill {
+                    frame.flex_1().min_h_0()
+                } else {
+                    frame
+                });
+            column.when(find.is_open(), |column| {
+                let key =
+                    ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "find".into());
+                let bar = super::FindBar::new(key, &find)
+                    .editable()
+                    .placeholder("Find in note")
+                    .stacked(
+                        matches!(self.local_bar, SearchBar::Adaptive)
+                            && scroll.bounds().size.width < crate::gui::theme::PANEL_MIN_WIDTH,
+                    );
+                column.child(div().w_full().pt(S).child(bar))
+            })
+        } else {
+            frame
+        };
         let frame = target(frame, name);
         let frame = target(frame, element_name(&self.id));
         // The notes the picker made, under the note, each with its Undo.
-        let lines = moves::made_lines(&state, &self.id, cx);
-        let spelling = moves::spell_result(&state, &self.id, window, cx);
+        if self.separate_results {
+            return frame.into_any_element();
+        }
+        let (lines, spelling) = NoteHandle(state.clone()).result_lines(&self.id, window, cx);
         let fill = self.height == Height::Fill;
         match (lines, spelling) {
             (None, None) => frame.into_any_element(),
@@ -832,6 +949,7 @@ pub enum NoteKeyAct {
     Unnest,
     TableMenu,
     Insert,
+    Typed,
 }
 
 /// The key context of a note editor, its words and its text area.
@@ -864,7 +982,7 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
         action: NoteKeyAct::Source,
         chords: &[super::Chord::Ctrl("e")],
-        words: "Show or hide Markdown throughout this editor",
+        words: "Switch between Source and Formatted throughout this editor",
     },
     super::KeyRow {
         action: NoteKeyAct::Insert,
@@ -897,12 +1015,32 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
         action: NoteKeyAct::Nest,
         chords: &[super::Chord::Plain("tab"), super::Chord::Ctrl("]")],
-        words: "Nest a list item. Escape then Tab leaves the note.",
+        words: "Move a list item one level in",
     },
     super::KeyRow {
         action: NoteKeyAct::Unnest,
         chords: &[super::Chord::Shift("tab"), super::Chord::Ctrl("[")],
-        words: "In a list item: move it one level out",
+        words: "Move a list item one level out",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::Typed,
+        chords: &[super::Chord::Plain("escape")],
+        words: "Clear the selection. Press Tab next to leave the note",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::Typed,
+        chords: &[super::Chord::Plain("/")],
+        words: "Link a note, generate an NPC or insert an image or table",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::Typed,
+        chords: &[super::Chord::Plain("[[")],
+        words: "Find a note to link",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::Typed,
+        chords: &[super::Chord::CtrlShift("v")],
+        words: "Paste as plain text",
     },
 ];
 
@@ -914,7 +1052,7 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
         |key| {
             let action: Box<dyn Action> = match key {
                 // The note reads the arrow to choose the insertion direction.
-                NoteKeyAct::Insert => return Vec::new(),
+                NoteKeyAct::Insert | NoteKeyAct::Typed => return Vec::new(),
                 NoteKeyAct::Source => Box::new(ToggleNoteSource),
                 NoteKeyAct::TableMenu => Box::new(TableMenu),
                 NoteKeyAct::Fold => Box::new(FoldSection),
@@ -1012,24 +1150,29 @@ fn document(
         .start(window.start)
         .end(window.end)
         .editor(view)
-        .full_width()
+        .map(|reader| match editor.prose_measure {
+            Some(measure) => reader.prose_width(measure).wide_tables(),
+            None => reader.full_width(),
+        })
         .document(editor.document.clone())
         .rolls_of(editor.rolls)
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
         .when_some(landing, |reader, landing| reader.lands(landing))
         .when_some(find, |reader, (find, drawn, input)| {
-            let replacing = state.clone();
+            let replacing = state.downgrade();
             // The matches this frame reports are of these words: their replace carries them.
             reader
                 .find(find)
                 .find_input(input)
                 .replace(super::find::Replacer {
-                    editor: replacing.entity_id(),
+                    editor: state.entity_id(),
                     apply: Rc::new(move |query, ranges, with, window, cx| {
-                        replacing.update(cx, |state, cx| {
-                            state.replace(&drawn, query, ranges, with, window, cx)
-                        })
+                        replacing
+                            .update(cx, |state, cx| {
+                                state.replace(&drawn, query, ranges, with, window, cx)
+                            })
+                            .unwrap_or(super::find::Replaced::Changed)
                     }),
                 })
         })

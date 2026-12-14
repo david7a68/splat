@@ -1,7 +1,7 @@
 //! Campaign → Rules and runs: one save row for the initiative and inspiration choices,
 //! fight difficulty and house rules. The footer keeps the results and unread rules.
 use crate::gui::kit::{self, Checkbox, Dropdown, Pane};
-use crate::gui::theme::{L, S, Type, XS, colors};
+use crate::gui::theme::{L, S, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -32,8 +32,12 @@ pub(super) fn render(
         return div().into_any_element();
     };
     let Some(form) = root.app.encounters.run_form() else {
-        return kit::icon(crate::gui::icons::BUSY, Type::Body, c.connection.busy)
-            .into_any_element();
+        return kit::status(&kit::Status::new(
+            icons::BUSY,
+            "Loading…",
+            c.connection.busy,
+        ))
+        .into_any_element();
     };
     let closed = root
         .app
@@ -43,7 +47,24 @@ pub(super) fn render(
     let lines = root.app.encounters.run_settings_lines(&active);
     let row = root.app.encounters.run_row(&active);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
-    let mut initiative = kit::v_flex().child(kit::field(
+    let scope = kit::UndoScope::new("run-settings");
+    let handler = || {
+        let press_active = active.clone();
+        kit::messages::handler(cx, move |root, press, _, cx| {
+            let SplatRoot { app, ctx, .. } = root;
+            app.encounters
+                .run_settings_press(ctx, &press_active, &app.campaigns, press);
+            cx.notify();
+        })
+    };
+    let footer = kit::messages::lines("run-settings-footer", &scope, lines, handler());
+    let warnings = kit::messages::lines(
+        "run-rule-warnings",
+        &scope,
+        root.app.encounters.rule_warnings(&active),
+        handler(),
+    );
+    let mut initiative = kit::v_flex().children(warnings).child(kit::field(
         "Roll NPC initiative",
         Some(INITIATIVE_HELP.into()),
         None,
@@ -105,7 +126,7 @@ pub(super) fn render(
                 let next = if stated.is_some() {
                     None
                 } else {
-                    Some(WEIGH_FOR_NEW)
+                    Some(form.previous_party.unwrap_or(WEIGH_FOR_NEW))
                 };
                 root.app.encounters.set_weigh_for(next);
             })),
@@ -164,7 +185,7 @@ pub(super) fn render(
             "House rules in play",
             Some(words.into()),
             None,
-            div().child(
+            kit::flex_row().child(
                 kit::Button::secondary(id("run-make-rule"), crate::trackers::view::MAKE_HOUSE_RULE)
                     .blocked(root.app.encounters.make_house_rule_blocked())
                     .on_click(cx.listener(|root, _, _, cx| {
@@ -192,11 +213,13 @@ pub(super) fn render(
             switches,
         ));
     }
-    let scope = kit::UndoScope::new("run-settings");
     let (groups, width) = super::form_groups(root.page_width(window, cx), initiative, rules);
     let mut pane = Pane::new("run-settings")
         .flush()
         .scope(&scope)
+        .children(crate::gui::pages::settings::campaign_list::blocked_reason(
+            closed,
+        ))
         .child(groups.pt(S));
     if let Some(row) = row {
         let save_active = active.clone();
@@ -207,6 +230,7 @@ pub(super) fn render(
         )
         .key(root.pages.save.on_page())
         .discard_locked(closed.is_some())
+        .reason_said_above(closed.is_some())
         .on_save(cx.listener(move |root, _, _, cx| {
             root.app.encounters.save_run_settings(&save_active);
             cx.notify();
@@ -217,18 +241,6 @@ pub(super) fn render(
         }));
         pane = pane.header(kit::v_flex().w(width).child(save).child(kit::rule()));
     }
-    let press_active = active.clone();
-    let footer = kit::messages::lines(
-        "run-settings-footer",
-        &scope,
-        lines,
-        kit::messages::handler(cx, move |root, press, _, cx| {
-            let SplatRoot { app, ctx, .. } = root;
-            app.encounters
-                .run_settings_press(ctx, &press_active, &app.campaigns, press);
-            cx.notify();
-        }),
-    );
     for line in footer {
         pane = pane.footer(line);
     }

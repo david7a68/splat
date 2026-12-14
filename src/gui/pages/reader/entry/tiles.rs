@@ -112,6 +112,10 @@ pub fn tile_row(
                     };
                 }
                 block = block.child(line);
+            } else if entry.is_sheet() {
+                // A Party attack answers below the tiles. Keep the first
+                // description in place as the result appears and changes.
+                block = block.child(kit::gap(Type::Body.line_px()));
             }
         }
     }
@@ -159,6 +163,19 @@ fn tile(
             }
         })
         .aria_label(view.label.clone())
+        .relative()
+        .children(kit::find::row_mark(
+            keys.as_ref().and_then(|keys| keys.find.as_ref()),
+            &id,
+            || {
+                format!(
+                    "{} {} {}",
+                    view.name,
+                    view.detail,
+                    view.facts.as_deref().unwrap_or("")
+                )
+            },
+        ))
         .child(
             kit::h_flex()
                 .gap(XS)

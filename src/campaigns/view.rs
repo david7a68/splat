@@ -48,33 +48,15 @@ impl Campaigns {
         self.path = path.unwrap_or_else(|| campaign.path.to_string_lossy().into_owned());
     }
 
-    /// `Remove…` on a row: the confirm dialog opens.
-    pub fn ask_remove(&mut self, id: Uuid) {
-        self.confirm_remove = Some(id);
-    }
-
-    /// The campaign the remove dialog asks about, while it is open.
-    pub fn removing(&self) -> Option<Campaign> {
-        let id = self.confirm_remove?;
-        self.data.campaigns.iter().find(|c| c.id == id).cloned()
-    }
-
-    /// `Keep the campaign` (or Escape): the dialog closes.
-    pub fn keep_campaign(&mut self) {
-        self.confirm_remove = None;
-    }
-
     /// `Remove from Splat`: Splat forgets the campaign; its folder stays. When it was open,
     /// the first campaign left opens in its place. The result says so, with Undo.
-    pub fn remove_confirmed(&mut self) {
-        let Some(id) = self.confirm_remove.take() else {
-            return;
-        };
+    pub fn remove_from_splat(&mut self, id: Uuid) {
         let mut data = self.data.clone();
         let Some(at) = data.campaigns.iter().position(|c| c.id == id) else {
             return;
         };
         let campaign = data.campaigns.remove(at);
+        let label = self.campaign_label(&campaign);
         let opened = (data.active_campaign_id == Some(id)).then(|| {
             data.active_campaign_id = data.campaigns.first().map(|c| c.id);
             data.active_campaign_id
@@ -92,8 +74,15 @@ impl Campaigns {
                     .and_then(|store| store.baseline())
                     .map(<[u8]>::to_vec);
                 if let (Some(before), Some(written)) = (before, written) {
+                    let opened_label = opened.flatten().and_then(|id| {
+                        self.labeled_campaigns()
+                            .find(|(c, _)| c.id == id)
+                            .map(|(_, label)| label)
+                    });
                     self.results.record(FormKept::Removed(super::Removal {
                         campaign,
+                        label,
+                        opened_label,
                         at,
                         opened,
                         before,
@@ -121,11 +110,25 @@ impl Campaigns {
     }
 
     pub fn set_form_name(&mut self, words: &str) {
+        self.end_copy_offer();
         self.name = words.to_owned();
+        if self.editing.is_none()
+            && self.remote.is_none()
+            && self.all().is_empty()
+            && (self.path.is_empty() || self.suggested_path)
+        {
+            self.suggest_folder();
+        }
     }
 
     pub fn set_form_path(&mut self, words: &str) {
+        self.end_copy_offer();
         self.path = words.to_owned();
+        self.inspect_folder();
+    }
+
+    pub fn existing_name(&self) -> Option<&str> {
+        self.existing.as_ref().map(|c| c.name.as_str())
     }
 
     /// The name field asked for the keyboard (once).
@@ -153,7 +156,7 @@ impl Campaigns {
     /// `Browse…`: the folder the DM picks goes in the folder field.
     pub fn browse_folder(&mut self) {
         if let Some(path) = crate::hermetic::pick_folder() {
-            self.path = path.to_string_lossy().into_owned();
+            self.set_form_path(&path.to_string_lossy());
         }
     }
 
@@ -197,6 +200,9 @@ impl Campaigns {
 
     /// Whether the add form is open, as the page that draws it says (`form_open`).
     pub fn set_form_open(&mut self, open: bool) {
+        if !open {
+            self.end_copy_offer();
+        }
         self.form_open = open;
     }
 

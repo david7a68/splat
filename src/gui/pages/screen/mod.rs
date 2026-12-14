@@ -18,6 +18,7 @@ use gpui::{
 use std::collections::HashMap;
 
 mod arrange;
+pub(crate) use arrange::request_trackers;
 mod band;
 mod grid_search;
 mod keys;
@@ -49,6 +50,7 @@ pub(crate) struct TileState<Tabs: ViewState = tabs::State> {
 pub(crate) struct TabState<Kind: ViewState = tiles::Kept> {
     pub(crate) focus: FocusHandle,
     pub(crate) body: ScrollHandle,
+    pub(crate) find: kit::FindHandle,
     pub(crate) rows: UniformListScrollHandle,
     pub(crate) row_focus: tile::RowFocus,
     pub(crate) kind: Kind,
@@ -242,6 +244,7 @@ impl State {
             .or_insert_with(|| TabState {
                 focus,
                 body: ScrollHandle::new(),
+                find: kit::FindHandle::default(),
                 rows: UniformListScrollHandle::new(),
                 row_focus: tile::RowFocus::default(),
                 kind: tiles::Kept::default(),
@@ -422,6 +425,7 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
     }
     if *left == Left::All {
         root.pages.sessions.planner.notes_origin = None;
+        root.pages.screen.arrange.hint = None;
         root.pages.screen.mode.left_play(&root.app.screen);
     }
     if let Left::Removed { tabs, .. } = left {
@@ -477,6 +481,65 @@ fn selected_on<'a>(
 
 type Titles = HashMap<screen::TileId, screen::Title>;
 
+/// A pin remembers its original words for when the note is gone. Readers and controls
+/// use the current name whenever the reference still resolves.
+fn live_title(root: &SplatRoot, kind: &screen::Kind) -> screen::Title {
+    if let screen::Kind::Entry(pin) = kind
+        && let Some(index) = root.app.lookup.index()
+        && let screen::resolved::Resolved::One(one) = pin.entry.resolve(&index)
+    {
+        return screen::Title::Words(index.items[one.at()].entry.name.clone());
+    }
+    kind.title()
+}
+
+/// The full source is available to keyboard and pointer users even in a narrow strip.
+fn source_name(root: &SplatRoot, kind: &screen::Kind) -> Option<String> {
+    match kind {
+        screen::Kind::Section(section) => Some(match &section.target {
+            screen::Target::Note(path) => path.clone(),
+            screen::Target::ThisSession => "This session".to_owned(),
+        }),
+        screen::Kind::Entry(pin) => {
+            if let Some(index) = root.app.lookup.index()
+                && let screen::resolved::Resolved::One(one) = pin.entry.resolve(&index)
+            {
+                Some(index.result_detail(one.at()))
+            } else {
+                Some(pin.entry.as_str().to_owned())
+            }
+        }
+        _ => None,
+    }
+}
+
+fn tab_names(root: &SplatRoot, tabs: &screen::Tabs) -> Vec<(String, String)> {
+    let mut seen = HashMap::new();
+    let labels = tabs
+        .as_slice()
+        .iter()
+        .map(|tab| {
+            let title = live_title(root, tab.kind()).to_string();
+            *seen.entry(title.clone()).or_insert(0) += 1;
+            let detail = source_name(root, tab.kind())
+                .map_or_else(|| title.clone(), |source| format!("{title} · {source}"));
+            (title, detail)
+        })
+        .collect::<Vec<_>>();
+    labels
+        .into_iter()
+        .enumerate()
+        .map(|(at, (title, detail))| {
+            if seen[&title] > 1 {
+                let name = format!("{} · {detail}", at + 1);
+                (name.clone(), name)
+            } else {
+                (title, detail)
+            }
+        })
+        .collect()
+}
+
 /// A destination names the visible tab in this window. Number only repeated labels,
 /// using the same reading order as Alt+number. The saved tile has no selected tab.
 fn destinations(root: &SplatRoot, grid: &screen::Grid) -> Titles {
@@ -488,9 +551,11 @@ fn destinations(root: &SplatRoot, grid: &screen::Grid) -> Titles {
         {
             screen::Title::Words(format!(
                 "{} +{}",
-                active.tab().kind().title(),
+                live_title(root, active.tab().kind()),
                 tile.tabs().as_slice().len() - 1
             ))
+        } else if let Some(active) = selected_on(root, &grid.id, tile) {
+            live_title(root, active.tab().kind())
         } else {
             tile.title()
         };
@@ -759,7 +824,9 @@ pub(crate) fn render(
     let (body, band, tiles) = match view {
         None => (div().into_any_element(), None, Vec::new()),
         Some(View::NotPlayed) => (not_played(root, cx), None, Vec::new()),
-        Some(View::Fault(unreadable)) => (self::unreadable(root, &unreadable), None, Vec::new()),
+        Some(View::Fault(unreadable)) => {
+            (self::unreadable(root, &unreadable, cx), None, Vec::new())
+        }
         Some(View::Grid(shown)) => {
             let (area, band, tiles) = grid(root, shown, window, cx);
             (area, Some(band), tiles)
@@ -790,16 +857,14 @@ pub(crate) fn render(
         .flex()
         .flex_col()
         .size_full()
-        .children(
-            (!arranging)
-                .then(|| super::sessions::planner::resume_prompt(root, cx))
-                .flatten(),
-        )
-        .children(
-            (!arranging)
-                .then(|| super::sessions::planner::play_bar(root, cx))
-                .flatten(),
-        )
+        .children(if arranging {
+            arrange::guidance(root, cx)
+        } else {
+            super::sessions::planner::play_bar(root, cx)
+        })
+        .children(root.app.screen.temporary().then(|| kit::secondary_text(
+            "Using the built-in screen until DM screen.json is readable. Layout changes are off."
+        )))
         .child(div().flex_1().min_h_0().child(body))
         .children(results)
         .children(band)
@@ -832,7 +897,7 @@ pub(super) fn resume_button(
     }
     let path = run.path.clone();
     Some(
-        kit::Button::primary_when(primary, id, "Resume fight")
+        kit::Button::primary_when(primary, id, "Resume")
             .icon(icons::RUN)
             .hint(format!("Resume “{}”", run.encounter))
             .on_click(kit::clicked(cx, move |root| {
@@ -857,7 +922,8 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         !resumes && prepared.is_none(),
         "screen-new-session",
         "New session",
-    );
+    )
+    .opens_form();
     let rule = if let Some((id, name, date)) = prepared {
         steps = steps.child(
             kit::Button::primary_when(!resumes, "screen-play", "Play session")
@@ -938,7 +1004,11 @@ pub(crate) const NOT_PLAYED_RULE: &str =
 /// `DM screen.json` cannot be read: in the empty state's place, what is wrong and where in plain
 /// words, the parser's words in muted `Small` (`outcome::fault_words`), the next step, and
 /// `Open the folder`. The rest of the campaign works.
-fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
+fn unreadable(
+    root: &SplatRoot,
+    unreadable: &screen::Unreadable,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     kit::v_flex()
         .size_full()
         .child(kit::page_header(
@@ -947,9 +1017,12 @@ fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
             Vec::new(),
         ))
         .child(
-            div()
-                .max_w(theme::READER_MEASURE)
-                .child(fault_message(root, unreadable)),
+            div().max_w(theme::READER_MEASURE).child(
+                fault_message(root, unreadable).action(
+                    kit::Button::secondary("screen-temporary", "Use the built-in screen for now")
+                        .on_click(kit::clicked(cx, |root| root.app.screen.use_temporary())),
+                ),
+            ),
         )
         .into_any_element()
 }
@@ -1168,9 +1241,7 @@ pub(crate) fn pin_footer(
         None
     };
     (selected.is_some() || layout.is_some()).then(|| {
-        kit::v_flex()
-            .flex_none()
-            .px(L)
+        kit::status::page_notice()
             .children(selected)
             .children(layout)
             .into_any_element()
@@ -1234,7 +1305,9 @@ fn footer(
         }),
     );
     lines.extend(to_page);
-    let scroll = folds || lines.len() > kit::messages::KEPT_SHOWN + 1;
+    // Keep space for the fold and its first actions as it opens.
+    const FOOTER_ROWS: usize = 4;
+    let scroll = folds || lines.len() > FOOTER_ROWS;
     let content = kit::v_flex()
         .gap(S)
         .children(lines.into_iter().map(|line| line.element));
@@ -1242,7 +1315,7 @@ fn footer(
         // Opening the older results must leave room to see and arrange the grid.
         let row = theme::Density::Read.control() + S;
         div()
-            .h(row * (kit::messages::KEPT_SHOWN + 1) as f32)
+            .h(row * FOOTER_ROWS as f32)
             .child(kit::scroll::scroll_column_with(
                 "screen-result-scroll",
                 &root.pages.screen.result_scroll,
@@ -1300,6 +1373,14 @@ fn grid(
     let gap = f32::from(L);
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
+    let mut headings = HashMap::new();
+    for (key, tile) in &order {
+        if let Some(screen::Kind::Section(section)) =
+            selected(root, key, tile).map(|s| s.tab().kind())
+        {
+            *headings.entry(section.heading.as_str()).or_insert(0) += 1;
+        }
+    }
     let (laid, height) = tile_layout(
         order
             .iter()
@@ -1343,7 +1424,7 @@ fn grid(
             key,
             tile,
             (rect, reading),
-            (number + 1, has_lookup, swaps.as_ref()),
+            (number + 1, has_lookup, swaps.as_ref(), &headings),
             window,
             cx,
         );
@@ -1395,11 +1476,6 @@ fn grid(
             .children(follow)
             .into_any_element()
     } else if tiles.is_empty() {
-        let next = kit::Button::secondary("screen-empty-arrange", "Arrange")
-            .name("Arrange this grid")
-            .on_click(cx.listener(|root, _, window, cx| {
-                arrange::go(root, screen::Move::Arrange, window, cx);
-            }));
         kit::v_flex()
             .pt(S)
             .items_start()
@@ -1407,9 +1483,8 @@ fn grid(
             .child(kit::text(
                 Type::Body,
                 colors().muted,
-                "This grid has no tiles.",
+                "This grid has no tiles. Choose Arrange to add one.",
             ))
-            .child(next)
             .into_any_element()
     } else {
         div()
@@ -1419,7 +1494,7 @@ fn grid(
             .children(tiles)
             .into_any_element()
     };
-    let content = if !arranging {
+    let content = if !arranging && !root.app.screen.temporary() {
         placement::drop_area(root, &shown, content, height.max(row_height), window, cx)
     } else {
         content

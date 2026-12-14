@@ -112,7 +112,7 @@ pub struct Tile {
 impl Tile {
     pub const EMPTY_TITLE: &str = "Empty tile";
     /// What `Add tile` says an empty tile is.
-    pub const EMPTY_ABOUT: &str = "A tile with no tabs. Add them in play.";
+    pub const EMPTY_ABOUT: &str = "A tile with no tabs. Use Add tab to fill it.";
 
     /// A new tile, with no fields this Splat does not know.
     pub fn new(id: TileId, place: Place, kind: Kind) -> Self {

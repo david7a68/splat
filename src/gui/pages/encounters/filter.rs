@@ -1,6 +1,6 @@
 //! Participant sources and the creature filter shared by both builders.
 use super::editor::FILTER;
-use crate::gui::theme::{Density, S, Type, XS, colors};
+use crate::gui::theme::{Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::state_context::Slot;
 use gpui::{Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div};
@@ -42,8 +42,8 @@ pub(super) fn bar(
 enum Source {
     #[default]
     Creatures,
-    Groups(String),
-    Party(String),
+    Groups,
+    Party,
 }
 
 const SOURCE: Slot<Source> = Slot::new("encounter_participant_source");
@@ -54,6 +54,7 @@ pub(super) fn reset(root: &mut SplatRoot) {
 
 fn select_source(root: &mut SplatRoot, source: Source) {
     root.ctx.set(SOURCE, source);
+    root.pages.encounters.group_preview = None;
     root.pages.encounters.results.reset();
 }
 
@@ -68,8 +69,8 @@ pub(super) fn sources(
     let source = root.ctx.get(SOURCE).unwrap_or_default();
     let at = match source {
         Source::Creatures => 0,
-        Source::Groups(_) => 1,
-        Source::Party(_) => 2,
+        Source::Groups => 1,
+        Source::Party => 2,
     };
     let tabs = kit::Segmented::keyed(
         "participant",
@@ -84,15 +85,17 @@ pub(super) fn sources(
         select_source(
             root,
             match at {
-                1 => Source::Groups(String::new()),
-                2 => Source::Party(String::new()),
+                1 => Source::Groups,
+                2 => Source::Party,
                 _ => Source::Creatures,
             },
         );
+        root.app.encounters.ask_focus_search();
     }));
     let (name, words, choices) = match source {
         Source::Creatures => return (tabs, None),
-        Source::Groups(words) => {
+        Source::Groups => {
+            let words = root.pages.encounters.group_words.clone();
             let matches = root
                 .app
                 .encounters
@@ -100,7 +103,8 @@ pub(super) fn sources(
                 .expect("loaded campaign");
             ("Find a group", words, ChoicesFor::Groups(matches))
         }
-        Source::Party(words) => {
+        Source::Party => {
+            let words = root.pages.encounters.party_words.clone();
             let rows = root.app.encounters.party_choices(&words);
             (
                 "Find a party member",
@@ -114,6 +118,7 @@ pub(super) fn sources(
         ChoicesFor::Party(rows) => rows.len(),
     };
     let groups = matches!(choices, ChoicesFor::Groups(_));
+    let empty = words.trim().is_empty();
     let enter = choices.clone();
     let keys = kit::Keys::new(
         count,
@@ -131,14 +136,14 @@ pub(super) fn sources(
         format!("{name}…"),
         cx,
         move |root: &mut SplatRoot, words| {
-            select_source(
-                root,
-                if groups {
-                    Source::Groups(words.into())
-                } else {
-                    Source::Party(words.into())
-                },
-            );
+            let state = &mut root.pages.encounters;
+            if groups {
+                words.clone_into(&mut state.group_words);
+            } else {
+                words.clone_into(&mut state.party_words);
+            }
+            state.results.reset();
+            state.group_preview = None;
         },
     )
     .focus_selected(focus);
@@ -170,15 +175,39 @@ pub(super) fn sources(
         };
     }
     if count == 0 {
-        panel = panel.child(kit::secondary_text(if groups {
-            "No groups match."
-        } else {
-            "No party members match."
+        panel = panel.child(kit::secondary_text(match (groups, empty) {
+            (true, true) => "No shared groups yet. Make one in Encounters → Groups.",
+            (true, false) => "No groups match.",
+            (false, true) => "No party members yet. Add a character in Party.",
+            (false, false) => "No party members match.",
         }));
     } else {
+        if let ChoicesFor::Groups(matches) = &choices
+            && let Some((at, id)) = root.pages.encounters.group_preview
+            && let Some(group) = matches.preview(at).filter(|group| group.id == id)
+        {
+            let details = kit::v_flex()
+                .child(kit::body_text(group.name.clone()))
+                .child(kit::secondary_text(group.member_summary()))
+                .children(
+                    group
+                        .warnings
+                        .iter()
+                        .map(|warning| kit::secondary_text(warning.text.clone())),
+                );
+            panel = panel.child(
+                div()
+                    .h(Type::Small.line_px() * 6.0)
+                    .child(kit::scroll_column("group-preview", details)),
+            );
+        }
         let list = keys.fill(
             "participant-results",
-            name,
+            if groups {
+                "Matching groups"
+            } else {
+                "Matching party members"
+            },
             root,
             kit::virtual_list::visible_rows(cx, move |_, at, _, cx| choices.row(at, cx)),
             cx,
@@ -221,6 +250,22 @@ impl ChoicesFor {
                     row.in_roster,
                 )
             }
+        };
+        let preview = if let Self::Groups(matches) = self {
+            matches.preview(at).map(|group| {
+                let pick = (at, group.id);
+                kit::IconButton::new(
+                    ("participant-preview", at),
+                    icons::WARN,
+                    format!("Who can join from {name}"),
+                )
+                .on_click(kit::clicked(cx, move |root| {
+                    let selected = &mut root.pages.encounters.group_preview;
+                    *selected = (*selected != Some(pick)).then_some(pick);
+                }))
+            })
+        } else {
+            None
         };
         let later = if let Self::Groups(matches) = self {
             let matches = matches.clone();
@@ -279,6 +324,7 @@ impl ChoicesFor {
                             blocked.unwrap_or(detail),
                         )),
                 )
+                .children(preview)
                 .child(action)
                 .children(later),
         )

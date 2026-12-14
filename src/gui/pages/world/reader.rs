@@ -387,19 +387,27 @@ pub(crate) fn link_choices(
         format!("{} Choose one.", crate::lookup::card::LINK_MANY),
     ));
     for &position in reader.link_choices() {
-        let to = index.items[position].entry.id;
+        let item = &index.items[position];
+        let to = item.entry.id;
+        let label = if item.owner.is_empty() || item.is_world_note() {
+            item.entry.path.clone()
+        } else {
+            format!("{} · {}", item.owner, item.entry.path)
+        };
         column = column.child(
             kit::Link::object(
                 host.id(("world-many", position)),
-                index.items[position].entry.path.clone(),
+                label,
                 index.destination_of(to),
             )
             .wrap()
-            .on_click(act(cx, move |root, _, index, _, _| {
-                if let Some(position) = index.position(to)
-                    && let Some(nav) = host.reader(root).choose_many(index, position)
+            .on_click(kit::clicked(cx, move |root| {
+                // Reading a package does not require a writable campaign.
+                if let Some(index) = root.app.lookup.index()
+                    && let Some(position) = index.position(to)
+                    && let Some(nav) = host.reader(root).choose_many(&index, position)
                 {
-                    host.take_nav(root, nav, index);
+                    host.take_nav(root, nav, &index);
                 }
             })),
         );
@@ -450,7 +458,8 @@ pub(crate) fn render_reader(
     );
     if let Some(log) = log {
         column = column.child(log);
-    } else if !editing
+    }
+    if !editing
         && let Some(shared) = root.app.lookup.index()
         && shared.generation() == index.generation()
         && !index.duplicate_world.contains_key(&item.entry.path)
@@ -494,10 +503,11 @@ pub(crate) fn render_reader(
     let inline = host != Host::World
         || (!root.pages.world.separate_connections && !root.pages.world.hide_connections);
     let text = writable.then(|| {
+        let can_log = host.reader(root).can_log(item, index, campaign);
         text_editor(
             root,
             host,
-            item,
+            (item, can_log),
             campaign,
             (&scroll, &landing, &find),
             window,
@@ -661,7 +671,7 @@ fn follow_destination(
 fn text_editor(
     root: &mut SplatRoot,
     host: Host,
-    item: &Item,
+    (item, can_log): (&Item, bool),
     campaign: &Campaign,
     (scroll, landing, find): (
         &gpui::ScrollHandle,
@@ -693,17 +703,9 @@ fn text_editor(
         texts.writing(campaign_id, id);
     }
     let focus = host.jump(root).field(Field::Text, cx);
-    // An empty note at rest offers one clear way in: `Write` puts the keyboard in its text.
-    let write = (view.snapshot.words.trim().is_empty() && !handle.focused(window, cx)).then(|| {
-        let handle = handle.clone();
-        kit::Button::quiet(host.id(("world-write", id.as_u128() as u64)), "Write")
-            .density(theme::Density::Read)
-            .line_start()
-            .on_click(move |_, window, cx| handle.focus(window, cx))
-    });
     let (failed, missing) = match view.state {
         TextState::Conflict { disk } => {
-            return text_conflict(host, item, (view.words, disk), cx);
+            return text_conflict(host, item, (view.words, disk), window, cx);
         }
         TextState::Missing => (None, true),
         TextState::Failed(words) => (Some(words), false),
@@ -736,10 +738,11 @@ fn text_editor(
     .file(std::path::Path::new(&item.entry.path))
     .entry(item.entry.name.clone())
     .when(!item.is_world_note(), |editor| {
+        editor.managed(crate::world::texts::managed_block)
+    })
+    .when(can_log && !missing, |editor| {
         let on_table = table_acts(host, id, cx);
-        editor
-            .managed(crate::world::texts::managed_block)
-            .on_table(move |act, window, cx| on_table(&act, window, cx))
+        editor.on_table(move |act, window, cx| on_table(&act, window, cx))
     })
     .scroll_in(scroll)
     .lands(landing)
@@ -789,9 +792,7 @@ fn text_editor(
     kit::v_flex()
         .gap(theme::S)
         .w_full()
-        .children(warning)
         .child(kit::markdown::select::editor())
-        .children(write)
         .child(
             div()
                 .w_full()
@@ -808,11 +809,9 @@ fn text_editor(
                 .child(editor),
         )
         .child(kit::markdown::select::end())
+        .children(warning)
         .into_any_element()
 }
-
-/// The height of a text's comparison in the reader.
-const COMPARISON_HEIGHT: gpui::Pixels = px(320.0);
 
 /// The text's file changed on disk under unsaved words: the DM's choice, then the draft beside
 /// the file (`grouped_draft_comparison`). `Overwrite with my draft` writes the draft's words with
@@ -821,6 +820,7 @@ fn text_conflict(
     host: Host,
     item: &Item,
     (draft, disk): (Arc<str>, Arc<str>),
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
@@ -833,9 +833,11 @@ fn text_conflict(
                 item.entry.name
             ),
             (
+                host.id("world-text-copy"),
                 host.id("world-text-overwrite"),
                 host.id("world-text-reload"),
             ),
+            draft.clone(),
             cx,
             move |root, campaign, _, choice| {
                 let reader = host.reader(root);
@@ -857,16 +859,19 @@ fn text_conflict(
         ))
         // The comparison is a list of its rows: in the reader's scrolling pane it takes a
         // height of its own (about twelve lines), and scrolls inside it.
-        .child(div().h(COMPARISON_HEIGHT).child(kit::DraftComparison::new(
-            host.id(("world-text-conflict", id.as_u128() as u64)),
-            draft,
-            disk,
-        )))
+        .child(
+            div()
+                .h(window.viewport_size().height * 0.52)
+                .child(kit::DraftComparison::new(
+                    host.id(("world-text-conflict", id.as_u128() as u64)),
+                    draft,
+                    disk,
+                )),
+        )
         .into_any_element()
 }
 
-/// The title, its kind line, and its actions on its line (Edit, Start fight or Add to fight,
-/// Add to Log). When they do not fit beside the title, they move under it together.
+/// Keep the actions below the title. The unsaved mark never precedes a control.
 fn title_line(
     root: &mut SplatRoot,
     host: Host,
@@ -881,10 +886,6 @@ fn title_line(
     let reader = &host.reader(root);
     let facts = reader.title_facts(item, index, Some(campaign));
     let mut actions = Vec::new();
-    // The note's unsaved edits, marked as its list row is (`Splat::world_note_unsaved`).
-    if unsaved {
-        actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
-    }
     let action = |cx: &mut Context<SplatRoot>, act: TitleAct| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, index, campaign| {
             reader.press_title(act, item, index, Some(campaign));
@@ -908,6 +909,7 @@ fn title_line(
     if let Some(add) = &facts.add {
         actions.push(
             kit::Button::quiet(host.id("world-add-to-fight"), "Add to fight")
+                .opens_form()
                 .icon(icons::ADD)
                 .density(theme::Density::Read)
                 .name(format!("Add {} to the fight", add.name))
@@ -924,25 +926,34 @@ fn title_line(
                 .into_any_element(),
         );
     }
-    kit::flex_row()
-        .flex_wrap()
-        .items_start()
-        .gap_x(theme::L)
+    kit::v_flex()
+        .w_full()
         .child(
             // The title and kind line, with the note's picture beside them when it has one.
             div()
                 .min_w_0()
                 .max_w_full()
                 .child(div().max_w(theme::LIST_MEASURE).child(
-                    crate::gui::pages::reader::entry::title_with_art(
-                        &facts.title,
-                        &facts.kind_line,
-                        Some(&item.entry),
-                        cx,
-                    ),
+                    if host == Host::Lookup && !item.is_world_note() && item.entry.kind != "world" {
+                        crate::gui::pages::reader::entry::lookup_head(item, &facts.title, cx)
+                    } else {
+                        crate::gui::pages::reader::entry::title_with_art(
+                            &facts.title,
+                            &facts.kind_line,
+                            Some(&item.entry),
+                            cx,
+                        )
+                    },
                 )),
         )
-        .child(kit::wrapping_row().gap(theme::XS).children(actions))
+        .child(
+            kit::wrapping_row()
+                .gap(theme::XS)
+                .children(actions)
+                .when(unsaved, |row| {
+                    row.child(kit::unsaved_mark(host.id("world-title-unsaved")))
+                }),
+        )
         .into_any_element()
 }
 
@@ -982,6 +993,7 @@ fn log_field(
     });
     let cancel = if view.words.is_empty() {
         kit::Button::quiet(host.id("world-log-cancel"), "Cancel")
+            .reserve_label("Discard…")
             .density(theme::Density::Read)
             .on_click(kit::clicked(cx, move |root| {
                 host.reader(root).discard_log(campaign_id, id, "");
@@ -1045,8 +1057,19 @@ fn log_field(
                     .track_focus(&host.jump(root).field(Field::Log, cx))
                     .child(field),
             )
-            .child(add)
-            .child(cancel)
+            // Keep both choices together when Lookup is narrow. Opening a Log
+            // line must bring the choices into view along with its field.
+            .child(
+                kit::h_flex()
+                    .flex_none()
+                    .gap(theme::S)
+                    .child(add)
+                    .child(cancel),
+            )
+            .relative()
+            .children(
+                (view.focus || view.select).then(|| kit::reveal::reveal(kit::reveal::Align::Least)),
+            )
             .into_any_element(),
     )
 }
@@ -1530,9 +1553,9 @@ fn place_chooser(
 }
 
 /// The open picker of a value: a `kit::Picker` over the campaign's notes (Place, Part of) or
-/// creatures (Stat block), opened with it, whose first row is `Clear value` and, for Place and
-/// Part of, a last row that creates a note of the typed words. Part of also shows its
-/// `Remove <group>` and `Cancel`; the other pickers close as their search closes.
+/// creatures (Stat block). A blank search starts with Clear value. When a new note
+/// can be created, put matches first, then Clear value and Create. Part of also shows
+/// Remove and Cancel. The other pickers close as their search closes.
 fn picker(
     root: &mut SplatRoot,
     host: Host,
@@ -1914,40 +1937,41 @@ fn join_form(
         .max_w(theme::FORM_WIDTH)
         .child(kit::text(theme::Type::Strong, c.text, view.title));
     let chosen_none = view.stat_block.is_none();
-    match view.stat_block {
-        Some((_, name)) => {
-            form = form.child(
-                kit::h_flex()
-                    .gap(theme::S)
-                    .child(kit::secondary_text("Stat block"))
-                    .child(kit::body_text(name))
-                    .child(
-                        kit::Button::quiet(host.id("world-join-change"), "Change")
-                            .density(theme::Density::Read)
-                            .on_click(join(cx, JoinAct::ChangeStatBlock)),
-                    ),
-            );
-        }
-        None => {
-            form = form.child(
-                kit::TextField::new(
-                    host.id(("world-join-search", id.as_u128() as u64)),
-                    view.search,
-                )
-                .search()
-                .placeholder("Stat block: Commoner, Guard…")
-                .name("Stat block")
-                .on_change(words(cx, JoinAct::Search)),
-            );
-            for (at, name) in view.matches {
-                form = form.child(
-                    kit::Link::new(host.id(("world-join-match", at)), name)
-                        .wrap()
-                        .on_click(join(cx, JoinAct::Choose(at))),
-                );
-            }
-        }
+    let mut picker = kit::Picker::new(
+        host.id(("world-join-stat", id.as_u128() as u64)),
+        "Stat block",
+        ValueChoices {
+            key: "creature",
+            leave_out: Vec::new(),
+        },
+        cx,
+    )
+    .placeholder("Choose a stat block")
+    .search_name("Find a stat block");
+    if let Some((at, name)) = view.stat_block {
+        picker = picker.chosen(name, Some(index.items[at].entry.id));
     }
+    form = form.child(kit::field(
+        "Stat block",
+        None,
+        None,
+        picker.on_pick(move |root, pick, _, cx| {
+            if let kit::Pick::Row(chosen) = pick
+                && let Some((campaign, index)) = super::world(root)
+                && let Some(at) = index.position(id)
+                && let Some(chosen) = index.position(chosen)
+            {
+                host.reader(root).join_act(
+                    JoinAct::Choose(chosen),
+                    &index.items[at],
+                    &index,
+                    Some(&campaign),
+                );
+                cx.notify();
+            }
+            kit::Answer::Took
+        }),
+    ));
     if let Some(save) = view.save {
         form = form.child(
             kit::Checkbox::new(
@@ -1993,24 +2017,31 @@ fn join_form(
         )
         .name("Initiative")
         .width(theme::L * 5.0)
-        .on_change(words(cx, JoinAct::Initiative)),
+        .on_change(words(cx, JoinAct::Initiative))
+        .on_enter(on_key(cx, move |root, campaign, index, _, _| {
+            if let Some(at) = index.position(id)
+                && let Some(nav) = host.reader(root).join_act(
+                    JoinAct::Add,
+                    &index.items[at],
+                    index,
+                    Some(campaign),
+                )
+            {
+                host.take_nav(root, nav, index);
+            }
+        })),
     ));
     let blocked = chosen_none.then_some("Choose a stat block first.");
-    form = form.child(
-        kit::h_flex()
-            .gap(theme::S)
-            .child(
-                kit::Button::secondary(host.id("world-join-add"), "Add to fight")
-                    .density(theme::Density::Read)
-                    .blocked(blocked)
-                    .on_click(join(cx, JoinAct::Add)),
-            )
-            .child(
-                kit::Button::quiet(host.id("world-join-cancel"), "Cancel")
-                    .density(theme::Density::Read)
-                    .on_click(join(cx, JoinAct::Cancel)),
-            ),
-    );
+    form = form.child(kit::button::form_actions(
+        kit::Button::quiet(host.id("world-join-cancel"), "Cancel")
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(join(cx, JoinAct::Cancel)),
+        kit::Button::secondary(host.id("world-join-add"), "Add to fight")
+            .density(theme::Density::Read)
+            .blocked(blocked)
+            .on_click(join(cx, JoinAct::Add)),
+    ));
     Some(form.into_any_element())
 }
 
@@ -2120,6 +2151,7 @@ enum NoteHost {
         find: kit::FindHandle,
     },
     Tile {
+        find: kit::FindHandle,
         on_named: crate::gui::pages::reader::entry::OnNamed,
     },
 }
@@ -2146,6 +2178,7 @@ pub(crate) fn pinned_note(
     index: Arc<ContentIndex>,
     at: usize,
     scroll: &gpui::ScrollHandle,
+    find: &kit::FindHandle,
     on_note: crate::gui::pages::reader::entry::OnNote,
     on_named: crate::gui::pages::reader::entry::OnNamed,
 ) -> AnyElement {
@@ -2155,7 +2188,10 @@ pub(crate) fn pinned_note(
         at,
         scroll: scroll.clone(),
         on_note,
-        host: NoteHost::Tile { on_named },
+        host: NoteHost::Tile {
+            on_named,
+            find: find.clone(),
+        },
     }
     .into_any_element()
 }
@@ -2261,8 +2297,9 @@ impl RenderOnce for NoteSections {
                 .lands(&landing)
                 .find(&find)
                 .into_any_element(),
-            NoteHost::Tile { on_named } => kit::TileProse::show(
+            NoteHost::Tile { on_named, find } => kit::TileProse::show(
                 markdown
+                    .find(&find)
                     .sections(kit::markdown::SectionLook::Note, true)
                     .on_named(move |words, window, cx| on_named(words, window, cx)),
             ),
@@ -2378,6 +2415,53 @@ impl Connections {
     }
 }
 
+fn connection_view<'a>(
+    root: &'a mut SplatRoot,
+    host: Host,
+    item: &Item,
+    index: &ContentIndex,
+) -> &'a mut Connections {
+    let id = item.entry.id;
+    let cache = &mut host.jump(root).connections;
+    if cache
+        .as_ref()
+        .is_none_or(|view| view.id != id || view.generation != index.generation())
+    {
+        // A session save updates the excerpts while this reader stays on the same note.
+        let page = cache
+            .as_ref()
+            .filter(|view| view.id == id)
+            .map_or(0, |view| view.page);
+        *cache = Some(Connections::new(item, index, page));
+    }
+    cache.as_mut().expect("a connections view for this note")
+}
+
+/// Decide before allocating the side column. Share the reader’s bounded cache,
+/// including when Directory or a hidden column leaves the note on its own.
+pub(super) fn has_connections(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bool {
+    let view = connection_view(root, Host::World, item, index);
+    if view.count > 0 || !view.visible.recent.is_empty() {
+        return true;
+    }
+    let id = item.entry.id;
+    if item.entry.kind != "world" && !item.is_world_note() {
+        return false;
+    }
+    root.app.sessions.open_threads(index).is_some()
+        || root
+            .app
+            .campaigns
+            .active_id()
+            .is_some_and(|campaign| root.pages.world.threads.has_draft(campaign, id))
+        || index.position(id).is_some_and(|at| {
+            root.app
+                .world_page
+                .checks()
+                .is_some_and(|checks| !checks.questions.on(at).is_empty())
+        })
+}
+
 pub(super) fn connections(
     root: &mut SplatRoot,
     item: &Item,
@@ -2400,24 +2484,17 @@ fn related(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
-    let cache = &mut host.jump(root).connections;
-    let view = match cache {
-        Some(view) if view.id == id && view.generation == index.generation() => view,
-        _ => {
-            // A session save updates the excerpts while this reader stays on the same note.
-            let page = cache
-                .as_ref()
-                .filter(|view| view.id == id)
-                .map_or(0, |view| view.page);
-            cache.insert(Connections::new(item, index, page))
-        }
-    };
+    let view = connection_view(root, host, item, index);
     let facts = view.visible.clone();
-    let mut empty = view.count == 0 && facts.recent.is_empty();
+    let (page, count) = (view.page, view.count);
     let mut column = kit::v_flex().max_w(theme::READER_MEASURE);
-    if view.count > 1 {
-        let page = view.page;
-        let count = view.count;
+    if host == Host::World
+        && !root.pages.world.separate_connections
+        && has_connections(root, item, index)
+    {
+        column = column.child(kit::heading(kit::Heading::Panel("Connections"), false));
+    }
+    if count > 1 {
         let bar = super::page_actions(
             host,
             page.checked_sub(1),
@@ -2432,7 +2509,13 @@ fn related(
                 }
             },
         )
-        .child(kit::secondary_text(format!("{} of {count}", page + 1)).ml(theme::L));
+        .child(
+            kit::secondary_text(format!(
+                "Page {} of {count} · up to 24 per section",
+                page + 1
+            ))
+            .ml(theme::L),
+        );
         column = column.child(bar);
     }
     let page_row = |cx: &mut Context<SplatRoot>,
@@ -2459,14 +2542,14 @@ fn related(
         ("Residents", "world-resident", facts.residents),
     ] {
         if !pages.is_empty() {
-            column = column.child(kit::heading(kit::Heading::Section(heading), false));
+            column = column.child(kit::group_heading(heading, 0, false));
             for page in pages {
                 column = column.child(page_row(cx, group, page));
             }
         }
     }
     if !facts.members.is_empty() {
-        column = column.child(kit::heading(kit::Heading::Section("Members"), false));
+        column = column.child(kit::group_heading("Members", 0, false));
         for (title, pages) in facts.members {
             if let Some(title) = title {
                 column = column.child(kit::group_heading(&title, pages.len(), false));
@@ -2483,17 +2566,20 @@ fn related(
         {
             let questions = checks.questions.on(at);
             if !questions.is_empty() {
-                empty = false;
-                column = column.child(kit::heading(kit::Heading::Section("Open questions"), false));
+                // A single question is already beside this command in the note. When
+                // there are several, keep their words so the DM can tell them apart.
+                if questions.len() > 1 {
+                    column = column.child(kit::group_heading("Open questions", 0, false));
+                }
                 for (at, question) in questions.iter().take(8).enumerate() {
-                    column = column.child(kit::body_text(question.words.clone()));
-                    if page.answer().is_none()
-                        && let Some(tick) = page.question(index, question)
-                    {
-                        column = column.child(
-                            super::panes::answer_button(tick, at, &question.words, cx).line_start(),
-                        );
-                    }
+                    let words = if questions.len() == 1 {
+                        kit::secondary_text("Open question").into_any_element()
+                    } else {
+                        kit::body_text(question.words.clone()).into_any_element()
+                    };
+                    column = column.child(super::panes::question_row(
+                        page, index, question, at, words, cx,
+                    ));
                 }
                 if questions.len() > 8 || page.answer().is_some() {
                     column = column.child(
@@ -2509,14 +2595,8 @@ fn related(
             }
         }
         if let Some(threads) = super::threads::render(root, item, index, cx) {
-            empty = false;
             column = column.child(threads);
         }
-    }
-    if empty && host == Host::World && root.pages.world.separate_connections {
-        return kit::secondary_text("No connections yet.")
-            .pt(theme::S)
-            .into_any_element();
     }
     if !facts.recent.is_empty() {
         let heading = if root.app.lookup.updating_index() {
@@ -2524,7 +2604,7 @@ fn related(
         } else {
             "Recent play"
         };
-        column = column.child(kit::heading(kit::Heading::Section(heading), false));
+        column = column.child(kit::group_heading(heading, 0, false));
         for (at, line) in facts.recent.into_iter().enumerate() {
             let to = index.items[line.source].entry.id;
             column = column
@@ -2550,7 +2630,7 @@ fn related(
         }
     }
     if !facts.history.is_empty() {
-        column = column.child(kit::heading(kit::Heading::Section("History"), false));
+        column = column.child(kit::group_heading("History", 0, false));
         for (date, page) in facts.history {
             column = column.child(
                 kit::flex_row()
@@ -2568,11 +2648,7 @@ fn related(
         }
     }
     if !facts.from.is_empty() || !facts.also.is_empty() {
-        column = column.child(kit::heading(
-            kit::Heading::Section("From other notes"),
-            false,
-        ));
-        column = column.child(kit::rule());
+        column = column.child(kit::group_heading("From other notes", 0, false));
     }
     for (group_at, group) in facts.from.into_iter().enumerate() {
         let mut section = kit::QuietSection::new(
@@ -2651,49 +2727,85 @@ fn make_type(
 ) -> AnyElement {
     let id = item.entry.id;
     let other = crate::world::WorldType::from_words(host.reader(root).other_type());
-    let make = move |cx: &mut Context<SplatRoot>, kind: crate::world::WorldType| {
-        on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, _, campaign| {
-            reader.make_type(campaign, item, &kind)
-        })
+    let make = move |cx: &mut Context<SplatRoot>,
+                     key: &'static str,
+                     label: String,
+                     kind: crate::world::WorldType| {
+        kit::MenuButton::new(
+            host.id(key),
+            kit::Button::quiet(host.id((key, id.as_u128() as u64)), format!("{label}…"))
+                .density(theme::Density::Read),
+        )
+        .heading(format!(
+            "Give this note a permanent ID and the type “{}”?",
+            kind.as_str()
+        ))
+        .item(kit::MenuItem::new("Keep plain note").on_click(|_, _, _| {}))
+        .item(
+            kit::MenuItem::new(label)
+                .rule_before()
+                .on_click(on_item::<gpui::ClickEvent>(
+                    cx,
+                    host,
+                    id,
+                    move |reader, item, _, campaign| reader.make_type(campaign, item, &kind),
+                )),
+        )
     };
     let mut section = kit::QuietSection::new(
         host.id(("world-make-type", id.as_u128() as u64)),
         "Give this note a type",
     )
     .child(kit::help(crate::world::TYPE_HELP))
-    .child(kit::button::line([
-        kit::Button::quiet(host.id("world-make-npc"), "Make NPC")
-            .density(theme::Density::Read)
-            .on_click(make(cx, crate::world::WorldType::NPC)),
-        kit::Button::quiet(host.id("world-make-location"), "Make location")
-            .density(theme::Density::Read)
-            .on_click(make(cx, crate::world::WorldType::LOCATION)),
-    ]))
+    .child(
+        kit::wrapping_row()
+            .gap(theme::S)
+            .child(make(
+                cx,
+                "world-make-npc",
+                "Make NPC".into(),
+                crate::world::WorldType::NPC,
+            ))
+            .child(make(
+                cx,
+                "world-make-location",
+                "Make location".into(),
+                crate::world::WorldType::LOCATION,
+            ))
+            .child(make(
+                cx,
+                "world-make-storyline",
+                "Make storyline".into(),
+                crate::world::WorldType::STORYLINE,
+            )),
+    )
     .child(
         div().max_w(theme::FORM_WIDTH).child(kit::field(
             "Another type",
-            Some("A word of your own, such as faction or quest.".into()),
+            Some("A word of your own, such as faction.".into()),
             None,
             kit::TextField::new(
                 host.id(("world-other-type", id.as_u128() as u64)),
                 host.reader(root).other_type().to_owned(),
             )
             .name("Another type")
+            .on_enter(on_key(cx, move |root, _, _, window, cx| {
+                if !host.reader(root).other_type().trim().is_empty() {
+                    kit::menu::open_popup(host.id("world-make-other"), window, cx);
+                }
+            }))
             .on_change(on_words(cx, move |root, words| {
                 host.reader(root).set_other_type(words);
             })),
         )),
     );
     if !other.as_str().is_empty() {
-        section = section.child(
-            kit::Button::quiet(
-                host.id("world-make-other"),
-                format!("Make {}", other.as_str()),
-            )
-            .density(theme::Density::Read)
-            .line_start()
-            .on_click(make(cx, other.clone())),
-        );
+        section = section.child(make(
+            cx,
+            "world-make-other",
+            format!("Make {}", other.as_str()),
+            other,
+        ));
     }
     section = section.child(
         kit::QuietSection::new(

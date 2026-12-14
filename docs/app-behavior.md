@@ -9,20 +9,25 @@ This reference describes how Splat behaves across pages. The
 - The campaign switcher stays above the sidebar pages. **DM screen** comes
   first: while a session is played it shows the party and the open fight as
   tiles on a grid. F6 and Shift+F6 move between its tiles (each tile is a pane), Alt+1 to Alt+9 go to
-  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** (F1) lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
+  a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid.
+  **Keys** (F1) lists them. With no session in play, choose **Resume** for a paused
+  fight, **Play session** for the current note, **New session…** or **Arrange**.
+  If several fights are paused, **Paused fights** opens the list.
   **Encounters** includes the builder, initiative setup, live fight and results.
   Use **Encounters** to leave a fight open. The strip at the top lets you return to it.
-  To put a fight aside, choose **Run options** then **Pause fight**. Resume it from
+  To put a fight aside, choose **Fight options** then **Pause fight**. Resume it from
   **In progress** in Encounters. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run, with the window at the size
   and place you left it (on a screen that is still there), and maximized or full
   screen if it was. The window's title
   names the open campaign and the page. `splat --version` prints the version,
-  and Settings shows it under About, with **Keys** and **Report a problem**
-  (it opens the project's issue page and copies the version and system to
-  paste; Splat sends nothing itself).
+  and Settings shows it under About. **Report a problem** opens the issue page
+  in your browser and keeps your clipboard intact. Use **Copy system details**
+  to copy the version and operating system. Splat sends nothing itself.
 - Press F1 or select the keyboard beside **Settings** to open **Keys**.
   The panel lists the current page’s shortcuts first, followed by common shortcuts.
+  Ctrl+Alt+1 through Ctrl+Alt+8 open the pages in rail order, from DM screen to Campaign.
+  Use Tab to reach **Report a problem** and **Copy system details** after the shortcuts.
   Open it from a note to see editing shortcuts first. Escape closes it. On every
   page Ctrl+Q keeps drafts and quits (both close paths ask before losing work),
   Ctrl+, opens Settings and F11 switches full screen. F6 and Shift+F6 move
@@ -39,6 +44,8 @@ This reference describes how Splat behaves across pages. The
   in a note, Ctrl+K opens the link picker for those words. When Lookup is
   open, Ctrl+K from another pane selects the search text. From inside
   Lookup, Ctrl+K closes the panel. From Trackers, Ctrl+K returns to Lookup.
+  Escape first closes an open menu or dialog. A field on the page can take Escape
+  while Lookup stays open. If Notes is waiting, closing Lookup brings Notes back.
   Lookup keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
   Each result marks the search's words, and under its name shows the words
@@ -47,9 +54,10 @@ This reference describes how Splat behaves across pages. The
   While the keyboard is in Lookup, Alt+Left and Alt+Right, or the mouse Back
   and Forward buttons over it, go back and forward in Lookup. Returning
   to a reference restores its search and reading position.
-- Alt+Left and Alt+Right, or the mouse Back and Forward buttons, go back and
-  forward through the pages and notes you visited in this window: a World
-  note, a session, an encounter or a Library entry. Unsaved work stays.
+- Alt+Left and Alt+Right, or the mouse Back and Forward buttons, return to
+  pages, World notes, sessions, encounters, Library entries, Timeline events
+  and character sheets you opened. Unsaved work stays. Right-click a history
+  arrow or focus it and press Shift+F10 to choose an earlier or later visit.
 - While a fight is open, other pages show the turn, **Next turn**, **Undo**
   and **Back to fight**.
 - Ctrl+S saves the form or document with the keyboard. If Save is blocked,
@@ -71,7 +79,9 @@ This reference describes how Splat behaves across pages. The
   The panel stays beside the draft and keeps its width when you switch views.
   Choose **Editor** to work on two parts of the same note. Each side scrolls
   independently. Selecting a note in **All sessions** keeps the list open.
-- On Timeline, extra actions move into **More** when space runs out.
+- On Timeline, **Next entry** affects one event. **Restore filters** brings back
+  any filters cleared to show that event. Day and Record long rest stay visible
+  when other actions move into **More**.
   Party tabs and Library reader actions also move into **More**.
 
 ## Notes, readers and search
@@ -92,13 +102,16 @@ This reference describes how Splat behaves across pages. The
   opens with the draft and, when space permits, a read-only reference on the
   left. Empty headings stay visible during prep. In play, Splat can hide
   unused sections while you work elsewhere in the note.
-- Select **Scenes and events** above the draft to show or hide the plan.
+- Select **Plan** above the draft to show or hide the plan.
   If the plan shows every line under `Plan for tonight`, the editor hides
   the repeated section. When you close the plan, the editor shows a count.
   Use `Source` to see the original lines in place of previews.
 - Ctrl+F finds where the keyboard is. In a session note or a Library or
-  Lookup entry, a find bar opens above the text. It marks matches in the words
-  shown, including the block being edited. It ignores case and says `3 of 12`.
+  Lookup entry, a find bar opens above the text. It takes the place of the
+  Library toolbar or the Lookup search field. Escape brings back the controls
+  and any search words. The bar marks matches in the words
+  shown, including the block being edited, stat rows and action tiles.
+  It ignores case and says `3 of 12`.
   Enter and Shift+Enter bring the next and previous match into view.
   Escape closes the bar and gives the keyboard back. After a press in a note
   or an entry, Ctrl+F finds in it. Elsewhere,
@@ -136,8 +149,9 @@ This reference describes how Splat behaves across pages. The
   link and Open in Lookup. Back
   shows the list where you left it. A World note or an encounter of the open
   campaign has **Open in World** or **Open in Encounters**. A creature has
-  **Compare in Lookup**: it stays in Lookup while you open another creature in
-  the Library, so you read the two side by side.
+  **Compare in Lookup**. It stays in Lookup while you open another creature in
+  the Library, so you can read the two side by side. In either place, use
+  **Start fight** or **Add to fight** for a creature your campaign can use.
 - The World list's groups fold: press a group's heading, or use Left and
   Right, Enter or Space on it. Each window keeps its folds for each campaign
   until it closes; a search shows every group open. **Filter notes** keeps
@@ -152,11 +166,12 @@ This reference describes how Splat behaves across pages. The
   Log line during play and any note you created for the link. Unfinished
   Status and new note fields survive Escape and restart. The note body
   saves independently.
-- Filters are available in the Library's Creatures, Spells and Items, in Library
+- Filters are available in the Library's All entries, Creatures, Spells and Items, in Library
   search and in encounter search. Filter creatures by habitat, type, size,
   alignment, challenge, movement, senses, languages, resistances, immunities or
   vulnerabilities; spells by level and class; items by rarity. Each kind keeps
-  its own filters; a search applies all of them. Remove a filter by selecting
+  its own filters. A Library search starts with only the current list's filters.
+  Changing a filter during a search leaves the list’s choices intact. Remove a filter by selecting
   its chip. Search also accepts terms such as `darkvision`, `habitat:forest`,
   `type:dragon`, `cr:5-10`, `cr:5+`, `immune:fire`, `lang:"deep speech"`,
   `level:3`, `class:ranger` and `rarity:rare`. Habitat `Any` matches every
@@ -174,8 +189,9 @@ This reference describes how Splat behaves across pages. The
   run rows keep the first condition. A shortened turn heading keeps the
   creature's copy number.
 - Session and Timeline use the same fight and rest states. An open fight's round
-  links back to the run. A long rest's row shows **Everyone at full** or
-  **Not at full**. Change the ruling on either page, with Undo.
+  links back to the run. A long rest's row shows **Full starting HP** or
+  **Starting HP unchanged**. Assign a session before counting a rest for starting HP.
+  Change the ruling on either page, with Undo.
 - After a long rest, saved fights past Setup keep their HP. When you resume a
   Setup saved before that rest, Splat fills the HP of linked party members
   whose maximum HP is known. **Use the saved HP** restores their previous HP
@@ -184,11 +200,14 @@ This reference describes how Splat behaves across pages. The
 ## Recordings and messages
 
 - The sidebar has one slot for recording or processing. Select it to open the
-  recording. The recording row keeps a failure or stop after you dismiss a
+  recording. A live microphone takes priority over processing. The Session header
+  keeps **Stop recording** available. **Show recordings** opens the saved clip.
+  The recording row keeps a failure or stop after you dismiss a
   banner. A missing input links to microphone settings.
-- **Continue processing** and **Process again…** say what they send. If a
-  transcript is complete, they can reuse it. If it is partial, they name the
-  remaining parts. Replacing a processed result requires confirmation.
+- **Continue processing** lists the remaining audio parts if the transcript
+  is incomplete. **Process again…** requires a complete raw transcript and
+  asks before replacing the result. Both actions reuse a complete transcript
+  without checking a speech key or sending audio again.
 - The sidebar keeps **Processed** and any warning until a later job replaces the
   result. Opening the session clears the unread notice.
 - **Delete…** asks first. It moves the recording and the files made from it to
@@ -196,7 +215,8 @@ This reference describes how Splat behaves across pages. The
   gone. Splat has no Undo for it: put the files back from the Trash. When the
   disk has no Trash, the dialog says that the delete is for good and cannot be
   undone, and its button is **Delete for good**. A delete that the system
-  refuses stops at that file, and the result says which files moved.
+  refuses stops at that file. The result names files kept first. Choose **Show files**
+  for the full list.
 - **Process again…** moves a review or warning that the new result does not have
   to the Trash, and its message says so (or that it is deleted for good where the
   disk has no Trash).

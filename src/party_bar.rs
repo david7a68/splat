@@ -11,6 +11,8 @@ use uuid::Uuid;
 pub struct Glance {
     pub id: String,
     pub name: String,
+    /// Measured and drawn alike. Members who share an initial get a longer abbreviation.
+    pub short_name: String,
     /// A manual sheet has no fetch time, even in a party with linked sheets.
     pub by_hand: bool,
     pub portrait: Option<PathBuf>,
@@ -47,7 +49,7 @@ impl HpFrom {
     pub fn words(self) -> &'static str {
         match self {
             Self::Fight => "from the open fight",
-            Self::Tonight => "from tonight’s fights",
+            Self::Tonight => "from the session’s fights",
             Self::LongRest => "after the long rest",
             Self::Sheet => "from the sheet",
         }
@@ -76,6 +78,25 @@ pub fn known(n: Option<i64>) -> String {
 }
 
 impl Glance {
+    pub(crate) fn shorten_names(party: &mut [Self]) {
+        let mut counts = std::collections::HashMap::new();
+        for member in &*party {
+            if let Some(first) = member.name.chars().next() {
+                *counts.entry(first.to_ascii_lowercase()).or_insert(0) += 1;
+            }
+        }
+        for member in party {
+            let name = member.name.split_whitespace().next().unwrap_or_default();
+            if let Some(first) = name.chars().next() {
+                let duplicate = counts
+                    .get(&first.to_ascii_lowercase())
+                    .is_some_and(|&n| n > 1);
+                let prefix: String = name.chars().take(if duplicate { 2 } else { 1 }).collect();
+                member.short_name = format!("{prefix}.");
+            }
+        }
+    }
+
     /// The numbers after HP, in the order the Party list compares them. Only a caster has a DC.
     pub fn stats(&self) -> Vec<(&'static str, Option<i64>)> {
         let mut stats = vec![
@@ -101,7 +122,9 @@ impl Glance {
         if self.temp > 0 {
             hp.push_str(&format!(" · Temp HP {}", self.temp));
         }
-        hp.push_str(&format!(" · {}", self.hp_from.words()));
+        if !self.by_hand || self.hp_from != HpFrom::Sheet {
+            hp.push_str(&format!(" · {}", self.hp_from.words()));
+        }
         let mut armor = format!("AC {}", known(self.ac));
         if let Some(dc) = self.spell_dc {
             armor.push_str(&format!(" · Spell save DC {dc}"));

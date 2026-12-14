@@ -78,6 +78,7 @@ pub struct FilterBar {
     id: ElementId,
     filter: Filter,
     choices: Option<Arc<Choices>>,
+    beside: Option<AnyElement>,
     /// The facts the menu offers, of those `choices` has: every fact unless `facts` says.
     facts: &'static [Facet],
     /// What the bar finds, in its name and empty menu: `creatures` unless `entries` says.
@@ -101,6 +102,7 @@ impl FilterBar {
             id,
             filter: filter.clone(),
             choices,
+            beside: None,
             facts: &Facet::ALL,
             entries: "creatures",
             on_change: None,
@@ -112,6 +114,12 @@ impl FilterBar {
         facts(&'static [Facet]),
         /// What the bar finds, as the DM says it: `spells` names the button `Filter spells`.
         entries(&'static str),
+    }
+
+    /// Keep these controls beside Filter, above any removable chips.
+    pub fn beside(mut self, controls: impl IntoElement) -> Self {
+        self.beside = Some(controls.into_any_element());
+        self
     }
 
     /// The id of the Filter menu of the bar `id` (for `kit::menu::is_open`).
@@ -207,10 +215,15 @@ impl RenderOnce for FilterBar {
             }
             None => div().into_any_element(),
         };
-        let mut bar =
-            wrapping_row()
-                .gap(S)
-                .child(Popover::new(Self::menu_id(&self.id), trigger, menu));
+        let trigger = Popover::new(Self::menu_id(&self.id), trigger, menu);
+        let (top, mut bar) = if let Some(controls) = self.beside {
+            (
+                Some(wrapping_row().gap(XS).child(trigger).child(controls)),
+                wrapping_row().gap(S),
+            )
+        } else {
+            (None, wrapping_row().gap(S).child(trigger))
+        };
         for (facet, value, label) in chips(filter) {
             let id = child(&self.id, format!("chip:{}:{value}", facet.label()));
             bar = bar.child(chip(id, &label).on_click(press(
@@ -232,14 +245,22 @@ impl RenderOnce for FilterBar {
         }
         if count > 1 {
             bar = bar.child(
-                super::Link::new(child(&self.id, "clear"), "Clear filters")
-                    .small()
-                    .on_click(press(filter, &self.on_change, |filter| {
+                Button::quiet(child(&self.id, "clear"), "Clear filters").on_click(press(
+                    filter,
+                    &self.on_change,
+                    |filter| {
                         *filter = Filter::default();
-                    })),
+                    },
+                )),
             );
         }
-        bar
+        match top {
+            Some(top) => v_flex()
+                .gap(XS)
+                .child(top)
+                .when(count > 0, |column| column.child(bar)),
+            None => bar,
+        }
     }
 }
 
@@ -263,10 +284,19 @@ fn menu(
     // The open facts, in the order they opened.
     let opened = open_facts(id, cx);
     let mut rows = v_flex().w(MENU_WIDTH).max_w_full();
+    let mut group = None;
     for facet in Facet::ALL.into_iter().filter(|facet| facts.contains(facet)) {
         let Some(values) = choices.get(&facet) else {
             continue;
         };
+        if facts == Facet::ALL && group != Some(facet.filtered()) {
+            group = Some(facet.filtered());
+            rows = rows.child(
+                super::text(Type::Label, c.muted, facet.filtered().plural())
+                    .px(S)
+                    .pt(S),
+            );
+        }
         let here = opened.contains(&facet);
         let bar = id.clone();
         let word: SharedString = facet_word(filter, facet).into();

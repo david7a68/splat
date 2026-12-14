@@ -3,9 +3,9 @@
 ## Build an encounter
 
 Select a row in **Encounters** to see its roster, notes and loot. **Resume**
-opens a saved fight at its current turn. **Edit** opens the prepared encounter.
+opens a saved fight at its current turn. **Edit encounter** opens the prepared encounter.
 
-1. Select **New encounter** and enter a name.
+1. Select **New encounter…** and enter a name.
 2. Under **Add participants**, use **Party** to add one or all party members.
    **Creatures** lets you search and filter creatures and NPCs with a stat block.
    Select a name to see its stat block in Lookup. **Recent** puts the last
@@ -35,7 +35,7 @@ opens a saved fight at its current turn. **Edit** opens the prepared encounter.
 Use **Ctrl+B** for bold, **Ctrl+I** for italics and `[[` to link a note.
 Each field has its own Undo history. Save the encounter or group to write the changes to its file.
 
-Use a roster row's **⋯** menu to move, duplicate or remove it. **Make it yours** copies a package creature into the campaign so you can change it; for a creature the campaign already owns, the menu says **Edit creature** and opens it in place.
+Use Alt+Up or Alt+Down to move a roster row or group member. The **⋯** menu also lets you move, duplicate or remove a roster row. **Make it yours** copies a package creature into the campaign so you can change it; for a creature the campaign already owns, the menu says **Edit creature** and opens it in place.
 **Copy goes here** marks the row that will receive the copy when you save it.
 If you remove the row, undo the removal or choose **Use a new row** before you save.
 Open **Edit** to set a display name, stats, starting HP, temporary HP,
@@ -50,13 +50,13 @@ remove the entry before starting.
 
 Under **Loot**, type a reward and press Enter, or choose one of these actions.
 
-- **Add item** searches the campaign and its packages. Filter by rarity,
-  set the quantity and use **+** to add a link. Select the item name to open
+- **Add item** searches the campaign and its packages. Enter adds the selected match or the first item. Use **Add as text** to keep the words you typed. Filter by rarity,
+  set the quantity and use **Add** to add a link. Select the item name to open
   its source in Lookup.
-- **Generate** lets you choose a campaign roll table. Set the number of rolls.
+- **Roll on a table** lets you choose a campaign roll table. Set the number of rolls.
   Use **Roll now** to preview the results and reroll any you want to change.
   Select **Add to loot** to keep the results. To roll during the fight instead,
-  select **Save rolls for play**.
+  select **Save rolls for play**. You can leave a preview and return to it in the same encounter.
 
 When the picker opens beside the roster, **Participants** brings back the
 creature search. To give a creature its own loot, select **Edit** on its roster row.
@@ -68,7 +68,7 @@ in the builder to find a shared group. **Add** uses all members who can join
 now. **For later** copies a group for this fight only. If a member cannot
 join, repair the group before copying it.
 
-- Select **New group** in Encounters, or select **Group** in the Session plan
+- Select **New group…** in Encounters, or select **Group** in the Session plan
   and then **New group**. Add creatures and set their counts and changes.
 - Use **Belongs to** to assign the group to one encounter or make it available
   to any encounter. A group added to the plan stays linked there.
@@ -88,8 +88,9 @@ join, repair the group before copying it.
    Saving the encounter later updates its open run’s **Prep** text. Combat
    values stay as they were.
 2. In setup, select a name to inspect a sheet or stat block. **Log** and **Prep**
-   apply to the whole fight. Enter or roll initiative. Use **Tie** and the arrows to order tied
-   participants. A shared roll needs no tie ruling.
+   apply to the whole fight. Clear **Here** for an absent participant. Enter or
+   roll initiative for everyone present. Use the arrows to order tied participants
+   when the campaign allows it. A **Shared roll** needs no tie ruling.
 3. Use **Correct…** in the row menu to fill in missing HP. An absent
    participant needs neither HP nor initiative to begin. Before they arrive,
    set their current and maximum HP in **Correct**; Splat refuses to mark them
@@ -120,8 +121,10 @@ Moving the current participant takes effect after **Next turn**.
 - Select a row, type the final amount and press Enter to apply damage.
   **Heal** and **Temp HP** are beside it. A sign says what Enter does: `+5`
   heals 5, `-7` deals 7 and `=20` sets current HP to 20. A sum such as `3+4`
-  deals its total. Splat keeps text it cannot read in **Amount** and says why. Ctrl+click adds targets. Use a row's
-  half mark to round its damage down for a save.
+  deals its total. Ctrl+click adds or removes a target. You can type the
+  amount before you choose the targets. A rolled amount stays with its original targets.
+  If a change fails, Splat keeps the amount and targets and says why.
+  Use a row's half mark to round its damage down for a save.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
   Select **Roll damage** to see each target's share. If the effect says a
   successful save halves the damage, Splat marks each successful roll for half.
@@ -129,6 +132,8 @@ Moving the current participant takes effect after **Next turn**.
   press H to change it. For one target, type the exact amount. For a group,
   type the full amount before halving. Check each row, then select **Apply**
   or press Enter. Undo restores the targets, rolls and amounts.
+- Right-click a participant or press Shift+F10 to open the row menu. Use
+  **Mark absent** to skip their turns and **Mark present** to resume them.
 - Select **Conditions** to set official conditions. Select a condition's
   name on the row to open its rule. Use **Correct** for HP and initiative
   corrections, notes or sync. At zero HP, party members can record death
@@ -169,10 +174,10 @@ Moving the current participant takes effect after **Next turn**.
 You resolve attacks, damage modifiers, condition effects, Concentration,
 death and recovery. Splat records your decisions.
 
-Press F1 to see the shortcuts for the fight. Use letters in the roster or Amount.
-They have no effect on combat while the keyboard is in Lookup. With Notes open,
-words typed with nothing focused go to the note. Enter in Dice rolls again, even
-when Amount still contains a number.
+Press F1 to see the shortcuts for the fight. Use letter shortcuts in the roster
+or Amount. When Notes is open, letters typed there go to the note, including
+Shift+C and Shift+A. In Lookup, letters have no effect on combat. Enter in
+Dice rolls again, even when Amount still contains a number.
 
 | Key | Command |
 | --- | --- |
@@ -180,6 +185,7 @@ when Amount still contains a number.
 | Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides. With an action armed and no amount, Enter uses it on the keyboard's row |
 | T | Replace temporary HP with the amount |
 | A | Focus the amount |
+| 0 to 9, +, −, - or = | Type an amount from the roster. A sign starts a new amount. |
 | U or Ctrl+Z | Undo |
 | Ctrl+Shift+Z | Redo the step Undo took back |
 | Up or Down | Select another row |
@@ -190,8 +196,9 @@ when Amount still contains a number.
 | Shift+click | With an action armed, roll with advantage |
 | Escape | Stop the armed action, or select the current turn |
 | C | Conditions, with the keyboard there |
-| Shift+C | Mark or clear concentration |
-| Shift+A | Mark absent or present |
+| Shift+C | Mark or clear concentration on the keyboard's row |
+| S | Cast the next concentration spell that needs no roll |
+| Shift+A | Mark the keyboard's row absent or present |
 | E | Effect |
 | I | Put the offered damage (**10 damage if it hits**) in Amount |
 | Ctrl+1 to 9 | Arm an action. On a linked sheet, Tab to any attack and press Enter or Space. |
@@ -202,7 +209,10 @@ when Amount still contains a number.
 | Ctrl+T | Toggle Trackers |
 
 In setup, Enter in an initiative field goes to the next participant without a
-total, and after the last one to **Begin combat**.
+total, and after the last one to **Begin combat**. Type a whole number.
+During combat, select an initiative number to change it. Enter applies the
+change. Escape or a click away cancels it. **Correct** keeps its own unfinished
+entry for each participant.
 
 ### Add a creature or group
 
@@ -226,23 +236,24 @@ Undo removes a group as one step.
 
 - Choose **Encounters** to leave the fight open. The strip on other pages
   keeps the current turn in view. Choose **Back to fight** to return.
-- To put the fight aside, choose **Run options** then **Pause fight**.
+- To put the fight aside, choose **Fight options** then **Pause fight**.
   To resume it, open **Encounters** and choose **Resume** under **In progress**.
   If a save is pending or a change is unsent, review the choice in the dialog.
-- Choose **Run options** then **End encounter…** to record the outcome.
+- Choose **Fight options** then **End fight…** to record the outcome.
   In the results, select a linked reward to open the item in Lookup.
-  **Close run** closes the results. Open **History** to read an ended run,
+  **Close fight** closes the results. Select a fight in **History** to see the final state. Select **Show log and rewards** to see more,
   or follow **Whole run** from the Session plan.
 - To keep a played encounter in **Ready to run**, open its **⋯** menu
   in **History** and choose **Keep in Ready…**, then **Save encounter**.
   Each ended run stays in History.
-- Use **Undo: end encounter** while the ending is the latest step. Use
+- Use **Undo: end fight** while the ending is the latest step. Use
   **Continue fight** on the ended view or in History to return to the last
   turn and keep recorded loot. **Undo: continue fight** restores the ending.
 
 **Continue fight** requires a readable Timeline, the fight's own Timeline
 event, and no later fight or long rest. Close other runs first. If a later
-fight or rest has happened, start a new run to play this one again.
+fight or rest has happened, open **Encounters → History** and select the fight.
+If its encounter still exists, choose **Start fight** from the **⋯** menu.
 
 ## Combat folders
 
@@ -302,6 +313,7 @@ in Splat.
 For a test or flashback, turn the encounter option off. The run then starts
 from local copies and starting overrides. In a run, select **Sync party**
 to start sync for all linked players or **Stop sync** to stop it for everyone.
+**Sync on · Not connected** means the fight will sync when you connect.
 Use **Correct** to check a player's values. This leaves the fight's sync setting
 unchanged. An ended run can finish pending sync
 work. If you continue the fight, sync resumes if it was on.

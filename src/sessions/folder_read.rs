@@ -79,7 +79,7 @@ enum Found {
         note: Note,
         mentions: Vec<String>,
         labels: Vec<(String, String)>,
-        listed: std::collections::BTreeSet<String>,
+        listed: super::ListedLoot,
         plans: Arc<[PlanForm]>,
     },
     /// A file that cannot be read as a session note: its bytes are not text (`mentions` is
@@ -103,6 +103,8 @@ struct Kept {
     stamp: Stamp,
     settled: bool,
     found: Found,
+    /// Original words for the session list and Lookup, from this same read.
+    body: Option<String>,
     /// The print of the bytes this read found (`None`: they did not open): a delete of the
     /// file's session removes the file only while it holds them.
     print: Option<splat_campaign::file_batch::Print>,
@@ -128,6 +130,7 @@ pub struct SessionFolder {
     /// Existing session files with new bytes since Lookup last took the changes. A save and
     /// a scan of the same bytes count once, even if the note's label and links stayed put.
     changed_notes: HashSet<PathBuf>,
+    lookup_edits: HashSet<Uuid>,
     /// Scans so far: a file this scan did not list has an older `Kept::seen`.
     scans: u64,
     known: Known,
@@ -229,6 +232,40 @@ impl Words {
     }
 }
 
+pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
+    let label = format!("{} {}", note.label(), note.date).to_lowercase();
+    splat_content::matching::words(query).find(|word| !label.contains(word))
+}
+
+/// Use the line's original byte position. Lowercasing can change a word's
+/// byte length, so an offset in the folded text is not a caret position.
+pub(super) fn matching_line(body: &str, needle: &str) -> Option<(usize, String)> {
+    let mut start = 0;
+    for line in body.split_inclusive('\n') {
+        let lower = line.to_lowercase();
+        if let Some(hit) = lower.find(needle) {
+            let mut offset = 0;
+            let at = line
+                .char_indices()
+                .find_map(|(at, ch)| {
+                    offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+                    (offset > hit).then_some(at)
+                })
+                .unwrap_or(0);
+            let from = line[..at]
+                .char_indices()
+                .rev()
+                .nth(15)
+                .map_or(0, |(at, _)| at);
+            let prefix = if from > 0 { "…" } else { "" };
+            let fragment: String = line[from..].trim().chars().take(120).collect();
+            return Some((start + at, format!("{prefix}{fragment}")));
+        }
+        start += line.len();
+    }
+    None
+}
+
 impl SessionFolder {
     /// Retry a failed open on the next scan, never on each redraw.
     pub(super) fn scans(&self) -> u64 {
@@ -319,7 +356,12 @@ impl SessionFolder {
             _ => None,
         };
         let (found, text) = found_in(&path, bytes, last);
-        match (&found, text) {
+        for state in [before.as_ref(), Some(&found)] {
+            if let Some(Found::Note { note, .. }) = state {
+                self.lookup_edits.insert(note.id);
+            }
+        }
+        match (&found, &text) {
             (Found::Note { note, .. }, Some(body)) => {
                 if before.is_some() {
                     self.changed_notes.insert(path.clone());
@@ -339,6 +381,11 @@ impl SessionFolder {
                 .set(&path, &format!("{}\n{}", note.label(), note.date)),
             _ => self.words.remove(&path),
         }
+        // A reordering or punctuation change can leave every indexed word
+        // intact while moving the matching sentence to another line.
+        if text.is_some() {
+            self.words.revision += 1;
+        }
         let changed = before.as_ref() != Some(&found);
         // A file that did not open is tried again at every scan.
         let settled = stamp.settled(now) && !matches!(found, Found::Unopened { .. });
@@ -348,11 +395,20 @@ impl SessionFolder {
                 stamp,
                 settled,
                 found,
+                body: text,
                 print,
                 seen: self.scans,
             },
         );
         changed
+    }
+
+    pub(super) fn lookup_body(&self, path: &Path) -> Option<&str> {
+        self.files.get(path)?.body.as_deref()
+    }
+
+    pub(super) fn take_lookup_edits(&mut self) -> HashSet<Uuid> {
+        std::mem::take(&mut self.lookup_edits)
     }
 
     pub fn take_changed_notes(&mut self) -> HashSet<PathBuf> {
@@ -486,6 +542,24 @@ impl SessionFolder {
         )
     }
 
+    /// An excerpt is needed only for a hit outside the session's label and date.
+    /// A duplicate's words belong to its file, not to the main draft.
+    pub(super) fn excerpt(&self, note: &Note, query: &str) -> Option<String> {
+        let needle = body_term(note, query)?;
+        for path in std::iter::once(&note.path).chain(&note.also) {
+            let Some(body) = self.lookup_body(path) else {
+                continue;
+            };
+            if let Some((_, line)) = matching_line(body, needle) {
+                if path == &note.path {
+                    return Some(line);
+                }
+                return Some(format!("{} · {line}", path.file_name()?.to_string_lossy()));
+            }
+        }
+        None
+    }
+
     /// Changes with each change of the searched words.
     pub fn words_revision(&self) -> u64 {
         self.words.revision
@@ -553,10 +627,14 @@ impl SessionFolder {
 
     /// Only a list item that starts with the event counts as recorded rewards.
     pub fn lists_event(&self, id: Uuid, event: &str) -> Option<bool> {
+        Some(self.event_loot(id)?.contains_key(event))
+    }
+
+    pub(super) fn event_loot(&self, id: Uuid) -> Option<&super::ListedLoot> {
         let Found::Note { listed, .. } = &self.files.get(self.rows.get(&id)?)?.found else {
             return None;
         };
-        Some(listed.contains(event))
+        Some(listed)
     }
 
     /// The editable Timeline links as last read. A change of alias alone also
@@ -661,7 +739,7 @@ fn found_in(
                 note,
                 mentions,
                 labels: timeline_labels(&body),
-                listed: super::listed_references(&body),
+                listed: super::listed_loot(&body),
                 plans: plan_forms(&text),
             },
             Some(body),

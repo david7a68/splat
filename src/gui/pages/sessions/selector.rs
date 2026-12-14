@@ -57,8 +57,8 @@ pub(super) fn render(
         };
         vec![
             item(Compare, icons::LIBRARY)
-                .detail("Read another note")
-                .blocked((!available).then_some("Add another note to compare.")),
+                .detail("Read another session")
+                .blocked((!available).then_some("Add another session to compare.")),
             item(Editor, icons::EDIT).detail("Edit this note in two places"),
             item(Outline, icons::OUTLINE).detail("Jump to a heading"),
             item(Recordings, icons::RECORD).detail(if recordings == 0 {
@@ -66,9 +66,10 @@ pub(super) fn render(
             } else {
                 crate::design::count(recordings, "recording", "recordings")
             }),
-            item(List, icons::SESSIONS)
-                .rule_before()
-                .detail(crate::design::count(count, "note", "notes")),
+            item(List, icons::SESSIONS).rule_before().detail(format!(
+                "{} · Ctrl+\\",
+                crate::design::count(count, "session", "sessions")
+            )),
         ]
     });
     kit::h_flex()

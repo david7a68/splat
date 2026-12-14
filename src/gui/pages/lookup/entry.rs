@@ -88,7 +88,7 @@ pub(super) fn render(
     let mut pane = kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
         .scroll_ruled(&root.pages.lookup.jump.scroll(id))
-        .find(&find, "Find in entry")
+        .find_in_header(&find)
         .children(lock)
         .child(body);
     for line in footer {
@@ -143,7 +143,7 @@ fn without_campaign(
     kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
         .scroll_ruled(&root.pages.lookup.jump.scroll(id))
-        .find(&root.pages.lookup.jump.find, "Find in entry")
+        .find_in_header(&root.pages.lookup.jump.find)
         .child(
             kit::v_flex()
                 .relative()
@@ -151,10 +151,9 @@ fn without_campaign(
                     ("lookup-body", id.as_u128() as u64),
                     Some(crate::lookup::NoteFile::of(&item.entry)),
                 ))
-                .child(crate::gui::pages::reader::entry::title_with_art(
+                .child(crate::gui::pages::reader::entry::lookup_head(
+                    item,
                     &item.entry.name,
-                    &index.result_detail(position),
-                    Some(&item.entry),
                     cx,
                 ))
                 .child(reader)

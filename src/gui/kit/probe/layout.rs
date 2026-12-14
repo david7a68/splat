@@ -1,7 +1,7 @@
-//! Review the same frame as the PNG. Only collect while a capture is being prepared.
+//! Review the same frame as the PNG. Only collect findings while preparing a capture.
 //! A clipped label or a popup outside its room gets a closer look during review.
 use gpui::{Bounds, Pixels, TextAlign, TextLayout, Window, px};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
 
@@ -15,6 +15,7 @@ pub(crate) struct Finding {
 
 thread_local! {
     static REVIEW: RefCell<Option<Vec<Finding>>> = const { RefCell::new(None) };
+    static MENU: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
 }
 
 pub(crate) fn begin() {
@@ -36,6 +37,7 @@ pub(crate) fn take() -> Vec<Finding> {
 }
 
 pub(crate) fn clear() {
+    MENU.set(None);
     REVIEW.with_borrow_mut(|review| {
         if let Some(issues) = review {
             issues.clear();
@@ -61,7 +63,13 @@ pub(crate) fn unclipped(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> bool {
     !bounds.is_empty() && overflow(bounds, room) == [0.; 4]
 }
 
+/// The open menu's whole frame, including its border and padding.
+pub(crate) fn menu_bounds() -> Option<Bounds<Pixels>> {
+    MENU.get()
+}
+
 pub(crate) fn menu(id: &gpui::ElementId, bounds: Bounds<Pixels>, room: Bounds<Pixels>) {
+    MENU.set(Some(bounds));
     REVIEW.with_borrow_mut(|review| {
         if let Some(issues) = review
             && overflow(bounds, room).into_iter().any(|n| n > 1.)

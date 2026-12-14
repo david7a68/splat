@@ -88,6 +88,8 @@ pub(super) struct PageNotice {
     pub words: String,
     pub session: Option<Uuid>,
     pub arrived: bool,
+    /// The full recording deletion report for the expanded view.
+    pub files: Option<String>,
 }
 
 impl Kept for PageNotice {
@@ -218,6 +220,7 @@ impl Kept for DeletedTemplate {
 /// delete of another session keeps it, and a file that claims this session again ends it.
 pub(super) struct DeletedSession {
     pub session: OfSession,
+    pub stays: String,
     pub label: String,
     /// Each file the delete moved to the Trash, row first: the Trash holds the words, so a
     /// crash or a close after the delete loses none of them.
@@ -263,16 +266,24 @@ impl Kept for MovedRow {
     }
 }
 
-/// Removing a fight or group link changes the session note. The result and its
+#[derive(Clone, Copy)]
+pub(super) enum LinkEdit {
+    Remove,
+    Plan,
+    Notes,
+}
+
+/// A plan or notes insertion, or a removal. The result and its
 /// checked Undo stay with that note, including while another session is open.
-pub(super) struct RemovedLink {
+pub(super) struct NoteChange {
+    pub edit: LinkEdit,
     pub session: OfSession,
     pub name: String,
     pub undo: crate::sessions::NoteUndo,
     pub revision: u64,
 }
 
-impl Kept for RemovedLink {
+impl Kept for NoteChange {
     type Owner = OfSession;
     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> OfSession {
@@ -401,11 +412,11 @@ pub(super) struct PlanMark {
 
 /// The data of one plan result, by its kind (`Held::kind`).
 pub(super) enum Held {
-    /// `Scene added to tonight.`: the act's Undo, and the scene's words, which a refused Undo
-    /// names.
+    /// A scene or rest reminder. The same words can come from either action.
     SceneAdded {
         undo: crate::sessions::NoteUndo,
         words: String,
+        from_field: bool,
     },
     /// A scene taken out of tonight: its words and its Undo.
     SceneRemoved {

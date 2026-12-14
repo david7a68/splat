@@ -120,7 +120,7 @@ pub struct EventWords {
     /// The book's revision the kept texts were last compared at.
     seen: design::memo::Revision,
     /// Each event's searched texts, in lower case, as they are now.
-    texts: Vec<[Box<str>; 5]>,
+    texts: Vec<[Box<str>; 6]>,
     words: splat_content::matching::LiteralIndex,
 }
 
@@ -135,7 +135,7 @@ impl EventWords {
         #[cfg(any(test, feature = "test-support"))]
         WORDS_MADE.with(|made| made.set(made.get() + 1));
         splat_session_records::walks::walked(book.events().len());
-        let texts: Vec<[Box<str>; 5]> = book
+        let texts: Vec<[Box<str>; 6]> = book
             .events()
             .iter()
             .zip(days)
@@ -192,7 +192,8 @@ impl EventWords {
 }
 
 /// The filters as one value with a revision, so the list view's `Memo` can key by them.
-pub struct FilterKey(design::memo::Revised<(Filter, String, Option<Uuid>)>);
+pub type Filters = (Filter, String, Option<Uuid>);
+pub struct FilterKey(design::memo::Revised<Filters>);
 
 impl Default for FilterKey {
     fn default() -> Self {
@@ -281,13 +282,18 @@ impl ListView {
 }
 
 /// An event's texts that a search reads.
-fn searched_texts(event: &Event, day: u32) -> [std::borrow::Cow<'_, str>; 5] {
+fn searched_texts(event: &Event, day: u32) -> [std::borrow::Cow<'_, str>; 6] {
     [
         event.label(day).into(),
         event.place.as_str().into(),
         event.notes.as_str().into(),
         event.result.as_str().into(),
         event.kind.word().into(),
+        if day > 0 {
+            format!("Day {day}").into()
+        } else {
+            "".into()
+        },
     ]
 }
 
@@ -373,6 +379,12 @@ pub struct TimelinePage {
     pub search: String,
     pub session: Option<Uuid>,
     pub selected: Option<String>,
+    /// A visible event stays in its old search until the selection or filters change.
+    pub held: Option<String>,
+    /// The filters the most recent Add had to clear to show its event.
+    pub before_add: Option<(Filter, String, Option<Uuid>)>,
+    /// Reopen only the event whose deletion closed this form.
+    pub removed_open: Option<String>,
     pub copied: Option<(String, Instant)>,
     pub focus_title: bool,
     /// A modal is open over the app (the app's one test, `modal_open`): Ctrl+S waits for it.
@@ -467,15 +479,8 @@ impl TimelinePage {
     }
 }
 
-/// The Timeline page's Add strip: every kind, fights first.
-pub const ADD_KINDS: [Kind; 6] = [
-    Kind::Encounter,
-    Kind::Day,
-    Kind::LongRest,
-    Kind::ShortRest,
-    Kind::Travel,
-    Kind::Event,
-];
+/// The same order as the Kind picker.
+pub const ADD_KINDS: [Kind; 6] = Kind::ALL;
 
 /// What the DM chose in the Timeline list's message footer, done after the footer is drawn.
 #[derive(Clone, Debug, PartialEq)]
@@ -593,7 +598,7 @@ pub fn ruling_line<'f, A: 'static>(
             crate::sentence!("This long rest no longer counts for starting HP.")
         };
         Said::new(words)
-            .undo(UndoStep::of(Verb::Change, "ruling").pressed_as(undo))
+            .undo(UndoStep::of(Verb::Change, "starting HP").pressed_as(undo))
             .into()
     }));
 }
@@ -615,14 +620,14 @@ fn timeline_removal_words(book: &Book, label: &str, mentions: usize) -> String {
 }
 
 /// What a live party rest does to the next fight.
-const REST_RESTORES_WORDS: &str = "Everyone starts the next fight at full.";
+pub const REST_RESTORES_WORDS: &str = "Everyone starts the next fight at full HP in Splat.";
 
 /// The result of every Add: the event, then the session it went to when the DM added it inside
 /// one (`Session 1`). A rest that restores HP then says what that does to the next fight, and
 /// which saved fights keep their HP.
 pub fn added_message(label: &str, session: Option<&str>, restores: Option<Vec<String>>) -> String {
     let to = session.map_or_else(String::new, |session| format!(" to {session}"));
-    let mut words = format!("{label} added{to}.");
+    let mut words = format!("Added “{label}”{to}.");
     if let Some(saved_fights) = restores {
         words.push_str(&format!(" {REST_RESTORES_WORDS}"));
         for name in saved_fights {
@@ -749,7 +754,7 @@ impl TimelinePage {
         self.session = None;
         self.reset_detail = true;
         self.select(Some(id.to_owned()));
-        self.scroll_to = book.events().iter().position(|event| event.id == id);
+        self.scroll_to = book.position(id);
     }
 
     /// The saved runs and the revision of their facts, from the campaign's encounters. The runs
@@ -795,6 +800,7 @@ impl TimelinePage {
     pub fn view(&mut self, book: &Book) -> std::sync::Arc<ListView> {
         let (filter, search, session) = &*self.filters.0;
         if *filter != self.filter || *search != self.search || *session != self.session {
+            self.held = None;
             self.filters
                 .0
                 .set((self.filter, self.search.clone(), self.session));
@@ -828,6 +834,19 @@ impl TimelinePage {
         }
         let made = &self.book_view.as_ref().expect("just made").view;
         let searching = !self.search.trim().is_empty();
+        let held = self.held.as_deref().and_then(|id| book.position(id));
+        let released = self.held != self.selected;
+        if released {
+            self.held = None;
+            if let Some(at) = held
+                && let Some(kept) = &mut self.view
+                && kept.shape == shape
+                && kept.filters == filters
+            {
+                ListView::follow(&mut kept.view, book, at, &self.filters.0);
+            }
+        }
+        let held = held.filter(|_| !released);
         // Word edits since the rows were made: only those events' rows can change, and only
         // while a search reads their words.
         if let Some(kept) = &mut self.view
@@ -839,7 +858,7 @@ impl TimelinePage {
                 Some(edited) => {
                     if searching {
                         EventWords::follow(&mut self.event_words, book, &made.days);
-                        for edit in edited {
+                        for edit in edited.iter().filter(|edit| held != Some(edit.at)) {
                             ListView::follow(&mut kept.view, book, edit.at, &self.filters.0);
                         }
                     }
@@ -848,7 +867,7 @@ impl TimelinePage {
                 None => self.view = None,
             }
         }
-        match &self.view {
+        let view = match &self.view {
             Some(kept)
                 if kept.shape == shape
                     && kept.filters == filters
@@ -860,12 +879,17 @@ impl TimelinePage {
                 if searching {
                     EventWords::follow(&mut self.event_words, book, &made.days);
                 }
-                let view = std::sync::Arc::new(ListView::make(
+                let mut view = std::sync::Arc::new(ListView::make(
                     book,
                     made,
                     self.event_words.as_ref(),
                     &self.filters.0,
                 ));
+                if let Some(at) = held
+                    && let Err(row) = view.rows.binary_search(&at)
+                {
+                    std::sync::Arc::make_mut(&mut view).rows.insert(row, at);
+                }
                 self.view = Some(KeptView {
                     shape,
                     filters,
@@ -874,10 +898,20 @@ impl TimelinePage {
                 });
                 view
             }
+        };
+        if self.held.is_none()
+            && self.filtered()
+            && let Some(id) = &self.selected
+            && book
+                .position(id)
+                .is_some_and(|at| view.rows.binary_search(&at).is_ok())
+        {
+            self.held = Some(id.clone());
         }
+        view
     }
 
-    /// The road day of the fight `id` (`Day 2 of Travel`), as of the last `view`.
+    /// The road day of the fight `id` (`Day 2 · Travel`), as of the last `view`.
     pub fn road(&self, id: &str) -> Option<&str> {
         self.book_view
             .as_ref()
@@ -886,7 +920,6 @@ impl TimelinePage {
     }
 
     pub fn reopen(&mut self) {
-        self.reset_detail = true;
         self.reveal_checks = None;
     }
 
@@ -899,6 +932,7 @@ impl TimelinePage {
         session: Option<&str>,
         written_as: Option<u32>,
         on_road: Option<&str>,
+        new_day: bool,
     ) -> RowWords {
         let title = event.label(day);
         let open = event.run.is_some() && event.run == self.open_run;
@@ -914,7 +948,8 @@ impl TimelinePage {
         // Repeat the day only when a filter or search can hide its heading.
         if event.kind != Kind::Day
             && day > 0
-            && (self.filter != Filter::All
+            && (new_day
+                || self.filter != Filter::All
                 || !self.search.trim().is_empty()
                 || self.session.is_some())
         {
@@ -1051,7 +1086,29 @@ impl TimelinePage {
     /// An event the DM just added (with the buttons or `Start with day 1`): it opens, its Title
     /// takes the keyboard, and its result keeps its Undo until the next act on it.
     pub fn record_added(&mut self, id: String, book: &mut Book) {
-        self.reveal(&id, book);
+        let previous = (self.filter, self.search.clone(), self.session);
+        if let Some(at) = book.position(&id) {
+            let event = &book.events()[at];
+            if !self.filter.includes(event.kind) {
+                self.filter = Filter::All;
+            }
+            if self.session.is_some() && !event.is_in(self.session) {
+                self.session = None;
+            }
+            if !matches(
+                Filter::All,
+                &self.search,
+                None,
+                event,
+                book.shape().days()[at],
+            ) {
+                self.search.clear();
+            }
+            self.scroll_to = Some(at);
+        }
+        self.before_add =
+            (previous != (self.filter, self.search.clone(), self.session)).then_some(previous);
+        self.select(Some(id.clone()));
         self.focus_title = true;
         // The Timeline page finds its add by its event (`added_shown`), not by a ticket.
         let _ticket = book.record_added(&id);
@@ -1088,8 +1145,12 @@ impl TimelinePage {
                 }
             }
             ListAct::UndoRemove => {
-                if let Some(ticket) = press.ticket {
-                    book.undo_remove(ticket);
+                if let Some(ticket) = press.ticket
+                    && let Some(id) = book.undo_remove(ticket)
+                    && self.removed_open.take().as_deref() == Some(&id)
+                {
+                    self.scroll_to = book.position(&id);
+                    self.select(Some(id));
                 }
             }
             ListAct::UndoAdd => {
@@ -1162,7 +1223,7 @@ impl TimelinePage {
             let words = as_sentence(&timeline_removal_words(book, &label, mentions));
             messages.kept(shown.outcome(frame, |_| {
                 // M-N1.7: the Undo names the event, as the Session plan's line of it does.
-                let undo = UndoStep::of(Verb::Remove, label).pressed_as(ListAct::UndoRemove);
+                let undo = UndoStep::of(Verb::Delete, label).pressed_as(ListAct::UndoRemove);
                 // A finished change has the success tone; links left to it make it a warning.
                 if mentions > 0 {
                     KeptOutcome::Fault(FaultMessage::new(&FileFault::Linked(words)), undo)
@@ -1193,7 +1254,16 @@ impl TimelinePage {
                 .unwrap_or_else(|| book.revision()),
         );
         let saved_runs = &self.plan_names.saved_runs;
-        let added = book.added_shown();
+        let added = open
+            .and_then(|id| {
+                let owner = book.of_event(id);
+                book.results
+                    .acts
+                    .get(&owner)
+                    .filter(|shown| shown.value().is_added())
+                    .map(|_| owner)
+            })
+            .or_else(|| book.added_shown());
         let projection = added.as_ref().map(|owner| {
             self.added_view
                 .refresh(&book.results.acts, owner, inputs, |shown| {
@@ -1214,12 +1284,17 @@ impl TimelinePage {
                                 saved_runs,
                             )
                         });
-                    // Timeline lists every session, so its result names only the event.
-                    let words = as_sentence(&added_message(
-                        label.as_deref().unwrap_or(""),
-                        None,
-                        restores,
-                    ));
+                    let event = shown.value().event();
+                    let to = event
+                        .own_session()
+                        .and_then(|id| self.session_choices.get(&id))
+                        .map(|session| short_session(&session.words).to_owned());
+                    let mut words =
+                        added_message(label.as_deref().unwrap_or(""), to.as_deref(), restores);
+                    if event.own_session().is_none() && event.kind == Kind::LongRest {
+                        words.push_str(" Assign a session to apply it to a fight.");
+                    }
+                    let words = as_sentence(&words);
                     // The Undo names the added event, as its words do.
                     Said::new(words)
                         .undo(named_step(Verb::Add, label).pressed_as(ListAct::UndoAdd))
@@ -1304,6 +1379,7 @@ impl TimelinePage {
                     .filter(|session| session.mentions.contains(&id))
                     .count();
                 book.remove_linked(&id, mentions);
+                self.removed_open = self.selected.clone().filter(|open| *open == id);
                 // A row's Delete can remove another event than the open one, which stays open.
                 if self.selected.as_deref() == Some(id.as_str()) {
                     self.select(None);
@@ -1364,7 +1440,9 @@ pub fn saving_states() -> [Status<'static>; 4] {
 /// Which of `saving_states` the event `id` is in now.
 pub fn saving_now(book: &Book, id: &str) -> usize {
     let unsaved = book.event_unsaved(id);
-    if saving_blocked(book).is_some() {
+    if book.length.pending(id) {
+        2
+    } else if saving_blocked(book).is_some() {
         if unsaved { 2 } else { 3 }
     } else if unsaved {
         1
@@ -1516,17 +1594,17 @@ mod tests {
         book.remove(&paused);
         assert_eq!(
             timeline_removal_words(&book, "Bridge Ambush", 0),
-            "Removed “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
+            "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
         );
         // The notes that still link to it stay last.
         assert_eq!(
             timeline_removal_words(&book, "Bridge Ambush", 2),
-            "Removed “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result \
+            "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result \
              stay. 2 notes still link to it."
         );
         assert_eq!(
             timeline_removal_words(&book, "Bridge Ambush", 1),
-            "Removed “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result \
+            "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result \
              stay. 1 note still links to it."
         );
         // The session comes from the removed event: the one in the other session stands alone.
@@ -1534,7 +1612,7 @@ mod tests {
         book.remove(&other);
         assert_eq!(
             timeline_removal_words(&book, "Bridge Ambush", 0),
-            "Removed “Bridge Ambush” (Round 3 · Paused)."
+            "Deleted “Bridge Ambush” (Round 3 · Paused)."
         );
     }
 
@@ -1559,7 +1637,7 @@ mod tests {
         book.remove(&paused);
         assert_eq!(
             timeline_removal_words(&book, "Bridge Ambush", 1),
-            "Removed “Bridge Ambush” (Round 2 · Paused). 1 note still links to it."
+            "Deleted “Bridge Ambush” (Round 2 · Paused). 1 note still links to it."
         );
     }
 
@@ -1615,7 +1693,7 @@ mod tests {
                             .as_ref()
                             .is_some_and(|undo| undo.label == "Undo add Major event")
                     }),
-                    lines.iter().any(|line| line.words.contains(" added.")),
+                    lines.iter().any(|line| line.words.starts_with("Added “")),
                 )
             };
         let add = |page: &mut TimelinePage, book: &mut Book, at: f64| {
@@ -1773,7 +1851,7 @@ mod tests {
             } else {
                 icons::LONG_REST
             };
-            let words = TimelinePage::default().row_words(&event, 0, None, None, None);
+            let words = TimelinePage::default().row_words(&event, 0, None, None, None, false);
             assert_eq!(words.name, format!("{} · {icon} {word}", event.label(0)));
             assert!(
                 words
@@ -1785,7 +1863,7 @@ mod tests {
                 words.spans
             );
             event.set_own_session(None);
-            let words = TimelinePage::default().row_words(&event, 0, None, None, None);
+            let words = TimelinePage::default().row_words(&event, 0, None, None, None, false);
             assert!(words.name.contains("Starting HP unchanged"));
         }
     }
@@ -1816,7 +1894,10 @@ mod tests {
             if filtered {
                 page.filter = Filter::Rests;
             }
-            assert_eq!(page.row_words(&event, 1, None, None, None).name, expected);
+            assert_eq!(
+                page.row_words(&event, 1, None, None, None, false).name,
+                expected
+            );
         }
     }
 
@@ -1861,7 +1942,7 @@ mod tests {
             &mut book,
             &mut notes,
             Some(&id),
-            "Undo change to ruling",
+            "Undo change to starting HP",
         );
         assert!(!book.events()[0].restores, "Undo puts the ruling back");
     }
@@ -1892,6 +1973,34 @@ mod tests {
             let _ = page.view(&book);
         }
         assert_eq!(VIEWS_MADE.get() - made, 2, "a new filter, one new view");
+    }
+
+    #[test]
+    fn timeline_keeps_the_edited_match_and_only_matching_filters() {
+        let session = Some(Uuid::from_u128(35));
+        let mut page = TimelinePage::default();
+        let mut book = Book::default();
+        book.add(Kind::Day, session);
+        let travel = book.add(Kind::Travel, session);
+        book.edit_event(&travel, |event| event.duration = "2 days".into());
+        let rest = book.add(Kind::LongRest, session);
+        page.search = "Day 3".into();
+        page.session = session;
+        page.filter = Filter::Rests;
+        page.record_added(rest.clone(), &mut book);
+        assert_eq!(page.view(&book).rows, [2]);
+        assert!(page.search == "Day 3" && page.session == session && page.filter == Filter::Rests);
+        assert!(page.before_add.is_none());
+        page.search = "rest".into();
+        assert_eq!(page.view(&book).rows, [2]);
+        book.edit_event(&rest, |event| event.kind = Kind::Travel);
+        assert_eq!(page.view(&book).rows, [2], "while editing, keep the row");
+        page.select(None);
+        assert!(page.view(&book).rows.is_empty());
+        let other = book.add(Kind::ShortRest, None);
+        page.record_added(other, &mut book);
+        assert!(page.session.is_none() && page.search == "rest" && page.filter == Filter::Rests);
+        assert!(page.before_add.is_some());
     }
 
     /// #979: a search tests only the events its words can match. Books of 300 and of 30,000
@@ -2022,7 +2131,7 @@ mod tests {
                 .all(|line| line
                     .undo
                     .as_ref()
-                    .is_none_or(|undo| !undo.label.starts_with("Undo remove "))),
+                    .is_none_or(|undo| !undo.label.starts_with("Undo delete "))),
             "campaign B shows no Undo of A's removal"
         );
         let b_bytes = std::fs::read(b.path().join(super::super::FILE)).unwrap();
@@ -2037,7 +2146,7 @@ mod tests {
             &mut book,
             &mut notes,
             None,
-            "Undo remove Toll gate",
+            "Undo delete Toll gate",
         );
         assert!(
             book.events().iter().any(|event| event.id == id),

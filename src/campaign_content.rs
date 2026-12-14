@@ -190,6 +190,7 @@ impl Snapshot {
         self.needed = Needed::new(&self.catalogue, &closure);
         self.counted = Counted::new(&self.catalogue, &closure);
         self.closure = (selections, closure);
+        self.document.recount = false;
         self.issues = None;
     }
 }
@@ -199,6 +200,7 @@ impl Snapshot {
 /// encounters with a reference that does not resolve, and each package's counts.
 #[derive(Default)]
 struct Counted {
+    chosen: usize,
     /// The affected encounters: id and name.
     affected: Vec<(Uuid, String)>,
     packages: std::collections::HashMap<Uuid, PackageCounts>,
@@ -211,6 +213,7 @@ struct PackageCounts {
     total: usize,
     /// Those the closure needs and the DM did not choose.
     required: usize,
+    ticked: usize,
 }
 
 impl Counted {
@@ -229,33 +232,38 @@ impl Counted {
             })
             .map(|entry| (entry.entry.id, entry.entry.name.clone()))
             .collect();
-        let packages = catalogue
+        let packages: std::collections::HashMap<_, _> = catalogue
             .modules
             .iter()
             .filter(|module| !module.private)
             .map(|module| {
                 read += module.entries.len();
-                let selectable = || {
-                    module
-                        .entries
-                        .iter()
-                        .filter(|id| catalogue.selectable(**id))
-                };
-                let counts = PackageCounts {
-                    total: selectable().count(),
-                    required: selectable()
-                        .filter(|id| {
-                            closure.required.contains_key(id) && !closure.direct.contains(id)
-                        })
-                        .count(),
-                };
+                let mut counts = PackageCounts::default();
+                for id in module
+                    .entries
+                    .iter()
+                    .filter(|id| catalogue.selectable(**id))
+                {
+                    counts.total += 1;
+                    if closure.direct.contains(id) {
+                        counts.ticked += 1;
+                    } else if closure.required.contains_key(id) {
+                        counts.required += 1;
+                        counts.ticked += 1;
+                    }
+                }
                 (module.id, counts)
             })
             .collect();
         #[cfg(any(test, feature = "test-support"))]
         view::CATALOGUE_READ.with(|count| count.set(count.get() + read));
         let _ = read;
-        Self { affected, packages }
+        let chosen = packages.values().map(|counts| counts.ticked).sum();
+        Self {
+            affected,
+            packages,
+            chosen,
+        }
     }
 }
 
@@ -471,6 +479,7 @@ struct Reconcile {
     checked_at: Option<Instant>,
     pending: Option<PendingCheck>,
     proposals: Vec<Proposal>,
+    available: usize,
     /// Proposals that the DM unticked.
     declined: BTreeSet<String>,
     error: Option<String>,
@@ -503,6 +512,7 @@ enum PageResult {
     CampaignWrite,
     /// A missing package's folder found again, by the package.
     Recovered(Uuid),
+    Package(Uuid),
     Discarded,
     /// A package manifest written again, by the package.
     ManifestWrite(Uuid),
@@ -510,7 +520,6 @@ enum PageResult {
     /// A repair's discarded draft, by the stamp its Discard took (round 26: one order for every
     /// live Undo on the page, repairs' and the page's alike).
     RepairDiscard(u64),
-    Saved,
     /// An Apply, and then its Undo: one result.
     Applied,
 }
@@ -536,6 +545,13 @@ enum Payload {
         module: Module,
         previous: Option<Module>,
     },
+    /// A whole-package edit of the pending selections. Undo replaces only this package.
+    Package {
+        module: Uuid,
+        name: String,
+        before: Option<(usize, PackageSelection)>,
+        whole: bool,
+    },
     /// What `Discard` dropped, and the Campaign.md text it was a draft of.
     Discarded {
         selections: Vec<PackageSelection>,
@@ -554,7 +570,6 @@ enum Payload {
         path: String,
         text: String,
     },
-    Saved,
     /// What the Apply did, worded once when its result came in, with its record: its Undo.
     Applied(AppliedReport),
     /// What an Apply's Undo did, in the Apply's place: `done` when it put the files back (with
@@ -625,11 +640,11 @@ impl Payload {
         match self {
             Self::CampaignWrite(_) => PageResult::CampaignWrite,
             Self::Recovered { module, .. } => PageResult::Recovered(module.id),
+            Self::Package { module, .. } => PageResult::Package(*module),
             Self::Discarded { .. } => PageResult::Discarded,
             Self::ManifestWrite { package, .. } => PageResult::ManifestWrite(*package),
             Self::Removed(_) => PageResult::Removed,
             Self::RepairDiscard { stamp, .. } => PageResult::RepairDiscard(*stamp),
-            Self::Saved => PageResult::Saved,
             Self::Applied(_) | Self::ApplyUndone { .. } => PageResult::Applied,
         }
     }
@@ -638,7 +653,7 @@ impl Payload {
     /// that wrote nothing is one; an Apply that wrote keeps its Undo through other acts.
     fn plain(&self) -> bool {
         match self {
-            Self::Saved | Self::ApplyUndone { .. } => true,
+            Self::ApplyUndone { .. } => true,
             Self::Applied(report) => !report.undoable(),
             _ => false,
         }
@@ -925,9 +940,7 @@ pub struct CampaignContent {
     saved_selections: Vec<PackageSelection>,
     module: Option<Uuid>,
     dependencies: bool,
-    notice_scope: Option<(Option<Uuid>, bool)>,
     search: String,
-    entry_matches: Option<(Uuid, String, Vec<Uuid>)>,
     pub open_lookup: Option<Uuid>,
     pub open_run_settings: bool,
     pub found_package: Option<Module>,
@@ -1137,7 +1150,7 @@ fn removal_words(
 ) -> (design::outcome::Sentence, Option<design::outcome::Sentence>) {
     let warning = users_words(users, true);
     (
-        crate::sentence!("{} removed from this campaign.", name),
+        crate::sentence!("Removed “{}” from this campaign.", name),
         warning,
     )
 }
@@ -1223,13 +1236,13 @@ fn applied_words(
         if let Outcome::Unfinished { left: step, error } = &line.outcome {
             let words = match step {
                 Left::Sheets(sheets) => format!(
-                    "{} moved, but {} must be saved again: {} The changes list keeps it until it is finished.",
+                    "{} moved, but {} must be saved again: {} Fix the problem and select Apply again.",
                     name(line),
                     design::and_list(sheets),
                     ended(error)
                 ),
                 Left::CleanUp => format!(
-                    "{} moved, but its move is not finished: {} The changes list keeps it until it is finished.",
+                    "{} moved, but its move is not finished: {} Fix the problem and select Apply again.",
                     name(line),
                     ended(error)
                 ),
@@ -1383,7 +1396,7 @@ fn outcome_of(
     };
     let discarded = |name: &str| {
         KeptOutcome::Notice(
-            Notice::new(crate::sentence!("{} draft discarded.", name)),
+            Notice::new(design::outcome::discarded_draft(name)),
             undo(Verb::Discard, name),
         )
     };
@@ -1393,12 +1406,17 @@ fn outcome_of(
             .into(),
         // One verb for the result and its Undo (M0003): `Watch recovered in packages/watch/.`,
         // its Undo told apart by the same folder.
-        Payload::Recovered { module, .. } => Done::new(Verb::Recover, module.name.clone())
-            .object_first()
+        Payload::Recovered { module, .. } => Done::named(Verb::Recover, module.name.clone())
             .within(format!("{}/", folder_words(&module.path)))
             .undo(ContentPress::Undo)
             .into(),
-        Payload::Discarded { .. } => discarded("Campaign packages"),
+        Payload::Package { name, whole, .. } => {
+            let verb = if *whole { Verb::Use } else { Verb::Clear };
+            Done::named(verb, name.clone())
+                .undo(ContentPress::Undo)
+                .into()
+        }
+        Payload::Discarded { .. } => discarded("Package selections"),
         Payload::RepairDiscard { path, .. } => discarded(path.rsplit('/').next().unwrap_or(path)),
         Payload::ManifestWrite { name, write, .. } => Said::new(
             Sentence::outside(format!("{name}: {}", write.message()))
@@ -1406,20 +1424,22 @@ fn outcome_of(
         )
         .undo(undo(Verb::Write, write.path()).locked_when(
             locked,
-            crate::sentence!("Save or discard campaign changes first."),
+            crate::sentence!("Save or discard package selections first."),
         ))
         .into(),
         Payload::Removed(removed) => Said::new(removed.words.clone())
             .undo(undo(Verb::Remove, &removed.name))
             .into(),
-        Payload::Saved => Said::new(crate::sentence!("Campaign selections saved.")).into(),
         // The footer draws this line only when the Apply applied or wrote something
         // (`page_footer_with`). One that wrote has its Undo: it puts back every file it changed.
         Payload::Applied(report) => {
             const UNDO_APPLY: UndoStep = UndoStep::words("Undo apply");
-            let undo = UNDO_APPLY
-                .pressed_as(ContentPress::Undo)
-                .locked_when(writing, crate::sentence!("Wait for the changes to finish."));
+            let undo = UNDO_APPLY.pressed_as(ContentPress::Undo);
+            let undo = if writing {
+                undo.blocked(crate::sentence!("Wait for the changes to finish."))
+            } else {
+                undo
+            };
             // An Apply that wrote with no Undo says why, by the file, and shows no Undo.
             let with_why = |words: design::outcome::Sentence| match report.no_undo() {
                 Some(why) => words.then(why),
@@ -1515,6 +1535,13 @@ impl CampaignContent {
             })
     }
 
+    /// Simulate the background thread exiting without a first snapshot.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stop_initial_load(&mut self) {
+        self.snapshot = None;
+        self.pending = Some(mpsc::channel().1);
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_packages(&mut self) {
         if let Some(load) = &mut self.pending {
@@ -1525,50 +1552,20 @@ impl CampaignContent {
         }
     }
 
-    /// Whether the package selection differs from the saved one, for tests.
-    #[cfg(any(test, feature = "test-support"))]
+    /// Whether package selections differ from the last saved ones.
     pub fn selections_changed(&self) -> bool {
         self.snapshot
             .as_ref()
-            .is_some_and(|s| s.document.selections != self.saved_selections)
+            .is_some_and(|s| s.document.changed(&self.saved_selections))
     }
 
     pub fn dirty(&self) -> bool {
-        self.repairs.iter().any(Repair::dirty)
-            || self
-                .snapshot
-                .as_ref()
-                .is_some_and(|s| s.document.selections != self.saved_selections)
+        self.repairs.iter().any(Repair::dirty) || self.selections_changed()
     }
+
     pub fn context(&self) -> String {
         self.snapshot.as_ref().map_or_else(String::new, |snapshot| {
-            let chosen = snapshot
-                .closure
-                .1
-                .direct
-                .iter()
-                .filter(|id| snapshot.catalogue.selectable(**id))
-                .count();
-            let needed = snapshot
-                .closure
-                .1
-                .required
-                .keys()
-                .filter(|id| {
-                    !snapshot.closure.1.direct.contains(id)
-                        && snapshot.catalogue.selectable(**id)
-                        && snapshot.catalogue.entries.get(id).is_some_and(|entry| {
-                            snapshot
-                                .catalogue
-                                .modules
-                                .iter()
-                                .any(|module| !module.private && module.id == entry.owner)
-                        })
-                })
-                .count();
-            // Round 27 FA6: a ticked box counts as chosen, whoever ticked it, as each package
-            // row counts it.
-            design::count(chosen + needed, "entry chosen", "entries chosen")
+            design::count(snapshot.counted.chosen, "entry chosen", "entries chosen")
         })
     }
 
@@ -1576,25 +1573,29 @@ impl CampaignContent {
     /// reads Lookup and Encounters again (`choices_written`).
     fn wrote_choices(&mut self) {
         self.reconcile.checked_at = None;
+        if let Some(campaign) = &self.active {
+            end_results(&mut self.results, campaign.id, |payload| {
+                matches!(payload, Payload::Package { .. })
+            });
+        }
         self.choices_written = true;
     }
 
     /// Runs on every frame, on any page, so the sidebar can say when the DM has moves to review.
-    pub fn tick(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+    /// Returns true at completion only. Failed and partial changes must keep the window open.
+    pub fn tick(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> bool {
         let active = campaigns.active_campaign();
-        self.finish_check(active.as_ref().map(|campaign| campaign.id));
+        let applied = self.finish_check(active.as_ref().map(|campaign| campaign.id));
         // Round 26: a campaign change ends the Undos of the campaign that was open, at the
         // change, even while this page is hidden; a page reload is not the only end.
         self.forget_discards_of_other_campaigns(active.as_ref());
-        if cfg!(any(test, feature = "test-support")) {
-            return;
+        if !cfg!(any(test, feature = "test-support"))
+            && let Some(active) = active
+            && self.check_due(active.id)
+        {
+            self.start_check(ctx, campaigns, active, None);
         }
-        let Some(active) = active else {
-            return;
-        };
-        if self.check_due(active.id) {
-            self.start_check(ctx, campaigns, active.clone(), None);
-        }
+        applied
     }
 
     /// The one place that changes the check's campaign. Its stored data (proposals, declined
@@ -1603,6 +1604,7 @@ impl CampaignContent {
     fn set_check_owner(&mut self, owner: Option<Uuid>) {
         if self.reconcile.campaign != owner {
             self.reconcile.proposals.clear();
+            self.reconcile.available = 0;
             self.reconcile.declined.clear();
             self.reconcile.rows = None;
             self.reconcile.error = None;
@@ -1645,20 +1647,20 @@ impl CampaignContent {
     }
     /// Words for the sidebar, when the campaign package has something to review.
     pub fn review_detail(&self) -> Option<String> {
-        let count = self.reconcile.proposals.len();
+        let count = self.reconcile.available;
         (count > 0).then(|| design::count(count, "to review", "to review"))
     }
     /// The check (and its Apply) that `start_check` started, when it completes. It belongs to the
     /// campaign that started it (`reconcile.campaign`); a completion after the DM opened another
     /// campaign (`active`) is dropped whole, its proposals, its result and its failure, so it is
     /// never shown in the other campaign; the next check runs for the campaign open then.
-    fn finish_check(&mut self, active: Option<Uuid>) {
+    fn finish_check(&mut self, active: Option<Uuid>) -> bool {
         let Some(check) = &self.reconcile.pending else {
-            return;
+            return false;
         };
         let checked = match check.receiver.try_recv() {
             Ok(checked) => checked,
-            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Empty) => return false,
             Err(mpsc::TryRecvError::Disconnected) => {
                 Checked::review(Err("The campaign package check stopped.".into()))
             }
@@ -1668,7 +1670,7 @@ impl CampaignContent {
         if owner != active {
             // Not this campaign's: the check is due again for the one open now.
             self.set_check_owner(None);
-            return;
+            return false;
         }
         self.reconcile.checked_at = Some(Instant::now());
         self.reconcile.error = None;
@@ -1678,16 +1680,24 @@ impl CampaignContent {
                     let keys: BTreeSet<_> = proposals.iter().map(|p| &p.key).collect();
                     self.reconcile.declined.retain(|key| keys.contains(key));
                 }
+                self.reconcile.available = proposals
+                    .iter()
+                    .filter(|item| item.blocked.is_none())
+                    .count();
                 self.reconcile.proposals = proposals;
                 self.reconcile.rows = None;
             }
             Err(error) => self.reconcile.error = Some(error),
         }
-        match checked.change {
+        let clean = match checked.change {
             // The report stays through the reload it asks for: a kept page result.
             FinishedAct::Applied(Ok(applied)) => {
-                new_result!(self, Payload::Applied(AppliedReport::of(applied)));
+                let report = AppliedReport::of(applied);
+                let clean = report.applied.lines().is_empty()
+                    || (report.left.is_none() && report.no_undo().is_none());
+                new_result!(self, Payload::Applied(report));
                 self.refresh_pending = !self.dirty();
+                clean
             }
             // The DM's Apply failed: the newest answer (ruling Q-x), in the campaign that
             // started it.
@@ -1697,10 +1707,16 @@ impl CampaignContent {
                     cause: Cause::Failed,
                     words: error,
                 });
+                false
             }
-            FinishedAct::Undone(report, undone) => self.undo_done(report, undone),
-            FinishedAct::Review => {}
-        }
+            FinishedAct::Undone(report, undone) => {
+                let clean = matches!(&undone, Undone::Done { faults, kept } if faults.is_empty() && kept.is_empty());
+                self.undo_done(report, undone);
+                clean
+            }
+            FinishedAct::Review => false,
+        };
+        clean && self.reconcile.error.is_none()
     }
 
     /// An Apply's Undo is done (`Act::Undo`). Its outcome is one kept result, in the Apply's
@@ -1712,7 +1728,10 @@ impl CampaignContent {
     fn undo_done(&mut self, mut report: AppliedReport, undone: Undone) {
         let failed = |words: String| Payload::ApplyUndone {
             done: None,
-            fault: Some(undo_failed(&words)),
+            fault: Some(format!(
+                "{} Review the affected notes before making another change.",
+                undo_failed(&words)
+            )),
         };
         let payload = match undone {
             Undone::Done { kept, faults } => {
@@ -1743,7 +1762,10 @@ impl CampaignContent {
                 failed(words)
             }
             Undone::Refused(words) => {
-                report.undo_refused = Some(undo_failed(&words));
+                report.undo_refused = Some(format!(
+                    "{} Check the file and try Undo again.",
+                    undo_failed(&words)
+                ));
                 Payload::Applied(report)
             }
         };
@@ -1845,6 +1867,7 @@ impl CampaignContent {
                 matches!(
                     payload,
                     Payload::Discarded { .. }
+                        | Payload::Package { .. }
                         | Payload::RepairDiscard { .. }
                         | Payload::Removed(_)
                         | Payload::CampaignWrite(_)
@@ -1898,46 +1921,81 @@ impl CampaignContent {
         });
         self.refresh_pending = false;
         self.reconcile.checked_at = None;
+        if self.active.as_ref().is_none_or(|old| old.id != campaign.id) {
+            self.search.clear();
+            self.module = None;
+        }
         self.disabled_selections.clear();
+        end_results(&mut self.results, campaign.id, |payload| {
+            matches!(payload, Payload::Package { .. })
+        });
         self.repairs.clear();
         let modules = campaigns.modules().to_vec();
         self.active = Some(campaign.clone());
         self.snapshot = None;
-        self.entry_matches = None;
         self.error = None;
         self.answer = None;
-        self.end_plain(PageResult::Saved);
         self.pending = Some(ctx.background(move || load_snapshot(&campaign, &modules)));
-    }
-    pub fn clear_notice(&mut self) {
-        self.end_plain(PageResult::Saved);
     }
 
     /// A load that came in: its repairs, its snapshot or its error (`show`'s step).
     fn take_load(&mut self, campaigns: &Campaigns, active: &Campaign) {
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
-                Ok((repairs, result)) => {
+                Ok((mut repairs, result)) => {
                     self.pending = None;
+                    // A repair can start a fresh read while another editor still holds a
+                    // draft. Keep its original bytes for the checked write, even if a sync
+                    // has since repaired or removed its file.
+                    let mut by_path: std::collections::HashMap<_, _> = repairs
+                        .iter()
+                        .enumerate()
+                        .map(|(at, row)| (row.path.clone(), at))
+                        .collect();
+                    for draft in self.repairs.drain(..).filter(Repair::dirty) {
+                        if let Some(&at) = by_path.get(&draft.path) {
+                            repairs[at] = draft;
+                        } else {
+                            by_path.insert(draft.path.clone(), repairs.len());
+                            repairs.push(draft);
+                        }
+                    }
                     self.repairs = repairs;
                     // A repair's discard result ends with its repair: Saved, fixed in World or
                     // deleted. It lives through a reload that finds the repair again.
-                    let repairs = &self.repairs;
                     let campaign = active.id;
                     end_results(&mut self.results, campaign, |payload| {
                         matches!(payload, Payload::RepairDiscard { path, .. }
-                            if !repairs.iter().any(|repair| &repair.path == path))
+                            if !by_path.contains_key(path))
                     });
                     self.forget_discard_of_changed_file(
                         campaign,
                         result.as_ref().map(|s| &*s.document),
                     );
                     match result {
-                        Ok(snapshot) => {
+                        Ok(mut snapshot) => {
+                            self.error = None;
                             self.uses.loaded(&snapshot);
                             campaigns.remember_campaign_document(&snapshot.document);
-                            self.saved_selections = snapshot.document.selections.clone();
+                            let saved = snapshot.document.selections.clone();
+                            if self.saved_selections != saved {
+                                end_results(&mut self.results, campaign, |payload| {
+                                    matches!(payload, Payload::Package { .. })
+                                });
+                            }
                             self.forget_changed_removal(&snapshot.document);
+                            if let Some(previous) = self.snapshot.take()
+                                && previous.document.changed(&self.saved_selections)
+                            {
+                                let before = previous
+                                    .conflicting_choices
+                                    .unwrap_or_else(|| std::mem::take(&mut self.saved_selections));
+                                let choices = previous.document.selections.clone();
+                                snapshot.conflicting_choices =
+                                    (before != saved && choices != saved).then_some(before);
+                                snapshot.document.selections = choices;
+                            }
+                            self.saved_selections = saved;
                             if self.module.is_none() {
                                 self.dependencies = true;
                             }
@@ -1948,7 +2006,7 @@ impl CampaignContent {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.pending = None;
-                    self.error = Some("Loading stopped. Reload to retry.".into());
+                    self.error = Some("Loading stopped. Try again.".into());
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -1970,7 +2028,6 @@ impl CampaignContent {
     fn page_footer_with<'f>(
         &self,
         frame: &'f design::outcome::PaneFrame,
-        repair_open: &dyn Fn(&str) -> bool,
         campaigns: &Campaigns,
         active: &Campaign,
     ) -> design::outcome::Messages<'f, ContentPress> {
@@ -2065,12 +2122,8 @@ impl CampaignContent {
             }
             messages.outcome(fault);
         }
-        // A failed Save or a refusal belongs to its repair: its words name the file (round 27
-        // FB5: two notes can share a name in different folders). Round 27 FB1, AB2: a refusal's
-        // cause shows once. While the repair is closed the message above says it; only an open
-        // repair's message drops it, and then the footer says it.
+        // A failed write names its file. Validation is shown beside the affected editor.
         for repair in &self.repairs {
-            let open = repair_open(&repair.path);
             if let Some(failure) = repair
                 .failure
                 .as_ref()
@@ -2079,11 +2132,6 @@ impl CampaignContent {
                 messages.outcome(FaultMessage::new(&ContentFault::RepairNotSaved {
                     path: &repair.path,
                     cause: failure,
-                }));
-            } else if let Some(found) = repair.diagnosis().filter(|_| open) {
-                messages.outcome(FaultMessage::new(&ContentFault::RepairRefused {
-                    path: &repair.path,
-                    found: &found,
                 }));
             }
         }
@@ -2188,6 +2236,18 @@ impl CampaignContent {
                     repair.draft_changed(&active, &mut self.repair_checks);
                 }
             }
+            Payload::Package { module, before, .. } => {
+                let Some(snapshot) = &mut self.snapshot else {
+                    return Err(());
+                };
+                let selections = &mut snapshot.document.selections;
+                selections.retain(|item| {
+                    snapshot.catalogue.resolve_ref(&item.package).ok() != Some(*module)
+                });
+                if let Some((at, selection)) = before {
+                    selections.insert((*at).min(selections.len()), selection.clone());
+                }
+            }
             Payload::Discarded {
                 selections,
                 conflicting_choices,
@@ -2212,8 +2272,7 @@ impl CampaignContent {
                     if document.selections != removed.after {
                         self.fail(
                             Cause::Failed,
-                            "Campaign choices changed. Keep them and edit the package choices here."
-                                .into(),
+                            "Package selections changed. Review them here.".into(),
                         );
                         return Err(());
                     }
@@ -2239,7 +2298,7 @@ impl CampaignContent {
                 };
                 self.start_check(ctx, campaigns, active, Some(Act::Undo(report.clone())));
             }
-            Payload::Saved | Payload::ApplyUndone { .. } => {}
+            Payload::ApplyUndone { .. } => {}
         }
         // The Undo worked: a newer answer than any failure before it, also its own failed try.
         self.answer = None;
@@ -2288,7 +2347,8 @@ impl CampaignContent {
         match document.save() {
             Ok(()) => {
                 self.saved_selections = document.selections.clone();
-                new_result!(self, Payload::Saved);
+                end_results(&mut self.results, document.campaign.id, Payload::plain);
+                self.answer = None;
                 self.error = None;
                 self.wrote_choices();
             }
@@ -2379,7 +2439,7 @@ impl CampaignContent {
         };
         let catalogue = &snapshot.catalogue;
         let unsaved = self.dirty();
-        let wait = || crate::sentence!("Save or discard campaign changes first.");
+        let wait = || crate::sentence!("Save or discard package selections first.");
         for module in campaigns.modules() {
             let Some(problem) = catalogue.manifest_problems.get(&module.id) else {
                 continue;

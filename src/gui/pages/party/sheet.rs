@@ -1,6 +1,6 @@
 //! A character's sheet: its name and kind line, the page tabs (including Sync) and
 //! the page. The Run page's side panel can show the same pages (`page`).
-use crate::gui::kit::{self, FoldHeading, Link, Message, Segmented, TextField, Tone};
+use crate::gui::kit::{self, FoldHeading, Link, Segmented, TextField};
 use crate::gui::theme::{
     Density, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET, READER_MEASURE, S, Type, XS, colors,
 };
@@ -42,9 +42,6 @@ pub(super) fn view(
     let mut column = kit::tabs::scope(kit::v_flex(), "party-sheet-pages")
         .size_full()
         .min_w_0();
-    if let Some(error) = root.app.party.reader.errors.get(&selected) {
-        column = column.child(div().pb(S).child(Message::new(Tone::Error, error.clone())));
-    }
     if std::mem::take(&mut root.app.party.wants_combat_sync) {
         choose_page(root, SYNC_PAGE);
     }
@@ -91,7 +88,7 @@ pub(super) fn view(
                         .flex_1()
                         .min_w_0()
                         .child(kit::text(
-                            Type::Display,
+                            Type::Title,
                             c.text,
                             record.definition.splat_name.clone(),
                         ))
@@ -100,7 +97,7 @@ pub(super) fn view(
         );
     } else {
         column = column.child(kit::text(
-            Type::Display,
+            Type::Title,
             c.text,
             root.app.party.reader.member_name(&selected).to_owned(),
         ));
@@ -129,7 +126,8 @@ pub(super) fn view(
                             root.pages.party.search.clone(),
                         )
                         .search()
-                        .placeholder(format!("Filter {}…", SHEET_PAGES[page].1.to_lowercase()))
+                        .clearable("party-sheet-clear", "Clear sheet filter")
+                        .placeholder(format!("Find {}…", SHEET_PAGES[page].1.to_lowercase()))
                         .name("Filter this page")
                         .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
                             root.pages.party.search = words.to_owned();
@@ -168,11 +166,7 @@ pub(super) fn view(
                 .child(technical(root, record, tech, cx));
         }
     } else if !root.app.party.reader.loading() {
-        body = body.child(kit::text(
-            Type::Body,
-            c.muted,
-            "No local copy is available for this character.",
-        ));
+        body = body.child(kit::text(Type::Body, c.muted, missing_sheet(connected)));
     }
     let mut pane = kit::Pane::new(id(format!("party-sheet-{selected}-{page}")))
         .flush()
@@ -187,6 +181,14 @@ pub(super) fn view(
             "party-sheet-body",
         ))
         .into_any_element()
+}
+
+pub(super) fn missing_sheet(connected: bool) -> &'static str {
+    if connected {
+        "Not read yet. Select Refresh party."
+    } else {
+        "Connect to read this sheet."
+    }
 }
 
 /// The Undo scope of the sheet pane, whichever view it shows.
@@ -215,11 +217,11 @@ fn sync_heading(
     use splat_party::combat_sync::SyncState;
     let sync = root.app.party.combat();
     let state = sync.map_or(SyncState::Off, |sync| sync.state());
-    let status = kit::Status::of(&crate::encounter_run::view::sync_status(state));
+    let status = kit::Status::of(&super::sync_editor::editor_status(state));
     // Reserve the status width even while idle. "Sync pending" must not
     // move the read time to another line at the start of a timed check.
-    let pending = crate::encounter_run::view::sync_status(SyncState::Pending);
-    let minimum = ICON_SLOT + XS + kit::text::width(window, Type::Small, pending.word);
+    let saved = super::sync_editor::editor_status(SyncState::Matching);
+    let minimum = ICON_SLOT + XS + kit::text::width(window, Type::Small, saved.word);
     let age = record.map_or_else(
         || "No successful read yet".to_owned(),
         |record| format!("Last read {}", splat_party::party::record_age(record)),
@@ -248,18 +250,17 @@ fn sync_body(
 ) -> AnyElement {
     let party = &root.app.party;
     let Some(owner) = party.selected_owner() else {
-        return kit::help("Link this campaign to D&D Beyond to check the sheet.")
-            .into_any_element();
+        return kit::help("Link this campaign to D&D Beyond to read the sheet.").into_any_element();
     };
     if !connected {
-        return kit::help("Connect in Settings to check this sheet.").into_any_element();
+        return kit::help("Connect in Settings to read this sheet.").into_any_element();
     }
     if !party.combat().is_some_and(|sync| sync.enabled) {
         // A read with sync off goes through the read-only party reader. It has
         // no access to pending writes, even if the selection changes mid-read.
         return kit::v_flex().gap(S)
-            .child(kit::Button::secondary("party-check-sheet", "Check now")
-                .blocked(party.reader.loading().then_some("Wait for the current sheet read."))
+            .child(kit::Button::secondary("party-check-sheet", "Read now")
+                .blocked(party.reader.refresh_wait())
                 .on_click(kit::clicked(cx, move |root| {
                     if root.app.party.selected_owner() == Some(owner)
                         && let Some(session) = root.app.settings.campaign_session().1
@@ -268,14 +269,16 @@ fn sync_body(
                     }
                 })))
             .child(kit::help(if party.combat_sync() {
-                "Check the sheet to get a local copy."
+                "Select Read now to read this sheet."
             } else {
-                "Checking only reads this sheet. Turn on Combat sync for the party to edit linked sheets. Each fight has its own sync setting."
+                "Read now leaves sync off. Turn on Combat sync to edit linked sheets. Each fight has its own sync setting."
             })).into_any_element();
     }
     super::sync_editor::panel(
         super::sync_editor::Host::Party(owner),
         party.combat(),
+        party.reader.member_name(&owner.character.to_string()),
+        Some(&root.pages.party.open),
         window,
         cx,
     )
@@ -329,19 +332,40 @@ fn section(title: &str, count: usize, first: bool) -> AnyElement {
     kit::group_heading(title, count, first).into_any_element()
 }
 
+/// Every score reads label first, then the value, then any proficiency marks.
+fn score(
+    label: impl Into<SharedString>,
+    value: impl IntoElement,
+    marks: Option<String>,
+    label_width: gpui::Pixels,
+) -> AnyElement {
+    let label: SharedString = label.into();
+    kit::wrapping_row()
+        .min_h(MIN_TARGET)
+        .gap_x(S)
+        .child(
+            kit::h_flex()
+                .gap(S)
+                .min_w_0()
+                .child(
+                    kit::secondary_text(format!("{label}:"))
+                        .w(label_width)
+                        .min_w_0(),
+                )
+                .child(value),
+        )
+        .children(marks.map(|mark| kit::secondary_text(mark).min_w_0()))
+        .into_any_element()
+}
+
 /// Keep the value near its own label, even when six stats fit across the sheet.
 fn tile(label: impl Into<SharedString>, value: impl Into<SharedString>) -> AnyElement {
-    kit::h_flex()
-        .min_h(MIN_TARGET)
-        .gap(S)
-        .child(
-            kit::secondary_text(label)
-                .flex_1()
-                .max_w(px(72.0))
-                .min_w_0(),
-        )
-        .child(kit::text(Type::Numeral, colors().text, value).flex_none())
-        .into_any_element()
+    score(
+        label,
+        kit::text(Type::Numeral, colors().text, value).flex_none(),
+        None,
+        px(76.0),
+    )
 }
 
 /// Equal columns with shared row heights. Read the short stat groups across, the longer
@@ -384,26 +408,13 @@ pub(super) fn columns(items: Vec<AnyElement>, room: gpui::Pixels) -> AnyElement 
     grid(items, across, true)
 }
 
-/// A bonus in the numeral type that rolls (or a dash), then its words.
+/// A save or skill and its bonus that rolls.
 fn bonus_line(
     bonus: AnyElement,
     words: impl Into<SharedString>,
     marks: Option<String>,
 ) -> AnyElement {
-    kit::h_flex()
-        .gap(S)
-        .min_h(MIN_TARGET)
-        .child(bonus)
-        .child(
-            kit::h_flex()
-                .flex_1()
-                .min_w_0()
-                .flex_wrap()
-                .gap_x(S)
-                .child(kit::body_text(words).min_w_0())
-                .children(marks.map(|mark| kit::secondary_text(mark).min_w_0())),
-        )
-        .into_any_element()
+    score(words, bonus, marks, px(96.0))
 }
 
 /// A d20 roll for an ability, a save or a skill, named in book case.
@@ -504,7 +515,8 @@ fn overview(
                 .score(label)
                 .roller(reader.roller)
                 .into_any_element(),
-                None => tile(label, value),
+                None => kit::fact::roll_tile(&label, kit::text(Type::Numeral, c.text, value))
+                    .into_any_element(),
             }
         })
         .collect();
@@ -527,10 +539,10 @@ fn overview(
             ));
         }
     }
-    let passive_across = match passive.len() {
-        4 if fits(room, 4) => 4,
-        4 => 2,
-        _ => across,
+    let passive_across = if passive.len() == 4 && across == 3 {
+        2
+    } else {
+        across
     };
     column = column
         .child(section("Passive scores & movement", 0, false))
@@ -592,11 +604,7 @@ fn overview(
         .child(columns(skills, room));
     column = column.child(section("Resources", 0, false));
     if record.definition.splat_resources.is_empty() {
-        column = column.child(kit::text(
-            Type::Body,
-            c.muted,
-            "No limited-use pools returned.",
-        ));
+        column = column.child(kit::text(Type::Body, c.muted, "No limited uses."));
     }
     for (key, pool) in &record.definition.splat_resources {
         column = column.child(fact(
@@ -619,29 +627,42 @@ fn overview(
         kit::v_flex()
             .flex_1()
             .min_w_0()
-            .child(section("Proficiencies & languages", 0, true));
+            .child(section("Proficiencies & languages", 0, false));
     for group in &record.character.proficiencies {
         let values = text(&group["values"]);
         if !values.is_empty() {
-            proficiencies = proficiencies.child(fact(text(&group["group"]), values.split(", ")));
+            proficiencies = proficiencies.child(fact(text(&group["group"]), [values]));
         }
     }
     let mut defenses =
         kit::v_flex()
             .flex_1()
             .min_w_0()
-            .child(section("Defenses & senses", 0, true));
+            .child(section("Defenses & senses", 0, false));
     for (label, values) in [
         ("Resistance", &record.character.resistances),
         ("Immunity", &record.character.immunities),
         ("Vulnerability", &record.character.vulnerabilities),
     ] {
         if !values.is_empty() {
-            defenses = defenses.child(fact(label, values.iter().map(|value| text(&value["name"]))));
+            defenses = defenses.child(fact(
+                label,
+                [values
+                    .iter()
+                    .map(|value| text(&value["name"]))
+                    .collect::<Vec<_>>()
+                    .join(", ")],
+            ));
         }
     }
     for sense in &record.character.senses {
-        defenses = defenses.child(fact(text(&sense["name"]), [text(&sense["distance"])]));
+        let distance = text(&sense["distance"]);
+        let distance = if distance.ends_with(" ft.") {
+            distance.trim_end_matches('.')
+        } else {
+            distance
+        };
+        defenses = defenses.child(fact(text(&sense["name"]), [distance]));
     }
     if let Some(words) = overview_death_saves(record, live) {
         defenses = defenses
@@ -676,13 +697,17 @@ fn overview(
     for name in names {
         defenses = defenses.child(kit::body_text(name));
     }
+    let wide = fits(room, 6);
     column
-        .child(kit::gap(S))
         .child(
             kit::flex_row()
                 .flex_wrap()
-                .gap(S)
-                .child(proficiencies.min_w(px(240.0)))
+                .gap_x(L)
+                .child(
+                    proficiencies
+                        .min_w(px(240.0))
+                        .when(wide, |left| left.flex_grow(2.).flex_basis(L)),
+                )
                 .child(defenses.min_w(px(240.0))),
         )
         .into_any_element()
@@ -851,9 +876,21 @@ fn details(
     let c = colors();
     let search = reader.search;
     let mut column = kit::v_flex().max_w(LIST_MEASURE);
+    let attack_count = reader.actions.as_ref().map_or(0, |(count, _)| *count);
+    let first_section = reader.actions.is_none();
     match (page, reader.actions) {
         (_, Some((count, actions))) => {
-            column = column.child(section("Attacks", count, true)).child(actions);
+            column = column
+                .child(section(
+                    if count == 0 && !search.is_empty() {
+                        "Attacks 0"
+                    } else {
+                        "Attacks"
+                    },
+                    count,
+                    true,
+                ))
+                .child(actions);
         }
         (2, None) => {
             column = column.child(section("Spellcasting", 0, true)).child(kit::help(
@@ -923,12 +960,13 @@ fn details(
     if page != 2 {
         column = column.child(section(
             match page {
+                1 if filtered.is_empty() && !search.is_empty() => "Action descriptions 0",
                 1 => "Action descriptions",
                 3 => "Equipment & coins",
                 _ => "Features & traits",
             },
             filtered.len(),
-            false,
+            first_section,
         ));
     }
     if page == 3 {
@@ -943,15 +981,15 @@ fn details(
     for (row, _) in &filtered {
         *level_counts.entry(row.3).or_insert(0) += 1;
     }
-    if filtered.is_empty() {
+    if filtered.is_empty() && (search.is_empty() || attack_count == 0) {
         column = column.child(kit::text(
             Type::Body,
             c.muted,
             match (page, search.is_empty()) {
-                (1, true) => "No action descriptions for this character.",
-                (1, false) => "No action descriptions match this filter.",
-                (_, true) => "No entries returned for this character.",
-                (_, false) => "No entries match this filter.",
+                (1, true) => "No action descriptions for this character.".to_owned(),
+                (1, false) => crate::design::no_matches("attacks or action descriptions"),
+                (_, true) => "This character has none.".to_owned(),
+                (_, false) => crate::design::no_matches("entries"),
             },
         ));
     }
@@ -971,10 +1009,13 @@ fn details(
         }
         let open_key = format!("{owner}-{name:?}-{level:?}-{copy}");
         let open = root.pages.party.open.contains(&open_key);
-        // Keep the cantrip heading to its name. Search still sees its printed facts.
+        // A search by a printed fact explains why this cantrip matched.
         let facts = (!meta.is_empty()).then_some(meta.as_str());
         let (heading, detail) = if page == 2 && *level == Some(0) {
-            (None, facts)
+            let matched = meta
+                .split(" · ")
+                .find(|fact| !search.is_empty() && fact.to_lowercase().contains(&search));
+            (matched, facts)
         } else {
             (facts, None)
         };
@@ -1198,7 +1239,7 @@ fn technical(
         body.extend(content);
         body.push(
             kit::help(format!(
-                "Fetched {} UTC. Source details {} UTC.",
+                "Last read {} UTC. Source details {} UTC.",
                 calendar_time(record.source.fetched_at),
                 calendar_time(record.source.raw_fetched_at),
             ))

@@ -63,18 +63,56 @@ pub fn uniform_column<R: IntoElement + 'static>(
 pub fn measured_column(
     id: impl Into<ElementId>,
     state: &ListState,
-    row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    mut row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> impl IntoElement {
+    // GPUI retries a list's prepaint when a field asks to scroll. The retry
+    // keeps the first pass's accessibility nodes, giving the field two nodes
+    // of the same id. Collect the request in its row and move the list once
+    // it has finished measuring, as a scroll column does.
+    let requested = std::rc::Rc::new(std::cell::Cell::new(None));
+    let collect = requested.clone();
+    let rows = gpui::list(state.clone(), move |at, window, cx| {
+        let collect = collect.clone();
+        div()
+            .relative()
+            .w_full()
+            .child(row(at, window, cx))
+            .child(super::on_prepaint(move |_, window, cx| {
+                if let Some(target) = window.take_autoscroll() {
+                    let align = super::focus::take_page_ask(target, window, cx)
+                        .unwrap_or(super::reveal::Align::Least);
+                    collect.set(Some((target, align)));
+                }
+            }))
+            .into_any_element()
+    });
+    let measured = state.clone();
     div()
         .id(column_id(&id.into()))
         .size_full()
         .min_h_0()
         .child(
-            gpui::list(state.clone(), row)
-                .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
+            rows.with_sizing_behavior(gpui::ListSizingBehavior::Auto)
                 .size_full()
                 .pr(SCROLL_BAR_WIDTH),
         )
+        .child(super::on_prepaint(move |_, window, _| {
+            let Some((target, align)) = requested.take() else {
+                return;
+            };
+            let from = measured.scroll_px_offset_for_scrollbar().y;
+            let to = super::reveal::offset_for(
+                target,
+                measured.viewport_bounds(),
+                from,
+                measured.max_offset_for_scrollbar().y,
+                align,
+            );
+            if from != to {
+                measured.scroll_by(from - to);
+                super::refresh_next_frame(window);
+            }
+        }))
         .vertical_scrollbar(state)
 }
 

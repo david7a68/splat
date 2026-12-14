@@ -196,6 +196,17 @@ impl NoteBody {
         }
     }
 
+    /// A picker insertion is both a typing step and a named checked action.
+    /// Ctrl+Z in the editor still reaches the typing that preceded it.
+    pub fn insert_act(&mut self, after: String) -> ActUndo {
+        let before = self.text.as_str().to_owned();
+        self.own_words(after, None);
+        ActUndo {
+            before,
+            after: self.text.as_str().to_owned(),
+        }
+    }
+
     /// A rewards act's write (F7), or its Undo's: an act's write whose Undo is the draft's
     /// rewards record (`Draft::undo_rewards`), so no `ActUndo` is built. The typing history ends.
     pub fn rewards_act(&mut self, words: &str) {
@@ -238,7 +249,7 @@ impl NoteBody {
 }
 
 /// What an act's write left, and what it took: the act's Undo record is built from it
-/// (`NoteUndo`, a plan line's or a removed group's Undo). Only [`NoteBody::act`] makes one.
+/// (`NoteUndo`, a plan line's or a removed group's Undo). Made by [`NoteBody::act`] and [`NoteBody::insert_act`].
 #[must_use = "an act’s write ends the text history: keep its Undo"]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActUndo {

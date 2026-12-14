@@ -51,7 +51,7 @@ mod touchpad;
 
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::state_context::StateContext;
-use crate::{CampaignTab, Page, SettingsTab, Splat};
+use crate::{CampaignTab, CloseState, Page, SettingsTab, Splat};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
@@ -178,6 +178,12 @@ pub fn init(cx: &mut App) {
         .detach();
 }
 
+#[derive(Clone, Copy)]
+enum StateRetry {
+    First(std::time::Instant),
+    Repeated(std::time::Instant),
+}
+
 /// The root view: the app's state, its state context, and every page's GPUI state.
 pub struct SplatRoot {
     /// The app's state (`crate::Splat`).
@@ -199,8 +205,10 @@ pub struct SplatRoot {
     /// This window's link card (`kit::link_card`): its state, its wait, what the last frame
     /// drew of it. It goes with the window.
     pub(crate) cards: kit::link_card::Owner,
-    /// What `remember` last wrote, so an unchanged frame writes nothing.
-    remembered: Option<crate::ui_state::UiState>,
+    /// The files a partial Save and close managed to save, until the prompt ends.
+    close_saved: Vec<String>,
+    /// A failed window-state write waits before it retries. An idle frame does no I/O.
+    state_retry: Option<StateRetry>,
     /// This window's Back and Forward (`places`), for the session of the app only.
     pub(crate) places: crate::places::Places,
     /// This window's size and place now, and the other windows' as last saved.
@@ -209,7 +217,7 @@ pub struct SplatRoot {
     title: String,
     /// The `Report a problem` button this window last pressed (`keys::report_section`): its
     /// result shows beside that button until Keys opens again or the page changes.
-    pub(crate) reported: Option<&'static str>,
+    reported: Option<(&'static str, keys::Report)>,
     /// The focused editor when the Keys panel opened, before the panel took focus.
     keys_for_note: bool,
     file_warning: Option<file::Warning>,
@@ -239,7 +247,8 @@ impl SplatRoot {
             pages: pages::States::default(),
             focus,
             cards: Default::default(),
-            remembered: None,
+            close_saved: Vec::new(),
+            state_retry: None,
             places: Default::default(),
             windows: saved.windows.clone(),
             title: String::new(),
@@ -269,9 +278,8 @@ impl SplatRoot {
     /// - When the focused element leaves the window (a closed panel, a field a keyboard act
     ///   took away), GPUI sends keys to no view of Splat's. The root takes the keyboard back in
     ///   that draw, so Escape, Ctrl+K and the page's keys still work, whatever had focus.
-    /// - Escape: the root's own order (an open menu, a dialog, the notes panel, Lookup) runs
-    ///   before any binding of a page or a part. What the root does not take goes on to the page's
-    ///   binding, then to the focused field's `on_escape`.
+    /// - Escape closes a raised layer first. A field on the page gets its own binding or
+    ///   `on_escape` before a neighbouring panel can close.
     fn watch_keys(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
             window.focus(&root.focus, cx);
@@ -284,6 +292,7 @@ impl SplatRoot {
             // key's time before anything the key starts reads it (a timed result's birth).
             if window.window_handle() == this_window {
                 clock.tick_clock();
+                kit::roll_link::dismiss(&clock, window);
                 if matches!(event.keystroke.key.as_str(), "enter" | "escape")
                     || event.keystroke.modifiers.control
                 {
@@ -384,17 +393,32 @@ impl SplatRoot {
 
     /// Whether the window may close now.
     pub fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // An Apply writes notes, routes and sheets on its own thread: quitting between two of
-        // its writes would leave them out of step. The window closes when its result is in.
+        self.request_close(false, window, cx)
+    }
+
+    /// Both normal close and a confirmed discard wait for an active Apply. A second
+    /// close request while waiting leaves the first decision in place.
+    fn request_close(
+        &mut self,
+        discard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.app.campaign_content.applying() {
-            self.app.close_after_apply = true;
-            // The frames go on while the close waits, so the Apply's end is read even if
-            // nothing else asks for one.
+            if !matches!(self.app.close_state, CloseState::AfterApply { .. }) {
+                self.app.close_state = CloseState::AfterApply { discard };
+            }
+            kit::menu::close_open_popup(window, cx);
+            // A stopped worker can drop its channel without requesting a frame.
             self.ctx.request_repaint();
             cx.notify();
             return false;
         }
         let app = &mut self.app;
+        if discard {
+            app.recovery.discard_failed_writes(&app.unsaved_items());
+            return true;
+        }
         app.sessions.flush();
         app.world_page.reader.texts().save_pending();
         crate::timeline::checks::settle_length(&mut app.timeline, None);
@@ -402,8 +426,11 @@ impl SplatRoot {
         app.timeline.save();
         self.checkpoint();
         let app = &mut self.app;
-        if !app.discard_on_close && !app.unsaved_items().is_empty() {
-            app.confirm_close = true;
+        if !app.unsaved_items().is_empty() {
+            if app.close_state != CloseState::Prompt {
+                self.close_saved.clear();
+            }
+            app.close_state = CloseState::Prompt;
             // The prompt is the one layer: an open menu or the Keys panel (drawn above dialogs)
             // closes, so nothing covers it.
             kit::menu::close_open_popup(window, cx);
@@ -450,8 +477,7 @@ impl SplatRoot {
 
     /// Whether a modal is open: the close prompt or the copy dialog (`Splat::modal_open`).
     pub fn modal_open(&self, window: &Window, cx: &App) -> bool {
-        self.app.copy_dialog.is_some()
-            || self.app.confirm_close
+        self.app.window_dialog_open()
             || kit::menu::any_open(window, cx)
             || kit::dialog::any_open(window, cx)
     }
@@ -477,9 +503,9 @@ impl SplatRoot {
     pub fn frame_logic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Self { app, ctx, .. } = self;
         ctx.begin_pass();
-        app.campaign_content.tick(ctx, &app.campaigns);
+        let applied = app.campaign_content.tick(ctx, &app.campaigns);
         let (epoch, session) = app.poll_background(ctx);
-        let modal = app.copy_dialog.is_some() || app.confirm_close;
+        let modal = app.window_dialog_open();
         app.sync_party(ctx, epoch, session.clone());
         app.sessions.on_page = app.page == Page::Sessions;
         app.sessions.modal = modal;
@@ -495,6 +521,16 @@ impl SplatRoot {
         app.add_tracker_act_to_timeline();
         // A pressed dice number: the run rolls it, or it is a preview.
         app.route_rolls(ctx);
+        let preview = app
+            .number_preview
+            .as_ref()
+            .map(|(_, roll)| roll.detail.as_str());
+        let live = app
+            .encounters
+            .run()
+            .filter(|_| app.page == Page::Run)
+            .and_then(|run| run.card_roll());
+        kit::roll_link::show(ctx, preview, live);
         app.route(ctx);
         if app.follow_page_change() == Some(Page::Screen) {
             pages::screen::tiles_hidden(self, &pages::screen::Left::All);
@@ -502,16 +538,20 @@ impl SplatRoot {
         // After the routing above, which can change what a reader shows.
         pages::end_heading_asks(self);
         let Self { app, ctx, .. } = self;
-        if app.close_after_apply && app.campaign_content.applying() {
-            ctx.request_repaint();
-        }
-        if app.close_after_apply && !app.campaign_content.applying() {
-            app.close_after_apply = false;
-            // The Apply's result is in: the close the DM asked for goes on, through the guard
-            // (a draft still opens the prompt; after Discard and close, nothing does).
-            if app.discard_on_close || self.should_close(window, cx) {
-                window.remove_window();
-                return;
+        if let CloseState::AfterApply { discard } = app.close_state {
+            if app.campaign_content.applying() {
+                ctx.request_repaint();
+            } else {
+                app.close_state = CloseState::Open;
+                if !applied {
+                    // Stay at the result, including partial writes and worker failures.
+                    app.page = Page::Campaign;
+                    app.set_campaign_tab(CampaignTab::Packages);
+                    cx.notify();
+                } else if self.request_close(discard, window, cx) {
+                    window.remove_window();
+                    return;
+                }
             }
         }
         self.poll_drafts();
@@ -556,19 +596,6 @@ impl SplatRoot {
         }
     }
 
-    /// Close the window, or, while an Apply writes, as soon as its result is in.
-    pub(crate) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.app.campaign_content.applying() {
-            self.app.close_after_apply = true;
-            // The frames go on while the close waits, so the Apply's end is read even if
-            // nothing else asks for one.
-            self.ctx.request_repaint();
-            cx.notify();
-        } else {
-            window.remove_window();
-        }
-    }
-
     /// Save what this computer remembers, when it changed. A drag (a splitter's) writes the file
     /// once, when it ends, and not on each frame of it.
     fn remember(&mut self, cx: &App) {
@@ -577,9 +604,23 @@ impl SplatRoot {
         }
         let mut now = self.app.ui_state_now(kit::edge::column_widths(cx));
         now.windows = self.windows.clone();
-        if self.remembered.as_ref() != Some(&now) {
-            self.app.ui_store.save(&now);
-            self.remembered = Some(now);
+        const RETRY: Duration = Duration::from_secs(5);
+        if let Some(StateRetry::First(at) | StateRetry::Repeated(at)) = self.state_retry
+            && let Some(left) = RETRY.checked_sub(at.elapsed())
+        {
+            self.ctx.request_repaint_after(left);
+            return;
+        }
+        if self.app.ui_store.save(&now) {
+            self.state_retry = None;
+        } else {
+            let at = std::time::Instant::now();
+            self.state_retry = Some(if self.state_retry.is_some() {
+                StateRetry::Repeated(at)
+            } else {
+                StateRetry::First(at)
+            });
+            self.ctx.request_repaint_after(RETRY);
         }
     }
 
@@ -603,11 +644,13 @@ impl SplatRoot {
         room: gpui::Pixels,
         key: kit::edge::ColumnId,
     ) -> kit::EdgeColumn {
-        let natural = pages::encounters::lookup_width(self, room).unwrap_or_else(|| {
-            px(crate::design::side_panel_width(f32::from(
-                window.viewport_size().width,
-            )))
-        });
+        let natural = pages::encounters::lookup_width(self, room)
+            .or_else(|| pages::library::lookup_width(self, room))
+            .unwrap_or_else(|| {
+                px(crate::design::side_panel_width(f32::from(
+                    window.viewport_size().width,
+                )))
+            });
         kit::EdgeColumn::new(
             key,
             kit::edge::Side::Right,
@@ -627,7 +670,7 @@ impl SplatRoot {
     /// The rail's width now: worked out from the page shown and the DM's dragged widths at each
     /// call, never kept, so a draw and an event read the same width from the same state.
     pub fn rail_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
-        rail::width(self, window, cx)
+        rail::width(window, cx)
     }
 
     /// The side panel's width now (its border included), or `None` with no panel open: worked
@@ -786,19 +829,26 @@ impl SplatRoot {
         }
     }
 
-    /// The root's Escape, before any page's (`watch_keys`, after a link's card): an open menu;
-    /// then the notes
-    /// panel (not on Sessions, not over the run footer's second step); then Lookup, unless its
-    /// view takes Escape itself or a Library form is open. A dialog takes Escape before all of
-    /// these but the menu (`kit::Dialog`); under the close prompt or the copy dialog nothing
-    /// else gets it. True when the root took it.
+    /// A raised layer owns Escape. Give the page's active edit the next step. Otherwise the
+    /// panel may close, unless its own editor, a form or the run footer has a step to leave.
     fn take_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if kit::menu::escape_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
             cx.notify();
             return true;
         }
-        if self.app.copy_dialog.is_some() || self.app.confirm_close {
+        if self.app.window_dialog_open() {
             return true;
+        }
+        let note = window
+            .context_stack()
+            .iter()
+            .find(|ctx| ctx.contains("NoteEditor"))
+            .map(|ctx| ctx.contains("NoteEscaped"));
+        if note == Some(false) {
+            return false;
+        }
+        if note.is_none() && self.page_field_beside_panel(window, cx) {
+            return false;
         }
         let app = &mut self.app;
         if app.sessions.notes_open
@@ -843,6 +893,13 @@ impl SplatRoot {
             return true;
         }
         app.page == Page::Party && !view_takes_escape && pages::party::escape(self, window, cx)
+    }
+
+    fn page_field_beside_panel(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+            && kit::field::typing(window)
+            && ((self.app.sessions.notes_open && self.app.page != Page::Sessions)
+                || self.app.lookup.place() == crate::lookup::Place::Panel)
     }
 
     /// The page area: the shell's one focusable wrapper around the page shown. It holds the
@@ -908,16 +965,16 @@ impl SplatRoot {
     }
 
     /// A page that needs a campaign, with none open: the page's purpose line, what a campaign is
-    /// (no campaign yet, as at the first launch) or that none is open, and Add campaign or Choose
-    /// a campaign, with the Library, which works without one, beside it.
+    /// (no campaign yet, as at the first launch) or that none is open. Add and Open both
+    /// keep the current page. The Library works without a campaign.
     fn no_campaign(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let page = self.app.page;
         let no_campaigns = self.app.campaigns.all().is_empty();
         let library = kit::Button::quiet("no-campaign-library", "Open the Library")
             .icon(icons::LIBRARY)
             .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Library, cx)));
-        let action = if page == Page::Campaign && no_campaigns {
-            // The Campaign page's own add form is the Settings page area's part; the Library
+        let action = if no_campaigns {
+            // Each page uses the same local form as Settings. The Library
             // starts the line below it. Not `line_start`: the line starts at the rail's edge,
             // and a hanging icon would touch it.
             v_flex()
@@ -927,21 +984,8 @@ impl SplatRoot {
                 .child(library)
                 .into_any_element()
         } else {
-            let first = kit::Button::primary(
-                "no-campaign-action",
-                if no_campaigns {
-                    "Add campaign"
-                } else {
-                    "Choose a campaign"
-                },
-            )
-            .on_click(cx.listener(move |root, _, _, cx| {
-                if no_campaigns {
-                    root.app.campaigns.focus_add();
-                }
-                root.app.settings_tab = SettingsTab::Account;
-                root.show_page(Page::Settings, cx);
-            }));
+            let first = kit::Button::primary("no-campaign-action", "Open a campaign")
+                .on_click(|_, window, cx| kit::menu::open_popup("active-campaign", window, cx));
             wrapping_row()
                 .gap(theme::L)
                 .child(first)
@@ -972,6 +1016,12 @@ impl SplatRoot {
             .into_any_element()
     }
 
+    pub(crate) fn open_account(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.app.settings_tab = SettingsTab::Account;
+        pages::settings::open_connect(self);
+        self.show_page(Page::Settings, cx);
+    }
+
     /// The Settings page: its header and tabs are the shell's; Touchpad is the shell's own tab
     /// (the shell owns the touchpad speed); the other tabs are the Settings page area's.
     fn settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -983,7 +1033,7 @@ impl SplatRoot {
         let tabs = kit::Segmented::new(
             "settings-tabs",
             [
-                "Account and campaigns",
+                "Campaigns and account",
                 "Recording and processing",
                 "Touchpad",
             ],
@@ -1017,18 +1067,22 @@ impl SplatRoot {
 
     /// Settings → Touchpad: the scrolling speed of this computer's touchpad.
     fn touchpad_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let speeds = crate::touchpad::TouchpadSpeed::ALL;
-        let chosen = speeds
-            .iter()
-            .position(|(speed, _)| *speed == self.app.touchpad_speed)
-            .unwrap_or(0);
-        let choice = kit::Segmented::new("touchpad-speed", speeds.map(|(_, words)| words), chosen)
-            .on_select(cx.listener(|root, index: &usize, _, cx| {
-                if let Some((speed, _)) = crate::touchpad::TouchpadSpeed::ALL.get(*index) {
-                    root.app.touchpad_speed = *speed;
-                    cx.notify();
-                }
-            }));
+        let choice = kit::Dropdown::keyed(
+            "touchpad-speed",
+            "Scrolling speed",
+            crate::touchpad::TouchpadSpeed::ALL,
+            Some(self.app.touchpad_speed),
+        )
+        .width(theme::CONTROL_HEIGHT * 4.0)
+        .on_select(
+            cx.listener(|root, speed: &crate::touchpad::TouchpadSpeed, _, cx| {
+                root.app.touchpad_speed = *speed;
+                cx.notify();
+            }),
+        );
+        let sample = v_flex().children(
+            (1..=50).map(|n| kit::secondary_text(format!("Sample row {n}")).py(theme::XS)),
+        );
         v_flex()
             .child(kit::group_heading("Touchpad", 0, false))
             .child(kit::field(
@@ -1044,15 +1098,21 @@ impl SplatRoot {
                 None,
                 choice,
             ))
+            .child(kit::rule())
+            .child(kit::target(
+                div()
+                    .h(theme::CONTROL_HEIGHT * 6.0)
+                    .child(kit::scroll::scroll_column("touchpad-sample-list", sample)),
+                "Touchpad sample",
+            ))
+            .max_w(theme::READER_MEASURE)
             .into_any_element()
     }
 
-    /// The Campaign page: its header (`Campaign entries` opens the Library) and tabs are the
+    /// The Campaign page: its header (`Open in Library`) and tabs are the
     /// shell's; each tab's body is the Campaigns page area's.
     fn campaign_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let context = (self.app.campaign_tab() == CampaignTab::Packages)
-            .then(|| self.app.campaign_content.context().into());
-        let entries = kit::Button::quiet("campaign-entries", "Campaign entries")
+        let entries = kit::Button::quiet("campaign-entries", "Open in Library")
             .icon(icons::DOCUMENT)
             .hint("This campaign’s own entries, in the Library")
             .on_click(cx.listener(|root, _, _, cx| {
@@ -1081,6 +1141,9 @@ impl SplatRoot {
             CampaignTab::RunSettings => pages::campaigns::render_run_settings(self, window, cx),
             CampaignTab::Link => pages::campaigns::render_link(self, window, cx),
         };
+        // Preparing Packages refreshes its counts after an edit or a load.
+        let context = (self.app.campaign_tab() == CampaignTab::Packages)
+            .then(|| self.app.campaign_content.context().into());
         kit::tabs::scope(v_flex(), "campaign-tabs")
             .size_full()
             .child(kit::page_header(
@@ -1118,11 +1181,11 @@ impl Render for SplatRoot {
         kit::undo_key::begin_frame(self.undo_view(window, cx), window, cx);
         pages::screen::begin_results(self);
         let c = colors();
-        let panels_inert = self.app.copy_dialog.is_some() || self.app.confirm_close;
+        let panels_inert = self.app.window_dialog_open();
         // Bands above the page: the run strip on any other page while a run is open; the party
         // bar on the Session page.
-        let strip = (self.app.encounters.has_run() && self.app.page != Page::Run)
-            .then(|| pages::run::render_strip(self, window, cx));
+        let strip = pages::run::strip_height(self)
+            .map(|height| pages::run::render_strip(self, height, window, cx));
         let party_bar = pages::party::render_bar(self, window, cx);
         pages::sessions::prepare_banner(self);
         // One panel beside the page at a time: Lookup, or the session's notes.
@@ -1182,9 +1245,11 @@ impl Render for SplatRoot {
                 .copy_dialog
                 .is_some()
                 .then(|| pages::library::render_copy_dialog(self, window, cx)),
-            self.app
-                .confirm_close
-                .then(|| close::prompt(self, window, cx)),
+            match self.app.close_state {
+                CloseState::AfterApply { .. } => Some(close::waiting(window, cx)),
+                CloseState::Prompt => Some(close::prompt(self, window, cx)),
+                CloseState::Open => None,
+            },
         ];
         div()
             .id("splat-root")
@@ -1192,14 +1257,15 @@ impl Render for SplatRoot {
             // A press that no control took (the rail's or a side panel's blank room) gives the
             // keyboard to the page area, as a press on the page's blank room does: the page area
             // is the one place of the keyboard with no control (`focus`).
-            // A press outside an open menu closes it and goes nowhere else: here, at the root,
-            // in the capture phase, before any control or splitter under it hears it.
+            // Outside a menu, only a press on another trigger can do more than dismiss it.
             .capture_any_mouse_down({
                 let cards = self.cards.clone();
+                let ctx = self.ctx.clone();
                 move |event, window, cx| {
+                    kit::roll_link::dismiss(&ctx, window);
                     // A press of any button, anywhere, ends a link's card (`kit::link_card`).
                     kit::link_card::pressed(&cards, window, cx);
-                    if kit::menu::press_outside(event.position, window, cx) {
+                    if kit::menu::press_outside(event.position, event.button, window, cx) {
                         cx.stop_propagation();
                     }
                 }
@@ -1257,6 +1323,7 @@ impl Render for SplatRoot {
             )
             .on_action(cx.listener(keys::quit))
             .on_action(cx.listener(keys::open_settings))
+            .on_action(cx.listener(keys::open_page))
             .on_action(kit::markdown::select::copy)
             .on_action(cx.listener(keys::full_screen))
             .on_action(cx.listener(keys::next_pane))
@@ -1290,6 +1357,20 @@ impl Render for SplatRoot {
             )
             // The DM screen's keys, wherever the keyboard is while it is shown.
             .on_key_down(cx.listener(pages::screen::key_down))
+            // A field without an Escape action can still yield focus to the page.
+            // The next Escape can then close the panel.
+            .on_key_down(cx.listener(|root, event, window, cx| {
+                if keys::is(keys::AppKey::Escape, event, cx)
+                    && root.page_field_beside_panel(window, cx)
+                    && !window
+                        .context_stack()
+                        .iter()
+                        .any(|ctx| ctx.contains("NoteEditor"))
+                {
+                    window.focus(&root.focus, cx);
+                    cx.stop_propagation();
+                }
+            }))
             // The run's letters while the keyboard is beside the run page (Lookup's entry).
             .on_key_down(pages::run::key_listener(cx, pages::run::KeySource::Beside))
             // Ctrl+Z that no field, page or part took (`kit::undo_key`).
@@ -1312,7 +1393,7 @@ impl Render for SplatRoot {
             // First, so a touchpad's scroll is at the chosen speed before anything sees it.
             .child(touchpad::listener(self.app.touchpad_speed))
             .child(clock_on_press(self.ctx.clone()))
-            .child(rail::column(self, window).render(
+            .child(rail::column(window).render(
                 window.viewport_size().width,
                 rail.when(panels_inert, |rail| rail.opacity(0.6)),
                 window,

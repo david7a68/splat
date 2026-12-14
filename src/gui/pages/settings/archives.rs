@@ -17,18 +17,30 @@ use std::{
 use uuid::Uuid;
 
 const DEFAULT_AGE: usize = 2;
-const PER_PAGE: usize = 5;
+fn page_size(window: &gpui::Window) -> usize {
+    let extra =
+        (window.viewport_size().height - gpui::px(crate::gui::WINDOW_SIZE.1)).max(gpui::px(0.0));
+    5 + (extra / (Type::Small.line_px() + XS)) as usize
+}
 
 /// One background scan per visit to the campaign list. Dropping the receiver
 /// on reload or a change of registration also discards any late answer.
 pub(super) struct Scan {
     campaigns: Vec<Campaign>,
+    counts: HashMap<Uuid, Counts>,
     state: Progress,
 }
 
 enum Progress {
     Reading(Receiver<HashMap<Uuid, Counts>>),
-    Ready(HashMap<Uuid, Counts>),
+    Ready,
+    Stale,
+}
+
+pub(super) fn rescan(root: &mut SplatRoot) {
+    if let Some(scan) = &mut root.pages.settings.scan {
+        scan.state = Progress::Stale;
+    }
 }
 
 pub(super) fn poll(root: &mut SplatRoot) {
@@ -41,17 +53,27 @@ pub(super) fn poll(root: &mut SplatRoot) {
         || root.app.settings_tab != crate::SettingsTab::Account
         || campaigns.is_empty()
     {
-        state.scan = None;
+        if let Some(scan) = &mut state.scan {
+            scan.state = Progress::Stale;
+        }
         return;
     }
-    if state
-        .scan
-        .as_ref()
-        .is_some_and(|scan| scan.campaigns != campaigns)
-    {
-        state.scan = None;
+    let scan = state.scan.get_or_insert_with(|| Scan {
+        campaigns: Vec::new(),
+        counts: HashMap::new(),
+        state: Progress::Stale,
+    });
+    if scan.campaigns != campaigns {
+        let folders: HashMap<_, _> = campaigns.iter().map(|c| (c.id, &c.path)).collect();
+        for old in &scan.campaigns {
+            if folders.get(&old.id).copied() != Some(&old.path) {
+                scan.counts.remove(&old.id);
+            }
+        }
+        scan.campaigns = campaigns.to_vec();
+        scan.state = Progress::Stale;
     }
-    let scan = state.scan.get_or_insert_with(|| {
+    if matches!(scan.state, Progress::Stale) {
         let list = campaigns.to_vec();
         let job = root.ctx.background(move || {
             let now = SystemTime::now();
@@ -63,15 +85,15 @@ pub(super) fn poll(root: &mut SplatRoot) {
                 })
                 .collect()
         });
-        Scan {
-            campaigns: campaigns.to_vec(),
-            state: Progress::Reading(job),
-        }
-    });
+        scan.state = Progress::Reading(job);
+    }
     if let Progress::Reading(job) = &scan.state {
         match job.try_recv() {
-            Ok(counts) => scan.state = Progress::Ready(counts),
-            Err(TryRecvError::Disconnected) => scan.state = Progress::Ready(HashMap::new()),
+            Ok(counts) => {
+                scan.counts = counts;
+                scan.state = Progress::Ready;
+            }
+            Err(TryRecvError::Disconnected) => scan.state = Progress::Ready,
             Err(TryRecvError::Empty) => {}
         }
     }
@@ -80,10 +102,7 @@ pub(super) fn poll(root: &mut SplatRoot) {
 /// Prefer the default threshold. When only more recent copies qualify, show
 /// the oldest available threshold and open the preview at that same age.
 pub(super) fn notice(root: &SplatRoot, id: Uuid) -> Option<(String, usize)> {
-    let Progress::Ready(all) = &root.pages.settings.scan.as_ref()?.state else {
-        return None;
-    };
-    let counts = all.get(&id)?;
+    let counts = root.pages.settings.scan.as_ref()?.counts.get(&id)?;
     let age = (0..=DEFAULT_AGE).rev().find(|&i| counts.matches[i] > 0)?;
     let prefix = if counts.incomplete { "At least " } else { "" };
     Some((
@@ -120,7 +139,9 @@ pub(super) fn open(root: &mut SplatRoot, id: Uuid, age: Option<usize>) {
         return;
     }
     if let Some(campaign) = root.app.campaigns.all().iter().find(|c| c.id == id) {
-        let age = age.unwrap_or(DEFAULT_AGE);
+        let age = age
+            .or_else(|| notice(root, id).map(|(_, age)| age))
+            .unwrap_or(DEFAULT_AGE);
         let selected = campaign.clone();
         let job = root
             .ctx
@@ -153,6 +174,7 @@ impl Cleanup {
             Ok(Err(error)) => error,
         };
         self.step = Step::Done(Report {
+            trashed: 0,
             deleted: 0,
             faults: vec![error],
         });
@@ -164,7 +186,7 @@ fn close(root: &mut SplatRoot) {
     if let Some(cleanup) = state.archives.take()
         && matches!(cleanup.step, Step::Done(_))
     {
-        state.scan = None;
+        rescan(root);
     }
 }
 
@@ -186,6 +208,7 @@ fn delete(root: &mut SplatRoot) {
         .any(|c| c.id == campaign.id && c.path == campaign.path)
     {
         cleanup.step = Step::Done(Report {
+            trashed: 0,
             deleted: 0,
             faults: vec!["The campaign changed. Preview the archives again.".into()],
         });
@@ -209,17 +232,18 @@ pub(super) fn dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let cleanup = root.pages.settings.archives.as_ref()?;
-    let name = &cleanup.campaign.name;
+    let name = root
+        .app
+        .campaigns
+        .labeled_campaigns()
+        .find(|(c, _)| c.id == cleanup.campaign.id)
+        .map_or_else(|| cleanup.campaign.name.clone(), |(_, label)| label);
+    let per_page = page_size(window);
     let cancel = |cx: &mut Context<SplatRoot>, label| {
         Button::secondary("archives-cancel", label).on_click(kit::clicked(cx, close))
     };
     let frame = match &cleanup.step {
-        Step::Reading(_) => {
-            Dialog::new("archives-reading", format!("Checking archives in {name}…"))
-                .action(cancel(cx, "Cancel"))
-        }
-        Step::Review(preview) => {
-            let total = preview.count();
+        Step::Reading(_) | Step::Review(_) => {
             let id = cleanup.campaign.id;
             let ages = Segmented::new(
                 "archive-age-days",
@@ -230,26 +254,46 @@ pub(super) fn dialog(
                 open(root, id, Some(*age));
                 cx.notify();
             }));
-            // A new selection is a new confirmation. Enter starts on Cancel again.
-            let frame = Dialog::new(
-                ("archive-preview", cleanup.age),
-                format!("Clean up archives in {name}"),
-            )
-            .child(kit::secondary_text(
-                "Archives are spare copies. They may contain edits missing from your notes.",
-            ))
-            .child(
-                kit::h_flex()
-                    .gap(S)
-                    .child(kit::secondary_text("Older than"))
-                    .child(ages),
-            )
-            .action(cancel(cx, "Cancel"));
+            // Keep the dialog and selector mounted across background reads.
+            let frame = Dialog::new("archive-preview", format!("Clean up archives in {name}"))
+                .child(kit::secondary_text(
+                    cleanup.campaign.path.display().to_string(),
+                ))
+                .child(kit::secondary_text(
+                    "Archives are spare copies. They may contain edits missing from your notes.",
+                ))
+                .child(
+                    kit::h_flex()
+                        .gap(S)
+                        .child(kit::secondary_text("Older than"))
+                        .child(ages),
+                )
+                .action(cancel(cx, "Cancel"));
+            let Step::Review(preview) = &cleanup.step else {
+                return Some(
+                    rows(
+                        frame,
+                        "Checking archives…".into(),
+                        0,
+                        per_page,
+                        None,
+                        &[],
+                        cx,
+                    )
+                    .on_escape(super::act(cx, |root, _, cx| {
+                        close(root);
+                        cx.notify();
+                    }))
+                    .present(window, cx),
+                );
+            };
+            let total = preview.count();
             let summary = format!("{} older than {} days.", count(total), AGES[cleanup.age]);
             let mut frame = rows(
                 frame,
                 summary,
                 cleanup.page,
+                per_page,
                 Some(preview),
                 &preview.faults,
                 cx,
@@ -303,11 +347,29 @@ pub(super) fn dialog(
         Step::Done(report) => {
             let frame = Dialog::new("archive-result", format!("Archives in {name}"))
                 .action(cancel(cx, "Close"));
-            let summary = format!("Deleted {}.", count(report.deleted));
+            let permanent = report.deleted - report.trashed;
+            let summary = match (report.trashed, permanent) {
+                (0, 0) => "No archives removed.".to_owned(),
+                (0, n) => format!("Permanently deleted {}.", count(n)),
+                (n, 0) => format!("Moved {} to the Trash.", count(n)),
+                (n, m) => format!(
+                    "Moved {} to the Trash. Permanently deleted {}.",
+                    count(n),
+                    count(m)
+                ),
+            };
             if report.faults.is_empty() {
                 frame.child(Message::new(Tone::Success, summary))
             } else {
-                rows(frame, summary, cleanup.page, None, &report.faults, cx)
+                rows(
+                    frame,
+                    summary,
+                    cleanup.page,
+                    per_page,
+                    None,
+                    &report.faults,
+                    cx,
+                )
             }
         }
     };
@@ -326,19 +388,21 @@ fn rows(
     mut frame: Dialog,
     summary: String,
     page: usize,
+    per_page: usize,
     preview: Option<&Preview>,
     faults: &[String],
     cx: &mut Context<SplatRoot>,
 ) -> Dialog {
     let total = preview.map_or(0, Preview::count) + faults.len();
-    let first = page * PER_PAGE;
-    let end = (first + PER_PAGE).min(total);
+    let page = page.min(total.saturating_sub(1) / per_page);
+    let first = page * per_page;
+    let end = (first + per_page).min(total);
     let c = colors();
     let mut heading = kit::wrapping_row()
         .justify_between()
         .gap(S)
         .child(kit::text(Type::Strong, c.text, summary));
-    if total > PER_PAGE {
+    if total > per_page {
         let go = |page| {
             kit::clicked(cx, move |root| {
                 if let Some(cleanup) = &mut root.pages.settings.archives {
@@ -358,7 +422,7 @@ fn rows(
                 .child(kit::secondary_text(format!(
                     "Page {} of {}",
                     page + 1,
-                    total.div_ceil(PER_PAGE)
+                    total.div_ceil(per_page)
                 )))
                 .child(
                     Button::quiet("archives-next", "Next")
@@ -369,14 +433,11 @@ fn rows(
         );
     }
     frame = frame.child(heading);
-    if total == 0 {
-        return frame;
-    }
     let mut list = kit::v_flex().flex_none().gap(XS);
-    if total > PER_PAGE {
+    if preview.is_some() || total == 0 || total > per_page {
         // Reserve one line per file and one for the folder, even on a short last page.
         // Wrapped names and additional folders can still take the space they need.
-        list = list.min_h((Type::Small.line_px() + XS) * (PER_PAGE + 1) as f32);
+        list = list.min_h((Type::Small.line_px() + XS) * (per_page.min(total.max(5)) + 1) as f32);
     }
     let mut previous = None;
     for at in first..end {

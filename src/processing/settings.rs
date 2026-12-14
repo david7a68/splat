@@ -572,7 +572,7 @@ pub struct ProcessingSettings {
     /// A recording is live, so a new input cannot apply to it.
     pub recording_now: bool,
     pub focus_input: bool,
-    pub focus_speech_key: bool,
+    pub focus_key: Option<KeySlot>,
     started: bool,
     save_error: Option<String>,
     probe: Option<Probe>,
@@ -697,6 +697,15 @@ impl ProcessingSettings {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_no_recorder(&mut self) {
+        self.probing = None;
+        self.probe = Some(Probe {
+            tool: None,
+            inputs: Vec::new(),
+        });
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_input(&mut self, name: &str) {
         self.saved.input = Some(name.to_owned());
         self.draft.input = Some(name.to_owned());
@@ -762,20 +771,30 @@ impl ProcessingSettings {
         }
     }
 
-    /// The first thing that stops Process. A service on this computer needs no key.
-    pub fn problem(&self) -> Option<String> {
-        self.saved.problem().or_else(|| {
-            let codex = self.saved.provider == Provider::CodexCli;
-            if !self.has_key(KeySlot::Speech) && !super::is_local(&self.saved.speech_url) {
-                Some("Save an API key for this speech service in Settings.".into())
-            } else if codex && !self.codex_found {
-                Some("The codex command was not found. Install Codex, or choose another transcript and summary service in Settings.".into())
-            } else if !codex && !self.has_key(KeySlot::Llm) && !super::is_local(&self.saved.llm_url) {
-                Some("Save an API key for the transcript and summary service in Settings.".into())
-            } else {
-                None
-            }
-        })
+    /// The first setting the job needs and the key field to focus, if any.
+    pub fn problem(&self, plan: super::AudioPlan) -> Option<(String, Option<KeySlot>)> {
+        if let Some(reason) = self.saved.problem(plan) {
+            return Some((reason, None));
+        }
+        let codex = self.saved.provider == Provider::CodexCli;
+        let slot = if plan.sends_audio()
+            && !self.has_key(KeySlot::Speech)
+            && !super::is_local(&self.saved.speech_url)
+        {
+            KeySlot::Speech
+        } else if codex && !self.codex_found {
+            return Some(("The codex command was not found. Install Codex, or choose another transcript and summary service in Settings.".into(), None));
+        } else if !codex && !self.has_key(KeySlot::Llm) && !super::is_local(&self.saved.llm_url) {
+            KeySlot::Llm
+        } else {
+            return None;
+        };
+        let (provider, address) = self.saved.service(slot);
+        let words = match key_service_name(provider, address) {
+            "OpenAI" => "Save an OpenAI key in Settings".to_owned(),
+            name => format!("Save a key for {name} in Settings"),
+        };
+        Some((words, Some(slot)))
     }
 
     fn request_key(&self, slot: KeySlot) -> RequestKey {
@@ -793,9 +812,14 @@ impl ProcessingSettings {
 
     pub(crate) fn key_loader(
         &self,
+        plan: super::AudioPlan,
     ) -> impl FnOnce(&mut super::Request) -> Result<(), String> + Send + 'static {
         let vault = self.vault.clone();
-        let speech = self.request_key(KeySlot::Speech);
+        let speech = if plan.sends_audio() {
+            self.request_key(KeySlot::Speech)
+        } else {
+            RequestKey::None
+        };
         let llm = self.request_key(KeySlot::Llm);
         move |request| {
             request.speech_key =
@@ -1144,18 +1168,10 @@ impl ProcessingSettings {
         if let Some(error) = &self.save_error {
             messages.outcome(FaultMessage::new(&SettingsFault::NotSaved(error)));
         }
-        match &self.probe {
-            Some(Probe { tool: None, .. }) => {
-                messages.outcome(FaultMessage::new(&SettingsFault::NoRecorder));
-            }
-            Some(Probe {
-                tool: Some(tool), ..
-            }) if tool.can_choose_input() && self.recording_now => {
-                messages.outcome(Notice::new(crate::sentence!(
-                    "A new input applies to the next recording. Stop and record again to use it."
-                )));
-            }
-            _ => {}
+        if self.recording_now && self.tool().is_some_and(recording::Tool::can_choose_input) {
+            messages.outcome(Notice::new(crate::sentence!(
+                "A new input applies to the next recording. Stop and record again to use it."
+            )));
         }
         if self.pasted_keys() && (self.save_error.is_some() || self.file_wait().is_some()) {
             messages.outcome(Notice::new(crate::sentence!(
@@ -1199,15 +1215,13 @@ impl ProcessingSettings {
             messages.outcome(Notice::new(crate::sentence!(
                 "Select Save settings to switch services."
             )));
-        } else if let Some(problem) = self.problem() {
-            let problem = if problem.starts_with("Save an API key for this speech service") {
-                let (provider, address) = self.draft.service(KeySlot::Speech);
-                match key_service_name(provider, address) {
-                    "OpenAI" => "Save an OpenAI key under Speech service.".to_owned(),
-                    name => format!("Save a key for {name} under Speech service."),
+        } else if let Some((problem, slot)) = self.problem(super::AudioPlan::All) {
+            let problem = match slot {
+                Some(KeySlot::Speech) => problem.replace(" in Settings", " under Speech service"),
+                Some(KeySlot::Llm) => {
+                    problem.replace(" in Settings", " under Transcript and summary")
                 }
-            } else {
-                problem.replace(" in Settings", "")
+                None => problem.replace(" in Settings", ""),
             };
             messages.outcome(Notice::new(crate::sentence!(
                 "You cannot process yet. {}.",
@@ -1605,10 +1619,7 @@ mod tests {
         settings.speech_key.services.clear();
         settings.speech_key.directory = Directory::Unavailable("Locked.".into());
         settings.set_key_typing(KeySlot::Speech, "replacement");
-        assert_eq!(
-            settings.key_view(KeySlot::Speech).retry,
-            Some("Check again")
-        );
+        assert_eq!(settings.key_view(KeySlot::Speech).retry, Some("Try again"));
         settings.retry_key(KeySlot::Speech);
         assert!(matches!(
             settings.speech_key.directory,
@@ -1649,6 +1660,41 @@ mod tests {
         ));
         assert_eq!(settings.saved_services().len(), 2);
         assert!(settings.uses_codex());
+    }
+
+    #[test]
+    fn a_complete_transcript_skips_the_speech_key() {
+        use crate::processing::{AudioPlan, Request};
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = ProcessingSettings::in_file(dir.path().join("session-processing.json"));
+        settings.codex_found = true;
+        assert_eq!(
+            settings.problem(AudioPlan::All).unwrap().1,
+            Some(KeySlot::Speech)
+        );
+        assert_eq!(settings.problem(AudioPlan::TranscriptOnly), None);
+        settings.choose_service(KeySlot::Llm, "Anthropic");
+        settings.save_settings();
+        assert_eq!(
+            settings.problem(AudioPlan::TranscriptOnly).unwrap().1,
+            Some(KeySlot::Llm)
+        );
+        settings.simulate_keys();
+        let mut request = Request {
+            recording: Default::default(),
+            config: settings.in_use().clone(),
+            context: String::new(),
+            speech_hint: String::new(),
+            speech_key: None,
+            llm_key: None,
+            codex_program: Default::default(),
+            replace: None,
+        };
+        for plan in [AudioPlan::All, AudioPlan::TranscriptOnly] {
+            settings.key_loader(plan)(&mut request).unwrap();
+            assert_eq!(request.speech_key.is_some(), plan == AudioPlan::All);
+            assert!(request.llm_key.is_some());
+        }
     }
 
     #[test]

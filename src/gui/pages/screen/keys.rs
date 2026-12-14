@@ -58,29 +58,34 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(
         Act::InTile,
         &[Chord::Plain("up"), Chord::Plain("down")],
-        "Move between rows or scroll Current scene",
+        "Move between rows or scroll text",
     ),
     KeyRow::new(
         Act::InTile,
         &[Chord::Plain("pageup"), Chord::Plain("pagedown")],
-        "Scroll Current scene by a page",
+        "Scroll text by a page",
     ),
     KeyRow::new(
         Act::InTile,
         &[Chord::Plain("home"), Chord::Plain("end")],
-        "Start or end of Current scene",
+        "Start or end of the text",
     ),
     KeyRow::new(
         Act::InTile,
         &[Chord::Plain("enter")],
-        "Do the row\u{2019}s action",
+        "Use a row, edit a section or open the fight",
     ),
+    KeyRow::new(Act::InTile, &[Chord::Shift("f10")], "Open the row menu"),
     KeyRow::new(
         Act::InTile,
         &[Chord::Ctrl("tab"), Chord::CtrlShift("tab")],
         "Next tab; with Shift, the previous tab",
     ),
-    KeyRow::new(Act::InTile, &[Chord::Alt("n")], "Pin an entry as a tab"),
+    KeyRow::new(
+        Act::InTile,
+        &[Chord::Alt("n")],
+        "Pin an entry as a tab, also with Ctrl+click on a pinned link",
+    ),
     KeyRow::new(Act::InTile, &[Chord::OneToNine], "Press quick action N"),
     KeyRow::new(
         Act::InTile,

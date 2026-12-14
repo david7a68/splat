@@ -1,9 +1,8 @@
-//! The event header keeps the source session, Copy link, save state and menu with the title.
-//! Session, Where and Notes precede timing and encounter checks in the scrolling form.
+//! The header keeps the event type, save status and actions visible.
+//! Title scrolls with the fields. The session and place links stay with their fields.
 use super::{checks, notes};
 use crate::gui::theme::{
-    Density, FORM_WIDTH, ICON_SLOT, L, M, READER_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS,
-    colors,
+    Density, FORM_WIDTH, L, M, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{
@@ -11,10 +10,10 @@ use crate::timeline::page::{
 };
 use crate::timeline::{EventDisplay as _, Kind, Place, clock_words, reference};
 use gpui::{
-    AnyElement, ClipboardItem, Context, ElementId, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    prelude::*, px,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long `Copied` shows after Copy link.
 pub(super) const COPIED_FOR: Duration = Duration::from_secs(2);
@@ -93,11 +92,6 @@ pub(crate) fn render(
     };
     crate::timeline::checks::settle_length(&mut root.app.timeline, Some(index));
     let page = &mut root.app.timeline_page;
-    page.copied = page
-        .copied
-        .take()
-        .filter(|(_, at)| at.elapsed() < COPIED_FOR);
-    let copied = page.copied.as_ref().is_some_and(|(copied, _)| copied == id);
     if std::mem::take(&mut page.reset_detail) {
         root.pages
             .timeline
@@ -113,28 +107,14 @@ pub(crate) fn render(
     let title = event.label(days[index]);
     let link = reference(event, days[index]);
     let open_run = event.run.is_some() && event.run == page.open_run;
-    let tables = page
-        .tables
-        .as_ref()
-        .map_or(&[][..], |sources| &sources.tables);
-    // The title line: the kind before the title, Copy link, the save state, the `⋯` menu.
     let saving = saving_states();
     let now = kit::Status::of(&saving[saving_now(book, id)]);
-    let copy = {
-        let owner = id.to_owned();
-        kit::Button::secondary(
-            part(id, "copy"),
-            if copied { "Copied" } else { "Copy link" },
-        )
-        .icon(if copied { icons::OK } else { icons::COPY })
-        .density(Density::Read)
+    let owner = id.to_owned();
+    let copy = kit::MenuItem::new(super::copy_label(event.kind))
+        .detail(link.clone())
         .on_click(cx.listener(move |root, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-            root.app.timeline_page.copied = Some((owner.clone(), Instant::now()));
-            root.ctx.request_repaint_after(COPIED_FOR);
-            cx.notify();
-        }))
-    };
+            super::copy_link(root, &owner, &link, cx);
+        }));
     let mut menu = kit::MenuButton::new(
         part(id, "menu"),
         kit::Button::quiet(part(id, "more"), "")
@@ -142,17 +122,8 @@ pub(crate) fn render(
             .name(format!("More actions for {title}"))
             .density(Density::Read),
     );
-    if crate::timeline::checks::offered(event, tables) {
-        let owner = id.to_owned();
-        menu = menu.item(
-            kit::MenuItem::new("Roll for encounters").on_click(cx.listener(
-                move |root, _, _, cx| {
-                    let action = DetailAct::Checks(crate::timeline::checks::Act::Start);
-                    apply(root, &owner, action, cx);
-                },
-            )),
-        );
-    } else if crate::timeline::checks::shown(event) {
+    menu = menu.item(copy);
+    if crate::timeline::checks::shown(event) {
         let owner = id.to_owned();
         menu = menu.item(
             kit::MenuItem::new("Show encounter checks").on_click(kit::clicked(cx, move |root| {
@@ -160,98 +131,76 @@ pub(crate) fn render(
             })),
         );
     }
-    let owner = id.to_owned();
+    let owner = book.of_event(id);
     menu = menu.item(
-        kit::MenuItem::new("Remove")
-            .destructive()
-            .blocked(open_run.then_some("This run is open. Close it first."))
-            .on_click(cx.listener(move |root, _, _, cx| {
-                let action = DetailAct::Remove;
-                apply(root, &owner, action, cx);
+        kit::MenuItem::new("Delete event")
+            .removal()
+            .blocked(open_run.then_some("This fight is open. Close it first."))
+            .on_click(cx.listener(move |root, _, window, cx| {
+                super::list::delete_event(root, &owner, None, window, cx);
             })),
     );
-    let (session, source) = session_field(root, id, event.own_session(), cx);
-    // The kind before the title: its icon alone for a day or an untitled event.
-    let kind_word = crate::timeline::page::header_kind(event);
-    let kind_icon = crate::timeline::kind_icon(event.kind);
-    // Reserve the full actions and status even while Copied or Saving… shows.
-    let measure = kit::measure::width;
-    // The title's mark: the one answer its list row reads too (issue #1155).
-    let unsaved = book.event_unsaved(id);
-    let status_room = saving
-        .iter()
-        .map(|state| measure(window, Type::Small, state.word))
-        .fold(px(0.0), gpui::Pixels::max)
-        + ICON_SLOT;
-    let source_width = if source.is_some() {
-        measure(window, Type::Body, OPEN_SESSION) + L
+    let session = session_field(root, id, event, cx);
+    let kind = crate::timeline::page::header_kind(event);
+    let caption = if kind.is_empty() {
+        if event.kind == Kind::Day {
+            format!("Day {}", days[index])
+        } else {
+            title.clone()
+        }
     } else {
-        px(0.0)
+        kind.to_owned()
     };
-    let need = measure(window, Type::Small, kind_word)
-        + ICON_SLOT
-        + measure(window, Type::Heading, &title)
-        + ICON_SLOT // the unsaved mark
-        + source_width
-        + crate::gui::pages::trackers::measure::button_width(window, "Copy link", true)
-        + status_room
-        + Density::Read.control()
-        + S * 5.0;
-    let actions = kit::h_flex()
-        .gap(L)
-        .justify_end()
-        .flex_none()
-        .children(source)
-        .child(copy);
-    let (inline, below) = if need > field_width {
-        (None, Some(actions))
-    } else {
-        (Some(actions), None)
-    };
+    let close = kit::IconButton::new(part(id, "close"), icons::CLOSE, "Close details")
+        .on_click(cx.listener(|root, _, window, cx| super::close_details(root, window, cx)));
     let heading = kit::h_flex()
         .gap(S)
         .min_h(Density::Read.control())
+        .child(kit::icon(
+            crate::timeline::kind_icon(event.kind),
+            Type::Small,
+            c.muted,
+        ))
         .child(
-            kit::h_flex()
-                .gap(XS)
-                .min_w_0()
+            div()
                 .flex_1()
-                .child(kit::icon(kind_icon, Type::Small, c.muted))
-                .when(!kind_word.is_empty(), |line| {
-                    line.child(kit::secondary_text(kind_word).flex_none())
-                })
-                .child(kit::text::one_line(Type::Heading, c.text, title.clone()).min_w_0())
-                .when(unsaved, |line| {
-                    line.child(kit::unsaved_mark(part(id, "unsaved")))
-                }),
+                .min_w_0()
+                .child(kit::text::one_line(Type::Heading, c.text, caption)),
         )
-        .children(inline)
-        .child(div().flex_none().w(status_room).child(kit::status(&now)))
-        .child(menu);
-    let mut header = kit::v_flex()
-        .gap(XS)
-        .w(field_width)
-        .child(heading)
-        .children(below);
+        .when(book.event_unsaved(id), |line| {
+            line.child(kit::unsaved_mark(part(id, "unsaved")))
+        })
+        .child(kit::status(&now))
+        .child(menu)
+        .child(close);
+    let mut header = kit::v_flex().gap(XS).w(field_width).child(heading);
+    if super::copied(root, id) {
+        header = header.child(kit::secondary_text(super::copy_done(event.kind)));
+    }
     if let Some(reason) = saving_blocked(book) {
         header = header.child(kit::secondary_text(reason));
     }
+    let view = cx.weak_entity();
     let title_field = event_field(book.of_event(id), EventLine::Title(event.title.clone()), cx)
-        .focus(focus_title);
-    header = header
-        .child(kit::rule())
-        .child(kit::gap(XS))
-        .child(
-            kit::field(
-                "Title",
-                (event.kind == Kind::Day).then(|| "Optional. Days number themselves.".into()),
-                None,
-                title_field,
-            )
-            .pb(XS),
-        )
-        .child(kit::rule());
+        .focus(focus_title)
+        .on_enter(move |window, cx| {
+            let _ = view.update(cx, |root, cx| {
+                if root.app.timeline_page.narrow {
+                    super::close_details(root, window, cx);
+                } else {
+                    let focus = root.pages.timeline.list.focus_handle(cx, true);
+                    window.focus(&focus, cx);
+                }
+            });
+        });
+    let title_field = kit::field(
+        "Title",
+        (event.kind == Kind::Day).then(|| "Optional. Days number themselves.".into()),
+        None,
+        title_field,
+    );
     let form = form(root, id, index, field_width, session, window, cx);
+    let form = div().child(title_field).child(form);
     // Review of #817 (P3): the title line stays above the form only while it leaves the form at
     // least one control row; below that it scrolls with the form, so the form always has room.
     // Its height and the column's are the last frame's.
@@ -305,9 +254,20 @@ const OPEN_SESSION: &str = "Open this session";
 fn session_field(
     root: &SplatRoot,
     id: &str,
-    own: Option<uuid::Uuid>,
+    event: &crate::timeline::Event,
     cx: &mut Context<SplatRoot>,
-) -> (gpui::Div, Option<kit::Link>) {
+) -> gpui::Div {
+    let own = event.own_session();
+    if own.is_none() && root.app.timeline_page.session_choices.is_empty() {
+        return kit::field(
+            "Session",
+            None,
+            None,
+            kit::secondary_text("No sessions yet"),
+        );
+    }
+    let mut continued = event.sessions().skip(1).flatten().peekable();
+    let multiple = continued.peek().is_some();
     let mut session = kit::Picker::new(
         part(id, "session"),
         "Session of this event",
@@ -334,8 +294,8 @@ fn session_field(
         session = session.chosen("No session", None);
     }
     let owner = root.app.timeline.of_event(id);
-    let field = kit::field(
-        "Session",
+    let mut field = kit::field(
+        if multiple { "Started in" } else { "Session" },
         None,
         None,
         session.on_pick(move |root, pick, _, cx| {
@@ -354,7 +314,24 @@ fn session_field(
             kit::Answer::Took
         }),
     );
-    (field, source)
+    field = field.children(source);
+    for target in continued {
+        if let Some(words) = super::pickers::session_words(root, target) {
+            field = field.child(
+                kit::Link::new(
+                    part(id, &format!("continued-{target}")),
+                    format!("Continued in {words}"),
+                )
+                .wrap()
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app.timeline_page.open_session = Some(target);
+                })),
+            );
+        } else {
+            field = field.child(kit::secondary_text("Continued in a missing session"));
+        }
+    }
+    field
 }
 
 /// Two equal columns. A long value wraps within its own field.
@@ -426,7 +403,13 @@ fn place_field(
         }
         PlaceHelp::Close(names) => input = input.suggestions(names),
     }
-    kit::field("Where", None, None, input).children(help)
+    kit::field("Where", None, None, input).children(help).min_h(
+        Type::Small.line_px()
+            + XS
+            + crate::gui::theme::CONTROL_HEIGHT
+            + Density::Read.control()
+            + L,
+    )
 }
 
 /// The form under the title line, which scrolls.
@@ -440,7 +423,35 @@ fn form(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let notes = notes::field(root, id, part(id, "notes"), 3, window, cx);
+    let (_, height) = root.pages.timeline.detail_room.get();
+    let available = ((height - crate::gui::theme::CONTROL_HEIGHT * 11.) / Type::Prose.line_px())
+        .floor()
+        .max(3.) as usize;
+    let columns = (width / (Type::Prose.size_px() * 0.5)).floor().max(1.) as usize;
+    let mut rows = 0;
+    for line in root.app.timeline.events()[index]
+        .notes
+        .lines()
+        .take(available)
+    {
+        rows += line
+            .chars()
+            .take(columns * available)
+            .count()
+            .max(1)
+            .div_ceil(columns);
+        if rows >= available {
+            break;
+        }
+    }
+    let notes = notes::field(
+        root,
+        id,
+        part(id, "notes"),
+        rows.clamp(3, available),
+        window,
+        cx,
+    );
     let book = &root.app.timeline;
     let event = &book.events()[index];
     let starts = book.shape().starts()[index];
@@ -448,23 +459,8 @@ fn form(
         .app
         .timeline_page
         .place_help_of(&event.place, root.app.lookup.index().as_deref());
-    let place = place_field(book.of_event(id), &event.place, hint, cx);
+    let where_field = place_field(book.of_event(id), &event.place, hint, cx);
     let mut form = kit::v_flex().w_full().max_w(FORM_WIDTH);
-    form = if width >= READER_MEASURE {
-        form.child(pair(session, place))
-    } else {
-        form.child(session).child(place)
-    };
-    form = form.child(notes);
-    if !event.result.is_empty() {
-        let open = event.run.is_some() && event.run == root.app.timeline_page.open_run;
-        form = form.child(kit::field(
-            "From the run",
-            None,
-            None,
-            kit::body_text(crate::timeline::played_fight_summary(event, open)),
-        ));
-    }
     // Kind.
     let day_start = starts
         .filter(|_| event.kind == Kind::Day)
@@ -490,7 +486,13 @@ fn form(
     );
     // settle_length keeps a draft only for a journey with checks.
     let length = book.length.words(event);
-    let with_checks = crate::timeline::checks::shown(event);
+    let with_checks = crate::timeline::checks::shown(event)
+        || root
+            .app
+            .timeline_page
+            .tables
+            .as_ref()
+            .is_some_and(|sources| crate::timeline::checks::offered(event, &sources.tables));
     if event.kind != Kind::Day {
         let focus_length = matches!(
             root.app.timeline_page.reveal_checks,
@@ -505,19 +507,18 @@ fn form(
             .placeholder(hint)
             .focus(focus_length);
         let controls = pair(
-            kind.pb(px(0.0)),
-            kit::field("How long", None, None, field).pb(px(0.0)),
+            kind,
+            kit::field(
+                "How long",
+                Some("4 hours, 1 day or half a day".into()),
+                None,
+                field,
+            ),
         );
-        form = form
-            .child(kit::reveal::revealed(
-                controls,
-                focus_length.then_some(kit::reveal::Align::Top),
-            ))
-            .child(
-                kit::secondary_text("For example, 4 hours, 1 day or half a day.")
-                    .pt(XS)
-                    .pb(S),
-            );
+        form = form.child(kit::reveal::revealed(
+            controls,
+            focus_length.then_some(kit::reveal::Align::Top),
+        ));
     } else {
         form = form.child(kind);
     }
@@ -560,59 +561,6 @@ fn form(
             }),
         )));
     }
-    // A journey's encounter checks, under its own How long.
-    if with_checks {
-        form = form.child(checks::render(root, id, index, &length, starts, window, cx));
-    } else {
-        form = form.children(checks::result_message(
-            root,
-            checks::Host::Timeline,
-            id,
-            &super::detail_scope(),
-            cx,
-        ));
-    }
-    let book = &root.app.timeline;
-    let event = &book.events()[index];
-    for (label, value) in &event.extra {
-        if let (Some(label), Some(value)) = (label.as_str(), value.as_str()) {
-            form = form.child(kit::text(Type::Body, c.muted, format!("{label}: {value}")));
-        }
-    }
-    // Link text, folded.
-    let link = reference(event, book.shape().days()[index]);
-    let link_open = root.pages.timeline.link_open;
-    form = form.child(crate::gui::pages::trackers::section_heading(
-        part(id, "link-text"),
-        "Link text",
-        0,
-        link_open,
-        cx.listener(|root, _, _, cx| {
-            root.pages.timeline.link_open = !root.pages.timeline.link_open;
-            cx.notify();
-        }),
-    ));
-    if link_open {
-        form = form.child(div().ty(Type::Mono).text_color(c.muted).pb(S).child(link));
-    }
-    // The session notes that mention it.
-    let mentions = root.app.sessions.mentioning(id);
-    if !mentions.is_empty() {
-        let mut links = kit::v_flex().items_start();
-        for (target, label) in mentions {
-            let target = *target;
-            links = links.child(
-                kit::Link::new(part(id, &format!("mention-{target}")), label.clone())
-                    .wrap()
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.timeline_page.open_session = Some(target);
-                    })),
-            );
-        }
-        form = form
-            .child(kit::gap(M))
-            .child(kit::field("Mentioned in", None, None, links));
-    }
     // Place after: the event before this one, in a picker of every other event.
     let before = index
         .checked_sub(1)
@@ -639,7 +587,7 @@ fn form(
         .place_refused(id)
         .map(SharedString::from);
     let before = before.map_or(Place::Start, Place::After);
-    form = form.child(kit::gap(M)).child(kit::field(
+    let after = kit::field(
         "Place after",
         None,
         refused,
@@ -656,6 +604,54 @@ fn form(
             apply(root, &owner, action, cx);
             kit::Answer::Took
         }),
-    ));
+    );
+    form = form.child(where_field).child(pair(session, after));
+    if !event.result.is_empty() {
+        let open = event.run.is_some() && event.run == root.app.timeline_page.open_run;
+        form = form.child(kit::field(
+            "From the run",
+            None,
+            None,
+            kit::body_text(crate::timeline::played_fight_summary(event, open)),
+        ));
+    }
+    form = form.child(notes);
+    // Checks are offered on the form before the DM chooses a table.
+    if with_checks {
+        form = form.child(checks::render(root, id, index, &length, starts, window, cx));
+    } else {
+        form = form.children(checks::result_message(
+            root,
+            checks::Host::Timeline,
+            id,
+            &super::detail_scope(),
+            cx,
+        ));
+    }
+    let book = &root.app.timeline;
+    let event = &book.events()[index];
+    for (label, value) in &event.extra {
+        if let (Some(label), Some(value)) = (label.as_str(), value.as_str()) {
+            form = form.child(kit::text(Type::Body, c.muted, format!("{label}: {value}")));
+        }
+    }
+    // The session notes that mention it.
+    let mentions = root.app.sessions.mentioning(id);
+    if !mentions.is_empty() {
+        let mut links = kit::v_flex().items_start();
+        for (target, label) in mentions {
+            let target = *target;
+            links = links.child(
+                kit::Link::new(part(id, &format!("mention-{target}")), label.clone())
+                    .wrap()
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app.timeline_page.open_session = Some(target);
+                    })),
+            );
+        }
+        form = form
+            .child(kit::gap(M))
+            .child(kit::field("Mentioned in", None, None, links));
+    }
     form.into_any_element()
 }

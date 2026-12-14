@@ -1,9 +1,9 @@
 //! The Due tile, `Due`: the trackers' Due list (`trackers::view::due_rows`), the notices Trackers
 //! shows, in its order. Each notice is one of the contract's rows (`tile::rows`), by its
-//! reference (`NoticeRef`): its words, up to three lines, then its proposed changes in muted
+//! reference (`NoticeRef`): its words, up to two lines, then its proposed changes in muted
 //! `Small`. Enter or a press on the row opens that notice in Trackers. Only its `Done` button
-//! applies the changes the DM ticked in Trackers. `Dismiss` is the row's second act
-//! (`tile::Aside`), outside the row's ring, and Delete while the row has the keyboard. Both go
+//! applies the changes the DM ticked in Trackers. `Dismiss` is inside its row or in the row menu
+//! in a narrow tile. Delete does the same while the row has the keyboard. Both go
 //! through the trackers' own presses (`Trackers::press_done`, `press_dismiss`), so their result
 //! and its Undo are the trackers' one kept result, in the shared footer while the newest act is
 //! on a notice (`super::trackers_footer`). With nothing due: `Nothing is due`.
@@ -20,7 +20,7 @@ use crate::gui::theme::{S, Type, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{ActOn, Asker, DueRow};
-use gpui::{Context, IntoElement, ParentElement, Pixels, Styled, Window, div};
+use gpui::{Context, IntoElement, ParentElement, Pixels, Styled, Window};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -28,7 +28,7 @@ use std::sync::Arc;
 pub(crate) const NOTHING_DUE: &str = "Nothing is due";
 
 /// A notice's words show on at most this many lines; the rest is in its hover.
-const WORD_LINES: usize = 3;
+const WORD_LINES: usize = 2;
 
 crate::view_state! {
     /// What the Due tile keeps from frame to frame: the Due list, by the trackers' revision.
@@ -45,8 +45,10 @@ impl super::super::ViewState for Memo<Revision, Arc<DueList>> {}
 /// notice's reference, with an act and a second act), and whether the trackers' newest act is on a notice (then its result is in this tile).
 pub(crate) struct DueList {
     rows: Vec<DueRow>,
-    list: RowList,
-    has_changes: bool,
+    wide: RowList,
+    narrow: RowList,
+    paused: bool,
+    has_details: bool,
     owns_newest: bool,
 }
 
@@ -58,13 +60,35 @@ fn row_key(notice: &NoticeRef) -> String {
     }
 }
 
-/// Each notice opens for reading. Done and Dismiss are separate controls.
-const PARTS: RowParts = RowParts {
-    act: true,
-    link: true,
-    asides: 1,
-    menu: false,
-};
+fn parts(row: &DueRow, narrow: bool) -> RowParts {
+    let checks = !row.parts.checks.is_empty();
+    let group = row.notice.days.len() > 1;
+    RowParts {
+        act: true,
+        link: checks || !row.parts.rolls.is_empty() || !row.parts.other_results.is_empty(),
+        asides: u8::from(group || checks),
+        menu: group || (checks && narrow),
+    }
+}
+
+/// A paused clock adds a warning row. Other notices keep their own stable identities.
+fn row_list(rows: &[DueRow], paused: bool, narrow: bool) -> RowList {
+    let warning = paused.then(|| {
+        (
+            "clock".to_owned(),
+            RowParts {
+                link: true,
+                ..RowParts::default()
+            },
+        )
+    });
+    RowList::inside(
+        warning.into_iter().chain(
+            rows.iter()
+                .map(|row| (row_key(&row.notice.id), parts(row, narrow))),
+        ),
+    )
+}
 
 /// The Due list, from the tile's kept work while the trackers did not change.
 fn list(
@@ -82,9 +106,12 @@ fn list(
         .list
         .get_or(revision, || {
             let rows = crate::trackers::view::due_rows(trackers);
+            let paused = trackers.state.clock_not_read.is_some();
             Arc::new(DueList {
-                list: RowList::new(rows.iter().map(|row| (row_key(&row.notice.id), PARTS))),
-                has_changes: rows.iter().any(|row| !row.parts.checks.is_empty()),
+                wide: row_list(&rows, paused, false),
+                narrow: row_list(&rows, paused, true),
+                paused,
+                has_details: paused || rows.iter().any(|row| parts(row, false).link),
                 rows,
                 owns_newest: trackers.newest_on() == Some(ActOn::Notice),
             })
@@ -101,19 +128,20 @@ pub(super) fn owns_newest(
     list(root, key, cx).owns_newest
 }
 
-/// Fit as much of the message as possible above its actions. A very short
-/// tile keeps one line of text and can scroll to its last control.
-fn row_height(room: &Room, has_changes: bool) -> (Pixels, usize) {
-    let mut fixed = S + crate::gui::theme::Density::Read.control();
-    if has_changes {
-        fixed += Type::Small.line_px();
-    }
-    let available = room.body_height - fixed - room.aside_height().unwrap_or_default();
+/// The uniform list holds two lines of text (the summary counts as one)
+/// and one link when needed. A short tile can still scroll to every control.
+fn row_height(room: &Room, has_details: bool) -> (Pixels, usize) {
+    let fixed = S + if has_details {
+        crate::gui::theme::Density::Read.control()
+    } else {
+        gpui::px(0.)
+    };
     let line = Type::Body.line_px();
-    let lines = (1..=WORD_LINES)
-        .rev()
-        .find(|&lines| line * lines as f32 <= available)
-        .unwrap_or(1);
+    let lines = if room.body_height >= fixed + line * WORD_LINES as f32 {
+        WORD_LINES
+    } else {
+        1
+    };
     (fixed + line * lines as f32, lines)
 }
 
@@ -127,34 +155,58 @@ pub(super) fn view(
     if let Some(fault) = super::trackers_fault(&root.app.trackers) {
         return View::body(Body::Missing {
             words: fault,
-            next: None,
+            next: Some(super::TRACKERS_REPAIR.into()),
         });
     }
     let list = list(root, &room.key, cx);
-    if list.rows.is_empty() {
+    if list.rows.is_empty() && !list.paused {
         return View::body(Body::Empty {
             words: NOTHING_DUE.into(),
             action: None,
         });
     }
-    let rows = list.list.clone();
+    let narrow = room.narrow();
+    let rows = if narrow {
+        list.narrow.clone()
+    } else {
+        list.wide.clone()
+    };
     // Each press carries the owner the rows were drawn for (`trackers::view::Asker`).
     let from = root.app.trackers.asker(super::asked_in(&room.key));
     let revision = root.app.trackers.revision();
-    let (height, lines) = row_height(room, list.has_changes);
+    let (height, lines) = row_height(room, list.has_details);
     View::body(tile::rows(
         root,
         room,
         rows,
         height,
         move |root, at, controls, _, cx| {
+            let Some(index) = at.checked_sub(usize::from(list.paused)) else {
+                let open: tile::RowAct = Rc::new(move |root, _, cx| {
+                    crate::gui::pages::trackers::show(root, None);
+                    cx.notify();
+                });
+                return RowContent {
+                    name: "Day notices paused".into(),
+                    hover: root.app.trackers.state.clock_not_read.clone(),
+                    content: kit::v_flex()
+                        .w_full()
+                        .child(kit::body_text("Day notices paused"))
+                        .children(controls.link("Open Trackers", None, open.clone(), cx))
+                        .into_any_element(),
+                    act: open,
+                    button: None,
+                    menu: None,
+                    asides: Vec::new(),
+                };
+            };
             row(
                 &root.app.trackers,
-                list.rows.get(at),
+                &list.rows[index],
                 &from,
                 controls,
                 revision,
-                lines,
+                (narrow, lines),
                 cx,
             )
         },
@@ -166,25 +218,15 @@ pub(super) fn view(
 /// The row and its link open the same notice with its rolls and checks.
 fn row(
     trackers: &crate::trackers::Trackers,
-    due: Option<&DueRow>,
+    due: &DueRow,
     from: &Asker,
     controls: &RowControls,
     revision: Revision,
-    lines: usize,
+    (narrow, lines): (bool, usize),
     cx: &mut Context<SplatRoot>,
 ) -> RowContent {
     let c = colors();
-    let Some(due) = due else {
-        return RowContent {
-            name: String::new(),
-            hover: None,
-            content: div().into_any_element(),
-            act: Rc::new(|_, _, _| {}),
-            button: None,
-            asides: Vec::new(),
-            menu: None,
-        };
-    };
+    let controls_shown = parts(due, narrow);
     let parts = &due.parts;
     // Ticks can change without a new ledger revision. Read them when drawing
     // the visible row, just as Done does when pressed.
@@ -194,7 +236,9 @@ fn row(
             selected.push(change.as_str());
         }
     }
-    let changes = if parts.checks.is_empty() {
+    // In a short tile keep the notice and its link whole. The link opens
+    // the complete changes and lets the DM adjust them before pressing Done.
+    let changes = if parts.checks.is_empty() || lines < 2 {
         None
     } else if selected.is_empty() {
         Some("Done applies no changes".to_owned())
@@ -208,7 +252,10 @@ fn row(
             cx.notify();
         }
     });
-    let read = controls.link("Read notice", None, open.clone(), cx);
+    let read = controls_shown
+        .link
+        .then(|| controls.link("Open in Trackers", None, open.clone(), cx))
+        .flatten();
     let content = kit::v_flex()
         .min_w_0()
         .w_full()
@@ -216,7 +263,7 @@ fn row(
             Type::Body,
             c.text,
             parts.words.clone(),
-            lines,
+            lines.saturating_sub(usize::from(changes.is_some())).max(1),
         ))
         .when_some(changes, |content, changes| {
             content.child(kit::text::one_line(Type::Small, c.muted, changes))
@@ -225,6 +272,55 @@ fn row(
     let (done, ticks) = (due.notice.clone(), parts.ticks.clone());
     let dismissed = due.notice.clone();
     let (done_in, dismissed_in) = (from.clone(), from.clone());
+    let dismiss: tile::RowAct = Rc::new(move |root, _, cx| {
+        root.app
+            .trackers
+            .press_dismiss(&dismissed, dismissed_in.clone());
+        cx.notify();
+    });
+    let checks = !parts.checks.is_empty();
+    let menu = controls_shown.menu.then(|| {
+        let mut choices = Vec::new();
+        if checks {
+            choices.push(tile::MenuChoice {
+                label: "Dismiss".to_owned(),
+                blocked: None,
+                rule_before: false,
+                act: dismiss.clone(),
+            });
+        }
+        if due.notice.days.len() > 1 {
+            let (all, by) = (due.notice.clone(), from.clone());
+            choices.push(tile::MenuChoice {
+                label: "Dismiss all".to_owned(),
+                blocked: None,
+                rule_before: false,
+                act: Rc::new(move |root, _, cx| {
+                    root.app.trackers.press_in_view(
+                        crate::trackers::view::Act::DismissAll(all.clone()),
+                        by.clone(),
+                    );
+                    cx.notify();
+                }),
+            });
+        }
+        tile::RowMenu { choices }
+    });
+    let asides = (controls_shown.asides > 0)
+        .then(|| Aside {
+            label: if menu.is_some() { "" } else { "Dismiss" },
+            icon: menu.is_some().then_some(crate::gui::icons::EXPAND),
+            name: if menu.is_some() {
+                format!("More actions for {}", parts.short)
+            } else {
+                format!("Dismiss {} without applying changes", parts.short)
+            },
+            key: checks.then_some("delete"),
+            blocked: None,
+            act: dismiss,
+        })
+        .into_iter()
+        .collect();
     RowContent {
         name: format!("Read notice: {}", parts.short),
         hover: Some(parts.words.clone()),
@@ -232,26 +328,16 @@ fn row(
         act: open,
         button: Some(tile::RowButton {
             label: parts.finish.clone().into(),
+            icon: None,
+            hint: None,
             name: parts.done_name.clone(),
             act: Rc::new(move |root, _, cx| {
                 root.app.trackers.press_done(&done, &ticks, done_in.clone());
                 cx.notify();
             }),
         }),
-        menu: None,
-        asides: vec![Aside {
-            label: "Dismiss",
-            icon: None,
-            name: format!("Dismiss: {}", parts.short),
-            key: Some("delete"),
-            blocked: None,
-            act: Rc::new(move |root, _, cx| {
-                root.app
-                    .trackers
-                    .press_dismiss(&dismissed, dismissed_in.clone());
-                cx.notify();
-            }),
-        }],
+        menu,
+        asides,
     }
 }
 

@@ -38,7 +38,7 @@ pub(crate) fn forward(
     step(root, Step::Forward, window, cx);
 }
 
-/// One step of the window's history, by key, side button or the Library's Back button. Nothing
+/// One step of the window's history, by key, side button or the rail arrows. Nothing
 /// while a dialog or a menu is open, except the Library reader’s own actions.
 pub(crate) fn step(
     root: &mut SplatRoot,
@@ -61,6 +61,10 @@ fn navigate(
         return;
     }
     if root.places.go(step, choice, &mut root.app) {
+        if root.app.page == crate::Page::Party && root.places.on_sheet() {
+            crate::gui::pages::party::show_selected(root);
+            root.pages.party.members.reset();
+        }
         cx.notify();
     }
 }
@@ -76,16 +80,17 @@ pub(crate) fn history(
     window: &Window,
     cx: &Context<SplatRoot>,
 ) -> impl IntoElement {
+    let in_lookup = crate::gui::pages::lookup::has_keyboard(root, window, cx);
     kit::h_flex()
         .flex_none()
         .children([Step::Back, Step::Forward].map(|step| {
-            let (id, menu, icon, name, hint, empty) = match step {
+            let (id, menu, icon, name, key, empty) = match step {
                 Step::Back => (
                     "nav-back",
                     "nav-back-menu",
                     icons::HISTORY_BACK,
                     "Go back",
-                    "Back (Alt+Left) · Right-click for earlier visits.",
+                    "Alt+Left",
                     "Back · No earlier visit.",
                 ),
                 Step::Forward => (
@@ -93,11 +98,28 @@ pub(crate) fn history(
                     "nav-forward-menu",
                     icons::phosphor::ARROW_RIGHT,
                     "Go forward",
-                    "Forward (Alt+Right) · Right-click for later visits.",
+                    "Alt+Right",
                     "Forward · No later visit.",
                 ),
             };
-            let available = root.places.destination(step, &mut root.app).is_some();
+            let destination = root.places.destination(step, &mut root.app);
+            let available = destination.is_some();
+            let hint = destination.map_or_else(
+                || empty.to_owned(),
+                |place| {
+                    let (title, page) = place.label(&mut root.app);
+                    let where_to =
+                        page.map_or_else(|| title.clone(), |page| format!("{page} · {title}"));
+                    let chord = if in_lookup {
+                        String::new()
+                    } else {
+                        format!(" ({key})")
+                    };
+                    format!(
+                        "{name} to {where_to}{chord}. Right-click or press Shift+F10 for visits."
+                    )
+                },
+            );
             let go = |choice: Option<(usize, Place)>| {
                 cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
                     navigate(root, step, choice.as_ref(), window, cx);
@@ -132,14 +154,32 @@ pub(crate) fn history(
             }
             let mut layer = kit::LayerMenu::new(menu.into());
             let visits: Vec<_> = root.places.visits(step, &mut root.app).collect();
-            for (offset, visit) in visits {
-                let (title, page) = visit.label(&mut root.app);
-                let mut item = kit::MenuItem::keyed(format!("{offset}:{title}"), title)
+            let labels: Vec<_> = visits
+                .iter()
+                .map(|(_, visit)| visit.label(&mut root.app))
+                .collect();
+            let mut counts = std::collections::HashMap::new();
+            for label in &labels {
+                *counts.entry(label).or_insert(0usize) += 1;
+            }
+            let mut previous = None;
+            for ((offset, visit), label) in visits.into_iter().zip(&labels) {
+                let (title, page) = label;
+                let mut item = kit::MenuItem::keyed(format!("{offset}:{title}"), title.clone())
                     .one_line()
                     .on_click(go(Some((offset, visit.clone()))));
-                if let Some(page) = page {
-                    item = item.key(page);
+                if let Some(page) = *page {
+                    item = item.accessible_name(format!("{title} · {page}"));
+                    if previous != Some(page) {
+                        item = item.heading_before(page);
+                    }
+                    if counts[label] > 1
+                        && let Some(source) = visit.source(&root.app)
+                    {
+                        item = item.detail(source);
+                    }
                 }
+                previous = *page;
                 layer = layer.item(item);
             }
             trigger.child(kit::layer::in_window(layer))

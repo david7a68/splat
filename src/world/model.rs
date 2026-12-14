@@ -184,10 +184,8 @@ pub struct LogFieldView {
 /// The join form of an NPC with no stat block, while a run is open.
 pub struct JoinView {
     pub title: String,
-    /// The stat block chosen, by its place and name.
+    /// The stat block chosen, by its place and name with source.
     pub stat_block: Option<(usize, String)>,
-    pub search: String,
-    pub matches: Vec<(usize, String)>,
     /// `Save this as their stat block`, when the form may save it.
     pub save: Option<bool>,
     pub sides: Vec<String>,
@@ -198,9 +196,7 @@ pub struct JoinView {
 /// A press in the join form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JoinAct {
-    Search(String),
     Choose(usize),
-    ChangeStatBlock,
     Save(bool),
     Side(String),
     Initiative(String),
@@ -270,7 +266,7 @@ impl Reader {
                     }
                     ReaderResult::FileRename(owner, rename) => {
                         let holds = read(campaign.path.join(&owner.path)).is_ok_and(|text| {
-                            splat::content::file_id(&text).whole() == Some(owner.id)
+                            super::texts::file_id(&owner.path, &text) == Some(owner.id)
                                 && rename.holds(&campaign.path, &text)
                         });
                         rename.links_read_again();
@@ -297,6 +293,11 @@ impl Reader {
         }
     }
 
+    /// Title actions and roll table controls use the same permission, also during draft review.
+    pub fn can_log(&self, item: &Item, index: &ContentIndex, campaign: &Campaign) -> bool {
+        edit::editable(item, index) && !self.editing(item.entry.id, campaign)
+    }
+
     /// The title line's words and actions.
     pub fn title_facts(
         &self,
@@ -310,7 +311,7 @@ impl Reader {
             |reading| reading.title.clone(),
         );
         let editing = campaign.is_some_and(|campaign| self.editing(id, campaign));
-        let add_log = campaign.is_some() && edit::editable(item, index) && !editing;
+        let add_log = campaign.is_some_and(|campaign| self.can_log(item, index, campaign));
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
         let kind = ReaderStatus::of(item, index, campaign.is_some()).kind_words(item, duplicate);
         let kind_line = if self.compact && campaign.is_some() && duplicate {
@@ -396,10 +397,22 @@ impl Reader {
         index: &ContentIndex,
         campaign: Option<&Campaign>,
     ) -> Option<Nav> {
-        let facts = self.title_facts(item, index, campaign);
-        let campaign = campaign.filter(|_| facts.add_log)?;
+        let campaign = campaign.filter(|campaign| self.can_log(item, index, campaign))?;
         match act {
             crate::roll_table::TableAct::Log(words) => {
+                if self
+                    .held
+                    .log_fields
+                    .get(&(campaign.id, item.entry.id))
+                    .is_some_and(|open| {
+                        !open.field.words.trim().is_empty()
+                            || matches!(open.source, LogSource::Reminder(_))
+                    })
+                {
+                    self.error =
+                        Some("Finish or discard the open Log line before adding this roll.".into());
+                    return None;
+                }
                 self.open_log(campaign.id, item.entry.id, &item.entry.name, &words);
                 None
             }
@@ -1250,7 +1263,14 @@ impl Reader {
             self.held.log_fields.remove(&key);
             return None;
         }
+        let origin = self.held.log_fields.get(&key)?.from;
         let go = self.add_log_line(campaign, item, &words)?;
+        if let Some(show) = origin {
+            return Some(Nav::Return {
+                changed: item.entry.id,
+                show,
+            });
+        }
         self.settle(go)
     }
 
@@ -1315,17 +1335,10 @@ impl Reader {
         let can_save = campaign.is_some() && item.is_private();
         Some(JoinView {
             title: format!("Add {} to the fight", item.entry.name),
-            stat_block: stat_block.map(|at| (at, index.items[at].entry.name.clone())),
-            search: adding.search.clone(),
-            matches: if stat_block.is_none() {
-                index
-                    .creatures_matching(&adding.search, 5)
-                    .into_iter()
-                    .map(|at| (at, index.items[at].entry.name.clone()))
-                    .collect()
-            } else {
-                Vec::new()
-            },
+            stat_block: stat_block.map(|at| {
+                let chosen = &index.items[at];
+                (at, format!("{} · {}", chosen.entry.name, chosen.owner))
+            }),
             save: (can_save && creature(&item.entry).is_none()).then_some(adding.save),
             sides: sides.clone(),
             side: adding.side.clone(),
@@ -1345,13 +1358,7 @@ impl Reader {
         let owner = (self.run_owner, item.entry.id);
         let adding = self.adding.get_mut(&owner)?;
         match act {
-            JoinAct::Search(words) => adding.search = words,
             JoinAct::Choose(at) => adding.stat_block = Some(index.items[at].entry.id),
-            JoinAct::ChangeStatBlock => {
-                if let Some(at) = adding.stat_block.take().and_then(|id| index.position(id)) {
-                    adding.search = index.items[at].entry.name.clone();
-                }
-            }
             JoinAct::Save(save) => adding.save = save,
             JoinAct::Side(side) => adding.side = side,
             JoinAct::Initiative(words) => adding.initiative = words,
@@ -1390,9 +1397,15 @@ impl Reader {
                             });
                             self.kept = None;
                         }
-                        Err(error) => self.error = Some(error),
+                        Err(error) => {
+                            self.error = Some(format!(
+                                "{error} To add without saving, clear “Save this as their stat block” and try again."
+                            ));
+                            return None;
+                        }
                     }
                 }
+                self.error = None;
                 let group = npc_group(&item.entry, stat_block, &side);
                 self.adding.remove(&owner);
                 return self.settle(Go::Join(Join {
@@ -1430,6 +1443,18 @@ impl Reader {
         campaign: &Campaign,
     ) -> (Option<Nav>, Option<Effect>) {
         let effect = match &press.id {
+            FooterAct::CopyKeptLinks => press
+                .ticket
+                .as_ref()
+                .and_then(|ticket| self.held.results.get_by(ticket))
+                .and_then(|shown| match shown.value() {
+                    ReaderResult::FileRename(owner, rename) if owner.campaign == campaign.id => {
+                        Some(Effect::Copy(crate::link_rename::kept_words(
+                            rename.links.kept(),
+                        )))
+                    }
+                    _ => None,
+                }),
             FooterAct::GoneCopy(id) => self
                 .held
                 .gone_log_lines
@@ -1465,7 +1490,25 @@ impl Reader {
         campaign: &Campaign,
     ) -> Option<Nav> {
         let go = match press.id {
-            FooterAct::Undo => self.undo_result(press.ticket?, open, campaign),
+            FooterAct::Undo => {
+                let ticket = press.ticket?;
+                let shown = self.held.results.get_by(&ticket)?;
+                if let ReaderResult::FileRename(owner, _) = shown.value() {
+                    let Go::Reload(id) = self.undo_result(ticket, Some(owner.id), campaign)? else {
+                        return None;
+                    };
+                    return Some(Nav::Renamed(id));
+                }
+                if let Some(show) = open
+                    && let ReaderResult::Change(owner, change) = shown.value()
+                    && change.kind == ChangeKind::LogAndClear(Some(show))
+                {
+                    let changed = owner.id;
+                    self.undo_result(ticket, Some(changed), campaign)?;
+                    return Some(Nav::Return { changed, show });
+                }
+                self.undo_result(ticket, open, campaign)
+            }
             FooterAct::GoneDismiss(id) => {
                 self.dismiss_gone_log(id);
                 None

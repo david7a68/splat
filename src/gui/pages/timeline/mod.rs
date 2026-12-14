@@ -22,7 +22,7 @@ use crate::gui::theme::{
     colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{ADD_KINDS, FILTERS};
+use crate::timeline::page::{ADD_KINDS, FILTERS, ListAct};
 use crate::timeline::{Kind, kind_icon};
 use crate::{Page, timeline};
 use gpui::{
@@ -46,8 +46,11 @@ pub struct State {
     notes: notes::State,
     /// The open event's form's scroll.
     pub(crate) form: ScrollHandle,
-    /// The form's `Link text` section is open.
-    pub(crate) link_open: bool,
+    /// The previous list and its filters, for keeping the same neighbourhood on a filter change.
+    last_list: Option<(
+        timeline::page::Filters,
+        std::sync::Arc<timeline::page::ListView>,
+    )>,
     /// The open event's column and its title line, as the last frame laid them out: their
     /// heights, for whether the title line scrolls with the form (`detail::render`).
     pub(crate) detail_room: std::rc::Rc<std::cell::Cell<(Pixels, Pixels)>>,
@@ -64,6 +67,61 @@ struct Comparison {
     // approving a different one on mouse-up.
     sequence: u64,
     texts: Result<timeline::Compared, String>,
+}
+
+const DETAIL_KEYS: &[kit::KeyRow<()>] = &[kit::KeyRow::new(
+    (),
+    &[kit::Chord::Plain("escape")],
+    "Close event details",
+)];
+
+pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
+    vec![
+        kit::key_table::Section::in_mode("On Timeline", "an event is open", DETAIL_KEYS),
+        kit::key_table::Section::in_mode(
+            "In the event list",
+            "an event row has the keyboard",
+            kit::key_list::ORDER_KEYS,
+        ),
+    ]
+}
+
+fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    root.app.timeline_page.select(None);
+    let focus = root.pages.timeline.list.focus_handle(cx, true);
+    window.focus(&focus, cx);
+    cx.notify();
+}
+
+fn copy_label(kind: Kind) -> &'static str {
+    if kind == Kind::Day {
+        "Copy link · Splat only"
+    } else {
+        "Copy link"
+    }
+}
+
+fn copy_done(kind: Kind) -> &'static str {
+    if kind == Kind::Day {
+        "Link copied · Splat only"
+    } else {
+        "Link copied"
+    }
+}
+
+fn copy_link(root: &mut SplatRoot, id: &str, link: &str, cx: &mut Context<SplatRoot>) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.to_owned()));
+    root.app.timeline_page.copied = Some((id.to_owned(), std::time::Instant::now()));
+    root.ctx.request_repaint_after(detail::COPIED_FOR);
+    cx.notify();
+}
+
+fn copied(root: &SplatRoot, id: &str) -> bool {
+    root.app
+        .timeline_page
+        .copied
+        .as_ref()
+        .is_some_and(|(event, at)| event == id && at.elapsed() < detail::COPIED_FOR)
 }
 
 /// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): save the Timeline now.
@@ -155,6 +213,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let page = &mut app.timeline_page;
         // Only a real change: the first show can already have an event to reveal.
         if page.campaign.is_some_and(|old| old != campaign) {
+            root.pages.timeline.last_list = None;
             *page = timeline::page::TimelinePage {
                 open_run: page.open_run,
                 plan_names: std::mem::take(&mut page.plan_names),
@@ -198,6 +257,18 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .flex()
         .flex_col()
         .size_full()
+        // A field can use Escape first, for example to clear a search.
+        .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
+            let key = &event.keystroke;
+            let ctrl = key.modifiers.secondary(cx);
+            if kit::key_table::find(DETAIL_KEYS, &key.key, key.modifiers, ctrl).is_some()
+                && root.app.timeline_page.selected.is_some()
+                && !root.modal_open(window, cx)
+            {
+                close_details(root, window, cx);
+                cx.stop_propagation();
+            }
+        }))
         .child(header);
     // The buttons and the two columns must use the same read of the file.
     let compared = (root.app.timeline.conflict() && root.app.timeline.unreadable().is_none())
@@ -211,6 +282,27 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         }
     }
     page = page.child(add_strip(root, page_width, window, cx));
+    if root.app.timeline_page.before_add.is_some() {
+        page = page.child(
+            kit::h_flex()
+                .gap(S)
+                .child(kit::secondary_text(
+                    "Filters changed to show the new event.",
+                ))
+                .child(
+                    kit::link("timeline-restore-filters", "Restore filters").on_click(
+                        kit::clicked(cx, |root| {
+                            let page = &mut root.app.timeline_page;
+                            if let Some((filter, search, session)) = page.before_add.take() {
+                                page.filter = filter;
+                                page.search = search;
+                                page.session = session;
+                            }
+                        }),
+                    ),
+                ),
+        );
+    }
     if let Some(words) = root.app.timeline_page.dated.clone() {
         let notice = Notice::warning(timeline::page::as_sentence(&words))
             .choice(Choice::new(MessageChoice::Choice("Play this one"), ()));
@@ -245,12 +337,13 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             Some(start),
         );
         let scope = list_scope();
-        let footer = list_footer(root, None, &scope, cx);
+        let (footer, _) = footers(root, None, cx);
         return page
             .child(pane(
                 "timeline-empty",
                 &scope,
                 body.into_any_element(),
+                None,
                 footer,
             ))
             .into_any_element();
@@ -278,7 +371,8 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .sessions
         .expire_event_link_undo(true, &root.app.timeline);
     if narrow && let Some(id) = open.as_deref() {
-        let back = kit::Button::quiet("timeline-back", "All events")
+        let back = kit::Button::quiet("timeline-back", "Events")
+            .name("All events")
             .icon(icons::HISTORY_BACK)
             .line_start()
             .density(Density::Read)
@@ -288,13 +382,15 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let form = detail::render(root, id, page_width, window, cx);
         // Narrow, the open event's pane holds the list's footer: one scope.
         let scope = detail_scope();
-        let footer = list_footer(root, Some(id), &scope, cx);
+        let (list, mut footer) = footers(root, Some(id), cx);
+        footer.extend(notes::footer(root, id, window, cx));
+        footer.extend(list);
         return page
             .child(kit::h_flex().pl(back.hang()).child(back))
-            .child(pane("timeline-detail-pane", &scope, form, footer))
+            .child(pane("timeline-detail-pane", &scope, form, None, footer))
             .into_any_element();
     }
-    let content = page_width.min(LIST_MEASURE + detail_width(page_width));
+    let content = page_width.min(LIST_MEASURE + S + detail_width(page_width));
     let column = detail_column(page_width);
     let width = column.width(content, cx);
     let list_width = if open.is_some() {
@@ -304,8 +400,9 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     let body = list::render(root, list_width, cx);
     let scope = list_scope();
-    let footer = list_footer(root, open.as_deref(), &scope, cx);
-    let list = pane("timeline-list-pane", &scope, body, footer);
+    let (footer, mut event_footer) = footers(root, open.as_deref(), cx);
+    let height = list::height(root.app.timeline_page.view(&root.app.timeline).rows.len());
+    let list = pane("timeline-list-pane", &scope, body, height, footer);
     if narrow {
         return page.child(list).into_any_element();
     }
@@ -317,13 +414,19 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     // The two columns share the list's measure and the detail's natural width. Dragging
     // the detail wider takes room from the list.
     let form = detail::render(root, &id, width - L - HAIRLINE_WIDTH, window, cx);
-    let detail = detail_scope()
-        .surface(div())
+    event_footer.extend(notes::footer(root, &id, window, cx));
+    let detail = kit::v_flex()
         .size_full()
         .pl(L)
         .border_l(HAIRLINE_WIDTH)
         .border_color(colors().hairline)
-        .child(form);
+        .child(pane(
+            "timeline-detail-pane",
+            &detail_scope(),
+            form,
+            None,
+            event_footer,
+        ));
     page.child(
         kit::flex_row()
             .flex_1()
@@ -355,6 +458,7 @@ fn pane(
     id: &'static str,
     scope: &kit::UndoScope,
     body: AnyElement,
+    body_height: Option<Pixels>,
     footer: Vec<AnyElement>,
 ) -> impl IntoElement {
     scope
@@ -364,7 +468,13 @@ fn pane(
         .flex_1()
         .min_h_0()
         .h_full()
-        .child(div().flex_1().min_h_0().child(body))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .when_some(body_height, |area, height| area.max_h(height))
+                .child(body),
+        )
         .when(!footer.is_empty(), |pane| {
             pane.child(
                 kit::v_flex()
@@ -378,14 +488,13 @@ fn pane(
         })
 }
 
-/// The list's footer (`TimelinePage::list_messages`): the link update after a rename and its
-/// Undo, the open event's rest ruling, the file's notices, a removal and an add.
-fn list_footer(
+/// Put results in the same keyboard scope as the controls that produced them.
+/// A deletion stays with the list, even if another event is open.
+fn footers(
     root: &mut SplatRoot,
     open: Option<&str>,
-    scope: &kit::UndoScope,
     cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
+) -> (Vec<AnyElement>, Vec<AnyElement>) {
     let app = &mut root.app;
     let offer = open.and_then(|id| app.sessions.shown_link_offer(&app.timeline, id));
     let frame = PaneFrame::new();
@@ -399,11 +508,38 @@ fn list_footer(
             offer.as_ref(),
         )
         .into_plain();
-    let open = open.map(str::to_owned);
-    kit::messages::lines(
-        "timeline-footer",
-        scope,
-        lines,
+    let (mut list, mut event, mut older) = (Vec::new(), Vec::new(), Vec::new());
+    for line in lines {
+        let press = line.press_undo().or_else(|| line.press_choice(0));
+        let target = match press {
+            Some(press) => match press.id {
+                ListAct::UndoAdd | ListAct::UndoPlace => {
+                    let shown = press
+                        .ticket
+                        .as_ref()
+                        .and_then(|ticket| app.timeline.results.acts.get_by(ticket));
+                    let owner = shown.as_ref().map(|shown| shown.value().id());
+                    if owner.is_some() && owner == open {
+                        &mut event
+                    } else if open.is_some()
+                        || (press.id == ListAct::UndoAdd
+                            && owner.is_some_and(|id| !app.timeline.latest_add(id)))
+                    {
+                        &mut older
+                    } else {
+                        &mut list
+                    }
+                }
+                ListAct::UndoRemove | ListAct::File(_) => &mut list,
+                _ if open.is_some() => &mut event,
+                _ => &mut list,
+            },
+            None => &mut list,
+        };
+        target.push(line);
+    }
+    let handle = || {
+        let open = open.map(str::to_owned);
         kit::messages::handler(cx, move |root, press, _, cx| {
             let app = &mut root.app;
             let offer = open
@@ -412,12 +548,26 @@ fn list_footer(
             app.timeline_page
                 .footer_act(press, &mut app.timeline, &mut app.sessions, offer);
             cx.notify();
-        }),
-    )
+        })
+    };
+    let list_scope = if app.timeline_page.narrow && open.is_some() {
+        detail_scope()
+    } else {
+        list_scope()
+    };
+    let mut main = kit::messages::lines("timeline-footer", &list_scope, list, handle());
+    main.extend(kit::messages::older_lines(
+        "timeline-older",
+        &list_scope,
+        older,
+        handle(),
+    ));
+    let event = kit::messages::lines("timeline-event-footer", &detail_scope(), event, handle());
+    (main, event)
 }
 
 /// What stops the timeline from saving (`timeline::page::problems`): a file that cannot be read
-/// (`Read the file again`, and for a gone file `Save this timeline there again`), or a file that
+/// (`Try again`, and for a gone file `Save this timeline there again`), or a file that
 /// changed under the draft (`Overwrite with my timeline`, then `Reload and lose my timeline`).
 fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -438,7 +588,7 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
     );
     let message = if let Some(error) = book.unreadable() {
         let mut message = FaultMessage::new(&Unread(error.to_owned())).choice(Choice::new(
-            MessageChoice::Choice("Read the file again"),
+            MessageChoice::Choice("Try again"),
             Repair::ReadAgain,
         ));
         if book.gone() {
@@ -564,23 +714,33 @@ fn add_kind(root: &mut SplatRoot, kind: Kind) {
     app.timeline_page.record_added(id, &mut app.timeline);
 }
 
-/// A kind's word on the Add strip. A fight here is a Timeline event with no encounter, so its
-/// button says so; the plan's `Fight` picks an encounter.
+/// A fight records an event without starting combat. Rest actions also name their intent.
 fn add_word(kind: Kind) -> &'static str {
     if let Some(rest) = crate::rests::Rest::of_kind(kind) {
         return rest.record_label();
     }
-    match kind {
-        Kind::Encounter => "Fight event",
-        kind => kind.word(),
-    }
+    kind.word()
 }
 
-const ADD_TO: &str = "Add to";
+const ADD_TO: &str = "Next entry";
 const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0);
 
 /// Where the next manual entry goes. This belongs to Add even when the detail replaces the list.
 fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    if root.app.timeline_page.session_choices.is_empty() {
+        return kit::h_flex()
+            .gap(S)
+            .child(kit::secondary_text("No sessions yet"))
+            .child(
+                kit::Link::new("timeline-create-session", "New session…")
+                    .name("New session")
+                    .on_click(cx.listener(|root, _, _, cx| {
+                        root.app.sessions.gv_start_new_session();
+                        cx.notify();
+                    })),
+            )
+            .into_any_element();
+    }
     let current = root.app.sessions.timeline_destination();
     let mut new_events = kit::Picker::new(
         "timeline-new-events-session",
@@ -614,11 +774,11 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoEl
             cx.notify();
             kit::Answer::Took
         }))
+        .into_any_element()
 }
 
-/// The destination and one quiet button for each kind; blocked while the file must be repaired. Fight and
-/// Long rest stay on the line; when the line has no room for every kind, the rarer kinds share
-/// `More Add actions`.
+/// Day and Record long rest stay on the line. Use any remaining room before sharing
+/// `More actions for adding events`.
 fn add_strip(
     root: &mut SplatRoot,
     page_width: Pixels,
@@ -636,10 +796,9 @@ fn add_strip(
             SharedString::from(format!("timeline-add-{}", kind.word())),
             add_word(kind),
         )
-        .when(
-            page_width >= px(crate::design::tokens::READER_MEASURE),
-            |button| button.icon(kind_icon(kind)),
-        )
+        .when(crate::rests::Rest::of_kind(kind).is_none(), |button| {
+            button.icon(icons::ADD)
+        })
         .name(if let Some(rest) = crate::rests::Rest::of_kind(kind) {
             rest.record_label().to_owned()
         } else {
@@ -652,14 +811,47 @@ fn add_strip(
         .blocked(blocked);
         (kind, button)
     });
-    let destination_width =
-        kit::measure::width(window, Type::Small, ADD_TO) + S + DESTINATION_WIDTH;
+    let destination_width = if root.app.timeline_page.session_choices.is_empty() {
+        kit::measure::width(window, Type::Small, "No sessions yet")
+            + S
+            + kit::measure::width(window, Type::Body, "New session…")
+            + S
+    } else {
+        kit::measure::width(window, Type::Small, ADD_TO) + S + DESTINATION_WIDTH
+    };
     let buttons_width = buttons
         .iter()
         .fold(px(0.0), |sum, (_, button)| sum + button.width(window))
         + XS * (ADD_KINDS.len() - 1) as f32;
-    let fits = destination_width + M + buttons_width <= page_width;
-    let shown = |kind: &Kind| fits || matches!(kind, Kind::Encounter | Kind::LongRest);
+    let room = page_width - destination_width - M;
+    let fits = buttons_width <= room;
+    let more_width = kit::Button::quiet("timeline-add-more-button", "")
+        .icon(icons::EXPAND)
+        .density(Density::Read)
+        .width(window);
+    let mut remaining = room - more_width;
+    let mut visible = Vec::new();
+    for kind in [
+        Kind::Day,
+        Kind::LongRest,
+        Kind::Travel,
+        Kind::ShortRest,
+        Kind::Encounter,
+        Kind::Event,
+    ] {
+        let width = buttons
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .expect("every kind")
+            .1
+            .width(window)
+            + XS;
+        if fits || matches!(kind, Kind::Day | Kind::LongRest) || width <= remaining {
+            visible.push(kind);
+            remaining -= width;
+        }
+    }
+    let shown = |kind: &Kind| visible.contains(kind);
     let mut strip = kit::h_flex().gap(XS).flex_none().children(
         buttons
             .into_iter()
@@ -683,7 +875,7 @@ fn add_strip(
             "timeline-add-more",
             kit::Button::quiet("timeline-add-more-button", "")
                 .icon(icons::EXPAND)
-                .name("More Add actions")
+                .name("More actions for adding events")
                 .hint(hint)
                 .density(Density::Read),
         );
@@ -708,11 +900,12 @@ fn add_strip(
 
 /// Keep the two list filters together when they wrap below the kinds.
 fn filters(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     page_width: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let keys = list::keys(root);
     const SESSION_WIDTH: Pixels = px(150.0);
     let search_width = px(160.0).min(page_width - S - SESSION_WIDTH);
     let page = &root.app.timeline_page;
@@ -723,17 +916,20 @@ fn filters(
     let tabs = kit::Segmented::new("timeline-filter", FILTERS.map(|(_, words)| words), chosen)
         .on_select(cx.listener(|root, index: &usize, _, cx| {
             if let Some((filter, _)) = FILTERS.get(*index) {
+                root.app.timeline_page.before_add = None;
                 root.app.timeline_page.filter = *filter;
                 cx.notify();
             }
         }));
     let search = kit::TextField::new("timeline-search", page.search.clone())
         .search()
-        .placeholder("Search")
+        .clearable("timeline-clear", "Clear timeline search")
+        .placeholder("Find an event…")
         .name("Search the timeline")
         .width(search_width)
         .on_change(cx.listener(|root, words: &str, _, cx| {
             // A filter or a search changes the list, not the open event.
+            root.app.timeline_page.before_add = None;
             root.app.timeline_page.search = words.to_owned();
             cx.notify();
         }));
@@ -754,6 +950,7 @@ fn filters(
         },
     };
     let session = session.on_pick(|root, pick, _, cx| {
+        root.app.timeline_page.before_add = None;
         root.app.timeline_page.session = match pick {
             kit::Pick::Row(id) => Some(id),
             kit::Pick::Clear | kit::Pick::Create(_) => None,
@@ -761,8 +958,13 @@ fn filters(
         cx.notify();
         kit::Answer::Took
     });
-    let controls = kit::h_flex().gap(S).child(search).child(session);
-    if tabs.width(window) + L + search_width + S + SESSION_WIDTH <= page_width {
+    let choices = !page.session_choices.is_empty();
+    let controls = kit::h_flex()
+        .gap(S)
+        .child(keys.field(search, cx))
+        .children(choices.then_some(session));
+    let session_width = if choices { S + SESSION_WIDTH } else { px(0.0) };
+    if tabs.width(window) + L + search_width + session_width <= page_width {
         kit::h_flex()
             .gap(L)
             .child(tabs)

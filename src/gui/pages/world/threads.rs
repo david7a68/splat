@@ -16,6 +16,16 @@ type Key = (Uuid, Uuid, Uuid); // campaign, entry, session
 pub(super) struct Fields {
     drafts: BTreeMap<Key, String>,
     focus: Option<Key>,
+    copied: Option<kit::Copied<Key>>,
+}
+
+impl Fields {
+    pub(super) fn has_draft(&self, campaign: Uuid, id: Uuid) -> bool {
+        self.drafts
+            .range((campaign, id, Uuid::nil())..=(campaign, id, Uuid::max()))
+            .next()
+            .is_some()
+    }
 }
 
 impl super::State {
@@ -120,8 +130,7 @@ pub(super) fn render(
     if threads.is_none() && !has_pending {
         return None;
     }
-    let mut column =
-        kit::v_flex().child(kit::heading(kit::Heading::Section("Open threads"), false));
+    let mut column = kit::v_flex().child(kit::group_heading("Open threads", 0, false));
     for (&key, words) in pending {
         let (_, _, session) = key;
         let copy_id = format!("world-thread-copy-{campaign}-{id}-{session}");
@@ -131,11 +140,25 @@ pub(super) fn render(
             .gv_note_of(session)
             .map_or_else(|| "Unavailable session".to_owned(), |note| note.label());
         let text = words.clone();
-        let copy = kit::Button::secondary(gpui::ElementId::Name(copy_id.into()), "Copy thread")
-            .name(format!("Copy thread from {label}"))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-            }));
+        let copied = root
+            .pages
+            .world
+            .threads
+            .copied
+            .as_ref()
+            .and_then(kit::Copied::owner)
+            == Some(&key);
+        let copy = kit::Button::secondary(
+            gpui::ElementId::Name(copy_id.into()),
+            if copied { "Copied" } else { "Copy thread" },
+        )
+        .name(format!("Copy thread from {label}"))
+        .reserve_label("Copy thread")
+        .on_click(cx.listener(move |root, _, window, cx| {
+            root.pages.world.threads.copied =
+                Some(kit::Copied::write(key, text.clone(), window, cx));
+            cx.notify();
+        }));
         let discard = discard_thread(key, words, &label, cx);
         column = column
             .child(kit::secondary_text(format!("Draft · {label}")))
@@ -170,20 +193,30 @@ pub(super) fn render(
     for (at, thread) in open.iter().enumerate() {
         let target = thread.clone();
         column = column.child(
-            kit::flex_row()
-                .items_start()
-                .child(
-                    kit::Checkbox::new(("world-thread", at), "", false)
-                        .name(format!("Complete {}", thread.words))
-                        .on_click(act(cx, move |root, _, index, _, _| {
-                            change(root, index, key, Edit::Complete(target.clone()));
-                        })),
-                )
-                .child(kit::body_text(thread.words.clone()).flex_1().min_w_0()),
+            kit::Checkbox::new(("world-thread", at), thread.words.clone(), false)
+                .name(format!("Complete {}", thread.words))
+                .on_click(act(cx, move |root, _, index, _, _| {
+                    change(root, index, key, Edit::Complete(target.clone()));
+                })),
         );
     }
     if let Some(words) = root.pages.world.threads.drafts.get(&key) {
         let editor = format!("world-thread-{campaign}-{id}-{}", threads.session);
+        let link = index.link_to(at);
+        let untouched = words.trim().is_empty() || words.trim() == link;
+        let discard = if untouched {
+            let expected = words.clone();
+            kit::Button::quiet("world-thread-cancel", "Cancel")
+                .on_click(kit::clicked(cx, move |root| {
+                    let drafts = &mut root.pages.world.threads.drafts;
+                    if drafts.get(&key) == Some(&expected) {
+                        drafts.remove(&key);
+                    }
+                }))
+                .into_any_element()
+        } else {
+            discard_thread(key, words, &threads.label, cx).into_any_element()
+        };
         column = column
             .child(
                 kit::TextField::new(gpui::ElementId::Name(editor.into()), words.clone())
@@ -198,7 +231,14 @@ pub(super) fn render(
                     .on_enter(on_key(cx, move |root, _, index, _, _| {
                         add(root, index, key)
                     }))
-                    .on_escape(on_key(cx, |root, _, _, window, cx| {
+                    .on_escape(on_key(cx, move |root, _, _, window, cx| {
+                        let drafts = &mut root.pages.world.threads.drafts;
+                        if drafts
+                            .get(&key)
+                            .is_some_and(|s| s.trim().is_empty() || s.trim() == link)
+                        {
+                            drafts.remove(&key);
+                        }
                         window.focus(&root.focus, cx);
                     })),
             )
@@ -209,7 +249,7 @@ pub(super) fn render(
                         kit::Button::secondary("world-thread-save", "Save thread")
                             .on_click(act(cx, move |root, _, index, _, _| add(root, index, key))),
                     )
-                    .child(discard_thread(key, words, &threads.label, cx)),
+                    .child(discard),
             );
     } else {
         let link = index.link_to(at);
@@ -233,6 +273,7 @@ pub(super) fn render(
                         .threads
                         .drafts
                         .insert(key, format!("{link} "));
+                    root.pages.world.threads.copied = None;
                     root.pages.world.threads.focus = Some(key);
                 })),
         );

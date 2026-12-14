@@ -10,7 +10,7 @@ use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::gpui_facade::{EmbedFrom, PreviewContent};
 use gpui::{
     AnyElement, App, Context, ElementId, InputHandler as _, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder as _,
+    ParentElement, SharedString, Styled, Window, div,
 };
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use std::{collections::HashMap, sync::Arc};
@@ -29,8 +29,8 @@ pub(crate) struct State {
     /// The session note was drawn on the page. Only then can its Source button act.
     pub(super) page_visible: bool,
     previews: Memo<Revision, PreviewRows>,
-    /// Open once for each outside version. Typing closes the comparison so we
-    /// never align and measure the whole note on each keystroke.
+    /// The draft captured at Compare. Editing marks it stale without
+    /// aligning the whole note or moving the editor on each keystroke.
     comparison: Option<Comparison>,
     /// Each view searches its own session note independently.
     find: OwnedFind,
@@ -48,7 +48,9 @@ pub(crate) struct State {
 
 struct Comparison {
     seen_at: u64,
-    shown_at: Option<BodyRevision>,
+    shown_at: BodyRevision,
+    draft: Arc<str>,
+    max_height: gpui::Pixels,
 }
 
 /// A find bar belongs to one session's note in one view. Changing notes resets
@@ -400,42 +402,13 @@ pub(super) fn column(natural: gpui::Pixels) -> kit::EdgeColumn {
     .page_keeps(gpui::px(0.0))
 }
 
-/// Both searches stay with their own editor, but take up one row above
-/// the pair. A single editor keeps its bar inside its own column.
-#[derive(Default)]
-pub(super) struct SearchRow {
-    left_width: gpui::Pixels,
-    left: Option<AnyElement>,
-    main: Option<AnyElement>,
-}
-
-impl SearchRow {
-    pub(super) fn new(left_width: gpui::Pixels) -> Self {
-        Self {
-            left_width,
-            ..Self::default()
-        }
-    }
-
-    pub(super) fn render(self, start: gpui::Pixels, width: gpui::Pixels) -> Option<gpui::Div> {
-        (self.left.is_some() || self.main.is_some()).then(|| {
-            kit::flex_row()
-                .flex_none()
-                .gap(start - self.left_width)
-                .child(div().w(self.left_width).children(self.left))
-                .child(div().w(width).children(self.main))
-        })
-    }
-}
-
 pub(super) fn render(
     root: &mut SplatRoot,
     view: NoteView,
-    searches: Option<&mut SearchRow>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let (editor, note) = drawn_editor(root, view, searches, window, cx);
+    let (editor, note) = drawn_editor(root, view, window, cx);
     if view == NoteView::Page {
         root.pages.sessions.note.page_visible = note.is_some();
     }
@@ -449,8 +422,10 @@ pub(super) fn panel_editor(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<NoteText>) {
-    let (editor, handle) = drawn_editor(root, NoteView::Panel, None, window, cx);
-    (editor, handle.map(NoteText))
+    let (editor, handle) = drawn_editor(root, NoteView::Panel, window, cx);
+    // The warning, the two versions and the editable text share one width.
+    let frame = div().size_full().max_w(natural_frame_width()).child(editor);
+    (frame.into_any_element(), handle.map(NoteText))
 }
 
 /// Lookup indexes a session note by its file path, independent of session_id.
@@ -469,22 +444,43 @@ pub(crate) fn document(
 fn drawn_editor(
     root: &mut SplatRoot,
     view: NoteView,
-    searches: Option<&mut SearchRow>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<kit::NoteHandle>) {
     let session = root.app.sessions.gv_selected();
     let Some(mut now) = root.app.sessions.gv_note_snapshot() else {
-        let fault = kit::Message::new(kit::Tone::Error, "This note could not be opened.");
+        let name = root
+            .app
+            .sessions
+            .gv_selected_note()
+            .map_or_else(|| "the session".to_owned(), crate::sessions::Note::label);
+        let fault = kit::Message::new(
+            kit::Tone::Error,
+            format!("Splat could not open {name}. The file changed or is unreadable."),
+        )
+        .action(
+            kit::Button::secondary("retry-session-note", "Try again").on_click(kit::clicked(
+                cx,
+                move |root| {
+                    let sessions = &mut root.app.sessions;
+                    if sessions.gv_selected() == session && !sessions.gv_has_draft() {
+                        sessions.refresh();
+                        if sessions.gv_selected() == session {
+                            sessions.select(session);
+                        }
+                    }
+                },
+            )),
+        );
         return (fault.into_any_element(), None);
     };
     let state = &mut root.pages.sessions.note;
     state.retain_editors(&mut root.app.sessions);
     // Keep each editor and its search tied to the same view.
-    let (slot, find_id, find) = match view {
-        NoteView::Page => ("page", "session-note-find", &mut state.find),
-        NoteView::Left => ("left", "session-left-find", &mut state.left_find),
-        NoteView::Panel => ("panel", "session-panel-find", &mut state.panel_find),
+    let (slot, find) = match view {
+        NoteView::Page => ("page", &mut state.find),
+        NoteView::Left => ("left", &mut state.left_find),
+        NoteView::Panel => ("panel", &mut state.panel_find),
     };
     let find = find.of(session);
     let in_panel = view == NoteView::Panel;
@@ -568,7 +564,6 @@ fn drawn_editor(
         NoteView::Page | NoteView::Panel => "Note text",
     })
     .typed_here(typed_here)
-    .focus_line(!in_panel)
     .fill()
     .document(from.clone())
     .on_note_link(follow_link(from, cx))
@@ -591,7 +586,7 @@ fn drawn_editor(
         Some(file) => editor.file(file),
         None => editor,
     };
-    let editor = editor.find(&find);
+    let editor = editor.search_in(&find, !in_panel);
     let editor = if !in_panel
         && !handle.is_source(cx)
         && let Some(items) = previews(root)
@@ -622,40 +617,20 @@ fn drawn_editor(
             .on_action(find.on_find())
             .on_action(find.on_replace())
     };
-    let mut bar = find.is_open().then(|| {
-        kit::FindBar::new(find_id, &find)
-            .placeholder("Find in note")
-            .stacked(
-                view == NoteView::Left
-                    && searches
-                        .as_ref()
-                        .is_some_and(|row| row.left_width < theme::PANEL_MIN_WIDTH),
-            )
-    });
-    if let Some(searches) = searches
-        && let Some(bar) = bar.take()
-    {
-        let search = host().w_full().child(bar).into_any_element();
-        if view == NoteView::Left {
-            searches.left = Some(search);
-        } else {
-            searches.main = Some(search);
-        }
-    }
     let drawn = host()
         .child(find.region())
         .relative()
         .size_full()
         .flex()
         .flex_col()
-        // The page's column owns the width. Only the separate Notes panel
-        // needs a measure here.
-        .when(in_panel, |panel| panel.max_w(natural_frame_width()))
-        .children(bar)
         .child(div().flex_1().min_h_0().child(editor))
         .into_any_element();
     (
-        with_comparison(root, drawn, &handle, revision, cx),
+        if view == NoteView::Left {
+            drawn
+        } else {
+            with_comparison(root, drawn, &handle, revision, cx)
+        },
         Some(handle),
     )
 }
@@ -743,62 +718,104 @@ fn with_comparison(
     revision: BodyRevision,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    use theme::TypeFace as _;
     let Some((seen_at, draft, disk)) = root.app.sessions.gv_conflict_texts() else {
+        root.pages.sessions.note.comparison = None;
         return editor;
     };
-    let session = root.app.sessions.gv_selected();
     let comparison = &mut root.pages.sessions.note.comparison;
     if comparison
         .as_ref()
-        .is_none_or(|view| view.seen_at != seen_at)
+        .is_some_and(|view| view.seen_at != seen_at)
     {
-        handle.reveal_caret(cx);
-        *comparison = Some(Comparison {
-            seen_at,
-            shown_at: Some(revision),
-        });
+        *comparison = None;
     }
-    let shown = comparison
+    let stale = comparison
         .as_ref()
-        .is_some_and(|view| view.shown_at == Some(revision));
-    let id = ElementId::Name(SharedString::from(format!(
-        "session-conflict-{}",
-        session.map_or_else(String::new, |id| id.to_string())
-    )));
+        .is_some_and(|view| view.shown_at != revision);
+    let shown = comparison.is_some();
+    let versions = comparison.as_ref().map(|view| {
+        let id = ElementId::Name(format!("session-conflict-{seen_at}").into());
+        kit::target(
+            div()
+                .flex_1()
+                .min_h_0()
+                .max_h(view.max_height)
+                .child(kit::DraftComparison::new(
+                    id,
+                    view.draft.clone(),
+                    disk.clone(),
+                )),
+            "Session note comparison",
+        )
+    });
+    let handle = handle.clone();
+    let toggle = kit::Button::quiet(
+        "session-draft-compare",
+        if !shown {
+            "Compare changes"
+        } else if stale {
+            "Refresh comparison"
+        } else {
+            "Hide comparison"
+        },
+    )
+    .density(theme::Density::Read)
+    .on_click(cx.listener(move |root, _, _, cx| {
+        if root
+            .app
+            .sessions
+            .gv_conflict_texts()
+            .is_none_or(|(current, _, _)| current != seen_at)
+        {
+            return;
+        }
+        root.pages.sessions.note.comparison = (!shown || stale).then(|| {
+            // Compare once per request. Leave enough context to read a short
+            // change without using half the screen for a few lines.
+            let lines = [draft.lines().count(), disk.lines().count()];
+            let first = draft
+                .lines()
+                .zip(disk.lines())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let last = draft
+                .lines()
+                .rev()
+                .zip(disk.lines().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let changed = lines[0].max(lines[1]).saturating_sub(first + last);
+            Comparison {
+                seen_at,
+                shown_at: revision,
+                draft: draft.clone(),
+                max_height: theme::Type::Prose.line_px() * (changed + 8) as f32,
+            }
+        });
+        handle.reveal_caret(cx);
+        cx.notify();
+    }));
     kit::v_flex()
         .size_full()
-        .gap(S)
-        .children(super::banner::take_note_warning(root, cx))
-        .children(shown.then(|| {
-            kit::target(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(kit::DraftComparison::new(id, draft, disk)),
-                "Session note comparison",
-            )
-        }))
+        .gap(theme::XS)
+        .children(
+            shown
+                .then(|| super::banner::take_note_warning(root, cx))
+                .into_iter()
+                .flatten(),
+        )
+        .children(versions)
         .children(shown.then(kit::rule))
         .child(
-            kit::flex_row()
+            kit::h_flex()
                 .gap(S)
-                .items_center()
-                .child(kit::label("Local draft", 0))
-                .child(
-                    kit::Button::quiet(
-                        "session-draft-compare",
-                        if shown {
-                            "Hide comparison"
-                        } else {
-                            "Compare changes"
-                        },
-                    )
-                    .on_click(kit::clicked(cx, move |root| {
-                        if let Some(view) = &mut root.pages.sessions.note.comparison {
-                            view.shown_at = (!shown).then_some(revision);
-                        }
-                    })),
-                ),
+                .flex_none()
+                .child(kit::label(
+                    if stale { "Out of date" } else { "Local draft" },
+                    0,
+                ))
+                .child(toggle),
         )
         .child(div().flex_1().min_h_0().child(editor))
         .into_any_element()

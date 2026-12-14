@@ -52,6 +52,7 @@ pub(super) fn render(
     if !empty {
         actions.push(
             kit::Button::secondary("encounters-new", "New encounter")
+                .opens_form()
                 .icon(icons::ADD)
                 .blocked(header.new_blocked)
                 .on_click(on_page(cx, |page, _, _, _| page.new_encounter()))
@@ -59,6 +60,7 @@ pub(super) fn render(
         );
         actions.push(
             kit::Button::quiet("encounters-new-group", "New group")
+                .opens_form()
                 .icon(icons::ADD)
                 .blocked(header.group_blocked)
                 .hint(Encounters::new_group_hint())
@@ -102,6 +104,7 @@ pub(super) fn render(
                         .gap(L)
                         .child(
                             kit::Button::primary("encounters-first", "New encounter")
+                                .opens_form()
                                 .icon(icons::ADD)
                                 .blocked(header.new_blocked)
                                 .name("Create a first encounter")
@@ -109,6 +112,7 @@ pub(super) fn render(
                         )
                         .child(
                             kit::Button::quiet("encounters-first-group", "New group")
+                                .opens_form()
                                 .icon(icons::ADD)
                                 .blocked(header.group_blocked)
                                 .hint(Encounters::new_group_hint())
@@ -133,7 +137,6 @@ pub(super) fn render(
     }
     kit::v_flex()
         .size_full()
-        .max_w(super::common::measure() + theme::READER_MEASURE + L + M)
         .child(kit::page_header(
             "Encounters",
             header.context.map(Into::into),
@@ -322,6 +325,13 @@ fn work(step: impl FnOnce(&mut LedgerWork)) {
 #[cfg(not(test))]
 fn work(_: impl FnOnce(&mut LedgerWork)) {}
 
+/// Keep the selected recap through clock ticks and unrelated plan edits. A read
+/// of the saved fights invalidates it even when the same file stays selected.
+pub(super) struct HistoryRecap {
+    revision: crate::design::memo::Revision,
+    pub(super) read: Result<ReadRun, String>,
+}
+
 fn ledger_body(
     root: &mut SplatRoot,
     body: &Revised<Arc<Body>>,
@@ -353,6 +363,7 @@ fn ledger_body(
     let kept = state.ledger.as_ref();
     let same_body = kept.is_some_and(|kept| kept.body.revision() == body.revision());
     let changed_query = kept.is_some_and(|kept| kept.words != words);
+    let changed_tab = kept.is_some_and(|kept| kept.layout.section != state.section);
     let same = !changed_query
         && same_body
         && kept.is_some_and(|kept| {
@@ -409,10 +420,7 @@ fn ledger_body(
         .expect("the ledger column was just kept");
     let blocks = kept.layout.blocks.clone();
     let first = kept.layout.first;
-    let pinned = kept
-        .layout
-        .pinned
-        .then_some((kept.layout.section, kept.layout.counts));
+    let pinned = (kept.layout.section, kept.layout.counts);
     let columns = kept.columns.clone();
     let natural = columns.natural;
     let list = kept.list.clone();
@@ -425,7 +433,14 @@ fn ledger_body(
                 .get(at)
                 .map(|slot| kit::RowKey::of(&slot.block(ledger)))
         });
-    if let Some(at) = reading.and_then(|id| kept.index.row_of(&id)) {
+    let restore = changed_tab
+        .then(|| state.selections[state.section as usize].clone())
+        .flatten();
+    if let Some(at) = reading
+        .as_deref()
+        .or(restore.as_deref())
+        .and_then(|id| kept.index.row_of(id))
+    {
         keys.set_active(root, at);
     }
     let entity = cx.entity();
@@ -446,33 +461,78 @@ fn ledger_body(
         cx,
     );
     // Keys::measured follows the row by file before either pane reads the selection.
-    let selected = keys.active(root).or(first);
+    if keys.active(root).is_none()
+        && let Some(at) = first
+    {
+        keys.set_active(root, at);
+    }
+    let selected = keys.active(root);
     let slot = selected.map(|at| blocks[at]);
     let owner = slot.and_then(|slot| row_id(slot, ledger));
     let state = &mut root.pages.encounters;
+    state.selections[state.section as usize] = owner.clone();
+    if let Some(Slot::Past(session, i)) = slot
+        && ledger.history.sessions[session].1[i].read.is_none()
+    {
+        let row = &ledger.history.sessions[session].1[i];
+        let revision = root.app.encounters.saved_runs_revision();
+        if state.detail_owner != owner
+            || state
+                .history_recap
+                .as_ref()
+                .is_none_or(|kept| kept.revision != revision)
+        {
+            state.history_recap = Some(HistoryRecap {
+                revision,
+                read: root.app.encounters.history_recap(row),
+            });
+        }
+    } else {
+        state.history_recap = None;
+    }
     if state.detail_owner != owner || opened {
+        state.loot_source = None;
         state.detail_owner = owner;
         state.detail_scroll = gpui::ScrollHandle::new();
     }
     let room = state.ledger_room.clone();
-    let width = room
-        .get()
-        .unwrap_or(theme::FORM_WIDTH + theme::PANEL_MIN_WIDTH);
+    let Some(width) = room.get() else {
+        return div()
+            .size_full()
+            .relative()
+            .child(super::common::room_probe(room))
+            .into_any_element();
+    };
     let scroll = state.detail_scroll.clone();
-    let details = details::pane(root, ledger, slot, &scroll, window, cx);
+    let details = kit::target(
+        div()
+            .size_full()
+            .child(details::pane(root, ledger, slot, &scroll, window, cx)),
+        "Selected encounter pane",
+    );
     let left = kit::v_flex()
         .size_full()
         .relative()
         .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
         .child(search_line(&words, &keys, cx))
-        .children(pinned.map(|(section, counts)| tabs(section, counts, cx)))
+        .child(tabs(pinned.0, pinned.1, cx))
         .child(div().flex_1().min_h_0().child(ledger_list))
         .child(kit::layer::room_end());
-    let panes = if width < theme::PANEL_MIN_WIDTH * 2.0 + L {
-        // Lookup can take half a small window. Keep both views and their scroll lanes.
+    let panes = if width < LEDGER_COLUMNS {
+        // Keep the same ceiling through a search. A short ledger leaves more room
+        // for the selected roster, and long or wrapped rows can still scroll.
+        let search = Density::Read.control() + M;
+        let tabs = Density::Read.control() + S * 2.0;
+        let height = search + tabs + (Density::Scan.row() + M) * count.max(1) as f32;
         kit::v_flex()
             .size_full()
-            .child(div().flex_1().min_h_0().child(left))
+            .child(
+                div()
+                    .h(height)
+                    .max_h(gpui::relative(0.5))
+                    .flex_none()
+                    .child(left),
+            )
             .child(kit::rule())
             .child(div().flex_1().min_h_0().pt(S).child(details))
             .into_any_element()
@@ -498,6 +558,10 @@ fn ledger_body(
     )
     .into_any_element()
 }
+
+/// Two readable panes and the space between them. Use this for the panel default too.
+pub(super) const LEDGER_COLUMNS: Pixels =
+    px(crate::design::PANEL_MIN_WIDTH * 2.0 + crate::design::L);
 
 /// The ledger's object on the block `slot`: a run by its file (in progress or ended: one file
 /// is one run), an encounter or a group by its note's path. A heading, a reason, a gap and an
@@ -596,12 +660,14 @@ impl RowItem {
 fn menu_items(items: Vec<RowItem>, cx: &mut Context<SplatRoot>) -> Vec<kit::MenuItem> {
     items
         .into_iter()
-        .map(|item| {
+        .enumerate()
+        .map(|(at, item)| {
             let menu = kit::MenuItem::new(item.words)
                 .blocked(item.blocked)
                 .on_click(act(cx, item.action));
             if item.removes {
-                menu.icon(icons::REMOVE)
+                let menu = menu.removal();
+                if at > 0 { menu.rule_before() } else { menu }
             } else {
                 menu
             }
@@ -622,7 +688,7 @@ fn row_commands(items: Vec<RowItem>) -> Vec<kit::RowCommand<SplatRoot>> {
                 cx.notify();
             };
             let command = if item.removes {
-                kit::RowCommand::keyed(kit::RowAction::Delete, item.words, run).destructive()
+                kit::RowCommand::keyed(kit::RowAction::Delete, item.words, run)
             } else {
                 kit::RowCommand::menu(item.words, run)
             };
@@ -649,11 +715,11 @@ fn run_items(row: &RunRow) -> Vec<RowItem> {
 }
 
 fn ready_items(row: &ReadyRow) -> Vec<RowItem> {
-    let mut items = ready_more(row);
-    items.insert(
-        0,
+    let mut items = vec![
+        RowItem::new("Start fight", ListAction::Run(row.path.clone())).blocked(row.start_blocked),
         RowItem::new("Edit encounter", ListAction::Edit(row.path.clone())),
-    );
+    ];
+    items.extend(ready_more(row));
     items
 }
 
@@ -662,33 +728,40 @@ fn ready_more(row: &ReadyRow) -> Vec<RowItem> {
     vec![
         RowItem::new("Duplicate", ListAction::Duplicate(row.path.clone())),
         // Where Remove cannot act, it says why in its place (T6).
-        RowItem::new("Remove", ListAction::RemoveEncounter(row.path.clone()))
-            .blocked(row.remove_blocked)
-            .removes(),
+        RowItem::new(
+            "Delete encounter",
+            ListAction::RemoveEncounter(row.path.clone()),
+        )
+        .blocked(row.remove_blocked)
+        .removes(),
     ]
 }
 
 fn group_items(row: &GroupRow) -> Vec<RowItem> {
     vec![
-        RowItem::new("Remove", ListAction::RemoveGroup(row.path.clone()))
+        RowItem::new("Delete group", ListAction::RemoveGroup(row.path.clone()))
             .blocked(row.blocked)
             .removes(),
     ]
 }
 
 fn past_items(row: &PastRow) -> Vec<RowItem> {
-    let mut items = vec![
-        RowItem::new("Delete the saved run", ListAction::Delete(row.path.clone()))
-            .blocked(row.delete_blocked)
-            .removes(),
-    ];
+    let mut items = Vec::new();
     if let Some((path, blocked)) = &row.template {
         items.push(RowItem::new("Start fight", ListAction::Run(path.clone())).blocked(*blocked));
-        items.push(RowItem::new("Edit", ListAction::Edit(path.clone())));
+        items.push(RowItem::new(
+            "Edit encounter",
+            ListAction::Edit(path.clone()),
+        ));
         if let Some(id) = row.keep_ready {
             items.push(RowItem::new("Keep in Ready…", ListAction::KeepReady(id)));
         }
     }
+    items.push(
+        RowItem::new("Delete the saved run", ListAction::Delete(row.path.clone()))
+            .blocked(row.delete_blocked)
+            .removes(),
+    );
     items
 }
 
@@ -709,9 +782,7 @@ enum Slot {
     InProgressReason,
     Run(usize),
     UnreadFile(usize),
-    Tabs,
     Heading,
-    ReadyBlocked,
     Empty(&'static str),
     ReadyRow(usize),
     Set {
@@ -739,9 +810,7 @@ impl Slot {
             Self::InProgressReason => Block::Named("in-progress-reason"),
             Self::Run(at) => Block::Run(&ledger.in_progress[at].path),
             Self::UnreadFile(at) => Block::UnreadFile(&ledger.unread[at].path),
-            Self::Tabs => Block::Named("tabs"),
             Self::Heading => Block::Named("columns"),
-            Self::ReadyBlocked => Block::Named("ready-blocked"),
             Self::Empty(_) => Block::Named("empty"),
             Self::ReadyRow(at) => Block::Ready(&ledger.ready[at].path),
             Self::Set { at, .. } => Block::Set(&ledger.groups[at].title),
@@ -760,7 +829,6 @@ const SECTIONS: [Section; 3] = [Section::Ready, Section::Groups, Section::Histor
 struct Layout {
     section: Section,
     counts: [usize; 3],
-    pinned: bool,
     blocks: Rc<[Slot]>,
     first: Option<usize>,
 }
@@ -809,20 +877,19 @@ fn slots(
     if ledger.history.unread_folder && section != Section::History {
         slots.push(Slot::HistoryReason);
     }
-    // Keep the tabs in reach even if the unfinished runs would fill the viewport.
-    let pinned = slots.len() > 6;
-    if !pinned {
-        slots.push(Slot::Tabs);
-    }
     match section {
         Section::Ready => {
-            if ledger.ready_blocked.is_some() {
-                slots.push(Slot::ReadyBlocked);
+            if ledger.played {
+                slots.push(Slot::Empty(
+                    "Played encounters are in History. Choose Keep in Ready to reuse one.",
+                ));
             }
             if ledger.ready.is_empty() {
-                slots.push(Slot::Empty("None ready. Select New encounter."));
+                slots.push(Slot::Empty(
+                    "No ready encounters yet. Choose New encounter.",
+                ));
             } else if ready.is_empty() {
-                slots.push(Slot::Empty("No encounter name holds these words."));
+                slots.push(Slot::Empty("No encounters match."));
             } else {
                 slots.push(Slot::Heading);
                 slots.extend(ready);
@@ -831,9 +898,9 @@ fn slots(
         Section::Groups => {
             if groups.is_empty() {
                 slots.push(Slot::Empty(if ledger.groups.is_empty() {
-                    "No groups yet. Select New group."
+                    "No groups yet. Choose New group."
                 } else {
-                    "No group name holds these words."
+                    "No groups match."
                 }));
             } else {
                 slots.push(Slot::Heading);
@@ -851,7 +918,7 @@ fn slots(
             if ledger.history.reason.is_some() {
                 slots.push(Slot::HistoryReason);
             } else if past.is_empty() && unread.is_empty() {
-                slots.push(Slot::Empty("No run name holds these words."));
+                slots.push(Slot::Empty("No fights match."));
             }
             for (i, rows) in past.chunk_by(|a, b| a.0 == b.0).enumerate() {
                 slots.push(Slot::Session {
@@ -874,7 +941,6 @@ fn slots(
     Layout {
         section,
         counts,
-        pinned,
         blocks: slots.into(),
         first,
     }
@@ -887,10 +953,12 @@ fn tabs(section: Section, counts: [usize; 3], cx: &mut Context<SplatRoot>) -> Di
         .into_iter()
         .zip(counts)
         .map(|(name, count)| {
-            (
-                name,
-                format!("{name} {}", crate::design::grouped_number(count)),
-            )
+            let label = if count == 0 {
+                name.to_owned()
+            } else {
+                format!("{name} {}", crate::design::grouped_number(count))
+            };
+            (name, label)
         });
     let tabs = kit::Segmented::keyed(TABS, choices, section as usize).on_select(kit::on_edit(
         cx,
@@ -1020,7 +1088,13 @@ fn heading(section: Section, columns: &Columns) -> Div {
             })
             .text_right(),
         )
-        .child(div().w(Density::Scan.control()))
+        .child(div().w(Density::Scan.control() * 2.0
+            + S
+            + if group {
+                Pixels::ZERO
+            } else {
+                Density::Read.control() + S
+            }))
 }
 
 fn block(
@@ -1035,11 +1109,7 @@ fn block(
     let state = &root.pages.encounters;
     let layout = &state.ledger.as_ref().expect("the listed ledger").layout;
     let keys = ledger_keys(layout.blocks.len());
-    let chosen = state
-        .ledger_keys
-        .active(layout.blocks.len())
-        .or(layout.first)
-        == Some(at);
+    let chosen = state.ledger_keys.active(layout.blocks.len()) == Some(at);
     let row = |name: &str, cx: &mut Context<SplatRoot>| {
         let keys = keys.clone();
         kit::Row::new(("encounters-item", at), format!("Select {name}"))
@@ -1113,27 +1183,25 @@ fn block(
                 .into_any_element()
         }
         Slot::UnreadFile(i) => unread_file(&ledger.unread[i]).into_any_element(),
-        Slot::Tabs => tabs(layout.section, layout.counts, cx).into_any_element(),
         Slot::Heading => heading(layout.section, columns).into_any_element(),
-        Slot::ReadyBlocked => reason(ledger.ready_blocked.unwrap_or_default()).into_any_element(),
         Slot::Empty(words) => reason(words).into_any_element(),
         Slot::ReadyRow(i) => {
             let ready = &ledger.ready[i];
-            let to =
-                kit::markdown::link_index_of(cx).map(|index| index.note_link(&ready.path, None));
-            let link = kit::Link::object(
+            let edit = kit::IconButton::new(
                 ElementId::Name(format!("edit:{}", ready.path).into()),
-                ready.name.clone(),
-                to,
+                icons::EDIT,
+                format!("Edit {}", ready.name),
             )
-            .cut()
-            .name(format!("Open {}", ready.name))
             .on_click(act(cx, ListAction::Edit(ready.path.clone())));
             let mut facts = kit::v_flex()
                 .flex_1()
                 .min_w_0()
                 .py(XS)
-                .child(kit::h_flex().min_w_0().min_h(theme::MIN_TARGET).child(link))
+                .child(kit::text::one_line(
+                    Type::Strong,
+                    c.text,
+                    ready.name.clone(),
+                ))
                 .child(kit::text::one_line(
                     Type::Small,
                     c.muted,
@@ -1162,10 +1230,20 @@ fn block(
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
-            row(&full, cx)
+            row(&ready.name, cx)
                 .child(facts.id(("ready-detail", i)).with_tooltip(full))
                 .child(xp(&ready.xp))
                 .child(rating)
+                .child(
+                    kit::IconButton::new(
+                        ElementId::Name(format!("ready-start:{}", ready.path).into()),
+                        icons::RUN,
+                        format!("Start fight for {}", ready.name),
+                    )
+                    .blocked(ready.start_blocked)
+                    .on_click(act(cx, ListAction::Run(ready.path.clone()))),
+                )
+                .child(edit)
                 .child(menu(&ready.path, &ready.name, ready_items(ready), cx))
                 .into_any_element()
         }
@@ -1174,21 +1252,7 @@ fn block(
         }
         Slot::Group(set, i) => {
             let group = &ledger.groups[set].rows[i];
-            let title = if let Some(reason) = group.blocked {
-                kit::text::one_line(Type::Strong, c.text, group.name.clone())
-                    .id(("blocked-group", at))
-                    .with_tooltip(reason)
-                    .into_any_element()
-            } else {
-                kit::link(
-                    ElementId::Name(format!("edit-group:{}", group.path).into()),
-                    group.name.clone(),
-                )
-                .cut()
-                .name(format!("Edit group {}", group.name))
-                .on_click(act(cx, ListAction::OpenGroup(group.path.clone())))
-                .into_any_element()
-            };
+            let title = kit::text::one_line(Type::Strong, c.text, group.name.clone());
             let mut facts = kit::v_flex()
                 .flex_1()
                 .min_w_0()
@@ -1199,7 +1263,7 @@ fn block(
                     c.muted,
                     group.summary.clone(),
                 ));
-            if let Some(warning) = group.warning {
+            if let Some(warning) = group.blocked.or(group.warning) {
                 facts = facts.child(
                     kit::h_flex()
                         .gap(XS)
@@ -1216,6 +1280,15 @@ fn block(
                         .w(columns.members)
                         .flex_none(),
                 )
+                .child(
+                    kit::IconButton::new(
+                        ElementId::Name(format!("edit-group:{}", group.path).into()),
+                        icons::EDIT,
+                        format!("Edit group {}", group.name),
+                    )
+                    .blocked(group.blocked)
+                    .on_click(act(cx, ListAction::OpenGroup(group.path.clone()))),
+                )
                 .child(menu(&group.path, &group.name, group_items(group), cx))
                 .into_any_element()
         }
@@ -1228,7 +1301,6 @@ fn block(
         Slot::Past(session, i) => {
             let past = &ledger.history.sessions[session].1[i];
             let key = past.path.to_string_lossy();
-            let word = if past.read.is_some() { "Close" } else { "Open" };
             row(&past.name, cx)
                 .child(
                     kit::v_flex()
@@ -1241,11 +1313,6 @@ fn block(
                             past.detail.clone(),
                         )),
                 )
-                .child(
-                    kit::Button::quiet(ElementId::Name(format!("history-open:{key}").into()), word)
-                        .name(format!("{word} the run of {}, {}", past.name, past.label))
-                        .on_click(act(cx, ListAction::ReadHistory(past.path.clone()))),
-                )
                 .child(menu(&key, &past.name, past_items(past), cx))
                 .into_any_element()
         }
@@ -1253,7 +1320,12 @@ fn block(
             kit::group_heading("Unreadable", count, false).into_any_element()
         }
         Slot::Unreadable(i) => {
-            reason(SharedString::from(ledger.unread[i].words.clone())).into_any_element()
+            let name = ledger.unread[i]
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
+            reason(format!("{name} · See In progress")).into_any_element()
         }
     }
 }
@@ -1279,39 +1351,18 @@ fn resume(row: &RunRow, id: &'static str, cx: &mut Context<SplatRoot>) -> AnyEle
     }
 }
 
-/// The list's search: it keeps the rows whose names hold its words, in every list. `Clear`
-/// beside it while it has words; Escape in it clears them too. Up and Down from it move the
-/// ledger's active row, and Enter acts on it (`kit::Keys::field`).
+/// Up and Down from the search move the ledger's active row. Enter acts on it.
 fn search_line(words: &str, keys: &kit::Keys<SplatRoot>, cx: &mut Context<SplatRoot>) -> Div {
-    let mut line = kit::h_flex().gap(S).pb(M).child(
-        div().flex_1().child(
-            keys.field(
-                kit::TextField::new("encounters-list-search", words.to_owned())
-                    .search()
-                    .name("Search encounters, groups and runs by name")
-                    .placeholder("Find an encounter, group or run by name…")
-                    .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
-                        root.pages.encounters.search = words.to_owned();
-                        cx.notify();
-                    }))
-                    .on_escape(super::editor::on_key(cx, |root: &mut SplatRoot| {
-                        root.pages.encounters.search.clear();
-                    })),
-                cx,
-            ),
-        ),
-    );
-    if !words.is_empty() {
-        line = line.child(
-            kit::Button::quiet("encounters-list-search-clear", "Clear")
-                .density(Density::Read)
-                .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
-                    root.pages.encounters.search.clear();
-                    cx.notify();
-                })),
-        );
-    }
-    line
+    let field = kit::TextField::search_for(
+        "encounters-list-search",
+        words.to_owned(),
+        "Search encounters, groups and runs by name",
+        "Find an encounter, group or run by name…",
+        cx,
+        |root, words| root.pages.encounters.search = words.to_owned(),
+    )
+    .clearable("encounters-list-search-clear", "Clear encounter search");
+    div().pb(M).child(keys.field(field, cx))
 }
 
 /// A click that does one of the list's row actions (`Encounters::list_act`).

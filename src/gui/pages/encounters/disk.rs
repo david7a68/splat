@@ -1,7 +1,7 @@
 //! A draft whose file changed on disk: in the editor's place, its
 //! facts as warnings, the choices after the last one (`Overwrite with my draft`, then the red
 //! one), what differs part by part, then the draft beside the file.
-use crate::gui::theme::{S, Type, XXL, colors};
+use crate::gui::theme::{Density, S, Type, XXL, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, div};
 use splat_encounters_ui::encounters::model::DiskView;
@@ -18,7 +18,7 @@ pub(super) fn view(
         choose(root, *choice);
         cx.notify();
     });
-    let mut block = kit::v_flex().size_full().min_h_0().gap(S);
+    let mut block = kit::v_flex().gap(S);
     for fact in &disk.facts {
         block = block.child(kit::Message::new(kit::Tone::Warning, fact.clone()));
     }
@@ -36,19 +36,20 @@ pub(super) fn view(
         ),
     );
     if !disk.differences.is_empty() {
-        let mut parts = kit::v_flex().pt(S);
+        let mut parts = kit::v_flex()
+            .pt(S)
+            .child(kit::label("Changes to your draft", 0));
         for (label, words) in &disk.differences {
             parts = parts.child(
                 kit::flex_row()
                     .items_start()
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(XXL * 3.0 + S)
-                            .child(kit::secondary_text(label.clone())),
-                    )
+                    .child(div().flex_none().w(XXL * 3.0 + S).child(kit::text(
+                        Type::Strong,
+                        c.text,
+                        label.clone(),
+                    )))
                     .child(div().flex_1().min_w_0().child(kit::text(
-                        Type::Small,
+                        Type::Body,
                         c.text,
                         words.clone(),
                     ))),
@@ -58,15 +59,24 @@ pub(super) fn view(
     }
     if let Some((_, text)) = &disk.disk {
         block = block.child(
-            div().flex_1().min_h_0().child(
-                kit::DraftComparison::new(
-                    ElementId::Name(format!("{id}-comparison").into()),
-                    disk.draft.clone(),
-                    text.clone(),
-                )
-                .source(),
+            kit::QuietSection::new(
+                ElementId::Name(format!("{id}-source").into()),
+                "Compare source text",
+            )
+            .child(kit::help(
+                "This includes differences in spacing and formatting.",
+            ))
+            .child(
+                div().h(Density::Read.row() * 9.0).child(
+                    kit::DraftComparison::new(
+                        ElementId::Name(format!("{id}-comparison").into()),
+                        disk.draft.clone(),
+                        text.clone(),
+                    )
+                    .source(),
+                ),
             ),
         );
     }
-    block.into_any_element()
+    kit::scroll_column(id, block).into_any_element()
 }

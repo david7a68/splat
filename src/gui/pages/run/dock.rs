@@ -1,7 +1,7 @@
 //! The selected participant’s pinned controls and the separate dice bar.
 use super::on_run;
 use crate::encounter_run::dock::{Act, Amount, Press};
-use crate::encounter_run::{Command, Panel, Run, view};
+use crate::encounter_run::{Command, Panel, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     Context, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Styled,
@@ -12,11 +12,16 @@ use theme::{Density, Type, TypeExt, colors};
 
 pub(super) fn render(
     run: &Run,
+    panel: Panel,
     width: gpui::Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let narrow = width < px(404.0);
+    let index = run.selected;
+    let p = &run.state.participants[index];
+    let title = p.shown_name();
+    let narrow = width < px(404.0) || run.hide_panel;
+    let keys = !run.lookup_open;
     // A button is blocked only while Amount is empty: words it cannot use stay, and its
     // press says why under them (`Run::use_amount`).
     let empty = run
@@ -25,6 +30,8 @@ pub(super) fn render(
         .is_empty()
         .then_some("Type an amount first.");
     let amount = div()
+        .id("run-amount-hint")
+        .when(keys, |field| field.with_tooltip("Focus Amount (A)"))
         .key_context("RunAmount")
         .w(px(if narrow { 76.0 } else { 84.0 }))
         .flex_none()
@@ -75,7 +82,12 @@ pub(super) fn render(
     let temp = kit::Button::secondary("run-temp-hp", "Temp HP")
         .density(Density::Glance)
         .name("Replace temporary HP")
-        .hint("Replace temporary HP with this amount")
+        .hint(if keys {
+            "Replace temporary HP with this amount (T)"
+        } else {
+            "Replace temporary HP with this amount"
+        })
+        .when(keys && !narrow, |button| button.key("T"))
         .blocked(empty)
         .on_click(on_run(cx, move |run| run.use_amount(Press::TempHp)));
     let temp = if narrow {
@@ -85,15 +97,46 @@ pub(super) fn render(
     };
     let first = kit::h_flex()
         .gap(theme::XS)
+        .min_h(Density::Glance.control())
+        .when(run.hide_panel, |row| {
+            let hp = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+            let health = format!("{} HP", crate::design::fraction(hp(p.hp()), hp(p.max_hp)));
+            row.child(kit::target(
+                kit::v_flex()
+                    .id("run-compact-name")
+                    .flex_1()
+                    .min_w_0()
+                    .child(kit::text::one_line(Type::Strong, c.accent, title.clone()))
+                    .child(kit::text::one_line(Type::Small, c.text, health))
+                    .with_tooltip(title.clone()),
+                format!("Selected: {title}"),
+            ))
+        })
         .child(amount)
-        .child(damage)
-        .child(
-            div()
-                .w(if narrow { theme::XS } else { theme::M })
-                .flex_none(),
+        .when_else(
+            run.hit_offer().is_some(),
+            |row| {
+                let amount = run.hit_offer().unwrap().damage;
+                row.child(
+                    kit::Button::secondary("run-hit-offer", format!("{amount} damage if it hits"))
+                        .density(Density::Glance)
+                        .name(format!("If it hits: put {amount} damage in Amount"))
+                        .hint("The total is below its AC. Put the damage in Amount if it hits.")
+                        .when(keys, |button| button.key("I"))
+                        .on_click(on_run(cx, Run::take_hit_offer)),
+                )
+            },
+            |row| {
+                row.child(damage)
+                    .child(
+                        div()
+                            .w(if narrow { theme::XS } else { theme::M })
+                            .flex_none(),
+                    )
+                    .child(heal)
+                    .child(temp)
+            },
         )
-        .child(heal)
-        .child(temp)
         .flex_wrap();
     let second = if let Some(reason) = run.amount_refusal() {
         // A press that Amount's words refused says why, in place of line two, until those
@@ -109,31 +152,10 @@ pub(super) fn render(
                 reason.to_owned(),
             ))
             .into_any_element()
-    } else if enter == Some(Act::SetHp) {
-        kit::secondary_text("Enter sets current HP.").into_any_element()
-    } else if let Some(damage) = run.hit_offer().map(|offer| offer.damage) {
-        // An attack's total short of the AC left Amount empty: one press or I puts its damage
-        // there. The page still gives no verdict.
+    } else if let Some(hint) = run.target_hint(panel) {
         kit::h_flex()
-            .gap(theme::S)
             .min_h(Density::Read.control())
-            .child(
-                kit::Button::secondary("run-hit-offer", format!("{damage} damage if it hits"))
-                    .density(Density::Read)
-                    .name(format!("If it hits: put {damage} damage in Amount"))
-                    .hint("The total is below its AC. Put the damage in Amount if it hits.")
-                    .key(if run.lookup_open { "" } else { "I" })
-                    .on_click(on_run(cx, Run::take_hit_offer)),
-            )
-            .into_any_element()
-    } else if !run.also.is_empty() {
-        kit::h_flex()
-            .min_h(px(28.0))
-            .child(kit::text(
-                Type::Small,
-                c.muted,
-                crate::encounter_run::dock::target_hint(),
-            ))
+            .child(kit::secondary_text(hint))
             .into_any_element()
     } else if run
         .effect_open
@@ -144,28 +166,22 @@ pub(super) fn render(
     } else {
         selected_line(run, width, cx).into_any_element()
     };
-    let index = run.selected;
-    let p = &run.state.participants[index];
-    let title = p.shown_name();
+    let controls = kit::v_flex().w_full().flex_none().gap(theme::XS);
+    if run.hide_panel {
+        return controls.child(first).child(second);
+    }
+    let side = crate::design::reader::human_label(&p.side);
     let identity = crate::library::creature::stat_identity(&p.definition);
-    let (presence, hint) = view::presence_action(p.present);
-    let more = kit::MenuButton::new(
-        "run-more-menu",
-        kit::Button::quiet("run-more", "More")
-            .icon_after(icons::DOWN)
-            .density(Density::Read),
-    )
-    .item(kit::MenuItem::new("Correct").on_click(on_run(cx, |run| {
-        run.panel = Panel::Record;
-        run.close_lookup = true;
-    })))
-    .item(
-        kit::MenuItem::new(presence)
-            .detail(hint)
-            .on_click(super::on_command(cx, Command::Presence(index, !p.present))),
-    );
+    let actor = run.panel_row();
+    let identity = if actor != index && run.armed.is_some() {
+        format!("Action by {}", run.state.participants[actor].shown_name())
+    } else if identity.is_empty() {
+        side
+    } else {
+        format!("{side} · {identity}")
+    };
     let heading = kit::h_flex()
-        .justify_between()
+        .gap(theme::S)
         .child(kit::target(
             div()
                 .id("run-panel-title")
@@ -178,11 +194,23 @@ pub(super) fn render(
                 .with_tooltip(title.clone()),
             format!("Selected: {title}"),
         ))
-        .child(more);
-    kit::v_flex()
-        .flex_none()
-        .w_full()
-        .gap(theme::XS)
+        .child(super::roster::life(p, theme::RUN_REGULAR))
+        .child(
+            kit::Button::quiet("run-edit", "Correct")
+                .density(Density::Read)
+                .selected(run.panel == Panel::Record)
+                .on_click(on_run(cx, |run| {
+                    if run.panel == Panel::Record {
+                        run.panel = Panel::Reference;
+                        run.focus_amount = true;
+                    } else {
+                        run.panel = Panel::Record;
+                        run.focus_field = Some(run.selected);
+                        run.close_lookup = true;
+                    }
+                })),
+        );
+    controls
         .child(
             kit::v_flex()
                 .py(theme::XS)
@@ -190,24 +218,11 @@ pub(super) fn render(
                 .relative()
                 .map(kit::selected_look)
                 .child(heading)
-                .when(!identity.is_empty(), |top| {
-                    top.child(kit::text(Type::Small, c.muted, identity).italic())
-                }),
-        )
-        .child(
-            kit::h_flex()
-                .gap(theme::S)
-                .child(kit::text(Type::Strong, c.muted, "HP"))
-                .child(super::roster::life(p, theme::RUN_REGULAR))
-                .child(div().flex_1())
                 .child(
-                    kit::Button::quiet("run-edit", "Edit")
-                        .name("Correct")
-                        .density(Density::Read)
-                        .on_click(on_run(cx, |run| {
-                            run.panel = Panel::Record;
-                            run.close_lookup = true;
-                        })),
+                    kit::text::one_line(Type::Small, c.muted, identity.clone())
+                        .italic()
+                        .id("run-identity")
+                        .with_tooltip(identity),
                 ),
         )
         .child(first)
@@ -260,43 +275,34 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 run.dice.trim().to_owned()
             };
             // Keep Enter in Dice for another roll, even if Amount still holds a number.
-            if let Err(error) = run.roll_dice(&expression) {
-                run.error = Some(error);
-            }
+            run.dice_error = run.roll_dice(&expression).err();
         }
         cx.notify();
     };
-    let result = run.dock_roll().map(|(total, line, name)| {
-        kit::h_flex()
-            .gap(theme::XS)
-            .min_w_0()
-            .flex_1()
-            .child(kit::target(
-                div()
-                    .id("run-dice-result")
-                    .min_w_0()
-                    .flex_1()
-                    .ty(Type::Small)
-                    .text_color(c.muted)
-                    .truncate()
-                    .child(line.clone())
-                    .with_tooltip(line),
-                name,
-            ))
-            .when_else(
-                run.copyable_roll() == Some(total),
-                |row| {
-                    row.child(
-                        kit::Button::secondary("run-transfer", format!("Use {total}"))
-                            .density(Density::Read)
-                            .name(format!("Put {total} in Amount"))
-                            .hint("Copy this total to Amount")
-                            .on_click(on_run(cx, move |run| run.copy_roll(total))),
-                    )
-                },
-                |row| row.child(kit::text(Type::Strong, c.text, format!("= {total}"))),
-            )
-    });
+    let result = run
+        .dock_roll()
+        .filter(|_| run.dice_error.is_none())
+        .map(|(total, line, name)| {
+            kit::h_flex()
+                .gap(theme::XS)
+                .min_w_0()
+                .flex_1()
+                .child(kit::target(
+                    div()
+                        .id("run-dice-result")
+                        .min_w_0()
+                        .flex_1()
+                        .ty(Type::Small)
+                        .text_color(c.muted)
+                        .truncate()
+                        .when(run.recharge_result().is_none(), |words| {
+                            words.child(line.clone())
+                        })
+                        .with_tooltip(line),
+                    name,
+                ))
+                .child(kit::text(Type::Strong, c.text, format!("= {total}")))
+        });
     let field = div().key_context("RunField").w(px(86.0)).flex_none().child(
         kit::TextField::new(("run-dice", run.id().as_u128() as u64), run.dice.clone())
             .placeholder("1d20")
@@ -305,6 +311,7 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             .on_change(kit::on_edit(cx, |root, words: &str| {
                 if let Some(run) = root.app.encounters.run_mut() {
                     run.dice = words.to_owned();
+                    run.dice_error = None;
                 }
             }))
             .on_enter(super::plain(cx, move |root, _, cx| roll(root, cx))),
@@ -323,16 +330,30 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .child(kit::secondary_text("Dice"))
         .child(field)
         .child(button)
+        .children(run.dice_error.clone().map(|reason| {
+            kit::target(
+                kit::text(Type::Small, c.result.warning, reason.clone())
+                    .flex_1()
+                    .min_w_0(),
+                reason,
+            )
+        }))
         .children(result)
 }
 
 fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let index = run.selected;
     let p = &run.state.participants[index];
-    let conditions = kit::Button::quiet("run-dock-conditions", "Condition")
+    let keys = !run.lookup_open;
+    let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .line_start()
+        .icon_after(icons::CHECK_SQUARE)
         .density(Density::Read)
         .name("Conditions for this participant")
+        .when(keys, |button| {
+            button.hint("Conditions for this participant (C)")
+        })
+        .when(keys && width >= px(404.0), |button| button.key("C"))
         .selected(run.panel == Panel::Conditions)
         .on_click(on_run(cx, |run| {
             if run.panel == Panel::Conditions {
@@ -342,18 +363,30 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
             }
         }));
     let concentration = p.concentrates();
+    let action = if concentration { "Clear" } else { "Mark" };
+    let shortcut = if keys && run.key_row() == index {
+        " (Shift+C)"
+    } else {
+        ""
+    };
     let conc = toggle(
         "run-dock-conc",
-        if width < px(380.0) {
+        if width < px(404.0) {
             "Conc"
         } else {
             "Concentrating"
         },
-        icons::CONCENTRATING,
+        if concentration {
+            icons::OK
+        } else {
+            icons::CONCENTRATING
+        },
         concentration,
         "Concentrating",
     )
-    .hint("Mark concentration. It records your ruling only.")
+    .hint(format!(
+        "{action} concentration{shortcut}. It records your ruling only."
+    ))
     .on_click(super::on_command(
         cx,
         Command::Concentration(index, !concentration),
@@ -362,10 +395,15 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
         .icon(icons::PIN)
         .density(Density::Read)
         .name("Effect: words for this row")
-        .hint("Pin words to this row, such as Bless 10 rounds")
+        .hint(if keys {
+            "Pin words to this row, such as Bless 10 rounds (E)"
+        } else {
+            "Pin words to this row, such as Bless 10 rounds"
+        })
+        .when(keys && width >= px(320.0), |button| button.key("E"))
         .on_click(on_run(cx, Run::open_effect_field));
     kit::h_flex()
-        .justify_between()
+        .gap(theme::XS)
         .flex_wrap()
         .child(conditions)
         .child(conc)
@@ -403,11 +441,12 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let typing = key.clone();
     let entering = key.clone();
     let escaping = key.clone();
-    div()
+    let error = run
+        .effect_fields
+        .get(&key)
+        .and_then(|field| field.error.clone());
+    kit::v_flex()
         .key_context("RunField")
-        .flex()
-        .flex_row()
-        .items_center()
         .min_h(Density::Read.control())
         .on_key_down(super::keys::listener(
             cx,
@@ -416,10 +455,7 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                     return;
                 }
                 if let Some(run) = root.app.encounters.run_mut() {
-                    if let Some(field) = run.effect_fields.get_mut(&escaping) {
-                        field.clear();
-                    }
-                    run.effect_fields.retain(|_, field| !field.words.is_empty());
+                    run.effect_fields.remove(&escaping);
                     run.effect_open = None;
                     run.focus_amount = true;
                 }
@@ -434,18 +470,18 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 .focus(focus)
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
                     if let Some(run) = root.app.encounters.run_mut() {
-                        let field = run.effect_fields.entry(typing.clone()).or_default();
-                        field.words = words.to_owned();
-                        field.focus = false;
+                        run.effect_fields
+                            .entry(typing.clone())
+                            .or_default()
+                            .edit(words);
                     }
                 }))
                 .on_enter(super::plain(cx, move |root, _, cx| {
                     if let Some(run) = root.app.encounters.run_mut() {
-                        run.submit_effect(&entering);
-                        run.effect_open = None;
-                        run.focus_amount = true;
+                        run.submit_effect(&entering, true);
                     }
                     cx.notify();
                 })),
         )
+        .children(error.map(|words| kit::text(Type::Small, colors().result.warning, words)))
 }

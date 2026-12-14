@@ -23,14 +23,32 @@ use splat_content_ui::note_editor::{
 };
 use std::ops::Range;
 
+/// Capture the target on the press. The menu takes focus on release, as in a text field.
+pub(super) enum Menu {
+    Pressed(Popup),
+    Open(Popup),
+}
+
 pub(super) struct Popup {
     stamp: Stamped<Option<Selection>>,
     line: Bounds<Pixels>,
     selection: Option<Format>,
     link: Option<Link>,
     mark: Option<Mark>,
-    cell: Option<(TableCell, bool)>,
+    cell: Option<CellMenu>,
     choices: Vec<String>,
+}
+
+enum CellMenu {
+    Structure {
+        cell: TableCell,
+        rectangular: bool,
+        columns: usize,
+    },
+    Paste {
+        cell: TableCell,
+        words: String,
+    },
 }
 
 struct Link {
@@ -41,6 +59,7 @@ struct Link {
 /// A missing style is unavailable for this selection. The Reader checks a
 /// proposal once, as the menu opens, never on a frame while it stays open.
 struct Format {
+    blocked: &'static str,
     bold: Option<bool>,
     italic: Option<bool>,
     link: bool,
@@ -60,6 +79,7 @@ impl Format {
             }
         };
         Self {
+            blocked: editor.style_reason(),
             bold: style(MarkdownKey::Strong),
             italic: style(MarkdownKey::Emphasis),
             link: links::can_link(model),
@@ -122,6 +142,35 @@ impl NoteState {
         }
     }
 
+    pub(super) fn offer_cell_paste(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let model = self.note.read();
+        let Some(cell) = model.active_cell() else {
+            return false;
+        };
+        let line = self
+            .caret_line(cx)
+            .unwrap_or_else(|| self.note.input().read(cx).input_bounds());
+        let popup = Popup {
+            stamp: model.stamp(model.selection()),
+            line,
+            selection: None,
+            link: None,
+            mark: None,
+            cell: Some(CellMenu::Paste {
+                cell,
+                words: words.replace("\r\n", "\n").replace(['\n', '\r'], " "),
+            }),
+            choices: Vec::new(),
+        };
+        self.open_menu(popup, window, cx);
+        true
+    }
+
     pub(in crate::gui::kit::note_editor) fn context_menu(
         &mut self,
         point: Option<Point<Pixels>>,
@@ -172,12 +221,23 @@ impl NoteState {
                 target: self.source_link(at, cx).filter(LinkTarget::editable),
             })
         });
-        if selection.is_none() && link.is_none() && mark.is_none() {
-            return false;
-        }
+        let plain = selection.is_none() && link.is_none() && mark.is_none();
+        let destination = if plain && let Some(point) = point {
+            let Some((at, line)) = self.drop_target(point, cx) else {
+                return false;
+            };
+            // A drawn table cell owns its own structural menu.
+            if model.table_at(at.get()).is_some() && !self.in_open_area(point, cx) {
+                return false;
+            }
+            Some((at, line))
+        } else {
+            None
+        };
         let Some(mut line) = drawn
             .map(|(_, bounds)| bounds)
             .or_else(|| mark.as_ref().map(|mark| mark.bounds))
+            .or_else(|| destination.map(|(_, line)| line))
             .or_else(|| match point {
                 Some(p) => {
                     let input = self.note.input().read(cx);
@@ -195,19 +255,27 @@ impl NoteState {
         let choices = mark.as_ref().map_or_else(Vec::new, |mark| {
             splat_content_ui::spelling::suggestions(&model.source()[mark.range.clone()])
         });
+        if let Some((at, _)) = destination {
+            self.dm(window, cx, |model, _, _| {
+                model.set_selection(model.caret(at.get()));
+                model.resume_cell();
+            });
+        }
+        let model = self.note.read();
         let cell = match &mark {
             Some(mark) => mark.cell,
             None if drawn.is_none() => model.active_cell(),
             None => None,
         }
-        .and_then(|cell| Some((cell, model.table_at(cell.table)?.rectangular())));
-        let focus = menu::open_layer(menu_id(&cx.entity()), window, cx);
-        if selection.is_some() {
-            self.note.input().update(cx, |input, cx| {
-                input.set_selection_focus(Some(focus), cx);
-            });
-        }
-        self.menu = Some(Popup {
+        .and_then(|cell| {
+            let table = model.table_at(cell.table)?;
+            Some(CellMenu::Structure {
+                cell,
+                rectangular: table.rectangular(),
+                columns: table.columns(),
+            })
+        });
+        let popup = Popup {
             stamp: model.stamp(model.selection()),
             line,
             selection,
@@ -215,8 +283,39 @@ impl NoteState {
             mark,
             cell,
             choices,
-        });
+        };
+        if point.is_some() {
+            self.menu = Some(Menu::Pressed(popup));
+        } else {
+            self.open_menu(popup, window, cx);
+        }
         true
+    }
+
+    pub(in crate::gui::kit::note_editor) fn release_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(Menu::Pressed(popup)) = self.menu.take_if(|m| matches!(m, Menu::Pressed(_)))
+        else {
+            return false;
+        };
+        let model = self.note.read();
+        if model.read(&popup.stamp) == Some(&model.selection()) {
+            self.open_menu(popup, window, cx);
+        }
+        true
+    }
+
+    fn open_menu(&mut self, popup: Popup, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = menu::open_layer(menu_id(&cx.entity()), window, cx);
+        if popup.selection.is_some() || matches!(popup.cell, Some(CellMenu::Paste { .. })) {
+            self.note.input().update(cx, |input, cx| {
+                input.set_selection_focus(Some(focus), cx);
+            });
+        }
+        self.menu = Some(Menu::Open(popup));
     }
 
     fn correct(
@@ -274,7 +373,9 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
         return None;
     }
     let editor = state.read(cx);
-    let popup = editor.menu.as_ref()?;
+    let Menu::Open(popup) = editor.menu.as_ref()? else {
+        return None;
+    };
     let stamp = popup.stamp;
     let model = editor.note.read();
     if model.read(&stamp) != Some(&model.selection()) {
@@ -311,10 +412,7 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
             menu::MenuItem::new(label)
                 .key(key)
                 .checked(on.unwrap_or_default())
-                .blocked(
-                    on.is_none()
-                        .then_some("Select words that can take this style."),
-                )
+                .blocked(on.is_none().then_some(format.blocked))
         };
         let bold = style("Bold", "Ctrl+B", format.bold);
         let bold = if popup.link.is_some() {
@@ -352,7 +450,12 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
                 stamp,
                 menu::MenuItem::new("Copy").key("Ctrl+C"),
                 library::Copy,
-            ))
+            ));
+    }
+    if popup.selection.is_some()
+        || (popup.link.is_none() && popup.mark.is_none() && popup.cell.is_none())
+    {
+        layer = layer
             .item(command(
                 state,
                 stamp,
@@ -362,15 +465,51 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
             .item(command(
                 state,
                 stamp,
-                menu::MenuItem::new("Select All").key("Ctrl+A"),
+                menu::MenuItem::new("Select all").key("Ctrl+A"),
                 library::SelectAll,
             ));
     }
     if let Some(mark) = &popup.mark {
         layer = spelling_actions(layer, state, popup, mark, window, cx);
     }
-    if let Some((cell, rectangular)) = popup.cell {
-        layer = table::cell_menu(layer, cell, tables, rectangular);
+    match &popup.cell {
+        Some(CellMenu::Paste { cell, words }) => {
+            let cell = *cell;
+            let editor = state.clone();
+            let words = words.clone();
+            let act = tables.act.clone();
+            layer =
+                layer
+                    .top(kit::secondary_text("A cell holds one line."))
+                    .item(menu::MenuItem::new("Paste as one line").on_click(
+                        move |_, window, cx| {
+                            editor.update(cx, |state, cx| {
+                                let model = state.note.read();
+                                if model.read(&stamp) != Some(&model.selection())
+                                    || model.active_cell() != Some(cell)
+                                {
+                                    return;
+                                }
+                                state.keyboard_to_note(window, cx);
+                                state.note.paste(&words, window, cx);
+                                state.flush(window, cx);
+                            });
+                        },
+                    ))
+                    .item(menu::MenuItem::new("Edit table as source").on_click(
+                        move |_, window, cx| act(cell, table::Action::Source, window, cx),
+                    ));
+        }
+        Some(CellMenu::Structure {
+            cell,
+            rectangular,
+            columns,
+        }) => {
+            let separate =
+                popup.mark.is_some() || popup.link.is_some() || popup.selection.is_some();
+            layer = table::cell_menu(layer, *cell, tables, *rectangular, *columns, separate);
+        }
+        None => {}
     }
     let at = popup.line.origin - editor.place.origin;
     Some(
@@ -413,8 +552,14 @@ fn spelling_actions(
     }
     let word = word.to_owned();
     let add = state.clone();
+    let campaign = menu::MenuItem::new("Add to campaign words");
+    let campaign = if popup.choices.is_empty() {
+        campaign
+    } else {
+        campaign.rule_before()
+    };
     layer = layer.item(
-        menu::MenuItem::new("Add to campaign words")
+        campaign
             .blocked(spelling::can_add(window, cx).err())
             .on_click(move |_, window, cx| {
                 if add.read(cx).note.read().read(&stamp).is_some() {

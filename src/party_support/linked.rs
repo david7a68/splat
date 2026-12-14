@@ -54,9 +54,37 @@ struct Draft {
 pub struct PendingSheet {
     pub owner: SheetOwner,
     pub name: String,
-    pub detail: Option<String>,
     pub values: Vec<String>,
     pub advice: &'static str,
+    pub step: SheetStep,
+}
+
+#[derive(Clone, Copy)]
+pub enum SheetStep {
+    Link,
+    Connect,
+    Refresh,
+    Start,
+    Open,
+}
+
+pub struct DiscardedSheet {
+    owner: SheetOwner,
+    pub name: String,
+}
+
+crate::design::results::result_scope!(SheetOwner, ());
+
+impl crate::design::results::Kept for DiscardedSheet {
+    type Owner = SheetOwner;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
+        owner_changed: crate::design::results::OwnerChanged::Ends,
+        disk_changed: crate::design::results::DiskChanged::Stays,
+        press: crate::design::results::Press::Use,
+    };
+    fn owner(&self) -> SheetOwner {
+        self.owner
+    }
 }
 
 impl Party {
@@ -198,6 +226,9 @@ impl Party {
         self.linked.retain(|&owner, sheet| {
             let sync = &mut sheet.sync;
             let chosen = Some(owner) == selected;
+            if sync.pending_changes() {
+                self.discarded.owner_changed(&owner);
+            }
             if !self.connected && sync.enabled {
                 self.sync_stopped = true;
             }
@@ -240,7 +271,7 @@ impl Party {
         if !sync.enabled {
             return sync
                 .pending_changes()
-                .then_some("Turn on sync in Party to review the unsent changes.");
+                .then_some("Turn on Combat sync in Party to review the unsent changes.");
         }
         if sync.state() == SyncState::Conflict {
             Some("Settle the conflicts first.")
@@ -253,10 +284,11 @@ impl Party {
         }
     }
 
-    pub fn sync_conflict(&self) -> bool {
+    pub fn conflicted_sheet(&self) -> Option<SheetOwner> {
         self.linked
-            .values()
-            .any(|sheet| sheet.sync.enabled && sheet.sync.state() == SyncState::Conflict)
+            .iter()
+            .find(|(_, sheet)| sheet.sync.enabled && sheet.sync.state() == SyncState::Conflict)
+            .map(|(owner, _)| *owner)
     }
 
     pub fn unconfirmed(&self) -> bool {
@@ -297,22 +329,43 @@ impl Party {
         self.linked.iter().filter_map(move |(&owner, sheet)| {
             let sync = &sheet.sync;
             let edits = sync.sheet_edits()?;
-            let advice = if self.reader.remote_campaign().and_then(|id| id.parse().ok())
+            let (step, advice) = if self.reader.remote_campaign().and_then(|id| id.parse().ok())
                 != Some(owner.campaign)
             {
-                "Link the original D&D Beyond campaign to compare these values."
+                (
+                    SheetStep::Link,
+                    "Link the original D&D Beyond campaign to compare these values.",
+                )
             } else if !self.connected {
-                "Connect in Settings to compare these values with the sheet."
+                (
+                    SheetStep::Connect,
+                    "Connect in Settings to compare these values with the sheet.",
+                )
             } else if !owner.available(&self.reader) {
-                "This sheet is unavailable. Refresh the party to check it."
+                (
+                    SheetStep::Refresh,
+                    "This sheet is unavailable. Refresh the party to read it again.",
+                )
             } else if !sync.enabled {
-                "Turn on Combat sync for the party to compare the values."
+                (
+                    SheetStep::Start,
+                    "Turn on Combat sync for the party to compare the values.",
+                )
             } else if sync.read_only() {
-                "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond."
+                (
+                    SheetStep::Open,
+                    "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond.",
+                )
             } else if sync.state() == SyncState::Conflict {
-                "Choose which values to keep on the Sync tab."
+                (
+                    SheetStep::Open,
+                    "Choose which values to keep on the Sync tab.",
+                )
             } else {
-                "Wait for D&D Beyond to confirm these changes."
+                (
+                    SheetStep::Open,
+                    "Wait for D&D Beyond to confirm these changes.",
+                )
             };
             // Disambiguate the close prompt and accessible actions as well as the row.
             let source = || {
@@ -329,9 +382,9 @@ impl Party {
                 } else {
                     sheet.name.clone()
                 },
-                detail: (!duplicate && !self.can_open(owner)).then(source),
                 values: edits.descriptions(),
                 advice,
+                step,
             })
         })
     }
@@ -363,6 +416,10 @@ impl Party {
             && let Some(sheet) = self.linked.get_mut(&owner)
         {
             sheet.sync.discard_edits();
+            self.discarded.record(DiscardedSheet {
+                owner,
+                name: sheet.name.clone(),
+            });
         }
     }
 

@@ -141,7 +141,7 @@ pub struct CreatureMatches {
     typed: String,
     catalogue: Arc<RunCreatures>,
     positions: Revised<Vec<usize>>,
-    /// How many leading rows are whole names. The first supplies the form until a pick.
+    /// How many leading rows are whole names. Only a unique match supplies the form.
     pub exact: usize,
 }
 
@@ -195,8 +195,8 @@ impl CreatureMatches {
         self.positions.get(row).map(|&at| &self.catalogue.rows[at])
     }
 
-    fn first_exact(&self) -> Option<&Arc<RunCreature>> {
-        (self.exact > 0).then(|| &self[0])
+    fn unique_exact(&self) -> Option<&Arc<RunCreature>> {
+        (self.exact == 1).then(|| &self[0])
     }
 }
 
@@ -342,16 +342,26 @@ impl AdHoc {
         self.check_match(&search).1
     }
 
-    /// One source for the placeholders and for Add. A whole-name match always comes first.
-    fn check_match(&self, search: &CreatureSearch) -> (Option<Base>, Result<Checked, String>) {
+    /// A name alone chooses a stat block only when it identifies one source.
+    fn check_match(
+        &self,
+        search: &CreatureSearch,
+    ) -> (Option<Base>, Result<Checked, String>, bool) {
         let matches = self.picked.is_none().then(|| search.matches(&self.query));
+        if matches.as_ref().is_some_and(|matches| matches.exact > 1) {
+            return (
+                None,
+                Err("Several creatures have this name. Choose one from the list.".to_owned()),
+                false,
+            );
+        }
         let creature = self
             .picked
             .as_ref()
-            .or_else(|| matches.as_ref()?.first_exact());
+            .or_else(|| matches.as_ref()?.unique_exact());
         let base = creature.map(|c| c.base(self.side()));
         let checked = self.check_source(creature.zip(base.as_ref()));
-        (base, checked)
+        (base, checked, creature.is_none())
     }
 
     fn check_source(&self, chosen: Option<(&Arc<RunCreature>, &Base)>) -> Result<Checked, String> {
@@ -562,7 +572,7 @@ impl CreatureAdd {
 impl Run {
     /// The Arrivals form's Add, as the form stands (`add_creature_form`).
     pub fn creature_add(&self) -> CreatureAdd {
-        let (base, checked) = self.ad_hoc.check_match(&self.creatures);
+        let (base, checked, made_up) = self.ad_hoc.check_match(&self.creatures);
         let shown = |value: Option<Option<i64>>, none: &str| {
             value
                 .flatten()
@@ -613,7 +623,7 @@ impl Run {
             ready,
             hp_hint,
             ac_hint,
-            made_up: base.is_none(),
+            made_up,
         }
     }
 

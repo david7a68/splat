@@ -215,6 +215,10 @@ pub struct ArrivalOffer {
     /// The group whose total takes the keyboard, and whose row comes into view, in the next
     /// frame: the one just chosen.
     pub focus: std::cell::Cell<Option<Uuid>>,
+    /// A plan row requested before the Groups panel loaded its list.
+    pub requested: Option<Uuid>,
+    /// The shortest distinguishing folder for equal names.
+    details: std::collections::HashMap<Uuid, String>,
 }
 
 /// One item of Arrivals' rows: a heading with its count, or a group.
@@ -261,8 +265,45 @@ impl ArrivalOffer {
             all.iter()
                 .map(|group| (group.id, group.name.clone(), Some(group.path.clone()))),
         ));
+        self.details.clear();
+        let mut counts = std::collections::HashMap::new();
+        let mut shared = Vec::new();
+        for group in &all {
+            if self
+                .choices
+                .get(&group.id)
+                .is_some_and(|row| row.detail.is_some())
+            {
+                let path = crate::design::layout::picker_folder(&group.path, &group.name)
+                    .unwrap_or(&group.path);
+                let suffixes: Vec<_> = path
+                    .rmatch_indices('/')
+                    .map(|(at, _)| &path[at + 1..])
+                    .chain(std::iter::once(path))
+                    .collect();
+                let name = group.name.to_lowercase();
+                for &suffix in &suffixes {
+                    *counts.entry((name.clone(), suffix)).or_insert(0) += 1;
+                }
+                shared.push((group, name, suffixes));
+            }
+        }
+        for (group, name, suffixes) in shared {
+            let detail = suffixes
+                .into_iter()
+                .find(|suffix| counts.get(&(name.clone(), *suffix)) == Some(&1))
+                .unwrap_or(&group.path);
+            self.details.insert(group.id, detail.to_owned());
+        }
         self.by_id = all.into_iter().map(|group| (group.id, group)).collect();
         self.order();
+    }
+
+    pub fn label(&self, group: &RunGroup) -> String {
+        match self.details.get(&group.id) {
+            Some(detail) => format!("{} · {detail}", group.name),
+            None => group.name.clone(),
+        }
     }
 
     /// The rows again, from the three sets: each group once, under its heading.
@@ -338,11 +379,12 @@ impl OfferedGroups {
     pub fn of(groups: &[Arc<RunGroup>], encounter: Option<Uuid>) -> Self {
         let mut offered = Self::default();
         for group in groups {
-            match group.encounter {
-                None => offered.any.push(group.clone()),
-                owner if owner == encounter => offered.own.push(group.clone()),
-                Some(_) if encounter.is_none() => offered.other.push(group.clone()),
-                Some(_) => {}
+            if group.blocked_for(encounter).is_none() {
+                match group.encounter {
+                    None => offered.any.push(group.clone()),
+                    owner if owner == encounter => offered.own.push(group.clone()),
+                    Some(_) => offered.other.push(group.clone()),
+                }
             }
         }
         offered
@@ -431,16 +473,6 @@ type ArrivalLineKey = (
     crate::design::memo::Revision,
     crate::design::memo::Revision,
     crate::design::memo::Revision,
-);
-/// The typed totals' revision, the groups' revision, the run's encounter, the count of steps
-/// kept or taken back and the grouping rule, for the Arrivals reasons (a step or the rule can
-/// give a side the initiative that a group without a bonus joins).
-type ReasonsKey = (
-    u64,
-    crate::design::memo::Revision,
-    Option<Uuid>,
-    u64,
-    Grouping,
 );
 /// The groups' revision, and the widths and type size a summary was wrapped for.
 type SummaryKey = (crate::design::memo::Revision, u32, u32, u32);
@@ -626,8 +658,6 @@ pub struct Run {
     /// Each Arrivals group's member summary, wrapped for its place, worked out for one read of
     /// the groups, one width and one type size (FI8). Never saved.
     pub arrival_summaries: Option<(SummaryKey, BTreeMap<Uuid, ArrivalSummary>)>,
-    /// Bumped by every edit of `group_totals`, so the Arrivals reasons are read again only then.
-    pub totals_revision: u64,
     /// The Encounters page's snapshot that `groups` and `scale` came from (`set_reads`).
     pub reads_from: Option<Uuid>,
     /// A new revision with each new read of `groups` (a reload replaces it, also while
@@ -635,9 +665,6 @@ pub struct Run {
     pub groups_read: crate::design::memo::Revised<()>,
     /// A new revision with each new read of `scale`.
     pub scale_read: crate::design::memo::Revised<()>,
-    /// The Arrivals reasons of each Add that waits for the DM (FI5, R35: a typed total that
-    /// cannot be read, a roll with no bonus), for one `ReasonsKey`. Never saved.
-    pub arrival_reasons: Option<(ReasonsKey, Arc<[String]>)>,
     /// The tie's Move words (`move_choice`) for the arrival's and the passed row's names, made
     /// once for them: an unchanged frame builds no form. Replaced when another tie shows.
     /// Never saved.
@@ -652,8 +679,8 @@ pub struct Run {
     pub badges: BTreeMap<usize, rolling::Badge>,
     /// Each save target's roll, shown where its AC is.
     pub saves: BTreeMap<usize, i64>,
-    /// The dice field's last roll, beside it in the dock.
-    pub dock_roll: Option<crate::rolls::Rolled>,
+    /// The last standalone roll. A participant's result follows that card.
+    standalone: Option<dock::StandaloneRoll>,
     /// A recharge roll's result: its die in the dock's total place and its words in the
     /// footer, while its act is the DM's newest (`recharge_result`, X4).
     pub recharged: Option<Recharged>,
@@ -664,6 +691,7 @@ pub struct Run {
     /// or a roll keeps them.
     pub note_fields: BTreeMap<String, String>,
     pub dice: String,
+    pub dice_error: Option<String>,
     pub outcome: String,
     pub error: Option<String>,
     pub confirm_close: bool,
@@ -678,7 +706,7 @@ pub struct Run {
     pub effect_open: Option<String>,
     /// Words typed in the dock's effect field, by the key of the row they are for. They wait
     /// for that row when the field closes without Enter.
-    pub effect_fields: BTreeMap<String, crate::design::AddField>,
+    pub effect_fields: BTreeMap<String, dock::EffectField>,
     /// The Conditions tab's `Other effect…` field takes focus on its next frame.
     pub focus_other_effect: bool,
     /// Setup's `Heal` amounts in Correct, by the key of the row they are for (`heal_in_setup`).
@@ -691,6 +719,7 @@ pub struct Run {
     pub tag_fields: BTreeMap<String, String>,
     /// Correct's `Tag` field takes focus on its next frame.
     pub focus_tag: bool,
+    pub focus_note: bool,
     pub roster_height: f32,
     pub stopping: Option<crate::combat_sync::StopSync>,
     /// Sync starts by itself for each linked player, and again after a connection comes back.
@@ -706,7 +735,9 @@ pub struct Run {
     /// taken by `note_sync_changes` for its notice (FJ1).
     pub removed_steps: usize,
     pub notice_summary: Option<String>,
-    pub live_initiative: Option<usize>,
+    /// An inline edit lasts until Enter, Escape or blur. Correct owns a separate draft.
+    pub live_initiative: Option<(usize, String)>,
+    pub correct_totals: BTreeMap<String, String>,
     /// A value reached the run with no step of its own, so Undo stops there.
     pub undo_stopped: bool,
     pub undo_boundary: Option<String>,
@@ -762,7 +793,6 @@ pub struct Run {
     pub sheet: Option<Arc<splat::character::EntitySnapshot>>,
     pub sheet_for: Option<usize>,
     pub sheet_page: usize,
-    pub setup_expanded: Option<usize>,
     pub focus_field: Option<usize>,
     pub focus_first_missing: bool,
     /// The panel needs its space back, so Lookup should close.
@@ -781,6 +811,8 @@ pub struct Run {
     pub focus_outcome: bool,
     /// The file changed under this run. Saving stops until the DM chooses what to keep.
     pub disk_conflict: bool,
+    /// The most recent failed recovery copy, while the original is still unsaved.
+    pub copy_failure: Option<String>,
     /// The campaign's encounter groups, as they read from disk, once they have been read
     /// (`set_reads`). A run does not save these.
     pub groups: Option<Arc<Vec<Arc<RunGroup>>>>,
@@ -856,15 +888,14 @@ pub enum SavedHp {
 }
 /// Why Continue fight is not offered: a fight or a rest has a later place in the order of play.
 /// R23 (Q-n, AJ3, SJ4): the result first, then its cause.
-pub const CONTINUE_LATER: &str =
-    "This fight cannot go on: a later fight or rest was played. Start a new run to play it again.";
+pub const CONTINUE_LATER: &str = "This fight cannot go on: a later fight or rest was played. Start another fight to play it again.";
 /// Why Continue fight is not offered: the Timeline has no event for this fight.
 const CONTINUE_NO_EVENT: &str =
-    "This fight cannot go on: it is not on the Timeline. Start a new run to play it again.";
+    "This fight cannot go on: it is not on the Timeline. Start another fight to play it again.";
 /// The cause alone, for a fight whose encounter is deleted: no new run can start from it.
 const CONTINUE_LATER_GONE: &str = "This fight cannot go on: a later fight or rest was played.";
 const CONTINUE_NO_EVENT_GONE: &str = "This fight cannot go on: it is not on the Timeline.";
-/// The words for a `continue_blocked` reason. A reason's next step, `Start a new run …`, is
+/// The words for a `continue_blocked` reason. A reason's next step, `Start another fight …`, is
 /// true only while the fight's encounter exists; for a deleted encounter only the cause stays.
 pub(crate) fn continue_reason(reason: &'static str, encounter_exists: bool) -> &'static str {
     match reason {
@@ -949,6 +980,15 @@ pub const NO_OUTCOME: &str = "Undecided";
 /// An Undo step's label, and the words in it that name what it acted on (`describe_named`).
 type Named = (String, Option<String>);
 const END_STEP: &str = "end encounter";
+
+/// Stored steps keep their identifiers when the name of a control changes.
+fn step_name(label: &str) -> &str {
+    if label == END_STEP {
+        "end fight"
+    } else {
+        label
+    }
+}
 /// The Undo step that takes an ending away.
 const CONTINUE_STEP: &str = "continue fight";
 /// The reason for an empty Undo in a run whose file is from before Splat kept Undo steps.
@@ -1281,6 +1321,23 @@ fn number_added(existing: &[Participant], added: &mut [Participant]) {
         p.name = name;
     }
 }
+#[derive(Clone, Copy)]
+enum DraftInput {
+    Row(usize, RowDraft),
+    Creature,
+    Outcome,
+}
+
+#[derive(Clone, Copy)]
+enum RowDraft {
+    Note,
+    Tag,
+    Effect,
+    SetupTotal,
+    CorrectTotal,
+    Rest,
+}
+
 impl Run {
     pub fn new(
         name: String,
@@ -1391,11 +1448,9 @@ impl Run {
             arrival_counts: (0, 0),
             arrival_summaries: None,
             arrival_offer: ArrivalOffer::default(),
-            totals_revision: 0,
             reads_from: None,
             groups_read: crate::design::memo::Revised::new(()),
             scale_read: crate::design::memo::Revised::new(()),
-            arrival_reasons: None,
             tie_choice: None,
             carried: None,
             automatic_hp: Vec::new(),
@@ -1403,11 +1458,12 @@ impl Run {
             armed: None,
             badges: BTreeMap::new(),
             saves: BTreeMap::new(),
-            dock_roll: None,
+            standalone: None,
             recharged: None,
             amount: String::new(),
             note_fields: BTreeMap::new(),
             dice: String::new(),
+            dice_error: None,
             outcome: String::new(),
             error: None,
             confirm_close: false,
@@ -1425,6 +1481,7 @@ impl Run {
             focus_heal: false,
             tag_fields: BTreeMap::new(),
             focus_tag: false,
+            focus_note: false,
             roster_height: 0.0,
             stopping: None,
             keep_party_synced: false,
@@ -1436,6 +1493,7 @@ impl Run {
             removed_steps: 0,
             notice_summary: None,
             live_initiative: None,
+            correct_totals: BTreeMap::new(),
             recording_notice: None,
             copy_label: None,
             account_status: None,
@@ -1466,10 +1524,10 @@ impl Run {
             for_note: None,
             focus_outcome: false,
             disk_conflict: false,
+            copy_failure: None,
             sheet: None,
             sheet_for: None,
             sheet_page: 0,
-            setup_expanded: None,
             focus_field: None,
             focus_first_missing: true,
             groups: None,
@@ -1493,21 +1551,147 @@ impl Run {
             && !self.has_inputs()
     }
 
-    /// Even a setup with no commands can own work waiting for submission.
-    pub fn has_inputs(&self) -> bool {
-        self.ad_hoc.has_input()
-            || (!self.ended() && !self.outcome.is_empty())
-            || self.note_fields.values().any(|words| !words.is_empty())
-            || !self.tag_fields.is_empty()
-            || self
+    /// One list drives both the warning and the route back to its first field.
+    fn draft_inputs(&self) -> Vec<DraftInput> {
+        let mut inputs = Vec::new();
+        for (index, p) in self.state.participants.iter().enumerate() {
+            let has_note = self
+                .note_fields
+                .get(&p.key)
+                .is_some_and(|words| !words.is_empty());
+            let has_tag = self
+                .tag_fields
+                .get(&p.key)
+                .is_some_and(|words| words.trim() != p.tag);
+            let has_effect = self
                 .effect_fields
-                .values()
-                .any(|field| !field.words.is_empty())
-            || self
+                .get(&p.key)
+                .is_some_and(|field| !field.words.is_empty());
+            let has_rest = self
                 .syncs
-                .values()
-                .any(crate::combat_sync::CombatSync::preparing_rest)
+                .get(&index)
+                .is_some_and(crate::combat_sync::CombatSync::preparing_rest);
+            let setup = self.state.phase == Phase::Setup
+                && self
+                    .setup_inputs
+                    .get(&index)
+                    .is_some_and(|words| Self::invalid_total(words));
+            for (present, field) in [
+                (has_note, RowDraft::Note),
+                (has_tag, RowDraft::Tag),
+                (has_effect, RowDraft::Effect),
+                (setup, RowDraft::SetupTotal),
+                (
+                    self.correct_totals.contains_key(&p.key),
+                    RowDraft::CorrectTotal,
+                ),
+                (has_rest, RowDraft::Rest),
+            ] {
+                if present {
+                    inputs.push(DraftInput::Row(index, field));
+                }
+            }
+        }
+        if self.ad_hoc.has_input() {
+            inputs.push(DraftInput::Creature);
+        }
+        if !self.ended() && !self.outcome.is_empty() {
+            inputs.push(DraftInput::Outcome);
+        }
+        inputs
     }
+
+    pub fn has_inputs(&self) -> bool {
+        !self.draft_inputs().is_empty()
+    }
+
+    pub fn draft_fields(&self) -> String {
+        let fields = self
+            .draft_inputs()
+            .into_iter()
+            .map(|input| match input {
+                DraftInput::Row(index, field) => {
+                    let name = self.state.participants[index].shown_name();
+                    let field = match field {
+                        RowDraft::Note => "DM note",
+                        RowDraft::Tag => "tag",
+                        RowDraft::Effect => "effect",
+                        RowDraft::SetupTotal | RowDraft::CorrectTotal => "initiative",
+                        RowDraft::Rest => "rest",
+                    };
+                    format!("{field} for {name}")
+                }
+                DraftInput::Creature => {
+                    let form = &self.ad_hoc;
+                    let name = form
+                        .picked
+                        .as_ref()
+                        .map_or(form.query.as_str(), |picked| picked.entry.name.as_str());
+                    let mut fields = Vec::new();
+                    for (typed, word) in [
+                        (&form.count, "count"),
+                        (&form.hp, "HP"),
+                        (&form.ac, "AC"),
+                        (&form.total, "initiative"),
+                    ] {
+                        if !typed.is_empty() {
+                            fields.push(word);
+                        }
+                    }
+                    if form.side.is_some() {
+                        fields.push("side");
+                    }
+                    let mut label = if name.is_empty() {
+                        "new creature".to_owned()
+                    } else {
+                        format!("new creature “{name}”")
+                    };
+                    if !fields.is_empty() {
+                        label.push_str(&format!(" ({})", fields.join(", ")));
+                    }
+                    label
+                }
+                DraftInput::Outcome => "outcome".to_owned(),
+            })
+            .collect::<Vec<_>>();
+        splat_campaign::and_list(&fields)
+    }
+
+    /// Return to a draft only on an explicit Keep running. Never act on it.
+    pub fn review_draft(&mut self) {
+        if self.ended() {
+            return;
+        }
+        self.close_lookup = true;
+        match self.draft_inputs().first().copied() {
+            Some(DraftInput::Row(index, field)) => {
+                self.select(index);
+                self.focus_amount = false;
+                self.panel = Panel::Record;
+                match field {
+                    RowDraft::Note => self.focus_note = true,
+                    RowDraft::Tag => self.focus_tag = true,
+                    RowDraft::Effect => {
+                        self.panel = Panel::Conditions;
+                        self.focus_other_effect = true;
+                    }
+                    RowDraft::SetupTotal => {
+                        self.panel = Panel::Reference;
+                        self.focus_field = Some(index);
+                    }
+                    RowDraft::CorrectTotal => self.focus_field = Some(index),
+                    RowDraft::Rest => {}
+                }
+            }
+            Some(DraftInput::Creature) => self.show_arrivals(),
+            Some(DraftInput::Outcome) if self.state.phase == Phase::Running => {
+                self.ending = true;
+                self.focus_outcome = true;
+            }
+            _ => {}
+        }
+    }
+
     /// Removes the file of a setup nobody touched, only while it holds the bytes this run last
     /// read or saved (`file_batch::write`, the one conditional write). A file that changed
     /// stays, which is right for a file that holds nothing of the run. `Some(words)`: a fault
@@ -1928,8 +2112,11 @@ impl Run {
     pub fn prep(&self) -> (&str, Option<&str>) {
         prep_parts(&self.setup_details)
     }
+    /// The cursor retains the place to resume, even when its participant is away.
     pub fn current(&self) -> Option<usize> {
-        (self.state.phase == Phase::Running).then(|| self.state.order[self.state.cursor])
+        (self.state.phase == Phase::Running)
+            .then(|| self.state.order[self.state.cursor])
+            .filter(|&at| self.state.participants[at].present)
     }
     /// NPCs with the same key share one `Roll NPCs` roll in this mode.
     pub fn roll_key(p: &Participant, grouping: Grouping) -> String {
@@ -2239,7 +2426,7 @@ impl Run {
             }
         }
         if state.phase == Phase::Setup {
-            State::sort_initiative(state);
+            State::sort_initiative(state, rule.roster_ties);
         }
         Ok((names.join(", "), initiative))
     }
@@ -2254,7 +2441,7 @@ impl Run {
             |random| crate::rolls::roll("DM", &link, crate::rolls::Mode::Normal, 0, random),
             |rolled| vec![rolled.line()],
         )?;
-        self.dock_roll = Some(rolled);
+        self.standalone = Some(dock::StandaloneRoll::Dice(rolled));
         Ok(())
     }
     /// The recharge roll's result while its act is the DM's newest: a step, a roll or an Undo
@@ -2282,6 +2469,9 @@ impl Run {
     /// ([`JoinRefused`]): the run keeps nothing of it.
     pub fn join_from_plan(&mut self, group: Arc<RunGroup>) -> Result<(), JoinRefused> {
         use crate::design::results::{FailedAct, Fallback, Kind, Name, Thing};
+        if let Some(why) = group.blocked_for(self.source) {
+            return Err(JoinRefused::Words(why.to_owned()));
+        }
         let name = group.name.clone();
         let act = FailedAct::NotAdded {
             what: Thing::new(
@@ -2586,6 +2776,27 @@ impl Run {
             if note.is_some() || !self.dirty {
                 drafts.keep(&key, note.map(|words| (&p.notes, words)));
             }
+            let setup = format!("{row}/initiative");
+            if self.state.phase == Phase::Setup
+                && let Some(words) = drafts.restore::<String>(&setup)
+                && Self::invalid_total(&words)
+            {
+                self.setup_inputs.entry(index).or_insert(words);
+            }
+            drafts.keep(
+                &setup,
+                self.setup_inputs
+                    .get(&index)
+                    .filter(|text| Self::invalid_total(text)),
+            );
+            let correct = format!("{row}/correct-total");
+            if let Some(words) = drafts.restore::<String>(&correct)
+                && (Self::invalid_total(&words)
+                    || crate::design::parse_signed(&words) != p.initiative)
+            {
+                self.correct_totals.entry(p.key.clone()).or_insert(words);
+            }
+            drafts.keep(&correct, self.correct_totals.get(&p.key));
             let tag = format!("{row}/tag");
             if let Some(words) = drafts.restore::<String>(&tag)
                 && words.trim() != p.tag
@@ -2696,8 +2907,8 @@ impl Run {
         if matches!(command, Command::Begin) {
             self.roster_stamp = None;
             self.refresh_roster_faults();
-            if let Some(reason) = self.roster_blocked() {
-                return Err(reason.into());
+            if let Some(reason) = self.setup_blocked() {
+                return Err(reason);
             }
         }
         if matches!(self.state.phase, Phase::Ended { .. })
@@ -2729,9 +2940,8 @@ impl Run {
         // Work on a copy so failed commands cannot partly change the run or dice stream.
         let began = matches!(command, Command::Begin);
         let arrival = match &command {
-            Command::AddGroup(..) | Command::AddCreature(..) | Command::MemberJoins(..) => {
-                Some(Arrival::Joined)
-            }
+            Command::AddCreature(..) => Some(Arrival::Creature),
+            Command::AddGroup(..) | Command::MemberJoins(..) => Some(Arrival::Joined),
             Command::MoveArrivalBefore(..) => Some(Arrival::Moved),
             _ => None,
         };
@@ -2810,10 +3020,7 @@ impl Run {
                         next.participants[*i].initiative = Some(total);
                     }
                 }
-                if self.initiative.roster_ties {
-                    next.order = (0..next.participants.len()).collect();
-                }
-                State::sort_initiative(&mut next);
+                State::sort_initiative(&mut next, roster_ties);
                 format!(
                     "NPC initiative — {}. {}",
                     grouping.label(),
@@ -2822,10 +3029,7 @@ impl Run {
             }
             Command::InitiativeBy(index, by) => {
                 let line = start::initiative_by(&mut next, index, by)?;
-                if self.initiative.roster_ties {
-                    next.order = (0..next.participants.len()).collect();
-                }
-                State::sort_initiative(&mut next);
+                State::sort_initiative(&mut next, roster_ties);
                 line
             }
             Command::HpBy(index, by) => {
@@ -3054,6 +3258,9 @@ impl Run {
         let finished = cast.is_some();
         self.state.cast = cast;
         let before = std::mem::replace(&mut self.state, next);
+        if self.ended() && !matches!(before.phase, Phase::Ended { .. }) {
+            self.panel = Panel::Log;
+        }
         self.keep_own_step(before, (undo_label, target), false);
         if let (Some(merged), Some(step)) = (merged, self.history.last_mut()) {
             step.file.before = merged;
@@ -3065,7 +3272,7 @@ impl Run {
         // its place to it.
         if let Some(roll) = recharged {
             self.forget_copy();
-            self.dock_roll = None;
+            self.standalone = None;
             self.recharged = Some(Recharged {
                 die: i64::from(roll.die),
                 name: roll.name,
@@ -3215,7 +3422,13 @@ impl Run {
                 }
             }
             Command::Health(_, hp, max) => {
-                p.set_health(hp, max)?;
+                p.set_health(hp, max).map_err(|reason| {
+                    let name = p.shown_name();
+                    match max {
+                        Some(limit) if limit > 0 => format!("{name} needs 0 to {limit} HP."),
+                        _ => format!("{name} · {reason}"),
+                    }
+                })?;
                 format!("HP set to {}, maximum {}.", display(hp), display(max))
             }
             Command::TempHp(_, amount) => {
@@ -3379,7 +3592,7 @@ impl Run {
         };
         let label = format!("{}: {change}", p.shown_name());
         if state.phase == Phase::Setup {
-            State::sort_initiative(state);
+            State::sort_initiative(state, roster_ties);
         }
         Ok(label)
     }
@@ -3457,7 +3670,7 @@ impl Run {
                 .and_then(|step| step.file.before.exact()),
             Travel::Redo => self
                 .redo_step()
-                .ok_or("The run has no step to redo.")?
+                .ok_or("The fight has no step to redo.")?
                 .file
                 .exact(),
         };
@@ -3466,11 +3679,11 @@ impl Run {
         }
         let form = match to {
             Travel::Undo => {
-                let (after, _) = self.taken_back().ok_or("The run has no step to undo.")?;
+                let (after, _) = self.taken_back().ok_or("The fight has no step to undo.")?;
                 let (newest, older) = self
                     .history
                     .split_last()
-                    .ok_or("The run has no step to undo.")?;
+                    .ok_or("The fight has no step to undo.")?;
                 let steps: Vec<_> = newest
                     .file
                     .displaced
@@ -3483,7 +3696,7 @@ impl Run {
                 self.saved_form_of(campaign, &after, &steps)?
             }
             Travel::Redo => {
-                let step = self.redo_step().ok_or("The run has no step to redo.")?;
+                let step = self.redo_step().ok_or("The fight has no step to redo.")?;
                 let (before, after) = self.redone(step);
                 self.with_newest(campaign, &after, before, &step.label, step.from_sheet)?
             }
@@ -3511,7 +3724,8 @@ impl Run {
     }
     /// Redo's name, `Redo: 7 damage to Cinder Wolf`, while there is a step to put back.
     pub fn redo_label(&self) -> Option<String> {
-        self.redo_step().map(|step| format!("Redo: {}", step.label))
+        self.redo_step()
+            .map(|step| format!("Redo: {}", step_name(&step.label)))
     }
     /// The run as a move leaves it: its step count and its Log's length (`Redo::Ready`).
     fn travel_mark(&self) -> (u64, usize) {
@@ -3712,6 +3926,9 @@ impl Run {
             self.dm_steps += 1;
             self.move_offer(rolling::OfferMove::Step);
             self.end_step_result(step.id);
+            if self.ended() && state.phase == Phase::Running {
+                self.panel = Panel::Reference;
+            }
             self.state = state;
             self.forget_removed_participants();
             // Undo of a save's damage step arms the save again, as it stood.
@@ -3754,11 +3971,16 @@ impl Run {
         self.syncs.retain(|index, _| *index < count);
         self.sync_shadows.retain(|index, _| *index < count);
         self.setup_inputs.retain(|index, _| *index < count);
-        for place in [
-            &mut self.sheet_for,
-            &mut self.setup_expanded,
-            &mut self.focus_field,
-        ] {
+        self.correct_totals
+            .retain(|key, _| keys.contains(key.as_str()));
+        if self
+            .live_initiative
+            .as_ref()
+            .is_some_and(|(index, _)| *index >= count)
+        {
+            self.live_initiative = None;
+        }
+        for place in [&mut self.sheet_for, &mut self.focus_field] {
             *place = place.filter(|index| *index < count);
         }
         self.forget_removed_rollers();
@@ -4030,8 +4252,10 @@ impl Run {
         self.history.last()?.target.as_deref()
     }
     pub fn undo_label(&self) -> String {
-        self.last_step()
-            .map_or_else(|| "Undo".to_owned(), |label| format!("Undo: {label}"))
+        self.last_step().map_or_else(
+            || "Undo".to_owned(),
+            |label| format!("Undo: {}", step_name(label)),
+        )
     }
     pub fn next_up(&self) -> Option<usize> {
         if self.state.phase != Phase::Running {
@@ -4146,12 +4370,24 @@ impl Run {
     /// Review this row's conflict, or the first one from a summary. Never take an attack
     /// or a typed amount along to the new selection, even if the row is already selected.
     pub fn review_conflict(&mut self, key: Option<&str>) -> Option<usize> {
+        self.review_sync(key, crate::combat_sync::SyncState::Conflict)
+    }
+
+    pub fn review_error(&mut self) -> Option<usize> {
+        self.review_sync(None, crate::combat_sync::SyncState::Error)
+    }
+
+    fn review_sync(
+        &mut self,
+        key: Option<&str>,
+        state: crate::combat_sync::SyncState,
+    ) -> Option<usize> {
         use crate::combat_sync::SyncState;
         let index = match key {
             Some(key) => self.state.participants.iter().position(|p| p.key == key)?,
-            None => self.first_sync_in(SyncState::Conflict)?,
+            None => self.first_sync_in(state)?,
         };
-        if self.sync_word(index) != Some(SyncState::Conflict) {
+        if self.sync_word(index) != Some(state) {
             return None;
         }
         // Ending an armed save returns to the caster. Select the player
@@ -4162,7 +4398,11 @@ impl Run {
         self.saves.clear();
         self.reroll = None;
         self.focus_amount = false;
-        self.panel = Panel::Reference;
+        self.panel = if state == SyncState::Error {
+            Panel::Record
+        } else {
+            Panel::Reference
+        };
         self.scroll_to_selected = true;
         self.close_lookup = true;
         Some(index)
@@ -5001,6 +5241,7 @@ struct Staged {
 /// the footer never reads the log's words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arrival {
+    Creature,
     Joined,
     Moved,
 }
@@ -5442,7 +5683,7 @@ impl Run {
             Err(WriteFault::FolderGone) => {
                 let root = self.storage.as_ref().map(|storage| storage.root.display());
                 return Err(format!(
-                    "Campaign or run folder is gone: {}. Choose folder before saving.",
+                    "Campaign or run folder is gone: {}. Edit the run folder before saving.",
                     root.map(|root| root.to_string()).unwrap_or_default()
                 ));
             }
@@ -5450,6 +5691,7 @@ impl Run {
         };
         self.baseline_moved(Some(Bytes::New(bytes)));
         self.dirty = false;
+        self.copy_failure = None;
         unsynced.map_or(Ok(()), Err)
     }
     /// The one write of the run file, whole, through the one conditional write
@@ -5498,6 +5740,7 @@ impl Run {
     }
     /// The file changed under this run, and the DM keeps this run: it replaces the file.
     pub fn keep_this_run(&mut self) -> Result<(), String> {
+        self.copy_failure = None;
         let storage = self
             .storage
             .as_mut()
@@ -5517,6 +5760,24 @@ impl Run {
     /// The file changed under this run, and the DM keeps both: this run gets a new file
     /// beside it, and the changed file stays as it is.
     pub fn save_as_new_run(&mut self) -> Result<(), String> {
+        let before = (self.disk_conflict, self.dirty);
+        self.write_recovery_copy().map_err(|cause| {
+            (self.disk_conflict, self.dirty) = before;
+            let directory = self
+                .path()
+                .and_then(std::path::Path::parent)
+                .map(|path| format!(" in {}", path.display()))
+                .unwrap_or_default();
+            let why = format!(
+                "Splat could not save a new run{directory}. {cause} Check the folder and try again."
+            );
+            self.copy_failure = Some(why.clone());
+            self.error = Some(why.clone());
+            why
+        })
+    }
+
+    fn write_recovery_copy(&mut self) -> Result<(), String> {
         let storage = self
             .storage
             .as_mut()
@@ -5694,10 +5955,10 @@ impl Run {
     ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
         let mut saved = splat_campaign::encounter_run::reopen_file(path, &bytes, campaign)?;
         let saved_undo = saved.undo.take();
-        let panel = if saved.state.phase == Phase::Setup {
-            Panel::Encounter
-        } else {
-            Panel::Reference
+        let panel = match saved.state.phase {
+            Phase::Setup => Panel::Encounter,
+            Phase::Running => Panel::Reference,
+            Phase::Ended { .. } => Panel::Log,
         };
         let run = Self {
             source: saved.source,
@@ -10612,6 +10873,21 @@ mod tests {
 
     #[test]
     fn a_tie_keeps_its_order_unless_the_campaign_uses_the_roster() {
+        for (roster_ties, first) in [(true, 0), (false, 1)] {
+            let mut run = run();
+            run.initiative.roster_ties = roster_ties;
+            run.play(Command::Initiative(1, Some(20)));
+            run.play(Command::Initiative(0, Some(20)));
+            run.play(Command::Initiative(2, Some(10)));
+            assert_eq!(
+                run.state.order[0], first,
+                "preview the same winner as Begin"
+            );
+            let preview = run.state.order.clone();
+            run.play(Command::Begin);
+            assert_eq!(run.current(), Some(first));
+            assert_eq!(run.state.order, preview);
+        }
         for (roster_ties, order) in [(false, vec![0, 2, 1]), (true, vec![0, 1, 2])] {
             let mut run = run();
             run.initiative.roster_ties = roster_ties;
@@ -10692,7 +10968,12 @@ mod tests {
                 .unwrap()
                 .contains("when this turn ends")
         );
+        assert_eq!(run.current(), None);
+        assert_eq!(run.strip().next, None);
         assert_eq!(run.apply(Command::Next), Err(NOBODY_PRESENT.into()));
+        let at = run.state.order[run.state.cursor];
+        run.play(Command::Presence(at, true));
+        assert_eq!(run.current(), Some(at));
     }
 
     #[test]
@@ -11590,7 +11871,7 @@ mod tests {
         let later = |act: &str| {
             Some((
                 format!(
-                    "{act} A later fight or rest was played. Start a new run to play it again."
+                    "{act} A later fight or rest was played. Start another fight to play it again."
                 ),
                 crate::design::Tone::Warning,
             ))
@@ -11771,7 +12052,7 @@ mod tests {
         }
         // Undo goes back through all of it: the ending, the round, and Continue fight.
         for step in [
-            "Undo: end encounter",
+            "Undo: end fight",
             "Undo: 3 damage to Guard 2",
             "Undo: next turn",
             "Undo: next turn",
@@ -11794,7 +12075,7 @@ mod tests {
             assert!(book.unreadable().is_none());
         }
         b_is_last(&book, &b, "Won, round 1", "Won · Ended · Round 1", true);
-        // Close run, and the file has it.
+        // Close fight, and the file has it.
         tell(&mut book, &mut said, None, session);
         let mut book = {
             let mut book = Book::default();
@@ -12022,7 +12303,7 @@ mod tests {
         let mut reopened = close_and_reopen(&mut run, campaign);
         assert_same_undo(&run, &reopened);
         assert!(reopened.undo_continues());
-        assert_eq!(reopened.undo_label(), "Undo: end encounter");
+        assert_eq!(reopened.undo_label(), "Undo: end fight");
         // After a loot roll, Undo names the roll, and Continue fight takes the ending away.
         let rolled = loot::place("encounter", 1);
         reopened.play(Command::Loot(vec![roll(&rolled, 2)]));
@@ -12263,6 +12544,17 @@ mod tests {
         let mut run = started();
         run.play(Command::Next);
         run.play(Command::AddGroup(guard_group("Tied", 2), Some(15)));
+        let frame = crate::design::outcome::PaneFrame::new();
+        let mut messages = crate::design::outcome::Messages::new();
+        run.arrival_lines(&mut messages, &frame);
+        let lines = messages.into_plain();
+        let notice = &lines.first().unwrap().words;
+        assert!(
+            notice.contains("If you move Tied ahead of ")
+                && notice.ends_with("it acts next round."),
+            "{notice}"
+        );
+        assert_arrival_wraps(notice);
         assert!(run.state.log.last().unwrap().contains("Tied with"));
         assert!(
             run.state
@@ -12370,10 +12662,7 @@ mod tests {
         let mut run = started();
         run.play(Command::AddGroup(guard_group("First wave", 2), Some(15)));
         run.play(Command::AddGroup(guard_group("Second wave", 2), Some(15)));
-        assert_arrival_wraps(&format!(
-            "{} ·\u{a0}acts next round if moved before",
-            run.state.log.last().unwrap()
-        ));
+        assert_arrival_wraps(run.state.log.last().unwrap());
         assert!(
             run.state
                 .log
@@ -12644,6 +12933,8 @@ mod tests {
         let first = run.state.participants[0].key.clone();
         let second = run.state.participants[1].key.clone();
         run.tag_fields.insert(first.clone(), "Blue".into());
+        run.correct_totals.insert(first.clone(), "1.5".into());
+        run.correct_totals.insert(second.clone(), "25".into());
         run.effect_fields.entry(second.clone()).or_default().words = "Invisible".into();
         run.note_fields.insert(first, "Watch the door".into());
         run.note_fields.insert(second.clone(), "Wait here".into());
@@ -12661,6 +12952,8 @@ mod tests {
         assert_eq!(reopened.state.participants[0].notes, "Watch the door");
         assert!(reopened.state.participants[1].notes.is_empty());
         assert_eq!(reopened.tag_fields, run.tag_fields);
+        assert_eq!(reopened.correct_totals, run.correct_totals);
+        assert_eq!(reopened.state.participants[1].initiative, Some(15));
         assert_eq!(reopened.effect_fields[&second].words, "Invisible");
         assert_eq!(reopened.note_fields, [(second, "Wait here".into())].into());
         assert_eq!(
@@ -12949,6 +13242,11 @@ mod tests {
         ];
         let names =
             |list: &[Arc<RunGroup>]| list.iter().map(|g| g.name.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            groups[2].blocked_for(Some(arena)),
+            Some("This group belongs to a different encounter.")
+        );
+        assert_eq!(groups[2].blocked_for(None), None);
         let offered = OfferedGroups::of(&groups, Some(arena));
         assert_eq!(names(&offered.own), ["Mine"]);
         assert_eq!(names(&offered.any), ["Free"]);

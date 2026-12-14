@@ -18,11 +18,12 @@ use crate::gui::{
     theme::{FOCUS_WIDTH, MIN_TARGET, RADIUS_CONTROL},
 };
 use gpui::{App, EntityId, MouseButton, StyledText};
-use splat_content_ui::note_editor::table::{Cell, Insert, Table as Grid};
+use splat_content_ui::note_editor::table::{Cell, Delete, Insert, Table as Grid};
 use std::{cell::RefCell, rc::Rc};
 
 pub(crate) enum Action {
     Insert(Insert),
+    Delete(Delete),
     Source,
     Fallback,
 }
@@ -63,6 +64,8 @@ pub(crate) fn cell_menu(
     cell: Cell,
     editor: &Editor,
     rectangular: bool,
+    columns: usize,
+    separate: bool,
 ) -> menu::LayerMenu {
     for (how, key, label) in INSERTIONS {
         let blocked = match how {
@@ -71,11 +74,44 @@ pub(crate) fn cell_menu(
             _ => None,
         };
         let act = editor.act.clone();
+        let item = menu::MenuItem::new(label);
+        let item = if separate && how == Insert::Above {
+            item.rule_before()
+        } else {
+            item
+        };
         layer = layer.item(
-            menu::MenuItem::new(label)
-                .key(kit::Chord::CtrlAlt(key).words())
+            item.key(kit::Chord::CtrlAlt(key).words())
                 .blocked(blocked)
                 .on_click(move |_, window, cx| act(cell, Action::Insert(how), window, cx)),
+        );
+    }
+    for (how, label, blocked) in [
+        (
+            Delete::Row,
+            "Delete row",
+            (cell.row == 0).then_some("Keep the header row."),
+        ),
+        (
+            Delete::Column,
+            "Delete column",
+            if !rectangular {
+                Some("Edit uneven rows as source.")
+            } else {
+                (columns == 1).then_some("Keep at least one column.")
+            },
+        ),
+    ] {
+        let act = editor.act.clone();
+        let item = menu::MenuItem::new(label);
+        let item = if how == Delete::Row {
+            item.rule_before()
+        } else {
+            item
+        };
+        layer = layer.item(
+            item.blocked(blocked)
+                .on_click(move |_, window, cx| act(cell, Action::Delete(how), window, cx)),
         );
     }
     let act = editor.act.clone();
@@ -184,6 +220,8 @@ pub(crate) const MORE_COLUMNS: &str = "More columns: scroll sideways or use Shif
 pub(super) struct Laid {
     pub grid: Option<Grid>,
     rectangular: bool,
+    /// The columns and the gaps between them, without spare room on the right.
+    pub width: Pixels,
     pub widths: Vec<Pixels>,
     pub heights: Vec<Pixels>,
     pub scrolls: bool,
@@ -288,6 +326,7 @@ pub(super) fn lay_out(
         return Laid {
             grid,
             rectangular,
+            width: px(0.),
             widths: Vec::new(),
             heights: Vec::new(),
             scrolls: false,
@@ -410,6 +449,7 @@ pub(super) fn lay_out(
     Laid {
         grid,
         rectangular,
+        width,
         widths,
         heights,
         scrolls: width > available,
@@ -494,6 +534,8 @@ pub(super) fn draw(
                     cell,
                     editor,
                     laid.rectangular,
+                    grid.columns(),
+                    false,
                 )
             });
             let mut root = flex_row()
@@ -675,8 +717,6 @@ pub(super) fn draw(
         let Some((editor, grid, recorder)) = editing else {
             return body.into_any_element();
         };
-        let width = laid.widths.iter().copied().fold(px(0.), |a, b| a + b)
-            + TABLE_GAP * count.saturating_sub(1) as f32;
         let bar = if laid.scrolls { lane } else { px(0.) };
         let strip = |row, column, how| {
             plus(
@@ -694,7 +734,7 @@ pub(super) fn draw(
             .pr(MIN_TARGET)
             .when(!laid.scrolls, |d| d.pb(MIN_TARGET))
             .when(laid.scrolls, |d| d.w_full())
-            .when(!laid.scrolls, |d| d.w(width + MIN_TARGET))
+            .when(!laid.scrolls, |d| d.w(laid.width + MIN_TARGET))
             .child(body)
             .child(strip(grid.rows() - 1, 0, Insert::Below));
         if laid.rectangular {

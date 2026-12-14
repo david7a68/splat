@@ -51,7 +51,7 @@ pub(super) fn layer(
         div()
             .absolute()
             .left(left)
-            .top(S * 2.0)
+            .top(super::pages::run::strip_height(root).unwrap_or_default() + S * 2.0)
             .w(px(0.0))
             .child(kit::menu::layer_for(&id(), panel, window, cx))
             .into_any_element(),

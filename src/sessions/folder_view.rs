@@ -45,11 +45,6 @@ impl Sessions {
         })
     }
 
-    /// The folder in use now.
-    pub fn folder_now(&self) -> Option<&std::path::Path> {
-        self.folder.as_deref()
-    }
-
     /// The save row's state (its word, why Save waits, Save's weight) and whether the draft
     /// changed. `locked`: the page's lock (a run).
     pub fn folder_row<'a>(
@@ -98,7 +93,7 @@ impl Sessions {
         }
     }
 
-    /// `Save folder`, or one of the warning's two choices.
+    /// `Save session folder`, or one of the warning's two choices.
     pub fn folder_act(&mut self, book: &Book, act: FolderAct) {
         if let Some(campaign) = self.campaign.clone() {
             self.save_folder_act(&campaign, book, act);

@@ -21,6 +21,8 @@ impl Markdown {
 }
 
 impl TileProse {
+    const MEASURE: Pixels = crate::gui::theme::LIST_MEASURE;
+
     /// Show the words and headings in the space available, without the reader's
     /// links, dice, table actions, selection or keyboard focus. Limit the input
     /// before reading Markdown, even for a long section with a single paragraph.
@@ -39,7 +41,12 @@ impl TileProse {
                 crate::world::lines::Kind::Heading => Type::Strong,
                 _ => Type::Prose,
             };
-            column = column.child(kit::text(ty, colors().text, words).flex_none());
+            let body = kit::text(ty, colors().text, words).flex_none();
+            column = column.child(if line.kind == crate::world::lines::Kind::Row {
+                body
+            } else {
+                body.max_w(Self::MEASURE)
+            });
         }
         column.into_any_element()
     }
@@ -62,6 +69,10 @@ impl TileProse {
         )
     }
 
+    pub(crate) fn find(self, handle: &crate::gui::kit::FindHandle) -> Self {
+        Self(self.0.find(handle))
+    }
+
     /// A read-only window on a note or session draft.
     pub(crate) fn section(
         self,
@@ -82,7 +93,7 @@ impl TileProse {
     pub(crate) fn editor(id: ElementId, snapshot: Snapshot, links: NoteLinks) -> NoteEditor {
         NoteEditor::new(id, snapshot, links)
             .marked_by_caller()
-            .unruled_headings()
+            .in_tile(Self::MEASURE)
     }
 
     pub(crate) fn heading(title: &str, first: bool) -> Div {

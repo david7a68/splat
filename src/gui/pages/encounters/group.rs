@@ -59,7 +59,7 @@ pub(super) fn render(
     };
     let body: AnyElement = match add {
         Some(add) if !view.reading => {
-            super::common::scroll_owner(root, true, view.id.as_u128());
+            super::common::scroll_owner(root, true, view.id.as_u128(), narrow);
             let members = kit::Pane::new(("group-members", view.id.as_u128() as u64))
                 .flush()
                 .scroll(&root.pages.encounters.roster_scroll.clone())
@@ -165,10 +165,7 @@ fn head(
                 })),
         );
     }
-    for words in [view.elsewhere.or(view.lock_reason), view.empty_reason]
-        .into_iter()
-        .flatten()
-    {
+    for words in [view.elsewhere, view.empty_reason].into_iter().flatten() {
         row = row.child(reason(words).whitespace_nowrap().ml(S));
     }
     layout.header(back, name, row, save)
@@ -253,7 +250,7 @@ pub(super) fn fields(
         view.unread_source.as_ref(),
     ));
     for member in &view.members {
-        column = column.child(member_row(root, at, member, cx));
+        column = column.child(member_row(root, at, member, window, cx));
     }
     let notes = super::common::notes(
         root,
@@ -267,6 +264,18 @@ pub(super) fn fields(
     let notes = editor::notes_field("Group notes", notes, writing);
     match writing {
         Some(writing) => writing.columns(notes, column),
+        None if matches!(at, GroupAt::Owned(_)) => column.child(
+            kit::QuietSection::new(
+                ElementId::Name(format!("owned-notes:{}", view.id).into()),
+                if view.notes.snapshot.words.is_empty() {
+                    "Add notes"
+                } else {
+                    "Notes"
+                },
+            )
+            .default_open(!view.notes.snapshot.words.is_empty())
+            .child(notes),
+        ),
         None => column.child(notes),
     }
 }
@@ -348,17 +357,22 @@ fn member_id(at: GroupAt, words: &str, index: usize) -> ElementId {
 /// One member: its name and stats with its change words, its fault, its count with − and +,
 /// Edit (or `Replace…`) and its menu; while open its Changes, or the replacement picker.
 fn member_row(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     at: GroupAt,
     member: &MemberRow,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let index = member.index;
     let count = member.count;
-    let mut detail = kit::v_flex().min_w_0().w_full();
+    let mut detail = kit::wrapping_row().gap_x(XS).min_w_0().w_full();
     if !member.detail.is_empty() {
-        detail = detail.child(kit::secondary_text(member.detail.clone()).w_full());
+        detail = detail.child(
+            kit::secondary_text(member.detail.clone())
+                .min_w_0()
+                .max_w_full(),
+        );
     }
     if member.hp_missing && !member.detail.contains("HP not set") {
         detail = detail.child(kit::status(&kit::Status::new(
@@ -394,32 +408,40 @@ fn member_row(
         },
     );
     let items = vec![
-        kit::MenuItem::new("Move up")
-            .icon(icons::MOVE_UP)
+        kit::key_list::move_item(true)
             .blocked(member.first.then_some("Already first."))
             .on_click(act(cx, at, MemberAct::Up(index))),
-        kit::MenuItem::new("Move down")
-            .icon(icons::MOVE_DOWN)
+        kit::key_list::move_item(false)
             .blocked(member.last.then_some("Already last."))
             .on_click(act(cx, at, MemberAct::Down(index))),
         kit::MenuItem::new("Remove")
-            .icon(icons::REMOVE)
+            .removal()
             .on_click(act(cx, at, MemberAct::Remove(index))),
     ];
-    let edit = kit::Button::quiet(member_id(at, "member-edit", index), member.edit_word)
-        .name(member.edit_name.clone())
-        .density(Density::Read)
-        .selected(member.open)
-        .on_click(kit::clicked(cx, move |root| {
-            super::common::toggle_member(root, at, index);
-        }));
+    let edit = super::common::edit_button(
+        root,
+        member_id(at, "member-edit", index),
+        &member.key,
+        member.edit_word,
+        member.open,
+        window,
+        cx,
+    )
+    .name(if member.open {
+        format!("Done editing {}", member.name)
+    } else {
+        member.edit_name.clone()
+    })
+    .on_click(kit::clicked(cx, move |root| {
+        super::common::toggle_member(root, at, index);
+    }));
     let facts = kit::v_flex()
         .flex_1()
         .min_w_0()
         .child(kit::text::one_line(
             Type::Strong,
             c.text,
-            format!("{}. {}", member.number, member.name),
+            member.name.clone(),
         ))
         .child(detail);
     let mut block = kit::v_flex().gap(XS).py(XS).child(
@@ -452,7 +474,7 @@ fn member_row(
             .action(
                 kit::Button::secondary(
                     member_id(at, "member-packages", index),
-                    "Campaign → Packages",
+                    "Open Campaign packages",
                 )
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, |root| {
@@ -493,11 +515,21 @@ fn member_row(
             .changes_form(&ChangesOf::Member(at, index))
     {
         let form = changes::form(root, ChangesOf::Member(at, index), form, cx);
-        return super::common::revealed_form(
-            root,
-            &ChangesOf::Member(at, index),
-            block.child(form).child(kit::rule()),
-        );
+        block = block.child(form);
     }
-    block.child(kit::rule()).into_any_element()
+    let this = ChangesOf::Member(at, index);
+    let block = super::common::row_block(
+        root,
+        block.child(kit::rule()),
+        &member.key,
+        this.clone(),
+        index,
+        member.open,
+        cx,
+    );
+    if member.open && member.fault.is_none() {
+        super::common::revealed_form(root, &this, block)
+    } else {
+        block
+    }
 }

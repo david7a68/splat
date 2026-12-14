@@ -20,7 +20,7 @@ kit::key_table::actions! {
             "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it on the keyboard\u{2019}s row",
         Heal [Chord::Shift("enter")] => "Heal the targets by the amount",
         TempHp [Chord::Plain("t")] => "Replace temporary HP with the amount",
-        TypeAmount [Chord::Digit] => "Type the amount",
+        TypeAmount [Chord::Digit, Chord::Plain("+"), Chord::Plain("-"), Chord::Plain("\u{2212}"), Chord::Plain("=")] => "Type the amount",
         FocusAmount [Chord::Plain("a")] => "Focus the amount",
         Undo [Chord::Plain("u"), Chord::Ctrl("z")] => "Undo",
         Redo [Chord::CtrlShift("z")] => "Redo the step Undo took back",
@@ -49,7 +49,7 @@ kit::key_table::actions! {
 
 /// The run's keys as the Keys panel shows them (`gui::keys`), before the app's keys.
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {
-    vec![kit::key_table::Section::new("On the run", KEYS).note(
+    vec![kit::key_table::Section::new("In a fight", KEYS).note(
         "Use letters in the roster or Amount. When Notes is open, typing in the page goes to Notes.",
     )]
 }
@@ -135,10 +135,19 @@ fn take_key(
     };
     let keys = &event.keystroke;
     let ctrl = keys.modifiers.secondary(cx);
-    let Some(action) = kit::key_table::find(KEYS, &keys.key, keys.modifiers, ctrl) else {
+    // The same sign can need Shift on one keyboard and a plain key on another.
+    let mut modifiers = keys.modifiers;
+    let key = match keys.key_char.as_deref() {
+        Some(sign @ ("+" | "-" | "\u{2212}" | "=")) => {
+            modifiers.shift = false;
+            sign
+        }
+        _ => &keys.key,
+    };
+    let Some(action) = kit::key_table::find(KEYS, key, modifiers, ctrl) else {
         return;
     };
-    let menu = take(run, action, &keys.key, place);
+    let menu = take(run, action, key, place);
     match menu {
         Took::No => return,
         Took::Yes => {}
@@ -275,23 +284,25 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         RunKey::Half => run.toggle_key_row_half(),
         RunKey::RowMenu => {
             let row = run.key_row();
-            if run.row_menu_sections(row).is_empty()
-                && run.asking.as_ref().is_none_or(|asking| asking.row != row)
-            {
-                return Took::No;
-            }
             return Took::Menu(run.state.participants[row].key.clone());
         }
         RunKey::FocusAmount => run.focus_amount = true,
         RunKey::TypeAmount if !place.in_amount => {
-            run.edit_amount(format!("{}{key}", run.amount));
+            // Outside the field a sign starts a fresh instruction. Appending
+            // +5 to an old 3 would turn healing into 8 damage.
+            let words = if key.chars().all(|c| c.is_ascii_digit()) {
+                format!("{}{key}", run.amount)
+            } else {
+                key.to_owned()
+            };
+            run.edit_amount(words);
             run.focus_amount = true;
         }
         RunKey::Conditions => run.open_conditions_tab(),
         RunKey::Effect => run.open_effect_field(),
         RunKey::TempHp => run.use_amount(Press::TempHp),
         RunKey::Concentration => {
-            let row = run.selected;
+            let row = run.key_row();
             let on = run.state.participants[row].concentrates();
             run.run_command(crate::encounter_run::Command::Concentration(row, !on));
         }
@@ -301,7 +312,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             }
         }
         RunKey::Absent => {
-            let row = run.selected;
+            let row = run.key_row();
             let present = run.state.participants[row].present;
             run.run_command(crate::encounter_run::Command::Presence(row, !present));
         }

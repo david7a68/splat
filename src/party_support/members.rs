@@ -255,18 +255,29 @@ impl Form {
     /// The form's values, checked, or the first that is wrong, in the form's order. The one
     /// check of a member's values: the form's Save and the reader of a note both use it.
     pub fn check(&self) -> Result<Values, String> {
+        self.check_fields().map_err(|(_, words)| words)
+    }
+
+    /// Keep the field with its reason so the form can show the DM where to correct it.
+    pub fn check_fields(&self) -> Result<Values, (Field, String)> {
         let name = self.name.trim();
         if name.is_empty() {
-            return Err("Enter a name.".into());
+            return Err((Field::Name, "Enter a name.".into()));
         }
-        let level = number(Field::Level, &self.level)?
-            .ok_or("Level must be a whole number from 1 to 20.")?;
+        let level = number(Field::Level, &self.level)
+            .map_err(|reason| (Field::Level, reason))?
+            .ok_or_else(|| {
+                (
+                    Field::Level,
+                    "Level must be a whole number from 1 to 20.".into(),
+                )
+            })?;
         let mut stats = [None; 6];
         for (at, (_, field)) in STATS.into_iter().enumerate() {
-            stats[at] = number(field, self.value(field))?;
+            stats[at] = number(field, self.value(field)).map_err(|reason| (field, reason))?;
             // Armor class and hit points are what a fight needs; the rest may wait.
             if stats[at].is_none() && matches!(field, Field::ArmorClass | Field::MaxHp) {
-                return Err(format!("Enter {}.", field_words(field)));
+                return Err((field, format!("Enter {}.", field_words(field))));
             }
         }
         let [
@@ -356,7 +367,7 @@ fn number(field: Field, typed: &str) -> Result<Option<i64>, String> {
         .ok_or_else(|| match field {
             Field::Level => "Level must be a whole number from 1 to 20.".to_owned(),
             Field::Initiative => {
-                "Initiative must be a whole number from −20 to +20, such as +2.".to_owned()
+                "Initiative modifier must be a whole number from −20 to +20, such as +2.".to_owned()
             }
             _ => format!(
                 "{} must be a whole number from {} to {}.",
@@ -374,11 +385,11 @@ fn field_words(field: Field) -> &'static str {
         Field::Level => "a level",
         Field::Class => "a class",
         Field::ArmorClass => "armor class",
-        Field::MaxHp => "hit points",
-        Field::Initiative => "initiative",
-        Field::Perception => "passive Perception",
-        Field::Insight => "passive Insight",
-        Field::Investigation => "passive Investigation",
+        Field::MaxHp => "maximum HP",
+        Field::Initiative => "initiative modifier",
+        Field::Perception => "passive perception",
+        Field::Insight => "passive insight",
+        Field::Investigation => "passive investigation",
     }
 }
 
@@ -1430,7 +1441,9 @@ impl ByHand {
     pub fn may_leave(&mut self) -> bool {
         match &mut self.form {
             Some(draft) if draft.dirty() => {
-                draft.prompt = Prompt::Stay;
+                if draft.error.is_none() && matches!(draft.prompt, Prompt::None) {
+                    draft.prompt = Prompt::Stay;
+                }
                 false
             }
             _ => true,
@@ -1564,7 +1577,11 @@ impl ByHand {
     /// Close a new character's form that holds nothing typed (`Cancel`).
     pub fn cancel(&mut self) {
         if self.form.as_ref().is_some_and(|draft| draft.of.is_none()) && self.may_leave() {
-            self.form = None;
+            if let Some(id) = self.selected {
+                self.select(id);
+            } else {
+                self.form = None;
+            }
         }
     }
 
@@ -2033,18 +2050,18 @@ mod tests {
         bad.insight = "x".into();
         assert_eq!(
             bad.problem().as_deref(),
-            Some("Passive Insight must be a whole number from 1 to 50.")
+            Some("Passive insight must be a whole number from 1 to 50.")
         );
         let mut huge = form("A", "2");
         huge.max_hp = "99999999999999999999".into();
         assert_eq!(
             huge.problem().as_deref(),
-            Some("Hit points must be a whole number from 1 to 9,999.")
+            Some("Maximum HP must be a whole number from 1 to 9,999.")
         );
         huge.max_hp = "10000".into();
         assert_eq!(
             huge.problem().as_deref(),
-            Some("Hit points must be a whole number from 1 to 9,999."),
+            Some("Maximum HP must be a whole number from 1 to 9,999."),
             "the top limit"
         );
         assert_eq!(form("A", "2").problem(), None);
@@ -2095,7 +2112,7 @@ mod tests {
         let dee = read.faults.iter().find(|f| f.path == "Characters/Dee.md");
         assert_eq!(
             dee.map(|f| f.reason.as_str()),
-            Some("Hit points must be a whole number from 1 to 9,999."),
+            Some("Maximum HP must be a whole number from 1 to 9,999."),
             "the reader names the value the form would refuse"
         );
     }
@@ -2182,7 +2199,7 @@ mod tests {
         assert!(
             matches!(&draft.prompt, Prompt::Changed(words)
                 if words.contains("Characters/Ana.md changed")
-                    && words.contains("Hit points must be a whole number from 1 to 9,999.")
+                    && words.contains("Maximum HP must be a whole number from 1 to 9,999.")
                     && words.contains("Discard and Undo discard")),
             "name the unfinished field and how to retry: {:?}",
             draft.prompt

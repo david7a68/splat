@@ -4,7 +4,7 @@ use crate::design::memo::Revision;
 use crate::design::text_draft::DraftId;
 use crate::gui::{SplatRoot, kit, links};
 use crate::timeline::{Book, OfEvent};
-use gpui::{App, Context, Div, ElementId, WeakEntity, Window, div};
+use gpui::{App, Context, Div, ElementId, ParentElement, Pixels, WeakEntity, Window, div};
 use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::collections::HashMap;
@@ -13,6 +13,8 @@ use std::collections::HashMap;
 pub(super) struct State {
     open: Option<(OfEvent, Draft)>,
     kept: HashMap<OfEvent, Draft>,
+    /// The room the open event had above its results in the last layout.
+    room: Option<Pixels>,
 }
 
 struct Draft {
@@ -108,8 +110,12 @@ pub(crate) fn field(
         return div();
     };
     let words = &book.events()[at].notes;
+    let room = root.pages.timeline.detail_room.get().1;
     let state = &mut root.pages.timeline.notes;
     let owner = book.of_event(id);
+    let less_room = state.open.as_ref().is_some_and(|(old, _)| *old == owner)
+        && state.room.is_some_and(|old| room < old);
+    state.room = (root.app.page == crate::Page::Timeline).then_some(room);
     if let Some((old, draft)) = state.open.take_if(|(old, _)| *old != owner)
         && draft.handle.has_results(window, cx)
     {
@@ -159,8 +165,35 @@ pub(crate) fn field(
             Some(body.snapshot())
         })
     });
+    if root.app.page == crate::Page::Timeline {
+        editor = editor.separate_results();
+    }
     if let Some(path) = root.app.timeline.path() {
         editor = editor.file(path);
     }
-    kit::field("Notes", None, None, editor)
+    let field = kit::field("Notes", None, None, editor);
+    // A new result or an expanded list of earlier additions can cover the
+    // editor. Scroll the form once so the DM can see the link and its Undo.
+    if less_room && handle.has_results(window, cx) {
+        field.child(kit::reveal::reveal(kit::reveal::Align::Least))
+    } else {
+        field
+    }
+}
+
+/// The event's own editor supplies the footer, including results created on the plan.
+pub(super) fn footer(
+    root: &SplatRoot,
+    id: &str,
+    window: &Window,
+    cx: &App,
+) -> Vec<gpui::AnyElement> {
+    let Some((owner, draft)) = &root.pages.timeline.notes.open else {
+        return Vec::new();
+    };
+    if owner != &root.app.timeline.of_event(id) {
+        return Vec::new();
+    }
+    let (links, spelling) = draft.handle.result_lines(&draft.view, window, cx);
+    links.into_iter().chain(spelling).collect()
 }

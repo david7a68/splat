@@ -45,6 +45,13 @@ impl Problem {
     }
 }
 
+pub(crate) struct DraftFault<'a> {
+    pub campaign: bool,
+    pub writing: bool,
+    pub path: &'a std::path::Path,
+    pub reason: &'a str,
+}
+
 pub(crate) struct File {
     path: PathBuf,
     before: Option<Vec<u8>>,
@@ -193,6 +200,12 @@ impl Recovery {
         self.campaign.as_mut().map(|file| &mut file.drafts)
     }
 
+    pub fn campaign_saved(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|file| {
+            file.error.is_none() && file.writing.is_none() && !file.drafts.changed()
+        })
+    }
+
     pub fn would_lose_campaign(&self) -> bool {
         self.campaign
             .as_ref()
@@ -233,6 +246,18 @@ impl Recovery {
     pub fn errors(&self) -> impl Iterator<Item = &str> {
         self.files()
             .filter_map(|file| file.error.as_ref().map(Problem::words))
+    }
+
+    pub fn faults(&self) -> impl Iterator<Item = DraftFault<'_>> {
+        self.files().filter_map(|file| {
+            let error = file.error.as_ref()?;
+            Some(DraftFault {
+                campaign: file.drafts.campaign().is_some(),
+                writing: matches!(error, Problem::Write(_)),
+                path: &file.path,
+                reason: error.words(),
+            })
+        })
     }
 
     fn write_failed(&self) -> bool {
@@ -278,7 +303,11 @@ impl Recovery {
         } else if self.files().any(|file| !file.drafts.is_empty()) {
             Some(Status {
                 icon: icons::DRAFT,
-                word: "Draft saved locally",
+                word: if self.files().map(|file| file.drafts.len()).sum::<usize>() > 1 {
+                    "Drafts saved locally"
+                } else {
+                    "Draft saved locally"
+                },
                 color: c.muted,
             })
         } else {
@@ -290,6 +319,15 @@ impl Recovery {
 use crate::{CloseWork, Page, SettingsForm, Splat, sessions::page::CloseWork as Session};
 
 impl CloseWork {
+    pub(crate) fn loses_on_close(self, saved_party: bool) -> bool {
+        match self {
+            Self::Background | Self::PartyInventory | Self::PartyAction => false,
+            Self::PartySync => !saved_party,
+            Self::Sync { loses } => loses,
+            _ => true,
+        }
+    }
+
     /// A failed direct write, a running operation or unconfirmed sync still needs a decision.
     fn owns(self, key: &str) -> bool {
         match self {
@@ -312,7 +350,7 @@ impl CloseWork {
             Self::LookupNpc => key == key::LOOKUP_NPC,
             Self::World(_) => key == key::WORLD_READER,
             Self::Lookup(_) => key == key::LOOKUP_READER,
-            Self::Page(Page::Party) => key == key::PARTY_CHARACTER,
+            Self::Character => key == key::PARTY_CHARACTER,
             Self::Page(Page::World) => key == key::WORLD_REPAIRS,
             Self::Page(Page::Encounters) => key == key::ENCOUNTERS,
             _ => false,
@@ -356,6 +394,47 @@ impl Splat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn character_recovery_only_clears_its_own_close_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("ui.json"));
+        let campaign = Campaign::local(Uuid::from_u128(1), "First", dir.path().join("first"));
+        let mut app = Splat::default();
+        app.recovery.open(&store, Some(&campaign));
+        let file = app.recovery.campaign.as_mut().unwrap();
+        file.drafts.keep(key::PARTY_CHARACTER, Some("Ael"));
+        file.save(None);
+        assert!(app.recovery.campaign_saved());
+        assert_eq!(app.recovery.status().unwrap().word, "Draft saved locally");
+        let file = app.recovery.campaign.as_mut().unwrap();
+        // Both editors are still open at the next checkpoint.
+        file.drafts.unchanged(key::PARTY_CHARACTER);
+        file.drafts.keep(key::WORLD_NPC, Some("Mae"));
+        file.save(None);
+        assert_eq!(app.recovery.status().unwrap().word, "Drafts saved locally");
+        use CloseWork::{Background, Character, PartyAction, PartyInventory, PartySync};
+        let mut items = vec![
+            (String::new(), Character),
+            (String::new(), PartyInventory),
+            (String::new(), PartyAction),
+            (String::new(), PartySync),
+            (String::new(), Background),
+        ];
+        app.check_recovery(&mut items);
+        assert!(matches!(
+            items.as_slice(),
+            [
+                (_, PartyInventory),
+                (_, PartyAction),
+                (_, PartySync),
+                (_, Background)
+            ]
+        ));
+        assert!(!items.iter().any(|(_, work)| work.loses_on_close(true)));
+        assert!(items.iter().any(|(_, work)| work.loses_on_close(false)));
+        assert!(Character.loses_on_close(true));
+    }
 
     #[test]
     #[allow(

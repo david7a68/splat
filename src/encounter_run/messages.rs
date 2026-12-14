@@ -14,9 +14,7 @@ impl Run {
         match press {
             RunPress::UndoStep => None,
             RunPress::SaveAsNew => {
-                if let Err(error) = self.save_as_new_run() {
-                    self.error = Some(error);
-                }
+                let _ = self.save_as_new_run();
                 None
             }
             RunPress::Replace => {
@@ -56,7 +54,16 @@ impl Run {
     pub fn setup_blocked(&self) -> Option<String> {
         match self.roster_blocked() {
             Some(reason) => Some(reason.to_owned()),
-            None => self.state.not_ready(),
+            None => self
+                .setup_inputs
+                .iter()
+                .find_map(|(&index, value)| {
+                    let row = self.state.participants.get(index)?;
+                    (row.present && Self::invalid_total(value)).then(|| {
+                        format!("Enter a whole initiative total for {}.", row.shown_name())
+                    })
+                })
+                .or_else(|| self.state.not_ready()),
         }
     }
 
@@ -66,11 +73,11 @@ impl Run {
             super::Phase::Setup if self.untouched_setup() => {
                 "Nothing was done, so no run is kept.".to_owned()
             }
-            super::Phase::Setup => "The run stays saved, in setup.".to_owned(),
+            super::Phase::Setup => "The fight stays saved, in setup.".to_owned(),
             super::Phase::Running => {
                 close_saved_words(self.syncs.values().any(|sync| sync.enabled))
             }
-            super::Phase::Ended { .. } => "The run stays saved.".to_owned(),
+            super::Phase::Ended { .. } => "The fight stays saved.".to_owned(),
         }
     }
 }

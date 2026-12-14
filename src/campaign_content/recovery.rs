@@ -9,7 +9,7 @@ const REVIEW: &str = "package-review";
 const CHOICES: &str = splat_content::recovery::key::PACKAGE_CHOICES;
 const REPAIRS: &str = splat_content::recovery::key::PACKAGE_REPAIRS;
 
-pub(super) const CHANGED: &str = "Package choices changed on disk. Review the recovered choices, then discard them to see the file.";
+pub(super) const CHANGED: &str = "Package selections changed on disk. Review your selections, then discard them to see the file.";
 
 type Choices = (
     Vec<PackageSelection>,
@@ -23,6 +23,8 @@ type Repairs = BTreeMap<String, (String, String)>;
 pub(super) struct Document {
     value: CampaignDocument,
     checkpointed: bool,
+    changed: std::cell::Cell<Option<bool>>,
+    pub(super) recount: bool,
 }
 
 impl Document {
@@ -30,7 +32,20 @@ impl Document {
         Self {
             value,
             checkpointed: false,
+            changed: std::cell::Cell::new(None),
+            recount: true,
         }
+    }
+
+    /// Compare large explicit selections once per edit. Every mutation, including Save,
+    /// goes through DerefMut and invalidates this answer.
+    pub(super) fn changed(&self, saved: &[PackageSelection]) -> bool {
+        if let Some(changed) = self.changed.get() {
+            return changed;
+        }
+        let changed = self.value.selections != saved;
+        self.changed.set(Some(changed));
+        changed
     }
 
     #[cfg(test)]
@@ -49,6 +64,8 @@ impl std::ops::Deref for Document {
 impl std::ops::DerefMut for Document {
     fn deref_mut(&mut self) -> &mut CampaignDocument {
         self.checkpointed = false;
+        self.changed.set(None);
+        self.recount = true;
         &mut self.value
     }
 }
@@ -69,7 +86,7 @@ impl CampaignContent {
         let Some(active) = self.active.as_ref().filter(|c| c.id == id) else {
             return;
         };
-        if self.loading() {
+        if self.loading() && self.snapshot.is_none() && self.repairs.is_empty() {
             // Only Save, Discard or an explicit Reload can replace a dirty page.
             // A first load leaves the unopened drafts alone.
             for key in [CHOICES, REPAIRS] {

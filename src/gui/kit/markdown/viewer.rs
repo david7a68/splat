@@ -11,7 +11,7 @@ use gpui::FocusHandle;
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Size,
     StatefulInteractiveElement, Styled, StyledImage, Window, anchored, deferred, div, img, point,
-    prelude::*, px, size,
+    px, size,
 };
 use gpui_component::FocusTrapElement;
 use std::path::PathBuf;
@@ -26,34 +26,40 @@ pub(super) struct Viewing {
     pub opener: FocusHandle,
     /// That figure's identity in its document (`controls::Controls`).
     pub control: super::ControlId,
+    /// The focus trap and Close belong to this opening of the picture.
+    frame: FocusHandle,
+    close: FocusHandle,
 }
 
 impl Viewing {
-    pub fn new(
+    pub fn open(
         path: PathBuf,
         name: String,
         opener: FocusHandle,
         control: super::ControlId,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Self {
         let size = image::image_dimensions(&path)
             .ok()
             .map(|(width, height)| size(px(width as f32), px(height as f32)));
+        let close = cx.focus_handle().tab_stop(true);
+        window.focus(&close, cx);
         Self {
             path,
             name,
             size,
             opener,
             control,
+            frame: cx.focus_handle(),
+            close,
         }
     }
-}
 
-/// The viewer's keyboard: its frame (the focus trap's owner) and Close, which takes the keyboard
-/// when the viewer opens.
-struct Keyboard {
-    frame: FocusHandle,
-    close: FocusHandle,
-    taken: bool,
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        // Close has focus before the first layout registers the frame's children.
+        self.close.is_focused(window) || self.frame.contains_focused(window, cx)
+    }
 }
 
 /// The room the image may take: the window less `XXL` on each side, and less the Close line and
@@ -77,12 +83,11 @@ pub(super) fn fitted(image: Size<Pixels>, room: Size<Pixels>) -> Size<Pixels> {
 /// The harness's name for the open viewer's image.
 pub(crate) const FULL_SIZE: &str = "Full-size image";
 
-/// The viewer of `viewing`, drawn over the whole window; `close` closes it (the keyboard goes
-/// back to its figure), `dismiss` closes it and leaves the keyboard where it is.
+/// The viewer of `viewing`, drawn over the whole window. Close returns focus to its figure.
 pub(super) fn viewer(
     id: ElementId,
     viewing: &Viewing,
-    (close, dismiss): (super::super::OnAct, super::super::OnAct),
+    close: super::super::OnAct,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
@@ -90,31 +95,6 @@ pub(super) fn viewer(
     let viewport = window.viewport_size();
     // A layer above the page: the root's Escape and Ctrl+S see it as they see a dialog.
     super::super::dialog::open_layer(window, cx, close.clone());
-    // A modal layer: Close takes the keyboard when it opens, and Tab and Shift+Tab stay inside
-    // it (gpui-component's focus trap, which the window root's Tab honours), so no control
-    // under it takes a key (as `kit::Dialog`).
-    let keyboard = window.use_keyed_state(
-        ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keyboard".into()),
-        cx,
-        |_, cx| Keyboard {
-            frame: cx.focus_handle(),
-            close: cx.focus_handle().tab_stop(true),
-            taken: false,
-        },
-    );
-    let (frame_focus, close_focus) = {
-        let keyboard = keyboard.read(cx);
-        (keyboard.frame.clone(), keyboard.close.clone())
-    };
-    if !keyboard.read(cx).taken {
-        keyboard.update(cx, |keyboard, _| keyboard.taken = true);
-        window.focus(&close_focus, cx);
-    } else if !frame_focus.contains_focused(window, cx) {
-        // Another layer gave the keyboard to something under the picture (the close prompt's
-        // Keep editing to a draft): the picture goes, so no typing reaches what it covers, and
-        // the keyboard stays where that layer put it.
-        dismiss(window, cx);
-    }
     let shown = viewing
         .size
         .filter(|size| size.width > px(0.0) && size.height > px(0.0))
@@ -147,7 +127,7 @@ pub(super) fn viewer(
         .child(
             flex_row().justify_end().child(
                 super::super::Button::quiet(child("close"), "Close")
-                    .focus_handle(&close_focus)
+                    .focus_handle(&viewing.close)
                     .icon(icons::CLOSE)
                     .key("Esc")
                     .on_click(move |_, window, cx| close(window, cx)),
@@ -160,8 +140,8 @@ pub(super) fn viewer(
             viewing.name.clone(),
         ))
         .id(child("frame"))
-        .track_focus(&frame_focus)
-        .focus_trap(child("trap"), &frame_focus);
+        .track_focus(&viewing.frame)
+        .focus_trap(child("trap"), &viewing.frame);
     let backdrop = div()
         .id(child("backdrop"))
         .w(viewport.width)

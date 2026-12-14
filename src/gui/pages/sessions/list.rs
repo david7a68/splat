@@ -1,5 +1,5 @@
 //! The session list (`Sessions::list_pane`): a search over the notes, then one row per shown
-//! note, its title above its date and recording state. The event destination says Current or Playing.
+//! note, its title above its date and recording state. Mark the event destination and active play separately.
 //! It waits while the open note's unsaved words need a choice.
 //!
 //! The list is a key list (`kit::Keys`): a frame makes only the rows in view, from the list's
@@ -9,8 +9,8 @@
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    SharedString, Styled, Window, div, prelude::*,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
+    Window, div, prelude::*,
 };
 use theme::{Density, M, S, Type, XS, colors};
 
@@ -20,8 +20,7 @@ fn row_height() -> Pixels {
 }
 
 /// The list's keys (`kit::Keys`): a row opens its session as a press does, except while the
-/// open note's unsaved words wait for a choice. A session has no row command (Delete is in
-/// the header menu), so a row opens no menu.
+/// open note's unsaved words wait for a choice. Delete acts on the named row.
 fn keys(
     root: &mut SplatRoot,
     model: &std::rc::Rc<crate::sessions::page::gpui_facade::ListModel>,
@@ -49,67 +48,66 @@ fn keys(
         move |root: &mut SplatRoot, row, _, cx| {
             if let Some(id) = root.app.sessions.gv_list_id(&acted, row) {
                 super::choose_draft(root, id);
+                root.app.sessions.gv_show_list_match(id);
             }
             cx.notify();
         },
     )
     .start_at(open)
-    .rows(move |_| std::rc::Rc::clone(&index), |_, _| Vec::new())
+    .rows(
+        move |_| std::rc::Rc::clone(&index),
+        |root, id| {
+            let Ok(id) = uuid::Uuid::parse_str(id) else {
+                return Vec::new();
+            };
+            let sessions = &root.app.sessions;
+            let revision = sessions.gv_notes_revision();
+            let blocked = sessions
+                .gv_locked()
+                .then_some(super::SWITCH_BLOCKED)
+                .or_else(|| {
+                    sessions
+                        .gv_form_open()
+                        .then_some("Finish editing the session details first.")
+                })
+                .or_else(|| sessions.delete_blocked(&root.app.timeline, id));
+            vec![
+                kit::RowCommand::keyed(
+                    kit::RowAction::Delete,
+                    "Delete session",
+                    move |root: &mut SplatRoot, _, cx| {
+                        root.app
+                            .sessions
+                            .delete_row(&root.app.timeline, id, revision);
+                        cx.notify();
+                    },
+                )
+                .blocked(blocked),
+            ]
+        },
+    )
 }
 
-/// The search over the list, with `Clear` beside it while it holds words.
+/// Keep room for Clear inside the field, including while the field is empty.
 fn search(
     root: &mut SplatRoot,
     keys: &kit::Keys<SplatRoot>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let words = root.app.sessions.gv_list_search().to_owned();
-    kit::h_flex()
-        .gap(S)
-        .pb(XS)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                // Escape clears the words first; with none, it goes on to the page.
-                .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
-                    let escape = event.keystroke.key == "escape"
-                        && !event.keystroke.modifiers.modified()
-                        && !root.app.sessions.gv_list_search().is_empty();
-                    if escape {
-                        root.app.sessions.gv_set_list_search("");
-                        root.pages.sessions.list_keys.reset();
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                }))
-                .child(
-                    keys.field(
-                        kit::TextField::new("session-search", words.clone())
-                            .search()
-                            .placeholder("Find a session")
-                            .name("Search the sessions")
-                            .on_change(cx.listener(|root, words: &str, _, cx| {
-                                root.app.sessions.gv_set_list_search(words);
-                                root.pages.sessions.list_keys.reset();
-                                cx.notify();
-                            })),
-                        cx,
-                    ),
-                ),
-        )
-        .when(!words.is_empty(), |line| {
-            line.child(
-                kit::Button::quiet("session-search-clear", "Clear").on_click(cx.listener(
-                    |root, _, _, cx| {
-                        root.app.sessions.gv_set_list_search("");
-                        root.pages.sessions.list_keys.reset();
-                        cx.notify();
-                    },
-                )),
-            )
-        })
-        .into_any_element()
+    let field = kit::TextField::search_for(
+        "session-search",
+        words,
+        "Search the sessions",
+        "Find a session…",
+        cx,
+        |root, words| {
+            root.app.sessions.gv_set_list_search(words);
+            root.pages.sessions.list_keys.reset();
+        },
+    )
+    .clearable("session-search-clear", "Clear session search");
+    div().pb(XS).child(keys.field(field, cx)).into_any_element()
 }
 
 /// One row of the list.
@@ -134,13 +132,17 @@ fn row(
     if let Some(file) = &row.file {
         spoken = format!("{spoken} · {file}");
     }
+    let second = row.excerpt.as_ref().unwrap_or(&spoken).clone();
+    if let Some(excerpt) = row.excerpt {
+        spoken = format!("{spoken} · {excerpt}");
+    }
     let mut detail = kit::flex_row()
         .items_baseline()
         .gap_x(XS)
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(kit::text::one_line(Type::Small, c.muted, spoken.clone()).min_w_0());
+        .child(kit::text::one_line(Type::Small, c.muted, second).min_w_0());
     if let Some(state) = row.state {
         let look = kit::Status::new(state.icon, state.word, theme::color(state.word_color()))
             .icon_color(theme::color(state.icon_color()));
@@ -153,7 +155,11 @@ fn row(
         );
     }
     if row.current {
-        let state = if playing { "Playing" } else { "Current" };
+        let state = if playing {
+            "Playing"
+        } else {
+            "Takes new events"
+        };
         let label = if playing {
             format!("{} {state}", icons::RUN)
         } else {
@@ -165,7 +171,11 @@ fn row(
         spoken.push_str(" · ");
         spoken.push_str(state);
     }
-    let name = format!("{} · {spoken}", row.title);
+    let mut name = format!("{} · {spoken}", row.title);
+    if locked {
+        name.push_str(" · ");
+        name.push_str(super::SWITCH_BLOCKED);
+    }
     let id = row.id;
     let content = kit::v_flex()
         .flex_1()
@@ -213,7 +223,7 @@ pub(super) fn render(
     let keys = keys(root, &model);
     let search = search(root, &keys, cx);
     let body = if model.nothing_found {
-        kit::text(Type::Body, c.muted, "No session holds these words.")
+        kit::text(Type::Body, c.muted, crate::design::no_matches("sessions"))
             .py(XS)
             .into_any_element()
     } else {

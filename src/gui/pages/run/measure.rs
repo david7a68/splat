@@ -32,7 +32,29 @@ pub(super) fn button_width(window: &Window, words: &str, icon: bool, key: Option
 /// A creature's name in `room`: whole, or whole words then `…`, keeping a copy number or letter
 /// (`Ember Cultist… 12`; `turn_heading::whole_words_name`).
 pub(super) fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> String {
-    crate::design::turn_heading::whole_words_name_by(name, f32::from(room), |words| {
+    let fitted = crate::design::turn_heading::whole_words_name_by(name, f32::from(room), |words| {
         f32::from(width(window, ty, words))
-    })
+    });
+    if fitted.starts_with('…') || width(window, ty, &fitted) > room {
+        return letters(name, |cut| width(window, ty, cut) <= room).unwrap_or(fitted);
+    }
+    fitted
+}
+
+/// The most letters of the name's first word that `fit` allows, then `…`, then the copy mark of
+/// a numbered name (`Seraph… 12`). At least one letter.
+pub(super) fn letters(name: &str, fit: impl Fn(&str) -> bool) -> Option<String> {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let first: Vec<char> = words.first().copied().unwrap_or(name).chars().collect();
+    let mark = words
+        .last()
+        .filter(|last| {
+            words.len() > 1
+                && (last.chars().all(|c| c.is_ascii_digit()) || last.chars().count() == 1)
+        })
+        .map_or_else(String::new, |last| format!(" {last}"));
+    (1..=first.len())
+        .rev()
+        .map(|count| format!("{}…{mark}", first[..count].iter().collect::<String>()))
+        .find(|cut| fit(cut))
 }

@@ -701,6 +701,20 @@ fn count_work(built: usize, measured: usize) {
 }
 
 impl<'a> Line<'a> {
+    /// The ledger's table supplies its own count column. Keep single names as they
+    /// appear in the preparation pane, without changing an actual name that starts with 1.
+    pub fn ledger(difficulty: &'a Difficulty, summary: impl Into<Summary>) -> Self {
+        let mut line = Self::roster(difficulty, summary);
+        for unit in &mut line.units {
+            if let Some(member) = &unit.member
+                && member.count == 1
+            {
+                unit.words.clone_from(&member.name);
+            }
+        }
+        line
+    }
+
     /// A roster's line: its summary's typed parts (which may be empty: the editor's heading says
     /// the rest), then the form.
     pub fn roster(difficulty: &'a Difficulty, summary: impl Into<Summary>) -> Self {

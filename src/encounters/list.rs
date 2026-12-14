@@ -205,7 +205,7 @@ pub(super) fn paused_run_detail(
         parts.push(time);
     } else if let Some(at) = run.saved_at {
         let (words, changes) = crate::encounter_run::saved_time(at, now);
-        parts.push(format!("Saved {words}"));
+        parts.insert(usize::from(!parts.is_empty()), format!("Saved {words}"));
         until = changes;
     } else if open {
         parts.push("Save time unknown".into());

@@ -40,6 +40,7 @@ pub struct State {
     pub(super) result_index: kit::KeptIndex,
     /// The recent entries' keys.
     pub(super) recent_keys: kit::KeyList,
+    pub(super) expanded_recent: Option<crate::lookup::panel_view::Showing>,
     /// A pure memo of the result rows' fitted details (`panel::fitted_detail`): by a row's own
     /// words (its title, which takes its room's first part, and its detail), for the rows' room
     /// in whole pixels. A changed detail is a new key, so no row reads another's words; the
@@ -50,6 +51,7 @@ pub struct State {
     measured: usize,
     /// The found note on show (`panel::written`), kept by the note.
     pub(crate) written: Option<WrittenView>,
+    written_read: Option<crate::sessions::page::WrittenRead>,
     written_scrolls: Vec<(crate::lookup::WrittenIn, gpui::ScrollHandle)>,
     /// The Undo scope of the place Lookup is drawn in this frame: its tile's, or the side
     /// panel's (`render_panel`, `in_tile`). Lookup's and Trackers' results are in it.
@@ -83,7 +85,7 @@ pub(crate) struct WrittenView {
 
 pub(crate) struct Found {
     query: String,
-    pub(crate) lines: std::sync::Arc<[gpui::SharedString]>,
+    pub(crate) lines: std::sync::Arc<[(gpui::SharedString, String, usize)]>,
     pub(crate) long: bool,
 }
 
@@ -129,16 +131,27 @@ impl State {
         view.found.get_or(notes, || {
             #[cfg(test)]
             FOUND_LINES.with(|builds| builds.set(builds.get() + 1));
-            let lines: Vec<gpui::SharedString> = note
-                .text
-                .lines()
-                .filter(|line| !query.is_empty() && line.to_lowercase().contains(query))
-                .take(3)
-                .map(|line| {
-                    line.trim_start_matches(['#', '-', '*', ' '])
-                        .to_owned()
-                        .into()
+            let visible = note.visible_words();
+            let terms = crate::matching::search_terms(query, false);
+            let mut offset = 0;
+            let lines: Vec<_> = visible
+                .split_inclusive('\n')
+                .filter_map(|raw| {
+                    let start = offset;
+                    offset += raw.len();
+                    let line = raw.trim_end_matches('\n');
+                    let first = crate::matching::first_found(line, &terms)?;
+                    let word = &line[first.clone()];
+                    let before = start + first.start;
+                    let occurrence =
+                        crate::matching::find_ignoring_case(&visible, 0..before, word).len();
+                    Some((
+                        gpui::SharedString::from(line.to_owned()),
+                        word.to_owned(),
+                        occurrence,
+                    ))
                 })
+                .take(3)
                 .collect();
             Found {
                 query: query.to_owned(),
@@ -203,8 +216,7 @@ fn press_step(root: &mut SplatRoot, step: Step, window: &mut Window, cx: &mut Co
     }
 }
 
-/// Once per frame, before anything draws: the found notes are read again when the panel opens
-/// (`Lookup::wants_written`).
+/// Once per frame, before anything draws. Refresh only changed session and event words.
 pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
     // A press on a result row, or Lookup closing under its field, leaves nothing with the
     // keyboard: the root takes it back in that draw (`SplatRoot::watch_keys`).
@@ -222,10 +234,11 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
     if !app.lookup.open {
         root.pages.lookup.keep_open = false;
     }
-    if app.lookup.wants_written() {
-        let written = app.sessions.written(&app.timeline);
-        app.lookup.set_written(written);
-    }
+    app.sessions.follow_written(
+        &app.timeline,
+        &mut app.lookup,
+        &mut root.pages.lookup.written_read,
+    );
 }
 
 /// The entry the panel shows in its reader, from Lookup's state (`pages::end_heading_asks`):

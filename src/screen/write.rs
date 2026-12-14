@@ -53,6 +53,14 @@ impl Told {
             selection: None,
         }
     }
+    pub(super) fn named(verb: Verb, kind: &str, name: &str) -> Self {
+        Self {
+            verb,
+            object: format!("{kind} “{name}”"),
+            selection: None,
+        }
+    }
+
     pub(super) fn select(mut self, tile: super::TileKey, preferred: Option<super::TabId>) -> Self {
         self.selection = Some(super::TabSelection { tile, preferred });
         self

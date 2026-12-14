@@ -35,8 +35,7 @@ pub const APPLIES_AT_ONCE: &str = "Applies at once.";
 pub struct SaveRow {
     form: crate::SettingsForm,
     label: SharedString,
-    state: Status,
-    lock_reason: Option<&'static str>,
+    state: Option<Status>,
     reload: Option<Button>,
     discard: bool,
     cancel: bool,
@@ -62,14 +61,17 @@ impl SaveRow {
             label: label.into(),
             state: match (form, state.word()) {
                 // The review below this form can have changes of its own.
-                (crate::SettingsForm::Packages, SaveWord::NoChanges) => {
-                    Status::new(crate::gui::icons::OK, "Selections saved", colors().muted)
-                }
-                _ => Status::of(&state.status()),
+                (crate::SettingsForm::Packages, SaveWord::NoChanges) => Some(Status::new(
+                    crate::gui::icons::OK,
+                    "Selections saved",
+                    colors().muted,
+                )),
+                (
+                    crate::SettingsForm::SessionFolder | crate::SettingsForm::CombatFolder(_),
+                    SaveWord::NoChanges,
+                ) => None,
+                _ => Some(Status::of(&state.status())),
             },
-            lock_reason: state
-                .lock_reason()
-                .filter(|_| form == crate::SettingsForm::Packages),
             reload: None,
             discard: state.discard_shown(),
             cancel: state.cancel_shown(),
@@ -165,11 +167,10 @@ impl RenderOnce for SaveRow {
             .when(packages, |row| row.flex_wrap())
             .gap(S)
             .py(XS)
-            .child(status(&self.state))
+            .children(self.state.as_ref().map(status))
             .children(discard)
             .children(cancel)
             .children(self.reload)
-            .children(self.lock_reason.map(secondary_text))
             .child(div().flex_1())
             .child(save);
         let mut column = v_flex().child(row);

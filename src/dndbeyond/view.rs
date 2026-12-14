@@ -24,6 +24,29 @@ impl DndBeyond {
         })
     }
 
+    /// Use the DM to distinguish duplicate campaign names. If even that
+    /// matches, or no DM is known, the remote id is unambiguous.
+    pub fn labeled_remotes(&self) -> impl Iterator<Item = (Remote<'_>, String)> {
+        let mut names = std::collections::HashMap::new();
+        let mut owners = std::collections::HashMap::new();
+        for remote in self.remotes() {
+            *names.entry(remote.name).or_insert(0) += 1;
+            *owners.entry((remote.name, remote.dm)).or_insert(0) += 1;
+        }
+        self.remotes().map(move |remote| {
+            let label = if names[remote.name] == 1 {
+                remote.name.to_owned()
+            } else if let Some(dm) = remote.dm.filter(|dm| !dm.trim().is_empty())
+                && owners[&(remote.name, remote.dm)] == 1
+            {
+                format!("{} · DM {dm}", remote.name)
+            } else {
+                format!("{} · #{}", remote.name, remote.id)
+            };
+            (remote, label)
+        })
+    }
+
     /// A list is on its way.
     pub fn refreshing(&self) -> bool {
         self.pending.is_some()
@@ -41,7 +64,7 @@ impl DndBeyond {
 
     /// `Refresh from D&D Beyond`.
     pub fn refresh_list(&mut self, session: Session, ctx: &StateContext) {
-        self.refresh(session, ctx);
+        self.fetch(session, ctx);
     }
 
     /// Why the link's `Refresh list` waits.
@@ -72,7 +95,7 @@ impl DndBeyond {
             .clone()
             .map(|id| (campaign.id, id));
         self.requested_visible_link = self.pending_link.clone();
-        self.refresh(session, ctx);
+        self.fetch(session, ctx);
     }
 
     /// The link's picker is in view this frame: a link the list has not named yet asks for the
@@ -91,8 +114,7 @@ impl DndBeyond {
             .dndbeyond_campaign_id
             .clone()
             .map(|id| (campaign.id, id));
-        if key.is_some()
-            && key != self.requested_visible_link
+        if (self.wants_first_list() || (key.is_some() && key != self.requested_visible_link))
             && self.pending.is_none()
             && let Some(session) = session
         {
@@ -124,11 +146,11 @@ impl DndBeyond {
                 .unwrap_or_else(|| format!("Campaign {id}"));
             choices.push((Some(id.clone()), name, None));
         }
-        for remote in &self.campaigns {
+        for (remote, label) in self.labeled_remotes() {
             let lock = local
-                .linked_elsewhere(&remote.id)
+                .linked_elsewhere(remote.id)
                 .then_some("Already linked to another campaign.");
-            choices.push((Some(remote.id.clone()), remote.name.clone(), lock));
+            choices.push((Some(remote.id.to_owned()), label, lock));
         }
         choices
     }

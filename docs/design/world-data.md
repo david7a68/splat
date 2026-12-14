@@ -236,13 +236,13 @@ a code example or an old Log entry cannot trigger a reminder. The note remains p
 
 **Open questions.** An undecided fact is an unchecked task line on the page of its subject:
 `- [ ] What does a missed call cost a team?`. The World page lists all of them with their pages,
-in a row named **Open questions** above the notes. Each has a box there: a tick writes `[x]` into
+in a **Questions** row above the notes with separate counts for open and resolved tasks. Each has a box there: a tick writes `[x]` into
 that line of its page, with `Undo tick`. **Answer** ticks it and adds the DM's words on the same
-line. **Resolved** shows the result. **Undo answer** puts back the original line.
+line. **Resolved** shows the result. Clicking a checked box there reopens it. Undo restores the original line.
 Obsidian shows them as tasks. The two "Open Questions" lists move to their subjects.
 
-**Checks.** The World page has a **Things to check** row above the notes. Each check is read-only, and
-each row opens its page. A Log line is not checked for dates or copies.
+**Checks.** The World page has a **Things to check** row above the notes. Each section has its own pages of results. Each row opens its source.
+For a missing link, **New note…** starts a draft with the linked name. A Log line is not checked for dates or copies.
 
 | Check | Why |
 |---|---|

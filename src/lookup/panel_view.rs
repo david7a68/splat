@@ -274,6 +274,10 @@ impl Lookup {
 
     /// Enter in the field: the reader keeps the view.
     pub fn close_results(&mut self) {
+        if self.hits().is_empty() {
+            return;
+        }
+        self.typed_shown = false;
         self.results_open = false;
         if let Some(row) = &mut self.selected {
             row.open = false;
@@ -310,9 +314,10 @@ impl Lookup {
             .or_insert_with(|| match hit {
                 Hit::Entry(position) => index.match_line(position, &found.terms),
                 Hit::Heading(..) => None,
-                Hit::Written(at) => {
-                    crate::matching::match_line(self.written[at].text.lines(), &found.terms)
-                }
+                Hit::Written(at) => crate::matching::match_line(
+                    self.written[at].visible_words().lines(),
+                    &found.terms,
+                ),
             })
             .clone();
         let terms = found.terms.clone();
@@ -375,6 +380,11 @@ impl Lookup {
         RESULTS_LISTED
     }
 
+    /// The DM asked to see the full list, even in a short tile.
+    pub fn all_results(&self) -> bool {
+        self.show_all
+    }
+
     /// `Show all N` is there: more matches than rows.
     pub fn more_results(&self) -> bool {
         rows_shown(self.hits().len(), self.show_all) < self.hits().len()
@@ -397,19 +407,11 @@ impl Lookup {
             return;
         };
         self.arrowed = false;
-        match hit {
-            Hit::Entry(position) => self.open_result(&index, position),
-            Hit::Heading(at, n) => {
-                self.navigate(at);
-                self.reader
-                    .show_heading(Some(index.items[at].headings[n].clone()));
-            }
-            Hit::Written(at) => {
-                self.show_now(Landing::Written(at));
-            }
-        }
+        // A result preview belongs to the search. Only leaving that search
+        // puts its last result on Back’s trail.
+        self.preview_result(&index, hit);
         if !keep_open {
-            self.results_open = false;
+            self.close_results();
         }
         self.remember_result(row);
     }
@@ -541,7 +543,7 @@ impl Lookup {
         let (Some(campaign), Some(name)) = (self.campaign.clone(), self.new_name()) else {
             return;
         };
-        let made = world::create_made(&campaign, &name, kind, "");
+        let made = world::create_placed(&campaign, self.index.as_deref(), None, &name, kind, "");
         self.made(made.map(|made| creations.record(&campaign, made, None)));
     }
 
@@ -585,6 +587,17 @@ impl Lookup {
     /// The DM's own name for the held NPC, before Save.
     pub fn set_generated_name(&mut self, words: &str) {
         self.held.rename(words);
+        if self
+            .create_error
+            .as_deref()
+            .is_some_and(world::entry_name_error)
+        {
+            self.create_error = None;
+        }
+    }
+
+    pub fn set_generated_attribute(&mut self, at: usize, words: &str) {
+        self.held.edit_attribute(at, words);
     }
 
     /// One part of the held NPC rolled again from the campaign's tables; the others stay.
@@ -627,22 +640,19 @@ impl Lookup {
         (&self.generator_sources, &self.generator_problems)
     }
 
-    /// Where a saved NPC goes.
-    pub fn generated_path(&self) -> Option<String> {
-        let npc = self.held.get()?;
-        Some(world::new_entry_path(
-            self.index.as_deref(),
-            &npc.name,
-            &world::WorldType::NPC,
-        ))
-    }
-
     /// `Save` on the card.
     pub fn save_generated(&mut self, creations: &mut world::creation::Creations) {
         let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.held.get()) else {
             return;
         };
-        let made = world::create_made(&campaign, &npc.name, &world::WorldType::NPC, &npc.details());
+        let made = world::create_placed(
+            &campaign,
+            self.index.as_deref(),
+            None,
+            &npc.name,
+            &world::WorldType::NPC,
+            &npc.details(),
+        );
         let result = made.map(|made| {
             let card = self.take_card(campaign.id, super::HeldEnd::Saved);
             creations.record(

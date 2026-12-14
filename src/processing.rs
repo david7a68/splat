@@ -49,7 +49,7 @@ pub const OPENAI_URL: &str = "https://api.openai.com/v1";
 pub const OPENAI_SPEECH_MODEL: &str = "gpt-transcribe";
 /// How much of the last part goes along with the next, in characters. A prompt over a
 /// model's limit fails the whole request, and `whisper-1` stops at 224 tokens.
-const SPEECH_PROMPT_CHARACTERS: usize = 500;
+pub(crate) const SPEECH_PROMPT_CHARACTERS: usize = 500;
 pub const CODEX_MODEL: &str = "gpt-6.1-sol";
 pub const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 pub const ANTHROPIC_MODEL: &str = "claude-opus-5-5";
@@ -323,11 +323,11 @@ impl Config {
     }
 
     /// The first thing that stops Process, in the words the DM reads.
-    pub fn problem(&self) -> Option<String> {
-        if Setting::SpeechUrl.is_blank(self) {
+    pub fn problem(&self, plan: AudioPlan) -> Option<String> {
+        if plan.sends_audio() && Setting::SpeechUrl.is_blank(self) {
             return Some("Enter the speech service’s address in Settings.".into());
         }
-        if Setting::SpeechModel.is_blank(self) {
+        if plan.sends_audio() && Setting::SpeechModel.is_blank(self) {
             return Some("Enter the speech model’s name in Settings.".into());
         }
         if self.provider != Provider::CodexCli && Setting::LlmUrl.is_blank(self) {
@@ -336,11 +336,14 @@ impl Config {
         if Setting::LlmModel.is_blank(self) {
             return Some("Enter the transcript and summary model’s name in Settings.".into());
         }
-        service_url(&self.speech_url).err().or_else(|| {
-            (self.provider != Provider::CodexCli)
-                .then(|| service_url(&self.llm_url).err())
-                .flatten()
-        })
+        plan.sends_audio()
+            .then(|| service_url(&self.speech_url).err())
+            .flatten()
+            .or_else(|| {
+                (self.provider != Provider::CodexCli)
+                    .then(|| service_url(&self.llm_url).err())
+                    .flatten()
+            })
     }
 }
 
@@ -382,7 +385,15 @@ pub enum Progress {
     Transcribing { part: u64, of: u64 },
     Waiting { seconds: u64 },
     Asking { pass: Pass, seconds: u64 },
-    Writing { pass: Pass, characters: usize },
+    Writing { pass: Pass, seconds: u64 },
+}
+
+pub(crate) fn elapsed(seconds: u64) -> String {
+    match (seconds / 3600, (seconds / 60) % 60) {
+        (0, 0) => format!("{seconds} s"),
+        (0, minutes) => format!("{minutes} min"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
 }
 
 impl Progress {
@@ -393,9 +404,8 @@ impl Progress {
             Self::Waiting { seconds } => {
                 format!("The service is busy. Trying again in {seconds} s")
             }
-            Self::Asking { pass, seconds } => format!("{}, {seconds} s", pass.words()),
-            Self::Writing { pass, characters } => {
-                format!("{}, {characters} characters", pass.words())
+            Self::Asking { pass, seconds } | Self::Writing { pass, seconds } => {
+                format!("{}, {}", pass.words(), elapsed(*seconds))
             }
         }
     }
@@ -784,6 +794,10 @@ pub enum AudioPlan {
 }
 
 impl AudioPlan {
+    pub fn sends_audio(self) -> bool {
+        self != Self::TranscriptOnly
+    }
+
     pub(crate) fn read(recording: &Path) -> Self {
         Self::of(Transcript::read(&transcript_path(recording)).as_ref())
     }
@@ -866,7 +880,7 @@ fn failure(service: &str, response: Response) -> Failure {
 }
 
 /// A failure's advice to process again. It is true only while the audio is there to process.
-pub const WAIT_ADVICE: &str = "Wait, then select Continue processing.";
+pub const WAIT_ADVICE: &str = "Wait, then choose Continue processing.";
 pub const LATER_ADVICE: &str = "Process it again later.";
 pub const GOES_ON_ADVICE: &str = "It goes on from where it stopped.";
 pub const CONTINUE_ADVICE: &str = "Continue processing goes on from there.";
@@ -917,6 +931,11 @@ fn with_retries<T>(
 
 pub const CANCELLED: &str = "Cancelled. Processing it again goes on from where it stopped.";
 
+/// Models that identify speakers reject prompts. The disclosure and upload must agree.
+pub(crate) fn accepts_prompt(model: &str) -> bool {
+    !model.contains("diarize")
+}
+
 fn transcribe_part(
     client: &Client,
     url: &Url,
@@ -942,7 +961,7 @@ fn transcribe_part(
         .text("model", model.to_owned())
         .part("file", audio);
     // The speaker-labelling model takes no prompt.
-    if !prompt.is_empty() && !model.contains("diarize") {
+    if !prompt.is_empty() && accepts_prompt(model) {
         form = form.text("prompt", prompt.to_owned());
     }
     let mut request = client.post(url.clone()).multipart(form);
@@ -1199,7 +1218,8 @@ fn read_events(
     on_event: EventReader,
 ) -> Result<Stream, String> {
     let mut out = Stream::default();
-    let mut reported = Instant::now();
+    let started = Instant::now();
+    let mut reported = started;
     for line in BufReader::new(reader).lines() {
         if cancel.load(Ordering::Relaxed) {
             return Err(CANCELLED.into());
@@ -1217,11 +1237,11 @@ fn read_events(
             continue;
         };
         on_event(&event, &mut out)?;
-        if reported.elapsed() >= Duration::from_millis(250) {
+        if reported.elapsed() >= Duration::from_secs(1) {
             reported = Instant::now();
             report(Progress::Writing {
                 pass,
-                characters: out.text.len(),
+                seconds: started.elapsed().as_secs(),
             });
         }
     }
@@ -1320,10 +1340,7 @@ fn ask_service(
     report: &dyn Fn(Progress),
 ) -> Result<Stream, String> {
     let config = &request.config;
-    report(Progress::Writing {
-        pass,
-        characters: 0,
-    });
+    report(Progress::Writing { pass, seconds: 0 });
     let client = client()?;
     let unreachable = |error: reqwest::Error| Failure {
         words: format!(
@@ -2299,7 +2316,7 @@ mod tests {
         assert_eq!(config.llm_model, "gpt-6.1-sol");
         assert_eq!(config.speech_url, "https://api.openai.com/v1");
         assert_eq!(config.speech_model, "gpt-transcribe");
-        assert_eq!(config.problem(), None);
+        assert_eq!(config.problem(AudioPlan::All), None);
     }
 
     #[test]
@@ -2663,15 +2680,26 @@ mod tests {
             ..Config::default()
         };
         config.speech_url = String::new();
-        assert!(config.problem().unwrap().contains("speech service"));
+        assert!(
+            config
+                .problem(AudioPlan::All)
+                .unwrap()
+                .contains("speech service")
+        );
+        assert_eq!(config.problem(AudioPlan::TranscriptOnly), None);
         config.speech_url = "https://speech.test/v1".into();
         config.speech_model = "m".into();
-        assert_eq!(config.problem(), None);
+        assert_eq!(config.problem(AudioPlan::All), None);
         config.llm_model = " ".into();
-        assert!(config.problem().unwrap().contains("transcript and summary"));
+        assert!(
+            config
+                .problem(AudioPlan::All)
+                .unwrap()
+                .contains("transcript and summary")
+        );
         config.llm_model = "m".into();
         config.llm_url = "http://far.test".into();
-        assert!(config.problem().unwrap().contains("https://"));
+        assert!(config.problem(AudioPlan::All).unwrap().contains("https://"));
     }
 
     #[test]

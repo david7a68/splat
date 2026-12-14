@@ -4620,12 +4620,15 @@ impl Made {
 
     /// Whether every file still holds the exact bytes it wrote. `Err`: why not, in words.
     pub fn check(&self) -> Result<(), String> {
-        for (path, _, written) in &self.files {
-            if fs::read(path).ok().as_deref() != Some(written.as_slice()) {
-                return Err(made_note_changed(path));
-            }
-        }
-        Ok(())
+        self.changed_file()
+            .map_or(Ok(()), |path| Err(made_note_changed(path)))
+    }
+
+    /// The same byte check guards both Undo and a retry of a failed campaign choice.
+    pub(crate) fn changed_file(&self) -> Option<&Path> {
+        self.files.iter().find_map(|(path, _, written)| {
+            (fs::read(path).ok().as_deref() != Some(written.as_slice())).then_some(path.as_path())
+        })
     }
 
     /// Takes back what it wrote, as one batch: the notes go and the campaign file gets its exact
