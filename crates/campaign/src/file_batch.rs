@@ -2013,6 +2013,22 @@ mod tests {
             Some(expected.as_str()),
             "Joining keeps both folder warnings"
         );
+        fail_read(Some(&new));
+        assert!(
+            joined
+                .file_state()
+                .verify(|_| "Changed".into())
+                .unwrap_err()
+                .contains("new.md"),
+            "A dependent action waits for the unreadable file"
+        );
+        fs::write(&other, "outside").unwrap();
+        assert_eq!(
+            joined.file_state().changed_file(),
+            Some(other.as_path()),
+            "An unreadable member cannot hide another file's change"
+        );
+        fail_read(None);
         assert!(matches!(outcome, Written::Unsynced((), _)), "{outcome:?}");
         assert_eq!(
             fs::read_to_string(&run).unwrap(),

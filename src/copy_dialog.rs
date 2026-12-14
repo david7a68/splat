@@ -445,13 +445,16 @@ impl CopyDialog {
         match result {
             Err(reason) => *error = reason,
             Ok((active, choice)) => {
-                self.made = Some((
-                    notes.clone().with_choice(choice),
-                    saved.entry.name.clone(),
-                    saved.destination.clone(),
-                ));
+                if let Availability::ChoiceFailed { notes, .. } =
+                    std::mem::replace(&mut saved.availability, Availability::Active(active.id))
+                {
+                    self.made = Some((
+                        notes.with_choice(choice),
+                        saved.entry.name.clone(),
+                        saved.destination.clone(),
+                    ));
+                }
                 self.refresh = Some(active.path);
-                saved.availability = Availability::Active(active.id);
                 saved.message.push_str(" Chosen for this campaign.");
             }
         }
