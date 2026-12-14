@@ -2556,6 +2556,13 @@ impl Change {
             .undo_step(note, self.path.rsplit('/').next().unwrap_or(&self.path))
     }
 
+    pub fn identity_message(&self, file: &str) -> String {
+        match self.kind {
+            ChangeKind::Identity(noun) => noun.result(file),
+            _ => self.word.clone(),
+        }
+    }
+
     pub fn message(&self) -> &str {
         &self.word
     }

@@ -75,6 +75,78 @@ pub struct SeparationOwner<S> {
 crate::design::results::result_scope!(SeparationOwner<std::path::PathBuf>, scope: Path);
 crate::design::results::result_scope!(SeparationOwner<()>, ());
 
+/// Name the visible repairs together. Two Library roots can contain the same relative path.
+pub fn named_separations<'a, S: 'a, T: Separated + 'a>(
+    visible: impl Iterator<Item = crate::design::results::Shown<'a, Separation<S, T>>>,
+    root: impl Fn(&'a T) -> &'a Path,
+    single_noun: Option<&'static str>,
+) -> impl Iterator<
+    Item = (
+        crate::design::results::Shown<'a, Separation<S, T>>,
+        String,
+        crate::design::outcome::UndoStep,
+    ),
+> {
+    let repairs: Vec<_> = visible
+        .map(|shown| {
+            let data = &shown.value().data;
+            let path = data.write().files()[0].path.as_path();
+            (shown, path, root(data))
+        })
+        .collect();
+    separation_names(repairs).map(move |(shown, file, many)| {
+        use crate::design::outcome::{UndoStep, Verb};
+        let object = if many {
+            &file
+        } else {
+            single_noun.unwrap_or(&file)
+        };
+        let step = UndoStep::of(Verb::Separate, object);
+        (shown, file, step)
+    })
+}
+
+fn separation_names<T>(repairs: Vec<(T, &Path, &Path)>) -> impl Iterator<Item = (T, String, bool)> {
+    let many = repairs.len() > 1;
+    let mut paths = std::collections::HashSet::new();
+    let unique = repairs
+        .iter()
+        .all(|(_, path, root)| paths.insert(path.strip_prefix(root).unwrap_or(path)));
+    repairs.into_iter().map(move |(item, path, root)| {
+        let name = if !many {
+            Path::new(path.file_name().unwrap_or_default())
+        } else if unique {
+            path.strip_prefix(root).unwrap_or(path)
+        } else {
+            path
+        };
+        (item, name.display().to_string(), many)
+    })
+}
+
+#[test]
+fn separation_names_distinguish_folders_and_roots() {
+    let a = ((), Path::new("A/Earlier/Copy.md"), Path::new("A"));
+    let b = ((), Path::new("A/Later/Copy.md"), Path::new("A"));
+    let c = ((), Path::new("B/Earlier/Copy.md"), Path::new("B"));
+    let names = |rows| {
+        separation_names(rows)
+            .map(|(_, name, _)| name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (names(vec![a]), names(vec![a, b]), names(vec![a, c])),
+        (
+            vec!["Copy.md".to_owned()],
+            vec!["Earlier/Copy.md".to_owned(), "Later/Copy.md".to_owned()],
+            vec![
+                "A/Earlier/Copy.md".to_owned(),
+                "B/Earlier/Copy.md".to_owned()
+            ]
+        )
+    );
+}
+
 /// Pages keep the information they need to restore the editor alongside the guarded write.
 pub struct Separation<S, T> {
     owner: SeparationOwner<S>,

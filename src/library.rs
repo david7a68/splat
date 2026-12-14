@@ -872,32 +872,15 @@ impl Library {
                 messages.kept(line);
             }
         }
-        let repairs: Vec<_> = self
+        let repairs = self
             .kept
             .separations
             .newest_first(&())
-            .filter(|shown| shown.value().data.current(campaigns))
-            .collect();
-        let mut paths = std::collections::HashSet::new();
-        let unique = repairs
-            .iter()
-            .all(|shown| paths.insert(&shown.value().data.previous.path));
-        let many = repairs.len() > 1;
-        for shown in repairs {
-            messages.kept(shown.outcome(frame, |result| {
-                let undo = &result.data;
-                let file = if !many {
-                    undo.write.file_name()
-                } else if unique {
-                    undo.previous.path.clone()
-                } else {
-                    undo.write.path().display().to_string()
-                };
-                let step = if many {
-                    UndoStep::of(Verb::Separate, file.clone())
-                } else {
-                    SEPARATE_ENTRY_UNDO
-                };
+            .filter(|shown| shown.value().data.current(campaigns));
+        for (shown, file, step) in
+            splat_content_ui::file_act::named_separations(repairs, |undo| &undo.root, Some("entry"))
+        {
+            messages.kept(shown.outcome(frame, |_| {
                 Said::new(crate::sentence!("{} is now a separate entry.", file))
                     .undo(results.draft_lock(step, LibraryPress::Undo))
                     .into()
@@ -1406,13 +1389,14 @@ impl Library {
 
     fn undo_new_identity(&mut self, ticket: Ticket, campaigns: &Campaigns) -> Result<(), String> {
         use splat_content_ui::file_act::Restore;
-        if self.draft_lock().is_some() {
-            return Ok(());
-        }
+        let lock = self.undo_lock();
         let (result, warning) = match self.kept.separations.undo_by(ticket, |result| {
             let undo = &result.data;
             if !undo.current(campaigns) {
                 return Err(None);
+            }
+            if let Some(reason) = lock {
+                return Err(Some(reason.as_str().to_owned()));
             }
             Restore::Entry(&undo.write, &undo.root, &undo.previous.path)
                 .put_back(|error| Some(error.note_words(&undo.previous.path)))
@@ -2149,7 +2133,11 @@ impl Library {
         campaigns: &Campaigns,
     ) -> Messages<'f, LibraryPress> {
         let mut messages = Messages::new();
-        self.page_messages(frame, &mut messages, &ReaderResults::default(), campaigns);
+        let results = ReaderResults {
+            locked: self.undo_lock(),
+            ..Default::default()
+        };
+        self.page_messages(frame, &mut messages, &results, campaigns);
         page_faults(
             &mut messages,
             &[
@@ -6680,6 +6668,31 @@ mod tests {
             ["Undo separate Brand.md", "Undo separate Earlier/Brand.md"],
             "Both repairs have distinct Undo labels in newest-first order"
         );
+        let _ = library.draft.replace(format!("{saved}\nUnsaved words.\n"));
+        assert!(
+            library
+                .form_footer(&campaigns)
+                .iter()
+                .filter(|line| line.words.contains("is now a separate entry."))
+                .filter(|line| line.press_undo().is_none())
+                .count()
+                == 2,
+            "Both form repairs wait for the draft"
+        );
+        library.press_footer(
+            repairs[1].press_undo().unwrap(),
+            &StateContext::new(),
+            &mut campaigns,
+        );
+        assert!(
+            library
+                .error
+                .take()
+                .is_some_and(|error| error.words() == UNDO_WAITS_FOR_DRAFT.as_str())
+                && fs::read_to_string(&earlier).unwrap() != initial,
+            "A stale press explains the draft lock and leaves the file alone"
+        );
+        let _ = library.draft.replace(saved.clone());
         library.press_footer(
             repairs[1].press_undo().unwrap(),
             &StateContext::new(),

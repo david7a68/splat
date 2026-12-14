@@ -6125,19 +6125,12 @@ impl Sessions {
         let page = self.page();
         // A copy that claims this session arrives from the folder, so it sits in the bottom
         // banner; its result is here.
-        let many = self.separate.newest_first(&page.root).nth(1).is_some();
-        for shown in self.separate.newest_first(&page.root) {
-            messages.kept(shown.outcome(frame, |separate| {
-                let path = separate.data.path();
-                let filename = path.strip_prefix(&page.root).unwrap_or(path).display();
-                let step = UndoStep::of(
-                    Verb::Separate,
-                    if many {
-                        filename.to_string()
-                    } else {
-                        "session".into()
-                    },
-                );
+        for (shown, filename, step) in splat_content_ui::file_act::named_separations(
+            self.separate.newest_first(&page.root),
+            |_| &page.root,
+            Some("session"),
+        ) {
+            messages.kept(shown.outcome(frame, |_| {
                 Said::new(crate::sentence!("{} is now a separate session.", filename))
                     .undo(step.pressed_as(SessionAct::UndoIdentity))
                     .into()

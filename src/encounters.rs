@@ -7333,32 +7333,21 @@ impl Encounters {
         frame: &'f design::outcome::PaneFrame,
         root: &std::path::Path,
     ) -> Vec<design::outcome::KeptLine<'f, FooterPress>> {
-        let many = self.separations.newest_first(root).nth(1).is_some();
-        self.separations
-            .newest_first(root)
-            .map(|shown| {
-                shown.outcome(frame, |result| {
-                    let separation = &result.data;
-                    design::outcome::Said::new(outcome_words(separation.change.0.message()))
-                        .undo(
-                            design::outcome::UndoStep::of(
-                                design::outcome::Verb::Separate,
-                                if many {
-                                    &separation.path
-                                } else {
-                                    separation
-                                        .path
-                                        .rsplit('/')
-                                        .next()
-                                        .unwrap_or(&separation.path)
-                                },
-                            )
-                            .pressed_as(FooterPress::UndoSeparation),
-                        )
-                        .into()
-                })
+        splat_content_ui::file_act::named_separations(
+            self.separations.newest_first(root),
+            |_| root,
+            None,
+        )
+        .map(|(shown, file, step)| {
+            shown.outcome(frame, |result| {
+                design::outcome::Said::new(outcome_words(
+                    &result.data.change.0.identity_message(&file),
+                ))
+                .undo(step.pressed_as(FooterPress::UndoSeparation))
+                .into()
             })
-            .collect()
+        })
+        .collect()
     }
 
     /// The Undo of the member result a footer press names by its ticket: the group draft that
@@ -10176,7 +10165,9 @@ mod tests {
         let overrides = yaml("{name: Rook Ambry}").as_mapping().unwrap().clone();
         for copies in 0..=2 {
             if copies > 0 {
-                fs::write(dir.path().join(format!("Rook copy {copies}.md")), &text).unwrap();
+                let folder = dir.path().join(format!("Folder {copies}"));
+                fs::create_dir(&folder).unwrap();
+                fs::write(folder.join("Copy.md"), &text).unwrap();
             }
             let snapshot = Snapshot::load(&active, &[]).unwrap();
             let guard = &snapshot.catalogue.entries[&stat].entry;
@@ -10198,6 +10189,57 @@ mod tests {
                 assert!(snapshot.catalogue.duplicate_world().next().is_some());
             }
         }
+        let ctx = StateContext::new();
+        let mut page = Encounters::with_world_notes(&Default::default());
+        page.active = Some(active.clone());
+        let earlier = "Folder 1/Copy.md";
+        let later = "Folder 2/Copy.md";
+        page.separate_copy(&ctx, earlier);
+        page.separate_copy(&ctx, later);
+        let saved = fs::read(active.path.join(later)).unwrap();
+        let frame = design::outcome::PaneFrame::new();
+        let lines: Vec<_> = page
+            .separation_lines(&frame, &active.path)
+            .into_iter()
+            .map(|line| line.into_plain())
+            .collect();
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| (
+                    line.words.as_str(),
+                    line.undo.as_ref().unwrap().label.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "Folder 2/Copy.md is now a separate note.",
+                    "Undo separate Folder 2/Copy.md"
+                ),
+                (
+                    "Folder 1/Copy.md is now a separate note.",
+                    "Undo separate Folder 1/Copy.md"
+                ),
+            ]
+        );
+        let ticket = |i: usize| lines[i].press_undo().unwrap().ticket.unwrap();
+        let mut other = active.clone();
+        other.path = dir.path().join("Other");
+        page.active = Some(other.clone());
+        page.undo_separation(&ctx, ticket(1), &other);
+        assert!(
+            page.separation_error.is_none() && page.separations.get_by(&ticket(1)).is_some(),
+            "A stale press never tries to restore in another root"
+        );
+        page.active = Some(active.clone());
+        page.undo_separation(&ctx, ticket(1), &active);
+        assert!(
+            fs::read_to_string(active.path.join(earlier)).unwrap() == text
+                && page.separations.get_by(&ticket(1)).is_none()
+                && page.separations.get_by(&ticket(0)).is_some()
+                && fs::read(active.path.join(later)).unwrap() == saved,
+            "Undo restores only the earlier copy and keeps the later ticket"
+        );
     }
 
     #[test]
