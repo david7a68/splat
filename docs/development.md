@@ -121,7 +121,9 @@ scripts/red_run.py --patch t19.diff --expect "future day marks show their schedu
 The runner checks out `--head` (default `HEAD`) under `artifacts/screenshots/red/`.
 It runs the clean source, applies the patch in a separate build directory, then reverses
 the patch and runs the clean source again. It can copy dependencies from a warm build.
-It clears the workspace outputs in each copy before use. Each command has a 900 second
+It clears the workspace outputs in each copy before use. A different Nix patch, Cargo
+manifest or lockfile starts a cold build. Leave Cargo configuration and the target
+directory to the runner. Each command has a 900 second
 limit. Set `--timeout` in seconds to change it. Use `--keep` to retain the scratch worktree.
 
 Use the default Rust test output. If the filter matches several tests, give the full name

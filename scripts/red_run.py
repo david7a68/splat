@@ -111,29 +111,36 @@ def prove(root, copy, head, patch, args, command, log, launcher):
             print(key, repr(env[key]), file=log)
     clean = copy / "target" / "base"
     mutant = copy / "target" / "mutant"
-    # Keep external dependencies. Never trust a copied workspace fingerprint,
-    # including a binary built with timestamps newer than the source checkout.
-    seed = root / "target"
-    def seed_dependencies(source, destination):
+    def seed_dependencies(source, destination, checkout):
+        # Only the ordinary test profile can reuse the warm dependency cache.
+        # Patched GPUI crates live outside the workspace. A different Nix
+        # source can give them the same package name, version and mtime.
+        if any(arg.split("=")[0] in ("--profile", "--release", "-r", "--target") for arg in command):
+            return
+        if output("git", "diff", "--name-only", head, "--", "nix", "devenv.*",
+                  "Cargo.lock", "Cargo.toml", "**/Cargo.toml", ".cargo", cwd=checkout):
+            return
         output("cp", "-a", "--reflink=auto", source, destination, cwd=copy)
         output(*shell, "cargo", "clean", "--locked", "--workspace", "--target-dir", destination,
-               cwd=copy, env=dict(env, CARGO_BUILD_BUILD_DIR=str(destination)))
+               cwd=copy, env=dict(env, CARGO_BUILD_BUILD_DIR=str(destination),
+                                  CARGO_TARGET_DIR=str(destination)))
 
+    seed = root / "target"
     if seed.is_dir() and not seed.is_symlink():
         clean.parent.mkdir(exist_ok=True)
-        seed_dependencies(seed, clean)
+        seed_dependencies(seed, clean, root)
 
+    original = output("git", "rev-parse", "HEAD^{tree}", cwd=copy)
     name, baseline = args.test, None
     for phase, target in (("base", clean), ("mutant", mutant), ("restored", clean)):
-        if phase == "mutant":
-            seed_dependencies(clean, mutant)
         if phase != "base":
             reverse = ["--reverse"] if phase == "restored" else []
             output("git", "apply", "--index", *reverse, "-", cwd=copy, input=patch)
         tree = output("git", "write-tree", cwd=copy)
-        original = output("git", "rev-parse", "HEAD^{tree}", cwd=copy)
         if (tree == original) != (phase != "mutant"):
             raise Rejected(f"{phase}: unexpected source tree")
+        if phase == "mutant":
+            seed_dependencies(clean, mutant, copy)
         env["CARGO_TARGET_DIR"] = env["CARGO_BUILD_BUILD_DIR"] = env["SPLAT_PROOF_TARGET"] = str(target)
         print("PROOF", phase, "tree", tree, "target", target, file=log, flush=True)
         offset = log.tell()
@@ -202,6 +209,8 @@ def main():
         return 2
     if not args.expect or args.timeout <= 0:
         parser.error("give a nonempty assertion and a positive timeout")
+    if any(arg.split("=")[0] in ("--target-dir", "--artifact-dir", "--config") for arg in command):
+        parser.error("the proof runner owns Cargo's output directories and configuration")
     patch_path = Path(args.patch)
     label = args.label or re.sub(r"[^A-Za-z0-9_-]", "-", patch_path.stem)
     if not re.fullmatch(r"[A-Za-z0-9_-]+", label):

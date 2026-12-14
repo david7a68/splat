@@ -10,7 +10,13 @@ from build_inputs import prepare
 
 RED = Path(__file__).with_name("red_run.py").resolve()
 SOURCE = """fn value() -> u8 { 1 }
-#[test] fn intended() { assert_eq!(value(), 1, "wrong value"); }
+#[test] fn intended() {
+    if let Ok(path) = std::env::var("SPLAT_PROOF_TARGET") {
+        let dir = std::path::Path::new(&path);
+        if dir.ends_with("base") { std::fs::write(dir.join("base-only"), "").unwrap(); }
+    }
+    assert_eq!(value(), 1, "wrong value");
+}
 #[test] fn neighbour() { assert_ne!(value(), 3, "wrong value"); }
 """
 
@@ -53,6 +59,22 @@ class Proof(unittest.TestCase):
         self.assertEqual([line.split()[1] for line in log.splitlines() if line.startswith("PROOF ")],
                          ["base", "mutant", "restored"])
         self.assertEqual(len(set(line for line in log.splitlines() if line.startswith("EXECUTABLE "))), 2)
+
+        # A change to a patched external dependency must start without any
+        # copied outputs, even those outside the workspace.
+        (self.root / "target/seed-marker").touch()
+        (self.root / "nix").mkdir()
+        patch = self.root / "nix/gpui.patch"
+        patch.write_text("original")
+        self.cmd("git", "add", "nix")
+        self.cmd("git", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "dependency")
+        patch.write_text("changed")
+        result = self.proof("2", "--keep")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        target = self.root / "artifacts/screenshots/red/fault/target"
+        markers = [path.relative_to(target).as_posix() for name in ("seed-marker", "base-only")
+                   for path in target.glob("*/" + name)]
+        self.assertEqual(markers, ["base/base-only"])
 
     def test_equal_size_edits_with_restored_times(self):
         listing = self.root / "files"
