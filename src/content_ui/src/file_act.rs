@@ -223,6 +223,38 @@ impl<S: Clone + Eq, T: Separated> Separation<S, T> {
     }
 }
 
+#[test]
+fn separation_undo_waits_for_the_note_or_its_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Brand.md");
+    std::fs::write(&path, "before").unwrap();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a session copy fixture with a real guarded write"
+    )]
+    let write = replace_session(&path, "before", "after").unwrap();
+    let note = uuid::Uuid::from_u128(1);
+    let other = uuid::Uuid::from_u128(2);
+    let result = Separation::new((), note, write);
+    let cases = [
+        ("ID only", note, "Moved.md", true),
+        ("path only", other, "Brand.md", true),
+        ("both", note, "Brand.md", true),
+        ("case-only rename", note, "brand.md", true),
+        ("neither", other, "Other.md", false),
+    ];
+    let actual = cases.map(|(case, id, file, _)| {
+        let mut lock = FileUndoLock::new(&UNDO_WAITS_FOR_DRAFT);
+        lock.add(Some(id), dir.path().join(file));
+        (case, result.undo_lock([&lock]).is_some())
+    });
+    assert_eq!(
+        actual,
+        cases.map(|(case, _, _, waits)| (case, waits)),
+        "Separation Undo waits when the note ID or path matches"
+    );
+}
+
 impl<S: Clone + Eq, T: Separated> crate::design::results::Kept for Separation<S, T>
 where
     SeparationOwner<S>: crate::design::results::Owner,
