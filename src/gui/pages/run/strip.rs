@@ -53,7 +53,7 @@ pub(crate) fn render_strip(
     let reminders = run.turn_reminders();
     let back = match run.state.phase {
         Phase::Setup => "Back to setup",
-        Phase::Running => "Back to fight",
+        Phase::Running => crate::encounters::BACK_TO_FIGHT,
         Phase::Ended { .. } => "Back to results",
     };
     let mut line = strip_scope()

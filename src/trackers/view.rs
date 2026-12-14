@@ -11,6 +11,7 @@ use crate::design::outcome::{
     Verb,
 };
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// What the views keep between frames: a typed amount, the DM's unticked proposals, and which
 /// quick action the newest act was pressed on.
@@ -19,10 +20,10 @@ pub(crate) struct ViewState {
     /// The one number field open in any view: an action's amount or a line's value.
     asking: Option<Asking>,
     focus_asking: bool,
-    /// The quick action of the newest act, by the ids of the entries that act made: it reads as
+    /// The quick action of the newest act, by the entries that act made: it reads as
     /// nothing once the newest act is another (`Trackers::newest_on`).
-    last_press: Option<(Vec<String>, super::ActionRef)>,
-    last_result_view: Option<(Vec<String>, AskedIn)>,
+    last_press: Option<(Arc<[Entry]>, super::ActionRef)>,
+    last_result_view: Option<(Arc<[Entry]>, AskedIn)>,
     /// Proposed changes the DM unticked, by notice and the change's own key. Ticked is the
     /// default.
     unticked: HashSet<Tick>,
@@ -243,9 +244,8 @@ pub enum Act {
     Dismiss(super::Notice),
     DismissAll(super::Notice),
     Undo(Vec<Entry>),
-    /// A typed value's own Undo, by its line, which the press's ticket named
-    /// (`Trackers::undo_set`).
-    UndoSet(super::SetLine),
+    /// The exact set the press's ticket named, even when dispatch waits a frame.
+    UndoSet(super::SetKept),
     AddToTimeline(String, String),
     UndoAdd(String),
     ReadAgain,
@@ -523,8 +523,7 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
                         .ask_again(Asked::Amount(action), amount, again);
                 }
                 _ if trackers.reason.is_none() => {
-                    let made = trackers.newest.iter().map(|e| e.id.clone()).collect();
-                    trackers.view.last_press = Some((made, action));
+                    trackers.view.last_press = Some((trackers.newest.clone(), action));
                 }
                 _ => {}
             }
@@ -543,7 +542,7 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
         Act::Dismiss(notice) => trackers.dismiss(&notice, from),
         Act::DismissAll(notice) => trackers.dismiss_all(&notice, from),
         Act::Undo(entries) => trackers.undo(&entries, from),
-        Act::UndoSet(line) => trackers.undo_set(&line, from),
+        Act::UndoSet(set) => trackers.undo_set(set, from),
         Act::AddToTimeline(entry, label) => trackers.wants_timeline = Some((entry, label)),
         // The Timeline's result answers: it goes, or it holds the refusal (`Added::refused`).
         Act::UndoAdd(event) => trackers.wants_undo_add = Some(event),
@@ -557,12 +556,7 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
         && let Some(first) = trackers.newest.first()
         && Some(&first.id) != before.as_ref()
     {
-        let made = trackers
-            .newest
-            .iter()
-            .map(|entry| entry.id.clone())
-            .collect();
-        trackers.view.last_result_view = Some((made, view));
+        trackers.view.last_result_view = Some((trackers.newest.clone(), view));
     }
 }
 
@@ -813,12 +807,7 @@ impl Trackers {
     /// The view that made the current result, when this window saw the act.
     pub fn result_origin(&self) -> Option<&AskedIn> {
         let (made, view) = self.view.last_result_view.as_ref()?;
-        (made.len() == self.newest.len()
-            && made
-                .iter()
-                .zip(&self.newest)
-                .all(|(id, entry)| *id == entry.id))
-        .then_some(view)
+        (made == &self.newest).then_some(view)
     }
 
     /// What the newest act was made on, while there is one.
@@ -829,8 +818,7 @@ impl Trackers {
             return Some(ActOn::Notice);
         }
         if let Some((made, key)) = &self.view.last_press
-            && made.len() == entries.len()
-            && made.iter().zip(entries).all(|(id, entry)| *id == entry.id)
+            && made.as_ref() == entries
         {
             return Some(ActOn::Pressed(key.clone()));
         }
@@ -874,31 +862,24 @@ impl Trackers {
         ticket: &crate::design::results::Ticket,
         from: Asker,
     ) -> Option<NoticeRef> {
-        if press == TrackerPress::UndoSet {
-            if let Some(shown) = self.set_results.get_by(ticket) {
-                let line = shown.value().0.clone();
-                self.press_in_view(Act::UndoSet(line), from);
-            }
-            return None;
-        }
         let owner = self.played_owner()?;
-        if press == TrackerPress::ShowNotice
-            && let Some(shown) = self.set_results.get_by(ticket)
-        {
+        if let Some(shown) = self.set_results.get_by(ticket) {
             let super::SetKept(line, entries) = shown.value();
-            if line.root == owner.root && line.session == owner.session {
-                return result_notice(self, entries).cloned();
+            if line.root != owner.root || line.session != owner.session {
+                return None;
+            }
+            match press {
+                TrackerPress::ShowNotice => return result_notice(self, entries).cloned(),
+                TrackerPress::UndoSet => {
+                    self.press_in_view(Act::UndoSet(shown.value().clone()), from)
+                }
+                _ => {}
             }
             return None;
         }
         let current = self.results.get_by(ticket).is_some_and(|shown| {
             let NewestAct(made_for, made) = shown.value();
-            *made_for == owner
-                && made.len() == self.newest.len()
-                && made
-                    .iter()
-                    .zip(&self.newest)
-                    .all(|(id, entry)| *id == entry.id)
+            *made_for == owner && *made == self.newest
         });
         if !current {
             return None;

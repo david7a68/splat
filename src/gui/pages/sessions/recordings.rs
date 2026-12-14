@@ -1,10 +1,10 @@
 //! The session's recordings (`Sessions::recordings_tab`): one row per recording with its size,
-//! state, live lines, results and actions, its marked events, and the text being read
+//! state, results and actions, its marked events, and the text being read
 //! (`reading_view`); and the dialog that deletes a recording (`delete_dialog`).
 use crate::design::outcome::plain::ChoiceForm as Kind;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::gpui_facade::{
-    MarkerAction, MarkerLine, ReadingView, RecordingAct, RecordingRow,
+    MarkerAction, MarkerLine, ReadingView, RecordingAct, RecordingRow, RecordingState,
 };
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -47,7 +47,7 @@ pub(super) fn render(
             kit::Button::quiet("recordings-open-settings", "Open Settings").on_click(kit::clicked(
                 cx,
                 |root| {
-                    root.app.sessions.wants_recording_input = true;
+                    root.app.sessions.gv_choose_recording_input();
                 },
             ))
         });
@@ -70,18 +70,15 @@ pub(super) fn render(
         + kit::measure::icon_width(window, Type::Small, icons::OK)
         + XS * 3.0;
     let action_width = label_width.max((width * 0.4).min(theme::PANEL_MIN_WIDTH / 2.));
-    // Keep the first disclosure for each destination. Every Process still names its
-    // destination on hover, including when this list contains different audio plans.
-    let mut disclosed = std::collections::HashSet::new();
-    let rows: Vec<AnyElement> = rows
-        .into_iter()
-        .map(|mut row| {
-            row.destination = row
-                .destination
-                .filter(|words| disclosed.insert(words.clone()));
-            self::row(row, action_width, app.timeline.unreadable().is_some(), cx)
-        })
-        .collect();
+    let rows = rows.into_iter().map(|row| {
+        self::row(
+            row,
+            action_width,
+            app.timeline.unreadable().is_some(),
+            window,
+            cx,
+        )
+    });
     kit::scroll_column(
         "session-recordings",
         kit::v_flex()
@@ -96,6 +93,7 @@ fn row(
     row: RecordingRow,
     action_width: gpui::Pixels,
     blocked: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -105,16 +103,13 @@ fn row(
         name,
         size,
         reveal,
-        status,
-        processing,
-        live_line,
+        state,
         sentences,
         views,
         process_again,
         delete_blocked,
         actions,
         reason_link,
-        destination,
         confirm_again,
         markers,
     } = row;
@@ -126,7 +121,7 @@ fn row(
             .name(format!("More actions for {title}"))
             .density(Density::Read),
     );
-    if live_line.is_none() && delete_blocked.is_none() {
+    if delete_blocked.is_none() {
         let audio = path.clone();
         menu = menu.item(kit::MenuItem::new("Show in folder").on_click(cx.listener(
             move |root, _, _, cx| {
@@ -151,6 +146,14 @@ fn row(
     let head = kit::h_flex()
         .gap(L)
         .min_h(Density::Read.control())
+        .children(match &state {
+            RecordingState::Live(status) => Some(kit::icon(
+                status.icon,
+                Type::Strong,
+                theme::color(status.icon_color()),
+            )),
+            _ => None,
+        })
         .child(kit::text(Type::Strong, c.text, title).min_w_0().flex_1())
         .child(menu)
         .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Top)));
@@ -159,38 +162,32 @@ fn row(
         .pt(S)
         .child(head)
         .children(size.map(kit::secondary_text));
-    if let Some(processing) = processing {
-        column = column.child(kit::status(&kit::Status::new(
-            icons::BUSY,
-            processing.words,
-            c.connection.busy,
-        )));
-        column = column.child(if processing.cancelling {
-            kit::secondary_text("Cancelling. This ends after the current step.").into_any_element()
-        } else {
-            kit::Button::quiet(id(format!("recording-cancel-{key}")), "Cancel")
-                .name("Cancel processing")
-                .density(Density::Read)
-                .on_click(on(cx, path.clone(), RecordingAct::Cancel))
-                .into_any_element()
-        });
-    } else if let Some(status) = status {
-        column = column.child(
-            kit::Status::new(status.icon, status.word, theme::color(status.word_color()))
-                .icon_color(theme::color(status.icon_color()))
-                .into_element(),
-        );
-    }
-    if let (Some((time, sound)), Some(status)) = (live_line, status) {
-        column = column.child(
-            kit::wrapping_row()
-                .child(kit::text(
-                    Type::Small,
-                    theme::color(status.word_color()),
-                    time,
-                ))
-                .child(kit::secondary_text(sound)),
-        );
+    match state {
+        RecordingState::Live(_) => {}
+        RecordingState::Processing { words, cancelling } => {
+            column = column.child(kit::status(&kit::Status::new(
+                icons::BUSY,
+                words,
+                c.connection.busy,
+            )));
+            column = column.child(if cancelling {
+                kit::secondary_text("Cancelling. This ends after the current step.")
+                    .into_any_element()
+            } else {
+                kit::Button::quiet(id(format!("recording-cancel-{key}")), "Cancel")
+                    .name("Cancel processing")
+                    .density(Density::Read)
+                    .on_click(on(cx, path.clone(), RecordingAct::Cancel))
+                    .into_any_element()
+            });
+        }
+        RecordingState::Finished(status) => {
+            column = column.child(
+                kit::Status::new(status.icon, status.word, theme::color(status.word_color()))
+                    .icon_color(theme::color(status.icon_color()))
+                    .into_element(),
+            );
+        }
     }
     for (at, (words, hover)) in sentences.into_iter().enumerate() {
         let sentence = kit::secondary_text(words).max_w(READER_MEASURE);
@@ -223,40 +220,58 @@ fn row(
             .iter()
             .find_map(|choice| choice.blocked.clone())
             .filter(|_| reason_link.is_none());
+        let mut disclosure = None;
         for choice in actions {
             let element_id = id(format!("recording-{}-{key}", choice.words));
-            let click = on(cx, path.clone(), choice.act.clone());
             let mut button = match choice.kind {
-                Kind::Primary => kit::Button::primary(element_id, choice.words),
-                Kind::Link => kit::Button::quiet(element_id, choice.words),
-                _ => kit::Button::secondary(element_id, choice.words),
+                Kind::Primary => kit::Button::primary(element_id.clone(), choice.words),
+                Kind::Link => kit::Button::quiet(element_id.clone(), choice.words),
+                _ => kit::Button::secondary(element_id.clone(), choice.words),
             }
             .name(format!("{}: {name}", choice.words))
             .fit()
-            .density(Density::Read)
-            .blocked(choice.blocked);
-            if let Some(hover) = choice.hover {
-                button = button.hint(hover);
+            .density(Density::Read);
+            if let RecordingAct::Process(words) = &choice.act
+                && choice.blocked.is_none()
+            {
+                let help = SharedString::from(format!(
+                    "{words} This can take several minutes. You can keep working."
+                ));
+                let focus = kit::focus::own_handle(&element_id, window, cx);
+                button = button.inline_help(help.clone()).track(&focus);
+                disclosure = Some((help, kit::focus::due(&focus, window, cx)));
             }
-            line = line.child(button.on_click(click));
+            line = line.child(button.blocked(choice.blocked).on_click(on(
+                cx,
+                path.clone(),
+                choice.act,
+            )));
         }
         if let Some(why) = why {
             line = line.child(kit::target(kit::secondary_text(why.clone()), why));
         }
-        if let Some((words, key_needed)) = reason_link {
+        if let Some(link) = reason_link {
             line = line.child(
-                kit::Link::new(id(format!("recording-reason-{key}")), words)
-                    .small()
-                    .wrap()
-                    .on_click(on(cx, path.clone(), RecordingAct::OpenSettings(key_needed))),
+                kit::Link::new(
+                    id(format!("recording-reason-{key}")),
+                    link.words().to_owned(),
+                )
+                .small()
+                .wrap()
+                .on_click(on(cx, path.clone(), RecordingAct::OpenSettings(link))),
             );
         }
-        column = column.child(line);
-    }
-    if let Some(destination) = destination {
-        column = column.child(kit::help(format!(
-            "{destination} This can take several minutes. You can keep working."
-        )));
+        // The same disclosure the command verifies must travel with each file,
+        // even when several recordings go to the same service.
+        column = if let Some((words, reveal)) = disclosure {
+            let help = kit::target(kit::help(words), format!("Processing details: {name}"));
+            column.child(kit::reveal::revealed(
+                kit::v_flex().gap(XS).child(line).child(help),
+                reveal.then_some(kit::reveal::Align::Least),
+            ))
+        } else {
+            column.child(line)
+        };
     }
     if let Some((words, destination)) = confirm_again {
         column = column.child(

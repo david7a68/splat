@@ -1,7 +1,7 @@
 //! Parts the Encounters page's views share: the page's acts with the campaign, text measures,
 //! footer lines, a row's `⋯` menu and a row's second line.
 use crate::campaigns::Campaigns;
-use crate::gui::theme::{self, HAIRLINE_WIDTH, L, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{self, Density, HAIRLINE_WIDTH, L, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit, links};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
@@ -12,7 +12,8 @@ use gpui::{
 };
 use splat_encounters_ui::encounters::Encounters;
 use splat_encounters_ui::encounters::model::{
-    ChangesOf, GroupAt, Line, MemberAct, NarrowPane, NoteField, RosterAct, SaveTarget,
+    ChangesOf, GroupAt, Line, MemberAct, MemberTarget, NarrowPane, NoteField, RosterAct, RowMove,
+    SaveTarget,
 };
 
 /// The paged pickers keep the active result under the search field's keyboard.
@@ -130,6 +131,16 @@ pub(super) fn save_button(root: &SplatRoot, target: SaveTarget, primary: bool) -
     kit::Button::primary_when(primary && owner, id, label).key_when("Ctrl+S", owner)
 }
 
+/// Keep the state and Discard with Save, outside the pane's scrolling fields.
+pub(super) fn pinned_save_row(state: Div, actions: impl IntoElement) -> Div {
+    kit::wrapping_row()
+        .items_center()
+        .gap(XS)
+        .min_h(Density::Read.control())
+        .child(state.min_w_0())
+        .child(div().ml_auto().child(actions))
+}
+
 /// Review a staged choice without accepting it or changing any other draft.
 pub(super) fn pending(root: &SplatRoot) -> Option<(Option<ChangesOf>, String, String)> {
     use splat_encounters_ui::encounters::model::change_loot_key;
@@ -160,28 +171,19 @@ pub(super) fn pending(root: &SplatRoot) -> Option<(Option<ChangesOf>, String, St
 
 pub(super) fn editor_state(
     root: &SplatRoot,
-    status: &(String, String, crate::design::Color),
+    status: &crate::design::save_row::SaveWord,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let (icon, word, color) = status;
-    let mut row = kit::wrapping_row()
-        .items_center()
-        .gap(S)
-        .min_h(theme::Density::Read.control());
     let pending = pending(root);
-    if pending.is_none()
+    let show = pending.is_none()
         || root
             .app
             .encounters
             .group_open()
-            .unwrap_or_else(|| root.app.encounters.encounter_dirty())
-    {
-        row = row.child(kit::status(&kit::Status::new(
-            icon.clone(),
-            word.clone(),
-            theme::color(*color),
-        )));
-    }
+            .unwrap_or_else(|| root.app.encounters.encounter_dirty());
+    let mut row = kit::manual_save_row("encounter-draft-scope", show.then_some(*status))
+        .flex_wrap()
+        .gap(S);
     if let Some((of, key, name)) = pending {
         row = row.child(
             kit::Button::quiet("review-encounter-choice", format!("Review {name}"))
@@ -194,7 +196,7 @@ pub(super) fn editor_state(
                         root.app.encounters.close_form();
                         match of {
                             ChangesOf::Row(slot) => toggle_row(root, slot),
-                            ChangesOf::Member(at, index) => toggle_member(root, *at, *index),
+                            ChangesOf::Member(target) => toggle_member(root, *target),
                         }
                         root.pages.encounters.reveal = None;
                     }
@@ -253,6 +255,11 @@ pub(super) fn on_page(
     })
 }
 
+/// Use the same limit before the first measurement and after a resize.
+pub(super) fn editor_limit(add_width: Pixels) -> Pixels {
+    theme::FORM_WIDTH + theme::LIST_MEASURE + theme::XXL + S + theme::SCROLL_BAR_WIDTH + add_width
+}
+
 /// Both editors keep their header, panes and results in one Undo scope.
 pub(super) fn editor_frame(
     (editor_id, footer_id): (&'static str, &'static str),
@@ -270,14 +277,7 @@ pub(super) fn editor_frame(
     scope
         .column()
         .size_full()
-        .max_w(
-            theme::FORM_WIDTH
-                + theme::LIST_MEASURE
-                + theme::XXL
-                + S
-                + theme::SCROLL_BAR_WIDTH
-                + add_width,
-        )
+        .max_w(editor_limit(add_width))
         .min_w_0()
         .overflow_hidden()
         .child(room_probe(root.pages.encounters.room.clone()))
@@ -347,7 +347,7 @@ pub(super) fn narrow_panes(
     };
     kit::tabs::scope(kit::v_flex(), id)
         .size_full()
-        .gap(S)
+        .gap(XS)
         .child(header)
         .child(div().flex_1().min_h_0().child(match pane {
             NarrowPane::Roster => list_pane,
@@ -368,7 +368,16 @@ pub(super) fn footer(
         id,
         scope,
         lines,
-        kit::messages::handler(cx, |root, press, _, cx| {
+        kit::messages::handler(cx, |root: &mut SplatRoot, press, _, cx| {
+            if let splat_encounters_ui::encounters::FooterPress::ReplaceMissing(shown) = press.id {
+                if let Some(key) = root.app.encounters.replacement_key(shown) {
+                    root.app.encounters.show_narrow_pane(NarrowPane::Roster);
+                    root.app.encounters.close_form();
+                    toggle_row(root, &key);
+                    cx.notify();
+                }
+                return;
+            }
             with_page(root, |page, ctx, active, campaigns| {
                 page.footer_press(ctx, press, active, campaigns)
             });
@@ -395,47 +404,17 @@ pub(super) fn row_menu(id: impl Into<ElementId>, name: &str, items: Vec<kit::Men
     div().flex_none().child(menu)
 }
 
-/// A row's second line: its parts in muted `Small`, the run icon first when `status`, and a
-/// warning part (`Changed on disk`, `Offered in no fight`) with its icon in the warning colour.
+/// The paused fight may wrap. Never elide the save time behind an action.
 pub(super) fn detail_line(detail: &str, status: bool) -> Div {
-    let c = colors();
-    let parts: Vec<&str> = detail.split(" · ").collect();
-    let warning = parts.iter().position(|part| {
-        *part == crate::design::save_row::SaveWord::ChangedOnDisk.words()
-            || *part == "Offered in no fight"
-    });
-    let mut line = kit::flex_row()
-        .items_baseline()
+    kit::flex_row()
+        .items_start()
         .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .ty(Type::Small)
-        .text_color(c.muted);
-    if status {
-        line = line.child(small_icon(icons::RUN, c.muted).mr(XS));
-    }
-    // Keep the copy number and warning together. The rest can end in an ellipsis.
-    // The selected run's pane shows the whole line.
-    let tail = |text: String| kit::text::one_line(Type::Small, c.muted, text).min_w_0();
-    let Some(index) = warning else {
-        return line.child(tail(detail.to_owned()));
-    };
-    if index > 0 {
-        line = line
-            .child(kit::text(Type::Small, c.muted, parts[..index].join(" · ")))
-            .child(" · ");
-    }
-    line = line
-        .child(small_icon(icons::WARN, c.result.warning).mr(XS))
-        .child(kit::text(
-            Type::Small,
-            c.result.warning,
-            parts[index].to_owned(),
-        ));
-    if index + 1 < parts.len() {
-        line = line.child(tail(format!(" · {}", parts[index + 1..].join(" · "))));
-    }
-    line
+        .children(status.then(|| small_icon(icons::RUN, colors().muted).mr(XS)))
+        .child(
+            kit::secondary_text(detail.replace(" · ", "\u{a0}· "))
+                .flex_1()
+                .min_w_0(),
+        )
 }
 
 /// An icon at `Small`'s size.
@@ -590,10 +569,10 @@ pub(super) fn toggle_row(root: &mut SplatRoot, key: &str) {
 }
 
 /// Open or close a group member's Changes or replacement, as `toggle_row` does for a row.
-pub(super) fn toggle_member(root: &mut SplatRoot, at: GroupAt, index: usize) {
+pub(super) fn toggle_member(root: &mut SplatRoot, target: MemberTarget) {
     root.pages.encounters.switching = root.app.encounters.has_open_form();
-    root.app.encounters.toggle_member(at, index);
-    root.pages.encounters.reveal = Some(ChangesOf::Member(at, index));
+    root.app.encounters.toggle_member(target);
+    root.pages.encounters.reveal = Some(ChangesOf::Member(target));
 }
 
 /// Show the inline count together with the form. For a replacement, show the picker itself
@@ -641,24 +620,218 @@ pub(super) fn scroll_owner(root: &mut SplatRoot, group: bool, owner: u128, narro
     }
 }
 
-/// After a move or copy, focus the same control by the row's key, not its old position.
-pub(super) fn edit_button(
-    root: &SplatRoot,
-    id: ElementId,
-    key: &str,
-    word: &'static str,
-    open: bool,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> kit::Button {
-    let handle = kit::focus::own_handle(&id, window, cx);
-    if root.pages.encounters.focus_row.as_deref() == Some(key) {
-        window.focus(&handle, cx);
+pub(super) fn empty_roster(groups: bool) -> Div {
+    reason(if groups {
+        "Add a creature from the search or choose a saved group."
+    } else {
+        "Add a creature from the search."
+    })
+}
+
+pub(super) fn facts_line(
+    parts: &[(String, crate::design::Color, bool)],
+    missing: Option<&(&'static str, crate::design::Color, Option<String>)>,
+    more: bool,
+) -> Div {
+    let c = colors();
+    let mut line = kit::flex_row()
+        .flex_wrap()
+        .items_baseline()
+        .min_w_0()
+        .ty(Type::Small)
+        .text_color(c.muted);
+    for (at, (words, color, bloodied)) in parts.iter().enumerate() {
+        let mut part_line = kit::flex_row().items_baseline().min_w_0();
+        // A missing creature's fault: its mark before its words (`⚠ Not found. …`).
+        if let Some((icon, fault_color, _)) = missing
+            && at + 1 == parts.len()
+        {
+            part_line =
+                part_line.child(small_icon(icon, crate::gui::theme::color(*fault_color)).mr(XS));
+        }
+        if *bloodied {
+            part_line = part_line.child(kit::status(&kit::Status::new(
+                icons::BLOODIED,
+                words.clone(),
+                c.hp.bloodied,
+            )));
+        } else {
+            let part = div().text_color(crate::gui::theme::color(*color));
+            #[cfg(test)]
+            let part = kit::shown_text(part, words);
+            part_line = part_line.child(part.child(words.clone()));
+        }
+        if at + 1 < parts.len() || more {
+            part_line = part_line.child(div().child(" · ").flex_none());
+        }
+        line = line.child(part_line);
     }
-    kit::Button::quiet(id, if open { "Done" } else { word })
-        .track(&handle)
-        .hint("Alt+Up or Alt+Down moves this row.")
-        .density(theme::Density::Read)
+    line
+}
+
+/// The index is only for drawing the drop marker. Both ends of the move
+/// are looked up by identity in the same live draft at the time of the press.
+#[derive(Clone)]
+pub(super) struct RowOrder {
+    owner: uuid::Uuid,
+    at: usize,
+    of: ChangesOf,
+    open: bool,
+}
+
+impl RowOrder {
+    pub(super) fn new(owner: uuid::Uuid, at: usize, of: ChangesOf, open: bool) -> Self {
+        Self {
+            owner,
+            at,
+            of,
+            open,
+        }
+    }
+
+    /// One control for the whole form. Keep focus on the row across moves.
+    pub(super) fn edit_button(
+        &self,
+        root: &SplatRoot,
+        id: ElementId,
+        key: &str,
+        edit: (&'static str, String),
+        window: &mut Window,
+        cx: &mut Context<SplatRoot>,
+    ) -> kit::Button {
+        let handle = kit::focus::own_handle(&id, window, cx);
+        if root.pages.encounters.focus_row.as_deref() == Some(key) {
+            window.focus(&handle, cx);
+        }
+        let row = self.clone();
+        let (label, name) = if self.open {
+            ("Done", "Done with changes".to_owned())
+        } else {
+            edit
+        };
+        kit::Button::quiet(id, label)
+            .name(name)
+            .track(&handle)
+            .hint("Alt+Up or Alt+Down moves this row.")
+            .density(theme::Density::Read)
+            .on_click(kit::clicked(cx, move |root| row.toggle(root)))
+    }
+
+    fn apply(&self, root: &mut SplatRoot, movement: RowMove<&Self>) {
+        let page = &mut root.app.encounters;
+        if page.row_owner(&self.of) != Some(self.owner) {
+            return;
+        }
+        match &self.of {
+            ChangesOf::Row(key) => page.roster_act(
+                key,
+                RosterAct::Move(match movement {
+                    RowMove::Up => RowMove::Up,
+                    RowMove::Down => RowMove::Down,
+                    RowMove::Onto(other) => {
+                        let ChangesOf::Row(target) = &other.of else {
+                            return;
+                        };
+                        RowMove::Onto(target.clone())
+                    }
+                }),
+            ),
+            ChangesOf::Member(member) => page.member_act(
+                *member,
+                MemberAct::Move(match movement {
+                    RowMove::Up => RowMove::Up,
+                    RowMove::Down => RowMove::Down,
+                    RowMove::Onto(other) => {
+                        let ChangesOf::Member(target) = &other.of else {
+                            return;
+                        };
+                        RowMove::Onto(*target)
+                    }
+                }),
+            ),
+        }
+    }
+
+    fn toggle(&self, root: &mut SplatRoot) {
+        if root.app.encounters.row_owner(&self.of) != Some(self.owner) {
+            return;
+        }
+        match &self.of {
+            ChangesOf::Row(key) => toggle_row(root, key),
+            ChangesOf::Member(target) => toggle_member(root, *target),
+        }
+    }
+
+    pub(super) fn menu(
+        &self,
+        edit_word: Option<&'static str>,
+        first: bool,
+        last: bool,
+        cx: &mut Context<SplatRoot>,
+    ) -> Vec<kit::MenuItem> {
+        let mut items = Vec::new();
+        if let Some(word) = edit_word.filter(|_| !self.open) {
+            let edit = self.clone();
+            items.push(
+                kit::MenuItem::new(word).on_click(kit::clicked(cx, move |root| edit.toggle(root))),
+            );
+        }
+        for (up, edge) in [(true, first), (false, last)] {
+            let row = self.clone();
+            items.push(kit::key_list::move_at_edge(up, edge).on_click(kit::clicked(
+                cx,
+                move |root| {
+                    row.apply(root, if up { RowMove::Up } else { RowMove::Down });
+                },
+            )));
+        }
+        items
+    }
+
+    pub(super) fn description(
+        &self,
+        name: &str,
+        mut facts: Div,
+        changed: Option<&str>,
+        change_id: ElementId,
+        cx: &mut Context<SplatRoot>,
+    ) -> gpui::Stateful<Div> {
+        if let Some(word) = changed {
+            let row = self.clone();
+            facts = facts
+                .child(small_icon(icons::CHANGED, colors().muted).mr(XS))
+                .child(
+                    kit::Link::new(change_id, word.to_owned())
+                        .small()
+                        .on_click(kit::clicked(cx, move |root| row.toggle(root))),
+                );
+        }
+        let label = format!("Drag row {}", self.at + 1);
+        let text = kit::v_flex()
+            .id(ElementId::Name(format!("roster-drag:{:?}", self.of).into()))
+            .flex_1()
+            .min_w_0()
+            .child(kit::text::one_line(
+                Type::Strong,
+                colors().text,
+                name.to_owned(),
+            ))
+            .child(facts);
+        kit::target(
+            kit::drag::source(
+                text,
+                Some((
+                    self.clone(),
+                    kit::drag::Ghost::new(icons::DRAG, name.to_owned()),
+                )),
+            ),
+            label,
+        )
+    }
+
+    fn accepts(&self, other: &Self) -> bool {
+        self.owner == other.owner && self.of != other.of
+    }
 }
 
 /// The two roster kinds share keyboard moves and scroll behavior. A switch keeps the
@@ -667,23 +840,41 @@ pub(super) fn row_block(
     root: &SplatRoot,
     block: Div,
     key: &str,
-    of: ChangesOf,
-    index: usize,
-    open: bool,
+    order: RowOrder,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let state = &root.pages.encounters;
+    let of = &order.of;
+    let open = order.open;
     let block = match &state.pending_row {
-        Some((target, words)) if !open && *target == of => {
+        Some((target, words)) if !open && target == of => {
             block.child(kit::secondary_text(format!("{words} pending")))
         }
         _ => block,
     };
     let moved = state.focus_row.as_deref() == Some(key) || state.added_row.as_deref() == Some(key);
-    let switching = open && state.switching && state.reveal.as_ref() == Some(&of);
+    let switching = open && state.switching && state.reveal.as_ref() == Some(of);
     let tops = state.row_tops.clone();
     let scroll = state.roster_scroll.clone();
     let key = key.to_owned();
+    let mark = order.clone();
+    let drop = order.clone();
+    let block = kit::drag::target_with_feedback(
+        block.id(ElementId::Name(format!("roster-drop:{key}").into())),
+        move |drag: &RowOrder, _| {
+            mark.accepts(drag).then_some(if drag.at < mark.at {
+                kit::drag::Mark::After
+            } else {
+                kit::drag::Mark::Before
+            })
+        },
+        cx.listener(move |root: &mut SplatRoot, drag: &RowOrder, _, cx| {
+            if drop.accepts(drag) {
+                drag.apply(root, RowMove::Onto(&drop));
+                cx.notify();
+            }
+        }),
+    );
     block
         .capture_key_down(
             cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
@@ -700,21 +891,7 @@ pub(super) fn row_block(
                 {
                     root.app.encounters.close_form();
                 } else if let Some(up) = kit::key_list::move_up(event, cx) {
-                    match &of {
-                        ChangesOf::Row(_) => root.app.encounters.roster_act(if up {
-                            RosterAct::Up(index)
-                        } else {
-                            RosterAct::Down(index)
-                        }),
-                        ChangesOf::Member(at, _) => root.app.encounters.member_act_at(
-                            *at,
-                            if up {
-                                MemberAct::Up(index)
-                            } else {
-                                MemberAct::Down(index)
-                            },
-                        ),
-                    }
+                    order.apply(root, if up { RowMove::Up } else { RowMove::Down });
                 } else {
                     return;
                 }
@@ -734,19 +911,20 @@ pub(super) fn row_block(
         .into_any_element()
 }
 
-/// Counts have one range and one keyboard contract in both builders.
+/// Both builders use the same keyboard controls up to the row's limit.
 pub(super) fn count_stepper(
     id: ElementId,
     name: &str,
     count: u64,
+    maximum: u64,
     cx: &mut Context<SplatRoot>,
     change: impl Fn(&mut SplatRoot, u64) + 'static,
-) -> kit::Stepper {
+) -> kit::stepper::Bound {
     kit::Stepper::new(
         id,
         format!("How many of {name}"),
         i64::try_from(count).unwrap_or(i64::MAX),
-        1..=i64::try_from(splat_content::content::encounter_group::MAX_COUNT).unwrap_or(i64::MAX),
+        1..=i64::try_from(maximum).unwrap_or(i64::MAX),
     )
     .grouped()
     .on_change(kit::on_edit(cx, move |root, number: &i64| {

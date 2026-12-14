@@ -8,7 +8,7 @@ use crate::gui::theme::TypeFace;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
-use crate::world::page::{CardAct, Pane, View};
+use crate::world::page::{AnswerAction, CardAct, NewAction, NewId, Pane, View};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
     px,
@@ -102,13 +102,13 @@ fn empty(
     )
 }
 
-/// A creation form, the held NPC's card, or the page's error with its Cancel.
+/// A creation form, the held NPC's card, or the page's error with its Dismiss button.
 fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRoot>) -> AnyElement {
     let lines = root.app.world_page.creation_footer();
     let footer = footer::render(root, lines, cx);
     let mut column = kit::v_flex().max_w(theme::FORM_WIDTH + px(160.0));
-    if let Some(kind) = root.app.world_page.new_kind() {
-        column = column.child(new_form(root, kind, index, cx));
+    if let Some(id) = root.app.world_page.new_id() {
+        column = column.child(new_form(root, id, index, cx));
     }
     if let Some(card) = root.app.world_page.card(index) {
         column = column.child(card_view(
@@ -127,10 +127,10 @@ fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRo
     }
     let page = &root.app.world_page;
     if let Some((words, false)) = page.error_words() {
-        // M0607: the error in place of the page's body, with its Cancel at the message's words.
+        // M0607: the error in place of the page's body, with Dismiss at the message's words.
         column = column.child(
             kit::Message::new(kit::Tone::Error, words.to_owned()).action(
-                kit::Button::secondary("world-error-cancel", "Cancel")
+                kit::Button::secondary("world-error-dismiss", "Dismiss")
                     .density(theme::Density::Read)
                     .on_click(kit::clicked(cx, |root| {
                         root.app.world_page.cancel_error();
@@ -144,15 +144,22 @@ fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRo
 /// The parent is a suggestion for this draft. Place it below the draft's title.
 fn suggested_place(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
     let place = root.app.world_page.proposed_place()?;
+    let id = root.app.world_page.new_id();
     Some(
         kit::wrapping_row()
             .gap(theme::S)
             .child(kit::secondary_text(format!("Place · {place}")))
             .child(
-                kit::Button::quiet("world-clear-proposed", "Clear place")
-                    .on_click(kit::clicked(cx, |root| {
-                        root.app.world_page.clear_proposed_place()
-                    })),
+                kit::Button::quiet("world-clear-proposed", "Clear place").on_click(kit::clicked(
+                    cx,
+                    move |root| {
+                        if let Some(id) = id {
+                            root.app.world_page.new_action(id, NewAction::ClearPlace);
+                        } else {
+                            root.app.world_page.clear_card_place();
+                        }
+                    },
+                )),
             ),
     )
 }
@@ -160,11 +167,12 @@ fn suggested_place(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Di
 /// The fields, the help or destination, then the two actions.
 fn new_form(
     root: &mut SplatRoot,
-    kind: &'static str,
+    id: NewId,
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let page = &root.app.world_page;
+    let kind = id.kind();
     let (name, note_type) = page.new_fields();
     let (name, note_type) = (name.to_owned(), note_type.to_owned());
     let (title, label) = match kind {
@@ -173,40 +181,45 @@ fn new_form(
         "storyline" => ("New storyline", "Create storyline"),
         _ => ("New note", "Create note"),
     };
-    let destination = page
-        .new_type()
-        .map(|kind| crate::world::new_entry_path(Some(index), &name, &kind));
-    let problem = destination
-        .as_deref()
-        .and_then(|path| crate::world::entry_path_problem(index, path));
-    let reason = if name.trim().is_empty() {
-        Some("Type a name first.")
-    } else {
-        problem.as_deref()
+    let Some(note_kind) = page.new_type() else {
+        return div().into_any_element();
     };
-    let detail = reason
-        .map(str::to_owned)
-        .or_else(|| destination.map(|path| format!("Will create {path}")));
+    let destination = if name.trim().is_empty() {
+        Err("Type a name first.".to_owned())
+    } else {
+        let path = crate::world::new_entry_path(Some(index), &name, &note_kind);
+        match crate::world::entry_path_problem(index, &path) {
+            Some(reason) => Err(reason),
+            None => Ok(path),
+        }
+    };
     let create = kit::Button::primary("world-create", label)
         .key_when("Ctrl+S", root.pages.save.on_page())
-        .blocked(reason.map(str::to_owned))
-        .on_click(act(cx, |root, campaign, index, _, _| {
-            root.app.world_page.create(campaign, index);
+        .on_click(act(cx, move |root, campaign, index, _, _| {
+            root.app
+                .world_page
+                .new_action(id, NewAction::Create(campaign, index));
         }));
     // Enter creates. Escape puts this kind's draft away until the DM opens it again.
     let enter = |cx: &mut Context<SplatRoot>| {
-        on_key(cx, |root, campaign, index, _, _| {
-            root.app.world_page.create(campaign, index)
+        on_key(cx, move |root, campaign, index, _, _| {
+            root.app
+                .world_page
+                .new_action(id, NewAction::Create(campaign, index))
         })
     };
     let escape = |cx: &mut Context<SplatRoot>| {
-        on_key(cx, |root, _, _, _, _| root.app.world_page.leave_new())
+        on_key(cx, move |root, _, _, _, _| {
+            root.app.world_page.new_action(id, NewAction::Leave)
+        })
     };
     let cancel = if name.is_empty() && note_type.is_empty() {
         kit::Button::quiet("world-new-cancel", "Cancel")
             .density(theme::Density::Read)
             .line_start()
-            .on_click(kit::clicked(cx, |root| root.app.world_page.leave_new()))
+            .on_click(kit::clicked(cx, move |root| {
+                root.app.world_page.new_action(id, NewAction::Leave)
+            }))
             .into_any_element()
     } else {
         let expected = (name.clone(), note_type.clone());
@@ -215,31 +228,28 @@ fn new_form(
             .density(theme::Density::Read)
             .line_start()
             .on_click(kit::clicked(cx, move |root| {
-                let page = &mut root.app.world_page;
-                if page.new_kind() == Some(kind)
-                    && page.new_fields() == (expected.0.as_str(), expected.1.as_str())
-                {
-                    page.discard_new();
-                }
+                root.app
+                    .world_page
+                    .new_action(id, NewAction::Discard(&expected.0, &expected.1));
             }))
             .into_any_element()
     };
     let focus_name = root.app.world_page.take_focus_new_name();
     let name_field = kit::TextField::new(
-        gpui::ElementId::Name(format!("world-new-name-{kind}").into()),
+        gpui::ElementId::Name(format!("world-new-name-{}", id.field()).into()),
         name.clone(),
     )
     .name("Name")
     .focus(focus_name)
-    .on_change(on_words(cx, |root, words| {
-        root.app.world_page.set_new_name(words)
+    .on_change(on_words(cx, move |root, words| {
+        root.app.world_page.new_action(id, NewAction::Name(words))
     }))
     .on_enter(enter(cx))
     .on_escape(escape(cx));
     let mut form = kit::v_flex()
         .w_full()
         .max_w(theme::FORM_WIDTH)
-        .child(kit::text(theme::Type::Heading, theme::colors().text, title));
+        .child(kit::heading(kit::Heading::Panel(title), true));
     if kind == "note" {
         for (at, (key, label)) in root.app.world_page.other_notes().enumerate() {
             let key = key.to_owned();
@@ -251,7 +261,9 @@ fn new_form(
                         kit::Link::new(("world-continue-note", at), format!("Continue “{label}”"))
                             .wrap()
                             .on_click(kit::clicked(cx, move |root| {
-                                root.app.world_page.continue_note(&key)
+                                root.app
+                                    .world_page
+                                    .new_action(id, NewAction::Continue(&key))
                             })),
                     ),
             );
@@ -261,25 +273,25 @@ fn new_form(
         .children(suggested_place(root, cx))
         .child(kit::field("Name", None, None, name_field));
     if kind == "note" {
-        let type_field = kit::TextField::new("world-new-type", note_type)
-            .name("Type (optional)")
-            .on_change(on_words(cx, |root, words| {
-                root.app.world_page.set_note_type(words)
-            }))
-            .on_enter(enter(cx))
-            .on_escape(escape(cx));
+        let type_field = kit::TextField::new(
+            gpui::ElementId::Name(format!("world-new-type-{}", id.field()).into()),
+            note_type,
+        )
+        .name("Type (optional)")
+        .on_change(on_words(cx, move |root, words| {
+            root.app.world_page.new_action(id, NewAction::Type(words))
+        }))
+        .on_enter(enter(cx))
+        .on_escape(escape(cx));
         form = form
             .child(kit::field("Type (optional)", None, None, type_field))
             .child(kit::help("Leave the type empty for a plain note, or enter a type such as faction. For a quest, choose New, then Storyline."));
     }
-    form.children(detail.map(|words| div().pt(theme::S).child(kit::secondary_text(words))))
-        .child(kit::button::form_actions(cancel, create).pt(theme::S))
+    form.child(kit::button::create_actions(cancel, create, destination).pt(theme::S))
         .into_any_element()
 }
 
-/// The held NPC's card: its name and attributes, the names
-/// help with `Copy the marker`, the tables it used and their problems, the file it will save,
-/// then Save NPC, Reroll and Discard.
+/// World keeps a place suggestion above the shared NPC controls and table details below.
 fn card_view(
     card: crate::world::page::CardView,
     shortcut: bool,
@@ -321,88 +333,57 @@ fn card_view(
             },
             |part| act_on(cx, CardAct::Reroll(part)),
         ));
-    column = column
-        .child(kit::npc_card::destination(&card.destination))
-        .child(kit::npc_card::actions(
-            [
-                "world-card-save",
-                "world-card-again",
-                "world-card-discard",
-                "world-card-undo-reroll",
-            ]
-            .map(Into::into),
-            &card.destination,
-            shortcut,
-            act_on(cx, CardAct::Save),
-            act_on(cx, CardAct::Again),
-            act_on(cx, CardAct::Discard),
-            card.can_undo_reroll
-                .then(|| act_on(cx, CardAct::UndoReroll)),
-        ));
-    for (at, source) in card.sources.iter().enumerate() {
-        let (kind, path) = source.split_once(": ").unwrap_or(("npc-name", source));
-        let label = if kind == "npc-name" {
-            "Names".to_owned()
-        } else {
-            crate::design::reader::human_label(kind)
-        };
-        let path = path.to_owned();
-        column = column.child(
-            kit::wrapping_row()
-                .gap(theme::XS)
-                .child(kit::secondary_text(format!("{label} from")))
-                .child(
-                    kit::Link::new(("world-card-source", at), path.clone())
-                        .wrap()
-                        .on_click(kit::clicked(cx, move |root| {
-                            open_note(root, &path);
-                        })),
-                ),
-        );
+    let actions = kit::npc_card::actions(
+        [
+            "world-card-save",
+            "world-card-again",
+            "world-card-discard",
+            "world-card-undo-reroll",
+        ]
+        .map(Into::into),
+        &card.destination,
+        shortcut,
+        act_on(cx, CardAct::Save),
+        act_on(cx, CardAct::Again),
+        act_on(cx, CardAct::Discard),
+        card.can_undo_reroll
+            .then(|| act_on(cx, CardAct::UndoReroll)),
+    );
+    let sources = kit::npc_card::sources(
+        ("world-card-source", "world-card-problem"),
+        &card.sources,
+        &card.problems,
+        cx,
+        open_note,
+    );
+    let names = sources.is_empty().then(|| {
+        kit::Button::quiet(
+            "world-copy-marker",
+            if copied {
+                "Copied"
+            } else {
+                crate::lookup::COPY_MARKER
+            },
+        )
+        .name(crate::lookup::COPY_MARKER)
+        .reserve_label(crate::lookup::COPY_MARKER)
+        .density(theme::Density::Read)
+        .hint(crate::world::model::NAMES_MARKER)
+        .on_click(act(cx, |root, campaign, _, window, cx| {
+            root.pages.world.marker = Some(kit::Copied::write(
+                campaign.id,
+                crate::world::model::NAMES_MARKER.to_owned(),
+                window,
+                cx,
+            ));
+        }))
+        .into_any_element()
+    });
+    column = column.child(kit::npc_card::controls(&card.destination, actions, names));
+    if sources.is_empty() {
+        column = column.child(kit::help(crate::lookup::OWN_NAMES_HELP));
     }
-    for (at, problem) in card.problems.iter().enumerate() {
-        let path = problem.path.clone();
-        column = column.child(
-            kit::Message::new(kit::Tone::Warning, problem.message.clone()).action(
-                kit::Button::secondary(
-                    ("world-card-problem", at),
-                    format!("Open {}", problem.path),
-                )
-                .density(theme::Density::Read)
-                .hint(problem.marker.clone())
-                .on_click(kit::clicked(cx, move |root| {
-                    open_note(root, &path);
-                })),
-            ),
-        );
-    }
-    if card.sources.is_empty() && card.problems.is_empty() {
-        column = column
-            .child(kit::help(crate::lookup::OWN_NAMES_HELP))
-            .child(
-                kit::Button::quiet(
-                    "world-copy-marker",
-                    if copied {
-                        "Copied"
-                    } else {
-                        crate::lookup::COPY_MARKER
-                    },
-                )
-                .name(crate::lookup::COPY_MARKER)
-                .reserve_label(crate::lookup::COPY_MARKER)
-                .density(theme::Density::Read)
-                .line_start()
-                .hint(crate::world::model::NAMES_MARKER)
-                .on_click(act(cx, |root, campaign, _, window, cx| {
-                    root.pages.world.marker = Some(kit::Copied::write(
-                        campaign.id,
-                        crate::world::model::NAMES_MARKER.to_owned(),
-                        window,
-                        cx,
-                    ));
-                })),
-            );
-    }
+    column = column.children(sources);
     column.into_any_element()
 }
 
@@ -421,8 +402,9 @@ pub(super) fn answer_button(
     kit::Button::quiet(("world-answer", at), "Answer…")
         .name(format!("Answer {question}"))
         .on_click(kit::clicked(cx, move |root| {
-            root.pages.world.focus_answer = true;
-            root.app.world_page.start_answer(tick.clone())
+            if root.app.world_page.start_answer(tick.clone()) {
+                root.pages.world.focus_answer = true;
+            }
         }))
 }
 
@@ -571,27 +553,36 @@ fn checks(
             &checks.questions
         };
         if view == View::Answer
-            && let Some((owner, question, words)) = page.answer()
+            && let Some(draft) = page.answer()
         {
-            let draft = page.answer_draft().cloned();
+            let (owner, question, words) = draft.words();
+            let id = draft.id();
+            let expected = words.to_owned();
             column = column
                 .child(kit::text(theme::Type::Display, c.text, "Answer"))
                 .child(kit::secondary_text(owner.to_owned()))
                 .child(kit::body_text(question.to_owned()))
                 .child(
-                    kit::TextField::new("world-decision", words.to_owned())
-                        .name("Your answer")
-                        .placeholder("What did you decide?")
-                        .focus(std::mem::take(&mut root.pages.world.focus_answer))
-                        .on_change(on_words(cx, |root, words| {
-                            root.app.world_page.answer_words(words)
-                        }))
-                        .on_enter(on_key(cx, |root, campaign, index, _, _| {
-                            root.app.world_page.save_answer(index, campaign)
-                        }))
-                        .on_escape(on_key(cx, |root, _, _, _, _| {
-                            root.app.world_page.leave_answer()
-                        })),
+                    kit::TextField::new(
+                        gpui::ElementId::Name(format!("world-decision-{}", id.field()).into()),
+                        words.to_owned(),
+                    )
+                    .name("Your answer")
+                    .placeholder("What did you decide?")
+                    .focus(std::mem::take(&mut root.pages.world.focus_answer))
+                    .on_change(on_words(cx, move |root, words| {
+                        root.app
+                            .world_page
+                            .answer_action(id, AnswerAction::Edit(words))
+                    }))
+                    .on_enter(on_key(cx, move |root, campaign, index, _, _| {
+                        root.app
+                            .world_page
+                            .answer_action(id, AnswerAction::Save(index, campaign))
+                    }))
+                    .on_escape(on_key(cx, move |root, _, _, _, _| {
+                        root.app.world_page.answer_action(id, AnswerAction::Leave)
+                    })),
                 )
                 .child(
                     kit::wrapping_row()
@@ -606,24 +597,28 @@ fn checks(
                                 },
                             )
                             .line_start()
-                            .on_click(kit::clicked(cx, |root| root.app.world_page.leave_answer())),
+                            .on_click(kit::clicked(cx, move |root| {
+                                root.app.world_page.answer_action(id, AnswerAction::Leave)
+                            })),
                         )
                         .when(!words.is_empty(), |row| {
                             row.child(
                                 kit::Button::quiet("world-answer-discard", "Discard")
                                     .name("Discard answer draft")
                                     .on_click(kit::clicked(cx, move |root| {
-                                        if let Some(tick) = &draft {
-                                            root.app.world_page.discard_answer(tick);
-                                        }
+                                        root.app
+                                            .world_page
+                                            .answer_action(id, AnswerAction::Discard(&expected));
                                     })),
                             )
                         })
                         .child(
                             kit::Button::secondary("world-answer-save", "Save answer")
                                 .blocked(words.trim().is_empty().then_some("Type an answer first."))
-                                .on_click(act(cx, |root, campaign, index, _, _| {
-                                    root.app.world_page.save_answer(index, campaign)
+                                .on_click(act(cx, move |root, campaign, index, _, _| {
+                                    root.app
+                                        .world_page
+                                        .answer_action(id, AnswerAction::Save(index, campaign))
                                 })),
                         ),
                 );
@@ -646,16 +641,19 @@ fn checks(
                 })),
             )
             .child(kit::gap(theme::S));
-        if let Some((owner, question, _)) = page.answer() {
+        if let Some(draft) = page.answer() {
+            let (owner, question, _) = draft.words();
+            let id = draft.id();
             column = column
                 .child(kit::secondary_text(format!("Unfinished answer · {owner}")))
                 .child(kit::body_text(question.to_owned()))
                 .child(
                     kit::Button::quiet("world-answer-resume", "Resume answer")
                         .line_start()
-                        .on_click(kit::clicked(cx, |root| {
-                            root.pages.world.focus_answer = true;
-                            root.app.world_page.resume_answer();
+                        .on_click(kit::clicked(cx, move |root| {
+                            if root.app.world_page.resume_answer(id) {
+                                root.pages.world.focus_answer = true;
+                            }
                         })),
                 )
                 .child(kit::rule().mb(theme::S));
@@ -674,6 +672,7 @@ fn checks(
         if previous.is_some() || next.is_some() {
             column = column.child(super::page_actions(
                 super::reader::Host::World,
+                None,
                 previous,
                 next,
                 cx,
@@ -768,7 +767,7 @@ fn checks(
         ),
         (
             "Nothing points here",
-            "These notes show on no other note. No line names them, they name no other note, and they are in no place and part of no group.",
+            "These notes have no links to or from other notes. They have no place or group.",
             &checks.alone,
         ),
     ].into_iter().enumerate() {
@@ -787,7 +786,7 @@ fn checks(
     for (section, (title, words, found)) in [
         (
             "One name on two notes",
-            "A line that uses the name shows on each of these notes.",
+            "A link to this name can point to more than one note. Give each note a distinct name.",
             &checks.shared_names,
         ),
         (

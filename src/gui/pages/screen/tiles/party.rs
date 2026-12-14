@@ -308,10 +308,13 @@ pub(super) fn footer<'f>(
 }
 
 /// A press of a rest line from this tab, back to the rests with its ticket.
-pub(super) fn press(root: &mut SplatRoot, press: crate::design::outcome::Press<tile::TileAct>) {
+pub(super) fn press(
+    root: &mut SplatRoot,
+    press: crate::design::outcome::Press<tile::TileAct>,
+    cx: &mut Context<SplatRoot>,
+) {
     if let tile::TileAct::Rest(pressed) = press.id {
-        let ctx = root.ctx.clone();
-        root.app.rest_press(pressed, press.ticket, &ctx);
+        crate::gui::pages::party::press_rest(root, pressed, press.ticket, cx);
     }
 }
 
@@ -365,13 +368,12 @@ fn project(
             // The foot has no scroll bar. Measure the label, its margin, the
             // two buttons and their gaps against the full width of the tile.
             let beside = asides_width(window);
-            let foot = [
-                (!app.rest_on_sheets(&Who::Party)).then_some("Rest party in Splat only"),
-                Some("Rest party"),
-            ]
-            .into_iter()
-            .flatten()
-            .find(|label| {
+            let labels: &[&str] = if app.rest_on_sheets(&Who::Party) {
+                &["Rest party"]
+            } else {
+                &["Rest party in Splat only", "Rest in Splat", "Local rest"]
+            };
+            let foot = labels.iter().copied().find(|label| {
                 kit::measure::width(window, Type::Small, label) + XS + px(beside) <= room.width
             });
             let rows_height = px(inputs.height as f32)

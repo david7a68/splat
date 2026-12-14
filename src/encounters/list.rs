@@ -215,7 +215,7 @@ pub(super) fn paused_run_detail(
 
 /// Why an encounter with a saved run cannot be removed: its runs name it, and History reads
 /// it through them.
-pub const KEPT_BY_RUNS: &str = "Its saved runs keep it. Delete them first.";
+pub const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
 
 /// Whether a run of this encounter is saved: unfinished, ended, or in a file that cannot be read
 /// but names it. Only an encounter with none can be removed (`removal_blocked`).

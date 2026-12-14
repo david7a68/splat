@@ -118,6 +118,7 @@ pub(crate) fn on_key(
 /// The changing count, when present, comes after the buttons.
 fn page_actions(
     host: reader::Host,
+    section: Option<crate::world::page::Connection>,
     previous: Option<usize>,
     next: Option<usize>,
     cx: &Context<SplatRoot>,
@@ -134,7 +135,8 @@ fn page_actions(
             ("world-next", "Next", next, "This is the last page."),
         ]
         .map(|(id, label, target, reason)| {
-            kit::Button::quiet(host.id(id), label)
+            let id = section.map_or_else(|| host.id(id), |key| host.id((id, key as usize)));
+            kit::Button::quiet(id, label)
                 .blocked(target.is_none().then_some(reason))
                 .on_click(kit::clicked(cx, move |root| {
                     if let Some(target) = target {
@@ -171,12 +173,9 @@ pub(crate) fn render(
     };
     let visible_width = kit::edge::column_width(kit::edge::WORLD.key(), cx).map_or(list_width, px);
     // A saved splitter or Directory can leave less room than the window suggests.
-    let spare = width
-        - visible_width
-        - theme::READER_MEASURE
-        - theme::L
-        - theme::S
-        - theme::SCROLL_BAR_WIDTH;
+    let inset_and_bar = theme::L + theme::S + theme::SCROLL_BAR_WIDTH;
+    let spare = width - visible_width - theme::READER_MEASURE - inset_and_bar;
+    let connections_range = px(224.0)..spare.min(px(500.0));
     if let Some(index) = &index {
         root.app.world_page.refresh(index, &campaign);
     }
@@ -187,7 +186,7 @@ pub(crate) fn render(
         reader::needs_column(root, &index.items[at], index)
     });
     root.pages.world.separate_connections =
-        spare >= px(224.0) && has_connections && !root.pages.world.hide_connections;
+        spare >= connections_range.start && has_connections && !root.pages.world.hide_connections;
     let empty = index
         .as_ref()
         .is_some_and(|index| root.app.world_page.is_empty(index));
@@ -212,7 +211,7 @@ pub(crate) fn render(
                 icons::WORLD,
                 "No world notes yet",
                 Some("Make a note for a person or a place."),
-                Some(new_menu("world-empty-new", false, true, cx)),
+                new_menu("world-empty-new", false, true, cx),
             ))
             .into_any_element();
     }
@@ -232,15 +231,17 @@ pub(crate) fn render(
         && let crate::world::page::Pane::Note(at) = root.app.world_page.pane(&index)
     {
         let connections = reader::connections(root, &index.items[at], &index, cx);
+        let side = (width * 0.27).clamp(connections_range.start, connections_range.end);
+        // Keep the splitter next to the widest content the reader can show.
         div()
             .size_full()
-            .max_w(theme::LIST_MEASURE + px(540.0))
+            .max_w(theme::LIST_MEASURE + inset_and_bar + side)
             .child(
                 kit::Columns::new("world-reading")
                     .rest(div().size_full().pr(theme::S).child(pane))
                     .column(
-                        (width * 0.27).clamp(px(224.0), spare.min(px(500.0))),
-                        px(224.0)..spare.min(px(500.0)),
+                        side,
+                        connections_range,
                         div().size_full().pl(theme::L).child(
                             kit::Pane::new(("world-context", at))
                                 .flush()
@@ -299,11 +300,12 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         {
             page.repair_saved(&campaign);
         }
-        crate::world::page::Pane::Creation if page.new_kind().is_some() => {
-            page.create(&campaign, &index)
-        }
         crate::world::page::Pane::Creation => {
-            page.card_act(crate::world::page::CardAct::Save, &campaign, &index);
+            if let Some(id) = page.new_id() {
+                page.new_action(id, crate::world::page::NewAction::Create(&campaign, &index));
+            } else {
+                page.card_act(crate::world::page::CardAct::Save, &campaign, &index);
+            }
         }
         _ => {}
     }

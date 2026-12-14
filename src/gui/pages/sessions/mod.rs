@@ -399,7 +399,7 @@ fn notes_view(
                 icons::SESSIONS,
                 "No session notes yet",
                 Some("Start the first one from a template."),
-                Some(button),
+                button,
             )
             .into_any_element()
         } else {
@@ -430,12 +430,14 @@ fn notes_view(
         let previous = sessions.gv_selected_note().map(|note| {
             kit::secondary_text(format!("{} · {}", note.label(), note.date)).pb(theme::S)
         });
-        let form = kit::scroll_column(
+        // Include the quiet Cancel button's hanging target in the scroll area.
+        let form = div().h_full().ml(-theme::S).child(kit::scroll_column(
             "session-form",
             kit::v_flex()
+                .pl(theme::S)
                 .children(previous)
                 .child(form::fields(root, cx)),
-        );
+        ));
         if !has_notes || width < TWO_COLUMNS_FROM {
             return form.into_any_element();
         }
@@ -459,6 +461,7 @@ fn notes_view(
 /// Only the focused form may create. Use the same validation as its primary button.
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let focused = form::owns_save(root);
+    let group_focused = super::encounters::group_owns_save(root);
     let sessions = &mut root.app.sessions;
     if sessions.folder_missing() {
         return;
@@ -471,7 +474,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         }
     } else if focused && sessions.gv_form_open() {
         sessions.gv_form_create();
-    } else if !sessions.gv_form_open() || root.pages.save.form() == Some(super::encounters::GROUP) {
+    } else if !sessions.gv_form_open() || group_focused {
         if sessions.gv_editing_group_here(root.app.encounters.group_open_in_plan()) {
             super::encounters::save_key(root, cx);
         } else {

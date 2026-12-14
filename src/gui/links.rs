@@ -809,7 +809,7 @@ impl kit::LinkSource for CampaignLinks {
                 cards.remove(host);
             }
             (Some(Card::Held(current)), NpcAction::Discard(id)) if current.id == id => {
-                let snapshot = Rc::new(current.draft.borrow().clone());
+                let snapshot = Rc::new(current.draft.borrow().current().clone());
                 cards.insert(host.clone(), Card::Discarded(id, snapshot));
             }
             (Some(Card::Discarded(current, snapshot)), NpcAction::UndoDiscard(id))
@@ -828,25 +828,10 @@ impl kit::LinkSource for CampaignLinks {
         crate::world::npc_destination(self.index().as_deref(), name)
     }
 
-    fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
-        let index = self
-            .index()
-            .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
-        splat_content_ui::npc_generator::roll(&index.npc_tables())
-    }
-
-    fn reroll_npc_part(
-        &self,
-        npc: &mut splat_content_ui::npc_generator::Generated,
-        part: splat_content_ui::npc_generator::Part,
-    ) -> Result<(), String> {
-        let index = self
-            .index()
-            .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
-        npc.apply_fresh(
-            splat_content_ui::npc_generator::Move::Reroll(part),
-            &index.npc_tables(),
-        )
+    fn npc_tables(&self) -> Result<splat_content_ui::npc_generator::Tables, String> {
+        self.index()
+            .map(|index| index.npc_tables())
+            .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())
     }
 }
 

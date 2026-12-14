@@ -362,9 +362,10 @@ impl List {
             }
             block = block.child(actions);
             if browse && rows.is_empty() {
-                block = block.child(kit::help(
-                    "No items match. You can add your own description.",
-                ));
+                block = block.child(kit::help(crate::design::no_matches!(
+                    "items",
+                    "Choose Add as text to use your description."
+                )));
             }
         }
         let mut previous = None;

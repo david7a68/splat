@@ -583,7 +583,7 @@ pub struct Run {
     /// The row the keyboard reached with Ctrl+Up or Ctrl+Down, without selecting it: Space,
     /// H, Enter and the row menu act on it (`Run::key_row`). By the participant's key, so a
     /// row that goes (Undo of an arrival) takes it away. Any selection ends it.
-    pub keyboard_row: Option<String>,
+    keyboard_row: Option<String>,
     /// The next frame puts the keyboard on the Conditions tab's first control (`C`).
     pub focus_conditions: bool,
     /// The next frame puts the keyboard on Begin combat (Enter after the last initiative).
@@ -728,9 +728,10 @@ pub struct Run {
     /// taken by `note_sync_changes` for its notice (FJ1).
     pub removed_steps: usize,
     pub notice_summary: Option<String>,
-    /// The open inline editor. It shares the participant's saved draft with Correct.
-    pub live_initiative: Option<usize>,
-    pub correct_totals: BTreeMap<String, String>,
+    /// The roster and Correct keep independent drafts for each participant.
+    live_initiative: Option<view::InlineInitiative>,
+    inline_totals: BTreeMap<String, String>,
+    correct_totals: BTreeMap<String, String>,
     /// A value reached the run with no step of its own, so Undo stops there.
     pub undo_stopped: bool,
     pub undo_boundary: Option<String>,
@@ -974,6 +975,7 @@ pub enum Unend {
 /// An Undo step's label, and the words in it that name what it acted on (`describe_named`).
 type Named = (String, Option<String>);
 const END_STEP: &str = "end encounter";
+const NEXT_STEP: &str = "next turn";
 
 /// Stored steps keep their identifiers when the name of a control changes.
 fn step_name(label: &str) -> &str {
@@ -1072,11 +1074,26 @@ pub enum Command {
     /// Record a row's pending concentration save: made, or failed (concentration ends).
     ConcSave(usize, bool),
     /// A roll on a marked table in a note, on this run's dice, with its row in the log.
-    TableRoll(crate::roll_table::TableRoll),
+    TableRoll(TableStep),
     /// Rolls for loot on campaign tables, for the encounter or its creatures, as one step. It
     /// still works once the fight has ended, because that is when the party searches.
     Loot(Vec<loot::LootRoll>),
 }
+
+/// Only Run::roll_table can prepare the Log line with the dice stream that produced it.
+#[derive(Clone)]
+pub struct TableStep {
+    dice: String,
+    random: Random,
+    line: String,
+}
+
+impl Command {
+    fn starts_turn(&self) -> bool {
+        matches!(self, Self::Begin | Self::Next | Self::Continue)
+    }
+}
+
 /// A recharge roll's result (X4): its die in the dock's total place, with its accessible
 /// name, and the footer's words, which are also the total's hover. It belongs to the DM's
 /// act that rolled it, by `dm_steps`: any later act of the DM (a step, a roll, an Undo) ends
@@ -1328,6 +1345,7 @@ enum RowDraft {
     Tag,
     Effect,
     SetupTotal,
+    InlineTotal,
     CorrectTotal,
     Rest,
 }
@@ -1485,6 +1503,7 @@ impl Run {
             removed_steps: 0,
             notice_summary: None,
             live_initiative: None,
+            inline_totals: BTreeMap::new(),
             correct_totals: BTreeMap::new(),
             recording_notice: None,
             copy_label: None,
@@ -1575,6 +1594,10 @@ impl Run {
                 (has_effect, RowDraft::Effect),
                 (setup, RowDraft::SetupTotal),
                 (
+                    self.inline_totals.contains_key(&p.key),
+                    RowDraft::InlineTotal,
+                ),
+                (
                     self.correct_totals.contains_key(&p.key),
                     RowDraft::CorrectTotal,
                 ),
@@ -1610,6 +1633,7 @@ impl Run {
                         RowDraft::Tag => "tag",
                         RowDraft::Effect => "effect",
                         RowDraft::SetupTotal | RowDraft::CorrectTotal => "initiative",
+                        RowDraft::InlineTotal => "roster initiative",
                         RowDraft::Rest => "rest",
                     };
                     format!("{field} for {name}")
@@ -1671,6 +1695,10 @@ impl Run {
                     RowDraft::SetupTotal => {
                         self.panel = Panel::Reference;
                         self.focus_field = Some(index);
+                    }
+                    RowDraft::InlineTotal => {
+                        self.panel = Panel::Reference;
+                        self.open_initiative(index);
                     }
                     RowDraft::CorrectTotal => self.focus_field = Some(index),
                     RowDraft::Rest => {}
@@ -2445,9 +2473,19 @@ impl Run {
             .filter(|recharged| recharged.step == self.dm_steps)
     }
     /// Roll on a table in a note. The run's log keeps the result, and its Undo takes it back.
-    pub fn roll_table(&mut self, roll: crate::roll_table::TableRoll) -> Result<String, String> {
-        self.apply(Command::TableRoll(roll))?;
-        Ok(self.state.log.last().cloned().unwrap_or_default())
+    pub fn roll_table(
+        &mut self,
+        roll: crate::roll_table::TableRoll,
+    ) -> Result<crate::roll_table::ResolvedRoll, String> {
+        // Keep the dice advance inside the same undoable step as the Log line.
+        let mut random = self.state.random.clone();
+        let result = roll.resolve(&mut random)?;
+        self.apply(Command::TableRoll(TableStep {
+            dice: roll.dice,
+            random,
+            line: result.line().to_owned(),
+        }))?;
+        Ok(result)
     }
     /// An NPC or a group joins the fight from outside the run page.
     pub fn add_group(&mut self, group: Arc<RunGroup>, total: Option<i64>) {
@@ -2773,14 +2811,18 @@ impl Run {
                     .get(&index)
                     .filter(|text| Self::invalid_total(text)),
             );
-            let correct = format!("{row}/correct-total");
-            if let Some(words) = drafts.restore::<String>(&correct)
-                && (Self::invalid_total(&words)
-                    || crate::design::parse_signed(&words) != p.initiative)
-            {
-                self.correct_totals.entry(p.key.clone()).or_insert(words);
+            for (suffix, totals) in [
+                ("inline-total", &mut self.inline_totals),
+                ("correct-total", &mut self.correct_totals),
+            ] {
+                let key = format!("{row}/{suffix}");
+                if let Some(words) = drafts.restore::<String>(&key)
+                    && Self::total_pending(&words, p.initiative)
+                {
+                    totals.entry(p.key.clone()).or_insert(words);
+                }
+                drafts.keep(&key, totals.get(&p.key));
             }
-            drafts.keep(&correct, self.correct_totals.get(&p.key));
             let tag = format!("{row}/tag");
             if let Some(words) = drafts.restore::<String>(&tag)
                 && words.trim() != p.tag
@@ -2871,18 +2913,14 @@ impl Run {
         }
     }
     pub fn apply(&mut self, command: Command) -> Result<(), String> {
-        self.apply_step(command)?;
+        let staged = self.stage_step(command)?;
+        self.commit_step(staged);
         // Inspiration rerolls a die immediately after the roll, not after the next step that
         // the run takes. The step that applies a save's damage spends that damage itself.
         self.reroll = None;
         Ok(())
     }
 
-    pub fn apply_step(&mut self, command: Command) -> Result<(), String> {
-        let staged = self.stage_step(command)?;
-        self.commit_step(staged);
-        Ok(())
-    }
     /// A step worked out on a copy of the state, with what its commit needs: nothing of the run
     /// shows it yet (`commit_step` makes it the run's). A failed command changes nothing but
     /// the roster's read on Begin and the merge of typed initiative digits, neither a step of
@@ -2929,7 +2967,7 @@ impl Run {
             Command::MoveArrivalBefore(..) => Some(Arrival::Moved),
             _ => None,
         };
-        let follow_turn = matches!(command, Command::Begin | Command::Next | Command::Continue);
+        let follow_turn = command.starts_turn();
         let roster_ties = self.initiative.roster_ties;
         // Who it was, and whether its turn this round had come, before the change.
         let live_initiative = match &command {
@@ -3157,7 +3195,10 @@ impl Run {
                 next.log.append(&mut lines);
                 last
             }
-            Command::TableRoll(roll) => roll.resolve(&mut next.random)?,
+            Command::TableRoll(roll) => {
+                next.random = roll.random;
+                roll.line
+            }
             Command::ConcSave(row, made) => next.record_conc_save(row, made)?,
             Command::Recharge(index, at) => {
                 let done = effect::press(&mut next, index, at, effect::Move::Recharge)?;
@@ -3282,16 +3323,24 @@ impl Run {
             ));
         }
         self.last_initiative = initiative_edit;
-        if follow_turn && let Some(current) = self.current() {
-            self.selected = current;
-            // Whichever way the turn moved, targets chosen for it no longer stand.
-            self.also.clear();
-            self.halved.clear();
-            self.end_turn_rolls();
+        if follow_turn {
+            self.follow_turn();
         }
         self.dirty = true;
         self.error = None;
     }
+
+    /// The old turn's targets end even when a strip action or Redo moved the turn.
+    fn follow_turn(&mut self) {
+        if let Some(current) = self.current() {
+            self.selected = current;
+        }
+        self.scroll_to_selected = true;
+        self.amount.clear();
+        self.clear_targets();
+        self.end_turn_rolls();
+    }
+
     /// Why this step's state cannot stand: a row whose linked sheet decides its maximum HP
     /// (sync reads it) would get another maximum. The one check for every command that
     /// changes a maximum.
@@ -3755,6 +3804,7 @@ impl Run {
                     return;
                 };
                 let (before, after) = self.redone(&step);
+                let entering = before.phase != Phase::Running && after.phase == Phase::Running;
                 self.state = after;
                 self.push_step(before, (step.label, step.target), step.from_sheet);
                 self.dm_steps += 1;
@@ -3763,6 +3813,9 @@ impl Run {
                 // The step's save is done again: its tile disarms, as after the first time.
                 if step.cast.is_some() {
                     self.end_cast();
+                }
+                if entering || self.newest_is_next_turn() {
+                    self.follow_turn();
                 }
                 self.notice = None;
                 self.dirty = true;
@@ -3955,13 +4008,11 @@ impl Run {
         self.syncs.retain(|index, _| *index < count);
         self.sync_shadows.retain(|index, _| *index < count);
         self.setup_inputs.retain(|index, _| *index < count);
-        self.correct_totals
-            .retain(|key, _| keys.contains(key.as_str()));
-        for place in [
-            &mut self.sheet_for,
-            &mut self.focus_field,
-            &mut self.live_initiative,
-        ] {
+        for totals in [&mut self.inline_totals, &mut self.correct_totals] {
+            totals.retain(|key, _| keys.contains(key.as_str()));
+        }
+        self.live_initiative = self.live_initiative.filter(|edit| edit.row < count);
+        for place in [&mut self.sheet_for, &mut self.focus_field] {
             *place = place.filter(|index| *index < count);
         }
         self.forget_removed_rollers();
@@ -4030,7 +4081,7 @@ impl Run {
             Command::HpBy(i, by) => format!("{} HP for {}", start::hp_word(*by), name(i)),
             Command::Tag(i, _) => format!("tag on {}", name(i)),
             Command::Begin => "start round 1".into(),
-            Command::Next => "next turn".into(),
+            Command::Next => NEXT_STEP.into(),
             // FJ5: the row and its direction, as Undo names every other step's act.
             Command::Move(from, to) => {
                 let row = self.state.order.get(*from).copied().unwrap_or_default();
@@ -4335,10 +4386,10 @@ impl Run {
     /// Whether the newest Undo step is a Next turn, by the words the step was named with
     /// (`describe_named`): the run strip offers its Undo only then.
     pub fn newest_is_next_turn(&self) -> bool {
-        self.last_step() == Some(self.describe_named(&Command::Next).0.as_str())
+        self.last_step() == Some(NEXT_STEP)
     }
 
-    /// The strip's Next turn, usable from any page.
+    /// Next turn from the strip, the header or the keyboard.
     pub fn next_turn(&mut self) {
         self.run_command(Command::Next);
     }
@@ -7263,7 +7314,19 @@ mod tests {
             );
         }
         // A ready recharge is marked spent; a spent one rolls on the run's dice.
+        let rolling::RowMenu::Sections(sections) = run.row_menu(1) else {
+            panic!("no question is pending");
+        };
+        let (_, mark_spent) = sections
+            .into_iter()
+            .flat_map(|(_, items)| items)
+            .find(|(words, _)| words == "Mark Fire Breath spent")
+            .expect("the ready counter offers Mark spent");
         run.play(Command::Recharge(1, 2));
+        // The same slot now rolls dice. A pending press still means Mark spent.
+        let steps = run.step_count();
+        mark_spent.press(&mut run);
+        assert_eq!(run.step_count(), steps, "a stale press must not roll a die");
         assert_eq!(run.undo_label(), "Undo: Fire Breath spent");
         assert_eq!(run.state.participants[1].conditions[2], "Fire Breath spent");
         run.play(Command::Recharge(1, 2));
@@ -10803,6 +10866,23 @@ mod tests {
         run.halved.insert(1);
         run.next_turn();
         assert!(run.also.is_empty() && run.halved.is_empty());
+        // Committing a turn also resets the keyboard without any page handler.
+        run.step_key_row(-1);
+        run.edit_amount("5".into());
+        assert_eq!(run.keyboard_mark(), Some(0));
+        run.apply(Command::Next).unwrap();
+        assert_eq!(run.current(), Some(2));
+        assert_eq!(run.key_row(), 2);
+        assert!(run.amount.is_empty());
+        run.undo();
+        run.select(0);
+        run.step_key_row(1);
+        run.edit_amount("7".into());
+        run.redo();
+        assert_eq!(run.current(), Some(2));
+        assert_eq!(run.selected, 2);
+        assert_eq!(run.key_row(), 2);
+        assert!(run.amount.is_empty());
         // Even if the two meet, one target takes one amount.
         run.selected = 1;
         run.also.insert(1);
@@ -11719,7 +11799,8 @@ mod tests {
             }],
         };
         let before = run.state.log.len();
-        let line = run.roll_table(table(None)).unwrap();
+        let result = run.roll_table(table(None)).unwrap();
+        let line = result.line();
         assert!(
             line.starts_with("Rolled ") && line.contains(" on 1d6:") && line.ends_with("A potion"),
             "{line}"
@@ -11729,7 +11810,7 @@ mod tests {
         assert_eq!(run.state.log.len(), before);
         // A player's own dice take no draw from the run's stream.
         assert_eq!(
-            run.roll_table(table(Some(3))).unwrap(),
+            run.roll_table(table(Some(3))).unwrap().line(),
             "Typed 3 on 1d6: A potion"
         );
     }
@@ -11777,7 +11858,8 @@ mod tests {
         let dir = temp.path().join("Runs");
         fs::create_dir(&dir).unwrap();
         let campaign = Uuid::new_v4();
-        let session = Some(Uuid::new_v4());
+        let played = Uuid::new_v4();
+        let session = Some(played);
         let hurt = |run: &mut Run, damage: i64| {
             if walk == Walk::Synced {
                 // The sheet has the damage, and the run takes it from there.
@@ -11969,7 +12051,7 @@ mod tests {
         older.source = None;
         b_is_last(&book, &b, "Won, round 1", "Won · Round 1", false);
         // A long rest is later than B, whatever it restored: the DM can change that ruling.
-        let rest = book.add_long_rest(session);
+        let rest = book.add_long_rest(played);
         assert_eq!(
             continue_blocked(book.events(), true, b.id),
             Some(CONTINUE_LATER)
@@ -12077,7 +12159,7 @@ mod tests {
         noted.open(Some(temp.path()));
         noted.events_mut()[0].notes = "A note waiting to save".into();
         noted.touch();
-        other.add_long_rest(session);
+        other.add_long_rest(played);
         other.save();
         let mut again = Run::open(b.path().unwrap(), campaign).unwrap();
         again.unend(Unend::Continue, &mut book);
@@ -12159,7 +12241,9 @@ mod tests {
         assert_eq!(open(&run), ["encounter", "slot1"]);
         let holders: Vec<_> = run.holders().into_iter().filter(|h| h.open).collect();
         // Both of the encounter's rolls and the guard's, with the standing creature's left out.
-        assert_eq!(run.unrolled(&holders).len(), 3);
+        let pending = run.unrolled(&run.holders());
+        assert_eq!(pending.ready.len(), 3);
+        assert_eq!(run.unrolled(&holders).ready.len(), 3);
         let gems = |text: &str| crate::roll_table::TableRoll {
             key: "gems".into(),
             dice: "1d2".into(),
@@ -12209,7 +12293,7 @@ mod tests {
         assert_eq!(run.state.loot[&loot::place("encounter", 1)].len(), 2);
         // The other line on the same table has no result of its own yet.
         assert!(!run.state.loot.contains_key(&loot::place("encounter", 2)));
-        assert_eq!(run.unrolled(&holders).len(), 1);
+        assert_eq!(run.unrolled(&holders).ready.len(), 1);
         assert!(
             run.loot_markdown(&holders)
                 .contains("- Ruby\n- Ruby\n- gems (not rolled)")
@@ -12224,6 +12308,12 @@ mod tests {
         assert!(run.state.loot.is_empty());
         assert_eq!(run.state.log.len(), before);
         assert!(run.ended());
+        // Undo put the same loot back, but the old button is no longer current.
+        run.roll_loot(&pending.ready);
+        assert_eq!(
+            run.error.take().as_deref(),
+            Some("The fight changed. Choose the loot again.")
+        );
 
         // The ending is the newest step again, so Undo is the one way on, also after a close.
         let dir = tempfile::tempdir().unwrap();
@@ -12921,8 +13011,9 @@ mod tests {
         let first = run.state.participants[0].key.clone();
         let second = run.state.participants[1].key.clone();
         run.tag_fields.insert(first.clone(), "Blue".into());
-        run.correct_totals.insert(first.clone(), "1.5".into());
-        run.correct_totals.insert(second.clone(), "25".into());
+        run.inline_totals.insert(first.clone(), "1.5".into());
+        run.inline_totals.insert(second.clone(), "25".into());
+        run.correct_totals.insert(second.clone(), "19".into());
         run.effect_fields.entry(second.clone()).or_default().words = "Invisible".into();
         run.note_fields.insert(first, "Watch the door".into());
         run.note_fields.insert(second.clone(), "Wait here".into());
@@ -12941,7 +13032,27 @@ mod tests {
         assert!(reopened.state.participants[1].notes.is_empty());
         assert_eq!(reopened.tag_fields, run.tag_fields);
         assert_eq!(reopened.correct_totals, run.correct_totals);
+        assert_eq!(
+            reopened.inline_totals, run.inline_totals,
+            "roster edits recover separately"
+        );
         assert_eq!(reopened.state.participants[1].initiative, Some(15));
+        // A late Escape from the first field cannot cancel a newer edit of this row.
+        reopened.open_initiative(1);
+        let old = reopened.inline_initiative(1).unwrap();
+        old.handle(&mut reopened, view::InitiativeEvent::Blur);
+        reopened.open_initiative(1);
+        old.handle(&mut reopened, view::InitiativeEvent::Cancel);
+        assert_eq!(reopened.total_draft(1), Some("25"));
+        let current = reopened.inline_initiative(1).unwrap();
+        current.handle(&mut reopened, view::InitiativeEvent::Cancel);
+        assert_eq!(reopened.total_draft(1), None);
+        assert_eq!(reopened.total_draft(0), Some("1.5"));
+        assert_eq!(
+            reopened.correct_total_text(1),
+            "19",
+            "Escape keeps the separate Correct edit"
+        );
         assert_eq!(reopened.effect_fields[&second].words, "Invisible");
         assert_eq!(reopened.note_fields, [(second, "Wait here".into())].into());
         assert_eq!(
@@ -12979,6 +13090,20 @@ mod tests {
         let mut copy = Run::open(after_add.path().unwrap(), campaign).unwrap();
         copy.recover(&mut drafts);
         assert_eq!(copy.note_fields, reopened.note_fields);
+
+        copy.open_initiative(1);
+        let edit = copy.inline_initiative(1).unwrap();
+        edit.handle(&mut copy, view::InitiativeEvent::Edit("18"));
+        edit.handle(&mut copy, view::InitiativeEvent::Blur);
+        copy.edit_correct_total(1, "18");
+        copy.submit_correct_total(1);
+        assert_eq!(copy.state.participants[1].initiative, Some(18));
+        assert_eq!(
+            copy.total_draft(1),
+            None,
+            "matching initiative drafts end together"
+        );
+        assert_eq!(copy.total_draft(0), Some("1.5"));
     }
 
     #[test]

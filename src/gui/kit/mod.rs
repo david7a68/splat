@@ -133,7 +133,9 @@ pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use file::OpenFile;
 pub use find::{FindBar, FindHandle};
 pub use fold::FoldHeading;
-pub use key_list::{KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, RowIds, RowIndex};
+pub use key_list::{
+    KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, RowGesture, RowIds, RowIndex,
+};
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
 pub use list::{Listed, Row, selected_look, selected_mark, two_line_row, unsaved_mark};
@@ -156,7 +158,7 @@ pub use roll_link::RollNumber;
 pub use save_row::{APPLIES_AT_ONCE, SaveRow};
 pub use scroll::scroll_column;
 pub use section::Section;
-pub use status::{Status, searching, status, status_link};
+pub use status::{Status, manual_save_row, searching, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
 pub use text::{

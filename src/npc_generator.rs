@@ -261,7 +261,7 @@ impl Part {
 
 /// One part from its table: the campaign's, or the built-in list. The one roll of a part: a
 /// whole NPC and a part's reroll both use it.
-pub fn roll_part(tables: &Tables, part: Part, random: &mut Random) -> Result<String, String> {
+fn roll_part(tables: &Tables, part: Part, random: &mut Random) -> Result<String, String> {
     let (table, list) = match part {
         Part::Name => (tables.name.as_ref(), NAMES),
         Part::Attribute(attribute) => (
@@ -286,56 +286,99 @@ pub fn generate(tables: &Tables, random: &mut Random) -> Result<Generated, Strin
     Ok(npc)
 }
 
-/// The Undo of a card's last reroll: the NPC the card held before it. It belongs to one
-/// holder's card (World's, Lookup's, a session note's `/` menu); the next roll or change of the
-/// card, and the card's close, end it. Only `rerolled` makes one.
-#[derive(Clone, Debug)]
-pub struct RerollUndo<Card = Generated>(Option<Card>);
-
-impl<Card> Default for RerollUndo<Card> {
-    fn default() -> Self {
-        Self(None)
-    }
+#[derive(Clone, Copy)]
+pub enum Reroll {
+    All,
+    Part(Part),
 }
 
-impl<Card: Clone> RerollUndo<Card> {
-    /// Commit a part roll and its Undo together. A failed roll keeps both as they were.
-    pub fn part(
+/// The editor holds just the NPC. World and Lookup also show the table facts.
+pub trait Card: Clone {
+    fn npc_mut(&mut self) -> &mut Generated;
+    fn set_tables(&mut self, tables: Tables);
+}
+
+impl Card for Generated {
+    fn npc_mut(&mut self) -> &mut Generated {
+        self
+    }
+
+    fn set_tables(&mut self, _: Tables) {}
+}
+
+/// The NPC on one open card. Only the current draft goes into recovery.
+/// A successful reroll replaces the card and its Undo together. A manual edit ends Undo.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(transparent)]
+pub struct OpenCard<T> {
+    current: T,
+    #[serde(skip)]
+    before: Option<T>,
+}
+
+impl<T: Card> OpenCard<T> {
+    pub fn new(current: T) -> Self {
+        Self {
+            current,
+            before: None,
+        }
+    }
+
+    pub fn current(&self) -> &T {
+        &self.current
+    }
+
+    pub fn into_current(self) -> T {
+        self.current
+    }
+
+    pub fn edit(&mut self) -> &mut T {
+        self.before = None;
+        &mut self.current
+    }
+
+    pub fn reroll(&mut self, action: Reroll, tables: Tables) -> Result<(), String> {
+        self.reroll_with(action, tables, &mut fresh())
+    }
+
+    fn reroll_with(
         &mut self,
-        card: &mut Card,
-        roll: impl FnOnce(&mut Card) -> Result<(), String>,
+        action: Reroll,
+        tables: Tables,
+        random: &mut Random,
     ) -> Result<(), String> {
-        let mut next = card.clone();
-        roll(&mut next)?;
-        self.rerolled(std::mem::replace(card, next));
+        let mut next = self.current.clone();
+        match action {
+            Reroll::All => *next.npc_mut() = generate(&tables, random)?,
+            Reroll::Part(part) => next.npc_mut().apply(Move::Reroll(part), &tables, random)?,
+        }
+        next.set_tables(tables);
+        self.before = Some(std::mem::replace(&mut self.current, next));
         Ok(())
     }
 
-    /// `Reroll all` replaced `before`: its Undo brings `before` back.
-    pub fn rerolled(&mut self, before: Card) {
-        self.0 = Some(before);
-    }
-
-    /// Another change of the card, or its close: the Undo ends.
-    pub fn end(&mut self) {
-        self.0 = None;
-    }
-
-    /// The card shows `Undo reroll`.
     pub fn can_undo(&self) -> bool {
-        self.0.is_some()
+        self.before.is_some()
     }
 
-    /// `Undo reroll`: the NPC from before, once.
-    pub fn take(&mut self) -> Option<Card> {
-        self.0.take()
+    pub fn undo(&mut self) -> bool {
+        let Some(before) = self.before.take() else {
+            return false;
+        };
+        self.current = before;
+        true
+    }
+
+    /// Lookup and the note editor can keep the draft after the card closes.
+    pub fn close(&mut self) {
+        self.before = None;
     }
 }
 
 /// A move on a generated NPC before it is saved: one part rolled again, or the DM's own name.
 /// The other parts stay as they are.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Move {
+enum Move {
     Reroll(Part),
     Rename(String),
     Edit(Attribute, String),
@@ -352,7 +395,7 @@ impl Generated {
 
     /// The one function that changes a generated NPC: a move changes its own part and no
     /// other. A failed roll changes nothing.
-    pub fn apply(&mut self, mv: Move, tables: &Tables, random: &mut Random) -> Result<(), String> {
+    fn apply(&mut self, mv: Move, tables: &Tables, random: &mut Random) -> Result<(), String> {
         let (part, words) = match mv {
             Move::Reroll(part) => (part, roll_part(tables, part, random)?),
             Move::Rename(words) => (Part::Name, words),
@@ -383,11 +426,6 @@ impl Generated {
             &Tables::default(),
             &mut Random::controlled([]),
         );
-    }
-
-    /// `apply` with fresh dice, as a roll with no run open uses.
-    pub fn apply_fresh(&mut self, mv: Move, tables: &Tables) -> Result<(), String> {
-        self.apply(mv, tables, &mut fresh())
     }
 }
 
@@ -470,6 +508,37 @@ mod tests {
             .unwrap();
         assert_eq!(renamed.name, "Orla Venn");
         assert_eq!(renamed.attributes, npc.attributes);
+
+        let mut card = OpenCard::new(renamed.clone());
+        let name = Reroll::Part(Part::Name);
+        card.reroll_with(name, tables.clone(), &mut Random::controlled([2]))
+            .unwrap();
+        let rolled = card.current().clone();
+        assert_ne!(rolled.name, renamed.name);
+        assert_eq!(
+            serde_json::to_value(&card).unwrap(),
+            serde_json::to_value(&rolled).unwrap(),
+            "recovery stores just the current NPC, without Undo"
+        );
+        let mut broken = tables.clone();
+        broken.name = Some(Table {
+            dice: "1d2".into(),
+            rows: Vec::new(),
+        });
+        assert!(
+            card.reroll_with(name, broken, &mut Random::controlled([1]))
+                .is_err()
+        );
+        assert_eq!(card.current(), &rolled);
+        assert!(card.undo());
+        assert_eq!(card.current(), &renamed);
+        assert!(!card.undo());
+        card.reroll_with(Reroll::All, tables, &mut Random::controlled([1, 1, 1, 1]))
+            .unwrap();
+        assert!(card.can_undo());
+        card.edit().rename("Bells");
+        assert!(!card.undo());
+        assert_eq!(card.current().name, "Bells");
     }
 
     #[test]

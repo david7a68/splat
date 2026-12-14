@@ -10,6 +10,19 @@ use std::{ops::Range, sync::Arc};
 pub const STAGES: [&str; 5] = ["Pursuing", "Waiting", "Lead", "Set aside", "Resolved"];
 pub const TEMPLATE: &str = "\n## Party plan\n\n## Waiting for\n\n## Reminders\n\n## Log\n";
 
+pub const SECTION_HELP: &str = "Write the party’s next step under Party plan and any delays under Waiting for. Under Reminders, add a line like “- [[Court]]: Ask about the seal.” Add to Log records what happened.";
+
+/// The prompt is part of the reader, never part of a saved note or a link target.
+pub fn empty_sections(item: &Item) -> bool {
+    is_story(item)
+        && item
+            .entry
+            .body
+            .strip_suffix('\n')
+            .unwrap_or(&item.entry.body)
+            .ends_with(TEMPLATE.trim())
+}
+
 pub fn is_story(item: &Item) -> bool {
     item.is_private()
         && item.entry.kind == "world"

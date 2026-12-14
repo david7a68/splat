@@ -1261,12 +1261,12 @@ impl Sessions {
         let comments = Commented::of(body);
         let mut items = Vec::new();
         let start = open.map_or(0, |note| {
-            body.len() - super::without_own_heading(body, note, self.campaign_name()).len()
+            crate::sessions::editor_body_start(body, note, self.campaign_name())
         });
         if start > 0 && start < body.len() {
             items.push(NotePreview {
                 range: 0..start,
-                content: PreviewContent::Hidden,
+                content: PreviewContent::Header,
             });
         }
         let compact =
@@ -1612,7 +1612,9 @@ mod tests {
                 let mut shown = page.draft.as_ref().unwrap().body.as_str().to_owned();
                 for preview in previews.iter().rev() {
                     let words = match &preview.content {
-                        PreviewContent::Hidden | PreviewContent::EmptySection => String::new(),
+                        PreviewContent::Header
+                        | PreviewContent::Hidden
+                        | PreviewContent::EmptySection => String::new(),
                         PreviewContent::Summary(words) | PreviewContent::Warning(words) => {
                             format!("{words}\n")
                         }

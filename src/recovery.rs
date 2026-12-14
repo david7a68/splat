@@ -261,18 +261,12 @@ impl Recovery {
 
     /// The close prompt lists direct writes still awaiting a decision. End
     /// only their fallback copies. Successfully kept forms stay recoverable.
-    pub fn discard_failed_writes(&mut self, items: &[(String, CloseWork)]) {
+    fn discard_failed_writes(&mut self, items: &[(String, CloseWork)]) {
         let Some(file) = &mut self.campaign else {
             return;
         };
         for (_, work) in items {
-            let key = match work {
-                CloseWork::Session(Session::Note) => key::SESSION_NOTE,
-                CloseWork::Session(Session::Template) => key::TEMPLATE_BODY,
-                CloseWork::Page(Page::Timeline) => key::TIMELINE_FAILED,
-                CloseWork::World(_) | CloseWork::Lookup(_) => key::WORLD_TEXT,
-                _ => continue,
-            };
+            let Some(key) = work.fallback() else { continue };
             if file.drafts.is_open(key) {
                 file.drafts.keep::<()>(key, None);
             }
@@ -383,7 +377,82 @@ impl Recovery {
     }
 }
 
-use crate::{CloseWork, Page, SettingsForm, Splat, sessions::page::CloseWork as Session};
+use crate::{CloseState, CloseWork, SettingsForm, Splat, sessions::page::CloseWork as Session};
+
+/// Only a decision on the current prompt can retire fallback copies. No
+/// approval follows a campaign switch or a change of warnings during Apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CloseReview {
+    opening: crate::design::memo::Revision,
+    campaign: Option<Uuid>,
+    items: Vec<(String, CloseWork)>,
+    saved_party: bool,
+}
+
+impl CloseReview {
+    pub fn read(app: &Splat) -> Option<Self> {
+        let CloseState::Prompt(opening) = app.close_state else {
+            return None;
+        };
+        let items = app.unsaved_items();
+        let saved_party = app.recovery.campaign_saved()
+            && items
+                .iter()
+                .any(|(_, work)| matches!(work, CloseWork::PartySync));
+        Some(Self {
+            opening,
+            campaign: app.campaigns.active_id(),
+            items,
+            saved_party,
+        })
+    }
+
+    pub fn items(&self) -> &[(String, CloseWork)] {
+        &self.items
+    }
+
+    pub fn saved_party(&self) -> bool {
+        self.saved_party
+    }
+
+    pub fn resume(&self) -> Option<CloseWork> {
+        self.items
+            .iter()
+            .map(|(_, work)| *work)
+            .find(|work| work.loses_on_close(self.saved_party))
+            .or_else(|| self.items.first().map(|(_, work)| *work))
+    }
+
+    pub fn current(&self, app: &Splat) -> bool {
+        !self.items.is_empty() && Self::read(app).as_ref() == Some(self)
+    }
+
+    /// Only the wait itself can supply an approval. A cancelled wait and
+    /// a stale button have no way to revive an earlier close decision.
+    pub fn finish_wait(app: &mut Splat) -> bool {
+        let CloseState::AfterApply(saved) = &mut app.close_state else {
+            return false;
+        };
+        let Some(review) = saved.take() else {
+            app.close_state = CloseState::Open;
+            return false;
+        };
+        app.close_state = CloseState::Prompt(review.opening);
+        review.discard(app)
+    }
+
+    pub fn discard(&self, app: &mut Splat) -> bool {
+        if !self.current(app) {
+            return false;
+        }
+        if app.campaign_content.applying() {
+            app.close_state = CloseState::AfterApply(Some(Box::new(self.clone())));
+            return false;
+        }
+        app.recovery.discard_failed_writes(&self.items);
+        true
+    }
+}
 
 impl CloseWork {
     pub(crate) fn loses_on_close(self, saved_party: bool) -> bool {
@@ -392,6 +461,16 @@ impl CloseWork {
             Self::PartySync => !saved_party,
             Self::Sync { loses } => loses,
             _ => true,
+        }
+    }
+
+    fn fallback(self) -> Option<&'static str> {
+        match self {
+            Self::Session(Session::Note) => Some(key::SESSION_NOTE),
+            Self::Session(Session::Template) => Some(key::TEMPLATE_BODY),
+            Self::Timeline => Some(key::TIMELINE_FAILED),
+            Self::World(_) | Self::Lookup(_) => Some(key::WORLD_TEXT),
+            _ => None,
         }
     }
 
@@ -417,10 +496,22 @@ impl CloseWork {
             Self::World(_) => key == key::WORLD_READER,
             Self::Lookup(_) => key == key::LOOKUP_READER,
             Self::Character => key == key::PARTY_CHARACTER,
-            Self::Page(Page::World) => key == key::WORLD_REPAIRS,
-            Self::Page(Page::Campaign) => key == key::PACKAGE_REPAIRS,
-            Self::Page(Page::Encounters) => key == key::ENCOUNTERS,
-            _ => false,
+            Self::WorldRepair => key == key::WORLD_REPAIRS,
+            Self::CampaignRepair => key == key::PACKAGE_REPAIRS,
+            Self::EncounterDraft => key == key::ENCOUNTERS,
+            Self::Session(Session::Note | Session::Template)
+            | Self::SessionFiles
+            | Self::Entry
+            | Self::Packages
+            | Self::RecordingKey
+            | Self::Run
+            | Self::Sync { .. }
+            | Self::Timeline
+            | Self::PartyAction
+            | Self::PartyInventory
+            | Self::PartySync
+            | Self::Recovery
+            | Self::Background => false,
         }
     }
 }
@@ -544,6 +635,19 @@ mod tests {
         assert!(!items.iter().any(|(_, work)| work.loses_on_close(true)));
         assert!(items.iter().any(|(_, work)| work.loses_on_close(false)));
         assert!(Character.loses_on_close(true));
+        app.close_state = CloseState::Prompt(crate::design::memo::Revised::new(()).revision());
+        let mut shown = CloseReview::read(&app).unwrap();
+        shown.saved_party = true;
+        shown.items = items;
+        shown.items.push((String::new(), CloseWork::Timeline));
+        assert!(
+            matches!(shown.resume(), Some(CloseWork::Timeline)),
+            "Keep editing leads to the draft at risk before a saved sheet"
+        );
+        assert!(
+            !shown.current(&app),
+            "a change in the warnings ends the decision"
+        );
     }
 
     #[test]

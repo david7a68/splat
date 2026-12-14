@@ -40,7 +40,26 @@ pub(crate) fn folder_status(path: &std::path::Path) -> Status {
     }
 }
 
-/// The list: its heading and Reload, each campaign's row (its details form under it while
+/// The title action is available for a registered campaign or a broken settings file.
+pub(crate) fn reload(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::title::Reload> {
+    let campaigns = &root.app.campaigns;
+    (!campaigns.all().is_empty() || !campaigns.writable()).then(|| {
+        kit::title::Reload::new(
+            "campaigns-reload",
+            "Reload campaign settings from disk",
+            root.app.blocked_switch(),
+            kit::clicked(cx, |root| {
+                if !root.can_leave_campaign() {
+                    return;
+                }
+                root.app.campaigns.reload_from_disk();
+                super::archives::rescan(root);
+            }),
+        )
+    })
+}
+
+/// The list: its heading, each campaign's row (its details form under it while
 /// open), the import from D&D Beyond, and the add form.
 pub(super) fn list(
     root: &mut SplatRoot,
@@ -57,27 +76,11 @@ pub(super) fn list(
         .map(|(c, label)| (c.clone(), label))
         .collect();
     let unwritable = campaigns.list_lock(blocked);
-    let reload = (!all.is_empty() || !campaigns.writable()).then(|| {
-        Button::quiet("campaigns-reload", "Reload from disk")
-            .icon(icons::REFRESH)
-            .density(Density::Read)
-            .hint("Reload campaign settings from disk")
-            .blocked(blocked)
-            .on_click(kit::clicked(cx, |root| {
-                if !root.can_leave_campaign() {
-                    return;
-                }
-                root.app.campaigns.reload_from_disk();
-                super::archives::rescan(root);
-            }))
-    });
     // Keep the first quiet action's hanging padding inside the scroll area.
     let mut column = kit::v_flex().w_full().pl(S).child(
         kit::h_flex()
             .min_h(Density::Read.control())
-            .justify_between()
-            .child(kit::group_heading("Campaigns", all.len(), true))
-            .children(reload),
+            .child(kit::group_heading("Campaigns", all.len(), true)),
     );
     column = column.children(blocked_reason(blocked));
     let active = campaigns.active_id();
@@ -112,37 +115,24 @@ pub(super) fn list(
                 .as_deref()
                 .map(|id| format!("Linked to campaign {id}")))
             .unwrap_or_else(|| "Not linked".to_owned());
-        block = block.child(kit::status(&Status::new(
-            if campaign.dndbeyond_campaign_id.is_some() {
-                icons::LINK
-            } else {
-                icons::SYNC_OFF
-            },
-            link,
-            c.muted,
-        )));
         let campaign_id = campaign.id;
-        let notice = super::archives::notice(root, campaign_id);
-        if let Some((words, age)) = notice {
-            block = block.child(
-                kit::h_flex()
-                    .gap(XS)
-                    .child(kit::status(&Status::new(
-                        icons::phosphor::FOLDER,
-                        words,
-                        c.muted,
-                    )))
-                    .child(
-                        Button::quiet(id("campaign-archives", campaign_id), "Clean up…")
-                            .name(format!("Clean up archives in {label}"))
-                            .density(Density::Read)
-                            .blocked(unwritable)
-                            .on_click(kit::clicked(cx, move |root| {
-                                super::archives::open(root, campaign_id, Some(age));
-                            })),
-                    ),
-            );
-        }
+        // The scan can change only the contents of this line, never the
+        // position of the campaign actions above or the next campaign below.
+        let icon = if campaign.dndbeyond_campaign_id.is_some() {
+            icons::LINK
+        } else {
+            icons::SYNC_OFF
+        };
+        let status = kit::h_flex().h(Density::Read.control()).gap(S).child(
+            kit::h_flex()
+                .id(id("campaign-link", campaign_id))
+                .flex_1()
+                .min_w_0()
+                .gap(XS)
+                .child(kit::icon(icon, Type::Small, c.muted))
+                .child(kit::text::one_line(Type::Small, c.muted, link.clone()).min_w_0())
+                .with_tooltip(link),
+        );
         let mut actions = kit::h_flex().gap(XS).flex_none();
         if !is_active {
             actions = actions.child(
@@ -173,11 +163,37 @@ pub(super) fn list(
             .icon(icons::EXPAND)
             .name(format!("More actions for {label}"))
             .blocked(unwritable);
-        let menu = MenuButton::new(id("campaign-menu", campaign_id), more).item(
-            MenuItem::new("Clean up archives…").on_click(kit::clicked(cx, move |root| {
-                super::archives::open(root, campaign_id, None)
-            })),
-        );
+        let menu = MenuButton::new(id("campaign-menu", campaign_id), more);
+        // The notice owns cleanup when present. Otherwise the menu owns it.
+        let (status, menu) = match super::archives::notice(root, campaign_id) {
+            Some((words, age)) => (
+                status
+                    .child(kit::status(&Status::new(
+                        icons::phosphor::FOLDER,
+                        words,
+                        c.muted,
+                    )))
+                    .child(
+                        Button::quiet(id("campaign-archives", campaign_id), "Clean up…")
+                            .name(format!("Clean up archives in {label}"))
+                            .density(Density::Read)
+                            .blocked(unwritable)
+                            .on_click(kit::clicked(cx, move |root| {
+                                super::archives::open(root, campaign_id, Some(age));
+                            })),
+                    ),
+                menu,
+            ),
+            None => (
+                status,
+                menu.item(MenuItem::new("Clean up archives…").on_click(kit::clicked(
+                    cx,
+                    move |root| {
+                        super::archives::open(root, campaign_id, None);
+                    },
+                ))),
+            ),
+        };
         actions = actions.child(
             menu.item(
                 MenuItem::new("Remove from Splat")
@@ -189,14 +205,9 @@ pub(super) fn list(
                     })),
             ),
         );
-        column = column.child(
-            kit::h_flex()
-                .gap(L)
-                .min_h(Density::Glance.row() + XS)
-                .py(XS)
-                .child(block)
-                .child(actions),
-        );
+        column = column
+            .child(kit::h_flex().gap(L).pt(XS).child(block).child(actions))
+            .child(status);
         if editing == Some(campaign_id) {
             column = column.child(details_form(root, cx));
         }
@@ -271,9 +282,7 @@ fn add_section(
     section.into_any_element()
 }
 
-/// The add form (and the import form, for the remote campaign it adds): the name, the folder
-/// with Browse…, the folder's help, then Cancel, the reason or preview and Add campaign. While a campaign change is blocked
-/// (`locked`), Add waits with that reason.
+/// The local and import forms show the reason or folder preview beside Add.
 pub(crate) fn add_form(
     root: &mut SplatRoot,
     primary: bool,
@@ -361,10 +370,32 @@ pub(crate) fn add_form(
     } else {
         kept = kept.child(div().flex_1());
     }
+    campaign_form(kept.child(create), name_field, folder_field, browse)
+        .children(
+            existing
+                .filter(|_| campaigns.copy_ticket().is_none())
+                .map(|name| {
+                    kit::help(format!(
+                        "Campaign.md names this campaign {name}. Rename it later with Edit details."
+                    ))
+                }),
+        )
+        .into_any_element()
+}
+
+/// Add, import and details have the same fields and action order. Only details
+/// owns a Save key, so its caller sets the key context.
+fn campaign_form(
+    actions: impl IntoElement,
+    name_field: TextField,
+    folder_field: TextField,
+    browse: Button,
+) -> gpui::Div {
     kit::v_flex()
         .w_full()
         .max_w(FORM_WIDTH)
         .pt(XS)
+        .child(kit::v_flex().pb(S).child(actions))
         .child(kit::field("Campaign name", None, None, name_field).pb(S))
         .child(
             kit::field(
@@ -379,18 +410,6 @@ pub(crate) fn add_form(
             .pb(XS),
         )
         .child(kit::help(crate::campaigns::FOLDER_HELP))
-        .children(
-            existing
-                .filter(|_| !campaigns.can_register_copy())
-                .map(|name| {
-                    kit::help(format!(
-                        "Campaign.md names this campaign {name}. Rename it later with Edit details."
-                    ))
-                }),
-        )
-        .child(kit::gap(XS))
-        .child(kept.child(create))
-        .into_any_element()
 }
 
 /// The lock of the campaign list's acts (`Campaigns::list_lock`): a blocked campaign change, or
@@ -411,11 +430,7 @@ pub(crate) fn campaign_save(root: &SplatRoot) -> Option<crate::SettingsForm> {
     match root.app.page {
         crate::Page::Settings
             if root.app.settings_tab == crate::SettingsTab::Account
-                && root
-                    .pages
-                    .save
-                    .form()
-                    .is_none_or(|id| id == CampaignDetails.id())
+                && root.pages.save.owner([(CampaignDetails, true)]).is_some()
                 && campaigns.editing().is_some() =>
         {
             Some(CampaignDetails)
@@ -429,7 +444,7 @@ pub(crate) fn campaign_save(root: &SplatRoot) -> Option<crate::SettingsForm> {
                 .chain(crate::CombatFolder::ALL.map(CombatFolder));
             root.pages
                 .save
-                .owner(forms.map(|form| (form, form.unsaved(&root.app), form.id())))
+                .owner(forms.map(|form| (form, form.unsaved(&root.app))))
         }
         _ => None,
     }
@@ -527,35 +542,16 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
             root.app.campaigns.cancel_form();
             cx.notify();
         }));
-    kit::v_flex()
+    let browse = Button::secondary(id("campaign-browse", editing), "Browse…")
+        .density(Density::Read)
+        .on_click(kit::clicked(cx, |root| {
+            root.app.campaigns.browse_folder();
+            root.app.campaigns.details_edited();
+        }));
+    campaign_form(save, name_field, folder_field, browse)
         .key_context(crate::gui::pages::save::scope(
-            crate::SettingsForm::CampaignDetails.id(),
+            crate::SettingsForm::CampaignDetails,
         ))
-        .w_full()
-        .max_w(FORM_WIDTH)
-        .pt(XS)
-        .child(kit::v_flex().pb(S).child(save))
-        .child(kit::field("Campaign name", None, None, name_field).pb(S))
-        .child(
-            kit::field(
-                "Folder",
-                None,
-                None,
-                kit::h_flex()
-                    .gap(S)
-                    .child(div().flex_1().min_w_0().child(folder_field))
-                    .child(
-                        Button::secondary(id("campaign-browse", editing), "Browse…")
-                            .density(Density::Read)
-                            .on_click(kit::clicked(cx, |root| {
-                                root.app.campaigns.browse_folder();
-                                root.app.campaigns.details_edited();
-                            })),
-                    ),
-            )
-            .pb(XS),
-        )
-        .child(kit::help(crate::campaigns::FOLDER_HELP))
         .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
         .into_any_element()
 }
@@ -568,14 +564,14 @@ pub(crate) fn form_error_inline(
 ) -> Option<AnyElement> {
     let error = root.app.campaigns.error()?.to_owned();
     let mut message = Message::new(Tone::Error, error.clone());
-    if root.app.campaigns.can_register_copy() {
+    if let Some(ticket) = root.app.campaigns.copy_ticket() {
         let (name, _) = root.app.campaigns.form_words();
         message = message.action(
             Button::secondary("campaign-register-new", "Add as a new campaign")
                 .blocked(list_lock(root).or(name.trim().is_empty().then_some("Type a name first.")))
-                .on_click(kit::clicked(cx, |root| {
+                .on_click(kit::clicked(cx, move |root| {
                     if list_lock(root).is_none() && root.can_leave_campaign() {
-                        root.app.campaigns.register_copy_now();
+                        root.app.campaigns.register_copy_now(ticket);
                     }
                 })),
         );

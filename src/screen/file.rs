@@ -72,28 +72,53 @@ struct RawGrid {
     tiles: Vec<Map<String, Value>>,
 }
 
+// The two stacks and the Lookup column share the height that the window fits.
+const TOP_ROWS: u32 = 3;
+const BOTTOM_ROWS: u32 = 4;
+pub const STARTER_ROWS: u32 = TOP_ROWS + BOTTOM_ROWS;
+
 /// The DM screen of a campaign that has no `DM screen.json`. Keep the IDs stable
 /// across changes to the labels. The DM's first arrange act writes the layout.
 pub fn built_in() -> Screen {
     let mut grid = Grid::new(GridId("table".to_owned()), "Table");
     let section = Kind::Section(super::Section::this_session(crate::sessions::WHAT_HAPPENED));
+    let cols = super::COLUMNS / 3;
     for (id, col, row, rows, tabs) in [
-        ("party", 0, 0, 3, Tabs::single(Kind::Party)),
-        ("current-scene", 4, 0, 3, Tabs::single(Kind::CurrentScene)),
+        ("party", 0, 0, TOP_ROWS, Tabs::single(Kind::Party)),
+        (
+            "current-scene",
+            cols,
+            0,
+            TOP_ROWS,
+            Tabs::single(Kind::CurrentScene),
+        ),
         (
             "what-happened",
-            4,
-            3,
-            4,
+            cols,
+            TOP_ROWS,
+            BOTTOM_ROWS,
             Tabs::from_fields([
                 ("view".to_owned(), section, Map::new()),
                 ("rolls".to_owned(), Kind::Rolls, Map::new()),
             ]),
         ),
-        ("fights-and-groups", 0, 3, 4, Tabs::single(Kind::Encounters)),
-        ("lookup", 8, 0, 7, Tabs::single(Kind::Lookup)),
+        (
+            "fights-and-groups",
+            0,
+            TOP_ROWS,
+            BOTTOM_ROWS,
+            Tabs::single(Kind::Encounters),
+        ),
+        (
+            "lookup",
+            cols * 2,
+            0,
+            STARTER_ROWS,
+            Tabs::single(Kind::Lookup),
+        ),
     ] {
-        let place = Place::inside(col, row, 4, rows, tabs.least());
+        let place = Place::new(col, row, super::Span { cols, rows })
+            .expect("the starter tiles fit the grid");
         let id = TileId(id.to_owned());
         grid.apply(Change::Add(Tile::with_tabs(id, place, tabs, Map::new())))
             .expect("the starter tiles have disjoint places");

@@ -179,6 +179,33 @@ enum Layout {
     Library,
 }
 
+/// Keep the scroll bar at the last reading column. Wide tables and
+/// comparisons can use the entire pane.
+#[derive(Clone, Copy)]
+pub(crate) enum LibraryWidth {
+    Pair,
+    Triple,
+    Full,
+}
+
+impl LibraryWidth {
+    pub(crate) fn pair() -> gpui::Pixels {
+        READER_MEASURE * 2. + XL + crate::gui::theme::SCROLL_BAR_WIDTH
+    }
+
+    fn triple() -> gpui::Pixels {
+        Self::pair() + XL + READER_MEASURE
+    }
+
+    pub(crate) fn limit(self) -> Option<gpui::Pixels> {
+        match self {
+            Self::Pair => Some(Self::pair()),
+            Self::Triple => Some(Self::triple()),
+            Self::Full => None,
+        }
+    }
+}
+
 /// A pin owns its layout. The file kind determines which controls and links it has.
 pub(crate) fn pinned(
     tile: &str,
@@ -305,7 +332,7 @@ impl EntryView {
         )
     }
 
-    /// At the desk the Library can fit two reading columns beside its lists.
+    /// The Library can fit several reading columns beside its lists.
     pub fn library(mut self) -> Self {
         self.layout = Layout::Library;
         self
@@ -415,15 +442,16 @@ impl EntryView {
 
     /// The entry drawn now with links the caller borrows (the Library's own notes, which it does
     /// not share), in place of the links given to `new`.
-    /// Also tell the Library if the entry needs room for a wide table.
-    pub fn render_with(
+    /// Return the width the Library should reserve for this layout.
+    pub(crate) fn render_with(
         self,
         links: &dyn Links,
+        room: gpui::Pixels,
         window: &mut Window,
         cx: &mut App,
-    ) -> (AnyElement, bool) {
-        let (body, wide) = self.build(links, window, cx);
-        (body.into_any_element(), wide)
+    ) -> (AnyElement, LibraryWidth) {
+        let (body, width) = self.build(links, room >= LibraryWidth::triple(), window, cx);
+        (body.into_any_element(), width)
     }
 }
 
@@ -559,27 +587,23 @@ impl Out<'_> {
         }
     }
 
-    /// Keep one scroll and Tab order. The second column wraps below the first
-    /// as soon as the Library cannot fit both columns at their full measure.
-    fn columns(&mut self, start: usize, split: usize) {
-        let column = |parts| {
-            kit::v_flex()
-                .w(READER_MEASURE)
-                .max_w_full()
-                .min_w_0()
-                .children(parts)
-        };
-        let second = column(self.items.split_off(split));
-        let first = column(self.items.split_off(start));
-        self.items.push(
-            kit::flex_row()
-                .flex_wrap()
-                .items_start()
-                .gap_x(XL)
-                .child(first)
-                .child(second)
-                .into_any_element(),
-        );
+    /// One scroll area and Tab order, including when a splitter forces a wrap.
+    fn columns(&mut self, start: usize, splits: &[usize]) {
+        let end = self.items.len();
+        let mut parts = self.items.split_off(start).into_iter();
+        let mut row = kit::flex_row().flex_wrap().items_start().gap_x(XL);
+        let mut from = start;
+        for to in splits.iter().copied().chain([end]) {
+            row = row.child(
+                kit::v_flex()
+                    .w(READER_MEASURE)
+                    .max_w_full()
+                    .min_w_0()
+                    .children(parts.by_ref().take(to - from)),
+            );
+            from = to;
+        }
+        self.items.push(row.into_any_element());
     }
 
     /// Mark a stat or fact row, without moving its text or changing the control's target.
@@ -780,7 +804,7 @@ pub(super) struct SpellLinks<'a> {
 impl RenderOnce for EntryView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let links = self.links.clone();
-        self.build(&*links, window, cx).0
+        self.build(&*links, false, window, cx).0
     }
 }
 
@@ -794,29 +818,33 @@ pub(super) fn prose_text(text: &str) -> SharedString {
 }
 
 impl EntryView {
-    fn build(self, links: &dyn Links, window: &mut Window, cx: &mut App) -> (gpui::Div, bool) {
+    fn build(
+        self,
+        links: &dyn Links,
+        three: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::Div, LibraryWidth) {
         // The entry's words as the reader reads them, made once per version of them.
         let make = self.make;
-        let (text, wide) = window
-            .use_keyed_state(parts::child(&self.id, "text"), cx, |_, _| {
-                Memo::<(Revision, Revision), (Arc<EntryText>, bool)>::new()
+        let layout = if three { "text-three" } else { "text" };
+        let (text, width) = window
+            .use_keyed_state(parts::child(&self.id, layout), cx, |_, _| {
+                Memo::<(Revision, Revision), (Arc<EntryText>, LibraryWidth)>::new()
             })
             .update(cx, |kept, _| {
                 kept.get_or(self.words, || {
                     let mut text = make();
-                    let mut wide = false;
+                    let mut width = LibraryWidth::Pair;
                     if self.layout == Layout::Library
                         && let text::Content::Common {
                             stat_head: false,
                             parts,
                         } = &mut text.content
                     {
-                        wide = details::has_wide_table(parts);
-                        if !wide {
-                            details::library_columns(parts);
-                        }
+                        width = details::library_columns(parts, three);
                     }
-                    (Arc::new(text), wide)
+                    (Arc::new(text), width)
                 })
                 .clone()
             });
@@ -928,7 +956,7 @@ impl EntryView {
             ))
             .children(out.items)
             .child(kit::markdown::select::end());
-        (body, wide)
+        (body, width)
     }
 }
 
@@ -982,7 +1010,7 @@ fn content(
         (text::Content::Styled(_), _, _) => {}
     }
     if out.layout == Layout::Library && start < after_stats && after_stats < out.items.len() {
-        out.columns(start, after_stats);
+        out.columns(start, &[after_stats]);
     }
     if let Some(entry) = entry.filter(|entry| class::lists_features(entry)) {
         details::class_features(out, entry, links);

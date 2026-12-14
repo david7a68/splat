@@ -210,13 +210,8 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let source = choices(root, Some(owner.1));
     let sessions = &root.app.sessions;
     let note = &sessions.gv_notes()[place];
-    let label = if note.title.trim().is_empty() {
-        note.label()
-    } else {
-        format!("{} · {}", note.number, note.title)
-    };
     let title = kit::Picker::new("comparison-session", "Comparison session", source, cx)
-        .chosen(label, Some(note.id))
+        .chosen(note.label(), Some(note.id))
         .choices_width(crate::gui::theme::READER_MEASURE)
         .search_name("Find a session to compare")
         .shortcut("Ctrl+Shift+P")
@@ -235,7 +230,6 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         });
     let id = note.id;
     let navigation = kit::h_flex()
-        .gap(S)
         .flex_none()
         .child(
             kit::IconButton::new("comparison-older", icons::PREVIOUS, "Older session")
@@ -249,10 +243,13 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                 .blocked(newer.is_none().then_some("This is the newest session."))
                 .on_click(kit::clicked(cx, |root| step(root, false))),
         );
-    let header = kit::wrapping_row()
-        .gap_x(S)
-        .child(div().w_full().min_w_0().child(title))
-        .child(navigation)
+    let header = kit::v_flex()
+        .child(
+            kit::h_flex()
+                .gap(crate::gui::theme::XS)
+                .child(div().flex_1().min_w_0().child(title))
+                .child(navigation),
+        )
         .child(
             kit::h_flex()
                 .gap(S)

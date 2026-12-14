@@ -140,7 +140,7 @@ pub(super) fn tab_actions(
     tabs: &Tabs,
     compact: bool,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, bool) {
     use crate::screen::TabMove;
 
     let label = format!("Tab actions for {name}");
@@ -158,7 +158,7 @@ pub(super) fn tab_actions(
             kit::Button::quiet(
                 trigger,
                 if compact {
-                    format!("+{hidden}")
+                    hidden.to_string()
                 } else {
                     format!("{hidden} more")
                 },
@@ -166,7 +166,7 @@ pub(super) fn tab_actions(
             .compact()
             .density(Density::Read)
             .name(label)
-            .hint("All tabs"),
+            .hint(format!("{hidden} more tabs and tab actions")),
         )
     } else {
         kit::MenuButton::icon(
@@ -226,16 +226,18 @@ pub(super) fn tab_actions(
                 })),
         );
     }
-    if root
+    use super::settings::{self, SettingsKind};
+    if let Some(kind) = root
         .app
         .screen
         .tab(key)
-        .is_some_and(|tab| matches!(tab.kind(), Kind::QuickActions(_)))
+        .and_then(|tab| SettingsKind::of(tab.kind()))
     {
-        menu = menu.item(
-            kit::MenuItem::new("Change actions…")
-                .on_click(super::settings::quick_settings(root, key, cx)),
-        );
+        let item = kit::MenuItem::new(kind.action());
+        menu = menu.item(match kind {
+            SettingsKind::Section => item.on_click(settings::section_settings(root, key, cx)),
+            SettingsKind::QuickActions => item.on_click(settings::quick_settings(root, key, cx)),
+        });
     }
     let target = key.clone();
     let mut remove = kit::MenuItem::new("Remove tab").removal();
@@ -244,12 +246,14 @@ pub(super) fn tab_actions(
     {
         remove = remove.detail(format!("{name} · {source}"));
     }
-    menu.item(
-        remove.on_click(tile::on(root, key, cx, move |root, _, window, cx| {
-            act(root, &target, OnTab::Remove, window, cx);
-        })),
-    )
-    .into_any_element()
+    let menu = menu
+        .item(
+            remove.on_click(tile::on(root, key, cx, move |root, _, window, cx| {
+                act(root, &target, OnTab::Remove, window, cx);
+            })),
+        )
+        .into_any_element();
+    (menu, hidden > 0)
 }
 
 pub(super) fn act(
@@ -335,6 +339,11 @@ pub(super) fn add_menu(
             kit::IconButton::new(id(key, "add"), icons::ADD, "Add tab"),
         )
     };
+    let menu = if arranging {
+        menu.undo_in(super::page_scope())
+    } else {
+        menu
+    };
     catalog(
         menu,
         Destination::Tile(key.clone(), arranging),
@@ -419,19 +428,18 @@ pub(super) fn catalog(
                     {
                         entries::open_search(root, key, cx)
                     }
-                    Destination::Tile(key, true)
-                        if super::arrange::acts_on(root, window, cx, key.grid()) =>
-                    {
-                        super::grid_search::find_for_grid(root, window, cx);
-                        if let Some(state) = root.pages.screen.grid_search.as_mut() {
-                            state.tile = Some(key.clone());
-                        }
-                    }
-                    Destination::Arrange(grid)
-                        if super::arrange::acts_on(root, window, cx, grid.grid()) =>
-                    {
-                        super::grid_search::find_for_grid(root, window, cx)
-                    }
+                    Destination::Tile(key, true) => super::grid_search::find_for_grid(
+                        root,
+                        super::grid_search::Target::Tab(key.clone()),
+                        window,
+                        cx,
+                    ),
+                    Destination::Arrange(grid) => super::grid_search::find_for_grid(
+                        root,
+                        super::grid_search::Target::NewTile(grid.clone()),
+                        window,
+                        cx,
+                    ),
                     _ => {}
                 }
                 cx.notify();
@@ -521,8 +529,13 @@ pub(super) fn strip(
         .iter()
         .filter(|tab| !arrange && matches!(tab.kind(), Kind::Rolls))
         .count();
-    let share = (room - (crate::gui::theme::ICON_SLOT + XS) * marks as f32) / count.max(1) as f32;
+    let mark = crate::gui::theme::ICON_SLOT + XS;
+    let share = (room - mark * marks as f32) / count.max(1) as f32;
     let fits = count <= 4 && share >= MIN_TARGET + S * 2.;
+    // Even the Rolls tab needs room for both its name and its unread count.
+    // Where arrows would cut that tab, use the menu or the keyboard.
+    let widest_mark = if marks > 0 { mark } else { px(0.) };
+    let arrows = !fits && room >= control * 2. + MIN_TARGET + S * 2. + XS + widest_mark;
     // The shown tab comes whole into view each time it changes, and when the strip's width
     // does (an arrow that comes or goes changes it).
     let strip = f32::from(handle.bounds().size.width) as i32;
@@ -556,7 +569,13 @@ pub(super) fn strip(
     let padding = if fits && share < TAB_MOST { XS } else { S };
     // Let a short label give back unused room before truncating any longer
     // neighbour. Only a strip of four or fewer tabs can take this branch.
-    let mut available = if fits { share } else { room - control * 2. };
+    let mut available = if fits {
+        share
+    } else if arrows {
+        room - control * 2.
+    } else {
+        room
+    };
     if fits {
         let mut need: Vec<_> = names
             .iter()
@@ -574,12 +593,16 @@ pub(super) fn strip(
             remaining -= width;
         }
     }
-    let tab_most = (available - padding * 2. - XS).max(MIN_TARGET);
     for (at, item) in tabs.iter().enumerate() {
         let chosen = Some(at) == shown;
         let name = SharedString::from(names[at].0.clone());
         let full = SharedString::from(names[at].1.clone());
         let rolls = !arrange && matches!(item.kind(), Kind::Rolls);
+        // Shared widths have already set the marks aside. A scrolling tab
+        // has to fit its mark inside the same viewport as every other tab.
+        let extra = if rolls { mark } else { px(0.) };
+        let width = if fits { available + extra } else { available };
+        let tab_most = (width - extra - padding * 2. - XS).max(MIN_TARGET);
         let count = if rolls {
             root.app.party.reader.rolls.unread()
         } else {
@@ -599,14 +622,7 @@ pub(super) fn strip(
         ));
         let mut tab = div()
             .id(id(key, item.id().as_str()))
-            .max_w(
-                available
-                    + if rolls {
-                        crate::gui::theme::ICON_SLOT + XS
-                    } else {
-                        px(0.)
-                    },
-            )
+            .max_w(width)
             .relative()
             .flex()
             .flex_row()
@@ -614,7 +630,8 @@ pub(super) fn strip(
             .items_center()
             .gap(XS)
             .h(Density::Read.control())
-            .px(padding)
+            .pl(if at == 0 { XS } else { padding })
+            .pr(padding)
             .role(gpui::Role::Tab)
             .aria_label(full.clone())
             .aria_selected(chosen)
@@ -739,7 +756,7 @@ pub(super) fn strip(
     };
     // The arrows and the reveal above follow the strip's last layout. When this frame's layout
     // changes them, one more frame draws again (a frame where nothing changed asks for none).
-    let edges = if fits {
+    let edges = if !arrows {
         (false, false)
     } else {
         more_tabs(offset, most)
@@ -753,7 +770,7 @@ pub(super) fn strip(
             let width = f32::from(handle.bounds().size.width) as i32;
             let resized = outer_width.replace(bounds.size.width) != bounds.size.width;
             if resized
-                || (!fits && more_tabs(offset, most) != edges)
+                || (arrows && more_tabs(offset, most) != edges)
                 || width != strip
                 || seen_tabs(&handle, count) != seen
             {
@@ -761,11 +778,11 @@ pub(super) fn strip(
             }
         }
     };
-    // The line starts in the gutter, so the first tab's words stand at the tile's text
-    // edge and its padding hangs outside it (as a quiet action that starts a line).
+    // The first tab's words start at the tile's text edge. The grid's scroll
+    // plane leaves only XS for its leading padding, including in the first column.
     kit::h_flex()
         .relative()
-        .ml(-padding)
+        .ml(-XS)
         .h(Density::Read.row())
         .when(edges.0, |line| {
             line.child(
@@ -795,11 +812,7 @@ pub(super) fn strip(
         } else {
             div()
                 .flex_none()
-                .size(if fits {
-                    px(0.)
-                } else {
-                    Density::Read.control()
-                })
+                .size(if arrows { control } else { px(0.) })
                 .into_any_element()
         })
         .child(gpui::canvas(|_, _, _| (), check).absolute().size_full())

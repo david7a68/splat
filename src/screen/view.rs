@@ -2,6 +2,7 @@
 //! drawing matches on and the keys take. A grid's tile is named for the window's own state
 //! (focus, scroll) by a [`TileKey`], which only the shown grid makes.
 use super::{DmScreen, Grid, GridId, Kept, ScreenFile, Tab, TabId, Tile, TileId, Unreadable};
+use crate::design::memo::Revision;
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -129,9 +130,16 @@ pub struct ShownGrid {
     pub grid: Grid,
     pub grids: Vec<(GridId, String)>,
     file: ScreenFile,
+    revision: Revision,
 }
 
 impl ShownGrid {
+    /// A control belongs to the read that supplied its layout. A grid id alone
+    /// survives a reload, even when the tile under the pointer has changed.
+    pub fn revision(&self) -> Revision {
+        self.revision
+    }
+
     pub fn label(&self) -> &str {
         &self.grids[self.at].1
     }
@@ -166,13 +174,21 @@ impl ShownGrid {
     }
 
     pub fn lookup_tab(&self) -> Option<TabKey> {
-        self.grid.tiles().iter().find_map(|tile| {
-            tile.tabs()
-                .as_slice()
-                .iter()
-                .find(|tab| tab.kind().is_lookup())
-                .map(|tab| self.key(tile).tab_key(tab))
-        })
+        self.first_tab(|tab| tab.kind().is_lookup())
+    }
+
+    /// First matching tab in reading order, without sorting a copy of the grid.
+    pub fn first_tab(&self, matches: impl Fn(&Tab) -> bool) -> Option<TabKey> {
+        let (tile, tab) = self
+            .grid
+            .tiles()
+            .iter()
+            .filter_map(|tile| {
+                let tab = tile.tabs().as_slice().iter().find(|tab| matches(tab))?;
+                Some((tile, tab))
+            })
+            .min_by_key(|(tile, _)| tile.reading_position())?;
+        Some(self.key(tile).tab_key(tab))
     }
 
     /// The grid's tiles in reading order, each with its key.
@@ -214,6 +230,7 @@ impl DmScreen {
             campaign,
             at,
             file: self.file()?,
+            revision: self.revision(),
             grid: screen.grids().get(at)?.clone(),
             grids: screen
                 .grids()

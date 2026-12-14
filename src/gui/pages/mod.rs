@@ -122,15 +122,15 @@ pub(crate) fn render_page(
 
 /// A page's empty state: its purpose line (`Page::purpose`), then `then` when the state has more
 /// to say, and the DM's first step there as `action`. Every page-level empty state is made here,
-/// so none can leave out what the page is for.
+/// so none can leave out its purpose or first action.
 pub(crate) fn page_empty(
     page: Page,
     icon: &'static str,
     title: impl Into<gpui::SharedString>,
     then: Option<&str>,
-    action: Option<impl IntoElement>,
+    action: impl IntoElement,
 ) -> Div {
-    super::kit::empty_state(icon, title, page.says(then), action)
+    super::kit::empty_state(icon, title, page.says(then), Some(action))
 }
 
 /// Only pages with a New command show or handle Ctrl+N.
@@ -162,7 +162,7 @@ pub(super) fn new_item(page: Page) -> Option<NewItem> {
             open: timeline::new_item,
         },
         Page::Party => NewItem {
-            label: "Add a character",
+            label: party::NEW_CHARACTER,
             open: party::new_item,
         },
         Page::Library => NewItem {

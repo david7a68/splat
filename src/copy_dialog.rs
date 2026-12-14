@@ -2,7 +2,9 @@
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{Catalogue, CopyPlan, CopySource, Made, check_destination},
+    content_workspace::{Catalogue, CopyPlan, CopySource, EntryUse, Made, check_destination},
+    design::memo::Revised,
+    library::OwnerKey,
 };
 use std::{
     path::PathBuf,
@@ -60,8 +62,22 @@ impl Dependencies {
 enum Stage {
     Planning,
     Blocked(String),
-    Ready(Box<Review>),
+    Ready(Arc<Revised<Review>>),
     Saved(Box<SavedCopy>),
+}
+
+/// What the Copy button and Enter offered in one frame. The campaign choice
+/// can change independently of the files, without rebuilding the plan.
+#[derive(Clone)]
+pub struct Approval {
+    review: Arc<Revised<Review>>,
+    used: bool,
+}
+
+impl Approval {
+    pub fn review(&self) -> &Review {
+        &self.review
+    }
 }
 
 /// A plan and the words that describe it. Parse each linked note once per plan.
@@ -178,7 +194,7 @@ impl CopyDialog {
     }
 
     pub fn prefer_package(&mut self, package: Uuid) {
-        self.destination = Some((false, package));
+        self.set_destination(Some((false, package)));
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
@@ -234,7 +250,7 @@ impl CopyDialog {
             .labeled_packages()
             .map(|(package, label)| Destination {
                 id: package.id,
-                package_name: Some(package.name.clone()),
+                campaign: false,
                 path: package.path.clone(),
                 label,
             })
@@ -243,7 +259,7 @@ impl CopyDialog {
                     .labeled_campaigns()
                     .map(|(campaign, label)| Destination {
                         id: campaign.id,
-                        package_name: None,
+                        campaign: true,
                         path: campaign.path.clone(),
                         label,
                     }),
@@ -273,7 +289,7 @@ impl CopyDialog {
         };
         if matches!(self.stage, Stage::Planning) {
             let result = destination.check().and_then(|_| {
-                CopyPlan::prepare(
+                CopyPlan::review(
                     &self.source,
                     &destination.path,
                     destination.is_campaign().then_some(destination.id),
@@ -281,21 +297,9 @@ impl CopyDialog {
                     &self.folder,
                     catalogue,
                 )
-                .or_else(|error| {
-                    if !error.contains("which is in this campaign only") {
-                        return Err(error);
-                    }
-                    CopyPlan::prepare_sharing(
-                        &self.source,
-                        &destination.path,
-                        &self.name,
-                        &self.folder,
-                        catalogue,
-                    )
-                })
             });
             self.stage = match result.and_then(Review::of) {
-                Ok(review) => Stage::Ready(Box::new(review)),
+                Ok(review) => Stage::Ready(Arc::new(Revised::new(review))),
                 Err(error) => Stage::Blocked(error),
             };
         }
@@ -314,74 +318,66 @@ impl CopyDialog {
         campaigns: &Campaigns,
     ) -> Option<&'static str> {
         let destination = self.selected(destinations)?;
-        if !destination.is_campaign() && !self.whole(destination) && self.used() {
-            campaigns.selection_block()
-        } else {
-            None
-        }
+        let Dependencies::Ready(catalogue) = &self.dependencies else {
+            return None;
+        };
+        catalogue
+            .whole
+            .blocked(destination.owner(), self.used(), campaigns)
     }
 
-    pub fn create(&mut self, destinations: &[Destination], campaigns: &Campaigns) {
-        if self.choice_block(destinations, campaigns).is_some() {
+    pub fn create(&mut self, approval: &Approval, campaigns: &Campaigns) {
+        let (Stage::Ready(review), Dependencies::Ready(catalogue)) =
+            (&self.stage, &self.dependencies)
+        else {
+            return;
+        };
+        if review.revision() != approval.review.revision() || approval.used != self.used() {
             return;
         }
-        let Some(review) = self.review() else { return };
+        let destinations = Self::destinations(campaigns);
+        if self.choice_block(&destinations, campaigns).is_some() {
+            return;
+        }
         let plan = &review.plan;
         let result = self
-            .selected(destinations)
+            .selected(&destinations)
             .ok_or_else(|| "Destination is no longer registered.".to_owned())
             .and_then(|d| {
                 d.check()?;
                 if d.path != plan.root {
                     return Err("Destination folder changed. Review the copy again.".into());
                 }
-                if !d.is_campaign()
-                    && let Dependencies::Ready(catalogue) = &self.dependencies
-                {
-                    catalogue.whole.check(d.id, campaigns.active_campaign())?;
-                }
                 let files = plan.files()?;
-                let entry = plan.save()?;
-                Ok((d, entry, Made::notes(files)))
+                let (entry, usage) =
+                    catalogue
+                        .whole
+                        .create(d.owner(), approval.used, campaigns, || plan.save())?;
+                Ok((d, entry, Made::notes(campaigns, files), usage))
             });
-        let (destination, entry, mut made) = match result {
+        let (destination, entry, mut made, usage) = match result {
             Ok(saved) => saved,
             Err(error) => {
                 self.stage = Stage::Blocked(error);
                 return;
             }
         };
-        let availability = if let Some(package) = &destination.package_name {
-            if self.whole(destination)
-                && let Some(id) = campaigns.active_id()
-            {
-                Availability::Active(id)
-            } else if self.used()
-                && let Some(campaign) = campaigns.active_campaign()
-            {
-                match crate::content_workspace::choose_in_campaign(
-                    &campaign,
-                    destination.id,
-                    package,
-                    Some(entry.id),
-                ) {
-                    Ok(choice) => {
-                        made = made.with_choice(choice);
-                        Availability::Active(campaign.id)
-                    }
-                    Err(error) => Availability::ChoiceFailed {
-                        campaign: campaign.id,
-                        notes: made.clone(),
-                        error,
-                    },
+        let availability = match usage {
+            EntryUse::Active(id, choice) => {
+                if let Some(choice) = choice {
+                    made = made.with_choice(choice);
                 }
-            } else {
-                Availability::Package
+                Availability::Active(id)
             }
-        } else if campaigns.active_id() == Some(destination.id) {
-            Availability::Active(destination.id)
-        } else {
-            Availability::OtherCampaign(destination.label.clone())
+            EntryUse::ChoiceFailed(campaign, error) => Availability::ChoiceFailed {
+                campaign,
+                notes: made.clone(),
+                error,
+            },
+            EntryUse::Elsewhere if destination.is_campaign() => {
+                Availability::OtherCampaign(destination.label.clone())
+            }
+            EntryUse::Elsewhere => Availability::Package,
         };
         let folder = std::path::Path::new(&plan.relative)
             .parent()
@@ -433,7 +429,7 @@ impl CopyDialog {
         let result = (|| {
             let active = campaigns
                 .active_campaign()
-                .filter(|c| c.id == *campaign)
+                .filter(|c| c.id == *campaign && notes.belongs_to(campaigns))
                 .ok_or("The active campaign changed.")?;
             let package = destination
                 .filter(|d| d.path.join(&saved.entry.path) == saved.path)
@@ -445,14 +441,9 @@ impl CopyDialog {
                     path.display()
                 ));
             }
-            campaigns.check_choice()?;
-            crate::content_workspace::choose_in_campaign(
-                &active,
-                package.id,
-                package.package_name.as_deref().ok_or("Choose a package.")?,
-                Some(saved.entry.id),
-            )
-            .map(|choice| (active, choice))
+            campaigns
+                .choose_in_campaign(active.id, package.id, Some(saved.entry.id))
+                .map(|choice| (active, choice))
         })();
         match result {
             Err(reason) => *error = reason,
@@ -473,14 +464,22 @@ impl CopyDialog {
 /// A campaign or a package that can receive a copy. The label is for display only.
 pub struct Destination {
     id: Uuid,
-    package_name: Option<String>,
+    campaign: bool,
     pub path: PathBuf,
     pub label: String,
 }
 
 impl Destination {
     pub fn is_campaign(&self) -> bool {
-        self.package_name.is_none()
+        self.campaign
+    }
+
+    fn owner(&self) -> OwnerKey {
+        if self.is_campaign() {
+            OwnerKey::Campaign(self.id)
+        } else {
+            OwnerKey::Package(self.id)
+        }
     }
 
     pub fn key(&self) -> (bool, Uuid) {
@@ -568,12 +567,18 @@ impl CopyDialog {
     }
 
     pub fn plan(&self) -> Option<&CopyPlan> {
-        self.review().map(|review| &review.plan)
+        match &self.stage {
+            Stage::Ready(review) => Some(&review.plan),
+            _ => None,
+        }
     }
 
-    pub fn review(&self) -> Option<&Review> {
+    pub fn approval(&self) -> Option<Approval> {
         match &self.stage {
-            Stage::Ready(review) => Some(review),
+            Stage::Ready(review) => Some(Approval {
+                review: review.clone(),
+                used: self.used(),
+            }),
             _ => None,
         }
     }
@@ -606,7 +611,9 @@ impl CopyDialog {
     }
 
     pub fn toggle_used(&mut self) {
-        self.not_used = !self.not_used;
+        if !matches!(self.stage, Stage::Saved(_)) {
+            self.not_used = !self.not_used;
+        }
     }
 
     /// Keep the source and select the name again. A new destination is an explicit choice.

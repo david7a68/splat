@@ -6,17 +6,39 @@
 /// frames itself (the GPUI comparison keeps it until either text changes).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Aligned {
-    pub rows: Vec<[Option<String>; 2]>,
+    pub rows: Vec<AlignedLine>,
     pub changed: usize,
     pub groups: Vec<usize>,
+}
+
+/// Keep the comparison decision on the row whose original words are shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlignedLine {
+    pub sides: [Option<String>; 2],
+    pub differs: bool,
+}
+
+impl Aligned {
+    /// Compare by a domain key but always show every original line on each side.
+    pub fn by_line(text: [&str; 2], key: impl Fn(&str) -> String) -> Self {
+        let lines = text.map(|text| text.lines().collect::<Vec<_>>());
+        let keys = lines
+            .each_ref()
+            .map(|side| side.iter().map(|line| key(line)).collect::<Vec<_>>());
+        align(&lines, &keys)
+    }
 }
 
 /// Align `text`'s two sides (`[draft, disk]`): about n × m line comparisons, so a caller keeps
 /// the result while the texts stay.
 pub fn aligned(text: [&str; 2]) -> Aligned {
     let lines = text.map(|text| text.lines().collect::<Vec<_>>());
+    align(&lines, &lines)
+}
+
+fn align<T: Eq>(lines: &[Vec<&str>; 2], keys: &[Vec<T>; 2]) -> Aligned {
     let mut anchors = Vec::new();
-    matching_lines(&lines[0], &lines[1], [0, 0], &mut anchors);
+    matching_lines(&keys[0], &keys[1], [0, 0], &mut anchors);
     let mut aligned = Aligned::default();
     let mut start = [0, 0];
     for (left, right) in anchors
@@ -30,17 +52,23 @@ pub fn aligned(text: [&str; 2]) -> Aligned {
             aligned.changed += count;
         }
         for offset in 0..count {
-            aligned.rows.push([0, 1].map(|side| {
-                lines[side][start[side]..end[side]]
-                    .get(offset)
-                    .map(|line| (*line).to_owned())
-            }));
+            aligned.rows.push(AlignedLine {
+                sides: [0, 1].map(|side| {
+                    lines[side][start[side]..end[side]]
+                        .get(offset)
+                        .map(|line| (*line).to_owned())
+                }),
+                differs: true,
+            });
         }
         if left < lines[0].len() {
-            aligned.rows.push([
-                Some(lines[0][left].to_owned()),
-                Some(lines[1][right].to_owned()),
-            ]);
+            aligned.rows.push(AlignedLine {
+                sides: [
+                    Some(lines[0][left].to_owned()),
+                    Some(lines[1][right].to_owned()),
+                ],
+                differs: false,
+            });
         }
         start = [left + 1, right + 1];
     }
@@ -49,9 +77,9 @@ pub fn aligned(text: [&str; 2]) -> Aligned {
 
 /// Hirschberg's longest common subsequence uses linear working memory. Trim shared
 /// ends first so a small edit in a long note does not compare the whole note.
-fn matching_lines(
-    left: &[&str],
-    right: &[&str],
+fn matching_lines<T: Eq>(
+    left: &[T],
+    right: &[T],
     mut base: [usize; 2],
     out: &mut Vec<(usize, usize)>,
 ) {
@@ -72,8 +100,8 @@ fn matching_lines(
         }
     } else if !a.is_empty() && !b.is_empty() {
         let middle = a.len() / 2;
-        let forward = lengths(a[..middle].iter().copied(), b.iter().copied());
-        let backward = lengths(a[middle..].iter().rev().copied(), b.iter().rev().copied());
+        let forward = lengths(a[..middle].iter(), b.iter());
+        let backward = lengths(a[middle..].iter().rev(), b.iter().rev());
         let split = (0..=b.len())
             .max_by_key(|&i| forward[i] + backward[b.len() - i])
             .unwrap();
@@ -89,9 +117,9 @@ fn matching_lines(
     out.extend((0..suffix).map(|i| (base[0] + a.len() + i, base[1] + b.len() + i)));
 }
 
-fn lengths<'a>(
-    left: impl Iterator<Item = &'a str>,
-    right: impl Iterator<Item = &'a str> + Clone,
+fn lengths<'a, T: Eq + 'a>(
+    left: impl Iterator<Item = &'a T>,
+    right: impl Iterator<Item = &'a T> + Clone,
 ) -> Vec<usize> {
     let mut lengths = vec![0; right.clone().count() + 1];
     for a in left {
@@ -148,7 +176,7 @@ mod tests {
             let rows: Vec<_> = result
                 .rows
                 .iter()
-                .map(|[a, b]| [a.as_deref(), b.as_deref()])
+                .map(|row| row.sides.each_ref().map(Option::as_deref))
                 .collect();
             assert_eq!(rows, expected);
         }
@@ -177,11 +205,15 @@ mod tests {
                         result
                             .rows
                             .iter()
-                            .filter_map(|row| row[side].as_deref())
+                            .filter_map(|row| row.sides[side].as_deref())
                             .eq(source.lines())
                     );
                 }
-                let equal = result.rows.iter().filter(|[a, b]| a == b).count();
+                let equal = result
+                    .rows
+                    .iter()
+                    .filter(|row| row.sides[0] == row.sides[1])
+                    .count();
                 // Independent full-table LCS oracle for these small inputs.
                 let a: Vec<_> = left.lines().collect();
                 let b: Vec<_> = right.lines().collect();
@@ -196,11 +228,18 @@ mod tests {
                     }
                 }
                 assert_eq!(equal, table[a.len()][b.len()], "{left:?} vs {right:?}");
-                assert!(result.rows.iter().all(|[a, b]| a.is_some() || b.is_some()));
+                assert!(
+                    result
+                        .rows
+                        .iter()
+                        .all(|row| row.sides.iter().any(Option::is_some))
+                );
                 assert_eq!(result.changed + equal, result.rows.len());
                 let mut previous_equal = true;
                 let mut groups = Vec::new();
-                for (at, [a, b]) in result.rows.iter().enumerate() {
+                for (at, row) in result.rows.iter().enumerate() {
+                    let [a, b] = &row.sides;
+                    assert_eq!(row.differs, a != b, "the mark belongs to its line");
                     if previous_equal && a != b {
                         groups.push(at);
                     }

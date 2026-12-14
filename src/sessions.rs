@@ -1541,6 +1541,20 @@ pub fn without_own_heading<'a>(body: &'a str, note: &Note, campaign: &str) -> &'
     template_header(body, note, campaign).map_or(body, |header| &body[header.content..])
 }
 
+/// The editor draws whole Markdown blocks. Without a blank after the date,
+/// the next line can belong to that same paragraph. Keep both lines visible.
+fn editor_body_start(body: &str, note: &Note, campaign: &str) -> usize {
+    let Some(header) = template_header(body, note, campaign) else {
+        return 0;
+    };
+    if let Some(date) = header.date
+        && body[date..header.content].lines().count() == 1
+    {
+        return date;
+    }
+    header.content
+}
+
 /// Each empty heading and its following blank lines, in source order.
 pub fn empty_sections(text: &str, found: &Headings) -> Vec<Range<usize>> {
     let list = found.as_slice();
@@ -5369,6 +5383,16 @@ mod tests {
             also: Vec::new(),
         };
         let body = "# Session 2: Bridge\n\n2026-11-01, The Marches\n\n## What happened\n";
+        assert_eq!(
+            &body[editor_body_start(body, &note, "The Marches")..],
+            "## What happened\n"
+        );
+        let joined = "# Session 2: Bridge\n\n2026-11-01\nMara found the key.\n";
+        assert_eq!(
+            &joined[editor_body_start(joined, &note, "The Marches")..],
+            "2026-11-01\nMara found the key.\n",
+            "keep a paragraph that continues after the date"
+        );
         assert_eq!(
             without_own_heading(body, &note, "The Marches"),
             "## What happened\n"

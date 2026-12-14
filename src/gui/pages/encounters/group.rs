@@ -6,11 +6,11 @@ use super::changes;
 use super::common::{editor_frame, narrow_panes, on_page, reason, row_menu, with_page};
 use super::editor::{self, Layout, add_column_with, back_line, filter};
 use crate::gui::theme::{Density, M, S, Type, XS, colors};
-use crate::gui::{SplatRoot, icons, kit};
+use crate::gui::{SplatRoot, kit};
 use gpui::{AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div};
 use splat_encounters_ui::encounters::model::{
     ANY_ENCOUNTER, BelongsDetail, BelongsMatches, BelongsRevision, ChangesOf, GroupAt, GroupFields,
-    GroupView, HeadAct, MemberAct, MemberRow, Roster, SaveTarget,
+    GroupView, HeadAct, MemberAct, MemberRow, MemberTarget, Roster, SaveTarget,
 };
 use uuid::Uuid;
 
@@ -245,7 +245,7 @@ pub(super) fn fields(
         .child(heading)
         .child(kit::rule());
     if view.members.is_empty() && view.unread.is_empty() {
-        column = column.child(reason("No members yet. Add creatures from the search."));
+        column = column.child(super::common::empty_roster(false));
     }
     column = column.children(super::unread_rows(
         &key,
@@ -253,7 +253,7 @@ pub(super) fn fields(
         view.unread_source.as_ref(),
     ));
     for member in &view.members {
-        column = column.child(member_row(root, at, member, window, cx));
+        column = column.child(member_row(root, at, view.notes.owner, member, window, cx));
     }
     let notes = super::common::notes(
         root,
@@ -264,7 +264,7 @@ pub(super) fn fields(
         cx,
     )
     .rows(4);
-    let notes = editor::notes_field("Group notes", notes, writing);
+    let notes = editor::notes_field("Group notes", notes, writing, &view.notes.snapshot.words);
     match writing {
         Some(writing) => writing.columns(notes, column),
         None if matches!(at, GroupAt::Owned(_)) => column.child(
@@ -339,11 +339,11 @@ impl kit::PickerSource<SplatRoot> for Belongs {
 
 fn act(
     cx: &mut Context<SplatRoot>,
-    at: GroupAt,
+    target: MemberTarget,
     act: MemberAct,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-        root.app.encounters.member_act_at(at, act);
+        root.app.encounters.member_act(target, act);
         cx.notify();
     })
 }
@@ -362,98 +362,54 @@ fn member_id(at: GroupAt, words: &str, index: usize) -> ElementId {
 fn member_row(
     root: &mut SplatRoot,
     at: GroupAt,
+    owner: Uuid,
     member: &MemberRow,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let index = member.index;
+    let target = member.target;
     let count = member.count;
-    let mut detail = kit::wrapping_row().gap_x(XS).min_w_0().w_full();
-    if !member.detail.is_empty() {
-        detail = detail.child(
-            kit::secondary_text(member.detail.clone())
-                .min_w_0()
-                .max_w_full(),
-        );
-    }
-    if member.hp_missing && !member.detail.contains("HP not set") {
-        detail = detail.child(kit::status(&kit::Status::new(
-            icons::WARN,
-            "HP not set",
-            c.result.warning,
-        )));
-    }
-    if let Some(word) = &member.change_word {
-        detail = detail.child(
-            kit::h_flex()
-                .min_w_0()
-                .gap(XS)
-                .child(kit::icon(icons::CHANGED, Type::Small, c.muted))
-                .child(
-                    kit::Link::new(member_id(at, "member-change", index), word.clone())
-                        .small()
-                        .on_click(kit::clicked(cx, move |root| {
-                            super::common::toggle_member(root, at, index);
-                        })),
-                ),
-        );
-    }
+    let this = ChangesOf::Member(target);
+    let order = super::common::RowOrder::new(owner, index, this.clone(), member.open);
+    let detail = super::common::facts_line(&member.parts, None, member.change_word.is_some());
+    let facts = order.description(
+        &member.name,
+        detail,
+        member.change_word.as_deref(),
+        member_id(at, "member-change", index),
+        cx,
+    );
     let stepper = super::common::count_stepper(
         member_id(at, "member-count", index),
         &member.name,
         count,
+        splat_content::content::encounter_group::MAX_COUNT,
         cx,
         move |root, number| {
             root.app
                 .encounters
-                .member_act_at(at, MemberAct::Count(index, number))
+                .member_act(target, MemberAct::Count(number))
         },
     );
-    let items = vec![
-        kit::MenuItem::new("Edit").on_click(kit::clicked(cx, move |root| {
-            super::common::toggle_member(root, at, index)
-        })),
-        kit::key_list::move_at_edge(true, member.first).on_click(act(cx, at, MemberAct::Up(index))),
-        kit::key_list::move_at_edge(false, member.last).on_click(act(
-            cx,
-            at,
-            MemberAct::Down(index),
-        )),
+    let mut items = order.menu(Some(member.edit_word), member.first, member.last, cx);
+    items.extend([
         kit::MenuItem::new("Duplicate")
             .blocked(member.fault.as_ref().map(|_| "Repair this member first."))
-            .on_click(act(cx, at, MemberAct::Duplicate(index))),
+            .on_click(act(cx, target, MemberAct::Duplicate)),
         kit::MenuItem::new("Remove")
             .rule_before()
             .removal()
-            .on_click(act(cx, at, MemberAct::Remove(index))),
-    ];
-    let edit = super::common::edit_button(
+            .on_click(act(cx, target, MemberAct::Remove)),
+    ]);
+    let edit = order.edit_button(
         root,
         member_id(at, "member-edit", index),
         &member.key,
-        member.edit_word,
-        member.open,
+        (member.edit_word, member.edit_name.clone()),
         window,
         cx,
-    )
-    .name(if member.open {
-        format!("Done editing {}", member.name)
-    } else {
-        member.edit_name.clone()
-    })
-    .on_click(kit::clicked(cx, move |root| {
-        super::common::toggle_member(root, at, index);
-    }));
-    let facts = kit::v_flex()
-        .flex_1()
-        .min_w_0()
-        .child(kit::text::one_line(
-            Type::Strong,
-            c.text,
-            member.name.clone(),
-        ))
-        .child(detail);
+    );
     let mut block = kit::v_flex().gap(XS).py(XS).child(
         kit::h_flex()
             .gap(S)
@@ -501,14 +457,14 @@ fn member_row(
                 1,
                 "",
                 move |root: &mut SplatRoot, creature, _| {
-                    root.app.encounters.replace_member(at, index, creature);
+                    root.app.encounters.replace_member(target, creature);
                     root.pages.encounters.replacing.remove(&gone);
                 },
                 cx,
             );
             block = block.child(super::common::revealed_form(
                 root,
-                &ChangesOf::Member(at, index),
+                &ChangesOf::Member(target),
                 picker,
             ));
         }
@@ -519,24 +475,12 @@ fn member_row(
             .child(changes::change_rows(&member.change_rows));
     }
     if member.open
-        && let Some(form) = root
-            .app
-            .encounters
-            .changes_form(&ChangesOf::Member(at, index))
+        && let Some(form) = root.app.encounters.changes_form(&ChangesOf::Member(target))
     {
-        let form = changes::form(root, ChangesOf::Member(at, index), form, None, cx);
+        let form = changes::form(root, ChangesOf::Member(target), form, None, cx);
         block = block.child(form);
     }
-    let this = ChangesOf::Member(at, index);
-    let block = super::common::row_block(
-        root,
-        block.child(kit::rule()),
-        &member.key,
-        this.clone(),
-        index,
-        member.open,
-        cx,
-    );
+    let block = super::common::row_block(root, block.child(kit::rule()), &member.key, order, cx);
     if member.open && member.fault.is_none() {
         super::common::revealed_form(root, &this, block)
     } else {

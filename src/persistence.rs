@@ -36,7 +36,65 @@ impl Default for UserData {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderKind {
+    Campaign,
+    Package,
+}
+
+/// Resolve links in existing ancestors even when the final folders do not exist yet.
+fn resolve_folder(path: &std::path::Path) -> Result<PathBuf, String> {
+    let mut folder = path;
+    let mut tail = Vec::new();
+    let mut resolved = loop {
+        match folder.canonicalize() {
+            Ok(existing) => break existing,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let name = folder
+                    .file_name()
+                    .ok_or("Choose an existing parent folder.")?;
+                tail.push(name);
+                folder = folder.parent().ok_or("Choose an existing parent folder.")?;
+            }
+            Err(error) => return Err(splat_content::file_fault::on_read(folder)(error)),
+        }
+    };
+    resolved.extend(tail.into_iter().rev());
+    Ok(resolved)
+}
+
 impl UserData {
+    /// Creation, registration and reading settings compare the same roots. Sort
+    /// by path components so the first descendant immediately follows its parent.
+    pub(crate) fn check_folders(
+        &self,
+        candidate: Option<(&std::path::Path, FolderKind)>,
+    ) -> Result<(), String> {
+        use FolderKind::{Campaign, Package};
+        let registered = |path: &PathBuf| resolve_folder(path).unwrap_or_else(|_| path.clone());
+        let mut roots: Vec<_> = self
+            .campaigns
+            .iter()
+            .map(|c| (registered(&c.path), Campaign))
+            .chain(self.modules.iter().map(|m| (registered(&m.path), Package)))
+            .collect();
+        if let Some((path, kind)) = candidate {
+            roots.push((resolve_folder(path)?, kind));
+        }
+        roots.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        for pair in roots.windows(2) {
+            if pair[1].0.starts_with(&pair[0].0) {
+                return Err(if pair[0].1 == Campaign && pair[1].1 == Campaign {
+                    "Keep each campaign in a separate folder, outside other campaign folders."
+                } else {
+                    "Keep package folders separate from campaign folders and other packages."
+                }
+                .into());
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.version != 3 {
             return Err(
@@ -79,39 +137,7 @@ impl UserData {
                 }
             }
         }
-        for (i, campaign) in self.campaigns.iter().enumerate() {
-            let root = campaign
-                .path
-                .canonicalize()
-                .unwrap_or_else(|_| campaign.path.clone());
-            if self.campaigns[..i].iter().any(|c| {
-                let other = c.path.canonicalize().unwrap_or_else(|_| c.path.clone());
-                root.starts_with(&other) || other.starts_with(&root)
-            }) {
-                return Err(
-                    "Keep each campaign in a separate folder, outside other campaign folders."
-                        .into(),
-                );
-            }
-        }
-        for (i, module) in self.modules.iter().enumerate() {
-            let root = module
-                .path
-                .canonicalize()
-                .unwrap_or_else(|_| module.path.clone());
-            let overlaps = |path: &PathBuf| {
-                let path = path.canonicalize().unwrap_or_else(|_| path.clone());
-                path.starts_with(&root) || root.starts_with(&path)
-            };
-            if self.campaigns.iter().any(|c| overlaps(&c.path))
-                || self.modules[..i].iter().any(|m| overlaps(&m.path))
-            {
-                return Err(
-                    "Keep package folders separate from campaign folders and other packages."
-                        .into(),
-                );
-            }
-        }
+        self.check_folders(None)?;
         if self.active_campaign_id.is_some_and(|id| !ids.contains(&id)) {
             return Err("The selected campaign is not in the campaign list.".into());
         }

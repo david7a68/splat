@@ -1,6 +1,7 @@
 //! Content ownership, campaign selections, and independent copies.
 use crate::{
-    library::{note_path, note_text, write_note},
+    campaigns::Campaigns,
+    library::{OwnerKey, note_path, note_text, write_note},
     persistence::{Campaign, Module},
 };
 use serde::{Deserialize, Serialize};
@@ -210,11 +211,33 @@ pub struct PackageCopy {
     files: Vec<(String, String, String)>,
 }
 impl PackageCopy {
-    pub fn write(root: &Path, name: &str) -> Result<Self, String> {
+    /// The Library cannot rewrite file identities without also checking the
+    /// destination and registering the copy, or rolling that rewrite back.
+    pub fn register(campaigns: &mut Campaigns, root: &Path, name: &str) -> Result<Self, String> {
+        campaigns.check_package(root, None)?;
+        let copy = Self::write_owner(root, name, "package")?;
+        if let Err(error) = campaigns.register_module(copy.module.clone()) {
+            copy.undo()?;
+            return Err(error);
+        }
+        Ok(copy)
+    }
+
+    pub(crate) fn write_campaign(
+        campaigns: &Campaigns,
+        root: &Path,
+        name: &str,
+    ) -> Result<Self, String> {
+        campaigns.check_copy_folder(root)?;
+        Self::write_owner(root, name, "campaign")
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn write(root: &Path, name: &str) -> Result<Self, String> {
         Self::write_owner(root, name, "package")
     }
 
-    pub fn write_owner(root: &Path, name: &str, kind: &str) -> Result<Self, String> {
+    fn write_owner(root: &Path, name: &str, kind: &str) -> Result<Self, String> {
         if name.trim().is_empty() || name.contains(['\n', '\r']) {
             return Err("Type a package name first.".into());
         }
@@ -647,25 +670,94 @@ impl ManifestWrite {
     }
 }
 
-/// Add new work to the active campaign without replacing its other choices.
-/// `None` selects the whole package, including future entries.
+/// Fixtures can set up a campaign without a live selection editor.
+#[cfg(any(test, feature = "test-support"))]
 pub fn use_in_campaign(
     campaign: &Campaign,
     package: Uuid,
     package_name: &str,
     entry: Option<Uuid>,
 ) -> Result<(), String> {
-    choose_in_campaign(campaign, package, package_name, entry).map(|_| ())
+    let mut document = CampaignDocument::load(campaign)?;
+    add_choice(&mut document, package, package_name, entry).map(|_| ())
 }
 
-/// `use_in_campaign`, with the guarded writer's exact bytes: the Undo of a choice (`Made`).
-pub fn choose_in_campaign(
-    campaign: &Campaign,
+impl Campaigns {
+    /// The only campaign another page may write choices for is the active one,
+    /// while no selection draft holds its file.
+    pub fn choice_campaign(&self, owner: Uuid) -> Result<Campaign, String> {
+        let campaign = self
+            .active_campaign()
+            .filter(|active| active.id == owner)
+            .ok_or("The active campaign changed. Review the package choice again.")?;
+        self.check_choice()?;
+        Ok(campaign)
+    }
+
+    /// A campaign copied to another folder can still have the same ID and choices.
+    /// Its copy never owns results of writes to the original folder.
+    pub fn original_campaign(&self, owner: Uuid, root: &Path) -> Result<(), &'static str> {
+        let campaign = self
+            .active_campaign()
+            .filter(|active| active.id == owner)
+            .ok_or("The active campaign changed. Review the package choice again.")?;
+        if campaign.path != root {
+            return Err("The campaign folder changed. Review the package choice again.");
+        }
+        Ok(())
+    }
+
+    pub fn check_choice_undo(&self, owner: Uuid, root: &Path) -> Result<(), String> {
+        self.original_campaign(owner, root)?;
+        self.check_choice()
+    }
+
+    pub fn choose_in_campaign(
+        &self,
+        owner: Uuid,
+        package: Uuid,
+        entry: Option<Uuid>,
+    ) -> Result<ChoiceWrite, String> {
+        let (mut document, module) = self.choice_document(owner, package)?;
+        add_choice(&mut document, module.id, &module.name, entry)
+    }
+
+    /// Keep the actual selections on each side of this write. Reading the file
+    /// again for Undo could capture a later edit from another program.
+    pub fn choose_whole_package(
+        &self,
+        owner: Uuid,
+        package: Uuid,
+    ) -> Result<(Vec<PackageSelection>, Vec<PackageSelection>), String> {
+        let (mut document, module) = self.choice_document(owner, package)?;
+        let before = document.selections.clone();
+        add_choice(&mut document, module.id, &module.name, None)?;
+        let after = selections_in(&document.path, &document.text)?;
+        Ok((before, after))
+    }
+
+    fn choice_document(
+        &self,
+        owner: Uuid,
+        package: Uuid,
+    ) -> Result<(CampaignDocument, &Module), String> {
+        let campaign = self.choice_campaign(owner)?;
+        let module = self
+            .modules()
+            .iter()
+            .find(|m| m.id == package)
+            .ok_or("Package is no longer registered.")?;
+        Ok((CampaignDocument::load(&campaign)?, module))
+    }
+}
+
+/// Add new work without replacing other choices. `None` includes future entries.
+fn add_choice(
+    document: &mut CampaignDocument,
     package: Uuid,
     package_name: &str,
     entry: Option<Uuid>,
 ) -> Result<ChoiceWrite, String> {
-    let mut document = CampaignDocument::load(campaign)?;
     if let Some(selection) = document
         .selections
         .iter_mut()
@@ -2263,9 +2355,15 @@ pub struct CampaignDocument {
 #[derive(Default)]
 pub struct WholePackages {
     ids: HashSet<Uuid>,
-    campaign: Uuid,
+    campaign: Option<Uuid>,
     path: String,
     text: String,
+}
+
+pub enum EntryUse {
+    Active(Uuid, Option<ChoiceWrite>),
+    Elsewhere,
+    ChoiceFailed(Uuid, String),
 }
 
 impl WholePackages {
@@ -2273,13 +2371,61 @@ impl WholePackages {
         self.ids.contains(package)
     }
 
-    pub fn check(&self, package: Uuid, active: Option<Campaign>) -> Result<(), String> {
-        if !self.contains(&package) {
-            return Ok(());
+    /// The form and the writer use the same rule. A whole package never
+    /// needs a campaign write, even when the previous destination was unticked.
+    pub fn blocked(
+        &self,
+        owner: OwnerKey,
+        choose: bool,
+        campaigns: &Campaigns,
+    ) -> Option<&'static str> {
+        match owner {
+            OwnerKey::Package(id) if choose && !self.contains(&id) => campaigns.selection_block(),
+            _ => None,
         }
-        let campaign = active
-            .filter(|active| active.id == self.campaign)
-            .ok_or("The active campaign changed. Review the package choice again.")?;
+    }
+
+    /// Check before writing any note. A campaign write can still fail afterwards,
+    /// so return that failure with the saved note, never as a failed creation.
+    pub fn create(
+        &self,
+        owner: OwnerKey,
+        choose: bool,
+        campaigns: &Campaigns,
+        write: impl FnOnce() -> Result<Entry, String>,
+    ) -> Result<(Entry, EntryUse), String> {
+        if let Some(reason) = self.blocked(owner, choose, campaigns) {
+            return Err(reason.into());
+        }
+        let active = campaigns.active_campaign();
+        if matches!(owner, OwnerKey::Package(_))
+            && self.campaign.is_some()
+            && self.campaign != active.as_ref().map(|c| c.id)
+        {
+            return Err("The active campaign changed. Review the package choice again.".into());
+        }
+        let availability = match (owner, active) {
+            (OwnerKey::Package(package), Some(campaign)) if self.contains(&package) => {
+                self.check(&campaign)?;
+                EntryUse::Active(campaign.id, None)
+            }
+            (OwnerKey::Package(package), Some(campaign)) if choose => {
+                let entry = write()?;
+                let used = match campaigns.choose_in_campaign(campaign.id, package, Some(entry.id))
+                {
+                    Ok(choice) => EntryUse::Active(campaign.id, Some(choice)),
+                    Err(error) => EntryUse::ChoiceFailed(campaign.id, error),
+                };
+                return Ok((entry, used));
+            }
+            (OwnerKey::Campaign(id), Some(active)) if id == active.id => EntryUse::Active(id, None),
+            (OwnerKey::Campaign(_) | OwnerKey::Package(_), _) => EntryUse::Elsewhere,
+            (OwnerKey::Builtin, _) => return Err("Choose a writable destination.".into()),
+        };
+        Ok((write()?, availability))
+    }
+
+    fn check(&self, campaign: &Campaign) -> Result<(), String> {
         let path = campaign.path.join(&self.path);
         let current = fs::read(&path).map_err(splat_content::file_fault::on_read(&path))?;
         if current != self.text.as_bytes() {
@@ -2483,7 +2629,7 @@ impl CampaignDocument {
             .collect();
         WholePackages {
             ids,
-            campaign: self.campaign.id,
+            campaign: Some(self.campaign.id),
             path: self.path,
             text: self.text,
         }
@@ -2574,6 +2720,7 @@ impl CampaignDocument {
         self.text = text;
         self.selections = self.in_file_order(&self.selections);
         Ok(ChoiceWrite {
+            campaign: (self.campaign.id, self.campaign.path.clone()),
             path,
             replaced: wrote.replaced().map(|text| text.as_bytes().to_vec()),
             written: wrote.written().as_bytes().to_vec(),
@@ -2856,6 +3003,16 @@ pub struct CopyPlan {
     pub shared: Vec<CopyPlan>,
 }
 
+#[derive(Clone, Copy)]
+enum CopyMode {
+    /// A caller that can only show and save one note.
+    Single(Option<Uuid>),
+    /// The dialog can offer a review of all required copies.
+    Review(Option<Uuid>),
+    /// The planner is already assigning new identities to private dependencies.
+    Sharing,
+}
+
 impl CopyPlan {
     fn requirements(entry: &Entry, catalogue: &Catalogue) -> Result<Vec<Reference>, String> {
         let mut entry = entry.clone();
@@ -2886,16 +3043,33 @@ impl CopyPlan {
         Self::prepare_inner(
             source,
             destination,
-            destination_campaign,
+            CopyMode::Single(destination_campaign),
             name,
             folder,
             catalogue,
-            false,
+        )
+    }
+
+    pub fn review(
+        source: &CopySource,
+        destination: &Path,
+        destination_campaign: Option<Uuid>,
+        name: &str,
+        folder: &str,
+        catalogue: &Catalogue,
+    ) -> Result<Self, String> {
+        Self::prepare_inner(
+            source,
+            destination,
+            CopyMode::Review(destination_campaign),
+            name,
+            folder,
+            catalogue,
         )
     }
 
     /// Review all copies before writing any of them. Cycles use the assigned new identities.
-    pub fn prepare_sharing(
+    fn prepare_sharing(
         source: &CopySource,
         destination: &Path,
         name: &str,
@@ -2935,8 +3109,15 @@ impl CopyPlan {
             }
         }
         copying.remove(&source.entry.id);
-        let mut plan =
-            Self::prepare_inner(source, destination, None, name, folder, catalogue, true)?;
+        let mut plan = Self::prepare_inner(
+            source,
+            destination,
+            CopyMode::Sharing,
+            name,
+            folder,
+            catalogue,
+        )?;
+        let mut mapping = vec![(&source.entry, Entry::parse(&plan.relative, &plan.text)?.id)];
         for id in copying {
             let entry = &entries[&id];
             let (path, text) = catalogue
@@ -2953,37 +3134,21 @@ impl CopyPlan {
                 root: Some(root.into()),
                 campaign: None,
             };
-            plan.shared.push(Self::prepare_inner(
+            let copy = Self::prepare_inner(
                 &dependency,
                 destination,
-                None,
+                CopyMode::Sharing,
                 &entry.name,
                 folder,
                 catalogue,
-                true,
-            )?);
+            )?;
+            mapping.push((entry, Entry::parse(&copy.relative, &copy.text)?.id));
+            plan.shared.push(copy);
         }
-        let mapping: Vec<_> = std::iter::once((&source.entry, &plan))
-            .chain(plan.shared.iter().map(|p| {
-                let original = entries
-                    .values()
-                    .find(|e| {
-                        p.source_path.as_ref().is_some_and(|path| {
-                            catalogue
-                                .files
-                                .get(&e.id)
-                                .is_some_and(|(file, _)| file == path)
-                        })
-                    })
-                    .expect("reviewed source");
-                (original, p)
-            }))
-            .map(|(entry, p)| Ok((entry.clone(), Entry::parse(&p.relative, &p.text)?.id)))
-            .collect::<Result<_, String>>()?;
         for (old, new_id) in mapping {
-            plan.text = redirect_reference(&plan.text, &old, new_id)?;
+            plan.text = redirect_reference(&plan.text, old, new_id)?;
             for dependency in &mut plan.shared {
-                dependency.text = redirect_reference(&dependency.text, &old, new_id)?;
+                dependency.text = redirect_reference(&dependency.text, old, new_id)?;
             }
         }
         let mut paths = BTreeSet::new();
@@ -2998,15 +3163,13 @@ impl CopyPlan {
         Ok(plan)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn prepare_inner(
         source: &CopySource,
         destination: &Path,
-        destination_campaign: Option<Uuid>,
+        mode: CopyMode,
         name: &str,
         folder: &str,
         catalogue: &Catalogue,
-        sharing: bool,
     ) -> Result<Self, String> {
         if ["package", "campaign", "reference"].contains(&source.entry.kind.as_str()) {
             return Err("Copy a content entry, not an owner manifest or source archive.".into());
@@ -3028,12 +3191,27 @@ impl CopyPlan {
                     continue;
                 }
                 let dependency = &catalogue.entries[&id];
-                if !sharing && dependency.private && destination_campaign != Some(dependency.owner)
-                {
-                    return Err(format!(
-                        "{} needs {}, which is in this campaign only.",
-                        source.entry.name, dependency.entry.name
-                    ));
+                if dependency.private {
+                    match mode {
+                        CopyMode::Sharing => {}
+                        CopyMode::Single(owner) | CopyMode::Review(owner)
+                            if owner == Some(dependency.owner) => {}
+                        CopyMode::Single(_) => {
+                            return Err(format!(
+                                "{} needs {}, which is in this campaign only.",
+                                source.entry.name, dependency.entry.name
+                            ));
+                        }
+                        CopyMode::Review(_) => {
+                            return Self::prepare_sharing(
+                                source,
+                                destination,
+                                name,
+                                folder,
+                                catalogue,
+                            );
+                        }
+                    }
                 }
                 dependencies.insert(dependency.entry.name.clone());
                 if seen.insert(id) {
@@ -3607,9 +3785,15 @@ mod tests {
             campaign: Some(campaign.clone()),
         };
         let destination = tempfile::tempdir().unwrap();
-        let plan =
-            CopyPlan::prepare_sharing(&copy_source, destination.path(), "Rook copy", "", &cat)
-                .unwrap();
+        let plan = CopyPlan::review(
+            &copy_source,
+            destination.path(),
+            None,
+            "Rook copy",
+            "",
+            &cat,
+        )
+        .unwrap();
         assert_eq!(plan.shared.len(), 1);
         let copied = plan.save().unwrap();
         let dependency = Entry::parse(
@@ -3728,9 +3912,15 @@ mod tests {
             )
             .is_err()
         );
-        let plan =
-            CopyPlan::prepare_sharing(&source, &destination, "Watch Orders", "Watch", &catalogue)
-                .unwrap();
+        let plan = CopyPlan::review(
+            &source,
+            &destination,
+            None,
+            "Watch Orders",
+            "Watch",
+            &catalogue,
+        )
+        .unwrap();
         fs::write(
             source_root.join(&dependency.path),
             format!("{dependency_text}\nExternal change"),
@@ -4627,6 +4817,28 @@ pub fn made_note_changed(path: &Path) -> String {
     )
 }
 
+/// The campaign where a Library action was taken. A copied folder can have
+/// the same campaign ID without owning the original folder's Undo.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum EntryScope {
+    #[default]
+    Library,
+    Campaign(Uuid, PathBuf),
+    /// This write also changed the campaign's package choices.
+    Choice(Uuid, PathBuf),
+}
+
+impl EntryScope {
+    pub fn current(&self, campaigns: &Campaigns) -> bool {
+        match self {
+            Self::Library => campaigns.active_id().is_none(),
+            Self::Campaign(id, root) | Self::Choice(id, root) => {
+                campaigns.original_campaign(*id, root).is_ok()
+            }
+        }
+    }
+}
+
 /// What a create, a copy or a choice wrote: each file's path, the exact bytes the guarded write
 /// replaced (`None`: it made the file) and the exact bytes it wrote. Only the guarded writes make
 /// its parts (`notes`, `choose_in_campaign`), so its bytes are the file's, never a later read's.
@@ -4634,13 +4846,17 @@ pub fn made_note_changed(path: &Path) -> String {
 /// none does, with the reason.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Made {
+    scope: EntryScope,
     files: Vec<(PathBuf, Option<Vec<u8>>, Vec<u8>)>,
 }
 
 impl Made {
     /// The new notes a create or a copy made, each with the exact words it wrote.
-    pub fn notes(files: Vec<(PathBuf, String)>) -> Self {
+    pub fn notes(campaigns: &Campaigns, files: Vec<(PathBuf, String)>) -> Self {
         Self {
+            scope: campaigns
+                .active_campaign()
+                .map_or(EntryScope::Library, |c| EntryScope::Campaign(c.id, c.path)),
             files: files
                 .into_iter()
                 .map(|(path, text)| (path, None, text.into_bytes()))
@@ -4648,13 +4864,10 @@ impl Made {
         }
     }
 
-    /// A note was created from scratch. Only a campaign choice can replace a file.
-    pub fn includes_choice(&self) -> bool {
-        self.files.iter().any(|(_, before, _)| before.is_some())
-    }
-
     /// Adds the campaign file's write that a choice made (`choose_in_campaign`).
     pub fn with_choice(mut self, choice: ChoiceWrite) -> Self {
+        let (id, root) = choice.campaign;
+        self.scope = EntryScope::Choice(id, root);
         self.files
             .push((choice.path, choice.replaced, choice.written));
         self
@@ -4687,10 +4900,20 @@ impl Made {
         })
     }
 
+    pub fn belongs_to(&self, campaigns: &Campaigns) -> bool {
+        self.scope.current(campaigns)
+    }
+
     /// Takes back what it wrote, as one batch: the notes go and the campaign file gets its exact
     /// bytes back, while each file holds what it wrote; else nothing changes. `Ok(Some(words))`:
     /// done, but a folder was not confirmed. `Err`: why nothing changed, in words.
-    pub fn undo(&self) -> Result<Option<String>, String> {
+    pub fn undo(&self, campaigns: &Campaigns) -> Result<Option<String>, String> {
+        if !self.belongs_to(campaigns) {
+            return Err("The campaign changed. Nothing was undone.".into());
+        }
+        if matches!(self.scope, EntryScope::Choice(..)) {
+            campaigns.check_choice()?;
+        }
         let back: Vec<_> = self
             .files
             .iter()
@@ -4709,6 +4932,7 @@ impl Made {
 /// replaced and the exact bytes it wrote.
 #[derive(Clone, Debug)]
 pub struct ChoiceWrite {
+    campaign: (Uuid, PathBuf),
     path: PathBuf,
     replaced: Option<Vec<u8>>,
     written: Vec<u8>,

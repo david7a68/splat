@@ -385,11 +385,22 @@ pub(crate) fn render(
                     )
                 })
         });
-    let messages = v_flex()
+    let saved = kit::UndoScope::new("g-saved");
+    let undo_save = kit::on_edit(cx, |root, _: &()| {
+        if let Some(gallery) = &mut root.gallery {
+            gallery.pressed.push("undo-save");
+        }
+    });
+    let messages = saved
+        .column()
         .gap(theme::S)
         .child(
-            kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.")
-                .action(kit::Button::quiet("g-undo", "Undo")),
+            kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(kit::Undo::new(
+                &saved,
+                None,
+                kit::Button::quiet("g-undo", "Undo").name("Undo save Bridge Ambush"),
+                move |window, cx| undo_save(&(), window, cx),
+            )),
         )
         .child(
             kit::Message::new(

@@ -261,7 +261,6 @@ impl Map {
 }
 
 pub(super) struct Picker {
-    revision: Revision,
     arranging: bool,
     grid: ShownGrid,
     kind: Kind,
@@ -275,14 +274,13 @@ pub(super) struct Picker {
 }
 
 impl Picker {
-    /// Enter never covers an unrelated tile by default. Add tile starts in free space.
+    /// Enter never covers an unrelated tile by default.
     fn preferred(&self, root: &SplatRoot) -> usize {
-        if root.pages.screen.grid_search.is_none()
-            && let Some(at) = self
-                .map
-                .zones
-                .iter()
-                .position(|zone| zone.existing(root, &self.grid.grid, &self.kind).is_some())
+        if let Some(at) = self
+            .map
+            .zones
+            .iter()
+            .position(|zone| zone.existing(root, &self.grid.grid, &self.kind).is_some())
         {
             return at;
         }
@@ -298,8 +296,12 @@ impl Picker {
         self.error = None;
     }
 
-    fn selection(&self, revision: Revision) -> Result<&Zone, &str> {
-        if self.revision != revision {
+    fn current(&self, screen: &screen::DmScreen) -> bool {
+        self.grid.revision() == screen.revision()
+    }
+
+    fn selection(&self, screen: &screen::DmScreen) -> Result<&Zone, &str> {
+        if !self.current(screen) {
             return Err("The grid changed. Refresh the map and choose again.");
         }
         self.map
@@ -344,7 +346,6 @@ pub(crate) fn open(
         root.app.page == crate::Page::Screen && super::mode(root, window, cx).arranging();
     root.pages.screen.pin_selection = None;
     let mut picker = Picker {
-        revision: root.app.screen.revision(),
         arranging,
         map: Map::new(&grid.grid, zones(&grid.grid, &kind, arranging)),
         grid,
@@ -448,7 +449,7 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
     let Some(p) = root.pages.screen.placement.as_ref() else {
         return;
     };
-    let Ok(z) = p.selection(root.app.screen.revision()) else {
+    let Ok(z) = p.selection(&root.app.screen) else {
         return;
     };
     // A map can outlive the frame that opened it. A split always needs Arrange at the press.
@@ -493,7 +494,8 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
                     super::live_title(root, &kind),
                     p.grid.label(),
                 );
-                root.pages.screen.pin_selection = Some(((root.app.page, p.revision), answer));
+                root.pages.screen.pin_selection =
+                    Some(((root.app.page, p.grid.revision()), answer));
             }
             super::select_tab(root, &key, Some(tab), window, cx);
             Ok(screen::Committed::Unchanged)
@@ -537,9 +539,6 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
             }
             super::tab_changed::<()>(root, Ok(result), window, cx);
             close(root, window, cx);
-            if root.pages.screen.grid_search.is_some() {
-                super::grid_search::close_grid_search(root, window, cx);
-            }
             if root.app.page == crate::Page::Screen
                 && let Some(id) = root.app.campaigns.active_id()
             {
@@ -799,7 +798,7 @@ pub(crate) fn dialog(
                     let Some(mut p) = root.pages.screen.placement.take() else {
                         return;
                     };
-                    if root.app.screen.revision() == p.revision
+                    if p.current(&root.app.screen)
                         && let Some(grid) = root.app.screen.preview(p.grid.campaign, i)
                     {
                         p.map = Map::new(&grid.grid, zones(&grid.grid, &p.kind, p.arranging));
@@ -815,7 +814,7 @@ pub(crate) fn dialog(
         );
     }
     let titles = super::destinations(root, &p.grid.grid);
-    let selection = p.selection(root.app.screen.revision());
+    let selection = p.selection(&root.app.screen);
     let existing = selection.is_ok_and(|z| z.existing(root, &p.grid.grid, &p.kind).is_some());
     let description = selection.map_or_else(str::to_string, |z| {
         if let Some(why) = &p.error {
@@ -838,29 +837,28 @@ pub(crate) fn dialog(
         }
     });
     let mut frame = kit::Dialog::new("pin-map", "Pin to DM screen")
-            .wide(theme::LIST_MEASURE)
-            .initial_focus(p.focus.clone())
-            .child(kit::h_flex().gap(S).child(kit::text::one_line(
-                Type::Strong,
-                colors().text,
-                format!("Pin “{}” to", p.kind.title()),
-            )).child(grids))
-            .child(kit::secondary_text(if p.arranging {
-                "Arrows move. Page Up and Page Down reach every place. An edge splits the tile."
-            } else {
-                "Choose a tile for a tab or an empty space for a new tile. Use arrows or Page Up and Page Down."
-            }))
-            .child(map(root, p, &titles, window, cx))
-            .child(kit::secondary_text(description))
-            .action(
-                kit::Button::secondary("pin-cancel", if root.pages.screen.grid_search.is_some() {
-                    "Back to results"
-                } else {
-                    "Cancel"
-                })
-                    .on_click(cx.listener(|root, _, window, cx| close(root, window, cx))),
-            );
-    if p.revision != root.app.screen.revision() {
+        .wide(theme::LIST_MEASURE)
+        .initial_focus(p.focus.clone())
+        .child(
+            kit::h_flex()
+                .gap(S)
+                .child(kit::text::one_line(
+                    Type::Strong,
+                    colors().text,
+                    format!("Pin “{}” to", p.kind.title()),
+                ))
+                .child(grids),
+        )
+        .child(kit::secondary_text(
+            "Arrows move. Page Up and Page Down step through places.",
+        ))
+        .child(map(root, p, &titles, window, cx))
+        .child(kit::secondary_text(description))
+        .action(
+            kit::Button::secondary("pin-cancel", "Cancel")
+                .on_click(cx.listener(|root, _, window, cx| close(root, window, cx))),
+        );
+    if !p.current(&root.app.screen) {
         let kind = p.kind.clone();
         frame = frame.action(
             kit::Button::secondary("pin-refresh", "Refresh map").on_click(cx.listener(
@@ -900,6 +898,13 @@ pub(super) struct Drag {
     grid: screen::GridKey,
     gauge: screen::Gauge,
     zone: Option<Zone>,
+}
+
+impl Drag {
+    /// Only the layout that produced the highlight may show it or accept a drop.
+    fn matches(&self, grid: &screen::GridKey, revision: Revision, gauge: screen::Gauge) -> bool {
+        self.grid == *grid && self.revision == revision && self.gauge == gauge
+    }
 }
 
 fn dragged(root: &SplatRoot, file: &kit::drag::Entry) -> Option<Kind> {
@@ -944,8 +949,13 @@ pub(super) fn drop_area(
     }
     let g = super::gauge(root, window, cx);
     let grid = shown.grid_key();
-    let revision = root.app.screen.revision();
-    let holding = root.pages.screen.drag.as_ref();
+    let revision = shown.revision();
+    let holding = root
+        .pages
+        .screen
+        .drag
+        .as_ref()
+        .filter(|drag| drag.matches(&grid, revision, g));
     let extra = if holding.is_some() {
         g.row_height + g.gap
     } else {
@@ -974,9 +984,7 @@ pub(super) fn drop_area(
                     gauge: g,
                     zone: None,
                 });
-                state.zone = if state.revision == revision
-                    && state.grid == grid
-                    && state.gauge == g
+                state.zone = if state.matches(&shown.grid_key(), shown.revision(), g)
                     && state.file == *file
                 {
                     hit(&shown.grid, &kind, g, mouse.x.into(), mouse.y.into())
@@ -1034,9 +1042,12 @@ pub(super) fn drop_area(
                 return;
             };
             if d.file != *file
-                || d.grid != key
-                || d.revision != root.app.screen.revision()
-                || d.gauge != super::gauge(root, window, cx)
+                || !d.matches(
+                    &key,
+                    root.app.screen.revision(),
+                    super::gauge(root, window, cx),
+                )
+                || !super::tile::plays_on(root, window, cx, key.grid())
             {
                 return;
             }

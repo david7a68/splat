@@ -20,7 +20,7 @@ pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, Option<kit::title::Reload>) {
     let c = colors();
     let ready = {
         let crate::gui::SplatRoot { app, ctx, .. } = root;
@@ -34,10 +34,13 @@ pub(super) fn render(
     };
     let active = match ready {
         Ready::NoCampaign => {
-            return kit::body_text("Select a campaign first.").into_any_element();
+            return (
+                kit::body_text("Select a campaign first.").into_any_element(),
+                None,
+            );
         }
         Ready::PreviousUnsaved => {
-            return kit::v_flex()
+            let body = kit::v_flex()
                 .gap(XS)
                 .child(kit::heading(kit::Heading::Section("Unsaved package selections or repairs"), true))
                 .child(kit::body_text("The previous campaign still has pending changes. Select it again to save them, or discard and switch.",
@@ -51,6 +54,7 @@ pub(super) fn render(
                         })),
                 )
                 .into_any_element();
+            return (body, None);
         }
         Ready::Page(active) => active,
     };
@@ -78,7 +82,7 @@ pub(super) fn render(
     let (bar, rows, target) = saves(root);
     let mut pane = Pane::new("campaign-content").flush().scope(&scope).fixed();
     if let Some(bar) = &bar {
-        pane = pane.header(save_bar(bar, target == SaveTarget::Selections, &active, cx));
+        pane = pane.header(save_bar(bar, target == Some(SaveTarget::Selections), cx));
     }
     let missing_folder = matches!(active.path.try_exists(), Ok(false));
     if root.app.campaign_content.errors_are_content() {
@@ -164,7 +168,7 @@ pub(super) fn render(
                 .child(kit::body_text("Loading…")),
         );
     } else {
-        column = column.children(review(root, &active, window, cx));
+        column = column.children(review(root, window, cx));
         column = column.children(issues(root, &active, cx));
     }
     // Only the diagnostics scroll above the two lists. Save stays in the pane header.
@@ -191,12 +195,35 @@ pub(super) fn render(
     for line in footer {
         pane = pane.footer(line);
     }
-    gpui::div()
+    let body = gpui::div()
         .id("campaign-content-keys")
         .key_context("CampaignPackages")
         .size_full()
         .child(pane)
-        .into_any_element()
+        .into_any_element();
+    let reload = bar
+        .filter(|bar| bar.state().word() == crate::design::save_row::SaveWord::NoChanges)
+        .map(|bar| {
+            kit::title::Reload::new(
+                "content-reload",
+                "Read this campaign’s package choices and entries from disk again",
+                bar.reload_blocked
+                    .then_some("Save or discard your changes first."),
+                kit::clicked(cx, move |root| {
+                    let SplatRoot { app, ctx, .. } = root;
+                    if app.campaigns.active_campaign().as_ref() != Some(&active)
+                        || app.campaign_content.dirty()
+                    {
+                        return;
+                    }
+                    app.campaign_content
+                        .reload_now(ctx, &app.campaigns, &active);
+                    // Library counts links from the same files with Lookup’s index.
+                    app.lookup.check_files();
+                }),
+            )
+        });
+    (body, reload)
 }
 
 /// Add package opens Manage packages in the Library, which explains what a package is.
@@ -230,16 +257,24 @@ fn sources(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
     row
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum SaveTarget {
-    Repair(usize),
+    Repair(crate::design::text_draft::DraftId),
     Selections,
-    Nothing,
+}
+
+impl super::super::save::Form for SaveTarget {
+    fn key(&self) -> SharedString {
+        match self {
+            Self::Selections => crate::SettingsForm::Packages.key(),
+            Self::Repair(id) => format!("repair:{id:?}").into(),
+        }
+    }
 }
 
 /// Resolve the key by the visible form's identity before checking its validity.
 /// A closed repair is never a candidate. Two pending forms need focus.
-fn saves(root: &mut SplatRoot) -> (Option<SaveBar>, Vec<RepairRow>, SaveTarget) {
+fn saves(root: &mut SplatRoot) -> (Option<SaveBar>, Vec<RepairRow>, Option<SaveTarget>) {
     let open = &root.pages.campaigns.repairs_open;
     let content = &mut root.app.campaign_content;
     let bar = content.save_bar();
@@ -249,41 +284,30 @@ fn saves(root: &mut SplatRoot) -> (Option<SaveBar>, Vec<RepairRow>, SaveTarget) 
         (
             SaveTarget::Selections,
             state.discard_shown() || state.can_save(),
-            crate::SettingsForm::Packages.id(),
         )
     });
-    let repairs = rows.iter().enumerate().filter_map(|(at, row)| {
+    let repairs = rows.iter().filter_map(|row| {
         let state = row.state.as_ref()?;
-        Some((
-            SaveTarget::Repair(at),
-            state.discard_shown(),
-            row.path.as_str(),
-        ))
+        Some((SaveTarget::Repair(row.key.draft()), state.discard_shown()))
     });
-    let target = root
-        .pages
-        .save
-        .owner(selections.chain(repairs))
-        .unwrap_or(SaveTarget::Nothing);
+    let target = root.pages.save.owner(selections.chain(repairs));
     (bar, rows, target)
 }
 
-pub(super) fn save_key(root: &mut SplatRoot, active: &crate::persistence::Campaign) {
+pub(super) fn save_key(root: &mut SplatRoot) {
     let (_, rows, target) = saves(root);
     let crate::gui::SplatRoot { app, ctx, .. } = root;
     match target {
-        SaveTarget::Repair(at) => {
-            if rows[at]
-                .state
-                .as_ref()
-                .is_some_and(|state| state.can_save())
+        Some(SaveTarget::Repair(id)) => {
+            if let Some(row) = rows.iter().find(|row| row.key.draft() == id)
+                && row.state.as_ref().is_some_and(|state| state.can_save())
             {
                 app.campaign_content
-                    .save_repair(ctx, &app.campaigns, active, &rows[at].path)
+                    .save_repair(ctx, &app.campaigns, row.key);
             }
         }
-        SaveTarget::Selections => app.campaign_content.save_now(),
-        SaveTarget::Nothing => {}
+        Some(SaveTarget::Selections) => app.campaign_content.save_now(),
+        None => {}
     }
 }
 
@@ -292,7 +316,7 @@ pub(super) fn save_key(root: &mut SplatRoot, active: &crate::persistence::Campai
 fn repairs(
     root: &mut SplatRoot,
     rows: Vec<RepairRow>,
-    target: SaveTarget,
+    target: Option<SaveTarget>,
     active: &crate::persistence::Campaign,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -356,22 +380,18 @@ fn repairs(
             handle.set_caret(at, cx);
         }
         let blocked = state.save_blocked().map(str::to_owned);
-        let primary = target == SaveTarget::Repair(at)
-            && state.save_weight() == crate::design::save_row::SaveWeight::Primary;
+        let form = SaveTarget::Repair(row.key.draft());
+        let owns_save = target.as_ref() == Some(&form);
+        let primary =
+            owns_save && state.save_weight() == crate::design::save_row::SaveWeight::Primary;
         let save = Button::primary_when(primary, ("content-repair-save", at), "Save repaired note")
             .density(Density::Read)
-            .key_when(
-                "Ctrl+S",
-                target == SaveTarget::Repair(at) && state.can_save(),
-            )
+            .key_when("Ctrl+S", owns_save && state.can_save())
             .blocked(blocked);
-        let (edit_path, save_path, discard_path) =
-            (row.path.clone(), row.path.clone(), row.path.clone());
-        let (edit_active, save_active, discard_active) =
-            (active.clone(), active.clone(), active.clone());
+        let key = row.key;
         let form =
             kit::v_flex()
-                .key_context(super::super::save::scope(row.path.clone()))
+                .key_context(super::super::save::scope(form))
                 .child(kit::group_heading("Repair", 0, true))
                 .child(
                     div().h(height).child(
@@ -387,9 +407,7 @@ fn repairs(
                         .mono()
                         .fill()
                         .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
-                            root.app
-                                .campaign_content
-                                .edit_repair(&edit_active, &edit_path, words);
+                            root.app.campaign_content.edit_repair(key.draft(), words);
                         })),
                     ),
                 )
@@ -403,21 +421,14 @@ fn repairs(
                                 Button::quiet(("content-repair-discard", at), "Discard")
                                     .density(Density::Read)
                                     .on_click(kit::clicked(cx, move |root| {
-                                        root.app
-                                            .campaign_content
-                                            .discard_repair(&discard_active, &discard_path);
+                                        root.app.campaign_content.discard_repair(key);
                                     })),
                             )
                         })
                         .child(div().flex_1())
                         .child(save.on_click(kit::clicked(cx, move |root| {
                             let crate::gui::SplatRoot { app, ctx, .. } = root;
-                            app.campaign_content.save_repair(
-                                ctx,
-                                &app.campaigns,
-                                &save_active,
-                                &save_path,
-                            );
+                            app.campaign_content.save_repair(ctx, &app.campaigns, key);
                         }))),
                 );
         column = column.child(form);
@@ -428,16 +439,11 @@ fn repairs(
     Some(column.into_any_element())
 }
 
-/// The save row: the choices' state and Discard, Reload from disk, why Save waits, and
+/// The save row: the choices' state and Discard, why Save waits, and
 /// `Save selections`.
-fn save_bar(
-    bar: &SaveBar,
-    owns_key: bool,
-    active: &crate::persistence::Campaign,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn save_bar(bar: &SaveBar, owns_key: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let state = bar.state();
-    let mut row = kit::SaveRow::new(crate::SettingsForm::Packages, "Save selections", &state)
+    let row = kit::SaveRow::new(crate::SettingsForm::Packages, "Save selections", &state)
         .shared_key(owns_key)
         .on_save(kit::clicked(cx, |root| {
             root.app.campaign_content.save_now();
@@ -445,30 +451,8 @@ fn save_bar(
         .on_discard(kit::clicked(cx, |root| {
             root.app.campaign_content.discard_choices();
         }));
-    if state.word() == crate::design::save_row::SaveWord::NoChanges {
-        let reload = active.clone();
-        row = row.reload(
-            Button::quiet("content-reload", "Reload from disk")
-                .icon(icons::REFRESH)
-                .density(Density::Read)
-                .blocked(
-                    bar.reload_blocked
-                        .then_some("Save or discard your changes first."),
-                )
-                .on_click(kit::clicked(cx, move |root| {
-                    let crate::gui::SplatRoot { app, ctx, .. } = root;
-                    app.campaign_content
-                        .reload_now(ctx, &app.campaigns, &reload);
-                    // A sync can remove a member while Splat keeps focus. Library
-                    // counts missing links with Lookup’s index.
-                    app.lookup.check_files();
-                })),
-        );
-    }
     div()
-        .key_context(super::super::save::scope(
-            crate::SettingsForm::Packages.id(),
-        ))
+        .key_context(super::super::save::scope(SaveTarget::Selections))
         .child(row)
         .into_any_element()
 }
@@ -481,7 +465,7 @@ thread_local! {
 
 /// One row of the review: a box for a change that can apply, or its words and why it cannot.
 fn review_row(
-    rows: &crate::campaign_content::view::ReviewRows,
+    rows: &std::sync::Arc<crate::campaign_content::view::ReviewRows>,
     at: usize,
     entity: &gpui::Entity<SplatRoot>,
 ) -> AnyElement {
@@ -500,11 +484,11 @@ fn review_row(
             .into_any_element()
         }
         None => {
-            let (key, chosen, entity) = (row.key.clone(), row.chosen, entity.clone());
-            Checkbox::new(("content-review", at), row.words.clone(), chosen)
+            let (shown, entity) = (rows.clone(), entity.clone());
+            Checkbox::new(("content-review", at), row.words.clone(), row.chosen)
                 .on_click(move |_, _, cx| {
                     entity.update(cx, |root, cx| {
-                        root.app.campaign_content.choose_change(&key, !chosen);
+                        root.app.campaign_content.toggle_change(&shown, at);
                         cx.notify();
                     });
                 })
@@ -519,7 +503,6 @@ fn review_row(
 /// applies; while the Apply runs, its progress stands in their place.
 fn review(
     root: &mut SplatRoot,
-    active: &crate::persistence::Campaign,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
@@ -591,7 +574,6 @@ fn review(
                 ),
         );
     }
-    let applied = active.clone();
     Some(
         kit::v_flex()
             .gap(XS)
@@ -616,11 +598,8 @@ fn review(
                                 .blocked(refusal)
                                 .on_click(kit::clicked(cx, move |root| {
                                     let crate::gui::SplatRoot { app, ctx, .. } = root;
-                                    app.campaign_content.apply_changes(
-                                        ctx,
-                                        &app.campaigns,
-                                        &applied,
-                                    );
+                                    app.campaign_content
+                                        .apply_changes(ctx, &app.campaigns, &rows);
                                 })),
                         )
                         .child(kit::help(refusal.unwrap_or(
@@ -770,11 +749,11 @@ fn lists(
         },
     )
     .start_at(open)
-    .rows(
+    .row_menus(
         move |_| std::rc::Rc::clone(&index),
+        |id| id.parse().ok(),
         move |root, id| package_commands(root, campaign, id),
-    )
-    .row_menus(|id| uuid::Uuid::parse_str(id).is_ok());
+    );
     let mut items = Vec::new();
     for (at, row) in rows.iter().enumerate() {
         let module = row.id;
@@ -900,9 +879,7 @@ fn lists(
         )
     };
     kit::flex_row()
-        .key_context(super::super::save::scope(
-            crate::SettingsForm::Packages.id(),
-        ))
+        .key_context(super::super::save::scope(SaveTarget::Selections))
         .w_full()
         .flex_1()
         .min_h_0()
@@ -932,11 +909,8 @@ const NEEDED_ROW: &str = "needed";
 fn package_commands(
     root: &mut SplatRoot,
     campaign: uuid::Uuid,
-    id: &str,
+    module: uuid::Uuid,
 ) -> Vec<kit::RowCommand<SplatRoot>> {
-    let Ok(module) = id.parse::<uuid::Uuid>() else {
-        return Vec::new();
-    };
     let Some(row) = root
         .app
         .campaign_content
@@ -1152,12 +1126,10 @@ fn package_column(
             }
         },
     )
-    .rows(
+    .row_menus(
         move |_| std::rc::Rc::clone(&index),
-        |root, id| {
-            let Ok(entry) = id.parse::<uuid::Uuid>() else {
-                return Vec::new();
-            };
+        |id| id.parse().ok(),
+        |root, entry| {
             if root.app.campaign_content.entry_row(entry).is_none() {
                 return Vec::new();
             }
@@ -1170,8 +1142,7 @@ fn package_column(
                 },
             )]
         },
-    )
-    .row_menus(|id| uuid::Uuid::parse_str(id).is_ok());
+    );
     let field = search(
         root,
         id("package_entry_search", module),

@@ -72,8 +72,11 @@ impl RollSource {
         }
     }
 
-    pub fn is_sheet(&self) -> bool {
-        matches!(self.owner, Some(Owner::Sheet(_)))
+    pub fn sheet_id(&self) -> Option<Uuid> {
+        match &self.owner {
+            Some(Owner::Sheet(id)) => Some(*id),
+            _ => None,
+        }
     }
 
     /// A Run snapshot rolls for its row. Other text without a file rolls only in the rail.
@@ -87,6 +90,27 @@ impl RollSource {
     fn outcome_slot(&self, ctx: &StateContext) -> Option<Slot<Outcome>> {
         let owner = self.owner.as_ref()?;
         Some(Slot::new("roll_preview_outcome").with((ctx.get(CAMPAIGN), owner)))
+    }
+
+    fn last_outcome(&self, ctx: &StateContext) -> Option<Outcome> {
+        let mut outcome = ctx.get(self.outcome_slot(ctx)?)?;
+        // A rename keeps the roll. Announce the owner's current name.
+        for rolled in [&mut outcome.first, &mut outcome.damage]
+            .into_iter()
+            .flatten()
+        {
+            self.name.as_ref().clone_into(&mut rolled.who);
+        }
+        Some(outcome)
+    }
+
+    /// Each sheet keeps its own result even after another member rolls in the rail.
+    pub fn sheet_preview(
+        ctx: &StateContext,
+        record: &crate::character::EntitySnapshot,
+    ) -> Option<NumberPreview> {
+        let entry = Self::sheet(record);
+        entry.summary(&entry.last_outcome(ctx)?)
     }
 }
 
@@ -946,15 +970,45 @@ pub fn reroll(
     Ok((outcome, was, now))
 }
 
-/// A number has no action tile. Keep its result with the name of the entry that rolled.
+/// The rail follows the selected sheet while reviewing Party rolls. It never
+/// keeps a second copy of a character's result.
+pub enum RailPreview {
+    SelectedSheet,
+    Number(NumberPreview),
+}
+
+/// The same summary in a sheet header and in the rail.
+#[derive(Clone)]
 pub struct NumberPreview {
     pub entry: String,
     pub total: String,
     pub detail: String,
 }
 
-/// Roll once on the preview stream. An action shows its result under its tiles.
-pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
+impl RollSource {
+    fn summary(&self, outcome: &Outcome) -> Option<NumberPreview> {
+        let total = [&outcome.first, &outcome.damage]
+            .into_iter()
+            .flatten()
+            .flat_map(|roll| {
+                std::iter::once(roll.headline()).chain(
+                    roll.natural_words()
+                        .filter(|_| self.sheet_id().is_some())
+                        .map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        (!total.is_empty()).then(|| NumberPreview {
+            entry: self.name.to_string(),
+            total,
+            detail: outcome.lines().join("\n"),
+        })
+    }
+}
+
+/// A linked sheet shows every roll in its header. Other action results stay under their tiles.
+pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<RailPreview> {
     let mut random = ctx.get(PREVIEW).unwrap_or_else(|| {
         #[cfg(any(test, feature = "test-support"))]
         let seed = 20_261_110;
@@ -974,20 +1028,17 @@ pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
     );
     ctx.set(PREVIEW, random);
     let outcome = outcome.ok()?;
-    let preview = (ask.intent == Intent::Number).then(|| NumberPreview {
-        entry: ask.entry.name.to_string(),
-        total: [&outcome.first, &outcome.damage]
-            .into_iter()
-            .flatten()
-            .map(Rolled::headline)
-            .collect::<Vec<_>>()
-            .join(" · "),
-        detail: outcome.lines().join("\n"),
-    });
+    let preview = if ask.entry.sheet_id().is_some() {
+        Some(RailPreview::SelectedSheet)
+    } else if ask.intent == Intent::Number {
+        ask.entry.summary(&outcome).map(RailPreview::Number)
+    } else {
+        None
+    };
     if let Some(slot) = ask.entry.outcome_slot(ctx) {
         ctx.set(slot, outcome);
     }
-    preview.filter(|p| !p.total.is_empty())
+    preview
 }
 
 /// The run's armed action, for the tiles to mark it and say what can follow.
@@ -1380,7 +1431,10 @@ mod tests {
                 false,
                 false,
             );
-            let number = preview(&ctx, &take_ask(&ctx, None).unwrap()).unwrap();
+            let ask = take_ask(&ctx, None).unwrap();
+            let Some(RailPreview::Number(number)) = preview(&ctx, &ask) else {
+                panic!("the reader's number has a rail result");
+            };
             assert_eq!(number.entry, "Ash");
             assert_eq!(shown(&ash).as_ref(), Some(&original));
         }
@@ -1847,16 +1901,9 @@ pub mod plain {
         if roller(ctx).is_some() {
             return None;
         }
-        let mut outcome = ctx
-            .get(entry.outcome_slot(ctx)?)
+        let outcome = entry
+            .last_outcome(ctx)
             .filter(|o| links.contains(&&o.link))?;
-        // The file can keep its roll through a rename. Announce its current name.
-        for rolled in [&mut outcome.first, &mut outcome.damage]
-            .into_iter()
-            .flatten()
-        {
-            entry.name.as_ref().clone_into(&mut rolled.who);
-        }
         Some(outcome_parts(&outcome))
     }
 

@@ -112,13 +112,11 @@ pub(super) fn pane(
                         })),
                 )
                 .children(refresh.then(|| super::refresh_party(header, cx)))
-                .children(header.connect.then(|| {
-                    kit::Link::new("party-review-connect", "Connect D&D Beyond").on_click(
-                        kit::clicked(cx, |root| {
-                            root.app.party_page.wants_settings = true;
-                        }),
-                    )
-                })),
+                .children(
+                    header
+                        .connect
+                        .then(|| super::connect("party-review-connect", cx)),
+                ),
         )
         .child(kit::text(
             Type::Section,

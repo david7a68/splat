@@ -98,7 +98,7 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
             .into(),
         ),
         icons::OPEN_OUT,
-        "Back to fight",
+        crate::encounters::BACK_TO_FIGHT,
     )
     .hint("Back to fight (Enter)")
     .on_click(super::super::tile::on(

@@ -4186,14 +4186,14 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        // The row the last result matched, kept with it (`roll_table::settle_roll`).
-        let matched = table
+        // One result supplies the row highlight, displayed words and available actions.
+        let result = table
             .roll()
             .and_then(Result::ok)
             .zip(table.control)
             .zip(self.ctx.as_ref())
             .and_then(|((rolls, control), ctx)| {
-                crate::roll_table::matched_in(ctx, self.roll_reader(control), &rolls.marker.key)
+                crate::roll_table::result_in(ctx, self.roll_reader(control), &rolls.marker.key)
             });
         let recorder = self.recorder(at);
         let mut block = v_flex()
@@ -4212,7 +4212,7 @@ impl Draw {
                     (self.part(Part::Table(at)), at),
                     table,
                     laid,
-                    matched,
+                    result.as_ref().and_then(crate::roll_table::RollResult::row),
                     recorder.as_ref().zip(self.source_of(at)),
                     (self.table_editor.as_ref(), area, self.spelling.is_some()),
                     (window, cx),
@@ -4223,14 +4223,8 @@ impl Draw {
         // (`parse::Controls::at`).
         match (table.roll(), table.control) {
             (Some(Ok(rolls)), Some(control)) => {
-                block = block.child(self.roll_control(
-                    at,
-                    table,
-                    (rolls, control),
-                    matched.is_some(),
-                    window,
-                    cx,
-                ));
+                block =
+                    block.child(self.roll_control(at, table, (rolls, control), result, window, cx));
             }
             (Some(Err(error)), _) => block = block.child(warning(error)),
             _ => {}
@@ -4252,7 +4246,7 @@ impl Draw {
         at: usize,
         table: &parse::Table,
         (rolls, control): (&parse::Rolls, Control),
-        rolled: bool,
+        result: Option<crate::roll_table::RollResult>,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -4305,10 +4299,6 @@ impl Draw {
                 }
             }
         };
-        let result = self
-            .ctx
-            .as_ref()
-            .and_then(|ctx| crate::roll_table::result_in(ctx, reader, &marker.key));
         // Where the keyboard is among its controls: the row that holds it stays drawn.
         self.report_stop_row(at);
         let roll_focus = self.focus_of(id, window, cx);
@@ -4342,44 +4332,48 @@ impl Draw {
                         on_table(crate::roll_table::TableAct::Mark(request), window, cx);
                     })
             });
-        let result_acts = result.as_ref().filter(|_| rolled).map(|result| {
-            let words = result.clone();
-            let copied = self
-                .kept
-                .read(cx)
-                .copied_roll
-                .as_ref()
-                .and_then(super::Copied::owner)
-                .is_some_and(|(owner, copied)| *owner == id && copied == result);
-            let kept = self.kept.clone();
-            let copy = super::Button::quiet(
-                self.part(Part::Copy(id)),
-                if copied { "Copied" } else { "Copy" },
-            )
-            .reserve_label("Copied")
-            .density(Density::Read)
-            .name(format!(
-                "Copy the roll on {}",
-                crate::design::reader::human_label(&marker.key)
-            ))
-            .on_click(move |_, window, cx| {
-                let receipt = super::Copied::write((id, words.clone()), words.clone(), window, cx);
-                kept.update(cx, |kept, _| kept.copied_roll = Some(receipt));
+        let result_acts = result
+            .as_ref()
+            .and_then(crate::roll_table::RollResult::matched)
+            .map(|result| {
+                let words = result.words().to_owned();
+                let copied = self
+                    .kept
+                    .read(cx)
+                    .copied_roll
+                    .as_ref()
+                    .and_then(super::Copied::owner)
+                    .is_some_and(|(owner, copied)| *owner == id && copied == result.words());
+                let kept = self.kept.clone();
+                let copy = super::Button::quiet(
+                    self.part(Part::Copy(id)),
+                    if copied { "Copied" } else { "Copy" },
+                )
+                .reserve_label("Copied")
+                .density(Density::Read)
+                .name(format!(
+                    "Copy the roll on {}",
+                    crate::design::reader::human_label(&marker.key)
+                ))
+                .on_click(move |_, window, cx| {
+                    let receipt =
+                        super::Copied::write((id, words.clone()), words.clone(), window, cx);
+                    kept.update(cx, |kept, _| kept.copied_roll = Some(receipt));
+                });
+                let log = self.on_table.clone().map(|on_table| {
+                    let roll = result.clone();
+                    super::Button::quiet(self.part(Part::Log(id)), "Add to Log")
+                        .density(Density::Read)
+                        .name(format!(
+                            "Add the roll on {} to the Log",
+                            crate::design::reader::human_label(&marker.key)
+                        ))
+                        .on_click(move |_, window, cx| {
+                            on_table(crate::roll_table::TableAct::Log(roll.clone()), window, cx);
+                        })
+                });
+                (copy, log)
             });
-            let log = self.on_table.clone().map(|on_table| {
-                let words = result.clone();
-                super::Button::quiet(self.part(Part::Log(id)), "Add to Log")
-                    .density(Density::Read)
-                    .name(format!(
-                        "Add the roll on {} to the Log",
-                        crate::design::reader::human_label(&marker.key)
-                    ))
-                    .on_click(move |_, window, cx| {
-                        on_table(crate::roll_table::TableAct::Log(words.clone()), window, cx);
-                    })
-            });
-            (copy, log)
-        });
         // `S` under the table's last rule, so the buttons do not touch it.
         v_flex()
             .pt(S)
@@ -4452,6 +4446,7 @@ impl Draw {
                         })
                     })
                     .children(result.map(|result| {
+                        let result = result.into_words();
                         let words = format!("{ROLL_RESULT}: {result}");
                         // Shrink long results for the actions, keep Copy next to short ones.
                         super::target(

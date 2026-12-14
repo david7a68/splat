@@ -3,6 +3,7 @@
 #[path = "inventory/wire.rs"]
 mod wire;
 
+use crate::design::memo::{Changed, Revised, Revision};
 use crate::{auth::Session, party_sync::Reader, state_context::StateContext};
 use splat_content::matching::{NameList, Shown};
 use std::{
@@ -308,10 +309,10 @@ pub enum Pane {
     Closed,
     Items,
     Catalog,
-    Confirm(Review),
-    Adjust(Review),
+    Confirm(Revised<Review>),
+    Adjust(Revised<Review>),
     /// Back to the roster hides a proposed count without submitting or cancelling it.
-    Paused(Review),
+    Paused(Revised<Review>),
 }
 
 /// Keep bad input with the proposal. A hidden stack cannot leave a valid
@@ -321,12 +322,15 @@ pub struct Review {
     pub rejected: Option<String>,
 }
 
-impl From<Change> for Review {
+/// A button keeps the version it displayed, including the count and destination.
+pub struct InventorySend(Revision);
+
+impl From<Change> for Revised<Review> {
     fn from(change: Change) -> Self {
-        Self {
+        Self::new(Review {
             change: Arc::new(change),
             rejected: None,
-        }
+        })
     }
 }
 
@@ -354,6 +358,28 @@ impl Inventory {
         &self.pane
     }
 
+    fn valid_review(&self) -> Option<&Revised<Review>> {
+        let (Pane::Confirm(review) | Pane::Adjust(review)) = &self.pane else {
+            return None;
+        };
+        review.rejected.is_none().then_some(review)
+    }
+
+    pub fn proposal(&self) -> Option<InventorySend> {
+        Some(InventorySend(self.valid_review()?.revision()))
+    }
+
+    fn take_proposal(&mut self, shown: &InventorySend, character: u64) -> Option<Request> {
+        let current = self.valid_review()?;
+        if current.revision() != shown.0 {
+            return None;
+        }
+        let request = Request::Send(character, current.change.clone());
+        self.cancel();
+        self.result = None;
+        Some(request)
+    }
+
     pub fn open(&self) -> bool {
         !matches!(self.pane, Pane::Closed | Pane::Paused(_))
     }
@@ -365,10 +391,12 @@ impl Inventory {
         }
     }
 
+    /// A roster click or history step may return to a pane that is still open.
     pub fn resume(&mut self) {
         match std::mem::take(&mut self.pane) {
-            Pane::Adjust(review) | Pane::Paused(review) => self.pane = Pane::Adjust(review),
-            _ => self.show(Pane::Items),
+            Pane::Closed => self.show(Pane::Items),
+            Pane::Paused(review) => self.pane = Pane::Adjust(review),
+            open => self.pane = open,
         }
     }
 
@@ -377,7 +405,13 @@ impl Inventory {
             || matches!(&self.pane, Pane::Confirm(review) if matches!(*review.change, Change::Add(..)))
     }
 
-    pub fn show(&mut self, pane: Pane) {
+    pub fn leave_catalog(&mut self) {
+        if matches!(self.pane, Pane::Catalog) {
+            self.show(Pane::Items);
+        }
+    }
+
+    fn show(&mut self, pane: Pane) {
         self.pane = pane;
         self.catalog_query.clear();
         self.catalog_bag = None;
@@ -388,7 +422,12 @@ impl Inventory {
     }
 
     pub fn confirm(&mut self, change: Change) {
-        self.pane = Pane::Confirm(change.into());
+        if matches!(
+            (&self.pane, &change),
+            (Pane::Items, Change::Remove(..)) | (Pane::Catalog, Change::Add(..))
+        ) {
+            self.pane = Pane::Confirm(change.into());
+        }
     }
 
     pub fn adjustment(&self) -> Option<(&Item, u32)> {
@@ -414,16 +453,17 @@ impl Inventory {
         if !matches!(self.pane, Pane::Items | Pane::Adjust(_)) || !item.can_adjust() {
             return;
         }
-        let original = self
-            .adjustment()
-            .filter(|(original, _)| original.id == item.id)
-            .map_or(item, |(original, _)| original.clone());
+        let original = match self.adjustment() {
+            Some((original, _)) if original.id == item.id => original.clone(),
+            Some(_) => return,
+            None => item,
+        };
         let quantity = original.quantity;
         self.pane = match amount {
-            Err(words) => Pane::Adjust(Review {
+            Err(words) => Pane::Adjust(Revised::new(Review {
                 change: Change::Set(original, quantity).into(),
                 rejected: Some(words.clone()),
-            }),
+            })),
             Ok(target) if *target == i64::from(quantity) => Pane::Items,
             Ok(0) => Pane::Adjust(Change::Remove(original, quantity).into()),
             Ok(target) => {
@@ -440,7 +480,10 @@ impl Inventory {
             Ok(n) => self.set_quantity(*n as u32),
             Err(words) => {
                 if let Pane::Confirm(review) = &mut self.pane {
-                    review.rejected = Some(words.clone());
+                    review.revise(|review| {
+                        let previous = review.rejected.replace(words.clone());
+                        Changed::from(previous.as_ref() != Some(words))
+                    });
                 }
             }
         }
@@ -463,12 +506,17 @@ impl Inventory {
 
     pub fn set_quantity(&mut self, quantity: u32) {
         if let Pane::Confirm(review) = &mut self.pane {
-            review.rejected = None;
-            let change = &mut review.change;
-            let quantity = quantity.clamp(1, change.limit());
-            match Arc::make_mut(change) {
-                Change::Add(_, n, _) | Change::Remove(_, n) | Change::Set(_, n) => *n = quantity,
-            }
+            review.revise(|review| {
+                let quantity = quantity.clamp(1, review.change.limit());
+                let changed =
+                    review.rejected.take().is_some() || quantity != review.change.quantity();
+                match Arc::make_mut(&mut review.change) {
+                    Change::Add(_, n, _) | Change::Remove(_, n) | Change::Set(_, n) => {
+                        *n = quantity
+                    }
+                }
+                Changed::from(changed)
+            });
         }
     }
 
@@ -550,10 +598,15 @@ impl Inventory {
     }
 
     pub fn destination(&mut self, bag: Option<Bag>) {
-        if let Pane::Confirm(review) = &mut self.pane
-            && let Change::Add(_, _, selected) = Arc::make_mut(&mut review.change)
-        {
-            *selected = bag;
+        if let Pane::Confirm(review) = &mut self.pane {
+            review.revise(|review| {
+                let Change::Add(_, _, selected) = Arc::make_mut(&mut review.change) else {
+                    return Changed::No;
+                };
+                let changed = *selected != bag;
+                *selected = bag;
+                Changed::from(changed)
+            });
         }
     }
 
@@ -718,34 +771,35 @@ impl Reader {
         )
     }
 
-    pub fn open_catalog(&mut self, session: Session, ctx: &StateContext, bag: Option<Bag>) {
-        if self.inventory_blocked().is_some() {
-            return;
+    pub fn open_catalog(&mut self, session: Session, ctx: &StateContext, bag: Option<Bag>) -> bool {
+        if !matches!(self.inventory.pane(), Pane::Items) || self.inventory_blocked().is_some() {
+            return false;
         }
         self.inventory.show(Pane::Catalog);
         self.inventory.catalog_bag = bag;
         if self.inventory.catalog.is_none() && !self.inventory.refreshing() {
             self.request_inventory(session, ctx, Request::Catalog);
         }
+        true
     }
 
-    pub fn send_inventory(&mut self, session: Session, ctx: &StateContext) {
+    pub fn send_inventory(
+        &mut self,
+        shown: &InventorySend,
+        session: Session,
+        ctx: &StateContext,
+    ) -> bool {
         if self.inventory.pending.is_some() || self.inventory_blocked().is_some() {
-            return;
+            return false;
         }
         let Some(character) = self.inventory_character() else {
-            return;
+            return false;
         };
-        let (Pane::Confirm(review) | Pane::Adjust(review)) = self.inventory.pane() else {
-            return;
+        let Some(request) = self.inventory.take_proposal(shown, character) else {
+            return false;
         };
-        if review.rejected.is_some() {
-            return;
-        }
-        let request = Request::Send(character, review.change.clone());
-        self.inventory.cancel();
-        self.inventory.result = None;
         self.request_inventory(session, ctx, request);
+        true
     }
 
     pub(crate) fn tick_inventory(&mut self, session: &Session, ctx: &StateContext) {
@@ -967,7 +1021,7 @@ mod tests {
         let rope = shop.catalog().unwrap()[2].clone();
         let add = Change::Add(rope.clone(), 1, Some(bag.clone()));
         assert!(add.allowed(&before));
-        shop.write(1, &Change::Add(rope, 1, None)).unwrap();
+        shop.write(1, &Change::Add(rope.clone(), 1, None)).unwrap();
         let wrong = shop.read().unwrap();
         assert!(
             !add.confirmed(&before, &wrong, &[]),
@@ -987,6 +1041,21 @@ mod tests {
         inv.toggle(202);
         inv.filter("Chalk");
         inv.show(Pane::Catalog);
+        inv.confirm(Change::Add(rope, 1, None));
+        let loose = inv.proposal().unwrap();
+        inv.destination(Some(bag.clone()));
+        assert!(inv.take_proposal(&loose, 1).is_none());
+        let single = inv.proposal().unwrap();
+        inv.review_quantity(&Err("11".into()));
+        assert!(inv.take_proposal(&single, 1).is_none());
+        inv.set_quantity(2);
+        assert!(inv.take_proposal(&single, 1).is_none());
+        let pair = inv.proposal().unwrap();
+        assert!(
+            matches!(inv.take_proposal(&pair, 1), Some(Request::Send(_, change))
+            if change.quantity() == 2 && change.location() == Some(&bag))
+        );
+        assert!(inv.take_proposal(&pair, 1).is_none());
         inv.pending = Some(Pending {
             task: send,
             rx: mpsc::channel().1,
@@ -1013,6 +1082,12 @@ mod tests {
         inv.adjust(rope.clone(), rope.quantity);
         assert!(matches!(inv.pane(), Pane::Items), "no change to send");
         inv.adjust(rope.clone(), 7);
+        // A stale stepper, menu or Back action cannot replace a pending count.
+        let other = before.iter().find(|i| i.id == 11).unwrap();
+        inv.adjust(other.clone(), 9);
+        inv.confirm(Change::Remove(other.clone(), 1));
+        inv.leave_catalog();
+        assert_eq!(inv.adjustment(), Some((rope, 7)));
         inv.toggle(201);
         inv.filter("Chalk");
         assert_eq!(

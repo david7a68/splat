@@ -4406,6 +4406,14 @@ pub enum Host {
     Arranged,
 }
 
+/// The front view owns both history keys, even when only Back is available.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HistoryOwner {
+    Trackers,
+    Choice,
+    Reader,
+}
+
 enum WaitingFor {
     Id(Uuid),
     Search,
@@ -4452,7 +4460,6 @@ pub struct Lookup {
     next: Changed,
     error: Option<String>,
     scope: Option<(Option<Uuid>, Vec<Uuid>)>,
-    matches: Option<Matches>,
     current: Option<usize>,
     /// What the DM wrote, from the folder read and the open draft. Each change is a new revision,
     /// which a view of a found note keys what it makes from the words by.
@@ -4636,7 +4643,7 @@ impl Lookup {
 
     #[cfg(any(test, feature = "test-support"))]
     fn read_in_flight(&self) -> bool {
-        self.pending.is_some() || self.checking.is_some() || self.query.pending.is_some()
+        self.pending.is_some() || self.checking.is_some() || self.search_pending()
     }
 
     /// Block until the index read and the files check in flight have their results (their
@@ -4645,8 +4652,9 @@ impl Lookup {
     /// counts: when it lands late and finds a change, every page reads again (`files_changed`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) -> bool {
-        if let Some(job) = &mut self.query.pending {
-            crate::state_context::wait_for_answer(&mut job.answer);
+        if let panel_view::search_words::SearchState::Pending { answer, .. } = &mut self.query.state
+        {
+            crate::state_context::wait_for_answer(answer);
         }
         if let Some(checking) = &mut self.checking {
             crate::state_context::wait_for_answer(checking);
@@ -4722,7 +4730,7 @@ impl Lookup {
                             // A link's choice names places in the old index.
                             self.reader.drop_choice();
                             self.index = Some(Arc::new(index));
-                            self.matches = None;
+                            self.restart_search();
                             self.error = None;
                             // A read started before New or Save may finish just as the
                             // new read is queued. Only the latter can open the new file.
@@ -4833,7 +4841,6 @@ impl Lookup {
             notes: written.into_iter().collect(),
             search: Default::default(),
         }));
-        self.matches = None;
         self.reading_written = reading.and_then(|place| self.written_at.get(&place).copied());
         self.restart_search();
     }
@@ -4869,7 +4876,6 @@ impl Lookup {
                 design::memo::Changed::No
             }
         });
-        self.matches = None;
         self.restart_search();
         true
     }
@@ -4959,10 +4965,12 @@ impl Lookup {
     /// Lookup's one transition out of a view or a campaign: it ends what the old one held for
     /// the card (`HeldNpc`): its Undos for another view, a Discard's Undo of another campaign.
     fn transition(&mut self, to: Transition) {
-        self.cancel_pending_navigation();
         self.tracker_focus = None;
         match to {
-            Transition::View => self.held.card_closed(),
+            Transition::View => {
+                self.cancel_pending_navigation();
+                self.held.card_closed();
+            }
             Transition::Campaign(campaign) => {
                 self.held.campaign_changed(campaign);
                 if self.scope.is_some() {
@@ -4971,7 +4979,6 @@ impl Lookup {
                     self.index = None;
                     self.error = None;
                     self.waiting_for = None;
-                    self.matches = None;
                     self.query.clear();
                     self.trail = Trail::default();
                     self.current = None;
@@ -5096,22 +5103,22 @@ impl Lookup {
     }
 
     fn cancel_pending_navigation(&mut self) {
-        if matches!(
-            self.waiting_for,
-            Some(WaitingFor::Link(..) | WaitingFor::Search)
-        ) {
-            self.waiting_for = None;
-        }
+        self.waiting_for = None;
     }
 
     fn finish_waiting(&mut self) {
         match self.waiting_for.take() {
             Some(WaitingFor::Id(id)) => {
-                self.current = self.index.as_ref().and_then(|index| index.position(id));
-                self.generated_shown = false;
-                self.transition(Transition::View);
+                if let Some(at) = self.index.as_ref().and_then(|index| index.position(id))
+                    && self.showing() != Showing::Entry(at)
+                {
+                    self.show_now(Landing::Entry(at));
+                }
             }
-            Some(WaitingFor::Search) if self.drawn() => self.show_query_matches(),
+            Some(WaitingFor::Search) if self.drawn() => {
+                self.waiting_for = Some(WaitingFor::Search);
+                self.refresh_matches();
+            }
             Some(WaitingFor::Link(link, visit)) if self.drawn() => {
                 self.follow_pending(&link, visit);
             }
@@ -5161,6 +5168,7 @@ impl Lookup {
                     ids.iter().filter_map(|&id| index.position(id)).collect();
                 self.show();
                 self.leave_trackers();
+                self.cancel_pending_navigation();
                 self.reader.choose_link(positions, words);
             }
             card::Destination::Timeline(id) => self.reader.open_timeline = Some(id.clone()),
@@ -5362,20 +5370,38 @@ impl Lookup {
         }
     }
 
+    fn history_owner(&self) -> HistoryOwner {
+        if self.on_trackers() {
+            HistoryOwner::Trackers
+        } else if self.showing() == Showing::Choice {
+            HistoryOwner::Choice
+        } else {
+            HistoryOwner::Reader
+        }
+    }
+
+    /// Only the reader can hand Back to the tab from which its link was opened.
+    pub fn can_return_to_tab(&self) -> bool {
+        self.history_owner() == HistoryOwner::Reader
+    }
+
+    pub fn can_step(&self, step: Step) -> bool {
+        match self.history_owner() {
+            HistoryOwner::Trackers => step == Step::Back && self.holds_something(),
+            HistoryOwner::Choice => step == Step::Back,
+            HistoryOwner::Reader => self.trail.peek(step).is_some(),
+        }
+    }
+
     /// With nothing that way, nothing changes, so a stray press keeps a written note open.
     fn step(&mut self, step: Step) {
-        // Beside Trackers, Back returns to the entry that Lookup held.
-        if self.on_trackers() {
-            if step == Step::Back && self.holds_something() {
-                self.back_from_trackers();
-            }
+        if !self.can_step(step) {
             return;
         }
-        if !self.reader.link_choices().is_empty() {
-            if step == Step::Back {
-                self.reader.drop_choice();
-            }
-            return;
+        match self.history_owner() {
+            HistoryOwner::Trackers => return self.back_from_trackers(),
+            HistoryOwner::Choice => return self.reader.drop_choice(),
+            HistoryOwner::Reader => {}
         }
         match self.trail.peek(step).map(|visit| &visit.shown) {
             // The rule stays under Trackers, as on Ctrl+T. Consume just the
@@ -5383,6 +5409,7 @@ impl Lookup {
             Some(Shown::Tracker(note, key)) => {
                 self.tracker_focus = Some((*note, key.clone()));
                 let _ = self.trail.go(step, None, |_| Some(()));
+                self.cancel_pending_navigation();
                 self.view = View::TrackersOverLookup;
                 return;
             }
@@ -5398,7 +5425,6 @@ impl Lookup {
             self.typed_shown = false;
             self.land(landing);
             self.passage = visit.passage;
-            self.matches = None;
             self.selected = visit.selected;
             self.results_open = self.selected.as_ref().is_some_and(|row| row.open);
             let query = self
@@ -5436,10 +5462,6 @@ impl Lookup {
         self.cancel_pending_navigation();
         self.selected = None;
         self.highlight = None;
-        // Back or another explicit choice wins over a pending search.
-        if let Some(job) = &mut self.query.pending {
-            job.open_best = false;
-        }
         self.reader.drop_choice();
         match landing {
             Landing::Entry(position) => {
@@ -5584,7 +5606,7 @@ fn typed_name(typed: &str) -> String {
 
 /// The World page's words for using the campaign's own names. The marker itself is copied, not
 /// shown, because the DM types it in another program.
-pub const OWN_NAMES_HELP: &str = "Built-in names. To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
+pub const OWN_NAMES_HELP: &str = "To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
 /// The exact line that marks a table of names, for `Copy the marker`.
 pub(crate) const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
 pub const COPY_MARKER: &str = "Copy the marker";
@@ -5896,6 +5918,12 @@ mod tests {
         assert!(lookup.held.is_held());
         lookup.step(Step::Back);
         assert_eq!(lookup.showing(), Showing::Generated);
+        lookup.reader.choose_link(vec![0, 1], "Twin");
+        assert!(!lookup.generated_on_screen());
+        assert!(!lookup.can_step(Step::Forward));
+        assert!(!lookup.can_return_to_tab());
+        lookup.step(Step::Back);
+        assert!(lookup.generated_on_screen());
         lookup.step(Step::Forward);
         // The entry on screen, chosen again, is no new step.
         let index = lookup.index.clone().unwrap();
@@ -5987,7 +6015,6 @@ mod tests {
         let a = (0..index.items.len()).find(|&at| at != b).unwrap();
         lookup.index = Some(index);
         lookup.query.clear();
-        lookup.matches = None;
         lookup.navigate(a);
         lookup.navigate(b);
         lookup.library_draft = true;
@@ -6042,7 +6069,6 @@ mod tests {
             },
         ]);
         lookup.query.clear();
-        lookup.matches = None;
         lookup.navigate(a);
         lookup.navigate(b);
         for typed in ["qorvax", "qorvax landing"] {
@@ -6078,10 +6104,16 @@ mod tests {
         assert!(lookup.result_row(0).unwrap().selected);
         assert_eq!(lookup.showing(), Showing::Written(1));
         lookup.take_keyboard();
+        let previous = lookup.results();
         lookup.set_query("fire");
         assert!(lookup.result_count() > 2);
-        lookup.arrow_to(1);
-        lookup.arrow_to(2);
+        assert!(
+            !previous.open(&mut lookup, 0),
+            "an old click cannot open a new row"
+        );
+        let results = lookup.results();
+        results.preview(&mut lookup, 1);
+        results.preview(&mut lookup, 2);
         let chosen = lookup.showing();
         lookup.step(Step::Back);
         assert_eq!(lookup.showing(), Showing::Written(1));
@@ -7697,12 +7729,9 @@ mod tests {
         .unwrap();
         second.index = Some(Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()));
         second.show_card();
-        for all in [false, true] {
-            if all {
-                second.generate();
-            } else {
-                second.reroll_generated(crate::npc_generator::Part::Name);
-            }
+        use crate::npc_generator::{Part, Reroll};
+        for action in [Reroll::Part(Part::Name), Reroll::All] {
+            second.reroll_generated(action);
             assert_eq!(second.generator_facts().0, ["npc-name: New Tables.md"]);
             second.undo_reroll_generated();
             assert_eq!(second.generated(), Some(&npc));
@@ -8857,12 +8886,22 @@ mod tests {
                 // but must still open the best match in the new snapshot.
                 panel.set_query("old mill");
                 panel.index = Some(Arc::new(panel.index.as_ref().unwrap().copy_for_change()));
-                panel.matches = None;
                 panel.finish_search();
                 assert!(panel.busy(), "the pending query follows a file refresh");
                 panel.wait_for_load();
                 panel.finish_search();
                 assert_eq!(panel.current, Some(at));
+                panel.set_query("zzzxqnomatch");
+                assert!(panel.search_pending());
+                panel.show();
+                panel.close();
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(
+                    panel.current,
+                    Some(at),
+                    "a closed search cannot move the reader"
+                );
                 panel.set_query("mill");
                 panel.clear_search();
                 assert!(!panel.busy());

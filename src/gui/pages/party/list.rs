@@ -104,10 +104,7 @@ pub(super) fn list(
     let selected = party
         .selected_sheet()
         .filter(|_| !root.app.inventory_selected());
-    let sources = party
-        .tonight
-        .as_ref()
-        .is_some_and(|carry| !carry.values.is_empty());
+    let sources = party.tonight().is_some_and(|session| session.has_fights());
     let mut rows = Vec::new();
     let connected = root.app.settings.campaign_session().1.is_some();
     for member in &reader.members {
@@ -147,11 +144,6 @@ pub(super) fn list(
                     )))
                 }
                 SyncState::Matching | SyncState::Off => None,
-                SyncState::NotSent => Some(kit::Status::new(
-                    icons::DRAFT,
-                    splat_party::combat_sync::UNSENT_SHEET_CHANGES,
-                    c.document.unsaved,
-                )),
                 _ => Some(kit::Status::of(&crate::encounter_run::view::sync_status(
                     state,
                 ))),
@@ -312,8 +304,7 @@ pub(super) fn list(
         },
     )
     .start_at(open)
-    .rows(move |_| index.clone(), commands)
-    .row_menus(|id| uuid::Uuid::parse_str(id).is_ok());
+    .row_menus(move |_| index.clone(), |id| id.parse().ok(), commands);
     // History and a jump from another page open a sheet without clicking its row.
     // Set its keyboard position by id before the first arrow, just as a row press does.
     if root.app.party_sheet_open
@@ -360,7 +351,7 @@ pub(super) fn list(
                     Some(if linked && menu_width > px(0.) {
                         div().pr(menu_width).child(row).into_any_element()
                     } else {
-                        row
+                        row.into_any_element()
                     })
                 })
                 .collect::<Vec<_>>()
@@ -379,13 +370,10 @@ pub(super) fn list(
 /// What member `id` offers from its row's keys and its menu: Delete, for a member made by hand,
 /// with its Undo under the page (`ByHand::delete`). It waits while that member's form has
 /// unsaved values. A linked member's note belongs to the sync: it has none.
-fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
+fn commands(root: &mut SplatRoot, id: uuid::Uuid) -> Vec<kit::RowCommand<SplatRoot>> {
     use splat_party::members::{FormOf, SAVE_OR_DISCARD};
     let by_hand = &root.app.party.by_hand;
-    let Some(member) = uuid::Uuid::parse_str(id)
-        .ok()
-        .and_then(|id| by_hand.member(id))
-    else {
+    let Some(member) = by_hand.member(id) else {
         return Vec::new();
     };
     let id = member.id;
@@ -439,13 +427,13 @@ fn row_height(wide: bool, sources: bool) -> Pixels {
         }
 }
 
-/// One member's row, with its rule under it.
+/// One member occupies exactly one list row, like the inventory.
 fn row(
     data: RowData,
     wide: bool,
     (keys, at): (&kit::Keys<SplatRoot>, usize),
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> Row {
     let c = colors();
     let RowData {
         id,
@@ -469,7 +457,7 @@ fn row(
         .iter()
         .zip(COMPARE)
         .skip(1)
-        .filter(|(value, _)| !matches!(value.as_str(), "—" | "?"))
+        .filter(|(value, _)| value.as_str() != "—")
         .map(|(value, (word, _))| format!("{word} {value}"))
         .collect::<Vec<_>>()
         .join(" · ");
@@ -565,17 +553,7 @@ fn row(
             compare
                 .into_iter()
                 .take(if wide { 3 } else { 1 })
-                .map(|value| {
-                    stat(kit::text(
-                        Type::Numeral,
-                        c.muted,
-                        if value == "?" {
-                            "—".to_owned()
-                        } else {
-                            value
-                        },
-                    ))
-                }),
+                .map(|value| stat(kit::text(Type::Numeral, c.muted, value))),
         );
     // The detail line runs under all numbers, so a long detail ("Bloodied · Poisoned") is whole.
     let detail_name = format!("{member_name} detail");
@@ -605,7 +583,7 @@ fn row(
         .child(readout)
         .child(kit::hp::bar(hp, max_hp, temp, px(86.0)));
     let element = ElementId::Name(SharedString::from(format!("party-member-{id}")));
-    let row = Row::new(element, name)
+    Row::new(element, name)
         .height(row_height(wide, source.is_some()))
         .listed(keys.listed())
         .selected(selected)
@@ -641,10 +619,5 @@ fn row(
                 .when(!wide && has_words, |column| {
                     column.child(extra.overflow_hidden())
                 }),
-        );
-    div()
-        .border_b(crate::gui::theme::HAIRLINE_WIDTH)
-        .border_color(c.hairline)
-        .child(row)
-        .into_any_element()
+        )
 }

@@ -24,7 +24,7 @@ pub struct CreatureView {
     /// (`copy_dialog::name_taken_warning`).
     pub name_warning: Option<String>,
     /// The save row's word (`DraftState`): its icon, words and colour.
-    pub state: (String, String, crate::design::Color),
+    pub state: crate::design::save_row::SaveWord,
     /// Why Save waits (`Nothing to save` while unchanged).
     pub save_blocked: Option<String>,
     /// Whether to use the primary weight when this pane owns Save.
@@ -162,9 +162,8 @@ impl Encounters {
         if matches!(&copy_of, Some((_, CopyTarget::Choose))) {
             state = state.waits("Choose where to put the copy first.");
         }
-        let status = state.status();
         Some(CreatureView {
-            state: (status.icon.to_owned(), status.word.to_owned(), status.color),
+            state: state.word(),
             save_blocked: state.save_blocked().map(str::to_owned),
             save_primary: matches!(state.save_weight(), design::save_row::SaveWeight::Primary),
             discard: state.discard_shown(),
@@ -304,9 +303,10 @@ impl Encounters {
         let Some(draft) = self.draft.as_ref() else {
             return 0;
         };
-        let Some(slot) = draft.setup.roster.iter().find(|slot| slot.key == key) else {
+        let Some(index) = draft.slot_index(key) else {
             return 0;
         };
+        let slot = &draft.setup.roster[index];
         draft
             .setup
             .roster
@@ -326,7 +326,7 @@ impl Encounters {
         let (Some(snapshot), Some(draft)) = (snapshot.as_ref(), draft.as_mut()) else {
             return;
         };
-        let Some(selected) = draft.setup.roster.iter().position(|slot| slot.key == key) else {
+        let Some(selected) = draft.slot_index(key) else {
             return;
         };
         draft.replace_missing(selected, creature, all, snapshot);

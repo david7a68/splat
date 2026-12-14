@@ -1243,6 +1243,18 @@ pub struct StartFight {
     pub npc: bool,
 }
 
+impl StartFight {
+    /// A reader can add immediately only when the stat block is known.
+    /// Otherwise the NPC needs the join form before anything changes.
+    pub fn addition(&self, entry: Uuid) -> Option<AddToFight> {
+        Some(AddToFight {
+            entry,
+            stat_block: self.creature?,
+            npc: self.npc,
+        })
+    }
+}
+
 /// Whether a Lookup item is a World entry: a world note, or a note of kind `world`.
 pub fn is_world(item: &Item) -> bool {
     item.entry.kind == "world" || item.is_world_note()
@@ -3703,7 +3715,7 @@ pub struct Reader {
 
 /// A reader's `Add to fight`: what joins the open run, by the run's own add
 /// (`Run::add_entry_to_fight`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AddToFight {
     /// The entry on show, a creature or an NPC: a refusal is its own.
     pub entry: Uuid,

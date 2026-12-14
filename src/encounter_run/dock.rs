@@ -140,7 +140,7 @@ impl Amount {
 
 impl Act {
     /// This act by this amount on one row.
-    pub fn command(self, run: &Run, index: usize, amount: i64) -> Command {
+    pub(super) fn command(self, run: &Run, index: usize, amount: i64) -> Command {
         match self {
             Self::Damage => Command::Damage(index, amount),
             Self::Heal => Command::Heal(index, amount),

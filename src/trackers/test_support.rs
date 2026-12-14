@@ -1,18 +1,19 @@
 use super::*;
 
 impl Trackers {
-    /// Choose the row's menu action, as drawn at this revision.
-    pub fn remove(&mut self, note: Uuid, drawn: &Entry) {
-        self.remove_shown(note, &self.deletion(drawn));
-    }
-
     pub fn test_settle(&mut self) {
         self.settle();
     }
 
     pub fn test_kept(&self) -> Option<(crate::design::ResultOrder, Vec<String>)> {
         let shown = self.results.get(&self.played_owner()?)?;
-        Some((shown.order_for_caller_test(), shown.value().1.clone()))
+        let ids = shown
+            .value()
+            .1
+            .iter()
+            .map(|entry| entry.id.clone())
+            .collect();
+        Some((shown.order_for_caller_test(), ids))
     }
 
     pub fn test_has_played_owner(&self) -> bool {
@@ -83,6 +84,13 @@ impl Trackers {
     pub fn test_newest_ticket(&self) -> Option<crate::design::results::Ticket> {
         self.played_owner()
             .and_then(|owner| self.results.get(&owner))
+            .map(|shown| shown.ticket_for_caller_test())
+    }
+
+    pub fn test_set_ticket(&self) -> Option<crate::design::results::Ticket> {
+        self.set_results
+            .newest_first(self.campaign.as_ref()?.path.as_path())
+            .next()
             .map(|shown| shown.ticket_for_caller_test())
     }
 

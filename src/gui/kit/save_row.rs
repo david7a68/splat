@@ -36,7 +36,6 @@ pub struct SaveRow {
     form: crate::SettingsForm,
     label: SharedString,
     state: Option<Status>,
-    reload: Option<Button>,
     discard: bool,
     cancel: bool,
     primary: bool,
@@ -77,7 +76,6 @@ impl SaveRow {
                 ) => None,
                 _ => Some(Status::of(&state.status())),
             },
-            reload: None,
             discard: state.discard_shown(),
             cancel: state.cancel_shown(),
             primary: state.save_weight() == SaveWeight::Primary,
@@ -92,12 +90,6 @@ impl SaveRow {
             on_discard: None,
             on_cancel: None,
         }
-    }
-
-    /// A clean form can offer a fresh read beside its saved state.
-    pub fn reload(mut self, button: Button) -> Self {
-        self.reload = Some(button);
-        self
     }
 
     /// Save shows `Ctrl+S` while the key is this form's (one owner on screen at a time).
@@ -181,7 +173,6 @@ impl RenderOnce for SaveRow {
             .children(self.state.as_ref().map(status))
             .children(discard)
             .children(cancel)
-            .children(self.reload)
             .child(div().flex_1())
             .child(save);
         let mut column = v_flex().child(row);

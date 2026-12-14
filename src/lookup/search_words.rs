@@ -3,29 +3,45 @@
 //! same matches and the same handling of an empty result. Other code reads the words, or
 //! empties the field when something else opens.
 
-use super::super::{Hit, Landing, Lookup};
+use super::super::{Hit, Landing, Lookup, Matches, WaitingFor};
 
 #[derive(Default)]
 pub struct SearchWords {
     text: String,
-    pub(in crate::lookup) pending: Option<Pending>,
+    pub(in crate::lookup) state: SearchState,
 }
 
-pub(in crate::lookup) struct Pending {
-    pub generation: u64,
-    pub answer: std::sync::mpsc::Receiver<(Vec<Hit>, bool)>,
-    pub open_best: bool,
+#[derive(Default)]
+pub(in crate::lookup) enum SearchState {
+    #[default]
+    Idle,
+    Pending {
+        generation: u64,
+        answer: std::sync::mpsc::Receiver<(Vec<Hit>, bool)>,
+    },
+    Ready(Matches),
 }
 
 impl SearchWords {
+    pub(super) fn matches(&self) -> Option<&Matches> {
+        match &self.state {
+            SearchState::Ready(found) => Some(found),
+            _ => None,
+        }
+    }
+
+    fn replace(&mut self, words: &str) {
+        self.state = SearchState::Idle;
+        words.clone_into(&mut self.text);
+    }
+
     pub fn as_str(&self) -> &str {
         &self.text
     }
 
     /// The field names nothing: an entry opened from elsewhere, or Clear.
     pub fn clear(&mut self) {
-        self.text.clear();
-        self.pending = None;
+        self.replace("");
     }
 }
 
@@ -55,35 +71,29 @@ impl Lookup {
             return;
         }
         self.cancel_pending_navigation();
-        self.query.pending = None;
-        self.query.text = words.to_owned();
+        self.reader.drop_choice();
+        self.query.replace(words);
         if self.query.trim().is_empty() {
             self.typed_shown = false;
             self.selected = None;
             self.highlight = None;
-        } else if self.index.is_none() {
-            self.waiting_for = Some(super::super::WaitingFor::Search);
+        } else {
+            self.waiting_for = Some(WaitingFor::Search);
+        }
+        self.refresh_matches();
+    }
+
+    /// A worker can supply matches, but only the current request can open one.
+    pub(super) fn open_requested_match(&mut self) {
+        if !matches!(self.waiting_for, Some(WaitingFor::Search)) {
             return;
         }
-        self.show_query_matches();
-    }
-
-    pub(in crate::lookup) fn show_query_matches(&mut self) {
-        let query = self.refresh_matches();
-        if let Some(job) = &mut self.query.pending {
-            job.open_best = true;
-        } else if !query.is_empty() && self.index.is_some() {
-            self.open_best();
+        self.waiting_for = None;
+        if !self.reader.link_choices().is_empty() {
+            return;
         }
-    }
-
-    pub(in crate::lookup) fn open_best(&mut self) {
-        let matches = self
-            .matches
-            .as_ref()
-            .map_or(&[][..], |found| found.hits.as_slice());
-        self.results_open = matches.len() != 1;
-        match matches.first().copied() {
+        self.results_open = self.hits().len() != 1;
+        match self.hits().first().copied() {
             Some(hit) => self.preview_result(&self.index.clone().unwrap(), hit),
             None => self.show_nothing_typed(),
         }
@@ -113,7 +123,7 @@ impl Lookup {
     /// Display an explicit name without opening a search hit. The caller
     /// already chose the entry or the exact link could not be resolved.
     pub(in crate::lookup) fn show_query_without_opening(&mut self, name: &str) {
-        self.query.pending = None;
-        name.clone_into(&mut self.query.text);
+        self.cancel_pending_navigation();
+        self.query.replace(name);
     }
 }

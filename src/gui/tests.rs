@@ -161,9 +161,19 @@ fn draft_recovery_layout() {
             shell.click_through(&["Session", "id:session-empty-new"]);
             shell.type_in("Session title", "Bridge night");
             shell.update_and_notify(|root| root.checkpoint());
+            shell.screen_reader();
+            assert_eq!(
+                shell.accessible("Button", "Draft not saved")["expanded"],
+                false,
+                "the recovery status offers a detail panel"
+            );
             shell.click("Draft not saved");
         },
         |shell| {
+            assert_eq!(
+                shell.accessible("Button", "Draft not saved")["expanded"],
+                true
+            );
             check_draft_advice(shell);
             let first = shell.expect_unclipped("Copy global draft path");
             let second = shell.expect_unclipped("Copy campaign draft path");
@@ -306,10 +316,11 @@ fn each_page_says_what_it_is_for() {
         // with the same line, and its first step is a control.
         let mut shell = Shell::sized("gpui-empty-pages", Seed::Campaign, w, h);
         shell.expect_index();
-        for (page, first) in [
-            (Page::Sessions, "id:session-empty-new"),
-            (Page::Timeline, "Start with day 1"),
-            (Page::World, "id:world-empty-new-0"),
+        let new_world = format!("New {}", super::icons::DOWN);
+        for (page, first, primary) in [
+            (Page::Sessions, "id:session-empty-new", "New session…"),
+            (Page::Timeline, "Start with day 1", "Day 1"),
+            (Page::World, "id:world-empty-new-0", new_world.as_str()),
         ] {
             shell.show_page(page);
             assert!(
@@ -317,8 +328,12 @@ fn each_page_says_what_it_is_for() {
                 "{page:?} says what it is for"
             );
             shell.expect_unclipped(first);
+            shell.expect_primary(primary);
+            if page == Page::Timeline {
+                shell.expect_unclipped("Other events");
+                shell.expect_no_target("Add Travel", "first use has no event strip");
+            }
             if page == Page::World {
-                shell.expect_primary(&format!("New {}", super::icons::DOWN));
                 shell.expect_no_target("Storylines", "an empty World has no views to switch");
             }
             shell.capture(&format!("gpui-empty-pages__01-{}__{w}x{h}", slug(page)));
@@ -341,7 +356,7 @@ fn first_campaign_layout() {
             let add = shell.expect_unclipped("Add campaign");
             let library = shell.expect_unclipped("Open the Library");
             assert!(
-                name.bottom() <= add.top() && add.bottom() <= library.top(),
+                add.bottom() <= name.top() && name.bottom() <= library.top(),
                 "local setup stays in order"
             );
             name.size.width
@@ -599,7 +614,7 @@ fn encounter_lookup_layout() {
         |shell| {
             let search = shell.expect_unclipped("id:encounters-list-search");
             shell.expect_unclipped("Select Shrine of Cinders");
-            let list = shell.expect_unclipped("Encounters, groups and runs");
+            let list = shell.expect_unclipped("Encounters, groups and fights");
             if shell.size().width == px(1200.) {
                 let needed = shell.in_window(|window, _| {
                     super::kit::measure::width(
@@ -1042,11 +1057,11 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     shell.click("Session title");
     shell.press("ctrl-q");
     assert!(
-        shell.read(|root| root.app.close_state == crate::CloseState::Prompt),
+        shell.read(|root| root.app.close_state.prompting()),
         "Ctrl+Q asks first about the new session"
     );
     shell.press("escape");
-    assert!(!shell.read(|root| root.app.close_state == crate::CloseState::Prompt));
+    assert!(!shell.read(|root| root.app.close_state.prompting()));
     assert!(form_open(&mut shell), "Keep editing keeps the form");
     assert!(
         shell
@@ -1583,6 +1598,12 @@ fn the_kit_parts_work() {
             .iter()
             .any(|(words, seen)| words == "Ctrl+Z" && at.contains(&seen.center()))
     };
+    shell.click("id:g-undo");
+    assert_eq!(
+        undone(&mut shell),
+        "undo-save",
+        "the saved message has a working Undo"
+    );
     let (ash, rook) = ("Undo remove Ash", "Undo remove Rook");
     // The keyboard in Rook's pane: Rook's Undo shows the key and takes it. An Undo out of view
     // takes no key: the panes come into view first.
@@ -3255,14 +3276,14 @@ fn dialogs() {
     shell.click("Markdown editor");
     let close = |shell: &mut Shell| shell.close_window();
     assert!(!close(&mut shell), "the draft keeps the window open");
-    assert!(shell.read_app(|app| app.close_state == crate::CloseState::Prompt));
+    assert!(shell.read_app(|app| app.close_state.prompting()));
     let path = shell.capture("dialogs__06-unsaved-changes-on-close__1200x800");
     // The safe default that has the keyboard shows the focus ring, though a press opened the
     // prompt, so the DM sees what Enter does.
-    shell.expect_ring_color(&path, "Keep editing", super::theme::colors().focus);
+    shell.expect_ring_color(&path, "Stay here", super::theme::colors().focus);
     shell.press("escape");
     assert!(
-        !shell.read_app(|app| app.close_state == crate::CloseState::Prompt),
+        !shell.read_app(|app| app.close_state.prompting()),
         "Escape keeps editing"
     );
     assert!(shell.library_dirty());
@@ -3275,15 +3296,25 @@ fn dialogs() {
         Page::Timeline,
         "Escape stays on the original page"
     );
-    // Keep editing has the keyboard when the prompt opens: Enter keeps editing too.
+    // As with Escape, an immediate Enter stays on the page. Keep editing
+    // has its own stop and tells the DM which page it opens.
     assert!(!close(&mut shell));
     assert!(
         shell.has_text(|line| line.starts_with("Keep editing opens Library.")
             && line.ends_with("Press Escape to stay here."))
     );
     shell.press("enter");
+    assert_eq!(
+        shell.page(),
+        Page::Timeline,
+        "Enter stays on the original page"
+    );
+    assert!(!shell.read_app(|app| app.close_state.prompting()));
+    assert!(!close(&mut shell));
+    shell.expect_unclipped("Keep editing in Library");
+    shell.press("tab enter");
     assert!(
-        !shell.read_app(|app| app.close_state == crate::CloseState::Prompt),
+        !shell.read_app(|app| app.close_state.prompting()),
         "Enter keeps editing"
     );
     assert!(shell.read(|root| root.app.library.dirty()));
@@ -3354,8 +3385,7 @@ fn dialogs() {
     let under = focused(&mut shell);
     shell.press("f6 shift-f6");
     assert!(
-        focused(&mut shell) == under
-            && shell.read(|root| root.app.close_state == crate::CloseState::Prompt),
+        focused(&mut shell) == under && shell.read(|root| root.app.close_state.prompting()),
         "F6 moves nothing under the close prompt"
     );
     let elsewhere = shell.in_another_window(|window, cx| {
@@ -3370,7 +3400,7 @@ fn dialogs() {
         "the close prompt is this window's: another window has no dialog and its Escape takes none"
     );
     assert!(
-        shell.read(|root| root.app.close_state == crate::CloseState::Prompt),
+        shell.read(|root| root.app.close_state.prompting()),
         "the prompt stays"
     );
     assert!(
@@ -3378,7 +3408,7 @@ fn dialogs() {
         "the Keys panel closed under the prompt"
     );
     shell.press("escape");
-    assert!(!shell.read(|root| root.app.close_state == crate::CloseState::Prompt));
+    assert!(!shell.read(|root| root.app.close_state.prompting()));
     assert!(shell.read(|root| root.app.library.dirty()));
     // Save and close writes the draft to its file and closes the window.
     let file = file_holding(shell.home(), "Ash Exposure");
@@ -3420,13 +3450,28 @@ fn discard_and_close_leaves_the_file() {
     assert!(shell.library_dirty());
     let file = file_holding(shell.home(), "Ash Exposure");
     let before = std::fs::read_to_string(&file).unwrap();
+    assert!(!shell.close_window());
+    let earlier = shell.read_app(crate::recovery::CloseReview::read).unwrap();
+    shell.press("escape");
+    assert!(!shell.close_window());
+    assert!(
+        !shell.update_app(|app| earlier.discard(app)),
+        "a reopened warning needs a fresh decision"
+    );
+    shell.press("escape");
     // Saving the Library alone would lose the name typed on another page.
     shell.click("id:nav-Session");
     shell.click("Templates");
     shell.click("New template");
-    shell.type_text("A winter night");
     let closes = shell.close_window();
     assert!(!closes, "the draft keeps the window open");
+    // A pending edit arrives while the same warning is open. Only its contents change.
+    let library_only = shell.read_app(crate::recovery::CloseReview::read).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.gv_set_new_template_name("A winter night"));
+    assert!(
+        !shell.update_app(|app| library_only.discard(app)),
+        "approval for the Library alone must not discard a later template"
+    );
     assert!(
         shell.bounds("Save and close").is_none(),
         "a Library save cannot also create a new template"
@@ -3540,7 +3585,7 @@ fn nav_state() {
         head,
         Some((
             "Bridge Ambush".to_owned(),
-            "Resume",
+            "Resume fight",
             Some("Round 2 · Paused".to_owned())
         )),
         "the editor shows the paused run's encounter, with Resume and its state"
@@ -3899,8 +3944,16 @@ fn a_list_keeps_its_place_after_a_visit() {
     // The Timeline keeps a place for each set of filters: a search, then the list without it.
     let name = first(&mut shell, Page::Timeline);
     let place = shell.bounds(&name).expect("the Timeline row");
-    shell.update_and_notify(|root| root.app.timeline_page.search = "Road 1".into());
-    shell.update_and_notify(|root| root.app.timeline_page.search.clear());
+    shell.update_and_notify(|root| {
+        root.app
+            .timeline_page
+            .edit_filters(|filters| filters.search = "Road 1".into())
+    });
+    shell.update_and_notify(|root| {
+        root.app
+            .timeline_page
+            .edit_filters(|filters| filters.search.clear())
+    });
     assert_eq!(
         shell.bounds(&name),
         Some(place),
@@ -3970,6 +4023,19 @@ fn a_list_keeps_its_place_after_a_visit() {
         per_frame <= 2,
         "Session: a quiet frame made {per_frame} row keys"
     );
+    // Visit the other campaign's Timeline. Back here, a link from Session
+    // must select its event and scroll to it on the first visit.
+    shell.update_and_notify(move |root| root.app.campaigns.choose(Some(other)));
+    shell.click_through(&["Timeline", "Session"]);
+    shell.update_and_notify(move |root| root.app.campaigns.choose(here));
+    shell.update_and_notify(|root| root.app.sessions.wants_event = Some("t-road-1".into()));
+    assert_eq!(shell.page(), Page::Timeline);
+    assert!(
+        shell.read_app(|app| app.timeline_page.selected.as_deref() == Some("t-road-1")),
+        "the first event link after switching campaigns opens its event"
+    );
+    shell.click("Close details");
+    shell.expect_unclipped("id:timeline-row-t-road-1");
     // The Encounters ledger, over a campaign with groups.
     let mut shell = Shell::sized("gpui-list-places-groups", Seed::Groups, 960.0, 420.0);
     // Groups enough to scroll, read again from disk.

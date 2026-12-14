@@ -22,6 +22,7 @@ use splat::content::{
     overrides::{Base, Change, MAX_NAME, Overrides, Resolved, same_condition},
     sides::{self, Role, Sides},
 };
+use splat_campaign::file_batch::Print;
 use splat_content_ui::note_draft::NoteBody;
 use std::{fs, sync::Arc};
 use uuid::Uuid;
@@ -1330,7 +1331,9 @@ pub(super) fn load(snapshot: &Snapshot, campaign: Uuid) -> Vec<Arc<RunGroup>> {
 /// an encounter's groups are a look-up.
 #[derive(Default)]
 pub(super) struct GroupList {
-    by_id: std::collections::HashMap<Uuid, usize>,
+    /// Fingerprint the catalogue text once, at load. Changes to the ledger's age
+    /// words or a run must not rehash every group's note on the UI thread.
+    by_id: std::collections::HashMap<Uuid, (usize, Option<Print>)>,
     rows: Arc<Vec<Arc<RunGroup>>>,
     /// The groups for any encounter: they name none.
     for_any: Vec<usize>,
@@ -1341,11 +1344,14 @@ pub(super) struct GroupList {
 }
 
 impl GroupList {
-    pub fn new(rows: Vec<Arc<RunGroup>>) -> Self {
+    pub fn new(rows: Vec<Arc<RunGroup>>, catalogue: &Catalogue) -> Self {
         splat_session_records::walks::walked(rows.len());
         let mut list = Self::default();
         for (at, group) in rows.iter().enumerate() {
-            list.by_id.insert(group.id, at);
+            let print = catalogue
+                .text_of(group.id)
+                .map(|text| Print::of(text.as_bytes()));
+            list.by_id.insert(group.id, (at, print));
             match group.encounter {
                 None => list.for_any.push(at),
                 Some(encounter) => {
@@ -1361,7 +1367,7 @@ impl GroupList {
     }
 
     pub(super) fn by_id(&self, id: Uuid) -> Option<&RunGroup> {
-        self.rows.get(*self.by_id.get(&id)?).map(Arc::as_ref)
+        self.rows.get(self.by_id.get(&id)?.0).map(Arc::as_ref)
     }
 
     /// The groups as one shared list, for a run's reads.
@@ -1632,50 +1638,55 @@ pub(super) fn row_detail(group: &RunGroup) -> String {
     )
 }
 
-/// A group or encounter note as the list shows it: the path, kind and name of its row, and a
-/// print of the text the row was drawn from (a fight row's own print; for a group, the text the
-/// snapshot's catalogue read, since group rows change only by a reload). Only `Shown::of` makes
-/// one, from the snapshot, so a removal checks the file against the revision the DM saw and
-/// never against a read made at the click.
-pub(super) struct Shown {
+/// What the DM saw when opening a menu. Only ledger rows can supply a target for
+/// Duplicate or Delete. A later read cannot give an open menu a different file.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    campaign: Uuid,
     path: String,
-    /// The note's id: a removal's result belongs to the note, its id and its path.
     id: Uuid,
     kind: &'static str,
     name: String,
-    print: splat_campaign::file_batch::Print,
+    print: Option<Print>,
 }
+
 impl Shown {
-    /// A menu can outlive both the selected row and the file it showed.
-    pub(super) fn matches(&self, id: Uuid, text: &str) -> bool {
-        self.id == id && self.print == splat_campaign::file_batch::Print::of(text.as_bytes())
+    pub(super) fn encounter(snapshot: &Snapshot, template: &super::Template) -> Self {
+        Self {
+            campaign: snapshot.campaign,
+            path: template.path.clone(),
+            id: template.id,
+            kind: "encounter",
+            name: template.name.clone(),
+            print: template.seen,
+        }
     }
 
-    /// The row at `path` in the snapshot's groups or fights. `None` when the list holds no such
-    /// row or no print for it.
-    pub(super) fn of(snapshot: &Snapshot, path: &str) -> Option<Self> {
-        if let Some(template) = snapshot
-            .templates
-            .iter()
-            .find(|template| template.path == path)
-        {
-            return Some(Self {
-                path: path.to_owned(),
-                id: template.id,
-                kind: "encounter",
-                name: template.name.clone(),
-                print: template.seen?,
-            });
-        }
-        let group = snapshot.groups.iter().find(|group| group.path == path)?;
-        let text = snapshot.catalogue.text_of(group.id)?;
-        Some(Self {
-            path: path.to_owned(),
+    pub(super) fn group(snapshot: &Snapshot, group: &RunGroup) -> Self {
+        Self {
+            campaign: snapshot.campaign,
+            path: group.path.clone(),
             id: group.id,
             kind: "encounter_group",
             name: group.name.clone(),
-            print: splat_campaign::file_batch::Print::of(text.as_bytes()),
-        })
+            print: snapshot
+                .groups
+                .by_id
+                .get(&group.id)
+                .and_then(|(_, print)| *print),
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    fn print(&self, campaign: &Campaign) -> Option<Print> {
+        self.print.filter(|_| self.campaign == campaign.id)
+    }
+
+    pub(super) fn matches(&self, campaign: &Campaign, text: &str) -> bool {
+        self.print(campaign) == Some(Print::of(text.as_bytes()))
     }
 }
 
@@ -1709,7 +1720,10 @@ impl RemovedNote {
             });
         }
         use splat_campaign::file_batch::{Refusal, Written, remove_seen};
-        let (bytes, unsynced) = match remove_seen(&path, &shown.print) {
+        let print = shown
+            .print(campaign)
+            .ok_or("The note changed on disk. Nothing was removed.")?;
+        let (bytes, unsynced) = match remove_seen(&path, &print) {
             Written::Done(removed) => (removed.into_undo(), None),
             Written::Unsynced(removed, error) => (
                 removed.into_undo(),
@@ -2174,7 +2188,7 @@ pub struct GroupView {
     pub back: super::model::BackLine,
     pub save_primary: bool,
     pub save_blocked: Option<String>,
-    pub state: (String, String, crate::design::Color),
+    pub state: crate::design::save_row::SaveWord,
     pub discard: bool,
     /// `Add a creature first.` beside Save.
     pub empty_reason: Option<&'static str>,
@@ -2190,11 +2204,10 @@ pub struct GroupView {
 /// A change to a group's member from its row.
 #[derive(Clone, Copy, Debug)]
 pub enum MemberAct {
-    Duplicate(usize),
-    Up(usize),
-    Down(usize),
-    Remove(usize),
-    Count(usize, u64),
+    Duplicate,
+    Move(super::model::RowMove<view::MemberTarget>),
+    Remove,
+    Count(u64),
 }
 
 /// The edits a view makes to the open group draft.
@@ -2243,7 +2256,6 @@ impl Encounters {
         let in_plan = self.group_in_plan;
         let head = design::EditorHead::new(design::EditorKind::Group { in_plan }, &*self);
         let (word, back_name) = head.back_words();
-        let status = state.status();
         let elsewhere = refusal.as_ref().and_then(|refusal| match refusal.place() {
             RefusalPlace::BelongsTo => Some(GONE_BESIDE_SAVE),
             RefusalPlace::Member(_) => Some(MEMBER_BESIDE_SAVE),
@@ -2266,7 +2278,7 @@ impl Encounters {
             },
             save_primary: matches!(state.save_weight(), design::save_row::SaveWeight::Primary),
             save_blocked: state.save_blocked().map(str::to_owned),
-            state: (status.icon.to_owned(), status.word.to_owned(), status.color),
+            state: state.word(),
             discard: state.discard_shown() || self.has_staged(),
             empty_reason: empty.then_some(EMPTY_REASON),
             elsewhere,
@@ -2502,28 +2514,53 @@ mod tests {
             );
             editor.refresh_now(&campaign, &[]);
             let campaigns = crate::campaigns::Campaigns::default();
+            let snapshot = editor.snapshot.as_ref().unwrap();
+            let shown = Shown::group(snapshot, snapshot.groups.by_id(group.id).unwrap());
+            let encounter = Shown::encounter(
+                snapshot,
+                snapshot.templates.first_with_id(fight_id).unwrap(),
+            );
             // A sync replaces the group while its menu is open. The old action must
             // refuse both before and after the list reads the replacement.
             let file = root.join(&group.path);
             let original = fs::read_to_string(&file).unwrap();
             let new_id = Uuid::new_v4();
             let replacement = original.replace(&group.id.to_string(), &new_id.to_string());
-            fs::write(&file, &replacement).unwrap();
-            for refresh in [false, true] {
-                if refresh {
-                    editor.refresh_now(&campaign, &[]);
-                    assert!(editor.group_name(new_id).is_some());
+            for (id, words) in [
+                (new_id, replacement),
+                (group.id, format!("{original}\nSynced words.\n")),
+            ] {
+                fs::write(&file, &words).unwrap();
+                for refresh in [false, true] {
+                    if refresh {
+                        editor.refresh_now(&campaign, &[]);
+                        assert!(editor.group_name(id).is_some());
+                    }
+                    editor.list_act(
+                        super::super::ListAction::Duplicate(shown.clone()),
+                        &campaign,
+                        &campaigns,
+                    );
+                    assert_eq!(
+                        editor.error_text(),
+                        Some("The note changed on disk. Nothing was copied.")
+                    );
+                    assert!(!root.join(groups).join("Patrol copy.md").exists());
+                    editor.list_act(
+                        super::super::ListAction::RemoveGroup(shown.clone()),
+                        &campaign,
+                        &campaigns,
+                    );
+                    assert_eq!(
+                        editor.error_text(),
+                        Some("The note changed on disk. Nothing was removed.")
+                    );
+                    assert_eq!(fs::read_to_string(&file).unwrap(), words);
                 }
-                editor.duplicate(&campaign, &campaigns, group.id, &group.path);
-                assert_eq!(
-                    editor.error_text(),
-                    Some("The note changed on disk. Nothing was copied.")
-                );
-                assert!(!root.join(groups).join("Patrol copy.md").exists());
             }
             fs::write(&file, original).unwrap();
             editor.refresh_now(&campaign, &[]);
-            editor.duplicate(&campaign, &campaigns, fight_id, &path);
+            editor.duplicate(&campaign, &campaigns, &encounter);
             assert!(
                 root.join(encounters).join("Ambush copy.md").is_file(),
                 "duplicates use the configured folder"
@@ -2795,14 +2832,19 @@ mod tests {
         encounters.edit_group(|group| group.name(""));
         assert_eq!(footer(&mut encounters), ["Enter a group name."]);
         encounters.edit_group(|group| group.name("Scouts"));
-        encounters
-            .group_draft
-            .as_mut()
-            .unwrap()
-            .setup
-            .members
-            .clear();
-        encounters.group_draft.as_mut().unwrap().touch();
+        // Even identical members keep separate commands across a move and removal.
+        let first = encounters.group_frame(None).unwrap().fields.members[0].target;
+        encounters.member_act(first, MemberAct::Duplicate);
+        let second = encounters.group_frame(None).unwrap().fields.members[1].target;
+        encounters.member_act(first, MemberAct::Move(super::super::model::RowMove::Down));
+        encounters.member_act(first, MemberAct::Count(3));
+        let rows = encounters.group_frame(None).unwrap().fields.members;
+        assert_eq!((rows[0].count, rows[1].count), (1, 3));
+        encounters.member_act(first, MemberAct::Remove);
+        encounters.member_act(first, MemberAct::Count(4));
+        assert_eq!(encounters.group_members().unwrap()[0].1, 1);
+        encounters.member_act(second, MemberAct::Remove);
+        assert!(encounters.group_members().unwrap().is_empty());
         // The new fault's reason is beside Save (`Add a creature first.`), so the footer does
         // not say it again (G122: one place for each refusal).
         assert_eq!(footer(&mut encounters), Vec::<String>::new());
@@ -2818,12 +2860,9 @@ mod tests {
         let path = note_path(dir.path(), &group.path).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         // The list's read: the revision the DM sees and removes.
-        let shown = |path: &str| {
-            let snapshot = Snapshot::load(&active, &[]).unwrap();
-            Shown::of(&snapshot, path).unwrap()
-        };
+        let snapshot = Snapshot::load(&active, &[]).unwrap();
+        let group_shown = Shown::group(&snapshot, snapshot.groups.by_id(group.id).unwrap());
         // A group is not an encounter, so an encounter's Remove leaves it.
-        let group_shown = shown(&group.path);
         assert!(RemovedNote::remove(&active, &group_shown, "encounter").is_err());
         assert!(path.exists());
         // A sync after the list's read: Remove refuses and the synced words stay, although a
@@ -2851,7 +2890,11 @@ mod tests {
         fight.save(&active, &[]).unwrap();
         let fight_path = note_path(dir.path(), &fight.path).unwrap();
         let fight_text = fs::read_to_string(&fight_path).unwrap();
-        let fight_shown = shown(&fight.path);
+        let snapshot = Snapshot::load(&active, &[]).unwrap();
+        let fight_shown = Shown::encounter(
+            &snapshot,
+            snapshot.templates.first_with_id(fight.id).unwrap(),
+        );
         assert!(RemovedNote::remove(&active, &fight_shown, "encounter_group").is_err());
         let removed = RemovedNote::remove(&active, &fight_shown, "encounter").unwrap();
         assert_eq!(removed.name, "Fight with Scout");
@@ -3440,8 +3483,13 @@ mod tests {
             .take_new_results()
             .pop()
             .expect("the batch has Undo");
-        page.roster_act(RosterAct::Duplicate(0));
-        page.roster_act(RosterAct::Remove(1));
+        let original = page.roster_slots()[0].0.clone();
+        page.roster_act(&original, RosterAct::Duplicate);
+        let copy = page.roster_slots()[1].0.clone();
+        page.roster_act(&copy, RosterAct::Move(super::super::model::RowMove::Up));
+        page.roster_act(&copy, RosterAct::Remove);
+        page.roster_act(&copy, RosterAct::Remove);
+        assert_eq!(page.roster_slots()[0].0, original);
         let encounter = page.draft.as_mut().unwrap();
         let removed = encounter.take_new_results().pop().unwrap();
         assert!(added.holds(encounter));

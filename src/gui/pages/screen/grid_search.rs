@@ -1,31 +1,65 @@
 //! Arrange shares the tile picker's indexed results and selection keys.
-//! No tile owns this dialog until the DM picks a destination.
+//! Add tab names its tile up front. Add tile uses the same free-space rule as every other kind.
 use super::tiles::entries::{MORE_THAN_ONE, Purpose, SEARCH_HINT, Search};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{Kind, Pin, resolved::Resolved};
 use gpui::{AnyElement, Context, InteractiveElement, ParentElement, Window, div};
 
+#[derive(Clone)]
+pub(super) enum Target {
+    NewTile(crate::screen::GridKey),
+    Tab(crate::screen::TileKey),
+}
+
+impl Target {
+    fn available(&self, root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+        let grid = match self {
+            Self::NewTile(grid) if root.app.screen.file().as_ref() == Some(grid.file()) => {
+                grid.grid()
+            }
+            Self::Tab(tile) if root.app.screen.holds(tile) => tile.grid(),
+            _ => return false,
+        };
+        super::arrange::acts_on(root, window, cx, grid)
+    }
+}
+
 pub(super) struct GridSearch {
-    pub(super) tile: Option<crate::screen::TileKey>,
+    target: Target,
     search: Search,
     origin: Option<gpui::FocusHandle>,
     campaign: Option<uuid::Uuid>,
 }
 
-pub(super) fn find_for_grid(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+/// The dialog and its result handlers end together if their target goes away.
+fn active_target(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> Option<Target> {
+    let state = root.pages.screen.grid_search.as_ref()?;
+    let target = state.target.clone();
+    if state.campaign != root.app.campaigns.active_id() || !target.available(root, window, cx) {
+        root.pages.screen.grid_search = None;
+        return None;
+    }
+    Some(target)
+}
+
+pub(super) fn find_for_grid(
+    root: &mut SplatRoot,
+    target: Target,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if !target.available(root, window, cx) {
+        return;
+    }
     root.pages.screen.grid_search = Some(GridSearch {
-        tile: None,
+        target,
         search: Search::new(Purpose::Pin),
         origin: window.focused(cx),
         campaign: root.app.campaigns.active_id(),
     });
 }
 
-pub(super) fn close_grid_search(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
+fn close_grid_search(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if let Some(origin) = root.pages.screen.grid_search.take().and_then(|s| s.origin) {
         window.focus(&origin, cx);
     }
@@ -38,38 +72,29 @@ fn choose_for_grid(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let Some(index) = root.app.lookup.index()
+    if let Some(target) = active_target(root, window, cx)
+        && let Some(index) = root.app.lookup.index()
         && let Some(at) = index.position(id)
         && let Resolved::One(found) = crate::screen::resolve_at(&index, at)
     {
-        if let Some(tile) = root
-            .pages
-            .screen
-            .grid_search
-            .as_ref()
-            .and_then(|state| state.tile.clone())
-        {
-            if super::arrange::acts_on(root, window, cx, tile.grid())
-                && let Some(current) = root.app.screen.tile(&tile)
-            {
-                let existing = current
-                    .tabs()
-                    .entry(&index, found)
+        close_grid_search(root, window, cx);
+        let entry = Kind::Entry(Pin::of(&index, found));
+        match target {
+            Target::NewTile(grid) => super::arrange::add(root, &grid, Some(entry), window, cx),
+            Target::Tab(tile) => {
+                let existing = root
+                    .app
+                    .screen
+                    .tile(&tile)
+                    .and_then(|current| current.tabs().entry(&index, found))
                     .map(|tab| tile.tab_key(tab));
-                close_grid_search(root, window, cx);
                 if let Some(key) = existing {
                     super::tabs::choose(root, &key, window, cx);
                 } else {
-                    super::tabs::add(root, &tile, Kind::Entry(Pin::of(&index, found)), window, cx);
+                    super::tabs::add(root, &tile, entry, window, cx);
                 }
             }
-            return;
         }
-        // Keep the query and selected result while choosing a place. Cancel returns here.
-        if let Some(state) = root.pages.screen.grid_search.as_mut() {
-            state.search.focus = true;
-        }
-        super::placement::open(root, Kind::Entry(Pin::of(&index, found)), window, cx);
     }
 }
 
@@ -78,11 +103,8 @@ pub(super) fn grid_dialog(
     window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
+    active_target(root, window, cx)?;
     let state = root.pages.screen.grid_search.as_mut()?;
-    if state.campaign != root.app.campaigns.active_id() || root.app.page != crate::Page::Screen {
-        root.pages.screen.grid_search = None;
-        return None;
-    }
     let entity = cx.entity().downgrade();
     let search = &mut state.search;
     let field = kit::TextField::new("arrange-entry-search", search.words.clone())

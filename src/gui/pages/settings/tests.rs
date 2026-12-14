@@ -169,7 +169,7 @@ fn account_states() {
         "Connected"
     );
     shell.click("Disconnect");
-    shell.expect_unclipped("Stay connected");
+    shell.expect_unclipped("Keep the connection");
     shell.press("enter");
     assert_eq!(
         shell.read_app(|app| app.settings.account()),
@@ -661,9 +661,7 @@ fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
     assert!(shell.campaign().dndbeyond_campaign_id.is_none());
     shell.show_page(Page::Settings);
     if !shell.has_target("Campaign name") {
-        if !shell.has_target("Add Salt Road from D&D Beyond") {
-            shell.click("Add from D&D Beyond");
-        }
+        open_import_list(&mut shell);
         if shell.has_target("Add Salt Road from D&D Beyond") {
             shell.click("Add Salt Road from D&D Beyond");
         }
@@ -692,8 +690,10 @@ fn campaign_and_account_layout() {
             let add = shell.expect_bounds("Add campaign", "the campaign action");
             let clear = shell.expect_bounds("Clear", "the campaign form can clear");
             assert!(
-                clear.top() >= folder.bottom() && add.top() >= folder.bottom(),
-                "Add and Clear follow the fields"
+                clear.bottom() <= name.top()
+                    && add.bottom() <= name.top()
+                    && name.bottom() <= folder.top(),
+                "Add and Clear precede the campaign fields"
             );
             assert!(clear.right() < add.left(), "Clear starts the line");
             (cookie.left() >= name.right(), name.size.width)
@@ -725,9 +725,9 @@ fn settings_disconnect_layout() {
             shell.click("Disconnect");
         },
         |shell| {
-            // Probes sit inside the hairlines. The focus ring draws over Stay connected.
+            // Probes sit inside the hairlines. The focus ring draws over Keep the connection.
             let safe = shell
-                .expect_unclipped("Stay connected")
+                .expect_unclipped("Keep the connection")
                 .dilate(crate::gui::theme::HAIRLINE_WIDTH);
             let disconnect = shell
                 .expect_unclipped("id:disconnect-confirm")
@@ -755,6 +755,11 @@ fn touchpad_sample_layout() {
             shell.click_through(&["Settings", "Touchpad"]);
         },
         |shell| {
+            let reload = shell.expect_unclipped("Reload from disk");
+            assert!(
+                reload.bottom() <= shell.expect_unclipped("Campaigns and account").top(),
+                "Settings keeps Reload above the tabs when the campaign list scrolls"
+            );
             let speed = shell.expect_unclipped("Scrolling speed");
             let sample = shell.expect_unclipped("Touchpad sample");
             assert!(
@@ -830,8 +835,11 @@ fn recording_tab() {
     shell.update_app(|app| {
         let slot = crate::credentials::KeySlot::Speech;
         app.processing.choose_service(slot, "Groq");
-        app.sessions
-            .gv_open_processing_settings(app.processing.key_target(slot));
+        app.sessions.gv_open_processing_settings(
+            app.processing
+                .problem(crate::processing::AudioPlan::All)
+                .expect("missing OpenAI key"),
+        );
     });
     shell.expect_no_target(
         "Speech API key",
@@ -841,8 +849,8 @@ fn recording_tab() {
     assert_eq!(
         shell.read_app(|app| app
             .processing
-            .services(crate::credentials::KeySlot::Speech)
-            .1),
+            .selected_service(crate::credentials::KeySlot::Speech)
+            .name()),
         "Groq"
     );
     shell.click_through(&["Speech service", "OpenAI"]);
@@ -1055,7 +1063,7 @@ fn recording_tab() {
     // `Choose input` on a session's recording opens this tab with the keyboard on the input
     // drop-down: a key opens its list.
     shell.click("Campaigns and account");
-    shell.update_app(|app| app.sessions.wants_recording_input = true);
+    shell.update_app(|app| app.sessions.gv_choose_recording_input());
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
     shell.expect_no_target("Table microphone", "the list is closed");
     shell.press("enter");
@@ -1211,8 +1219,17 @@ fn recording_services_fit_the_page() {
         shell.press("ctrl-s");
         shell.type_in("Transcript and summary API key", "text-fixture");
         shell.press("ctrl-q");
-        // The pasted key is outside recovery, so closing asks first.
+        // The pasted key is outside recovery. It has exactly one owner,
+        // even though the same save row commits both keys and settings.
+        assert!(
+            shell.read_app(|app| matches!(
+                app.unsaved_items().as_slice(),
+                [(_, crate::CloseWork::RecordingKey)]
+            )),
+            "a key alone must not create a second settings warning"
+        );
         shell.click("Keep editing");
+        shell.expect_unclipped("Transcript and summary API key");
         shell.click("Save settings");
         let remove =
             "Remove transcript and summary key (Anthropic): Transcript and summary API key";
@@ -1236,13 +1253,22 @@ fn recording_services_fit_the_page() {
         assert!(unsaved, "distinguish a replacement from the saved key");
         shell.press("ctrl-s");
         shell.expect_unclipped("Replace and save");
-        shell.expect_unclipped("Keep saved keys");
+        assert!(shell.shows_text("Replace this key?"));
+        shell.expect_unclipped("Keep the key");
         assert!(
             !shell.has_text(|words| words.contains("text-fixture") || words.contains("second"))
         );
         shell.capture(&format!("settings-recording__12-replace__{w}x{h}"));
         shell.press("enter");
         assert_eq!(typing(&mut shell), ["", "second"], "Cancel keeps the paste");
+        shell.click("Transcript and summary API key");
+        shell.press("enter");
+        assert!(
+            shell.has_target("Replace and save"),
+            "Enter in the key field runs the same replacement check"
+        );
+        shell.press("escape");
+        assert_eq!(typing(&mut shell), ["", "second"]);
         shell.click_through(&["Save settings", "Replace and save"]);
         assert!(shell.poll_until(200, |shell| shell.has_target(remove)));
         assert_eq!(typing(&mut shell), ["", ""]);
@@ -1421,10 +1447,21 @@ fn saved_recording_services_remove_one_inactive_key() {
             && settings.has_key(Llm)
             && settings.key_view(Speech).typing == "pending-fixture"
     }));
+    shell.type_in("Transcript and summary API key", "second-text-fixture");
+    shell.click("Save settings");
+    assert!(shell.shows_text("Replace these keys?"));
+    shell.expect_unclipped("Keep the saved keys");
+    shell.press("enter");
+    assert!(shell.read_app(|app| {
+        let settings = &app.processing;
+        settings.key_view(Speech).typing == "pending-fixture"
+            && settings.key_view(Llm).typing == "second-text-fixture"
+    }));
     shell.click_through(&["Discard", "Discard changes"]);
     assert!(shell.read_app(|app| {
         let settings = &app.processing;
         settings.key_view(Speech).typing.is_empty()
+            && settings.key_view(Llm).typing.is_empty()
             && settings.has_key(Speech)
             && settings.has_key(Llm)
     }));
@@ -1441,7 +1478,7 @@ fn saved_recording_services_remove_one_inactive_key() {
     shell.click(retry);
     assert!(shell.poll_until(200, |shell| shell.read_app(|app| {
         app.processing.key_close_warning().is_none()
-            && app.processing.services(Speech).1 == "OpenAI"
+            && app.processing.selected_service(Speech).name() == "OpenAI"
             && !app.processing.key_view(Speech).saved
     })));
 }
@@ -1449,12 +1486,20 @@ fn saved_recording_services_remove_one_inactive_key() {
 /// Signed in, with Add from D&D Beyond's list of the account's campaigns read.
 fn remote_list(shell: &mut Shell) {
     shell.update_app(|app| app.settings.simulate(Account::Connected));
-    if !shell.has_target("Add Salt Road from D&D Beyond") {
+    open_import_list(shell);
+    assert!(shell.has_target("Add Salt Road from D&D Beyond"));
+}
+
+fn open_import_list(shell: &mut Shell) {
+    // Refresh is present even during the first read. A missing remote row
+    // can mean the list is still loading, so toggling then would close it.
+    if !shell.has_target("Refresh from D&D Beyond") {
         shell.click("Add from D&D Beyond");
     }
-    shell.poll_until(200, |shell| shell.read_app(|app| app.dndbeyond.loaded()));
+    shell.wait_until("the account's campaigns", |root| {
+        root.app.dndbeyond.loaded()
+    });
     shell.settle();
-    assert!(shell.has_target("Add Salt Road from D&D Beyond"));
 }
 
 /// Signed in (scenario `signed-in` 02, 03): Add from D&D Beyond lists the account's campaigns, an
@@ -1596,12 +1641,7 @@ fn signed_in_remote_list_and_link() {
     let height = px(560.0);
     let mut shell = Shell::with_size("signed-in", Seed::Campaign, size(px(1200.0), height));
     shell.click("Settings");
-    shell.update_app(|app| app.settings.simulate(Account::Connected));
-    if !shell.has_target("Add Salt Road from D&D Beyond") {
-        shell.click("Add from D&D Beyond");
-    }
-    shell.poll_until(200, |shell| shell.read_app(|app| app.dndbeyond.loaded()));
-    shell.settle();
+    remote_list(&mut shell);
     shell.click("Add Salt Road from D&D Beyond");
     let cancel = shell.expect_bounds("Cancel", "the import form's Cancel");
     assert!(
@@ -1802,6 +1842,10 @@ fn archive_preview_layout() {
         Seed::Campaign,
         |shell| {
             let campaign = shell.campaign();
+            shell.click("Settings");
+            let next =
+                shell.read_app(|app| format!("id:campaign-more-{}", app.campaigns.all()[1].id));
+            let before = shell.expect_unclipped(&next);
             let old = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86400);
             for n in 0..80 {
                 let path = campaign
@@ -1809,19 +1853,47 @@ fn archive_preview_layout() {
                     .join(format!("Record {n:02}.md.splat-archive"));
                 splat_campaign::file_batch::create_dated(&path, b"old", Some(old)).unwrap();
             }
-            shell.click("Settings");
+            shell.update_and_notify(super::archives::rescan);
             let action = format!("id:campaign-archives-{}", campaign.id);
             assert!(shell.poll_until(200, |shell| shell.has_target(&action)));
+            assert_eq!(
+                shell.expect_unclipped(&next),
+                before,
+                "archive counts must not move the next campaign"
+            );
+            let size = shell.size();
+            shell.capture(&format!(
+                "settings-archive-notice__layout__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
             shell.click(&action);
             assert!(shell.poll_until(200, |shell| shell.has_target("Delete for good")));
         },
         |shell| {
-            shell.expect_unclipped("Keep the archives");
+            let safe = shell.expect_unclipped("Keep the archives");
             shell.expect_unclipped("Delete for good");
-            shell
+            let visible = shell
                 .visible_words()
                 .filter(|word| word.ends_with(".md.splat-archive"))
-                .count()
+                .count();
+            shell.click("90 days");
+            assert!(shell.poll_until(200, |shell| {
+                shell.shows_text("0 archives older than 90 days.")
+            }));
+            assert_eq!(
+                shell.expect_unclipped("Keep the archives"),
+                safe,
+                "the safe action stays fixed when the result is empty"
+            );
+            shell.expect_no_target("Delete for good", "an empty result cannot delete");
+            let size = shell.size();
+            shell.capture(&format!(
+                "settings-archive-empty__layout__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            visible
         },
     );
     assert!(
@@ -1877,7 +1949,10 @@ fn archive_cleanup_in_the_campaign_menu() {
         let notice = shell
             .text_bounds(|s| s == "6 archives older than 30 days")
             .unwrap();
-        assert_eq!(notice.origin.x, linked.origin.x, "align the two statuses");
+        assert!(
+            notice.left() >= linked.right() && notice.center().y == linked.center().y,
+            "the archive count shares the link line without overlap"
+        );
         capture(&mut shell, "campaigns");
         shell.show_page(Page::World);
         assert!(
@@ -1905,11 +1980,16 @@ fn archive_cleanup_in_the_campaign_menu() {
         );
         shell.click(&more);
         capture(&mut shell, "menu");
-        shell.expect_unclipped("Clean up archives…");
-        shell.click("Clean up archives…");
+        shell.expect_no_target(
+            "Clean up archives…",
+            "a visible cleanup shortcut owns the only action",
+        );
+        shell.press("escape");
+        shell.click(&shortcut);
         matches(&mut shell);
         assert!(shell.has_text(|s| s == campaign.path.display().to_string()));
         let age_control = shell.expect_unclipped("90 days");
+        let safe = shell.expect_unclipped("Keep the archives");
         shell.click("90 days");
         assert!(shell.poll_until(200, |shell| {
             shell.shows_text("0 archives older than 90 days.")
@@ -1919,6 +1999,11 @@ fn archive_cleanup_in_the_campaign_menu() {
             shell.expect_unclipped("90 days"),
             age_control,
             "the age selector stays in place"
+        );
+        assert_eq!(
+            shell.expect_unclipped("Keep the archives"),
+            safe,
+            "age changes keep the safe action in place"
         );
         shell.expect_no_target("Delete for good", "no files at the default age");
         shell.click("30 days");
@@ -1986,6 +2071,16 @@ fn archive_cleanup_in_the_campaign_menu() {
             }),
             "only the campaign with an old archive keeps its clean-up action"
         );
+        shell.click(&more);
+        shell.expect_unclipped("Clean up archives…");
+        shell.click("Clean up archives…");
+        assert!(
+            shell.poll_until(200, |shell| shell
+                .shows_text("0 archives older than 90 days.")),
+            "without a notice the menu still opens at the default age"
+        );
+        assert!(shell.has_text(|s| s == campaign.path.display().to_string()));
+        shell.press("escape");
         assert_eq!(
             shell.read_app(|app| app.campaigns.active_id()),
             Some(active.id)

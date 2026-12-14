@@ -716,11 +716,7 @@ impl Reader {
     /// An edit form with changes, Status words, a Log line with typed words, or a world
     /// entry's text with words its file does not hold, that is not saved.
     pub fn has_unsaved_edits(&self) -> bool {
-        self.edits.values().any(EditDraft::dirty)
-            || self.status_unsaved_now()
-            || !self.status_drafts.is_empty()
-            || self.typed_log_lines().next().is_some()
-            || self.held.texts.any_unsaved()
+        self.any_unsaved_field(|_, _| true) || self.held.texts.any_unsaved()
     }
 
     /// Whether note `id` has work here that is not saved: its edit form, its Status words, a
@@ -781,41 +777,33 @@ impl Reader {
         self.status_editing && self.status.trim() != self.status_start
     }
 
-    /// Entries with changes that are not saved, by name: edit forms, Status words, typed Log
-    /// lines, and texts with unsaved words (of the campaigns the readers hold). The sources of
-    /// `unsaved`.
-    pub fn unsaved_edits(&self) -> Vec<(Uuid, String)> {
-        let texts: Vec<_> = self
-            .edits
-            .values()
-            .map(|draft| draft.campaign)
-            .chain(self.held.log_fields.keys().map(|(campaign, _)| *campaign))
-            .chain(self.held.texts.campaigns())
-            .collect();
-        let mut names: Vec<_> = self
-            .edits
+    /// Stop at the first match. A closed rail needs only the first two
+    /// distinct destinations and never copies or sorts their names.
+    pub fn any_edit_in_reader(&self, mut found: impl FnMut(Uuid, &str) -> bool) -> bool {
+        self.any_unsaved_field(&mut found) || self.held.texts.any_edit_in(self.place(), found)
+    }
+
+    fn any_unsaved_field(&self, mut found: impl FnMut(Uuid, &str) -> bool) -> bool {
+        self.edits
             .iter()
-            .filter(|(_, draft)| draft.dirty())
-            .map(|(id, draft)| (*id, draft.name.clone()))
-            .chain(self.typed_log_lines())
-            .chain(
-                self.status_drafts
-                    .iter()
-                    .map(|(id, draft)| (*id, draft.name.clone())),
-            )
-            .chain(
-                self.showing
-                    .filter(|_| self.status_unsaved_now())
-                    .map(|id| (id, self.showing_name.clone())),
-            )
-            .chain(
-                texts
-                    .into_iter()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .into_iter()
-                    .flat_map(|campaign| self.held.texts.unsaved_names(campaign, self.place())),
-            )
-            .collect();
+            .any(|(&id, draft)| draft.dirty() && found(id, &draft.name))
+            || self.typed_log_lines().any(|(id, name)| found(id, name))
+            || self
+                .status_drafts
+                .iter()
+                .any(|(&id, draft)| found(id, &draft.name))
+            || self
+                .showing
+                .is_some_and(|id| self.status_unsaved_now() && found(id, &self.showing_name))
+    }
+
+    /// Name every pending edit on an explicit request to choose or close.
+    pub fn unsaved_edits(&self) -> Vec<(Uuid, String)> {
+        let mut names = Vec::new();
+        self.any_edit_in_reader(|id, name| {
+            names.push((id, name.to_owned()));
+            false
+        });
         names.sort_by(|a, b| a.1.cmp(&b.1));
         names.dedup();
         names
@@ -850,12 +838,12 @@ impl Reader {
     }
 
     /// The Log lines with typed words, by entry and name.
-    fn typed_log_lines(&self) -> impl Iterator<Item = (Uuid, String)> + '_ {
+    fn typed_log_lines(&self) -> impl Iterator<Item = (Uuid, &str)> + '_ {
         self.held
             .log_fields
             .iter()
             .filter(|(_, open)| !open.field.words.trim().is_empty())
-            .map(|((_, id), open)| (*id, open.name.clone()))
+            .map(|((_, id), open)| (*id, open.name.as_str()))
     }
 
     /// Drop the Log fields of this index's campaign whose entry is gone (deleted, or another

@@ -68,23 +68,12 @@ pub(super) fn render(
         }
         dots.into_any_element()
     } else {
-        grid_name(shown, cx)
+        grid_name(shown, false, cx)
     };
 
     let compact = grid_width < px(screen::MIN_GRID_WIDTH);
-    let grid = shown.grid_key();
-    let revision = root.app.screen.revision();
-    let show_scene = !shown.grid.tiles().iter().any(|tile| {
-        super::selected_on(root, &shown.grid.id, tile)
-            .is_some_and(|selected| matches!(selected.tab().kind(), screen::Kind::CurrentScene))
-    });
-    let show_scene = show_scene && super::super::sessions::planner::has_current_section(root);
-    let reader_exists = shown.grid.tiles().iter().any(|tile| {
-        tile.tabs()
-            .as_slice()
-            .iter()
-            .any(|tab| matches!(tab.kind(), screen::Kind::CurrentScene))
-    });
+    let scene = SceneAction::offered(root, shown);
+    let revision = shown.revision();
     let actions = kit::h_flex()
         .gap(S)
         .justify_end()
@@ -93,23 +82,16 @@ pub(super) fn render(
         .when(!compact && !root.app.encounters.has_run(), |end| {
             end.children(crate::gui::live_rolls::latest(&root.app.party.reader, cx))
         })
-        .when(show_scene, |end| {
+        .when_some(scene, |end, scene| {
             end.child(
-                kit::Button::quiet(
-                    "screen-show-scene",
-                    if reader_exists {
-                        "Show current section"
-                    } else {
-                        "Add Current section tile"
-                    },
-                )
-                .density(Density::Read)
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    if root.app.screen.revision() == revision {
-                        reveal_scene(root, &grid, window, cx);
-                    }
-                    cx.notify();
-                })),
+                kit::Button::quiet("screen-show-scene", scene.label())
+                    .density(Density::Read)
+                    .on_click(cx.listener(move |root, _, window, cx| {
+                        if root.app.screen.revision() == revision {
+                            scene.press(root, window, cx);
+                        }
+                        cx.notify();
+                    })),
             )
         })
         .child(super::arrange::arrange_button(
@@ -124,50 +106,75 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// Select an existing reader, even when hidden behind another tab. Only an explicit
-/// request on a grid without a reader adds one. Recheck the grid at the press.
-fn reveal_scene(
-    root: &mut SplatRoot,
-    grid: &screen::GridKey,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if !super::tile::plays_on(root, window, cx, grid.grid())
-        || !super::super::sessions::planner::has_current_section(root)
-    {
-        return;
-    }
-    let Some(screen::View::Grid(shown)) = super::view(root) else {
-        return;
-    };
-    if shown.grid_key() != *grid {
-        return;
-    }
-    for (key, tile) in shown.tiles() {
-        if let Some(scene) = tile
-            .tabs()
-            .as_slice()
-            .iter()
-            .find(|tab| matches!(tab.kind(), screen::Kind::CurrentScene))
+/// The wording and the press share one decision. Show holds the exact tab
+/// offered by the band and can never fall through to a layout write.
+enum SceneAction {
+    Show(screen::TabKey),
+    Add(screen::GridKey),
+}
+
+impl SceneAction {
+    fn offered(root: &mut SplatRoot, shown: &ShownGrid) -> Option<Self> {
+        let is_reader = |tab: &screen::Tab| matches!(tab.kind(), screen::Kind::CurrentScene);
+        let tiles = shown.grid.tiles();
+        if tiles.iter().any(|tile| {
+            super::selected_on(root, &shown.grid.id, tile)
+                .is_some_and(|selected| is_reader(selected.tab()))
+        }) || !super::super::sessions::planner::has_current_section(root)
         {
-            if super::tabs::choose(root, &key.tab_key(scene), window, cx) {
-                root.pages.screen.grid(grid.grid()).reveal = Some(tile.id.clone());
-            }
-            return;
+            return None;
+        }
+        Some(match shown.first_tab(is_reader) {
+            Some(tab) => Self::Show(tab),
+            None => Self::Add(shown.grid_key()),
+        })
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Show(_) => "Show current section",
+            Self::Add(_) => "Add Current section tile",
         }
     }
-    if let Some(id) =
-        super::arrange::add_to_free_space(root, grid, Some(screen::Kind::CurrentScene))
-        && let Some(screen::View::Grid(now)) = super::view(root)
-        && let Some(key) = now.tile_key(&id)
-    {
-        let focus = root.pages.screen.tile(&key, cx).focus.clone();
-        window.focus(&focus, cx);
+
+    fn press(&self, root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+        let grid = match self {
+            Self::Show(tab) => tab.grid(),
+            Self::Add(grid) => grid.grid(),
+        };
+        if !super::tile::plays_on(root, window, cx, grid)
+            || !super::super::sessions::planner::has_current_section(root)
+        {
+            return;
+        }
+        match self {
+            Self::Show(tab) => {
+                if super::tabs::choose(root, tab, window, cx) {
+                    root.pages.screen.grid(grid).reveal = Some(tab.tile().clone());
+                }
+            }
+            Self::Add(target) => {
+                if let Some(id) = super::arrange::add_to_free_space(
+                    root,
+                    target,
+                    Some(screen::Kind::CurrentScene),
+                ) && let Some(screen::View::Grid(now)) = super::view(root)
+                    && let Some(key) = now.tile_key(&id)
+                {
+                    let focus = root.pages.screen.tile(&key, cx).focus.clone();
+                    window.focus(&focus, cx);
+                }
+            }
+        }
     }
 }
 
 /// In Play, and when the grid tabs would wrap in Arrange.
-pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn grid_name(
+    shown: &ShownGrid,
+    arranging: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     if shown.grids.len() > 1 {
         let trigger = kit::Button::quiet("screen-grid-picker-button", shown.label().to_owned())
             .line_start()
@@ -176,6 +183,9 @@ pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyEl
             .icon_after(crate::gui::icons::DOWN)
             .density(Density::Read);
         let mut menu = kit::MenuButton::new("screen-grid-picker", trigger);
+        if arranging {
+            menu = menu.undo_in(super::page_scope());
+        }
         for (at, (id, name)) in shown.grids.iter().enumerate() {
             let (id, campaign) = (id.clone(), shown.campaign);
             menu = menu.item(
@@ -257,7 +267,7 @@ fn dot(
         div().child(button),
         &ElementId::Name(format!("screen-preview-{at}").into()),
         false,
-        preview(root, grid, grid_name, grid_width),
+        preview(root, grid, grid_name, grid_width, window),
     )
     .into_any_element()
 }
@@ -269,6 +279,7 @@ fn preview(
     grid: &Grid,
     label: String,
     grid_width: Pixels,
+    window: &Window,
 ) -> impl FnOnce(Pixels, Pixels) -> AnyElement + use<> {
     let titles = super::destinations(root, grid);
     let (tiles, height) = super::tile_layout(
@@ -277,7 +288,7 @@ fn preview(
             .map(|tile| (tile.id.clone(), tile.place))
             .collect(),
         grid_width,
-        screen::settings(&root.app.screen_kept).row_height.px(),
+        super::fit_rows(root, Some(grid), window).px(),
         false,
     );
     let line = Type::Small.line_px() + theme::HAIRLINE_WIDTH * 2.0;

@@ -3,7 +3,18 @@
 //! lets it go, and a new roll takes its place.
 
 use super::GeneratedCard;
-use crate::npc_generator::{Generated, RerollUndo};
+use crate::npc_generator::{Card, Generated, OpenCard, Reroll, Tables};
+
+impl Card for GeneratedCard {
+    fn npc_mut(&mut self) -> &mut Generated {
+        &mut self.npc
+    }
+
+    fn set_tables(&mut self, tables: Tables) {
+        self.sources = tables.sources;
+        self.problems = tables.problems;
+    }
+}
 
 /// Why the held NPC ends. These are the only ways it goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,14 +39,14 @@ pub struct HeldNpc(State);
 enum State {
     #[default]
     Empty,
-    Held(GeneratedCard, RerollUndo<GeneratedCard>),
+    Held(OpenCard<GeneratedCard>),
     Discarded(GeneratedCard),
 }
 
 impl HeldNpc {
     pub fn card(&self) -> Option<&GeneratedCard> {
         match &self.0 {
-            State::Held(card, _) => Some(card),
+            State::Held(card) => Some(card.current()),
             _ => None,
         }
     }
@@ -50,65 +61,45 @@ impl HeldNpc {
 
     /// The DM's own name for it, before Save.
     pub fn rename(&mut self, words: &str) {
-        if let State::Held(card, undo) = &mut self.0 {
-            card.npc.rename(words);
-            undo.end();
+        if let State::Held(card) = &mut self.0 {
+            card.edit().npc.rename(words);
         }
     }
 
     /// A manual change supersedes a previous reroll of this NPC.
     pub fn edit_attribute(&mut self, at: usize, words: &str) {
-        if let State::Held(card, undo) = &mut self.0 {
-            card.npc.edit_attribute(at, words);
-            undo.end();
+        if let State::Held(card) = &mut self.0 {
+            card.edit().npc.edit_attribute(at, words);
         }
     }
 
     /// A failed roll keeps the previous card and its Undo.
-    pub fn reroll(
-        &mut self,
-        part: crate::npc_generator::Part,
-        tables: crate::npc_generator::Tables,
-    ) -> Result<(), String> {
-        let State::Held(card, undo) = &mut self.0 else {
-            return Ok(());
-        };
-        undo.part(card, |next| {
-            next.npc
-                .apply_fresh(crate::npc_generator::Move::Reroll(part), &tables)?;
-            next.sources = tables.sources;
-            next.problems = tables.problems;
-            Ok(())
-        })
+    pub fn reroll(&mut self, action: Reroll, tables: Tables) -> Result<(), String> {
+        match &mut self.0 {
+            State::Held(card) => card.reroll(action, tables),
+            _ => Ok(()),
+        }
     }
 
     /// A new roll, or one the World page hands back.
     pub fn hold(&mut self, card: GeneratedCard) {
-        self.0 = State::Held(card, RerollUndo::default());
-    }
-
-    pub fn reroll_all(&mut self, next: GeneratedCard) {
-        if let State::Held(card, undo) = &mut self.0 {
-            undo.rerolled(std::mem::replace(card, next));
-        }
+        self.0 = State::Held(OpenCard::new(card));
     }
 
     pub fn can_undo_reroll(&self) -> bool {
-        matches!(&self.0, State::Held(_, undo) if undo.can_undo())
+        matches!(&self.0, State::Held(card) if card.can_undo())
     }
 
     pub fn undo_reroll(&mut self) {
-        if let State::Held(card, undo) = &mut self.0
-            && let Some(before) = undo.take()
-        {
-            *card = before;
+        if let State::Held(card) = &mut self.0 {
+            card.undo();
         }
     }
 
     /// Closing the card keeps the NPC and any Undo of a discard.
     pub fn card_closed(&mut self) {
-        if let State::Held(_, undo) = &mut self.0 {
-            undo.end();
+        if let State::Held(card) = &mut self.0 {
+            card.close();
         }
     }
 
@@ -121,10 +112,11 @@ impl HeldNpc {
     /// Only a discard leaves the card here for Undo.
     pub fn end(&mut self, why: HeldEnd) -> Option<GeneratedCard> {
         let state = std::mem::take(&mut self.0);
-        let State::Held(card, _) = state else {
+        let State::Held(card) = state else {
             self.0 = state;
             return None;
         };
+        let card = card.into_current();
         match why {
             HeldEnd::Discarded => {
                 self.0 = State::Discarded(card);

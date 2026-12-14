@@ -55,6 +55,7 @@ pub struct Dialog {
     id: ElementId,
     title: SharedString,
     width: gpui::Pixels,
+    review_height: Option<gpui::Pixels>,
     body: Vec<AnyElement>,
     destructive: Vec<super::Button>,
     actions: Vec<super::Button>,
@@ -69,6 +70,7 @@ impl Dialog {
             id: id.into(),
             title: title.into(),
             width: FORM_WIDTH,
+            review_height: None,
             body: Vec::new(),
             destructive: Vec::new(),
             actions: Vec::new(),
@@ -95,6 +97,13 @@ impl Dialog {
     /// Give a comparison more space, within the window's insets.
     pub fn wide(mut self, width: gpui::Pixels) -> Self {
         self.width = width;
+        self
+    }
+
+    /// While a filter changes the results, keep the body the same height
+    /// and anchor the safe action at the start, even when a commit disappears.
+    pub(crate) fn stable_review(mut self, height: gpui::Pixels) -> Self {
+        self.review_height = Some(height);
         self
     }
 
@@ -204,7 +213,24 @@ impl Dialog {
         let line = super::outcome::choices(actions, self.destructive)
             .flex_none()
             .pt(S)
-            .justify_end();
+            .when(self.review_height.is_none(), |line| line.justify_end());
+        let body = super::scroll::reading(
+            body_id,
+            &scroll,
+            super::v_flex().gap(XS).children(self.body),
+            self.review_height.is_some(),
+            window,
+            cx,
+        );
+        let body = match self.review_height {
+            Some(height) => div()
+                .h(height)
+                .min_h_0()
+                .flex_shrink(1.)
+                .child(body)
+                .into_any_element(),
+            None => body.into_any_element(),
+        };
         let frame = super::menu::raised()
             .id(self.id.clone())
             .track_focus(&focus)
@@ -220,14 +246,7 @@ impl Dialog {
             .max_h(viewport.height - DIALOG_INSET * 2.0)
             .p(L)
             .child(super::text::text(Type::Section, c.text, self.title.clone()))
-            .child(super::scroll::reading(
-                body_id,
-                &scroll,
-                super::v_flex().gap(XS).children(self.body),
-                false,
-                window,
-                cx,
-            ))
+            .child(body)
             .child(line)
             .focus_trap(
                 ElementId::NamedChild(

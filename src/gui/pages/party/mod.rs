@@ -15,6 +15,7 @@ use crate::gui::kit::{self, Button, Link};
 use crate::gui::theme::colors;
 use crate::gui::{SplatRoot, icons};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use splat_party::combat_sync::view::RestOpen;
 use splat_party_page::PartyHeader;
 
 pub(crate) use by_hand::save_key;
@@ -32,6 +33,9 @@ pub struct State {
     pub(crate) search: String,
     /// The linked member whose filter and editor are on screen.
     reading: Option<splat_party::party::SheetOwner>,
+    /// A DM screen request follows only this sheet, through a pending read
+    /// or until the DM closes the form which prevented opening the short rest.
+    choose_dice: Option<(splat_party::party::SheetOwner, RestOpen)>,
     /// Actual room for the shared overview, after its host and scroll bar take their space.
     sheet_width: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     /// The open caret sections and entries of the sheet, by key.
@@ -71,6 +75,10 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     let party = &root.app.party;
     let selected = party.selected_sheet().and_then(|_| party.selected_owner());
     let state = &mut root.pages.party;
+    if root.app.page != crate::Page::Party || state.choose_dice.map(|(owner, _)| owner) != selected
+    {
+        state.choose_dice = None;
+    }
     if root.app.page != crate::Page::Party || !party.unconfirmed() {
         state.review = Review::Closed;
     } else if let Review::Discard(owner) = state.review
@@ -97,11 +105,41 @@ pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<Spl
     }
 }
 
+/// Rest answers in both the plan and the DM screen go to their owner. A request to
+/// choose dice opens the sheet's own editor, leaving Combat sync up to the DM.
+pub(crate) fn press_rest(
+    root: &mut SplatRoot,
+    pressed: crate::rests::RestPress,
+    ticket: Option<crate::design::results::Ticket>,
+    cx: &mut Context<SplatRoot>,
+) {
+    let ctx = root.ctx.clone();
+    let Some(id) = root.app.rest_press(pressed, ticket, &ctx) else {
+        return;
+    };
+    open_member(root, id.clone(), cx);
+    let party = &mut root.app.party;
+    if party.selected_sheet() == Some(id.as_str()) {
+        root.pages.party.choose_dice = party
+            .selected_owner()
+            .map(|owner| (owner, RestOpen::Waiting));
+        party.wants_combat_sync = true;
+    }
+}
+
 /// A row and a history step reveal the same sheet, including in a narrow window.
 pub(crate) fn show_selected(root: &mut SplatRoot) {
     root.pages.party.review = Review::Closed;
     root.pages.party.focus_inventory = false;
     root.app.party_sheet_open = root.app.party.by_hand.form.is_none();
+}
+
+pub(super) const NEW_CHARACTER: &str = "New character";
+
+fn new_character(id: &'static str, primary: bool, cx: &Context<SplatRoot>) -> Button {
+    Button::primary_when(primary, id, NEW_CHARACTER)
+        .opens_form()
+        .on_click(kit::clicked(cx, by_hand::add))
 }
 
 /// Ctrl+N and the buttons on the roster or empty page open the same guarded form.
@@ -121,14 +159,19 @@ pub(crate) fn review_changes(root: &mut SplatRoot) {
     root.pages.party.review = Review::Open;
 }
 
+/// Keep the sign-in action recognisable and name its destination before leaving Party.
+fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
+    Link::new(id, "Connect D&D Beyond")
+        .hint("Open Settings to connect. Press Alt+Left to return to Party.")
+        .on_click(kit::clicked(cx, |root| {
+            root.app.party_page.wants_settings = true
+        }))
+}
+
 /// The same read, lock and reason in the header, in an empty party and in review.
 fn refresh_party(header: &PartyHeader, cx: &mut Context<SplatRoot>) -> AnyElement {
     if header.connect {
-        return Link::new("party-connect-to-refresh", "Connect D&D Beyond")
-            .on_click(kit::clicked(cx, |root| {
-                root.app.party_page.wants_settings = true
-            }))
-            .into_any_element();
+        return connect("party-connect-to-refresh", cx).into_any_element();
     }
     Button::quiet("party-refresh", "Refresh party")
         .icon(icons::REFRESH)
@@ -190,17 +233,19 @@ pub(crate) fn render(
         let live = root.app.party.combat_sync();
         let local = root.app.party.reader.local_scope();
         actions.push(
-            kit::Checkbox::new("party-combat-sync", "Combat sync", live)
-                .blocked(
-                    (!live && !connected).then_some("Connect to D&D Beyond in Settings to sync."),
-                )
-                .on_click(kit::clicked(cx, move |root| {
-                    let party = &mut root.app.party;
-                    if party.reader.local_scope() == local && party.combat_sync() == live {
-                        party.request_combat_sync(!live);
-                    }
-                }))
-                .into_any_element(),
+            kit::Switch::new(
+                "party-combat-sync",
+                splat_party::combat_sync::COMBAT_SYNC,
+                live,
+            )
+            .blocked((!live && !connected).then_some("Connect to D&D Beyond in Settings to sync."))
+            .on_click(kit::clicked(cx, move |root| {
+                let party = &mut root.app.party;
+                if party.reader.local_scope() == local && party.combat_sync() == live {
+                    party.request_combat_sync(!live);
+                }
+            }))
+            .into_any_element(),
         );
     }
     if !reviewing && !empty {
@@ -209,10 +254,8 @@ pub(crate) fn render(
         }
         if root.app.party.has_members() {
             actions.push(
-                Button::secondary("party-add", "Add a character")
-                    .opens_form()
+                new_character("party-add", false, cx)
                     .icon(icons::ADD)
-                    .on_click(kit::clicked(cx, by_hand::add))
                     .into_any_element(),
             );
         }
@@ -271,11 +314,7 @@ pub(crate) fn render(
                 kit::wrapping_row()
                     .gap(crate::gui::theme::L)
                     .child(refresh_party(&header, cx))
-                    .child(
-                        Button::secondary("party-retry-add", "Add a character")
-                            .opens_form()
-                            .on_click(kit::clicked(cx, by_hand::add)),
-                    )
+                    .child(new_character("party-retry-add", false, cx))
                     .into_any_element(),
             ),
         )
@@ -398,20 +437,20 @@ fn body(
         if let Some(form) = by_hand::pane(root, cx) {
             return form;
         }
-        let mut actions = kit::wrapping_row().gap(crate::gui::theme::L).child(
-            Button::primary("party-empty-add", "Add a character")
-                .opens_form()
-                .on_click(kit::clicked(cx, by_hand::add)),
-        );
+        let mut actions = kit::wrapping_row()
+            .gap(crate::gui::theme::L)
+            .child(new_character("party-empty-add", true, cx));
         let help = if !connected {
-            actions = actions.child(Link::new("party-connect", "Connect D&D Beyond").on_click(
-                kit::clicked(cx, |root| root.app.party_page.wants_settings = true),
-            ));
+            actions = actions.child(connect("party-connect", cx));
             "Add a character by hand, or connect to D&D Beyond to read the party’s sheets."
         } else if !linked {
-            actions = actions.child(Link::new("party-link", "Link this campaign").on_click(
-                kit::clicked(cx, |root| root.app.party_page.wants_link_page = true),
-            ));
+            actions = actions.child(
+                Link::new("party-link", "Open Link and folder")
+                    .hint("Open Campaign to link this party. Press Alt+Left to return.")
+                    .on_click(kit::clicked(cx, |root| {
+                        root.app.party_page.wants_link_page = true
+                    })),
+            );
             "Add a character by hand, or link this campaign to D&D Beyond to read the party’s sheets."
         } else {
             let header = PartyHeader::of(&root.app.party, connected, linked, false);
@@ -426,7 +465,7 @@ fn body(
             icons::PARTY,
             "No characters yet",
             Some(help),
-            Some(actions.into_any_element()),
+            actions,
         )
         .into_any_element();
     }

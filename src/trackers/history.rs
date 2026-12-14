@@ -20,6 +20,7 @@ use uuid::Uuid;
 /// left.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
+    note: Uuid,
     pub entry: Entry,
     pub words: String,
     pub value: Option<i64>,
@@ -79,9 +80,21 @@ pub fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<String, Ve
         let Some(key) = member(ledger, entry) else {
             continue;
         };
-        if rules.def(&key).is_none() && rules.day_mark(&key).is_none() {
+        let Some(note) = rules
+            .trackers
+            .iter()
+            .find(|tracker| tracker.key == key && tracker.def.is_ok())
+            .map(|tracker| tracker.note)
+            .or_else(|| {
+                rules
+                    .day_marks
+                    .iter()
+                    .find(|mark| mark.key == key && mark.def.is_ok())
+                    .map(|mark| mark.note)
+            })
+        else {
             continue;
-        }
+        };
         let one = std::slice::from_ref(entry);
         let words = if entry.notice.is_some() {
             result_words(rules, ledger, state, one).to_string()
@@ -93,6 +106,7 @@ pub fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<String, Ve
             format!("{}: {place}{}", label(rules, ledger, one), amount(entry))
         };
         rows.entry(key).or_default().push(Row {
+            note,
             entry: entry.clone(),
             words,
             value: state.value_after(&entry.id),
@@ -198,15 +212,36 @@ pub fn in_play(rules: &Rules, note: Uuid) -> bool {
 
 /// What one Delete will take. The command checks these exact entries again on disk.
 pub struct Deletion {
+    owner: HistoryOwner,
+    note: Uuid,
     pub label: String,
     pub detail: String,
     drawn: Entry,
     entries: Vec<Entry>,
 }
 
+#[cfg(feature = "test-support")]
+impl Trackers {
+    /// Ledger tests can exercise grouped removals independently of the session menu.
+    pub fn test_deletion(&self, note: Uuid, drawn: &Entry) -> Deletion {
+        self.preview(self.history_owner().unwrap(), note, drawn)
+    }
+
+    pub fn remove(&mut self, note: Uuid, drawn: &Entry) {
+        self.remove_entries(&self.test_deletion(note, drawn));
+    }
+}
+
 impl Trackers {
     /// Work this out for the open menu only, once per ledger revision.
-    pub fn deletion(&self, drawn: &Entry) -> Deletion {
+    pub fn deletion(&self, row: &Row) -> Option<Deletion> {
+        if row.entry.session == self.played {
+            return None;
+        }
+        Some(self.preview(self.history_owner()?, row.note, &row.entry))
+    }
+
+    fn preview(&self, owner: HistoryOwner, note: Uuid, drawn: &Entry) -> Deletion {
         let entries = with_dependents(&self.ledger, drawn);
         let press: Vec<_> = entries
             .iter()
@@ -229,6 +264,8 @@ impl Trackers {
             format!("Delete {} tracker changes", entries.len())
         };
         Deletion {
+            owner,
+            note,
             label,
             detail,
             entries,
@@ -344,9 +381,18 @@ fn ended_notices(rules: &Rules, today: &Today, ledger: &Ledger, next: &Ledger) -
 }
 
 impl Trackers {
-    /// `Delete` on a row of a member's history in the reader of `note`: the entry it was drawn
-    /// from, exactly as read. It replaces the Undo of the last `Delete`.
-    pub fn remove_shown(&mut self, note: Uuid, shown: &Deletion) {
+    /// The menu can outlive a session or campaign switch. A change in the played session
+    /// belongs to Undo in Trackers, even when a menu used to allow Delete.
+    pub fn remove_shown(&mut self, shown: &Deletion) {
+        if self.history_owner().as_ref() != Some(&shown.owner) || shown.drawn.session == self.played
+        {
+            return;
+        }
+        self.remove_entries(shown);
+    }
+
+    fn remove_entries(&mut self, shown: &Deletion) {
+        let note = shown.note;
         let drawn = &shown.drawn;
         let today = self.today.clone();
         let mut made = None;

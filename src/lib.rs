@@ -162,7 +162,7 @@ struct Splat {
     /// How far a touchpad scroll moves content. It belongs to this computer, not a campaign.
     touchpad_speed: touchpad::TouchpadSpeed,
     shown_page: Page,
-    number_preview: Option<(Option<uuid::Uuid>, rolls::NumberPreview)>,
+    rail_preview: Option<(Option<uuid::Uuid>, rolls::RailPreview)>,
     /// Notes closed for Lookup, and they come back with it closed.
     notes_gave_way: bool,
     started: bool,
@@ -220,7 +220,7 @@ impl Default for Splat {
             party_sheet_open: false,
             touchpad_speed: touchpad::TouchpadSpeed::default(),
             shown_page: Page::default(),
-            number_preview: None,
+            rail_preview: None,
             notes_gave_way: false,
             started: false,
             close_state: CloseState::Open,
@@ -277,17 +277,23 @@ enum Page {
     Settings,
 }
 
-/// Only the wait for a package write can outlast a confirmed discard.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A wait for Apply always ends in a fresh check of what closing would lose.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum CloseState {
     Open,
-    Prompt,
-    AfterApply { discard: bool },
+    Prompt(design::memo::Revision),
+    AfterApply(Option<Box<recovery::CloseReview>>),
+}
+
+impl CloseState {
+    fn prompting(&self) -> bool {
+        matches!(self, Self::Prompt(_))
+    }
 }
 
 /// Owner of one line of the close prompt. A page alone cannot distinguish a
 /// Library draft from a Lookup draft beside the Library, or a scene from a note.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CloseWork {
     AddCampaign,
     Library,
@@ -299,7 +305,12 @@ enum CloseWork {
     LookupNpc,
     Lookup(uuid::Uuid),
     World(uuid::Uuid),
-    Page(Page),
+    CampaignRepair,
+    WorldRepair,
+    EncounterDraft,
+    SessionFiles,
+    Timeline,
+    RecordingKey,
     Run,
     Sync { loses: bool },
     Character,
@@ -312,11 +323,27 @@ enum CloseWork {
 
 type ReaderOwner = fn(uuid::Uuid) -> CloseWork;
 
-/// The tab of a page that holds a draft.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum DraftTab {
+/// A tab determines its page for both history and draft recovery.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PageTab {
     Campaign(CampaignTab),
     Settings(SettingsTab),
+}
+
+impl PageTab {
+    fn page(self) -> Page {
+        match self {
+            Self::Campaign(_) => Page::Campaign,
+            Self::Settings(_) => Page::Settings,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Campaign(tab) => tab.label(),
+            Self::Settings(tab) => tab.label(),
+        }
+    }
 }
 
 /// A settings form, the one registration of its draft (`docs/design-system.md`, How settings
@@ -380,15 +407,13 @@ impl SettingsForm {
     }
 
     /// The page and tab that hold it.
-    pub(crate) fn place(self) -> (Page, DraftTab) {
+    pub(crate) fn place(self) -> PageTab {
         match self {
-            Self::Packages => (Page::Campaign, DraftTab::Campaign(CampaignTab::Packages)),
-            Self::RunSettings => (Page::Campaign, DraftTab::Campaign(CampaignTab::RunSettings)),
-            Self::SessionFolder | Self::CombatFolder(_) => {
-                (Page::Campaign, DraftTab::Campaign(CampaignTab::Link))
-            }
-            Self::CampaignDetails => (Page::Settings, DraftTab::Settings(SettingsTab::Account)),
-            Self::Recording => (Page::Settings, DraftTab::Settings(SettingsTab::Recording)),
+            Self::Packages => PageTab::Campaign(CampaignTab::Packages),
+            Self::RunSettings => PageTab::Campaign(CampaignTab::RunSettings),
+            Self::SessionFolder | Self::CombatFolder(_) => PageTab::Campaign(CampaignTab::Link),
+            Self::CampaignDetails => PageTab::Settings(SettingsTab::Account),
+            Self::Recording => PageTab::Settings(SettingsTab::Recording),
         }
     }
 
@@ -783,18 +808,10 @@ impl Splat {
             timeline::walked(self.timeline.events().len());
         }
         let state = timeline::party_state(self.timeline.events(), session);
-        let carry = active
+        let tonight = active
             .filter(|_| state.rested || !state.fights.is_empty())
             .map(|campaign| {
-                let mut carry = encounter_run::Carry {
-                    rest_order: state.rest_order,
-                    from: "the long rest".to_owned(),
-                    full: state.rested,
-                    values: Default::default(),
-                    missing: Vec::new(),
-                };
-                // The fight that gave each member's value.
-                let mut from = std::collections::BTreeMap::new();
+                let mut tonight = party::Tonight::new(state.rest_order, state.rested);
                 for (run, name) in state.fights {
                     let read = directory
                         .as_ref()
@@ -802,22 +819,13 @@ impl Splat {
                         .and_then(|directory| encounter_run::find_run(directory, campaign.id, run))
                         .and_then(|path| encounter_run::party_at_end(&path, campaign.id));
                     match read {
-                        // A later fight has the newer word on anyone who was in it.
-                        Ok(values) => {
-                            from.extend(values.keys().map(|id| (*id, (run, name.clone()))));
-                            carry.values.extend(values);
-                        }
-                        Err(_) => carry.missing.push(name),
+                        Ok(values) => tonight.after_fight(run, &name, values),
+                        Err(_) => tonight.missing.push(name),
                     }
                 }
-                // A long rest a sheet took from Party or the DM screen replaces its fight value.
-                self.party.drop_rested(&mut carry, from);
-                carry
+                tonight
             });
-        self.party.tonight.revise(|tonight| {
-            tonight.clone_from(&carry);
-            design::memo::Changed::Yes
-        });
+        let carry = self.party.set_tonight(tonight);
         if let Some(run) = self.encounters.run_mut() {
             if switched {
                 run.switch_setup_session(carry.as_ref());
@@ -963,20 +971,31 @@ impl Splat {
             ));
         }
         for form in SettingsForm::ALL {
-            if form.unsaved(self) {
+            // A key cannot be recovered. Keep editing reveals it even when
+            // this tab also has a recoverable settings draft.
+            let has_draft = match form {
+                SettingsForm::Recording => {
+                    if let Some(words) = self.processing.key_close_warning() {
+                        items.push((words, CloseWork::RecordingKey));
+                    }
+                    self.processing.settings_draft()
+                }
+                _ => form.unsaved(self),
+            };
+            if has_draft {
                 items.push((form.close_line(&campaign), CloseWork::Settings(form)));
             }
         }
         if let Some(path) = self.campaign_content.dirty_repairs().next() {
             items.push((
                 format!("The repair of {path} has unsaved changes."),
-                CloseWork::Page(Page::Campaign),
+                CloseWork::CampaignRepair,
             ));
         }
         if self.world_page.dirty() {
             items.push((
                 "A World note repair has unsaved changes.".into(),
-                CloseWork::Page(Page::World),
+                CloseWork::WorldRepair,
             ));
         }
         if let Some(name) = self.world_page.held_npc() {
@@ -1005,13 +1024,13 @@ impl Splat {
                     "{} \u{201c}{name}\u{201d} has unsaved changes.",
                     self.encounters.draft_kind()
                 ),
-                CloseWork::Page(Page::Encounters),
+                CloseWork::EncounterDraft,
             ));
         }
         if self.encounters.creature_dirty() {
             items.push((
                 format!("A creature in \u{201c}{name}\u{201d} has unsaved changes."),
-                CloseWork::Page(Page::Encounters),
+                CloseWork::EncounterDraft,
             ));
         }
         if let Some(run) = self.encounters.run().filter(|run| run.pending_sync()) {
@@ -1076,10 +1095,7 @@ impl Splat {
             items.push((line, CloseWork::Session(work)));
         }
         if self.timeline.not_saved() {
-            items.push((
-                "The timeline is not saved.".to_owned(),
-                CloseWork::Page(Page::Timeline),
-            ));
+            items.push(("The timeline is not saved.".to_owned(), CloseWork::Timeline));
         }
         if self.sessions.recording() {
             items.push((
@@ -1094,10 +1110,6 @@ impl Splat {
             ));
         }
         self.check_recovery(&mut items);
-        // A recovered Recording form never includes a key or keyring operation.
-        if let Some(words) = self.processing.key_close_warning() {
-            items.push((words, CloseWork::Settings(SettingsForm::Recording)));
-        }
         items
     }
 
@@ -1136,13 +1148,18 @@ impl Splat {
         true
     }
 
-    /// Go to `page`, on `tab` when it has one: where a draft is kept.
-    pub(crate) fn go_to(&mut self, page: Page, tab: Option<DraftTab>) {
-        self.page = page;
-        match tab {
-            Some(DraftTab::Campaign(tab)) => self.set_campaign_tab(tab),
-            Some(DraftTab::Settings(tab)) => self.settings_tab = tab,
-            None => {}
+    /// A blocked campaign switch can keep its current tab.
+    fn open_tab(&mut self, target: PageTab) -> bool {
+        self.page = target.page();
+        match target {
+            PageTab::Campaign(tab) => {
+                self.set_campaign_tab(tab);
+                self.campaign_tab() == tab
+            }
+            PageTab::Settings(tab) => {
+                self.settings_tab = tab;
+                true
+            }
         }
     }
 
@@ -1354,12 +1371,11 @@ impl Splat {
             };
             reader.refuse(add.entry, reason);
         }
-        if let Some(roll) = roll_table::take_roll(ctx) {
-            let result = match self.encounters.run_mut() {
+        if let Some(request) = roll_table::take_roll(ctx) {
+            request.settle(ctx, |roll| match self.encounters.run_mut() {
                 Some(run) if !run.ended() => run.roll_table(roll),
                 _ => roll_table::roll_alone(&roll),
-            };
-            roll_table::settle_roll(ctx, result.unwrap_or_else(|error| error));
+            });
         }
     }
 
@@ -1537,10 +1553,10 @@ impl Splat {
             draft(LIBRARY_DRAFT, Resume(CloseWork::Library));
         }
         if self.campaign_content.dirty_repairs().next().is_some() {
-            draft("Repair drafts", Resume(CloseWork::Page(Page::Campaign)));
+            draft("Repair drafts", Resume(CloseWork::CampaignRepair));
         }
         if self.world_page.dirty() {
-            draft(WORLD_REPAIR_DRAFT, Resume(CloseWork::Page(Page::World)));
+            draft(WORLD_REPAIR_DRAFT, Resume(CloseWork::WorldRepair));
         }
         if self.world_page.has_generated() {
             draft(world::page::UNSAVED_NPC, Resume(CloseWork::WorldNpc));
@@ -1566,7 +1582,7 @@ impl Splat {
                     word: "Session folder not found",
                     color: c.result.warning,
                 },
-                Some(Resume(CloseWork::Page(Page::Sessions))),
+                Some(Resume(CloseWork::SessionFiles)),
             ));
         }
         if self.timeline.unreadable().is_some() {
@@ -1576,7 +1592,7 @@ impl Splat {
                     word: "Timeline not readable",
                     color: c.document.invalid,
                 },
-                Some(Resume(CloseWork::Page(Page::Timeline))),
+                Some(Resume(CloseWork::Timeline)),
             ));
         }
         let filing = self
@@ -1586,7 +1602,7 @@ impl Splat {
         if filing && self.old_session {
             statuses.push((
                 sessions::page::NotTonight::rail(),
-                Some(Resume(CloseWork::Page(Page::Sessions))),
+                Some(Resume(CloseWork::SessionFiles)),
             ));
         }
         if self.party.sync_stopped {
@@ -1677,15 +1693,37 @@ impl Splat {
         }
     }
 
+    fn number_preview(&self) -> Option<&rolls::NumberPreview> {
+        match &self.rail_preview.as_ref()?.1 {
+            rolls::RailPreview::Number(roll) => Some(roll),
+            rolls::RailPreview::SelectedSheet => None,
+        }
+    }
+
+    /// Both the header and the rail resolve the current character by id, even
+    /// when two members have the same name and rolled the same attack.
+    fn sheet_preview(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
+        let id = self.party.selected_sheet()?;
+        let record = splat_party_page::most_recent_sheet(&self.party, id)?;
+        rolls::RollSource::sheet_preview(ctx, record)
+    }
+
+    fn rail_roll(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
+        match &self.rail_preview.as_ref()?.1 {
+            rolls::RailPreview::Number(roll) => Some(roll.clone()),
+            rolls::RailPreview::SelectedSheet => self.sheet_preview(ctx),
+        }
+    }
+
     /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
     fn route_rolls(&mut self, ctx: &StateContext) {
         let campaign = self.campaigns.active_id();
         if self
-            .number_preview
+            .rail_preview
             .as_ref()
             .is_some_and(|(id, _)| *id != campaign)
         {
-            self.number_preview = None;
+            self.rail_preview = None;
         }
         // A Cast on a spell tile with no roll: the caster concentrates on it.
         if let Some((caster, spell)) = rolls::take_cast(ctx)
@@ -1696,7 +1734,7 @@ impl Splat {
         let Some(ask) = rolls::take_ask(ctx, campaign) else {
             return;
         };
-        self.number_preview = match self
+        self.rail_preview = match self
             .encounters
             .run_mut()
             .filter(|_| self.page == Page::Run && ask.roller.is_some())
@@ -1725,8 +1763,7 @@ impl Splat {
             self.encounters.add_copy_to_draft(id, dialog.name().trim());
         }
         if let Some((made, name, destination)) = dialog.made.take() {
-            self.library
-                .copy_made(made, name, destination, self.campaigns.active_id());
+            self.library.copy_made(made, name, destination);
         }
         if let Some(root) = dialog.refresh.take() {
             self.library
@@ -1761,16 +1798,12 @@ impl Splat {
         }
         if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
             && let Some(campaign) = self.campaigns.active_campaign()
-            && let Some(module) = self
-                .campaigns
-                .modules()
-                .iter()
-                .find(|module| module.id == package)
         {
-            match self.campaigns.check_choice().and_then(|()| {
-                content_workspace::use_in_campaign(&campaign, package, &module.name, Some(entry))
-            }) {
-                Ok(()) => {
+            match self
+                .campaigns
+                .choose_in_campaign(campaign.id, package, Some(entry))
+            {
+                Ok(_) => {
                     self.library
                         .refresh_destination(&campaign.path, ctx, &self.campaigns);
                     self.campaign_content.refresh_destination(&campaign.path);
@@ -1781,22 +1814,13 @@ impl Splat {
                 }
             }
         }
-        if let Some(module) = self.campaign_content.found_package.take() {
-            let root = module.path.clone();
-            let result = self.campaigns.restore_module(module);
-            if result.is_ok() {
-                self.library
-                    .refresh_destination(&root, ctx, &self.campaigns);
-                self.lookup.refresh();
-            }
-            self.campaign_content.package_restored(result);
-        }
-        if let Some(id) = self.campaign_content.forget_package.take() {
-            let result = self.campaigns.unregister_module(id);
-            if result.is_ok() {
-                self.lookup.refresh();
-            }
-            self.campaign_content.package_restored(result);
+        if let Some(root) = self
+            .campaign_content
+            .apply_package_change(&mut self.campaigns)
+        {
+            self.library
+                .refresh_destination(&root, ctx, &self.campaigns);
+            self.lookup.refresh();
         }
         // Issue #509: the Campaign page wrote the package choices. What Library and Lookup hold
         // of what the campaign uses is now out of date (Encounters follows its own watch of the
@@ -1812,7 +1836,7 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_words(&words);
         }
-        if let Some(request) = self.library.peek.take() {
+        if let Some(request) = self.library.take_peek() {
             match request {
                 library::Peek::Link(id) => self.open_in_lookup(id),
                 library::Peek::File(file) => self.open_library_file(&file),
@@ -2133,15 +2157,10 @@ impl Splat {
         if std::mem::take(&mut self.sessions.wants_sessions_page) {
             self.page = Page::Sessions;
         }
-        if std::mem::take(&mut self.sessions.wants_recording_input) {
+        if let Some(destination) = self.sessions.wants_recording_settings.take() {
             self.page = Page::Settings;
             self.settings_tab = SettingsTab::Recording;
-            self.processing.focus_input = true;
-        }
-        if std::mem::take(&mut self.sessions.wants_processing_settings) {
-            self.page = Page::Settings;
-            self.settings_tab = SettingsTab::Recording;
-            self.processing.focus_key = self.sessions.wants_processing_key.take();
+            self.processing.focus_recording(destination);
         }
         if let Some(id) = self
             .sessions
@@ -2394,7 +2413,7 @@ impl Splat {
     fn follow_page_change(&mut self) -> Option<Page> {
         // Coming back to a page beside the open note, the keyboard goes back to the note.
         if self.page != self.shown_page {
-            self.number_preview = None;
+            self.rail_preview = None;
             // A length typed on the page the DM left is the journey's now, as at focus loss.
             timeline::checks::settle_length(&mut self.timeline, None);
             self.encounters.clear_notice();

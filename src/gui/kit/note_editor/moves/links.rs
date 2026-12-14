@@ -40,7 +40,7 @@ use splat_content_ui::note_editor::table::Size;
 use splat_content_ui::note_editor::{
     InsertPlace, LinkContext, NoteByte, NoteModel, Selection, Stamped, Toward, slice,
 };
-use splat_content_ui::npc_generator::Generated;
+use splat_content_ui::npc_generator::{Generated, Reroll};
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -400,6 +400,29 @@ enum Stage {
     Npc(Result<NpcCard, String>),
 }
 
+/// A control belongs to one opening of one picker. Its focus handle is fresh even
+/// when the same draft reopens at another caret. Deferred picks use the same check.
+#[derive(Clone)]
+struct Picker {
+    editor: gpui::WeakEntity<NoteState>,
+    focus: gpui::FocusHandle,
+}
+
+impl Picker {
+    fn update(&self, cx: &mut App, act: impl FnOnce(&mut NoteState, &mut Context<NoteState>)) {
+        let _ = self.editor.update(cx, |state, cx| {
+            if let Some(open) = &state.links_state.open
+                && open.picker.focus == self.focus
+            {
+                state.links_check(cx);
+                if state.links_state.is_open() {
+                    act(state, cx);
+                }
+            }
+        });
+    }
+}
+
 /// An open picker.
 struct Open {
     stage: Stage,
@@ -413,11 +436,15 @@ struct Open {
     error: Option<String>,
     /// The search field takes the keyboard on its first draw (Ctrl+K).
     focus_field: bool,
-    /// The NPC card's `Undo reroll`; the picker's close drops it.
-    rerolled: splat_content_ui::npc_generator::RerollUndo,
-    /// The layer's own focus: Tab and Shift+Tab stay inside the layer (`layer`'s trap), and from
-    /// the note they go into it (`tab_in`). It goes with the picker.
-    focus: gpui::FocusHandle,
+    picker: Picker,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        if let Stage::Npc(Ok(card)) = &self.stage {
+            card.draft.borrow_mut().close();
+        }
+    }
 }
 
 /// The note editor's link picker (`NoteState::links`).
@@ -456,17 +483,16 @@ struct MadeLink {
     /// The link as written, and the words it replaced (the picker's range).
     link: String,
     replaced: String,
-    /// Where the link is in the words now, carried through every change since
-    /// (`links_carry_made`); `None` once a change reached inside it.
-    at: Option<Stamped<Range<NoteByte>>>,
     stage: MadeStage,
 }
 
 /// Where a made note's Undo is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum MadeStage {
-    /// Undo is offered.
-    Made,
+    /// The link still has a range carried through each edit.
+    Linked(Stamped<Range<NoteByte>>),
+    /// Undo on a changed note link explains why the note must stay.
+    ChangedNote,
     /// The Undo ended, for this reason (the file changed, or could not be removed).
     Ended(String),
 }
@@ -662,7 +688,11 @@ impl NoteState {
         if matches!(stage, Stage::Command(_) | Stage::Npc(_)) {
             self.links_state.hidden_npc = None;
         }
-        let list = self.links_list(&stage, cx);
+        let picker = Picker {
+            editor: cx.weak_entity(),
+            focus: cx.focus_handle(),
+        };
+        let list = self.links_list(&stage, picker.clone(), cx);
         let focus_field = matches!(stage, Stage::Selection { .. } | Stage::Storyline);
         self.links_state.open = Some(Open {
             stage,
@@ -671,8 +701,7 @@ impl NoteState {
             list,
             error: None,
             focus_field,
-            rerolled: Default::default(),
-            focus: cx.focus_handle(),
+            picker,
         });
         self.links_check(cx);
         cx.notify();
@@ -682,6 +711,7 @@ impl NoteState {
     fn links_list(
         &mut self,
         stage: &Stage,
+        picker: Picker,
         cx: &mut Context<Self>,
     ) -> Option<Hosted<LinkView, Rows>> {
         let mode = match stage {
@@ -692,7 +722,6 @@ impl NoteState {
         };
         let view = self.links_state.view.clone()?;
         view.update(cx, |view, _| view.mode = mode);
-        let state = cx.weak_entity();
         let (id, name) = match mode {
             Mode::Notes => ("note-links", "Notes to link"),
             Mode::Storyline => ("note-story", "Storyline title"),
@@ -709,9 +738,9 @@ impl NoteState {
             },
             // The pick acts once the list's own update ends: it reads the list's view.
             move |_, pick, window, cx| {
-                let state = state.clone();
+                let picker = picker.clone();
                 window.defer(cx, move |window, cx| {
-                    let _ = state.update(cx, |state, cx| state.links_pick(pick, window, cx));
+                    picker.update(cx, |state, cx| state.links_pick(pick, window, cx));
                 });
                 super::super::super::picker::Answer::Took
             },
@@ -850,11 +879,14 @@ impl NoteState {
                 if let Some((start, ..)) = self.links_write_keep("", window, cx) {
                     let card = match links.held_npc() {
                         Some(card) => Ok(card),
-                        None => links.roll_npc().map(|npc| {
-                            let card = NpcCard::new(npc);
-                            links.npc_action(NpcAction::Rolled(card.clone()));
-                            card
-                        }),
+                        None => links
+                            .npc_tables()
+                            .and_then(|tables| splat_content_ui::npc_generator::roll(&tables))
+                            .map(|npc| {
+                                let card = NpcCard::new(npc);
+                                links.npc_action(NpcAction::Rolled(card.clone()));
+                                card
+                            }),
                     };
                     self.links_restage(Stage::Npc(card), start..start, cx);
                 }
@@ -1001,16 +1033,11 @@ impl NoteState {
 
     /// The open picker moves to `stage` over `range` (bytes of the words now).
     fn links_restage(&mut self, stage: Stage, range: Range<usize>, cx: &mut Context<Self>) {
-        let list = self.links_list(&stage, cx);
         let model = self.note.read();
         let range = model.stamp(model.byte(range.start)..model.byte(range.end));
-        if let Some(open) = &mut self.links_state.open {
-            open.stage = stage;
-            open.list = list;
-            open.range = range;
-            open.error = None;
+        if let Some(open) = &self.links_state.open {
+            self.links_open(stage, range, open.context, cx);
         }
-        self.links_check(cx);
     }
 
     /// The range the picker writes over, in the words now; `None` when it no longer holds.
@@ -1176,8 +1203,7 @@ impl NoteState {
             made,
             link,
             replaced,
-            at: Some(at),
-            stage: MadeStage::Made,
+            stage: MadeStage::Linked(at),
         });
     }
 
@@ -1186,15 +1212,17 @@ impl NoteState {
     fn links_carry_made(&mut self) {
         let model = self.note.read();
         for line in &mut self.links_state.made {
-            line.at = line.at.as_ref().and_then(|at| model.carry_range(at));
-            if line.at.is_none()
-                && line.stage == MadeStage::Made
-                && let MadeKind::Image { folder } = &line.made.kind
-            {
-                line.stage = MadeStage::Ended(format!(
-                    "The embed changed or was removed. “{}” stays in {folder}.",
-                    line.made.name
-                ));
+            if let MadeStage::Linked(at) = &line.stage {
+                line.stage = match model.carry_range(at) {
+                    Some(at) => MadeStage::Linked(at),
+                    None => match &line.made.kind {
+                        MadeKind::Note => MadeStage::ChangedNote,
+                        MadeKind::Image { folder } => MadeStage::Ended(format!(
+                            "The embed changed or was removed. “{}” stays in {folder}.",
+                            line.made.name
+                        )),
+                    },
+                };
             }
         }
     }
@@ -1222,12 +1250,13 @@ impl NoteState {
         let line = &self.links_state.made[at];
         let name = line.made.name.clone();
         let model = self.note.read();
-        let range = line
-            .at
-            .as_ref()
-            .and_then(|kept| model.read(kept))
-            .map(|range| range.start.get()..range.end.get())
-            .filter(|range| model.source().get(range.clone()) == Some(line.link.as_str()));
+        let range = match &line.stage {
+            MadeStage::Linked(kept) => model.read(kept),
+            MadeStage::ChangedNote => None,
+            MadeStage::Ended(_) => return,
+        }
+        .map(|range| range.start.get()..range.end.get())
+        .filter(|range| model.source().get(range.clone()) == Some(line.link.as_str()));
         let kind = line.made.kind.clone();
         let checked = range
             .filter(|range| model.can_pick(range))
@@ -1425,7 +1454,8 @@ impl NoteState {
     /// `Save NPC`: the rolled NPC becomes a World note, and its link goes in.
     fn links_save_npc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(card) = self.links_card(cx) {
-            self.links_make(Made::Npc(card.draft.borrow().clone()), window, cx);
+            let npc = card.draft.borrow().current().clone();
+            self.links_make(Made::Npc(npc), window, cx);
         }
     }
 
@@ -1456,42 +1486,16 @@ impl NoteState {
         cx.notify();
     }
 
-    /// `Reroll all`: a new NPC, and `Undo reroll` for the one it replaced.
-    fn links_reroll(&mut self, cx: &mut Context<Self>) {
+    fn links_reroll(&mut self, action: Reroll, cx: &mut Context<Self>) {
         let Some(links) = self.links_source(cx) else {
             return;
         };
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(Ok(npc)) = &open.stage
         {
-            open.error = match links.roll_npc() {
-                Ok(next) => {
-                    open.rerolled.rerolled(npc.draft.replace(next));
-                    None
-                }
-                Err(why) => Some(why),
-            };
-            cx.notify();
-        }
-    }
-
-    /// One part of the card's NPC rolled again; the others stay.
-    fn links_reroll_part(
-        &mut self,
-        part: splat_content_ui::npc_generator::Part,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(links) = self.links_source(cx) else {
-            return;
-        };
-        if let Some(open) = &mut self.links_state.open
-            && let Stage::Npc(Ok(npc)) = &mut open.stage
-        {
-            open.error = open
-                .rerolled
-                .part(&mut npc.draft.borrow_mut(), |draft| {
-                    links.reroll_npc_part(draft, part)
-                })
+            open.error = links
+                .npc_tables()
+                .and_then(|tables| npc.draft.borrow_mut().reroll(action, tables))
                 .err();
             cx.notify();
         }
@@ -1501,8 +1505,7 @@ impl NoteState {
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
-            npc.draft.borrow_mut().edit_attribute(index, words);
-            open.rerolled.end();
+            npc.draft.borrow_mut().edit().edit_attribute(index, words);
             cx.notify();
         }
     }
@@ -1512,7 +1515,7 @@ impl NoteState {
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
-            npc.draft.borrow_mut().rename(words);
+            npc.draft.borrow_mut().edit().rename(words);
             if open
                 .error
                 .as_deref()
@@ -1520,20 +1523,20 @@ impl NoteState {
             {
                 open.error = None;
             }
-            open.rerolled.end();
             cx.notify();
         }
     }
 
-    /// `Undo reroll`: the NPC from before the last `Reroll all`. The button goes with its
+    /// `Undo reroll`: the NPC from before the last roll. The button goes with its
     /// Undo, so the note takes the keyboard back first: a focused control that goes takes the
     /// keyboard out of the note, and that closes the card. Enter there then saves.
     fn links_undo_reroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(Ok(npc)) = &open.stage
-            && let Some(before) = open.rerolled.take()
         {
-            npc.draft.replace(before);
+            if !npc.draft.borrow_mut().undo() {
+                return;
+            }
             open.error = None;
             self.keyboard_to_note(window, cx);
             cx.notify();
@@ -1614,7 +1617,7 @@ pub(super) fn tab_in(
         .open
         .as_ref()
         .filter(|open| matches!(open.stage, Stage::Npc(Ok(_))))
-        .map(|open| open.focus.clone())
+        .map(|open| open.picker.focus.clone())
     else {
         return false;
     };
@@ -1643,8 +1646,7 @@ struct Shown {
     npc: Option<Result<Generated, String>>,
     /// The NPC card offers `Undo reroll`.
     can_undo_reroll: bool,
-    /// The layer's own focus (`Open::focus`).
-    focus: gpui::FocusHandle,
+    picker: Picker,
     /// The search field (Ctrl+K), and whether it takes the keyboard now.
     field: Option<bool>,
     loading: bool,
@@ -1720,6 +1722,7 @@ pub(super) fn made_lines(
         let blocked =
             (!links.can_resume(model)).then_some("Move the caret to a place that can hold a link.");
         let editor = state.clone();
+        let held = card.id;
         column = column.child(
             kit::h_flex()
                 .gap(S)
@@ -1729,8 +1732,10 @@ pub(super) fn made_lines(
                         .blocked(blocked)
                         .on_click(move |_, window, cx| {
                             editor.update(cx, |state, cx| {
-                                if let Some(card) =
-                                    state.links_source(cx).and_then(|links| links.held_npc())
+                                if !state.links_state.is_open()
+                                    && let Some(card) =
+                                        state.links_source(cx).and_then(|links| links.held_npc())
+                                    && card.id == held
                                 {
                                     state.links_resume(card, window, cx);
                                 }
@@ -1777,7 +1782,9 @@ pub(super) fn made_lines(
         let serial = line.serial;
         let name = &line.made.name;
         let (tone, words) = match &line.stage {
-            MadeStage::Made => (kit::Tone::Success, line.made.kind.done(name)),
+            MadeStage::Linked(_) | MadeStage::ChangedNote => {
+                (kit::Tone::Success, line.made.kind.done(name))
+            }
             MadeStage::Ended(reason) => (kit::Tone::Warning, reason.clone()),
         };
         let mut message = kit::Message::new(tone, words).small();
@@ -1865,11 +1872,13 @@ pub(super) fn layer(
             list: open.list.clone(),
             error: open.error.clone(),
             npc: match &open.stage {
-                Stage::Npc(npc) => Some(npc.clone().map(|npc| npc.draft.borrow().clone())),
+                Stage::Npc(npc) => {
+                    Some(npc.clone().map(|npc| npc.draft.borrow().current().clone()))
+                }
                 _ => None,
             },
-            can_undo_reroll: open.rerolled.can_undo(),
-            focus: open.focus.clone(),
+            can_undo_reroll: matches!(&open.stage, Stage::Npc(Ok(npc)) if npc.draft.borrow().can_undo()),
+            picker: open.picker.clone(),
             field: matches!(open.stage, Stage::Selection { .. } | Stage::Storyline)
                 .then_some(open.focus_field),
             loading,
@@ -1978,9 +1987,14 @@ pub(super) fn layer(
                         .ok_or_else(|| "Open a campaign first.".to_owned())
                         .and_then(|links| links.npc_destination(&npc.name))
                 };
-                let (saves, again, undo, discards) =
-                    (state.clone(), state.clone(), state.clone(), state.clone());
-                let (names, enters, parts) = (state.clone(), state.clone(), state.clone());
+                let picker = &shown.picker;
+                let (saves, again, undo, discards) = (
+                    picker.clone(),
+                    picker.clone(),
+                    picker.clone(),
+                    picker.clone(),
+                );
+                let (names, enters, parts) = (picker.clone(), picker.clone(), picker.clone());
                 column = column
                     .children(crate::gui::kit::npc_card::npc_parts(
                         (child("npc-name"), child("npc-reroll")),
@@ -1993,7 +2007,7 @@ pub(super) fn layer(
                             enters.update(cx, |state, cx| state.links_save_npc(window, cx));
                         }),
                         |index| {
-                            let attrs = state.clone();
+                            let attrs = picker.clone();
                             Box::new(move |words, _, cx| {
                                 attrs.update(cx, |state, cx| {
                                     state.links_attribute(index, words, cx)
@@ -2003,36 +2017,43 @@ pub(super) fn layer(
                         |part| {
                             let parts = parts.clone();
                             Box::new(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                                parts.update(cx, |state, cx| state.links_reroll_part(part, cx));
+                                parts.update(cx, |state, cx| {
+                                    state.links_reroll(Reroll::Part(part), cx)
+                                });
                             })
                         },
                     ))
-                    .child(crate::gui::kit::npc_card::destination(&destination))
-                    .child(crate::gui::kit::npc_card::actions(
-                        ["npc-save", "npc-again", "npc-discard", "npc-undo-reroll"].map(child),
+                    .child(crate::gui::kit::npc_card::controls(
                         &destination,
-                        shown.focus.contains_focused(window, cx),
-                        move |_, window, cx| {
-                            saves.update(cx, |state, cx| state.links_save_npc(window, cx));
-                        },
-                        move |_, _, cx| {
-                            again.update(cx, |state, cx| state.links_reroll(cx));
-                        },
-                        move |_, window, cx| {
-                            discards.update(cx, |state, cx| {
-                                if let Some(card) = state.links_card(cx)
-                                    && let Some(links) = state.links_source(cx)
-                                {
-                                    links.npc_action(NpcAction::Discard(card.id));
-                                }
-                                state.links_dismiss(window, cx);
-                            });
-                        },
-                        shown.can_undo_reroll.then_some(
-                            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                                undo.update(cx, |state, cx| state.links_undo_reroll(window, cx));
+                        crate::gui::kit::npc_card::actions(
+                            ["npc-save", "npc-again", "npc-discard", "npc-undo-reroll"].map(child),
+                            &destination,
+                            shown.picker.focus.contains_focused(window, cx),
+                            move |_, window, cx| {
+                                saves.update(cx, |state, cx| state.links_save_npc(window, cx));
                             },
+                            move |_, _, cx| {
+                                again.update(cx, |state, cx| state.links_reroll(Reroll::All, cx));
+                            },
+                            move |_, window, cx| {
+                                discards.update(cx, |state, cx| {
+                                    if let Some(card) = state.links_card(cx)
+                                        && let Some(links) = state.links_source(cx)
+                                    {
+                                        links.npc_action(NpcAction::Discard(card.id));
+                                    }
+                                    state.links_dismiss(window, cx);
+                                });
+                            },
+                            shown.can_undo_reroll.then_some(
+                                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                                    undo.update(cx, |state, cx| {
+                                        state.links_undo_reroll(window, cx)
+                                    });
+                                },
+                            ),
                         ),
+                        None,
                     ));
             }
             Err(problem) => {
@@ -2067,11 +2088,11 @@ pub(super) fn layer(
         column = column
             .child(crate::gui::kit::Message::new(crate::gui::kit::Tone::Error, error).small());
     }
-    let (closes, escapes) = (state.clone(), state.clone());
+    let (closes, escapes) = (shown.picker.clone(), shown.picker.clone());
     let layer = crate::gui::kit::raised()
         .id(child("links"))
         .when(matches!(shown.npc, Some(Ok(_))), |layer| {
-            let saves = state.clone();
+            let saves = shown.picker.clone();
             layer.on_action(move |_: &crate::gui::Save, window, cx| {
                 saves.update(cx, |state, cx| state.links_save_npc(window, cx));
             })
@@ -2108,7 +2129,7 @@ pub(super) fn layer(
         // Tab and Shift+Tab stay inside the layer while it is open, as in every layer
         // (`menu::frame`): the keyboard never leaves the note from the NPC card, so the card stays
         // until Save NPC, Discard, Escape or a press outside.
-        .focus_trap(child("links-trap"), &shown.focus);
+        .focus_trap(child("links-trap"), &shown.picker.focus);
     let layer = crate::gui::kit::target(layer, "Link picker");
     // Its rows lie on the raised surface (`kit::surface`).
     let layer = crate::gui::kit::surface::raised(layer);

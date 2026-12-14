@@ -353,7 +353,7 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
         },
         SyncState::Matching => Status {
             icon: icons::OK,
-            word: "Synced",
+            word: "Matched at last read",
             color: s.matching,
         },
         SyncState::Pending => Status {
@@ -373,7 +373,7 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
         },
         SyncState::NotSent => Status {
             icon: icons::WARN,
-            word: "Not sent",
+            word: crate::combat_sync::UNSENT_SHEET_CHANGES,
             color: colors().result.warning,
         },
         SyncState::Stopped => Status {
@@ -406,6 +406,48 @@ pub enum ExhaustionStep {
 
 pub fn raise_exhaustion_blocked(level: u8) -> Option<&'static str> {
     (level >= EXHAUSTION_MAX).then_some("Exhaustion stops at 6.")
+}
+
+/// Only the field that opened this edit may cancel it. A callback from an older
+/// field is stale even when the same row has been opened again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InlineInitiative {
+    pub(super) row: usize,
+    instance: Uuid,
+}
+
+/// A dismissed roster edit may be resumed in the roster, but only the
+/// field that owns a draft can submit it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TotalField {
+    Roster,
+    Correct,
+}
+
+pub enum InitiativeEvent<'a> {
+    Edit(&'a str),
+    Submit,
+    Blur,
+    Cancel,
+}
+
+impl InlineInitiative {
+    pub fn handle(self, run: &mut Run, event: InitiativeEvent<'_>) {
+        if run.live_initiative != Some(self) {
+            return;
+        }
+        match event {
+            InitiativeEvent::Edit(words) => run.edit_total(self.row, TotalField::Roster, words),
+            InitiativeEvent::Submit => run.submit_total(self.row, TotalField::Roster),
+            InitiativeEvent::Blur if Run::invalid_total(&run.total_text(self.row)) => {}
+            InitiativeEvent::Blur => run.close_total(),
+            InitiativeEvent::Cancel => {
+                run.inline_totals
+                    .remove(&run.state.participants[self.row].key);
+                run.close_total();
+            }
+        }
+    }
 }
 
 impl Run {
@@ -449,7 +491,7 @@ impl Run {
     }
 
     pub fn run_command(&mut self, command: Command) {
-        let follow = matches!(command, Command::Next | Command::Begin | Command::Continue);
+        let follow = command.starts_turn();
         // A field that reports each key keeps the keyboard, or the next digit lands in the
         // note. The roll goes on to the first empty field.
         let keeps_keyboard = matches!(
@@ -490,16 +532,11 @@ impl Run {
                 if follow || (self.lookup_open && !keeps_keyboard) {
                     self.follow_with_keyboard();
                 }
-                if follow {
-                    self.scroll_to_selected = true;
-                    self.amount.clear();
-                    self.clear_targets();
-                }
             }
         }
     }
 
-    pub fn clear_targets(&mut self) {
+    pub(super) fn clear_targets(&mut self) {
         self.move_offer(super::rolling::OfferMove::Targets);
         self.also.clear();
         self.halved.clear();
@@ -582,21 +619,18 @@ impl Run {
             && (!self.also.is_empty() || self.amount_source == super::rolling::AmountSource::Action)
     }
 
-    /// Enter: Amount applies by its press; with an action armed and Amount empty, the armed
+    /// Plain Enter follows Amount's sign. With an action armed and Amount empty, the armed
     /// action goes at the keyboard's row instead, once (a row that shows this action's result
     /// already takes nothing more from Enter).
-    pub fn enter(&mut self, press: super::dock::Press) {
-        if press == super::dock::Press::Enter
-            && self.amount.trim().is_empty()
-            && self.armed.is_some()
-        {
+    pub fn enter(&mut self) {
+        if self.amount.trim().is_empty() && self.armed.is_some() {
             let row = self.key_row();
             if self.save_caster().is_some() || !self.badges.contains_key(&row) {
                 self.target(row, None);
             }
             return;
         }
-        self.use_amount(press);
+        self.use_amount(super::dock::Press::Enter);
     }
 
     pub fn invalid_total(text: &str) -> bool {
@@ -604,50 +638,90 @@ impl Run {
     }
 
     pub fn open_initiative(&mut self, index: usize) {
-        self.live_initiative = Some(index);
+        if index >= self.state.participants.len() {
+            return;
+        }
+        self.live_initiative = Some(InlineInitiative {
+            row: index,
+            instance: Uuid::new_v4(),
+        });
         self.focus_field = Some(index);
     }
 
-    /// A participant has one total draft, whether edited in the row or in Correct.
+    pub fn inline_initiative(&self, index: usize) -> Option<InlineInitiative> {
+        self.live_initiative.filter(|edit| edit.row == index)
+    }
+
+    pub fn initiative_open(&self) -> bool {
+        self.live_initiative.is_some()
+    }
+
+    pub(super) fn total_pending(words: &str, committed: Option<i64>) -> bool {
+        Self::invalid_total(words) || crate::design::parse_signed(words) != committed
+    }
+
+    pub fn total_draft(&self, index: usize) -> Option<&str> {
+        let key = &self.state.participants.get(index)?.key;
+        self.inline_totals.get(key).map(String::as_str)
+    }
+
     pub fn total_text(&self, index: usize) -> String {
+        self.field_total(index, TotalField::Roster)
+    }
+
+    pub fn correct_total_text(&self, index: usize) -> String {
+        self.field_total(index, TotalField::Correct)
+    }
+
+    fn field_total(&self, index: usize, field: TotalField) -> String {
         let p = &self.state.participants[index];
-        self.correct_totals.get(&p.key).cloned().unwrap_or_else(|| {
+        let totals = match field {
+            TotalField::Roster => &self.inline_totals,
+            TotalField::Correct => &self.correct_totals,
+        };
+        totals.get(&p.key).cloned().unwrap_or_else(|| {
             p.initiative
                 .map_or_else(String::new, |value| value.to_string())
         })
     }
 
-    pub fn edit_total(&mut self, index: usize, words: &str) {
+    pub fn edit_correct_total(&mut self, index: usize, words: &str) {
+        self.edit_total(index, TotalField::Correct, words);
+    }
+
+    fn edit_total(&mut self, index: usize, field: TotalField, words: &str) {
         let Some(p) = self.state.participants.get(index) else {
             return;
         };
-        if !Self::invalid_total(words) && crate::design::parse_signed(words) == p.initiative {
-            self.correct_totals.remove(&p.key);
+        let totals = match field {
+            TotalField::Roster => &mut self.inline_totals,
+            TotalField::Correct => &mut self.correct_totals,
+        };
+        if Self::total_pending(words, p.initiative) {
+            totals.insert(p.key.clone(), words.to_owned());
         } else {
-            self.correct_totals.insert(p.key.clone(), words.to_owned());
+            totals.remove(&p.key);
         }
     }
 
-    pub fn leave_total(&mut self, index: usize, cancel: bool) {
-        if self.live_initiative != Some(index) {
-            return;
+    fn close_total(&mut self) {
+        if let Some(edit) = self.live_initiative.take()
+            && self.focus_field == Some(edit.row)
+        {
+            self.focus_field = None;
         }
-        if cancel {
-            self.correct_totals
-                .remove(&self.state.participants[index].key);
-        } else if Self::invalid_total(&self.total_text(index)) {
-            return;
-        }
-        self.live_initiative = None;
-        self.focus_field = None;
     }
 
-    pub fn submit_total(&mut self, index: usize) {
+    pub fn submit_correct_total(&mut self, index: usize) {
+        self.submit_total(index, TotalField::Correct);
+    }
+
+    fn submit_total(&mut self, index: usize, field: TotalField) {
         let Some(p) = self.state.participants.get(index) else {
             return;
         };
         let key = p.key.clone();
-        let words = self.total_text(index);
+        let words = self.field_total(index, field);
         if Self::invalid_total(&words) {
             return;
         }
@@ -659,8 +733,24 @@ impl Run {
                 return;
             }
         }
-        self.correct_totals.remove(&key);
-        self.leave_total(index, false);
+        // Both editors can hold a draft. End the other one only if it
+        // now agrees with the committed value.
+        let committed = self.state.participants[index].initiative;
+        for (owner, totals) in [
+            (TotalField::Roster, &mut self.inline_totals),
+            (TotalField::Correct, &mut self.correct_totals),
+        ] {
+            if owner == field
+                || totals
+                    .get(&key)
+                    .is_some_and(|text| !Self::total_pending(text, committed))
+            {
+                totals.remove(&key);
+            }
+        }
+        if field == TotalField::Roster {
+            self.close_total();
+        }
         self.return_focus = self.lookup_open;
     }
 
@@ -743,6 +833,10 @@ impl Run {
     /// Ctrl+click adds or takes back a target and another click selects. One meaning per
     /// state, so a Ctrl+click never does both.
     pub fn row_click(&mut self, index: usize, click: RowClick) {
+        // A click on another row can leave focus in the field.
+        if let Some(edit) = self.live_initiative.filter(|edit| edit.row != index) {
+            edit.handle(self, InitiativeEvent::Blur);
+        }
         let mode = match click {
             RowClick::Plain => None,
             RowClick::Shift => Some(crate::rolls::Mode::Advantage),
@@ -806,7 +900,7 @@ impl Run {
 
     /// The same step on the selected row and on every other target, as one step of undo. Half
     /// is for damage, and it rounds down.
-    pub fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
+    pub(super) fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
         let targets = self.targets();
         if let [row] = targets.as_slice() {
             return act.command(self, *row, amount);
@@ -1145,7 +1239,10 @@ impl Run {
             let mut text = format!("{} {word}", rows.len());
             for (n, label) in [
                 (syncs_in(SyncState::Conflict), "Conflict"),
-                (syncs_in(SyncState::NotSent), "Not sent"),
+                (
+                    syncs_in(SyncState::NotSent),
+                    sync_status(SyncState::NotSent).word,
+                ),
                 (syncs_in(SyncState::Error), "Sync error"),
                 (count(&|i| state(i) == design::HpState::Zero), "0 HP"),
                 (

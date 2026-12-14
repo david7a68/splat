@@ -84,8 +84,11 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         },
     )
     .start_at(open)
-    .rows(move |_| Rc::clone(&index), commands)
-    .row_menus(move |name| editable.contains(name));
+    .row_menus(
+        move |_| Rc::clone(&index),
+        move |name| editable.contains(name.as_str()).then(|| name.clone()),
+        |root, name| commands(root, &name),
+    );
     let row_keys = keys.clone();
     let list = keys.fill(
         "template-list",
@@ -147,22 +150,14 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
 /// What a template's row does from its keys and its menu: a campaign template's `Delete` (or
 /// `Go back to built-in`), as its editor offers it, with its Undo.
 fn commands(root: &mut SplatRoot, name: &str) -> Vec<kit::RowCommand<SplatRoot>> {
-    let Some(word) = root.app.sessions.gv_template_delete_word(name) else {
+    let Some(delete) = root.app.sessions.gv_template_delete(name) else {
         return Vec::new();
     };
-    // The bytes the row read now: a menu keeps its commands from when it opened, so a sync
-    // edit after that keeps its words (`gv_delete_template_row`).
-    let Some(read) = root.app.sessions.gv_template_read(name) else {
-        return Vec::new();
-    };
-    let name = name.to_owned();
     vec![kit::RowCommand::keyed(
         kit::RowAction::Delete,
-        word,
+        delete.word,
         move |root: &mut SplatRoot, _, cx| {
-            root.app
-                .sessions
-                .gv_delete_template_row(&name, read.clone());
+            root.app.sessions.gv_delete_template(&delete);
             cx.notify();
         },
     )]
@@ -185,7 +180,7 @@ fn editor(
             .gap(L)
             .min_h(Density::Scan.control())
             .child(kit::text(Type::Section, c.text, template.name.clone()).flex_1());
-        let words: AnyElement = if let Some((path, now, state, word)) = template.file {
+        let words: AnyElement = if let Some((path, now, state, delete)) = template.file {
             let status = crate::sessions::page::Sessions::note_state_status(&state);
             let id = id(format!("template-text-{}", path.display()));
             let handle = window
@@ -200,27 +195,25 @@ fn editor(
             }
             let source = handle.is_source(cx);
             let toggle = handle.clone();
-            let deleting = path.clone();
-            line = line
-                .flex_wrap()
-                .child(kit::status(&kit::Status::of(&status)))
-                .child(
-                    kit::Button::quiet(
-                        "template-source",
-                        if source { "Formatted" } else { "Source" },
+            line =
+                line.flex_wrap()
+                    .child(kit::status(&kit::Status::of(&status)))
+                    .child(
+                        kit::Button::quiet(
+                            "template-source",
+                            if source { "Formatted" } else { "Source" },
+                        )
+                        .hint("Switch between Source and Formatted (Ctrl+E)")
+                        .on_click(move |_, window, cx| {
+                            toggle.focus(window, cx);
+                            toggle.toggle_source(window, cx);
+                        }),
                     )
-                    .hint("Switch between Source and Formatted (Ctrl+E)")
-                    .on_click(move |_, window, cx| {
-                        toggle.focus(window, cx);
-                        toggle.toggle_source(window, cx);
-                    }),
-                )
-                .child(
-                    kit::Button::quiet("template-delete", word)
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.app.sessions.gv_delete_shown_template(&deleting)
-                        })),
-                );
+                    .child(kit::Button::quiet("template-delete", delete.word).on_click(
+                        kit::clicked(cx, move |root| {
+                            root.app.sessions.gv_delete_template(&delete)
+                        }),
+                    ));
             let path = Rc::<std::path::Path>::from(path);
             let edited = path.clone();
             let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
@@ -327,11 +320,11 @@ fn new_template(
 ) -> AnyElement {
     let entity = cx.entity().downgrade();
     let stem = crate::sessions::file_safe(&name);
-    let blocked = stem.is_empty().then_some("Type a name first.");
-    let preview = blocked.map_or_else(
-        || format!("Will create {}/{stem}.md", crate::sessions::TEMPLATES),
-        str::to_owned,
-    );
+    let destination = if stem.is_empty() {
+        Err("Type a name first.".to_owned())
+    } else {
+        Ok(format!("{}/{stem}.md", crate::sessions::TEMPLATES))
+    };
     let cancel = if name.is_empty() {
         kit::Button::quiet("template-cancel", "Cancel")
             .line_start()
@@ -368,7 +361,6 @@ fn new_template(
         });
     let create = kit::Button::primary("template-create", "Create template")
         .key_when("Ctrl+S", owns_save)
-        .blocked(blocked)
         .on_click(kit::clicked(cx, create_template));
     super::form::controls(cx)
         .pl(L - S)
@@ -381,7 +373,6 @@ fn new_template(
             None,
             field,
         ))
-        .child(kit::secondary_text(preview).pb(S))
-        .child(kit::button::form_actions(cancel, create))
+        .child(kit::button::create_actions(cancel, create, destination))
         .into_any_element()
 }

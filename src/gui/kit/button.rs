@@ -62,6 +62,11 @@ impl Primary {
     }
 }
 
+enum ButtonHelp {
+    Tooltip(SharedString),
+    Inline(SharedString),
+}
+
 /// A button with words, and an optional icon before them and key after them.
 ///
 /// ```ignore
@@ -78,7 +83,7 @@ pub struct Button {
     icon: Option<&'static str>,
     icon_after: Option<&'static str>,
     blocked: Option<SharedString>,
-    hint: Option<SharedString>,
+    help: Option<ButtonHelp>,
     height: Pixels,
     key: Option<(SharedString, bool)>,
     key_before: Option<(SharedString, bool)>,
@@ -110,7 +115,7 @@ impl Button {
             icon: None,
             icon_after: None,
             blocked: None,
-            hint: None,
+            help: None,
             height: CONTROL_HEIGHT,
             key: None,
             key_before: None,
@@ -218,8 +223,18 @@ impl Button {
         reserve_label(text),
         /// Disabled with a reason on hover and keyboard focus. `None` leaves it enabled.
         blocked(reason),
-        /// Words on hover that say more than the label.
-        hint(text),
+    }
+
+    /// Words on hover and keyboard focus that say more than the label.
+    pub fn hint(mut self, words: impl Into<SharedString>) -> Self {
+        self.help = Some(ButtonHelp::Tooltip(words.into()));
+        self
+    }
+
+    /// Describe the action to a screen reader without covering its visible help.
+    pub fn inline_help(mut self, words: impl Into<SharedString>) -> Self {
+        self.help = Some(ButtonHelp::Inline(words.into()));
+        self
     }
 
     /// The control's height for its density (default `Scan`).
@@ -648,11 +663,12 @@ impl RenderOnce for Button {
             window,
             cx,
             |mut button| {
-                if let Some(words) = self.hint {
-                    button = with_hint(button, words, focused);
-                } else if truncated {
-                    button = with_hint(button, self.label.clone(), focused);
-                }
+                button = match self.help {
+                    Some(ButtonHelp::Tooltip(words)) => with_hint(button, words, focused),
+                    Some(ButtonHelp::Inline(words)) => button.aria_description(words),
+                    None if truncated => with_hint(button, self.label.clone(), focused),
+                    None => button,
+                };
                 let (hover, pressed) = (look.hover, look.pressed);
                 button = button
                     .cursor_pointer()
@@ -687,6 +703,34 @@ impl RenderOnce for Button {
 /// Keep the way out first, then the named commit, including on a wrapped line.
 pub fn form_actions(cancel: impl IntoElement, commit: Button) -> gpui::Div {
     wrapping_row().gap(S).child(cancel).child(commit)
+}
+
+/// A new file has one destination or one reason it cannot be created.
+/// That same decision supplies the visible line and enables the button.
+pub fn create_actions(
+    cancel: impl IntoElement,
+    create: Button,
+    destination: Result<String, String>,
+) -> gpui::Div {
+    use super::WithTooltip as _;
+    let (line, create) = match destination {
+        Ok(path) => {
+            let id = ElementId::NamedChild(std::sync::Arc::new(create.id.clone()), "path".into());
+            let words = format!("Will create {path}");
+            let preview = super::text::path_line(Type::Small, colors().muted, words.clone())
+                .id(id)
+                .with_tooltip(words);
+            (preview.into_any_element(), create)
+        }
+        Err(reason) => (
+            super::secondary_text(reason.clone()).into_any_element(),
+            create.blocked(Some(reason)),
+        ),
+    };
+    super::v_flex()
+        .gap(S)
+        .child(line)
+        .child(form_actions(cancel, create))
 }
 
 /// Actions on one line that wraps (Lookup's `New NPC “…”` and `New location “…”`, World's

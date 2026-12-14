@@ -64,17 +64,17 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(
         Act::InTile,
         &[Chord::Plain("up"), Chord::Plain("down")],
-        "Move between rows or scroll text",
+        "Move between rows or scroll the tile",
     ),
     KeyRow::new(
         Act::InTile,
         &[Chord::Plain("pageup"), Chord::Plain("pagedown")],
-        "Scroll text by a page",
+        "Scroll the tile by a page",
     ),
     KeyRow::new(
         Act::InTile,
         &[Chord::Plain("home"), Chord::Plain("end")],
-        "Start or end of the text",
+        "Start or end of the tile",
     ),
     KeyRow::new(
         Act::InTile,

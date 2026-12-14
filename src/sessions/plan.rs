@@ -342,10 +342,6 @@ fn removal_replaced_by(book: &Book, deleted_run: Option<Uuid>) -> Option<u64> {
         .and(book.removal_action())
 }
 
-/// Where a scene stands among the plan's rows: before the planned fight at that position, or
-/// after the last, and its place among the scenes there.
-type Slot = (usize, usize);
-
 /// A scene of the plan: a task line that links no fight and no group.
 pub(super) struct Scene {
     pub(super) task: TaskLine,
@@ -494,9 +490,14 @@ pub(super) struct PlanModel {
 impl PlanModel {
     /// The scene on model line `line` (a line a projection listed as a scene).
     pub(super) fn scene(&self, line: usize) -> &Scene {
-        match &self.lines[line] {
-            ModelLine::Scene(scene) => scene,
-            ModelLine::Fights(_) => unreachable!("a projection lists only scene lines as scenes"),
+        self.scene_at(line)
+            .expect("a projection lists only scene lines as scenes")
+    }
+
+    pub(super) fn scene_at(&self, line: usize) -> Option<&Scene> {
+        match self.lines.get(line)? {
+            ModelLine::Scene(scene) => Some(scene),
+            ModelLine::Fights(_) => None,
         }
     }
 
@@ -655,12 +656,6 @@ pub(super) struct ProjectionCache {
 }
 
 impl ProjectionCache {
-    /// The revision of the inputs the kept projection was worked out from: what a view that
-    /// keeps its own rows from the projection keys them by.
-    pub(super) fn revision(&self) -> Option<design::memo::Revision> {
-        self.inputs.as_ref().map(design::memo::Revised::revision)
-    }
-
     /// The projection of `note`'s plan, with its model from `models`: built again only when
     /// what it reads changes (`ProjectionInputs`). Each cache keeps one note's: the selected
     /// session's, or the played session's while another is selected (`PlayedPlan`).
@@ -705,6 +700,7 @@ impl ProjectionCache {
             // (`NoteBody::mentions`), or the played note's, with its read (`PlayedRead::Note`).
             let mentions = note.words.map_or(note.mentions, |words| words.mentions());
             Arc::new(PlanProjection::build(
+                revision,
                 model,
                 (note.as_str(), &headings, mentions),
                 book,
@@ -959,7 +955,7 @@ impl PlayedPlan {
         book: &Book,
         plan: &Plan<'_>,
         index: Option<&ContentIndex>,
-    ) -> Result<(Arc<PlanProjection>, Option<design::memo::Revision>), PlayedFault> {
+    ) -> Result<Arc<PlanProjection>, PlayedFault> {
         let PlayedRead::Note {
             text,
             body,
@@ -977,10 +973,9 @@ impl PlayedPlan {
             mentions,
             revision: self.revision,
         };
-        let projection = self
+        Ok(self
             .projection
-            .project(&mut self.model, &words, book, plan, index);
-        Ok((projection, self.projection.revision()))
+            .project(&mut self.model, &words, book, plan, index))
     }
 }
 
@@ -1044,6 +1039,7 @@ pub(super) enum PlanItem {
 /// links, the heading's count, the Timeline's days, which events the note links, and each planned
 /// fight's removal facts. A quiet frame reads it and copies nothing.
 pub(super) struct PlanProjection {
+    pub(super) revision: design::memo::Revision,
     pub(super) model: Arc<PlanModel>,
     /// The planned fights still to come: each link and the file it selects in
     /// `Plan::fights` (or a group of the same name), resolved once here (`Targets::resolve`).
@@ -1087,6 +1083,7 @@ pub(super) struct Planned {
 
 impl PlanProjection {
     fn build(
+        revision: design::memo::Revision,
         model: Arc<PlanModel>,
         (body, headings, mentions): (&str, &crate::sessions::Headings, &[String]),
         book: &Book,
@@ -1212,6 +1209,7 @@ impl PlanProjection {
         let movable =
             super::plan_order::bounded_items(body, items.iter().filter_map(|(at, _)| *at));
         Self {
+            revision,
             movable,
             continues,
             scene_count,
@@ -1315,12 +1313,133 @@ impl Fold {
     }
 }
 
+/// The open field owns its words until it closes. Escape, selecting another
+/// note and deleting a session all take the same path through `park`. Resetting
+/// the plan's view state cannot clear a draft.
+#[derive(Default)]
+pub(super) struct SceneDrafts {
+    open: Option<(design::memo::Revised<Uuid>, design::AddField)>,
+    parked: BTreeMap<Uuid, String>,
+}
+
+/// One opening of the Scene field. Parking or submitting retires its callbacks,
+/// even when the same session immediately opens another field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneInput {
+    pub session: Uuid,
+    opening: design::memo::Revision,
+}
+
+/// A draft travels with its owner through the Trash, even across other selections.
+pub(super) struct DeletedScene(Uuid, String);
+
+pub(super) type SceneBackup<'a> = (Option<(Uuid, &'a str)>, &'a BTreeMap<Uuid, String>);
+
+impl SceneDrafts {
+    pub(super) fn field(&self, selected: Option<Uuid>) -> Option<(SceneInput, &str)> {
+        let (owner, field) = self.open.as_ref()?;
+        (Some(**owner) == selected).then_some((
+            SceneInput {
+                session: **owner,
+                opening: owner.revision(),
+            },
+            &field.words,
+        ))
+    }
+
+    pub(super) fn line(&self) -> Option<(Uuid, &str)> {
+        let (id, field) = self.open.as_ref()?;
+        (!field.words.is_empty()).then_some((**id, &field.words))
+    }
+
+    pub(super) fn set_words(&mut self, words: String) {
+        if let Some((_, field)) = &mut self.open {
+            field.words = words;
+        }
+    }
+
+    pub(super) fn park(&mut self) {
+        if let Some((id, field)) = self.open.take()
+            && !field.words.is_empty()
+        {
+            self.parked.insert(*id, field.words);
+        }
+    }
+
+    pub(super) fn select(&mut self, session: Option<Uuid>) {
+        self.park();
+        if let Some(id) = session
+            && let Some(words) = self.parked.remove(&id)
+        {
+            let mut field = design::AddField::default();
+            field.words = words;
+            self.open = Some((design::memo::Revised::new(id), field));
+        }
+    }
+
+    pub(super) fn open(&mut self, id: Uuid) {
+        self.select(Some(id));
+        let (_, field) = self
+            .open
+            .get_or_insert_with(|| (design::memo::Revised::new(id), design::AddField::default()));
+        field.focus = true;
+    }
+
+    /// Save again creates a separate note if the original merely moved.
+    /// Otherwise both open and parked drafts follow the replacement.
+    pub(super) fn recreated(&mut self, missing: Option<Uuid>, id: Uuid) {
+        let Some(previous) = missing else {
+            self.park();
+            return;
+        };
+        if let Some((owner, _)) = &mut self.open {
+            owner.set(id);
+        } else if let Some(words) = self.parked.remove(&previous) {
+            self.parked.insert(id, words);
+        }
+    }
+
+    pub(super) fn has_parked(&self, id: Uuid) -> bool {
+        self.parked.contains_key(&id)
+    }
+
+    pub(super) fn restore(&mut self, parked: BTreeMap<Uuid, String>, session: Option<Uuid>) {
+        self.parked = parked;
+        self.select(session);
+    }
+
+    pub(super) fn backup(&self) -> Option<SceneBackup<'_>> {
+        let line = self.line();
+        (line.is_some() || !self.parked.is_empty()).then_some((line, &self.parked))
+    }
+
+    pub(super) fn delete(&mut self, id: Uuid, all_removed: bool) -> Option<DeletedScene> {
+        self.park();
+        // A copy that survived a partial delete still owns its draft.
+        if !all_removed {
+            return None;
+        }
+        self.parked.remove(&id).map(|words| DeletedScene(id, words))
+    }
+
+    pub(super) fn undo(&mut self, DeletedScene(id, words): DeletedScene) {
+        // The first file may have returned on an earlier attempt. Keep newer work.
+        if let Some((owner, field)) = &mut self.open
+            && **owner == id
+        {
+            if field.words.is_empty() {
+                field.words = words;
+            }
+            return;
+        }
+        self.parked.entry(id).or_insert(words);
+    }
+}
+
 /// What the plan's scenes keep between frames. Each result belongs to its act and ends as that
 /// act's Undo does: at any other change of the note's words, or in another note.
 #[derive(Default)]
 pub(super) struct Scenes {
-    /// The Scene field, while it is open.
-    pub(super) field: Option<design::AddField>,
     /// A refusal to open a run, until the next attempt, dismissal or a session change.
     pub(super) refused_fight: Option<String>,
     /// After an Add, show the last item of this revision of the note.
@@ -1335,15 +1454,6 @@ pub(super) struct Scenes {
     /// The Scene field takes the keyboard on its next draw (it opened, or a new session's prep
     /// starts there). The view takes it once.
     pub(super) focus_now: bool,
-}
-
-impl Scenes {
-    /// Open the Scene field with the keyboard in it.
-    pub(super) fn open_field(&mut self) {
-        self.field.get_or_insert_default().focus = true;
-        self.link_error = None;
-        self.focus_now = true;
-    }
 }
 
 impl Scenes {
@@ -1402,8 +1512,7 @@ pub enum SceneAct {
     Add(String),
     Reminder(String),
     Tick(TaskLine),
-    /// The row's place, and its line's place among the plan's lines.
-    Remove(Slot, usize, TaskLine),
+    Remove(TaskLine),
     StartFight(crate::world::StartFight),
     /// A done scene's `Add to Log`: its entry, its name, and the scene's words outside its link.
     AddToLog(Uuid, String, String),
@@ -3964,7 +4073,7 @@ impl Sessions {
                     label
                 ))
                 .choice(Choice::new(
-                    MessageChoice::Choice("Open in prep"),
+                    MessageChoice::Choice("Open in Session"),
                     pressed(FooterAct::GoToGroup),
                 )),
             );
@@ -4000,7 +4109,12 @@ impl Sessions {
 
     /// While the DM types a scene, the fold holds.
     fn fold_holds(&self) -> bool {
-        self.scenes.typing || self.scenes.field.as_ref().is_some_and(|field| field.focus)
+        self.scenes.typing
+            || self
+                .scene_drafts
+                .open
+                .as_ref()
+                .is_some_and(|(_, field)| field.focus)
     }
 
     /// The scenes' fold for the plan view: whether they fold now,
@@ -4199,7 +4313,8 @@ impl Sessions {
                     if scenes.fold.overflow || scenes.fold.open == Some(false) {
                         scenes.fold.open = Some(true);
                     }
-                    if from_field && let Some(field) = &mut scenes.field {
+                    if from_field && let Some((owner, field)) = &mut self.scene_drafts.open {
+                        *owner = design::memo::Revised::new(note);
                         field.clear();
                         field.focus = true;
                     }
@@ -4224,7 +4339,7 @@ impl Sessions {
                 });
                 (result, (failed, false))
             }
-            SceneAct::Remove(_, _, task) => {
+            SceneAct::Remove(task) => {
                 let result = draft.apply(note, Apply::Now, |text| {
                     change_line(text, task.at, &task.line, None)
                 });
@@ -4686,7 +4801,7 @@ mod tests {
     /// was made is refused with its reason, and the note keeps its words.
     #[test]
     fn remove_takes_the_rows_own_link_and_refuses_a_changed_line() {
-        use crate::sessions::page::gpui_facade::PlanAct;
+        use crate::sessions::page::gpui_facade::{PlanAct, PlanRow, SceneEdit};
         let dir = tempfile::tempdir().unwrap();
         let note = plan_note(
             dir.path(),
@@ -4740,8 +4855,8 @@ mod tests {
             "a group link in a code block is the DM's example, not a planned group"
         );
         let before = words(&page);
-        let first_row =
-            PlanAct::RemoveFight(0, "Bridge Ambush".into(), page.plan_projection.revision());
+        let read = page.gv_plan(&mut book, &plan, None).read;
+        let first_row = PlanAct::RemoveFight(read.at(0), "Bridge Ambush".into());
         page.remove_planned_fight((0, "Bridge Ambush".into()), &projection.planned);
         assert_eq!(
             words(&page),
@@ -4760,6 +4875,17 @@ mod tests {
             words(&page),
             after,
             "a stale row cannot take the next link with the same name"
+        );
+        page.gv_plan_act(
+            PlanAct::TogglePlanned(read.at(0), fights[0].path.clone()),
+            &mut book,
+            &plan,
+            None,
+            &crate::state_context::StateContext::new(),
+        );
+        assert!(
+            !page.open_planned.contains_key(&note.id),
+            "a stale press cannot open the other occurrence"
         );
         let undo = page
             .gv_plan_footer(&mut book, &plan, None)
@@ -4846,6 +4972,44 @@ mod tests {
             "Arrivals follows tonight’s file while another session is open"
         );
         assert_eq!(page.selected, Some(other.id));
+
+        page.gv_note_set("## Plan for tonight\n\n- [ ] First\n");
+        let view = page.gv_plan(&mut book, &plan, None);
+        let scene = view
+            .rows
+            .iter()
+            .find_map(|row| match row {
+                PlanRow::Scene(scene) => Some(view.read.at(scene.line)),
+                _ => None,
+            })
+            .unwrap();
+        let replacement = "## Plan for tonight\n\n- [ ] Second\n";
+        page.gv_note_set(replacement);
+        let ctx = crate::state_context::StateContext::new();
+        let mut press =
+            |page: &mut Sessions, act| page.gv_plan_act(act, &mut book, &plan, None, &ctx);
+        press(&mut page, PlanAct::SceneTick(scene));
+        assert_eq!(
+            words(&page),
+            replacement,
+            "the old checkbox cannot tick a replacement scene"
+        );
+
+        press(&mut page, PlanAct::OpenScene);
+        let (input, _) = page.scene_drafts.field(page.selected).unwrap();
+        press(
+            &mut page,
+            PlanAct::Scene(input, SceneEdit::Words("At the bridge".into())),
+        );
+        press(&mut page, PlanAct::Scene(input, SceneEdit::Close));
+        press(&mut page, PlanAct::OpenScene);
+        press(&mut page, PlanAct::Scene(input, SceneEdit::Add));
+        assert_eq!(
+            words(&page),
+            replacement,
+            "a delayed Enter cannot submit a reopened draft"
+        );
+        assert_eq!(page.scene_drafts.line(), Some((other.id, "At the bridge")));
     }
 
     /// Review of PR 284, finding 1: the mark is one whole comment and nothing else. The DM's
@@ -5730,6 +5894,7 @@ mod tests {
             ..Plan::empty(crate::design::memo::Revised::new(()).revision())
         };
         let rows = PlanProjection::build(
+            plan.fights_revision,
             Arc::new(PlanModel::build(&paths, &twins, &[], None)),
             (&paths, &crate::sessions::headings(&paths), &[]),
             &Book::default(),
@@ -5923,9 +6088,8 @@ mod tests {
                 from_field: true,
             },
         );
-        let mut field = design::AddField::default();
-        field.words = "Unsent scene".into();
-        sessions.scenes.field = Some(field);
+        sessions.scene_drafts.open(a);
+        sessions.scene_drafts.set_words("Unsent scene".into());
         let a_words = sessions.draft.as_ref().unwrap().body.as_str().to_owned();
         let b_file = |shrine: usize| {
             let text = fs::read_to_string(&b_note.path).unwrap();
@@ -5957,14 +6121,7 @@ mod tests {
             ),
             "A's scene Undo stays"
         );
-        assert_eq!(
-            sessions
-                .scenes
-                .field
-                .as_ref()
-                .map(|field| field.words.as_str()),
-            Some("Unsent scene")
-        );
+        assert_eq!(sessions.scene_drafts.line(), Some((a, "Unsent scene")));
         assert_eq!(sessions.open_event.as_deref(), Some("an event of A"));
         assert_eq!(
             sessions
@@ -6716,7 +6873,7 @@ mod tests {
             })
         };
         let _ = footer(&mut page, &mut book, &runs);
-        let id = book.add_long_rest(Some(session));
+        let id = book.add_long_rest(session);
         page.record_plan_add(&id, &mut book);
         let lines = footer(&mut page, &mut book, &runs);
         assert!(
@@ -6870,7 +7027,7 @@ mod tests {
         // result, after the paused fight.
         let day = book.add(Kind::Day, Some(session));
         let travel = book.add(Kind::Travel, Some(session));
-        let rest = book.add_long_rest(Some(session));
+        let rest = book.add_long_rest(session);
         let fell = book.add(Kind::Event, Some(session));
         for (id, duration, place, result) in [
             (&travel, "2 days", "Old road", ""),

@@ -14,10 +14,6 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
 };
-use std::time::Duration;
-
-/// How long `Copied` shows after Copy link.
-pub(super) const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// An element id of a part of the form of the event `id`.
 fn part(id: &str, name: &str) -> ElementId {
@@ -99,6 +95,7 @@ pub(crate) fn render(
     crate::timeline::checks::settle_length(&mut root.app.timeline, Some(index));
     let page = &mut root.app.timeline_page;
     if std::mem::take(&mut page.reset_detail) {
+        root.pages.timeline.title_visible.set(true);
         root.pages
             .timeline
             .form
@@ -116,11 +113,11 @@ pub(crate) fn render(
     let open_run = event.run.is_some() && event.run == page.open_run;
     let saving = saving_states();
     let now = kit::Status::of(&saving[saving_now(book, id)]);
-    let owner = id.to_owned();
+    let owner = book.of_event(id);
     let copy = kit::MenuItem::new(super::copy_label(event.kind))
         .detail(link.clone())
-        .on_click(cx.listener(move |root, _, _, cx| {
-            super::copy_link(root, &owner, &link, cx);
+        .on_click(cx.listener(move |root, _, window, cx| {
+            super::copy_link(root, &owner, &link, window, cx);
         }));
     let more = part(id, "more");
     let menu_focus = kit::focus::own_handle(&more, window, cx);
@@ -157,10 +154,18 @@ pub(crate) fn render(
     );
     let session = session_field(root, id, event, cx);
     let kind = crate::timeline::page::header_kind(event);
-    let caption = if kind.is_empty() {
+    let full = if kind.is_empty() {
         title
     } else {
         format!("{kind} · {title}")
+    };
+    let visible = root.pages.timeline.title_visible.clone();
+    let caption = if !visible.get() {
+        full.clone()
+    } else if event.kind == Kind::Day {
+        format!("Day {}", days[index])
+    } else {
+        event.kind.word().to_owned()
     };
     let close = kit::IconButton::new(part(id, "close"), icons::CLOSE, "Close details")
         .on_click(cx.listener(|root, _, window, cx| super::close_details(root, window, cx)));
@@ -177,7 +182,7 @@ pub(crate) fn render(
                 .id(part(id, "heading"))
                 .flex_1()
                 .min_w_0()
-                .with_tooltip(caption.clone())
+                .with_tooltip(full)
                 .child(kit::text::one_line(Type::Heading, c.text, caption)),
         )
         .when(book.event_unsaved(id), |line| {
@@ -214,7 +219,10 @@ pub(crate) fn render(
         "Title",
         (event.kind == Kind::Day).then(|| "Optional. Days number themselves.".into()),
         None,
-        title_field,
+        div()
+            .relative()
+            .child(title_field)
+            .child(super::watch_visibility(visible)),
     );
     let (form, aside, rows) = form(root, id, index, (field_width, side), session, window, cx);
     let measured = root.pages.timeline.form_room.clone();

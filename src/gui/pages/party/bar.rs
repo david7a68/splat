@@ -1,4 +1,4 @@
-//! The party at a glance, above the Session page while a session is played. Each member is a portrait, a first name, HP with its
+//! The party at a glance, below the Session page while a session is played. Each member is a portrait, a first name, HP with its
 //! bar and a few numbers; a press opens the sheet. When the line is short of room, the optional
 //! numbers go first, then the portraits, then the names shorten to an initial; no item is cut,
 //! and `N more` names the rest.
@@ -204,7 +204,7 @@ pub(super) fn render(
         )
         .on_click(move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx));
         let more = kit::named_target(more, gpui::Role::Button, format!("{count}: {words}"));
-        let mut stack = kit::v_flex().flex_none().child(kit::target(more, count));
+        let stack = kit::v_flex().flex_none().child(kit::target(more, count));
         if kit::menu::is_open(&menu_id, window, cx) {
             let mut menu = kit::LayerMenu::new(menu_id);
             for member in hidden {
@@ -217,9 +217,10 @@ pub(super) fn render(
                         })),
                 );
             }
-            stack = stack.child(menu);
+            items = items.child(menu.on_trigger(stack));
+        } else {
+            items = items.child(stack);
         }
-        items = items.child(stack);
     }
     let source_status = shown_source.map(|words| {
         let status = div()
@@ -237,7 +238,7 @@ pub(super) fn render(
         .px(M)
         .py(XS)
         .bg(c.page)
-        .border_b(crate::gui::theme::HAIRLINE_WIDTH)
+        .border_t(crate::gui::theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
         .when(inert, |bar| bar.opacity(0.6))
         // The spaces the fit's room counts: `L` after the label, `S` before the close button.

@@ -85,6 +85,7 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
                 })),
         );
     }
+    let revision = root.app.sessions.gv_notes_revision();
     menu.item(
         kit::MenuItem::new("Edit date…")
             .icon(icons::DAY)
@@ -92,14 +93,16 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
             .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_date())),
     )
     .item(
-        kit::MenuItem::new("Delete session")
+        kit::MenuItem::new(root.app.sessions.delete_label(id))
             .blocked(blocked.or_else(|| root.app.sessions.delete_blocked(&root.app.timeline, id)))
             .rule_before()
             .removal()
             .on_click(kit::clicked(cx, move |root| {
                 // A menu can outlive its note if a sync changes the selection.
                 if root.app.sessions.gv_selected() == Some(id) {
-                    root.app.sessions.press_delete_session(&root.app.timeline);
+                    root.app
+                        .sessions
+                        .delete_row(&root.app.timeline, id, revision);
                 }
             })),
     )
@@ -128,6 +131,9 @@ pub(super) fn render(
         .map(|note| (note.id, label(note)));
     let id = selected.as_ref().map(|(id, _)| *id);
     let can_play = browsing && sessions.gv_has_draft();
+    // On a narrow page the live clock and Stop need a second line. Keep the
+    // action row there from the start, so recording never nudges the note.
+    let split = browsing && id.is_some() && width < crate::gui::theme::PANEL_MIN_WIDTH * 3.;
     // Keep the action menu with Record when Lookup narrows the header.
     let compact = width < crate::gui::theme::PANEL_MIN_WIDTH * 2.;
 
@@ -237,6 +243,7 @@ pub(super) fn render(
         .gap_x(S)
         .child(
             heading
+                .when(split, |line| line.w_full())
                 .when(title_edit, |line| {
                     line.flex_1()
                         .min_w(crate::gui::theme::PANEL_MIN_WIDTH.min(width))

@@ -36,6 +36,7 @@ use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, PlayedFault
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -73,14 +74,16 @@ pub(super) fn view(
         }
     };
     let list = rows_of(root, &room.key, &coming, cx);
+    let run = root.app.encounters.run().map(|run| run.id());
     let key = room.key.clone();
     // All rows use the same placement, even when a shorter verb would fit.
-    let below = room.content_width()
-        < px(NAME_LEAST)
-            + S * 3.0
-            + kit::Button::quiet("measure", "Continue fight")
-                .density(Density::Read)
-                .width(window);
+    let below = room.narrow()
+        || room.content_width()
+            < px(NAME_LEAST)
+                + S * 3.0
+                + kit::Button::quiet("measure", "Continue fight")
+                    .density(Density::Read)
+                    .width(window);
     let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0;
     View::body(tile::rows(
         root,
@@ -94,7 +97,7 @@ pub(super) fn view(
             },
         move |_, at, controls, _, cx| {
             row(
-                (&coming, blocked.as_deref()),
+                (&coming, blocked.as_deref(), run),
                 (&key, below),
                 at,
                 controls,
@@ -150,7 +153,7 @@ fn rows_of(
                 item.key.clone(),
                 RowParts {
                     act: true,
-                    link: linked(&item.row),
+                    link: target(&item.row).is_some(),
                     asides: 0,
                     menu: edit_in_menu(&item.row).is_some(),
                 },
@@ -168,14 +171,14 @@ fn edit_in_menu(row: &ComingRow) -> Option<&str> {
     }
 }
 
-/// Whether a row's name is a link: a fight's and the fight that may continue (Lookup, while the
-/// campaign has its encounter), and a group's (Lookup). A line that names several files has
-/// plain words.
-fn linked(row: &ComingRow) -> bool {
+/// A row and its name can only open a note or the plan. The same target declares
+/// the link to the keyboard and supplies its destination when drawn.
+fn target(row: &ComingRow) -> Option<uuid::Uuid> {
     match row {
-        ComingRow::Fight(_) | ComingRow::Group(..) => true,
-        ComingRow::Continue(row) => row.encounter.is_some(),
-        ComingRow::Many(_) => false,
+        ComingRow::Fight(row) => Some(row.id),
+        ComingRow::Group(_, group) => Some(group.id),
+        ComingRow::Continue(row) => row.encounter,
+        ComingRow::Many(_) => None,
     }
 }
 
@@ -193,40 +196,48 @@ fn coming(root: &mut SplatRoot) -> Option<(Revised<Arc<Coming>>, Option<String>)
     })
 }
 
-/// The row and name link open an object. Only its button can start or change a fight.
-#[derive(Clone)]
+/// Only a button can change a fight. Its words and availability follow its action.
 enum Act {
-    Plan(&'static str, PlanAct),
-    Join(Arc<crate::encounter_run::RunGroup>),
-    /// The name link of an encounter, by its id.
-    Read(uuid::Uuid),
-    /// Edit a group by its file.
+    Continue(PathBuf),
+    Resume(PathBuf),
+    Start(String),
+    Back,
+    Join(uuid::Uuid, Arc<crate::encounter_run::RunGroup>),
     Group(String),
     Session,
 }
 
 impl Act {
-    /// The row act's words; a link's words are its name.
-    fn word(&self) -> Option<&'static str> {
+    fn word(&self) -> &'static str {
         match self {
-            Self::Plan(word, _) => Some(word),
-            Self::Join(_) => Some("Add to fight now"),
-            Self::Group(_) => Some("Edit group"),
-            Self::Session => Some("Open Session"),
-            Self::Read(_) => None,
+            Self::Continue(_) => "Continue fight",
+            Self::Resume(_) => crate::encounters::RESUME_FIGHT,
+            Self::Start(_) => "Start fight",
+            Self::Back => crate::encounters::BACK_TO_FIGHT,
+            Self::Join(..) => "Add to fight now",
+            Self::Group(_) => "Edit group",
+            Self::Session => "Open Session",
         }
     }
 
-    /// What the plan's blocked state holds back: a fight's start, not the open fight, an add
-    /// or a link.
+    fn press(&self, root: &mut SplatRoot, key: &TabKey, held: Option<&str>) {
+        // A late press cannot add a group to another fight or erase its refusal.
+        if let Self::Join(shown, _) = self
+            && root
+                .app
+                .encounters
+                .run()
+                .is_some_and(|run| run.id() != *shown)
+        {
+            return;
+        }
+        run_act(root, key, |root| outcome(root, key, self, held));
+    }
+
     fn held<'a>(&self, blocked: Option<&'a str>) -> Option<&'a str> {
         match self {
-            Self::Plan(_, PlanAct::BackToRun)
-            | Self::Join(_)
-            | Self::Read(_)
-            | Self::Group(_)
-            | Self::Session => None,
-            Self::Plan(..) => blocked,
+            Self::Continue(_) | Self::Resume(_) | Self::Start(_) => blocked,
+            Self::Back | Self::Join(..) | Self::Group(_) | Self::Session => None,
         }
     }
 }
@@ -247,14 +258,31 @@ enum Outcome {
 }
 
 /// The one way an act leaves the tile (a row's press and Enter, and its name link): an earlier
-/// refusal ends, the act runs ([`act`]), and its outcome lands where the DM looks.
-fn run_act(root: &mut SplatRoot, key: &TabKey, act: &Act, held: Option<&str>) {
+/// refusal ends and the outcome lands where the DM looks.
+fn run_act(root: &mut SplatRoot, key: &TabKey, act: impl FnOnce(&mut SplatRoot) -> Outcome) {
     root.app.screen.end_refusal();
-    match outcome(root, key, act, held) {
+    match act(root) {
         Outcome::Here | Outcome::Asked => {}
         Outcome::Shows(page) => root.app.page = page,
         Outcome::NotDone(words) => root.app.screen.refused(key, words),
     }
+}
+
+fn open(root: &mut SplatRoot, target: Option<uuid::Uuid>) -> Outcome {
+    if let Some(id) = target {
+        root.app.notes_give_way();
+        root.app.lookup.open_id(id);
+        Outcome::Here
+    } else {
+        open_plan(root);
+        Outcome::Shows(crate::Page::Sessions)
+    }
+}
+
+fn ask(root: &mut SplatRoot, key: &TabKey, act: PlanAct) -> Outcome {
+    root.app.plan_asker = Some(key.clone());
+    plan_act(root, act);
+    Outcome::Asked
 }
 
 /// Run `act` (unless `held` refuses it) and say where its result is.
@@ -264,12 +292,11 @@ fn outcome(root: &mut SplatRoot, key: &TabKey, act: &Act, held: Option<&str>) ->
         return Outcome::NotDone(FreeWords::of(reason).into());
     }
     match act {
-        Act::Plan(_, act) => {
-            root.app.plan_asker = Some(key.clone());
-            plan_act(root, act.clone());
-            Outcome::Asked
-        }
-        Act::Join(group) => match root.app.encounters.run_mut() {
+        Act::Continue(path) => ask(root, key, PlanAct::ContinueFight(path.clone())),
+        Act::Resume(path) => ask(root, key, PlanAct::Resume(path.clone())),
+        Act::Start(path) => ask(root, key, PlanAct::StartFight(path.clone())),
+        Act::Back => ask(root, key, PlanAct::BackToRun),
+        Act::Join(_, group) => match root.app.encounters.run_mut() {
             Some(run) => match run.join_from_plan(group.clone()) {
                 Ok(()) => Outcome::Here,
                 Err(JoinRefused::Typed(refusal)) => Outcome::NotDone(refusal.into()),
@@ -277,11 +304,6 @@ fn outcome(root: &mut SplatRoot, key: &TabKey, act: &Act, held: Option<&str>) ->
             },
             None => Outcome::NotDone(FreeWords::of("No fight is open.").into()),
         },
-        Act::Read(id) => {
-            root.app.notes_give_way();
-            root.app.lookup.open_id(*id);
-            Outcome::Here
-        }
         Act::Group(path) => {
             // The plan's own rule first, then the editor's: the same target as the plan's
             // link, the group's editor in the Sessions plan.
@@ -310,10 +332,7 @@ fn outcome(root: &mut SplatRoot, key: &TabKey, act: &Act, held: Option<&str>) ->
                 crate::encounters::PlanOpen::Failed => Outcome::Shows(crate::Page::Encounters),
             }
         }
-        Act::Session => {
-            open_plan(root);
-            Outcome::Shows(crate::Page::Sessions)
-        }
+        Act::Session => open(root, None),
     }
 }
 
@@ -325,31 +344,28 @@ fn open_plan(root: &mut SplatRoot) {
     }
 }
 
-/// A row's second line, its act and where its name link goes, from the plan's row.
+/// A row's second line and its button, from the plan's row.
 struct Line {
     second: AnyElement,
     act: Act,
-    /// The name link's act (`Act::Read`).
-    link: Option<Act>,
     /// The whole second line, in hover, when it can be cut (a list of files).
     hover: Option<String>,
 }
 
-fn line(row: &ComingRow) -> Line {
+fn line(row: &ComingRow, run: Option<uuid::Uuid>) -> Line {
     let c = colors();
     match row {
         // A finished fight keeps its result in the text colour.
         ComingRow::Continue(row) => Line {
             second: kit::text::one_line(Type::Small, c.text, row.second.clone()).into_any_element(),
-            act: Act::Plan("Continue fight", PlanAct::ContinueFight(row.run.clone())),
-            link: row.encounter.map(Act::Read),
+            act: Act::Continue(row.run.clone()),
             hover: None,
         },
         ComingRow::Fight(row) => {
             let act = match (&row.saved, row.running) {
-                (_, true) => Act::Plan("Back to fight", PlanAct::BackToRun),
-                (Some(saved), false) => Act::Plan("Resume", PlanAct::Resume(saved.path.clone())),
-                (None, false) => Act::Plan("Start fight", PlanAct::StartFight(row.path.clone())),
+                (_, true) => Act::Back,
+                (Some(saved), false) => Act::Resume(saved.path.clone()),
+                (None, false) => Act::Start(row.path.clone()),
             };
             let second = match row.second(false) {
                 SecondLine::State(state) => small(state),
@@ -374,18 +390,16 @@ fn line(row: &ComingRow) -> Line {
             Line {
                 second,
                 act,
-                link: Some(Act::Read(row.id)),
                 hover: None,
             }
         }
         ComingRow::Group(row, group) => Line {
             second: small(row.second()),
-            act: if row.joins_fight {
-                Act::Join(group.clone())
+            act: if let Some(run) = run.filter(|_| row.joins_fight) {
+                Act::Join(run, group.clone())
             } else {
                 Act::Group(row.path.clone())
             },
-            link: Some(Act::Read(group.id)),
             hover: None,
         },
         ComingRow::Many(row) => {
@@ -403,7 +417,6 @@ fn line(row: &ComingRow) -> Line {
                     )))
                     .into_any_element(),
                 act: Act::Session,
-                link: None,
                 hover: Some(
                     std::iter::once(row.words())
                         .chain(row.paths.iter().cloned())
@@ -418,7 +431,7 @@ fn line(row: &ComingRow) -> Line {
 /// Row `at` as the tile gives it to the contract: the name (a link while it names one thing)
 /// and the act at its end, the plan row's second line under it.
 fn row(
-    (coming, blocked): (&Coming, Option<&str>),
+    (coming, blocked, run): (&Coming, Option<&str>, Option<uuid::Uuid>),
     (key, below): (&TabKey, bool),
     at: usize,
     controls: &RowControls,
@@ -436,34 +449,24 @@ fn row(
             menu: None,
         };
     };
-    let Line {
-        second,
-        act,
-        link,
-        hover,
-    } = line(&item.row);
+    let Line { second, act, hover } = line(&item.row, run);
     let name = item.row.name().to_owned();
     let held = act.held(blocked);
-    let word = act
-        .word()
-        .expect("the action beside a plan row has a label");
-    let open = link.clone().unwrap_or(Act::Session);
+    let word = act.word();
+    let link = target(&item.row);
     // The name: cut with `…`, never under its least width; a link while it names one thing
     // (the contract's: its focus, its id and its press, which is its own, not the row's act).
-    let title: AnyElement = match link.and_then(|target| {
+    let title: AnyElement = match link.and_then(|id| {
         let key = key.clone();
         // An encounter's name names an object: its card shows it.
-        let to = match &target {
-            Act::Read(id) => crate::gui::kit::markdown::link_index_of(cx)
-                .and_then(|index| index.destination_of(*id)),
-            _ => None,
-        };
+        let to =
+            crate::gui::kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(id));
         controls.link(
             name.clone(),
             to,
             Rc::new(
                 move |root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>| {
-                    run_act(root, &key, &target, None)
+                    run_act(root, &key, |root| open(root, Some(id)))
                 },
             ),
             cx,
@@ -481,7 +484,7 @@ fn row(
     let accessible = match &item.row {
         ComingRow::Many(row) => format!("{name}: {}", row.words()),
         ComingRow::Group(..) => format!("Read group: {name}"),
-        ComingRow::Continue(_) if matches!(open, Act::Read(_)) => {
+        ComingRow::Continue(_) if link.is_some() => {
             format!("Read last fight: {name}")
         }
         ComingRow::Continue(_) => format!("Open Session: {name}"),
@@ -494,10 +497,10 @@ fn row(
         tile::RowMenu {
             shortcut_width: None,
             choices: vec![tile::MenuChoice {
-                label: "Edit group".into(),
+                label: edit.word().into(),
                 blocked: None,
                 rule_before: false,
-                act: Rc::new(move |root, _, _| run_act(root, &key, &edit, None)),
+                act: Rc::new(move |root, _, _| edit.press(root, &key, None)),
             }],
         }
     });
@@ -509,7 +512,7 @@ fn row(
         hover,
         content,
         act: Rc::new(move |root, _, cx| {
-            run_act(root, &row_key, &open, None);
+            run_act(root, &row_key, |root| open(root, link));
             cx.notify();
         }),
         button: Some(tile::RowButton {
@@ -523,7 +526,7 @@ fn row(
             hint,
             name: format!("{word} for {name}"),
             act: Rc::new(move |root, _, cx| {
-                run_act(root, &key, &act, held.as_deref());
+                act.press(root, &key, held.as_deref());
                 cx.notify();
             }),
         }),

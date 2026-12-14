@@ -1147,7 +1147,7 @@ fn a_figure_opens_full_size() {
     shell.press("enter");
     shell.expect_no_target(full, "Enter pressed Close");
     assert!(
-        shell.read_app(|app| app.number_preview.is_none()),
+        shell.read_app(|app| app.rail_preview.is_none()),
         "the dice link under the viewer did not roll"
     );
     shell.press("enter");
@@ -1238,7 +1238,7 @@ fn a_dice_link_and_a_roll_table_roll() {
     });
     press_words(&mut shell, "+6");
     assert!(
-        shell.read_app(|app| app.number_preview.as_ref().is_some_and(|(_, roll)| {
+        shell.read_app(|app| app.number_preview().is_some_and(|roll| {
             roll.entry == "Gate Mechanics" && roll.detail.contains("Strength check 1d20 + 6")
         })),
         "the dice link asked for its roll"
@@ -1265,10 +1265,7 @@ fn a_dice_link_and_a_roll_table_roll() {
     });
     press_words(&mut shell, "+6");
     let rolled = shell.read(|root| {
-        assert_eq!(
-            root.app.number_preview.as_ref().unwrap().1.entry,
-            "Gate Plain"
-        );
+        assert_eq!(root.app.number_preview().unwrap().entry, "Gate Plain");
         crate::rolls::plain::preview_words(&root.ctx, &rolls, &[&link])
     });
     assert!(

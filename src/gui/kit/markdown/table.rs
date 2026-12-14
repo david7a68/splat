@@ -282,29 +282,6 @@ fn line_width(text: &str, role: Type, window: &Window) -> Pixels {
         .ceil()
 }
 
-/// How many lines `text` takes in `role`, wrapped at `width`.
-fn lines(text: &str, role: Type, runs: &[TextRun], width: Pixels, window: &Window) -> usize {
-    if text.is_empty() {
-        return 1;
-    }
-    window
-        .text_system()
-        .shape_text(
-            SharedString::from(text.to_owned()),
-            role.size_px(),
-            runs,
-            Some(width.max(px(1.0))),
-            None,
-        )
-        .map_or(1, |shaped| {
-            shaped
-                .iter()
-                .map(|line| line.wrap_boundaries().len() + 1)
-                .sum::<usize>()
-                .max(1)
-        })
-}
-
 /// Fit columns to their words without breaking a word; a table that cannot fit those widths
 /// scrolls.
 pub(super) fn lay_out(
@@ -428,7 +405,7 @@ pub(super) fn lay_out(
                     } else {
                         widths[position]
                     };
-                    lines(
+                    crate::gui::kit::measure::lines(
                         table.cell(row, position),
                         role,
                         &cell_runs(table, row, position, role, edit),

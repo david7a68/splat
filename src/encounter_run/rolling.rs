@@ -105,7 +105,7 @@ impl Defended {
     }
 
     /// The row menu's choices that put a number in Amount: one, or one for each case.
-    pub fn choices(&self) -> Vec<(String, RowChoice)> {
+    fn choices(&self) -> Vec<(String, RowChoice)> {
         match self.otherwise {
             Some(otherwise) => vec![
                 (
@@ -218,9 +218,53 @@ pub struct Reroll {
     pub save: Option<(Armed, Vec<usize>)>,
 }
 
+/// A row as it appeared when its controls were drawn. Each run, step and Undo
+/// gets a fresh revision, so neither a row nor a counter slot can be reused by
+/// a pending press. Changing the selection alone leaves the press on its owner.
+#[derive(Clone, Copy, Debug)]
+pub struct ShownRow {
+    revision: crate::design::memo::Revision,
+    index: usize,
+}
+
+impl ShownRow {
+    pub fn resolve(self, run: &Run) -> Option<usize> {
+        (self.revision == run.revision.revision()).then_some(self.index)
+    }
+}
+
+/// A menu action carries its own row. The caller cannot supply a different one.
+#[derive(Clone, Debug)]
+pub struct RowAction {
+    row: ShownRow,
+    choice: RowChoice,
+}
+
+type Items = Vec<(String, RowAction)>;
+
+pub enum RowMenu {
+    Question(String, Items),
+    Sections(Vec<(String, Items)>),
+}
+
+impl RowAction {
+    pub fn press(&self, run: &mut Run) {
+        if let Some(row) = self.row.resolve(run) {
+            run.row_choice(row, self.choice.clone());
+        }
+    }
+
+    pub fn counter(&self) -> bool {
+        matches!(
+            self.choice,
+            RowChoice::Spend(_) | RowChoice::Recharge(_) | RowChoice::Refill(_)
+        )
+    }
+}
+
 /// What a row's right-click menu chose.
 #[derive(Clone, Debug, PartialEq)]
-pub enum RowChoice {
+pub(super) enum RowChoice {
     /// Roll the armed action against the row, or the row's save, this way.
     Roll(Mode, bool),
     /// The damage of this choice, for the asking row.
@@ -845,11 +889,45 @@ impl Run {
         std::mem::take(&mut self.ask_menu)
     }
 
+    pub fn shown_row(&self, index: usize) -> ShownRow {
+        ShownRow {
+            revision: self.revision.revision(),
+            index,
+        }
+    }
+
+    pub fn cancel_question(&mut self) {
+        self.ask(None);
+    }
+
+    /// Only the open menu needs these choices. Bind each to the row that supplied it.
+    pub fn row_menu(&self, index: usize) -> RowMenu {
+        let row = self.shown_row(index);
+        let bind = |(words, choice)| (words, RowAction { row, choice });
+        if let Some(asking) = self.asking.as_ref().filter(|asking| asking.row == index) {
+            let choices = asking
+                .choices
+                .iter()
+                .enumerate()
+                .map(|(at, (words, _))| (words.clone(), RowChoice::Damage(at)))
+                .chain([("Cancel".to_owned(), RowChoice::Cancel)])
+                .map(bind)
+                .collect();
+            return RowMenu::Question(asking.question.clone(), choices);
+        }
+        RowMenu::Sections(
+            self.row_menu_sections(index)
+                .into_iter()
+                .map(|(heading, items)| (heading, items.into_iter().map(bind).collect()))
+                .collect(),
+        )
+    }
+
     /// What a row's right-click menu chose.
-    pub fn row_choice(&mut self, row: usize, choice: RowChoice) {
+    pub(super) fn row_choice(&mut self, row: usize, choice: RowChoice) {
         let result = match choice {
             RowChoice::Cancel => {
-                self.asking = None;
+                self.cancel_question();
                 Ok(())
             }
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
@@ -914,7 +992,7 @@ impl Run {
     }
 
     /// What a row's right-click menu offers now: each section is a heading and its choices.
-    pub fn row_menu_sections(&self, row: usize) -> Vec<(String, Vec<(String, RowChoice)>)> {
+    pub(super) fn row_menu_sections(&self, row: usize) -> Vec<(String, Vec<(String, RowChoice)>)> {
         let mut sections: Vec<(String, Vec<(String, RowChoice)>)> = Vec::new();
         if let Some(armed) = self.armed.as_ref().filter(|armed| armed.actor != row) {
             let name = &self.state.participants[row].shown_name();
@@ -2010,7 +2088,7 @@ impl Run {
     }
 
     /// Next turn ends the armed action and its rows' results.
-    pub fn end_turn_rolls(&mut self) {
+    pub(super) fn end_turn_rolls(&mut self) {
         self.armed = None;
         self.asking = None;
         self.reroll = None;

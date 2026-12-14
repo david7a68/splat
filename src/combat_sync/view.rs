@@ -16,6 +16,16 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::time::Instant;
 
+/// Opening a rest never replaces another form. Only a pending read should
+/// cause a caller to try again automatically.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestOpen {
+    Showing,
+    Waiting,
+    OtherForm,
+    Blocked(&'static str),
+}
+
 fn remaining(spent: i64, max: i64) -> String {
     format!("{} of {max} left", (max - spent).max(0))
 }
@@ -434,15 +444,22 @@ impl CombatSync {
             .then_some("The hit dice changed. Check the amounts or cancel this rest.")
     }
 
+    fn rest_blocker(&self) -> Option<&'static str> {
+        self.action_blocker()
+            .or_else(|| self.changed_dice())
+            .or_else(|| {
+                (matches!(self.rest_form, Some(RestForm::Restore { .. })) && !self.at_zero_hp())
+                    .then_some("The character is no longer at 0 HP.")
+            })
+    }
+
     /// Rests and recovery: the buttons, or the rest the DM is setting up.
     pub fn rest(&self) -> Rest {
-        let blocker = self.action_blocker().or_else(|| self.changed_dice());
+        let blocker = self.rest_blocker();
         match &self.rest_form {
             Some(RestForm::Restore { full }) => Rest::Restore {
                 full: *full,
-                blocker: blocker.or_else(|| {
-                    (!self.at_zero_hp()).then_some("The character is no longer at 0 HP.")
-                }),
+                blocker,
             },
             None => Rest::Choose {
                 blocker,
@@ -489,9 +506,19 @@ impl CombatSync {
 
     /// `Short rest…` or `Long rest…`: set the rest up in the panel, before it goes. A long rest
     /// reduces Exhaustion unless the DM says otherwise.
-    pub fn open_rest(&mut self, long: bool) {
-        if self.action_blocker().is_some() {
-            return;
+    pub fn open_rest(&mut self, long: bool) -> RestOpen {
+        match (&self.rest_form, long) {
+            (Some(RestForm::Short { .. }), false) | (Some(RestForm::Long { .. }), true) => {
+                return RestOpen::Showing;
+            }
+            (Some(_), _) => return RestOpen::OtherForm,
+            _ => {}
+        }
+        if !self.ready() || self.busy() {
+            return RestOpen::Waiting;
+        }
+        if let Some(reason) = self.action_blocker() {
+            return RestOpen::Blocked(reason);
         }
         self.rest_form = Some(if long {
             RestForm::Long {
@@ -505,6 +532,11 @@ impl CombatSync {
                 reset_max_hp_bonus: false,
             }
         });
+        RestOpen::Showing
+    }
+
+    pub fn recovery_open(&self) -> bool {
+        self.rest_form.is_some()
     }
 
     pub fn rejected_dice(&self, class: u64) -> Option<&str> {
@@ -573,17 +605,34 @@ impl CombatSync {
         }
     }
 
-    /// `Take short rest` or `Take long rest`: the rest goes with the next exchange, once.
-    pub fn take_rest(&mut self) -> Result<(), &'static str> {
-        if let Some(reason) = self.changed_dice() {
+    pub fn review_rest(&self) -> Result<RestSend, &'static str> {
+        if let Some(reason) = self.rest_blocker() {
             return Err(reason);
         }
         let Some(action) = self.rest_form.clone().and_then(RestForm::into_action) else {
             return Err("No rest is set up.");
         };
-        self.request(action)?;
+        let character = self
+            .remote
+            .as_ref()
+            .ok_or("Wait for the first sheet read.")?
+            .id;
+        Ok(RestSend { character, action })
+    }
+
+    pub fn confirm_rest(&mut self, shown: &RestSend) -> Result<(), &'static str> {
+        let current = self.review_rest()?;
+        if current != *shown {
+            return Err("Review the changed choices before sending.");
+        }
+        self.queue_action(current.action)?;
         self.rest_form = None;
         Ok(())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_rest(&mut self) -> Result<(), &'static str> {
+        self.confirm_rest(&self.review_rest()?)
     }
 
     /// `Cancel`: the rest set up here does not go.
@@ -591,7 +640,7 @@ impl CombatSync {
         self.rest_form = None;
     }
 
-    fn at_zero_hp(&self) -> bool {
+    pub fn at_zero_hp(&self) -> bool {
         self.desired
             .get("hp")
             .is_some_and(|hp| current_hp(hp, self.max_hp().unwrap_or(0)) == 0)
@@ -608,16 +657,13 @@ impl CombatSync {
             *full = choice;
         }
     }
+}
 
-    /// The DM confirmed the amount shown on the button.
-    pub fn restore_life(&mut self, full: bool) -> Result<(), &'static str> {
-        if self.rest_form != Some(RestForm::Restore { full }) || !self.at_zero_hp() {
-            return Err("Review this character at 0 HP before restoring life.");
-        }
-        self.request(SheetAction::RestoreLife { full })?;
-        self.rest_form = None;
-        Ok(())
-    }
+/// Only a valid, visible rest or revival can supply the action for a confirmation.
+#[derive(Debug, PartialEq)]
+pub struct RestSend {
+    character: u64,
+    action: SheetAction,
 }
 
 /// The spell slot fields, by level.
@@ -908,22 +954,26 @@ mod tests {
         for full in [true, false] {
             let mut sync = read(true);
             sync.simulate_read(7, 62, 62);
-            assert!(sync.restore_life(full).is_err());
+            assert!(sync.review_rest().is_err());
             sync.open_restore();
+            sync.set_restore_full(!full);
+            let previous = sync.review_rest().unwrap();
             sync.set_restore_full(full);
-            assert!(sync.restore_life(!full).is_err());
+            assert!(sync.confirm_rest(&previous).is_err());
+            let shown = sync.review_rest().unwrap();
             assert!(!sync.awaiting_action());
             sync.simulate_read(7, 62, 61);
-            assert!(sync.restore_life(full).is_err());
+            assert!(sync.confirm_rest(&shown).is_err());
             sync.cancel_rest();
             sync.simulate_read(7, 62, 62);
             sync.open_restore();
             sync.set_restore_full(full);
-            sync.restore_life(full).unwrap();
+            let shown = sync.review_rest().unwrap();
+            sync.confirm_rest(&shown).unwrap();
             assert!(
                 matches!(sync.action, super::super::ActionState::Queued(SheetAction::RestoreLife {full: chosen}) if chosen == full)
             );
-            assert!(sync.restore_life(full).is_err());
+            assert!(sync.confirm_rest(&shown).is_err());
         }
     }
 
@@ -1012,7 +1062,11 @@ mod tests {
         assert!(matches!(sync.action, super::super::ActionState::Idle));
         sync.cancel_rest();
         sync.open_rest(true);
+        let original = sync.review_rest().unwrap();
+        other.open_rest(true);
+        assert!(other.confirm_rest(&original).is_err(), "another character");
         sync.set_rest_exhaustion(false);
+        assert!(sync.confirm_rest(&original).is_err(), "the choice changed");
         assert!(matches!(
             sync.rest(),
             Rest::Long {

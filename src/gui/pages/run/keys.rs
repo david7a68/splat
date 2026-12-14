@@ -3,8 +3,8 @@
 //!
 //! Single letters work inside the run when no text field has the keyboard, and
 //! in Amount, which takes only an amount's characters. Beside Notes, words typed with nothing
-//! focused, and letters in Amount, are the note's. Enter and Shift+Enter in Amount are the
-//! dock's (`dock::amount_keys`), from the same table. Every run key listener passes one gate
+//! focused, and letters in Amount, are the note's. The roster and Amount share Enter and
+//! Shift+Enter through this table. Every run key listener passes one gate
 //! ([`listener`]): no key while a dialog or a menu is open. A key the run takes goes no further, so a
 //! letter never lands in Amount.
 use crate::encounter_run::dock::Press;
@@ -16,7 +16,7 @@ use gpui::{Context, KeyDownEvent, Window};
 kit::key_table::actions! {
     pub(super) RunKey, KEYS {
         Next [Chord::Plain("n")] => "Next turn",
-        Damage [Chord::Plain("enter")] =>
+        Enter [Chord::Plain("enter")] =>
             "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it on the keyboard\u{2019}s row",
         Heal [Chord::Shift("enter")] => "Heal the targets by the amount",
         TempHp [Chord::Plain("t")] => "Replace temporary HP with the amount",
@@ -237,7 +237,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     // Arrivals owns the entire card. Never apply an amount the DM cannot see.
     if run.panel == Panel::Groups && !run.hide_panel {
         match action {
-            RunKey::Damage | RunKey::Heal | RunKey::TempHp => return Took::No,
+            RunKey::Enter | RunKey::Heal | RunKey::TempHp => return Took::No,
             RunKey::Effect | RunKey::TypeAmount | RunKey::FocusAmount | RunKey::Arm => {
                 run.panel = Panel::Reference
             }
@@ -277,14 +277,11 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         // row; only a click on the control sends it to Amount.
         RunKey::Undo => run.undo(),
         RunKey::Redo => run.redo(),
-        RunKey::Next => run.run_command(crate::encounter_run::Command::Next),
+        RunKey::Next => run.next_turn(),
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),
-        RunKey::Damage | RunKey::Heal if free => run.enter(if action == RunKey::Heal {
-            Press::Heal
-        } else {
-            Press::Enter
-        }),
+        RunKey::Enter if free => run.enter(),
+        RunKey::Heal if free => run.use_amount(Press::Heal),
         RunKey::Target if free => run.toggle_key_row_target(),
         RunKey::Half => run.toggle_key_row_half(),
         RunKey::RowMenu => {

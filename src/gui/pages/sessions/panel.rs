@@ -20,12 +20,6 @@ pub(super) fn render(
         PanelState::Note { title, date } => (title.clone(), date.clone()),
         _ => ("Notes".to_owned(), None),
     };
-    let status = root
-        .app
-        .sessions
-        .gv_note_status()
-        .filter(|_| matches!(panel, PanelState::Note { .. }))
-        .map(|status| kit::target(kit::status(&kit::Status::of(&status)), "Notes panel state"));
     // A change in save state must not move the top of the note.
     let head = kit::h_flex()
         .gap(S)
@@ -99,7 +93,9 @@ pub(super) fn render(
         .child(head)
         .child(kit::rule().my(S))
         .child(div().flex_1().min_h_0().child(body))
-        .children(status.map(|status| kit::h_flex().pt(S).child(status)))
+        .children(text.as_ref().map(|_| {
+            super::session::note_tools(root, super::NoteView::Panel, window, cx).pt(theme::XS)
+        }))
         .children(footer::section(footer))
         .into_any_element();
     (panel, text)

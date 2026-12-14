@@ -2879,18 +2879,28 @@ pub fn copy_choices(
 impl Registration {
     /// The result's words. They say what the registration did, not what the campaign uses now.
     pub fn words(&self) -> Sentence {
-        let name = &self.copy.module.name;
-        match (self.clause, self.written.is_some()) {
-            (false, _) => crate::sentence!("{} is registered.", name),
-            (true, true) => crate::sentence!(
-                "{} is registered, with every entry chosen for this campaign.",
-                name
-            ),
-            (true, false) => crate::sentence!(
-                "{} is registered, with no entries chosen for this campaign.",
-                name
-            ),
-        }
+        let choice = match (self.clause, self.written.is_some()) {
+            (false, _) => "",
+            (true, true) => ", with every entry chosen for this campaign",
+            (true, false) => ", with no entries chosen for this campaign",
+        };
+        crate::sentence!("Registered “{}”{}.", self.copy.module.name, choice)
+    }
+
+    pub fn still_registered(&self, campaigns: &Campaigns) -> bool {
+        campaigns.registered_module(self.copy.module.id) == Some(&self.copy.module)
+    }
+
+    /// Only the original registration and campaign can act on the copied files.
+    pub fn check_campaign(&self, campaigns: &Campaigns) -> Result<(), &'static str> {
+        match &self.campaign {
+            Some(campaign) => campaigns.original_campaign(campaign.id, &campaign.path),
+            None if campaigns.active_id().is_none() => Ok(()),
+            None => Err("The active campaign changed. Review the package choice again."),
+        }?;
+        self.still_registered(campaigns)
+            .then_some(())
+            .ok_or("The package registration changed. Check its folder again.")
     }
 
     /// The campaign file's part of Undo: the copy's choices leave it, every other choice and
@@ -2899,10 +2909,24 @@ impl Registration {
     pub fn campaign_undo(
         &self,
         manifests: &[Entry],
+        campaigns: &Campaigns,
     ) -> Result<Option<(PathBuf, String, String, String)>, String> {
+        self.check_campaign(campaigns)?;
         let Some(campaign) = &self.campaign else {
             return Ok(None);
         };
+        let edit = self.campaign_edit(campaign, manifests)?;
+        if edit.is_some() {
+            campaigns.check_choice()?;
+        }
+        Ok(edit)
+    }
+
+    fn campaign_edit(
+        &self,
+        campaign: &Campaign,
+        manifests: &[Entry],
+    ) -> Result<Option<(PathBuf, String, String, String)>, String> {
         let document = CampaignDocument::load(campaign)?;
         if let Some((path, before, after)) = &self.written
             && *path == document.path
@@ -3388,10 +3412,59 @@ pub fn package_path_problem(path: &Path, name: &str, namespace: &str) -> Option<
     }
 }
 
+/// A later choice failure leaves both the folder and its registration intact.
+pub struct CreatedPackage {
+    pub module: Module,
+    pub choice_failure: Option<(Uuid, String)>,
+}
+
+impl Campaigns {
+    /// No folder, including a parent, is written until this registration can proceed.
+    /// Registration checks again after the write in case settings changed meanwhile.
+    pub fn create_package(
+        &mut self,
+        path: &Path,
+        name: &str,
+        namespace: &str,
+        choose: bool,
+    ) -> Result<CreatedPackage, String> {
+        if let Some(problem) = package_path_problem(path, name, namespace) {
+            return Err(problem.into());
+        }
+        self.check_package(path, Some(namespace))?;
+        let campaign = self.active_id().filter(|_| choose);
+        if campaign.is_some() {
+            self.check_choice()?;
+        }
+        let parent = path.parent().ok_or("Choose a parent folder.")?;
+        fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
+        let module = write_module(path, name, namespace)?;
+        self.register_module(module.clone()).map_err(|reason| format!(
+            "Created {} but could not register it. Add this folder after fixing the problem. {reason}",
+            path.display()
+        ))?;
+        let choice_failure = campaign.and_then(|id| {
+            self.choose_in_campaign(id, module.id, None)
+                .err()
+                .map(|reason| (id, reason))
+        });
+        Ok(CreatedPackage {
+            module,
+            choice_failure,
+        })
+    }
+}
+
+/// A fixture can make a package without settings or a registration.
+#[cfg(any(test, feature = "test-support"))]
 pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
     if let Some(problem) = package_path_problem(path, name, namespace) {
         return Err(problem.into());
     }
+    write_module(path, name, namespace)
+}
+
+fn write_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
     fs::create_dir(path).map_err(splat_content::file_fault::on_make_folder(path))?;
     let text = note_text(name.trim(), "package", Some(namespace));
     #[allow(

@@ -357,6 +357,15 @@ impl<P> Creation<P> {
         }
     }
 
+    /// An inline form that creates a file must be able to name it.
+    /// Other forms can be ready without a preview, for example a rename.
+    pub fn destination(self, missing: &'static str) -> Result<P, String> {
+        match self {
+            Self::Blocked(reason) => Err(reason.to_owned()),
+            Self::Ready(preview) => preview.ok_or_else(|| missing.to_owned()),
+        }
+    }
+
     pub fn preview(self) -> Option<P> {
         match self {
             Self::Blocked(_) => None,

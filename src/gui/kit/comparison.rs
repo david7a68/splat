@@ -34,6 +34,7 @@ pub struct DraftComparison {
     texts: [SharedString; 2],
     headings: [SharedString; 2],
     source: bool,
+    compare: fn([&str; 2]) -> Aligned,
 }
 
 impl DraftComparison {
@@ -49,7 +50,14 @@ impl DraftComparison {
             texts: [draft.into(), disk.into()],
             headings: ["Your draft".into(), "In the file now".into()],
             source: false,
+            compare: aligned,
         }
+    }
+
+    /// A domain comparison may recognise alternate spellings of one reference.
+    pub fn compare_with(mut self, compare: fn([&str; 2]) -> Aligned) -> Self {
+        self.compare = compare;
+        self
     }
 
     /// Markdown source in `Mono` (a repair, an entry's source), not the note's prose.
@@ -71,6 +79,7 @@ impl DraftComparison {
 
 /// What the part keeps between frames.
 struct Kept {
+    compare: fn([&str; 2]) -> Aligned,
     /// The texts the alignment was made for.
     texts: [SharedString; 2],
     aligned: Rc<Aligned>,
@@ -84,8 +93,8 @@ struct Kept {
 }
 
 impl Kept {
-    fn of(texts: [SharedString; 2]) -> Self {
-        let aligned = Rc::new(aligned([texts[0].as_ref(), texts[1].as_ref()]));
+    fn of(texts: [SharedString; 2], compare: fn([&str; 2]) -> Aligned) -> Self {
+        let aligned = Rc::new(compare([texts[0].as_ref(), texts[1].as_ref()]));
         // One row more than the texts: the room after them (`row`), so the last change can come
         // to the top's third as the first does.
         let list =
@@ -93,6 +102,7 @@ impl Kept {
         let current = aligned.groups.first().copied();
         Self {
             texts,
+            compare,
             current,
             summary: summary(&aligned, current).into(),
             aligned,
@@ -130,11 +140,12 @@ fn summary(aligned: &Aligned, current: Option<usize>) -> String {
 impl RenderOnce for DraftComparison {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let texts = self.texts.clone();
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Kept::of(texts));
+        let state =
+            window.use_keyed_state(self.id.clone(), cx, |_, _| Kept::of(texts, self.compare));
         state.update(cx, |kept, _| {
-            if kept.texts != self.texts {
+            if kept.texts != self.texts || !std::ptr::fn_addr_eq(kept.compare, self.compare) {
                 let current = kept.current;
-                *kept = Kept::of(self.texts.clone());
+                *kept = Kept::of(self.texts.clone(), self.compare);
                 // The same change stays shown while it still is one.
                 if current.is_some_and(|line| kept.aligned.groups.binary_search(&line).is_ok()) {
                     kept.show_change(current);
@@ -236,10 +247,10 @@ impl RenderOnce for DraftComparison {
 /// differ, a missing line hatched.
 fn row(aligned: &Aligned, at: usize, ty: Type, after: Pixels) -> gpui::AnyElement {
     let c = colors();
-    let Some(sides) = aligned.rows.get(at) else {
+    let Some(row) = aligned.rows.get(at) else {
         return div().h(after).into_any_element();
     };
-    let differs = sides[0] != sides[1];
+    let differs = row.differs;
     let cell = |side: usize| {
         let cell = div()
             .flex_1()
@@ -251,7 +262,7 @@ fn row(aligned: &Aligned, at: usize, ty: Type, after: Pixels) -> gpui::AnyElemen
             })
             .pl(M)
             .pr(XS);
-        match &sides[side] {
+        match &row.sides[side] {
             Some(words) => cell
                 .child(text(ty, c.text, words.clone()))
                 .into_any_element(),

@@ -108,9 +108,9 @@ impl PartyHeader {
 
 /// Where the session left the party's HP and which runs could not be read.
 pub fn tonight_words(party: &PartyState) -> Option<String> {
-    let carry = party.tonight.as_ref()?;
+    let carry = party.tonight()?;
     let mut parts = Vec::new();
-    if carry.values.is_empty() && carry.full {
+    if !carry.has_fights() && carry.full {
         parts.push("HP is full after the long rest.".to_owned());
     }
     if !carry.missing.is_empty() {

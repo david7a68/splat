@@ -545,7 +545,7 @@ impl Roster {
         participants: usize,
         difficulty: &crate::difficulty::Difficulty,
     ) -> Self {
-        let words = parts.text();
+        let words = parts.ledger_text();
         Self {
             participants,
             hover: match difficulty.form() {

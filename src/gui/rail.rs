@@ -1,6 +1,6 @@
 //! The rail keeps one place per section. Encounters owns the list, builder and fight.
 //! The status list scrolls between the fixed page and panel controls.
-use super::{SplatRoot, icons, kit, theme};
+use super::{SplatRoot, icons, kit, pages::settings::Reveal, theme};
 use crate::gui::kit::{WithTooltip as _, h_flex, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::{CloseWork, Page, RailAction, SettingsTab, settings::Account};
@@ -240,7 +240,7 @@ fn switch_drafts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<kit::MenuItem
         };
         let label = match action {
             Resume(CloseWork::Settings(crate::SettingsForm::Recording)) => continue,
-            Resume(CloseWork::Page(Page::Campaign)) => {
+            Resume(CloseWork::CampaignRepair) => {
                 entries.extend(
                     app.campaign_content
                         .dirty_repairs()
@@ -248,7 +248,7 @@ fn switch_drafts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<kit::MenuItem
                 );
                 continue;
             }
-            Resume(CloseWork::Page(Page::World)) => {
+            Resume(CloseWork::WorldRepair) => {
                 entries.extend(
                     app.world_page
                         .dirty_repairs()
@@ -287,10 +287,7 @@ fn switch_drafts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<kit::MenuItem
         ));
     }
     if app.timeline.unsaved() || app.timeline.not_saved() {
-        entries.push(resume(
-            "Timeline".to_owned(),
-            Resume(CloseWork::Page(Page::Timeline)),
-        ));
+        entries.push(resume("Timeline".to_owned(), Resume(CloseWork::Timeline)));
     }
     entries
 }
@@ -322,9 +319,10 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
             kit::status_link("rail-switch-error", status)
                 .hint(format!("{reason} Open Settings to review the campaigns."))
                 .show_hint_on_focus()
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(cx.listener(|root, event, window, cx| {
                     root.app.settings_tab = SettingsTab::Account;
-                    root.show_page(Page::Settings, cx);
+                    root.pages.settings.reveal = Some(Reveal::CampaignResults);
+                    activate_page(root, Page::Settings, event, window, cx);
                 }))
         }));
     if app.party.reader.connection == splat_party::party_sync::live_rolls::Connection::Interrupted {
@@ -334,6 +332,7 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
                 kit::Status::new(icons::WARN, "Rolls offline", colors().result.error),
             )
             .hint("Lost the D&D Beyond connection. Show recent rolls (Alt+R)")
+            .details(super::live_rolls::open(window, cx))
             .on_click(
                 cx.listener(|root, _, window, cx| super::live_rolls::toggle_rail(root, window, cx)),
             ),
@@ -355,7 +354,7 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
         let shown = kit::Status::new(status.icon, words, theme::color(status.word_color()))
             .icon_color(theme::color(status.icon_color()));
         let line = kit::status_link("rail-recording", shown)
-            .hint(full)
+            .hint(format!("{full} · Open the recording in Session."))
             .on_click(cx.listener(|root, _, _, cx| {
                 root.app.sessions.open_live_recording();
                 root.show_page(Page::Sessions, cx);
@@ -429,13 +428,11 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
                 .on_click(kit::clicked(cx, super::pages::party::review_changes)),
         );
     }
-    if app.any_unsaved_edits() {
-        waiting = waiting.child(world_drafts(root, window, cx));
-    }
+    waiting = waiting.children(world_drafts(root, window, cx));
     for (index, (state, action)) in root.app.statuses().into_iter().enumerate() {
         if let Some(RailAction::Resume(owner)) = action {
             match owner {
-                CloseWork::Page(Page::Campaign) => {
+                CloseWork::CampaignRepair => {
                     let mut repairs = root.app.campaign_content.dirty_repairs();
                     let Some(path) = repairs.next() else { continue };
                     let id = "rail-campaign-repairs";
@@ -469,9 +466,7 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
                     }
                     continue;
                 }
-                CloseWork::Page(Page::World)
-                    if root.app.world_page.dirty_repairs().nth(1).is_some() =>
-                {
+                CloseWork::WorldRepair if root.app.world_page.dirty_repairs().nth(1).is_some() => {
                     let id = "rail-repairs";
                     let mut menu = kit::StatusMenu::new(id, kit::Status::of(&state))
                         .hint("Choose a World note to keep repairing.");
@@ -532,7 +527,7 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
                 },
                 status,
             )
-            .hint(hint)
+            .hint(format!("{hint}. Open it in Session."))
             .on_click(kit::clicked(cx, move |root| {
                 super::close::resume(root, CloseWork::Session(owner));
             })),
@@ -555,9 +550,9 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
                 .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Timeline, cx))),
         );
     }
-    if let Some((_, roll)) = &app.number_preview {
-        let detail = roll.detail.clone();
-        let status = kit::Status::new(icons::DICE, roll.total.clone(), colors().accent);
+    if let Some(roll) = app.rail_roll(&root.ctx) {
+        let detail = roll.detail;
+        let status = kit::Status::new(icons::DICE, roll.total, colors().accent);
         let link = kit::status_link("rail-preview", status)
             .hint(format!("Show the roll for {}. {detail}", roll.entry));
         information = information.child(
@@ -580,29 +575,39 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
 }
 
 /// Open a lone draft directly. Name the reader when there is a choice.
-fn world_drafts(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
+fn world_drafts(
+    root: &SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<gpui::AnyElement> {
     const MENU: &str = "rail-world-drafts";
+    let mut first = None;
+    let many = root.app.world_readers().into_iter().any(|(reader, owner)| {
+        reader.any_edit_in_reader(|id, _| {
+            let work = owner(id);
+            *first.get_or_insert(work) != work
+        })
+    });
+    let work = first?;
     let status = kit::Status::new(icons::DRAFT, crate::WORLD_DRAFT, colors().document.unsaved);
-    let link = kit::status_link("rail-world", status)
-        .hint("Return to your unsaved World notes")
-        .on_click(cx.listener(|root, _, window, cx| {
-            match root.app.world_edits().as_slice() {
-                [] => return,
-                [(_, owner)] => super::close::resume(root, *owner),
-                _ => kit::menu::open_popup(MENU, window, cx),
-            }
-            cx.notify();
-        }));
-    let id = gpui::ElementId::from(MENU);
-    let column = v_flex().child(link);
-    if !kit::menu::is_open(&id, window, cx) {
-        return column;
+    if !many {
+        let place = work.place()?;
+        return Some(
+            kit::status_link("rail-world", status)
+                .hint(format!("Resume editing the note in {place}."))
+                .on_click(kit::clicked(cx, move |root| {
+                    super::close::resume(root, work)
+                }))
+                .into_any_element(),
+        );
     }
-    let mut menu = kit::LayerMenu::new(id);
-    for (name, owner) in root.app.world_edits() {
-        menu = menu.item(world_item(name, owner, cx));
+    let mut menu = kit::StatusMenu::new(MENU, status).hint("Choose a World note to keep editing.");
+    if kit::menu::is_open(&MENU.into(), window, cx) {
+        for (name, owner) in root.app.world_edits() {
+            menu = menu.item(world_item(name, owner, cx));
+        }
     }
-    column.child(kit::layer::in_window(menu))
+    Some(kit::layer::in_window(menu).into_any_element())
 }
 
 fn world_item(name: String, owner: CloseWork, cx: &Context<SplatRoot>) -> kit::MenuItem {
@@ -659,7 +664,7 @@ fn rail_status(
             .map(|name| format!("{word}: {name}. Show it in Lookup.")),
         (Some(SyncStopped), _) => Some(splat_party::party::SyncStopped::hover().to_owned()),
         (Some(SyncConflict(_)), _) => Some("Review conflicting sheet changes in Party.".to_owned()),
-        (Some(Resume(CloseWork::Page(page))), _) => Some(format!("{word}. Open {} to review it.", page.name())),
+        (Some(Resume(work @ (CloseWork::CampaignRepair | CloseWork::WorldRepair | CloseWork::EncounterDraft | CloseWork::SessionFiles | CloseWork::Timeline))), _) => work.place().map(|place| format!("{word}. Open {place} to review it.")),
         (Some(Resume(CloseWork::Settings(form))), _) if app.recovery.sole_saved_form() == Some(form) =>
             Some(format!("{word} saved locally. Return to your edits.")),
         (Some(_), _) => Some(format!("{word}. Return to your edits.")),
@@ -702,6 +707,7 @@ fn rail_status(
             .hint("Open Campaigns and account to try disconnecting again.")
             .on_click(cx.listener(|root, event, window, cx| {
                 root.app.settings_tab = SettingsTab::Account;
+                root.pages.settings.reveal = Some(Reveal::Connect);
                 activate_page(root, Page::Settings, event, window, cx);
             }))
             .into_any_element();

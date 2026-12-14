@@ -167,7 +167,7 @@ pub(super) fn press(
     key: &crate::screen::TabKey,
     kind: &Kind,
     press: crate::design::outcome::Press<super::tile::TileAct>,
-    _cx: &mut Context<SplatRoot>,
+    cx: &mut Context<SplatRoot>,
 ) {
     match kind {
         Kind::QuickActions(_) | Kind::Due => {
@@ -176,7 +176,7 @@ pub(super) fn press(
                 crate::gui::pages::trackers::press_footer(root, asked_in(key), action, ticket);
             }
         }
-        Kind::Party => party::press(root, press),
+        Kind::Party => party::press(root, press, cx),
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
             test_rows::footer_press(root, press);
@@ -283,17 +283,21 @@ pub(super) fn key(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     match kind {
-        Kind::Run => run::key(root, key, own, cx),
-        Kind::QuickActions(quick) => quick::key(root, held, quick, key, cx),
-        Kind::Section(section) if section::key(root, held, section, key, own, window, cx) => true,
-        Kind::CurrentScene | Kind::Rolls | Kind::Section(_) | Kind::Entry(_) => {
-            own && crate::gui::kit::scroll::key_step(
+        // Lists and Lookup own their navigation. Every other body scrolls
+        // with the tile focused, without taking keys from a field or button.
+        Kind::Party | Kind::Encounters | Kind::Due | Kind::Lookup => false,
+        _ if own
+            && crate::gui::kit::scroll::key_step(
                 &root.pages.screen.tab(held, cx).body,
                 key,
                 window,
-            )
+            ) =>
+        {
+            true
         }
-        // Lookup's own controls take their keys.
-        Kind::Party | Kind::Encounters | Kind::Due | Kind::Lookup | Kind::Unknown(_) => false,
+        Kind::Run => run::key(root, key, own, cx),
+        Kind::QuickActions(quick) => quick::key(root, held, quick, key, cx),
+        Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
+        Kind::CurrentScene | Kind::Rolls | Kind::Entry(_) | Kind::Unknown(_) => false,
     }
 }

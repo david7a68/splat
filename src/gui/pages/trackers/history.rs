@@ -22,8 +22,11 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub(super) type Previews =
-    crate::design::memo::Memos<String, super::Revision, Arc<crate::trackers::history::Deletion>>;
+pub(super) type Previews = crate::design::memo::Memos<
+    String,
+    super::Revision,
+    Option<Arc<crate::trackers::history::Deletion>>,
+>;
 
 /// The rows of each open history that its last frame found in or near its reader's view, by
 /// reader, note and member key: World's reader and Lookup's can show one history at two
@@ -216,21 +219,22 @@ pub(crate) fn render(
                     .density(Density::Read),
                 );
                 if kit::menu::is_open(&menu_id, window, cx) {
-                    let item = if stamp == played {
-                        kit::MenuItem::new("Delete tracker change").blocked(Some(REMOVE_PLAYED))
-                    } else {
-                        let cache = &mut root.pages.trackers.history_menu;
-                        cache.retain(|entry| entry == &row.entry.id);
-                        let preview = cache
-                            .get_or(row.entry.id.as_str(), trackers.revision(), || {
-                                Arc::new(trackers.deletion(&row.entry))
-                            })
-                            .clone();
-                        kit::MenuItem::new(preview.label.clone())
+                    let cache = &mut root.pages.trackers.history_menu;
+                    cache.retain(|entry| entry == &row.entry.id);
+                    let preview = cache
+                        .get_or(row.entry.id.as_str(), trackers.revision(), || {
+                            trackers.deletion(row).map(Arc::new)
+                        })
+                        .clone();
+                    let item = match preview {
+                        None => {
+                            kit::MenuItem::new("Delete tracker change").blocked(Some(REMOVE_PLAYED))
+                        }
+                        Some(preview) => kit::MenuItem::new(preview.label.clone())
                             .detail(preview.detail.clone())
                             .on_click(kit::clicked(cx, move |root| {
-                                root.app.trackers.remove_shown(id, &preview)
-                            }))
+                                root.app.trackers.remove_shown(&preview)
+                            })),
                     };
                     menu = menu.item(item.removal());
                 }

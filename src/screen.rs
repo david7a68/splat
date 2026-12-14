@@ -28,6 +28,7 @@ mod tabs;
 mod view;
 mod write;
 
+pub use file::STARTER_ROWS;
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
 pub use hold::{
     Committed, GridRename, Held, OnGrid, OnScreen, OnTab, OnTile, Pending, Reason, SettingsDraft,

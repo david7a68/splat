@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub(crate) type OnEnter = Box<dyn Fn(&mut Window, &mut gpui::App) + 'static>;
 
 /// `Undo reroll` on a card that holds a generated NPC (World's, Lookup's, a session note's
-/// `/` menu), while its `npc_generator::RerollUndo` holds the NPC from before: it brings that
+/// `/` menu), while its `npc_generator::OpenCard` holds the NPC from before: it brings that
 /// NPC back. The next roll or change of the card, and its close, take it away.
 fn undo_reroll_button(id: impl Into<ElementId>) -> kit::Button {
     kit::Button::quiet(id, UNDO_REROLL).density(theme::Density::Read)
@@ -22,7 +22,7 @@ fn undo_reroll_button(id: impl Into<ElementId>) -> kit::Button {
 pub(crate) const UNDO_REROLL: &str = "Undo reroll";
 
 /// Each card reports the proposed file or its current problem next to Save.
-pub(crate) fn destination(path: &Result<String, String>) -> AnyElement {
+fn destination(path: &Result<String, String>) -> AnyElement {
     use super::WithTooltip as _;
     use gpui::InteractiveElement as _;
     let (words, color) = match path {
@@ -36,6 +36,73 @@ pub(crate) fn destination(path: &Result<String, String>) -> AnyElement {
         .id("npc-destination")
         .with_tooltip(words)
         .into_any_element()
+}
+
+/// The path and actions stay together. The names action always follows them,
+/// including when Lookup pins this block under the scrolling fields.
+pub(crate) fn controls(
+    path: &Result<String, String>,
+    actions: gpui::Div,
+    names: Option<AnyElement>,
+) -> gpui::Div {
+    kit::v_flex()
+        .gap(theme::XS)
+        .child(destination(path))
+        .child(actions)
+        .children(names.map(|action| {
+            kit::wrapping_row()
+                .gap(theme::S)
+                .child(kit::secondary_text(crate::lookup::BUILT_IN_NAMES))
+                .child(action)
+        }))
+}
+
+/// Show the exact sources and faults held with this roll, also after Undo.
+pub(crate) fn sources(
+    (link_id, problem_id): (&'static str, &'static str),
+    sources: &[String],
+    problems: &[splat_content_ui::npc_generator::TableProblem],
+    cx: &gpui::Context<crate::gui::SplatRoot>,
+    open: fn(&mut crate::gui::SplatRoot, &str),
+) -> Vec<AnyElement> {
+    let mut rows = Vec::new();
+    for (at, source) in sources.iter().enumerate() {
+        let (kind, path) = source.split_once(": ").unwrap_or(("npc-name", source));
+        let label = if kind == "npc-name" {
+            "Names".to_owned()
+        } else {
+            crate::design::reader::human_label(kind)
+        };
+        let path = path.to_owned();
+        rows.push(
+            kit::wrapping_row()
+                .gap(theme::XS)
+                .child(kit::secondary_text(format!("{label} from")))
+                .child(
+                    kit::Link::new((link_id, at), path.clone())
+                        .wrap()
+                        .on_click(kit::clicked(cx, move |root| open(root, &path))),
+                )
+                .into_any_element(),
+        );
+    }
+    for (at, problem) in problems.iter().enumerate() {
+        let path = problem.path.clone();
+        rows.push(
+            div()
+                .max_w(theme::READER_MEASURE)
+                .child(
+                    kit::Message::new(kit::Tone::Warning, problem.message.clone()).action(
+                        kit::Button::secondary((problem_id, at), format!("Open {}", problem.path))
+                            .density(theme::Density::Read)
+                            .hint(problem.marker.clone())
+                            .on_click(kit::clicked(cx, move |root| open(root, &path))),
+                    ),
+                )
+                .into_any_element(),
+        );
+    }
+    rows
 }
 
 /// The hosts own the draft and its actions. Keep the controls and their order here so
@@ -88,7 +155,7 @@ pub(crate) fn held_row(name: &str, show: kit::Link) -> AnyElement {
 
 /// A generated NPC's parts, as each card that holds one draws them (World's, Lookup's, a session
 /// note's `/` menu): its name in a field the DM can change, then each attribute; each part with
-/// its own `Reroll`, which rolls that part again and keeps the others (`npc_generator::Move`).
+/// its own `Reroll`, which rolls that part again and keeps the others (`npc_generator::Reroll`).
 /// `ids` are the name field's id and the rerolls' id stem.
 pub(crate) fn npc_parts(
     (name_id, reroll_id): (ElementId, ElementId),

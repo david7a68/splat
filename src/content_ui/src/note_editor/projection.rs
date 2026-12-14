@@ -36,7 +36,7 @@ pub(super) fn implicit_target(link: LinkType) -> bool {
 impl super::NoteModel {
     /// A note's rich clipboard carries the complete link, even when its label
     /// is unchanged. Typing or pasting plain words still edits only the label.
-    pub fn paste_copied_link(&mut self, markdown: &str) -> Option<super::history::Edit> {
+    pub(super) fn paste_copied_link(&mut self, markdown: &str) -> Option<super::history::Edit> {
         let selected = self.view()?.selection.range();
         if selected.is_empty() || markdown.contains(['\n', '\r']) {
             return None;

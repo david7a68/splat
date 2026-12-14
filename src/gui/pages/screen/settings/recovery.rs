@@ -1,6 +1,6 @@
 //! Keep only edits. A new dialog always gets its own hold of the current target. If the
 //! setting changed while away, let the usual refusal tell the DM before any replacement.
-use super::super::State;
+use super::super::{FormOwner, State};
 use super::{
     Draft, Form, GridId, QuickActions, Reason, SectionDraft, SectionForm, SettingsKind, TabId,
     TabKey, TileId, tiles,
@@ -121,10 +121,13 @@ impl State {
     /// the dialog, but only these actions may forget what the DM typed.
     pub(in crate::gui::pages::screen) fn finish_edit(
         &mut self,
+        owner: FormOwner,
         ground: &crate::screen::Ground,
         screen: &crate::screen::DmScreen,
     ) {
-        if let Some(form) = self.mode.at(ground, screen).close()
+        let mode = self.mode.at(ground, screen);
+        if owner.current(mode).is_some()
+            && let Some(form) = mode.close()
             && let Some(loaded) = &mut self.loaded
         {
             loaded.edits.remove(form.field());

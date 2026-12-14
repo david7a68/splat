@@ -283,7 +283,8 @@ pub(super) fn render(
             rows.push(Flat::Nothing(if searching {
                 crate::design::no_matches("notes")
             } else if !key.filter.is_empty() {
-                "No notes match these filters.".to_owned()
+                crate::design::no_matches!("notes", "Clear the filters to see all notes.")
+                    .to_owned()
             } else {
                 match layout {
                     Layout::Storylines => "No storylines yet.",
@@ -296,7 +297,7 @@ pub(super) fn render(
         }
         for (at, group) in groups.into_iter().enumerate() {
             let open = (!searching).then(|| !root.app.world_page.folded(&group.key));
-            if !matches!(layout, Layout::Directory(_)) {
+            if group.show_heading {
                 rows.push(Flat::Heading {
                     key: group.key,
                     title: group.title,
@@ -660,13 +661,10 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             cx.notify();
         },
     )
-    .rows(
+    .row_menus(
         |root: &mut SplatRoot| root.pages.world.list.index.clone(),
+        |id| id.parse::<uuid::Uuid>().ok(),
         |root: &mut SplatRoot, id| {
-            // Only a note has commands: a check row, an unreadable file and a draft have none.
-            let Ok(id) = id.parse::<uuid::Uuid>() else {
-                return Vec::new();
-            };
             if super::world(root).is_none_or(|(_, index)| index.position(id).is_none()) {
                 return Vec::new();
             }
@@ -702,7 +700,6 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             rows
         },
     )
-    .row_menus(|id| uuid::Uuid::parse_str(id).is_ok())
 }
 
 /// A press on row `at`: what Enter does to it (`keys`), and the row has the keyboard's place.

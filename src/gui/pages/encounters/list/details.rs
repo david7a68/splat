@@ -26,21 +26,22 @@ pub(super) fn pane(
             let mut line = actions()
                 .child(
                     kit::Button::primary(
-                        ElementId::Name(format!("start:{}", row.path).into()),
+                        ElementId::Name(format!("start:{}", row.note.path()).into()),
                         "Start fight",
                     )
                     .icon(icons::RUN)
+                    .key(super::LedgerKey::Start.hint())
                     .blocked(row.start_blocked)
-                    .on_click(act(cx, ListAction::Run(row.path.clone()))),
+                    .on_click(act(cx, ListAction::Run(row.note.path().to_owned()))),
                 )
-                .child(edit(&row.path, cx).key("Enter"));
+                .child(edit(row.note.path(), cx).key(super::LedgerKey::Edit.hint()));
             if row.go_to_run {
                 line = line.child(
-                    kit::Button::quiet("ledger-back-to-run", "Back to fight")
+                    kit::Button::quiet("ledger-back-to-run", crate::encounters::BACK_TO_FIGHT)
                         .on_click(act(cx, ListAction::BackToRun)),
                 );
             }
-            line = line.child(more(&row.path, &row.name, ready_more(row), cx));
+            line = line.child(more(row.note.path(), &row.name, ready_more(row), cx));
             let mut context = row
                 .form
                 .iter()
@@ -53,7 +54,7 @@ pub(super) fn pane(
             if let Some(words) = row.short_reason.or(row.start_blocked) {
                 body = body.child(reason(words)).child(kit::gap(S));
             }
-            page.ledger_preview(&row.path)
+            page.ledger_preview(row.note.path())
         }
         Some(Slot::Run(i)) => {
             let row = &ledger.in_progress[i];
@@ -92,14 +93,17 @@ pub(super) fn pane(
                             kit::Button::secondary("ledger-edit-group", "Edit group")
                                 .icon(icons::EDIT)
                                 .blocked(row.blocked)
-                                .on_click(act(cx, ListAction::OpenGroup(row.path.clone()))),
+                                .on_click(act(
+                                    cx,
+                                    ListAction::OpenGroup(row.note.path().to_owned()),
+                                )),
                         )
-                        .child(more(&row.path, &row.name, group_more(row), cx)),
+                        .child(more(row.note.path(), &row.name, group_more(row), cx)),
                 )
                 .child(kit::text(Type::Body, c.muted, row.detail.clone()))
                 .child(faults(row, cx))
                 .child(kit::gap(S));
-            page.ledger_preview(&row.path)
+            page.ledger_preview(row.note.path())
         }
         Some(Slot::Past(session, i)) => {
             let (session, runs) = &ledger.history.sessions[session];
@@ -121,7 +125,7 @@ pub(super) fn pane(
             );
             if let Some((path, blocked)) = &row.template {
                 line = line.child(
-                    kit::Button::quiet("history-start", "Start a new fight")
+                    kit::Button::quiet("history-start", crate::encounters::START_ANOTHER_FIGHT)
                         .blocked(*blocked)
                         .on_click(act(cx, ListAction::Run(path.clone()))),
                 );
@@ -284,11 +288,7 @@ fn preparation(
                 .child(stat(Type::Label, "AC".into())),
         );
         for (count, member) in side {
-            let name = if *count == 1 {
-                member.name.clone()
-            } else {
-                format!("{count} × {}", member.name)
-            };
+            let name = member.counted_name(*count);
             body =
                 body.child(
                     kit::h_flex()
@@ -346,7 +346,7 @@ fn preparation(
 }
 
 fn faults(row: &GroupRow, cx: &mut Context<SplatRoot>) -> Div {
-    let key = &row.path;
+    let key = row.note.path();
     let mut block = kit::v_flex();
     if let Some(warning) = row.warning {
         block = block.child(reason(warning));

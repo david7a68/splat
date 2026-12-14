@@ -596,8 +596,19 @@ impl RenderOnce for NoteEditor {
                 .child(super::secondary_text(EMPTY_HINT))
                 .into_any_element()
         } else {
+            // A repeated heading and date are page metadata in both modes.
+            // Entering or selecting those bytes exposes them for editing.
+            let mut visual = self.visual.clone().at(state.read(cx).read().revision);
+            let window_start = visual
+                .previews
+                .as_ref()
+                .map(|items| items.body_start)
+                .filter(|start| {
+                    seat.as_ref().is_none_or(|range| range.start >= *start)
+                        && selection.iter().all(|range| range.start >= *start)
+                })
+                .map_or(window_start, |start| start.max(window_start));
             let view = state.read(cx).view(|| {
-                let mut visual = self.visual.clone().at(state.read(cx).read().revision);
                 let editing = state.clone();
                 visual.edit_embed = Some(Rc::new(move |range, window, cx| {
                     editing.update(cx, |state, cx| {
@@ -808,6 +819,33 @@ impl RenderOnce for NoteEditor {
         } else {
             content.into_any_element()
         };
+        // A filling editor owns a stable frame. Keep results at its foot.
+        // The results can scroll independently, so expanding earlier Undo
+        // actions cannot push the caret or the tools out of the frame.
+        let mut results = if self.separate_results {
+            None
+        } else {
+            let (lines, spelling) = NoteHandle(state.clone()).result_lines(&self.id, window, cx);
+            (lines.is_some() || spelling.is_some())
+                .then(|| super::v_flex().w_full().children(lines).children(spelling))
+        };
+        let column = if self.height == Height::Fill
+            && let Some(lines) = results.take()
+        {
+            let key = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "results".into());
+            super::v_flex()
+                .size_full()
+                .child(div().flex_1().min_h_0().child(column))
+                .child(
+                    super::v_flex()
+                        .max_h(gpui::relative(0.4))
+                        .min_h_0()
+                        .child(super::scroll_column(key, lines).fit()),
+                )
+                .into_any_element()
+        } else {
+            column
+        };
         // The frame is a Tab stop at rest; once open, Tab goes to the text area and the drawn
         // links in their order, not back through the frame.
         // Files held over the note show where they land: the note's ring.
@@ -904,24 +942,12 @@ impl RenderOnce for NoteEditor {
         };
         let frame = target(frame, name);
         let frame = target(frame, element_name(&self.id));
-        // The notes the picker made, under the note, each with its Undo.
-        if self.separate_results {
-            return frame.into_any_element();
-        }
-        let (lines, spelling) = NoteHandle(state.clone()).result_lines(&self.id, window, cx);
-        let fill = self.height == Height::Fill;
-        match (lines, spelling) {
-            (None, None) => frame.into_any_element(),
-            (lines, spelling) => crate::gui::kit::v_flex()
+        match results {
+            None => frame.into_any_element(),
+            Some(lines) => super::v_flex()
                 .w_full()
-                .when(fill, |column| column.h_full())
-                .child(if fill {
-                    frame.flex_1().min_h_0()
-                } else {
-                    frame
-                })
-                .children(lines)
-                .children(spelling)
+                .child(frame)
+                .child(lines)
                 .into_any_element(),
         }
     }

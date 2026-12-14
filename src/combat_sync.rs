@@ -18,6 +18,9 @@ use std::{
 
 const BASE: &str = "https://character-service.dndbeyond.com/character/v5";
 const INTERVAL: Duration = Duration::from_secs(15);
+/// The setting applies immediately in Party. An encounter draft sets it for the next fight.
+pub const COMBAT_SYNC: &str = "Combat sync";
+pub const START_COMBAT_SYNC: &str = "Start combat sync";
 /// One name for the same work in the roster, editor, review, rail and close dialog.
 pub const UNSENT_SHEET_CHANGES: &str = "Unsent sheet changes";
 pub use splat_campaign::encounter_run::effect::CONDITIONS;
@@ -1022,13 +1025,13 @@ pub enum SyncState {
     Conflict,
     ReadOnly,
     Error,
-    /// The session ended under a running sync. It needs a connection and `Sync party`.
+    /// The session ended under a running sync. It needs a connection and `Start combat sync`.
     Stopped,
     /// Sync is off, and this row has a change it has not sent.
     NotSent,
 }
 
-const SESSION_LOST: &str = "The D&D Beyond sign-in ended, so this sync stopped. Changes since then are kept in Splat and have not been sent. Connect in Settings. Sync party then starts again, if it was on. Splat reads the sheet first, and asks before it replaces a value you changed.";
+const SESSION_LOST: &str = "The D&D Beyond sign-in ended, so this sync stopped. Changes since then are kept in Splat and have not been sent. Connect in Settings. Combat sync then starts again if it was on. Splat reads the sheet first, and asks before it replaces a value you changed.";
 /// Groups the run holds as its own values, so a saved run keeps them.
 const KEPT_BY_THE_RUN: [&str; 3] = ["hp", "death", "conditions"];
 const DIFFER_AFTER_READ: &str =
@@ -1066,7 +1069,7 @@ enum RestForm {
 impl RestForm {
     fn into_action(self) -> Option<SheetAction> {
         Some(match self {
-            Self::Restore { .. } => return None,
+            Self::Restore { full } => SheetAction::RestoreLife { full },
             Self::Short {
                 hit_dice,
                 rejected,
@@ -1313,7 +1316,12 @@ impl CombatSync {
         }
     }
     /// Send a sheet action with the next exchange, once. The DM asked for it.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn request(&mut self, action: SheetAction) -> Result<(), &'static str> {
+        self.queue_action(action)
+    }
+
+    fn queue_action(&mut self, action: SheetAction) -> Result<(), &'static str> {
         if let Some(reason) = self.action_blocker() {
             return Err(reason);
         }
@@ -2434,18 +2442,13 @@ mod tests {
                 party.sheet(a).unwrap().definition.splat_id,
                 party.sheet(b).unwrap().definition.splat_id,
             );
-            let mut carry = splat_campaign::encounter_run::Carry {
-                rest_order: 0,
-                from: "Bridge".into(),
-                full: false,
-                values: BTreeMap::from([(mira, (4, 0)), (ash, (8, 1))]),
-                missing: Vec::new(),
-            };
-            let from = BTreeMap::from([
-                (mira, (fight, "Bridge".to_owned())),
-                (ash, (fight, "Bridge".to_owned())),
-            ]);
-            party.drop_rested(&mut carry, from.clone());
+            let mut tonight = crate::party::Tonight::new(0, false);
+            tonight.after_fight(
+                fight,
+                "Bridge",
+                BTreeMap::from([(mira, (4, 0)), (ash, (8, 1))]),
+            );
+            party.set_tonight(Some(tonight.clone()));
             let owner = party.selected_owner().unwrap();
             let confirmed = first == a;
             let sync = party.editor_mut(owner).unwrap();
@@ -2460,7 +2463,7 @@ mod tests {
             assert_eq!(sent.writes.len(), 1);
             assert_eq!(sent.writes[0].route, "/character/rest/long");
             assert_eq!(tick(&mut party), confirmed);
-            party.drop_rested(&mut carry, from);
+            let carry = party.set_tonight(Some(tonight)).unwrap();
             assert_eq!(carry.values.contains_key(&mira), !confirmed);
             assert_eq!(carry.values.get(&ash), Some(&(8, 1)));
             assert!(!tick(&mut party), "a reply changes starting HP only once");

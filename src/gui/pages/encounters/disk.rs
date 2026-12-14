@@ -73,6 +73,7 @@ pub(super) fn view(
                         disk.draft.clone(),
                         text.clone(),
                     )
+                    .compare_with(DiskView::compare)
                     .source(),
                 ),
             ),

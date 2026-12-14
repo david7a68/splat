@@ -89,6 +89,7 @@ impl RenderOnce for Checkbox {
             (self.name, self.hint),
             (
                 mark,
+                gpui::Role::CheckBox,
                 if self.mixed {
                     gpui::accesskit::Toggled::Mixed
                 } else {
@@ -157,7 +158,11 @@ impl RenderOnce for Switch {
             self.id,
             self.label,
             (None, None),
-            (track, gpui::accesskit::Toggled::from(self.on)),
+            (
+                track,
+                gpui::Role::Switch,
+                gpui::accesskit::Toggled::from(self.on),
+            ),
             self.blocked,
             self.on_click,
         )
@@ -169,7 +174,7 @@ fn line(
     id: ElementId,
     label: SharedString,
     (name, hint): (Option<SharedString>, Option<SharedString>),
-    (mark, toggled): (gpui::Div, gpui::accesskit::Toggled),
+    (mark, role, toggled): (gpui::Div, gpui::Role, gpui::accesskit::Toggled),
     blocked: Option<SharedString>,
     on_click: Option<OnClick>,
 ) -> impl IntoElement {
@@ -189,7 +194,7 @@ fn line(
             always && keyboard.is_focused(window) && !window.last_input_was_keyboard(),
             |line| line.child(super::focus::stroke(c.focus)),
         )
-        .role(gpui::Role::CheckBox)
+        .role(role)
         .aria_label(name.clone().unwrap_or_else(|| label.clone()))
         .aria_toggled(toggled)
         .child(mark)

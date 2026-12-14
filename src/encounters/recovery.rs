@@ -107,7 +107,12 @@ impl Encounters {
     }
 
     pub(super) fn has_staged(&self) -> bool {
-        self.staged.is_some() && self.staged == self.editor_key()
+        self.staged_choice().is_some()
+    }
+
+    pub(super) fn staged_choice(&self) -> Option<model::PendingChoice> {
+        let (owner, choice) = self.staged?;
+        (Some(owner) == self.editor_key()).then_some(choice)
     }
 
     /// Staged choices (for example a loot roll) also need their otherwise clean parent.
@@ -155,9 +160,10 @@ impl Encounters {
             }
         }
         let pending = staged(self, drafts);
-        self.staged = self
-            .editor_key()
-            .filter(|_| pending == model::DraftChoices::Editing);
+        self.staged = match pending {
+            model::DraftChoices::Editing(choice) => self.editor_key().map(|key| (key, choice)),
+            model::DraftChoices::None | model::DraftChoices::Preview => None,
+        };
         let keep = self.draft_dirty() || pending != model::DraftChoices::None;
         drafts.keep(
             KEY,

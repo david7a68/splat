@@ -1,6 +1,6 @@
 //! The Due tile, `Due`: the trackers' Due list (`trackers::view::due_rows`), the notices Trackers
 //! shows, in its order. Each notice is one of the contract's rows (`tile::rows`), by its
-//! reference (`NoticeRef`): its words, up to two lines, then its proposed changes in muted
+//! reference (`NoticeRef`): its words, wrapped to the available height, then its proposed changes in muted
 //! `Small`. Enter or a press on the row opens that notice in Trackers. Only its `Done` button
 //! applies the changes the DM ticked in Trackers. `Dismiss` is inside its row or in the row menu
 //! in a narrow tile. Delete does the same while the row has the keyboard. Both go
@@ -19,16 +19,13 @@ use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::trackers::ledger::NoticeRef;
-use crate::trackers::view::{ActOn, Asker, DueRow};
+use crate::trackers::view::{Asker, DueRow};
 use gpui::{Context, IntoElement, ParentElement, Pixels, Styled, Window, px};
 use std::rc::Rc;
 use std::sync::Arc;
 
 /// The words of a Due tile with nothing due.
 pub(crate) const NOTHING_DUE: &str = "Nothing is due";
-
-/// A notice's words show on at most this many lines; the rest is in its hover.
-const WORD_LINES: usize = 2;
 
 crate::view_state! {
     /// What the Due tile keeps from frame to frame: the Due list, by the trackers' revision.
@@ -38,18 +35,37 @@ crate::view_state! {
     }
 }
 
-/// The Due list as it resolves, by revision.
+/// The Due list as it resolves, by revision and available room.
 impl super::super::ViewState for Memo<Revision, Arc<DueList>> {}
 
 /// The Due list as the tile shows it: its rows, the contract's list of them (each by its
-/// notice's reference, with an act and a second act), and whether the trackers' newest act is on a notice (then its result is in this tile).
+/// notice's reference, with an act and a second act), and their measured heights.
 pub(crate) struct DueList {
     rows: Vec<DueRow>,
-    wide: RowList,
-    narrow: RowList,
+    room: (Pixels, Pixels),
+    list: RowList,
+    layouts: Vec<Layout>,
     paused: bool,
-    has_checks: bool,
     owns_newest: bool,
+}
+
+pub(super) fn owns_newest(
+    root: &mut SplatRoot,
+    key: &crate::screen::TabKey,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    let trackers = &root.app.trackers;
+    root.pages
+        .screen
+        .tab(key, cx)
+        .kind
+        .due
+        .list
+        .get(trackers.revision())
+        .map_or_else(
+            || trackers.newest_on() == Some(crate::trackers::view::ActOn::Notice),
+            |list| list.owns_newest,
+        )
 }
 
 /// A notice's reference as a row's key.
@@ -71,95 +87,132 @@ fn parts(row: &DueRow, narrow: bool) -> RowParts {
     }
 }
 
-/// A paused clock adds a warning row. Other notices keep their own stable identities.
-fn row_list(rows: &[DueRow], paused: bool, narrow: bool) -> RowList {
-    let warning = paused.then(|| {
-        (
-            "clock".to_owned(),
-            RowParts {
-                link: true,
-                ..RowParts::default()
-            },
-        )
-    });
-    RowList::inside(
-        warning.into_iter().chain(
-            rows.iter()
-                .map(|row| (row_key(&row.notice.id), parts(row, narrow))),
-        ),
-    )
-}
-
-/// The Due list, from the tile's kept work while the trackers did not change.
+/// A paused clock adds a warning row. Measure each notice only when its
+/// available room or the ledger changes. Checkbox state cannot move a row.
 fn list(
     root: &mut SplatRoot,
-    key: &crate::screen::TabKey,
+    room: &Room,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Arc<DueList> {
-    let revision = root.app.trackers.revision();
     let trackers = &root.app.trackers;
-    root.pages
-        .screen
-        .tab(key, cx)
-        .kind
-        .due
-        .list
-        .get_or(revision, || {
-            let rows = crate::trackers::view::due_rows(trackers);
-            let paused = trackers.state.clock_not_read.is_some();
-            Arc::new(DueList {
-                wide: row_list(&rows, paused, false),
-                narrow: row_list(&rows, paused, true),
-                paused,
-                has_checks: rows.iter().any(|row| !row.parts.checks.is_empty()),
-                rows,
-                owns_newest: trackers.newest_on() == Some(ActOn::Notice),
-            })
+    let revision = trackers.revision();
+    let memo = &mut root.pages.screen.tab(&room.key, cx).kind.due.list;
+    let size = (room.content_width(), room.body_height);
+    if memo.get(revision).is_some_and(|list| list.room != size) {
+        memo.forget();
+    }
+    memo.get_or(revision, || {
+        let rows = crate::trackers::view::due_rows(trackers);
+        let paused = trackers.state.clock_not_read.is_some();
+        let warning = paused.then(|| {
+            (
+                "clock".to_owned(),
+                RowParts {
+                    link: true,
+                    ..RowParts::default()
+                },
+                S + Density::Read.control() + Type::Body.line_px(),
+            )
+        });
+        let layouts = rows
+            .iter()
+            .map(|row| Layout::fit(room, row, window))
+            .collect::<Vec<_>>();
+        let list = RowList::inside(warning.into_iter().chain(rows.iter().zip(&layouts).map(
+            |(row, layout)| {
+                (
+                    row_key(&row.notice.id),
+                    parts(row, layout.below),
+                    layout.height(),
+                )
+            },
+        )));
+        let owns_newest = trackers.newest_on() == Some(crate::trackers::view::ActOn::Notice);
+        Arc::new(DueList {
+            rows,
+            room: size,
+            list,
+            layouts,
+            paused,
+            owns_newest,
         })
-        .clone()
+    })
+    .clone()
 }
 
-/// Whether the trackers' newest act is on a notice of the Due list.
-pub(super) fn owns_newest(
-    root: &mut SplatRoot,
-    key: &crate::screen::TabKey,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    list(root, key, cx).owns_newest
-}
-
-/// Every row has an Open link. Keep a separate line for proposed changes
-/// before spending the remaining height on a second line of the notice.
+/// Leave room for the action, link and any proposed changes. A notice
+/// longer than the tile still has its own controls in view.
 #[derive(Clone, Copy)]
 struct Layout {
     below: bool,
     width: Pixels,
+    free: Pixels,
+    aside: Pixels,
     lines: usize,
     summary: bool,
 }
 
+fn control(window: &Window, label: &str) -> Pixels {
+    kit::Button::quiet("measure", label.to_owned())
+        .density(Density::Read)
+        .width(window)
+}
+
 impl Layout {
-    fn fit(room: &Room, has_checks: bool) -> (Self, Pixels) {
-        let line = Type::Body.line_px();
-        let mut fixed = S + Density::Read.control();
-        let summary = has_checks && room.body_height >= fixed + line + Type::Small.line_px();
-        if summary {
-            fixed += Type::Small.line_px();
-        }
-        let lines = if room.body_height >= fixed + line * WORD_LINES as f32 {
-            WORD_LINES
+    fn height(self) -> Pixels {
+        S + Density::Read.control()
+            + Type::Body.line_px() * self.lines as f32
+            + if self.summary {
+                Type::Small.line_px()
+            } else {
+                px(0.)
+            }
+    }
+
+    fn fit(room: &Room, due: &DueRow, window: &Window) -> Self {
+        let below = room.narrow();
+        let shown = parts(due, below);
+        let width = room.content_width() - S * 2.0 - XS;
+        let aside = if shown.menu {
+            kit::Button::quiet("measure", "")
+                .icon(crate::gui::icons::EXPAND)
+                .density(Density::Read)
+                .width(window)
+                + XS
+        } else if shown.asides > 0 {
+            control(window, "Dismiss") + crate::gui::theme::L
         } else {
-            1
+            px(0.)
         };
-        (
-            Self {
-                below: room.narrow(),
-                width: room.content_width() - S * 2.0 - XS,
-                lines,
-                summary,
-            },
-            fixed + line * lines as f32,
-        )
+        let free = if below {
+            width
+        } else {
+            width - control(window, &due.parts.finish).max(control(window, "Review")) - aside
+        };
+        let ty = Type::Body;
+        let words = &due.parts.words;
+        let run = gpui::TextRun {
+            len: words.len(),
+            font: ty.font(),
+            color: colors().text,
+            ..Default::default()
+        };
+        let wrapped = kit::measure::lines(words, ty, &[run], free, window);
+        let mut layout = Self {
+            below,
+            width,
+            free,
+            aside,
+            lines: 1,
+            summary: false,
+        };
+        layout.summary = !due.parts.checks.is_empty()
+            && room.body_height >= layout.height() + Type::Small.line_px();
+        let spare = (room.body_height - layout.height()).max(px(0.));
+        let available = 1 + (f32::from(spare) / f32::from(ty.line_px())) as usize;
+        layout.lines = wrapped.min(available);
+        layout
     }
 }
 
@@ -176,28 +229,21 @@ pub(super) fn view(
             next: Some(super::TRACKERS_REPAIR.into()),
         });
     }
-    let list = list(root, &room.key, cx);
+    let list = list(root, room, window, cx);
     if list.rows.is_empty() && !list.paused {
         return View::body(Body::Empty {
             words: NOTHING_DUE.into(),
             action: None,
         });
     }
-    let narrow = room.narrow();
-    let rows = if narrow {
-        list.narrow.clone()
-    } else {
-        list.wide.clone()
-    };
     // Each press carries the owner the rows were drawn for (`trackers::view::Asker`).
     let from = root.app.trackers.asker(super::asked_in(&room.key));
     let revision = root.app.trackers.revision();
-    let (layout, height) = Layout::fit(room, list.has_checks);
     View::body(tile::rows(
         root,
         room,
-        rows,
-        height,
+        list.list.clone(),
+        S + Density::Read.control() + Type::Body.line_px(),
         move |root, at, controls, window, cx| {
             let Some(index) = at.checked_sub(usize::from(list.paused)) else {
                 let open: tile::RowAct = Rc::new(move |root, _, cx| {
@@ -224,7 +270,7 @@ pub(super) fn view(
                 &from,
                 controls,
                 revision,
-                layout,
+                list.layouts[index],
                 (window, cx),
             )
         },
@@ -254,27 +300,8 @@ fn row(
             selected.push(change.as_str());
         }
     }
-    let control = |label: &str| {
-        kit::Button::quiet("measure", label.to_owned())
-            .density(Density::Read)
-            .width(window)
-    };
-    let aside = if controls_shown.menu {
-        kit::Button::quiet("measure", "")
-            .icon(crate::gui::icons::EXPAND)
-            .density(Density::Read)
-            .width(window)
-            + XS
-    } else if controls_shown.asides > 0 {
-        control("Dismiss") + crate::gui::theme::L
-    } else {
-        px(0.)
-    };
-    let free = if layout.below {
-        layout.width
-    } else {
-        layout.width - control(&parts.finish) - aside
-    };
+    let control = |label: &str| control(window, label);
+    let Layout { free, aside, .. } = layout;
     let all = if selected.is_empty() {
         "no changes".to_owned()
     } else {

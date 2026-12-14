@@ -101,14 +101,14 @@ fn message(
             if !destination.is_empty() {
                 shown = shown.detail(kit::help(destination.clone()));
             }
-            if let Some((words, slot)) = settings_link {
-                let slot = slot.clone();
+            if let Some(link) = settings_link {
+                let link = link.clone();
                 shown = shown.after(
-                    kit::Link::new(format!("retry-settings-{at}"), words.clone())
+                    kit::Link::new(format!("retry-settings-{at}"), link.words().to_owned())
                         .small()
                         .wrap()
                         .on_click(kit::clicked(cx, move |root| {
-                            root.app.sessions.gv_open_processing_settings(slot.clone());
+                            root.app.sessions.gv_open_processing_settings(link.clone());
                         })),
                 );
             } else if let Some(why) = &blocked {

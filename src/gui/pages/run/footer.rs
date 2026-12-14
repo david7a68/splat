@@ -1,5 +1,5 @@
 //! The run's footers and second steps:
-//! the fight's Pause fight, End fight…, Sync party and save state; the end
+//! the fight's Pause fight, End fight…, Start combat sync and save state; the end
 //! step's outcome field; the close dialog; and the message footer under each body.
 use super::on_run;
 use crate::encounter_run::{Command, PartySync, Run};
@@ -8,36 +8,19 @@ use gpui::{AnyElement, ClickEvent, Context, ParentElement, Styled, Window, div, 
 use splat_party::combat_sync::SyncState;
 use theme::Density;
 
-/// Setup can be discarded when untouched. Only a running fight always pauses.
-fn close_word(run: &Run) -> &'static str {
-    if run.state.phase == crate::encounter_run::Phase::Running {
-        "Pause fight"
+/// All phases leave by the same action. Pause opens the decision if sync needs attention.
+pub(super) fn close_button(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Button {
+    let button = if run.state.phase == crate::encounter_run::Phase::Running {
+        kit::Button::quiet("run-pause", "Pause fight")
     } else {
-        "Close fight"
-    }
-}
-
-/// `Close fight`: closes now, or opens the close dialog when something would be lost.
-pub(super) fn close_button(
-    run: &Run,
-    id: &'static str,
-    primary: bool,
-    cx: &mut Context<SplatRoot>,
-) -> kit::Button {
-    let button = if primary {
-        kit::Button::primary(id, close_word(run)).density(Density::Glance)
-    } else {
-        kit::Button::quiet(id, close_word(run)).density(Density::Read)
+        kit::Button::quiet("run-close", "Close fight").blocked(run.close_reason())
     };
     button
-        .blocked(run.close_reason())
-        .on_click(close_action(cx))
-}
-
-fn close_action(cx: &mut Context<SplatRoot>) -> super::OnClick {
-    Box::new(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-        request_close(root, cx);
-    }))
+        .line_start()
+        .density(Density::Read)
+        .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+            request_close(root, cx);
+        }))
 }
 
 pub(super) fn request_close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
@@ -50,14 +33,6 @@ pub(super) fn request_close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         super::closed(root, false, cx);
     }
     cx.notify();
-}
-
-/// Pause always opens the decision if sync needs attention, with a route to Review.
-pub(super) fn pause(cx: &mut Context<SplatRoot>) -> kit::Button {
-    kit::Button::quiet("run-pause", "Pause fight")
-        .line_start()
-        .density(Density::Read)
-        .on_click(close_action(cx))
 }
 
 pub(super) fn end_fight(cx: &mut Context<SplatRoot>) -> kit::Button {
@@ -74,13 +49,17 @@ pub(super) fn end_fight(cx: &mut Context<SplatRoot>) -> kit::Button {
         }))
 }
 
-/// `Sync party` or `Stop sync`, while the run has linked characters (`party_sync_action`).
+/// `Start combat sync` or `Stop sync`, while the run has linked characters (`party_sync_action`).
 pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::Button> {
     if run.linked_participants().is_empty() {
         return None;
     }
     let stopping = matches!(run.party_sync_plan(), PartySync::Stop(_));
-    let label = if stopping { "Stop sync" } else { "Sync party" };
+    let label = if stopping {
+        "Stop sync"
+    } else {
+        splat_party::combat_sync::START_COMBAT_SYNC
+    };
     let button = if run.ended() {
         kit::Button::secondary("run-sync-party", label)
     } else {
@@ -160,7 +139,8 @@ fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyEleme
             cx.notify();
         }))
         .action(
-            kit::Button::secondary("run-keep-playing", "Back to fight").on_click(on_run(cx, keep)),
+            kit::Button::secondary("run-keep-playing", crate::encounters::BACK_TO_FIGHT)
+                .on_click(on_run(cx, keep)),
         )
         .action(
             kit::Button::primary("run-end-confirm", "End fight").on_click(
@@ -343,15 +323,14 @@ pub(super) fn close_dialog(
         );
     }
     dialog = dialog.action(
-        kit::Button::secondary("run-close-keep", "Back to fight").on_click(kit::clicked(
-            cx,
-            move |root| {
+        kit::Button::secondary("run-close-keep", crate::encounters::BACK_TO_FIGHT).on_click(
+            kit::clicked(cx, move |root| {
                 keep(root);
                 if loses_draft && let Some(run) = root.app.encounters.run_mut() {
                     run.review_draft();
                 }
-            },
-        )),
+            }),
+        ),
     );
     if cannot_save {
         let keep_open = loss.is_some() || loses_draft;

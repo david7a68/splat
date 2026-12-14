@@ -46,6 +46,22 @@ pub(super) fn view(
         choose_page(root, SYNC_PAGE);
     }
     let editing = root.pages.party.page == SYNC_PAGE;
+    if !editing {
+        root.pages.party.choose_dice = None;
+    } else if let Some((owner, state)) = root.pages.party.choose_dice
+        && let Some(sync) = root.app.party.editor_mut(owner)
+    {
+        use super::RestOpen;
+        // A conflicting draft is already on screen. Finishing or cancelling
+        // it ends the explanation without starting another rest.
+        let next = match state {
+            RestOpen::Waiting => sync.open_rest(false),
+            RestOpen::OtherForm if sync.recovery_open() => state,
+            RestOpen::Blocked(reason) if sync.action_blocker() == Some(reason) => state,
+            _ => RestOpen::Showing,
+        };
+        root.pages.party.choose_dice = (next != RestOpen::Showing).then_some((owner, next));
+    }
     let tech = format!("party-tech-{selected}");
     if root.pages.party.page == 0
         && root.pages.party.open.contains(&tech)
@@ -66,10 +82,30 @@ pub(super) fn view(
             .local_scope()
             .and_then(|scope| splat_party::party_sync::portrait_path(scope, record));
         let url = format!("https://www.dndbeyond.com/characters/{selected}");
-        let kind = kit::wrapping_row()
-            .gap_x(L)
+        // The result takes the class line while reviewing a roll. Neither an attack
+        // nor a check can cover another number or move the sheet under the pointer.
+        let preview = matches!(page, 0 | 1)
+            .then(|| root.app.sheet_preview(&root.ctx))
+            .flatten();
+        let summary = if let Some(roll) = preview {
+            use kit::WithTooltip as _;
+            kit::target(
+                kit::named_target(
+                    kit::text::one_line(Type::Strong, c.accent, roll.total).id("party-sheet-roll"),
+                    gpui::Role::Label,
+                    roll.detail.clone(),
+                )
+                .with_tooltip(roll.detail),
+                "Sheet roll",
+            )
+            .into_any_element()
+        } else {
+            kit::secondary_text(splat_party_page::class_line(record)).into_any_element()
+        };
+        let kind = kit::h_flex()
+            .gap(L)
             .min_h(MIN_TARGET)
-            .child(kit::secondary_text(splat_party_page::class_line(record)))
+            .child(div().flex_1().min_w_0().child(summary))
             .child(
                 Link::new("party-sheet-ddb", "D&D Beyond ↗")
                     .small()
@@ -251,14 +287,14 @@ fn sync_heading(
     use splat_party::combat_sync::SyncState;
     let sync = root.app.party.combat();
     let state = sync.map_or(SyncState::Off, |sync| sync.state());
-    let mut shown = super::sync_editor::editor_status(state);
+    let mut shown = crate::encounter_run::view::sync_status(state);
     if sync.is_some_and(|s| s.read_failed()) {
         shown.word = "Read failed";
     }
     let status = kit::Status::of(&shown);
     // Reserve the status width even while idle. "Sync pending" must not
     // move the read time to another line at the start of a timed check.
-    let saved = super::sync_editor::editor_status(SyncState::Matching);
+    let saved = crate::encounter_run::view::sync_status(SyncState::Matching);
     let minimum = ICON_SLOT + XS + kit::text::width(window, Type::Small, saved.word);
     let age = record.map_or_else(
         || "No successful read yet".to_owned(),
@@ -316,7 +352,7 @@ fn sync_body(
         super::sync_editor::Host::Party(owner),
         party.combat(),
         party.reader.member_name(&owner.character.to_string()),
-        Some(&root.pages.party.open),
+        Some(&root.pages.party),
         window,
         cx,
     )
@@ -383,17 +419,11 @@ fn score(
     kit::wrapping_row()
         .min_h(MIN_TARGET)
         .gap_x(S)
-        .child(
-            kit::h_flex()
-                .gap(S)
-                .min_w_0()
-                .child(
-                    kit::secondary_text(format!("{label}:"))
-                        .w(label_width)
-                        .min_w_0(),
-                )
-                .child(value),
-        )
+        .child(kit::fact::score_line(
+            &format!("{label}:"),
+            value,
+            label_width,
+        ))
         .children(marks.map(|mark| kit::secondary_text(mark).min_w_0()))
         .into_any_element()
 }
@@ -404,7 +434,7 @@ fn tile(label: impl Into<SharedString>, value: impl Into<SharedString>) -> AnyEl
         label,
         kit::text(Type::Numeral, colors().text, value).flex_none(),
         None,
-        px(76.0),
+        kit::fact::SCORE_LABEL,
     )
 }
 
@@ -482,7 +512,6 @@ fn numeral(
         )
         .when(compact_proficiency, |button| button.marked("Proficient"))
         .roller(reader.roller)
-        .rail_only(reader.key == "party")
         .into_any_element(),
         None => kit::text(Type::Numeral, colors().text, "—")
             .min_w(MIN_TARGET)
@@ -514,8 +543,7 @@ fn overview(
             )
         },
         |live| {
-            let known =
-                |value: Option<i64>| value.map_or_else(|| "?".to_owned(), |n| n.to_string());
+            let known = splat_party::party_bar::known;
             (known(live.hp), known(live.max_hp), live.temporary_hp)
         },
     );
@@ -557,7 +585,6 @@ fn overview(
                 )
                 .score(label)
                 .roller(reader.roller)
-                .rail_only(reader.key == "party")
                 .into_any_element(),
                 None => kit::fact::roll_tile(&label, kit::text(Type::Numeral, c.text, value))
                     .into_any_element(),
@@ -1118,8 +1145,7 @@ fn review(checked: Option<&Checked>, record: &EntitySnapshot) -> Option<Checked>
     })
 }
 
-/// The attacks as action tiles that preview their roll, with the last preview's result under
-/// them, outside a run.
+/// Party attacks share the sheet header with ability, save and skill previews.
 fn attack_tiles(
     record: &EntitySnapshot,
     attacks: Vec<crate::rolls::Chip>,
