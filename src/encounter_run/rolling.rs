@@ -2645,8 +2645,7 @@ mod tests {
                     });
                     gone.step(Move::Prune(2));
                     assert_eq!(
-                        &*gone,
-                        &no_roll,
+                        &*gone, &no_roll,
                         "dock drops a roll whose roller left, from {start:?}, {source:?}, save roll {save_roll}"
                     );
                     check(
