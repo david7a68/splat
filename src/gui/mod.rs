@@ -543,8 +543,7 @@ impl SplatRoot {
                 app.page = Page::Campaign;
                 app.set_campaign_tab(CampaignTab::Packages);
                 cx.notify();
-            } else if crate::unsaved::CloseReview::finish_wait(app)
-                || self.should_close(window, cx)
+            } else if crate::unsaved::CloseReview::finish_wait(app) || self.should_close(window, cx)
             {
                 window.remove_window();
                 return;
