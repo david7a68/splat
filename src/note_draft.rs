@@ -693,7 +693,7 @@ impl<F: NoteFile> FileDraft<F> {
             self.gone();
             return;
         };
-        self.write_over(&baseline, text, writer);
+        self.write_over(&baseline, text, writer, None);
     }
 
     /// An act whose own save failed, with the words it left: its `ActWrite`, which the draft's
@@ -770,7 +770,13 @@ impl<F: NoteFile> FileDraft<F> {
     /// Write `text` while the file holds `expected`, this note's bytes, through the one guarded
     /// writer (`write_guarded`): the draft takes the outcome. A written record stays (`record`);
     /// any other write ends it. A recorded act's write that fails waits with its exact bytes.
-    fn write_over(&mut self, expected: &Own, text: String, writer: Writer<F::Record>) {
+    fn write_over(
+        &mut self,
+        expected: &Own,
+        text: String,
+        writer: Writer<F::Record>,
+        outside_prefix: Option<&str>,
+    ) {
         #[cfg(any(test, feature = "test-support"))]
         #[allow(
             clippy::disallowed_methods,
@@ -807,6 +813,10 @@ impl<F: NoteFile> FileDraft<F> {
                 };
                 self.wrote = Some(wrote);
                 self.writes += 1;
+                // Only a replacement adopts the outside header, along with its new baseline.
+                if let Some(prefix) = outside_prefix {
+                    self.prefix = prefix.to_owned();
+                }
                 self.baseline = Some(Own(text));
                 self.timer = None;
                 self.waiting = None;
@@ -850,11 +860,12 @@ impl<F: NoteFile> FileDraft<F> {
             return self.writes != before;
         };
         let shown = disk.clone();
-        if let Some((prefix, _)) = self.file.split(&shown.0) {
-            self.prefix = prefix.to_owned();
-        }
-        let text = crate::note_editor::normalise_line_endings(&self.text()).into_owned();
-        self.write_over(&shown, text, Writer::Other);
+        let prefix = self.file.split(&shown.0).map(|(head, _)| head);
+        let text = self
+            .file
+            .join(prefix.unwrap_or(&self.prefix), self.body.as_str());
+        let text = crate::note_editor::normalise_line_endings(&text).into_owned();
+        self.write_over(&shown, text, Writer::Other, prefix);
         // A folder sync error still leaves the new file on disk. Keep its Undo.
         self.writes != before
     }
@@ -1039,7 +1050,7 @@ impl<F: NoteFile> FileDraft<F> {
         self.prefix = prefix;
         self.edited();
         // An act's Undo is a recorded act's write: a failed one waits with its exact bytes.
-        self.write_over(&current, undo.replaced().to_owned(), Writer::Act);
+        self.write_over(&current, undo.replaced().to_owned(), Writer::Act, None);
         Ok(back)
     }
 
