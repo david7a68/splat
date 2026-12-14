@@ -800,12 +800,16 @@ fn history_opens_a_run_in_place() {
     narrow.expect_no_target("Keep in Ready", "already in Ready");
     narrow.expect_unclipped("Edit encounter");
     narrow.press("escape");
-    let edited = std::fs::read_to_string(&note).unwrap() + "\nNew notes.\n";
+    let edited = std::fs::read_to_string(&note).unwrap() + "\n";
     std::fs::write(&note, edited).unwrap();
-    reload(&mut narrow);
+    narrow.update_app(|app| app.check_files());
+    narrow.settle();
     reads_done(&mut narrow);
     assert!(
-        !shown(&mut narrow, "Kept “Goblin Crossing” in Ready."),
+        !narrow
+            .update_app(|app| app.encounters.list_footer())
+            .iter()
+            .any(|line| line.words == "Kept “Goblin Crossing” in Ready."),
         "A change to the saved plan ends Ready"
     );
 }
