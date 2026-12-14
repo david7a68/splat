@@ -18,9 +18,11 @@ impl Run {
                 None
             }
             RunPress::Replace => {
-                if let Err(error) = self.keep_this_run() {
-                    self.error = Some(error);
-                }
+                let _ = self.keep_this_run();
+                None
+            }
+            RunPress::DismissSave => {
+                self.fight.save_step(super::SaveMove::Dismiss);
                 None
             }
             RunPress::DismissError => {

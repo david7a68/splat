@@ -206,9 +206,17 @@ pub(crate) fn render_strip(
         line = line.child(kit::status(&super::status(&party::SyncStopped::rail())));
     }
     if strip.not_saved {
-        line = line.child(kit::status(&kit::Status::of(
+        let words = run.save_problem().expect("a failed save has a cause");
+        let status = kit::status(&kit::Status::of(
             &crate::design::save_row::SaveWord::NotSaved.status(),
-        )));
+        ));
+        line = line.child(kit::target(
+            div()
+                .id("run-strip-save")
+                .child(status)
+                .with_tooltip(words.clone()),
+            words,
+        ));
     }
     if strip.running {
         // The run's one Undo of its newest step (`Run::undo`), as on the Run page, offered

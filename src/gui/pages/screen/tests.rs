@@ -2315,13 +2315,6 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the file keeps the sync's bytes"
         );
         fs::write(&run_file, &saved).expect("the sync is undone outside");
-        shell.update_and_notify(|root| {
-            root.app
-                .encounters
-                .run_mut()
-                .expect("the run")
-                .fixture_disk_conflict(false);
-        });
         shell.click(&undo);
         assert_eq!(
             in_fight(&mut shell),
@@ -2349,7 +2342,6 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         fs::write(&run_file, saved).unwrap();
         shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().expect("the run");
-            run.fixture_disk_conflict(false);
             run.apply(crate::encounter_run::Command::Initiative(0, Some(3)))
                 .expect("an initiative");
         });
@@ -2358,10 +2350,15 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "a later step in the run ends the add's line"
         );
         assert!(
-            !painted(&mut shell).contains(refusal),
+            !painted(&mut shell).contains(refusal)
+                && shell.read_app(|app| app.encounters.run().unwrap().undo_refused().is_none()),
             "a later step in the run ends the Undo refusal"
         );
-        shell.update_and_notify(|root| root.app.encounters.run_mut().expect("the run").undo());
+        shell.update_and_notify(|root| {
+            let run = root.app.encounters.run_mut().expect("the run");
+            run.save().expect("the sync was undone");
+            run.undo();
+        });
         assert!(
             !painted(&mut shell).contains(&added),
             "the later step's save ended the add's line for good"

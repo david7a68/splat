@@ -520,6 +520,8 @@ impl Change {
 /// whose words are made here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FailedAct {
+    /// A save has no separate step to name. Show just the file diagnosis and recovery.
+    SaveRun,
     EntrySearchNotOpened,
     SectionEditorNotOpened,
     /// Nothing changed: `The plan line for Shrine of Cinders was not removed from Session 1:
@@ -947,6 +949,7 @@ const _: () = assert!(std::mem::size_of::<Refusal>() == std::mem::size_of::<usiz
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Parts {
+    file_detail: Vec<Sentence>,
     act: FailedAct,
     cause: Cause,
     recovery: Recovery,
@@ -955,10 +958,26 @@ struct Parts {
 impl Refusal {
     pub fn new(act: FailedAct, cause: Cause, recovery: Recovery) -> Self {
         Self(Box::new(Parts {
+            file_detail: Vec::new(),
             act,
             cause,
             recovery,
         }))
+    }
+
+    /// Keep the system's explanation and any recovery path with the typed refusal.
+    pub fn with_file_detail(mut self, words: Sentence) -> Self {
+        self.0.file_detail.push(words);
+        self
+    }
+
+    /// When two different attempts name the same recovery file, say where it
+    /// is once. The other attempt still has its own cause and next step.
+    pub fn without_shared_file_detail(mut self, shown: &Self) -> Self {
+        self.0
+            .file_detail
+            .retain(|part| !shown.0.file_detail.contains(part));
+        self
     }
 
     /// A refusal at the tracker's own limit (ruling M13): `Nothing was recorded for Lose favor.
@@ -966,6 +985,7 @@ impl Refusal {
     /// the act. Its uses are counted (`design::results::STAGED`).
     pub fn at_limit(act: FailedAct, limit: Limit) -> Self {
         Self(Box::new(Parts {
+            file_detail: Vec::new(),
             act,
             cause: Cause::AtLimit(limit),
             recovery: Recovery::AtLimit(AtLimit(())),
@@ -1071,6 +1091,7 @@ impl Refusal {
             None => name.as_str().to_owned(),
         };
         let act = match &self.0.act {
+            FailedAct::SaveRun => return self.reason(),
             FailedAct::EntrySearchNotOpened => crate::sentence!("Entry search did not open."),
             FailedAct::SectionEditorNotOpened => crate::sentence!("The editor did not open."),
             FailedAct::NotRemoved { what, from } => crate::sentence!(
@@ -1148,7 +1169,18 @@ impl Refusal {
             }
             FailedAct::NothingPutBack => crate::sentence!("Nothing was put back."),
         };
-        let cause = self.0.cause.words();
+        act.then(self.reason())
+    }
+
+    /// The same file problem can also stand on its own beside the recovery choices.
+    pub fn reason(&self) -> Sentence {
+        let cause = self
+            .0
+            .file_detail
+            .iter()
+            .cloned()
+            .reduce(Sentence::then)
+            .unwrap_or_else(|| self.0.cause.words());
         let next = match &self.0.recovery {
             Recovery::ResizeTile => crate::sentence!("Resize the tile in Arrange."),
             Recovery::OpenNoteInLookup => crate::sentence!("Open the note in Lookup."),
@@ -1168,9 +1200,9 @@ impl Refusal {
                 crate::sentence!("Press it again to record it for this session.")
             }
             // M13: the answer ends at its cause.
-            Recovery::AtLimit(_) => return act.then(cause),
+            Recovery::AtLimit(_) => return cause,
         };
-        act.then(cause).then(next)
+        cause.then(next)
     }
 }
 

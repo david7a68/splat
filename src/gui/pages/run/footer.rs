@@ -199,14 +199,10 @@ pub(super) fn close_dialog(
     let mut words: Vec<String> = Vec::new();
     if cannot_save {
         words.extend(run.copy_failure.clone());
+        words.extend(run.save_problem());
         let changes = run.unsaved_summary();
         words.push(format!(
-            "{}{} loses {}:",
-            if run.has_disk_conflict() {
-                "The file changed on disk, so saving stopped. "
-            } else {
-                ""
-            },
+            "{} loses {}:",
             if pausing { "Pausing" } else { "Closing" },
             if changes.len() == 1 {
                 "this change"

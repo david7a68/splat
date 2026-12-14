@@ -4036,8 +4036,10 @@ and a change that is not a step (a roll, a setting, a Prep, a sheet's update) or
 `Rebuilt` when it happens. Exact bytes go back as they are, so fields Splat does not read and a sync tool's
 form stay; otherwise, and for a reopened run's steps, the run is written as Splat saves it. A step that a push
 dropped at the 100-step limit rides with that push and comes back with its Undo. Otherwise Undo changes nothing and the run's footer says so: `Nothing was undone for add Frightened
-on Ember Cultist. The run file changed on disk. Choose how to keep this run first.`, beside the changed file's
-own message and its choices. Redo (`Run::redo`, Ctrl+Shift+Z, and a secondary `Redo` with the `REDO` icon after the
+on Ember Cultist. The run file changed on disk. Choose how to keep this run first.`, with the changed file's choices. Show the same file problem once in the footer and use
+the same reason on the tile, the strip and at close. If Splat could not put the other file back, name both
+files wherever the problem appears. A successful write ends the conflict and starts automatic saving again.
+Invalid input alone does not change the save status. Redo (`Run::redo`, Ctrl+Shift+Z, and a secondary `Redo` with the `REDO` icon after the
 header's Undo, named `Redo: <step>` when available) puts back the step Undo took last,
 with the exact state and dice and the file's bytes as they held the step, by the same file check (`Nothing was
 redone for …`). Undo and Redo are one state
