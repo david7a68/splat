@@ -556,7 +556,7 @@ impl Run {
     }
 
     pub(super) fn clear_targets(&mut self) {
-        self.move_offer(super::rolling::OfferMove::Targets);
+        self.dock.step(super::rolling::Move::Withdraw);
         self.page.also.clear();
         self.page.halved.clear();
         self.page.keyboard_row = None;
@@ -838,7 +838,7 @@ impl Run {
 
     /// Add or take back one row, for one amount on several targets.
     pub(super) fn toggle_target(&mut self, index: usize) {
-        self.move_offer(super::rolling::OfferMove::Targets);
+        self.dock.step(super::rolling::Move::Withdraw);
         if index == self.page.selected {
             if let Some(next) = self.page.also.pop_first() {
                 self.page.selected = next;
@@ -905,14 +905,14 @@ impl Run {
         if !self.can_toggle_half(index) {
             return;
         }
-        self.move_offer(super::rolling::OfferMove::Targets);
+        self.dock.step(super::rolling::Move::Withdraw);
         if self.takes_half(index) {
             self.page.halved.remove(&index);
         } else {
             self.page.halved.insert(index);
         }
         if self.page.also.is_empty() {
-            self.dock.amount_source = super::rolling::AmountSource::Action;
+            self.dock.step(super::rolling::Move::LoneHalf);
             self.refresh_save_damage();
         }
         self.page.focus_amount = true;
@@ -979,7 +979,7 @@ impl Run {
     /// on a row or on Amount itself takes the keyboard from a panel, for one number.
     pub fn follow_with_keyboard(&mut self) {
         if self.page.lookup_open {
-            self.dock.amount.clear();
+            self.dock.step(super::rolling::Move::ClearAmount);
             self.page.return_focus = true;
         } else {
             self.page.focus_amount = true;
