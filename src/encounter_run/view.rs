@@ -533,7 +533,9 @@ impl Run {
         };
         match self.apply(command) {
             Err(error) => {
-                self.error = Some(error);
+                // A refused arrival can also be the file's own problem. The save
+                // footer already shows it and owns its dismissal.
+                self.error = (self.save_problem().as_ref() != Some(&error)).then_some(error);
                 false
             }
             Ok(()) => {

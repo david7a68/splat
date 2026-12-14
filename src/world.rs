@@ -3348,6 +3348,7 @@ pub fn repair_in_world(path: &Path) -> bool {
 pub type RunSides = Option<Vec<String>>;
 
 pub struct Join {
+    pub owner: JoinOwner,
     pub group: Arc<RunGroup>,
     pub total: Option<i64>,
     /// The NPC just saved a stat block, so the index is out of date.
@@ -4265,6 +4266,11 @@ impl Reader {
             entry,
             words: reason,
         });
+    }
+
+    /// The asking reader spends its form only after the fight commits the step.
+    pub fn joined(&mut self, owner: JoinOwner) {
+        self.adding.remove(&owner);
     }
 
     /// `Add to fight` for `entry` succeeded: its refusal, if any, is over.

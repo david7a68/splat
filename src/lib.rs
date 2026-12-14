@@ -813,6 +813,7 @@ impl Splat {
         let mut start_fight = None;
         // A reader's `Add to fight` (round 27 FJ5), with the reader that asked, for its reason.
         let mut add_to_fight = None;
+        let mut joined = None;
         // The campaign and run that own a refusal of `Add to fight`.
         let run_owner = self
             .encounters
@@ -849,15 +850,26 @@ impl Splat {
                 self.timeline_page.reveal(&id, &self.timeline);
                 self.page = Page::Timeline;
             }
-            if let Some(join) = reader.join.take()
-                && let Some(run) = self.encounters.run_mut()
-            {
-                run.add_group(join.group, join.total);
-                self.page = Page::Run;
+            if let Some(join) = reader.join.take() {
                 if join.saved {
                     refresh.add(lookup::Changed::Everything);
                 }
+                if join.owner.0 == run_owner
+                    && let Some(run) = self.encounters.run_mut()
+                {
+                    match run.add_group(join.group, join.total) {
+                        Ok(()) => {
+                            reader.joined(join.owner);
+                            joined = Some(join.owner.1);
+                            self.page = Page::Run;
+                        }
+                        Err(reason) => reader.refuse(join.owner.1, reason),
+                    }
+                }
             }
+        }
+        if let Some(entry) = joined {
+            self.added_to_fight(entry);
         }
         self.lookup.files_written(refresh);
         if let Some(fight) = start_fight {
@@ -903,9 +915,13 @@ impl Splat {
         if let Err(reason) = run.add_entry_to_fight(std::sync::Arc::new(stat_block.clone()), npc) {
             return Some(reason);
         }
-        self.world_page.reader.added_to_fight(add.entry);
-        self.lookup.reader.added_to_fight(add.entry);
+        self.added_to_fight(add.entry);
         None
+    }
+
+    fn added_to_fight(&mut self, entry: uuid::Uuid) {
+        self.world_page.reader.added_to_fight(entry);
+        self.lookup.reader.added_to_fight(entry);
     }
 
     /// Make a note and put it in play. Keep the page that asked for it.

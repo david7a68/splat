@@ -3090,7 +3090,9 @@ note. Leave a package note unchanged. Hide the title action until the form close
 Check that the action still applies to the displayed NPC and stat block before adding it.
 Use the shared stat block picker and show the chosen source. Enter in
 Initiative submits the form. If the stat block cannot be saved, keep the form open. Show how
-to join without saving it. A campaign World entry also has a quiet **Add to Log** with its icon.
+to join without saving it. If the run refuses the addition, keep the form and show the reason in
+the reader. A stat block already saved to the note keeps its own Undo. Retry adds to the fight
+without saving that link again. Open Run only when the form succeeds. A campaign World entry also has a quiet **Add to Log** with its icon.
 Group the actions on a row below the kind line, starting at the text edge. Wrap whole actions,
 keeping each icon and label together. Keep the unsaved mark after the title.
 **Start fight** saves `Fight with <name>` with the party and the creature and starts its run; an encounter of that name (or of
@@ -4394,6 +4396,11 @@ Numbers in tables that roll (attribute Mod and Save cells, skills, a sheet's abi
 save's `Roll`) are accent text with a quiet underline, at least 24 px each way. Attribute rows are 24 px for this.
 
 ### Arrivals
+
+Before a group, creature or late party member joins, save any pending steps, then write the
+addition to the run file. Use this order from every page. A refused write keeps the roster,
+the typed values and the next roll. A written file with a folder warning commits the addition
+once. Mark present and moving a tied arrival keep the usual save on poll.
 
 Search the creature name index for this campaign. Keep different sources of the same name in separate
 rows. Select a sole exact match for hints, validation and Add. When two or more match exactly,

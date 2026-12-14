@@ -2392,59 +2392,18 @@ impl Run {
         Ok(result)
     }
     /// An NPC or a group joins the fight from outside the run page.
-    pub fn add_group(&mut self, group: Arc<RunGroup>, total: Option<i64>) {
-        if let Err(error) = self.apply(Command::AddGroup(group, total)) {
-            self.error = Some(error);
-        }
+    pub fn add_group(&mut self, group: Arc<RunGroup>, total: Option<i64>) -> Result<(), String> {
+        self.apply(Command::AddGroup(group, total))
     }
-    /// The DM screen's encounter tile writes the planned group before it joins the roster.
-    /// Its Undo (`undo_plan_join`) restores the file's previous bytes. The tile shows the
-    /// step's result (`plan_join_result`) or its refusal ([`JoinRefused`]).
+
+    /// Only the tile keeps a ticket for the planned group's Undo.
     pub fn join_from_plan(&mut self, group: Arc<RunGroup>) -> Result<(), JoinRefused> {
-        use crate::design::results::{FailedAct, Fallback, Kind, Name, Thing};
         if let Some(why) = group.blocked_for(self.source) {
             return Err(JoinRefused::Words(why.to_owned()));
         }
         let name = group.name.clone();
-        let act = FailedAct::NotAdded {
-            what: Thing::new(
-                Kind::Group,
-                Name::new(name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
-            ),
-            to: Name::new(self.name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
-        };
-        // The file holds the run as it stands before the add, so its bytes are the ones the
-        // Undo puts back: a run with changes not yet on disk, or with no file yet, is written
-        // first, by the same write.
-        if self
-            .fight
-            .storage
-            .as_ref()
-            .is_some_and(|storage| self.fight.saving.pending() || storage.baseline().is_none())
-        {
-            self.on_disk_first(
-                act.clone(),
-                (),
-                |run, campaign, ()| file_bytes(run.saved_form(campaign)).map(Bytes::New),
-                |_, ()| {},
-            )
-            .map_err(JoinRefused::Typed)?;
-        }
-        let path = self
-            .fight
-            .storage
-            .as_ref()
-            .map(|storage| storage.path.to_path_buf());
-        // The add is worked out, written with the run, and only then is it the run's: a file
-        // that changed on disk refuses it, and the roster and the tile show no group.
-        let (staged, cast) = self
-            .stage_step(Command::AddGroup(group, None))
-            .map_err(JoinRefused::Words)?;
-        let saved = self
-            .on_disk_first(act, staged, Self::with_step, |run, staged| {
-                run.commit_step(staged, cast);
-            })
-            .map_err(JoinRefused::Typed)?;
+        let saved = self.apply_step(Command::AddGroup(group, None))?;
+        let path = self.path().map(Path::to_path_buf);
         self.fight.plan_steps.extend(self.newest_step_id());
         let (Some(step), Some(path)) = (self.newest_step_id(), path) else {
             return Ok(());
@@ -2811,9 +2770,59 @@ impl Run {
         }
     }
     pub fn apply(&mut self, command: Command) -> Result<(), String> {
-        let (staged, cast) = self.stage_step(command)?;
-        self.commit_step(staged, cast);
-        Ok(())
+        self.apply_step(command)
+            .map(|_| ())
+            .map_err(|error| match error {
+                JoinRefused::Typed(refusal) => refusal.reason().to_string(),
+                JoinRefused::Words(words) => words,
+            })
+    }
+
+    /// All roster additions write before publication, whichever control asked.
+    /// Other commands commit in memory and wait for the next poll.
+    fn apply_step(&mut self, command: Command) -> Result<Option<FileBytes>, JoinRefused> {
+        use crate::design::results::{FailedAct, Fallback, Kind, Name, Thing};
+        let (kind, name) = match &command {
+            Command::AddGroup(group, _) => (Kind::Group, &group.name),
+            Command::AddCreature(group, _) => (Kind::Creature, &group.name),
+            Command::MemberJoins(group, ..) => (Kind::Character, &group.name),
+            _ => {
+                let (staged, cast) = self.stage_step(command).map_err(JoinRefused::Words)?;
+                self.commit_step(staged, cast);
+                return Ok(None);
+            }
+        };
+        let act = FailedAct::NotAdded {
+            what: Thing::new(
+                kind,
+                Name::new(name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
+            ),
+            to: Name::new(self.name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
+        };
+        // The file holds the run as it stands before the add, so its bytes are the ones the
+        // Undo puts back: a run with changes not yet on disk, or with no file yet, is written
+        // first, by the same write.
+        if self
+            .fight
+            .storage
+            .as_ref()
+            .is_some_and(|storage| self.fight.saving.pending() || storage.baseline().is_none())
+        {
+            self.on_disk_first(
+                act.clone(),
+                (),
+                |run, campaign, ()| file_bytes(run.saved_form(campaign)).map(Bytes::New),
+                |_, ()| {},
+            )
+            .map_err(JoinRefused::Typed)?;
+        }
+        // The add is worked out, written with the run, and only then is it the run's: a file
+        // that changed on disk refuses it, and the roster and the history stay as they were.
+        let (staged, cast) = self.stage_step(command).map_err(JoinRefused::Words)?;
+        self.on_disk_first(act, staged, Self::with_step, |run, staged| {
+            run.commit_step(staged, cast);
+        })
+        .map_err(JoinRefused::Typed)
     }
 
     /// A step worked out on a copy of the state, with what its commit needs: nothing of the run
@@ -3390,7 +3399,7 @@ impl Run {
 
 impl Run {
     /// A change of the run that must be on disk before it shows (#1020, #1021 review): every
-    /// Undo or Redo of a step (`travel`) and a planned group arrival (`join_from_plan`).
+    /// Undo or Redo of a step (`travel`) and each roster addition (`apply_step`).
     /// `bytes` gives the run file as it holds the change (from `staged`,
     /// the change worked out, and the run's campaign); the one run-file write puts them on disk
     /// while the file holds the bytes the run last wrote or read; only then does `publish` make
@@ -4552,7 +4561,7 @@ pub enum Arrival {
     Moved,
 }
 
-/// Why the encounter tile's join of a planned group did not happen (`Run::join_from_plan`).
+/// Why a step failed. The encounter tile keeps a typed write refusal.
 #[derive(Debug)]
 pub enum JoinRefused {
     /// The run file's write refused it: the file changed on disk, its folder is gone, or the
@@ -11402,7 +11411,30 @@ mod tests {
         };
         assert_eq!(offered(&late), [None], "the hero is not in the fight");
         late.member_totals.insert(id, "10".into());
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = stored(&mut late, dir.path());
+        let path = late.path().unwrap().to_owned();
+        let before = fs::read(&path).unwrap();
+        fs::write(&path, b"outside").unwrap();
         late.member_joins(id, Some(&carry));
+        let kept = late.has_disk_conflict()
+            && late.state().participants.len() == 3
+            && late.member_totals.get(&id).is_some_and(|text| text == "10");
+        fs::write(&path, before).unwrap();
+        late.member_joins(id, Some(&carry));
+        let reopened = Run::open(&path, campaign).unwrap();
+        assert!(
+            kept && reopened.state().participants.get(3).is_some_and(|p| (
+                p.hp(),
+                p.temporary_hp,
+                p.initiative
+            ) == (
+                Some(7),
+                2,
+                Some(10)
+            )),
+            "late member keeps the total then writes carried HP before poll"
+        );
         assert!(
             !late.member_totals.contains_key(&id),
             "the member total is spent"
@@ -12366,7 +12398,7 @@ mod tests {
         npc.name = "Ashori Deepcut".into();
         let group = crate::world::npc_group(&npc, &creature(), "enemies");
         assert!(group.problem.is_none(), "{:?}", group.problem);
-        run.add_group(group, Some(11));
+        run.add_group(group, Some(11)).unwrap();
         assert!(run.error.is_none(), "{:?}", run.error);
         let added = run.fight.state.participants.last().unwrap();
         assert_eq!(added.name, "Ashori Deepcut");
@@ -12859,11 +12891,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut run = started();
         let before = run.fight.state.participants.len();
-        let mut ghost = form("  Ghost of the Mill ", "22");
-        ghost.ac = "14".into();
-        ghost.total = "9".into();
-        ghost.count = "2".into();
-        add_from(&mut run, &ghost, &[]);
+        let ghosts = || {
+            let mut ghost = form("  Ghost of the Mill ", "22");
+            ghost.ac = "14".into();
+            ghost.total = "9".into();
+            ghost.count = "2".into();
+            ghost
+        };
+        let ghost = ghosts();
+        let first = stored(&mut run, dir.path());
+        let path = run.path().unwrap().to_owned();
+        let file = fs::read(&path).unwrap();
+        fs::write(&path, b"outside").unwrap();
+        run.ad_hoc = ghosts();
+        run.add_creature_from_form();
+        let kept = run.has_disk_conflict()
+            && run.state().participants.len() == before
+            && run.ad_hoc.query == ghost.query
+            && run.ad_hoc.total == ghost.total;
+        fs::write(&path, file).unwrap();
+        run.add_creature_from_form();
+        assert!(
+            kept && run.ad_hoc.query.is_empty()
+                && Run::open(&path, first).unwrap().state().participants.len() == before + 2,
+            "the creature form survives refusal and writes both rows on retry"
+        );
         let p = &run.fight.state.participants[before];
         assert_eq!(p.name, "Ghost of the Mill 1");
         assert_eq!(
@@ -12880,8 +12932,7 @@ mod tests {
         run.undo();
         assert_eq!(run.fight.state.participants.len(), before);
         add_from(&mut run, &ghost, &[]);
-        let campaign = stored(&mut run, dir.path());
-        let mut reopened = close_and_reopen(&mut run, campaign);
+        let mut reopened = close_and_reopen(&mut run, first);
         let p = &reopened.fight.state.participants[before + 1];
         assert_eq!(p.name, "Ghost of the Mill 2");
         assert_eq!(p.max_hp, Some(22));
@@ -14206,7 +14257,8 @@ mod tests {
     #[test]
     fn a_drop_uses_the_total_typed_beside_the_group_and_a_failure_keeps_it() {
         let dir = tempfile::tempdir().unwrap();
-        let mut run = started_run_in(dir.path(), Uuid::new_v4());
+        let campaign = Uuid::new_v4();
+        let mut run = started_run_in(dir.path(), campaign);
         run.page.lookup_open = true;
         let wave = guard_group("Wave", 1);
         let id = wave.id;
@@ -14214,10 +14266,53 @@ mod tests {
         run.group_totals.insert(id, "13".into());
         let path = run.path().unwrap().to_path_buf();
         let before = fs::read(&path).unwrap();
+        let steps = run.fight.history.len();
+        run.play(Command::Damage(0, 1));
+        let ordinary = fs::read(&path).unwrap() == before && run.needs_save();
+        fs::write(&path, b"outside").unwrap();
+        let retained = |run: &Run| {
+            run.state().participants.len() == 3
+                && run.fight.history.len() == steps + 1
+                && run.group_totals.get(&id).is_some_and(|text| text == "13")
+                && !run.page.return_focus
+                && run.has_disk_conflict()
+        };
         run.add_group_from_panel(id);
-        assert!(
-            fs::read(&path).unwrap() == before,
-            "the panel leaves the file until poll"
+        let refused = retained(&run) && run.needs_save() && fs::read(&path).unwrap() == b"outside";
+        fs::write(&path, &before).unwrap();
+        run.fight.writes.extend([
+            None,
+            Some(splat_campaign::file_batch::Written::Refused(
+                splat_campaign::file_batch::Refusal::Changed,
+            )),
+        ]);
+        unconfirmed(|| run.add_group_from_panel(id));
+        let pending = fs::read(&path).unwrap();
+        let saved = retained(&run) && run.is_held_in(&pending) && run.folder_warning().is_some();
+        unconfirmed(|| run.add_group_from_panel(id));
+        let added = fs::read(&path).unwrap();
+        let published = warned(&run)
+            && run.plan_join_result().is_none()
+            && Run::open(&path, campaign)
+                .unwrap()
+                .state()
+                .participants
+                .get(3)
+                .is_some_and(|row| row.initiative == Some(13));
+        run.undo();
+        let undone = fs::read(&path).unwrap() == pending;
+        run.redo();
+        assert_eq!(
+            [
+                ordinary,
+                refused,
+                saved,
+                published,
+                undone,
+                fs::read(&path).unwrap() == added
+            ],
+            [true; 6],
+            "panel poll, pre-save refusal, second refusal, immediate reopen, Undo and Redo"
         );
         assert!(run.page.return_focus, "return focus after the add");
         assert_eq!(run.fight.state.participants[3].initiative, Some(13));
@@ -14229,11 +14324,24 @@ mod tests {
             "a group no longer there adds nothing"
         );
         run.fight.state.random = Random::controlled([7]);
+        let baseline = fs::read(&path).unwrap();
+        fs::write(&path, b"outside").unwrap();
+        run.add_group_from_panel(id);
+        let held =
+            run.has_disk_conflict() && run.state().participants.len() == 4 && run.error.is_none();
+        fs::write(&path, baseline).unwrap();
         run.add_group_from_panel(id);
         assert_eq!(
-            run.fight.state.participants[4].initiative,
-            Some(9),
-            "roll the next wave"
+            (
+                held,
+                run.fight
+                    .state
+                    .participants
+                    .get(4)
+                    .and_then(|p| p.initiative)
+            ),
+            (true, Some(9)),
+            "one conflict message and the same roll for the next wave"
         );
         run.fight.state.random = Random::controlled([]);
         run.add_group_from_panel(id);
