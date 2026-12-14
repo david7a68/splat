@@ -373,13 +373,11 @@ impl PackageCopy {
         let manifest = entries.iter().find(|e| e.kind == kind).unwrap();
         let id = ids[&manifest.id];
         let namespace = format!("package_{}", id.simple());
+        let redirects = Redirects::new(entries.iter().map(|entry| (entry, ids[&entry.id])));
         let mut files = Vec::new();
         for entry in entries {
             let before = copy_source(folder, entry)?;
-            let mut after = before.clone();
-            for old in entries {
-                after = redirect_reference(&after, old, ids[&old.id])?;
-            }
+            let mut after = redirects.apply(&before)?;
             let mut fields = vec![
                 ("splat_id", Some(ids[&entry.id].to_string().into())),
                 (
@@ -435,6 +433,7 @@ impl PackageCopy {
                 Ok((Entry::parse(path, before)?, Entry::parse(path, after)?.id))
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let redirects = Redirects::new(replacements.iter().map(|(old, id)| (old, *id)));
         let folder = content::read_folder(&campaign.path)?;
         if !folder.errors.is_empty() {
             return Err("Repair unreadable campaign files before changing their sources.".into());
@@ -446,10 +445,7 @@ impl PackageCopy {
             .filter(|entry| matches!(entry.kind.as_str(), "encounter" | "encounter_group"))
         {
             let before = copy_source(&folder, entry)?;
-            let mut after = before.clone();
-            for (old, id) in &replacements {
-                after = redirect_reference(&after, old, *id)?;
-            }
+            let after = redirects.apply(&before)?;
             if before != after {
                 files.push((campaign.path.clone(), entry.path.clone(), before, after));
             }
@@ -536,12 +532,11 @@ impl ContentEdits {
                 Ok((copy, before, entry, crate::hermetic::new_uuid()))
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let redirects = Redirects::new(entries.iter().map(|(_, _, entry, id)| (entry, *id)));
         let mut files = Vec::new();
         for (copy, before, entry, id) in &entries {
-            let mut after = separate_text(before, entry, *id)?;
-            for (_, _, old, id) in &entries {
-                after = redirect_reference(&after, old, *id)?;
-            }
+            // A self-reference takes priority over another copy with the same name.
+            let after = redirects.apply(&separate_text(before, entry, *id)?)?;
             files.push((copy.root.clone(), copy.path.clone(), before.clone(), after));
         }
         Self::write(files)
@@ -2947,85 +2942,154 @@ fn own_references_to(text: &str, entry: &Entry, new_id: Uuid) -> String {
 
 /// Reconnect structured references without changing the note's prose or other fields.
 pub fn redirect_reference(text: &str, old: &Entry, new_id: Uuid) -> Result<String, String> {
-    fn replace(value: &mut Value, old: &Entry, new_id: Uuid) {
+    Redirects::new([(old, new_id)]).apply(text)
+}
+
+/// A folder has one redirect per source, in the order the DM chose.
+/// Index them once, then visit each file's fields and links once.
+#[derive(Default)]
+struct Redirects {
+    readable: content::formats::Readable,
+    ids: BTreeMap<String, usize>,
+    keys: BTreeMap<String, usize>,
+    names: BTreeMap<String, usize>,
+    paths: BTreeMap<String, usize>,
+    replacements: Vec<Uuid>,
+}
+
+impl Redirects {
+    fn new<'a>(pairs: impl IntoIterator<Item = (&'a Entry, Uuid)>) -> Self {
+        let mut index = Self::default();
+        let mut entries = Vec::new();
+        for (old, new_id) in pairs {
+            let at = entries.len();
+            entries.push(old);
+            index.replacements.push(new_id);
+            index.ids.entry(old.id.to_string()).or_insert(at);
+            if let Some(key) = &old.key {
+                index.keys.entry(key.clone()).or_insert(at);
+            }
+            index
+                .names
+                .entry(old.name.to_ascii_lowercase())
+                .or_insert(at);
+            index
+                .paths
+                .entry(old.path.trim_end_matches(".md").to_owned())
+                .or_insert(at);
+        }
+        index.readable = content::formats::Readable::new(entries);
+        index
+    }
+
+    fn link(&self, name: &str) -> Option<Uuid> {
+        [
+            self.names.get(&name.to_ascii_lowercase()),
+            self.ids.get(name),
+            self.keys.get(name),
+            self.paths.get(name.trim_end_matches(".md")),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|&at| self.replacements[at])
+    }
+
+    fn replace(&self, value: &mut Value) {
         match value {
             Value::Mapping(map) => {
-                let matches = map.get("id").and_then(Value::as_str)
-                    == Some(old.id.to_string().as_str())
-                    || old
-                        .key
-                        .as_deref()
-                        .is_some_and(|key| map.get("key").and_then(Value::as_str) == Some(key));
-                if matches {
+                let id = map
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|raw| self.ids.get(raw));
+                let key = map
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .and_then(|raw| self.keys.get(raw));
+                if let Some(&at) = id.into_iter().chain(key).min() {
+                    let new_id = self.replacements[at];
                     map.remove("key");
                     map.remove("link");
                     map.insert("id".into(), new_id.to_string().into());
                 }
                 if let Some(Value::Mapping(related)) = map.get_mut("related") {
-                    for target in [Some(old.id.to_string()), old.key.clone()]
-                        .into_iter()
-                        .flatten()
-                    {
-                        if let Some(label) = related.remove(Value::String(target)) {
-                            related.insert(new_id.to_string().into(), label);
+                    // Preserve the order of untouched labels, then append redirected
+                    // labels in source order (id before key for the same entry).
+                    let mut moves: Vec<_> = related
+                        .keys()
+                        .filter_map(|target| {
+                            let raw = target.as_str()?;
+                            let id = self.ids.get(raw).map(|&at| (at, false));
+                            let key = self.keys.get(raw).map(|&at| (at, true));
+                            Some((id.into_iter().chain(key).min()?, target.clone()))
+                        })
+                        .collect();
+                    moves.sort_unstable_by_key(|(order, _)| *order);
+                    for ((at, _), target) in moves {
+                        if let Some(label) = related.remove(target) {
+                            related.insert(self.replacements[at].to_string().into(), label);
                         }
                     }
                 }
                 for value in map.values_mut() {
-                    replace(value, old, new_id);
+                    self.replace(value);
                 }
             }
             Value::Sequence(values) => {
                 for value in values {
-                    replace(value, old, new_id);
+                    self.replace(value);
                 }
             }
             _ => {}
         }
     }
-    let entry = Entry::parse("reference.md", text)?;
-    let one = content::formats::Readable::new([old]);
-    let mut changes = Vec::new();
-    for (key, value) in entry.fields.iter() {
-        if ["splat_id", "splat_origin"].contains(&key.as_str().unwrap_or_default()) {
-            continue;
-        }
-        let mut updated = value.clone();
-        // Readable references are model leaves, never prose substitutions.
-        let redirect = |value: &mut Value| {
-            if value
-                .as_str()
-                .is_some_and(|raw| one.resolve(raw, |_| true) == Ok(old.id))
-            {
-                *value = serde_yaml_ng::to_value(EntryRef::id(new_id)).expect("entry reference");
+
+    fn apply(&self, text: &str) -> Result<String, String> {
+        let entry = Entry::parse("reference.md", text)?;
+        let mut changes = Vec::new();
+        for (key, value) in entry.fields.iter() {
+            if ["splat_id", "splat_origin"].contains(&key.as_str().unwrap_or_default()) {
+                continue;
             }
+            let mut updated = value.clone();
+            // Readable references are model leaves, never prose substitutions.
+            let redirect = |value: &mut Value| {
+                if let Some(at) = value
+                    .as_str()
+                    .and_then(|raw| self.readable.first_copy_target(raw))
+                {
+                    let new_id = self.replacements[at];
+                    *value =
+                        serde_yaml_ng::to_value(EntryRef::id(new_id)).expect("entry reference");
+                }
+            };
+            if key.as_str() == Some("splat_requires") {
+                if let Some(values) = updated.as_sequence_mut() {
+                    for value in values {
+                        redirect(value);
+                    }
+                }
+            } else if key.as_str() == Some("splat_world") {
+                for field in content::formats::WORLD_REFERENCES {
+                    if let Some(value) = updated.get_mut(field) {
+                        redirect(value);
+                    }
+                }
+            }
+            self.replace(&mut updated);
+            if updated != *value {
+                changes.push((key.as_str().ok_or("Invalid field name")?, Some(updated)));
+            }
+        }
+        let updated = content::formats::patch_model(text, &changes)?;
+        let Some((front, body)) = crate::session_notes::split_note(&updated) else {
+            return Ok(updated);
         };
-        if key.as_str() == Some("splat_requires") {
-            if let Some(values) = updated.as_sequence_mut() {
-                for value in values {
-                    redirect(value);
-                }
-            }
-        } else if key.as_str() == Some("splat_world") {
-            for field in content::formats::WORLD_REFERENCES {
-                if let Some(value) = updated.get_mut(field) {
-                    redirect(value);
-                }
-            }
-        }
-        replace(&mut updated, old, new_id);
-        if updated != *value {
-            changes.push((key.as_str().ok_or("Invalid field name")?, Some(updated)));
-        }
+        Ok(format!(
+            "{front}{}",
+            crate::world::redirect_links(body, |name| self.link(name))
+        ))
     }
-    let updated = content::formats::patch_model(text, &changes)?;
-    let Some((front, body)) = crate::session_notes::split_note(&updated) else {
-        return Ok(updated);
-    };
-    Ok(format!(
-        "{front}{}",
-        crate::world::redirect_links(body, old, new_id)
-    ))
 }
 
 #[derive(Clone)]
@@ -3191,11 +3255,10 @@ impl CopyPlan {
             mapping.push((entry, Entry::parse(&copy.relative, &copy.text)?.id));
             plan.shared.push(copy);
         }
-        for (old, new_id) in mapping {
-            plan.text = redirect_reference(&plan.text, old, new_id)?;
-            for dependency in &mut plan.shared {
-                dependency.text = redirect_reference(&dependency.text, old, new_id)?;
-            }
+        let redirects = Redirects::new(mapping);
+        plan.text = redirects.apply(&plan.text)?;
+        for dependency in &mut plan.shared {
+            dependency.text = redirects.apply(&dependency.text)?;
         }
         let mut paths = BTreeSet::new();
         for p in std::iter::once(&plan).chain(plan.shared.iter()) {
@@ -4122,6 +4185,28 @@ mod tests {
         assert!(!changed.contains(&old.id.to_string()));
         assert!(changed.contains("custom: 'keep the quotes'"));
         assert!(changed.contains("Captain Varra keeps her name here.\n"));
+
+        // Both notes have the same name. The path and the bare name must
+        // still point to different notes after a single batch redirect.
+        let mut other = old.clone();
+        other.id = Uuid::new_v4();
+        other.path = "Harbour/Watch.md".into();
+        let other_id = Uuid::new_v4();
+        let text = format!("{original}\n[[Captain Varra]] and [[Harbour/Watch#Docks|the watch]]\n");
+        let redirects = Redirects::new([(&old, new_id), (&other, other_id)]);
+        let batch = redirects.apply(&text).unwrap();
+        assert!(
+            batch.contains(&format!(
+                "[[{new_id}|Captain Varra]] and [[{other_id}#Docks|the watch]]"
+            )) && batch
+                == redirect_reference(
+                    &redirect_reference(&text, &old, new_id).unwrap(),
+                    &other,
+                    other_id
+                )
+                .unwrap(),
+            "copy-link-order: preserve the first name match and each explicit path"
+        );
     }
 
     #[test]

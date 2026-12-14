@@ -696,7 +696,7 @@ pub fn links_in(body: &str) -> Vec<String> {
 }
 
 /// Redirect explicit links when their named dependency is copied. Keep their display words.
-pub fn redirect_links(text: &str, old: &Entry, new_id: Uuid) -> String {
+pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid>) -> String {
     outside_code(text, |part, output| {
         let mut copied = 0;
         for (range, embed, target, words) in each_link(part) {
@@ -706,11 +706,7 @@ pub fn redirect_links(text: &str, old: &Entry, new_id: Uuid) -> String {
                 .map_or((target.as_str(), String::new()), |(name, heading)| {
                     (name, format!("#{heading}"))
                 });
-            let matches = name.eq_ignore_ascii_case(&old.name)
-                || name == old.id.to_string()
-                || old.key.as_deref() == Some(name)
-                || name.trim_end_matches(".md") == old.path.trim_end_matches(".md");
-            if matches && !embed {
+            if !embed && let Some(new_id) = target_id(name) {
                 output.push_str(&format!(
                     "[[{new_id}{heading}|{}]]",
                     words.as_deref().unwrap_or(&target)
