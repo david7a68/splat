@@ -4,6 +4,7 @@ pub use splat_character::{character, memo};
 pub use splat_content::content;
 pub use splat_design::{choice, create_reasons, frame_clock, lead, sentence, state_context, word};
 pub use splat_execution::execution;
+pub mod file_act;
 pub mod file_batch {
     pub use splat_campaign::file_batch::*;
 }
