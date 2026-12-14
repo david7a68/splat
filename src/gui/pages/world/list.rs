@@ -198,6 +198,25 @@ fn small_rows(root: &mut SplatRoot, index: &ContentIndex) -> (Vec<Flat>, Vec<Fla
     (before, after)
 }
 
+/// Before the index reloads, the old rows still give us the order the DM saw.
+pub(super) fn after_delete(root: &mut SplatRoot, id: uuid::Uuid) {
+    let list = &root.pages.world.list;
+    let Some(at) = list.index.row_of(&id.to_string()) else {
+        return;
+    };
+    let rows = list.rows.clone();
+    let next = (at + 1..rows.len())
+        .chain((0..at).rev())
+        .find_map(|row| match &rows[row] {
+            Flat::Note(note) => Some((row, note.id)),
+            _ => None,
+        });
+    if let Some((row, id)) = next {
+        root.app.world_page.press_note(id);
+        keys(rows.len()).set_active(root, row);
+    }
+}
+
 /// The list column.
 pub(super) fn render(
     root: &mut SplatRoot,
@@ -258,14 +277,22 @@ pub(super) fn render(
         let terms = Rc::new(crate::matching::search_terms(&key.search, true));
         let groups = root.app.world_page.list_groups(index);
         let mut rows = before;
-        if groups.is_empty() && after.is_empty() {
-            rows.push(Flat::Nothing(
-                if !searching && key.filter.is_empty() && index.note_faults().notes() == 0 {
-                    "No world notes yet.".to_owned()
-                } else {
-                    crate::design::no_matches("notes")
-                },
-            ));
+        if groups.is_empty()
+            && (after.is_empty() || searching || !key.filter.is_empty() || layout.stories())
+        {
+            rows.push(Flat::Nothing(if searching {
+                crate::design::no_matches("notes")
+            } else if !key.filter.is_empty() {
+                "No notes match these filters.".to_owned()
+            } else {
+                match layout {
+                    Layout::Storylines => "No storylines yet.",
+                    Layout::Reminders => "No reminders yet.",
+                    Layout::Directory(Some(_)) => "No notes in this place.",
+                    _ => "No world notes yet.",
+                }
+                .to_owned()
+            }));
         }
         for (at, group) in groups.into_iter().enumerate() {
             let open = (!searching).then(|| !root.app.world_page.folded(&group.key));
@@ -304,7 +331,14 @@ pub(super) fn render(
     if let Some(id) = reveal
         && let Some(at) = root.pages.world.list.index.row_of(&id.to_string())
     {
-        state.scroll_to_reveal_item(at);
+        // A new or restored note can move the old keyboard row. Follow the
+        // requested note before the list follows that old row on layout.
+        let keys = keys(rows.len());
+        if keys.active(root).is_some() {
+            keys.set_active(root, at);
+        } else {
+            state.scroll_to_reveal_item(at);
+        }
     }
     if query_changed {
         root.pages.world.list.keys.reset();
@@ -314,7 +348,10 @@ pub(super) fn render(
                 .position(|row| matches!(row, Flat::Note(_) | Flat::Broken { .. }))
         {
             keys(rows.len()).set_active(root, first);
-            state.scroll_to_reveal_item(first);
+            state.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.0),
+            });
         }
     }
     let entity = cx.entity().downgrade();
@@ -345,6 +382,21 @@ pub(super) fn render(
         && open
             .as_ref()
             .is_some_and(|id| root.pages.world.list.index.row_of(id).is_none());
+    let filter_bar = if outside {
+        filter_bar.below(
+            kit::wrapping_row()
+                .gap(theme::XS)
+                .when(filter.is_empty(), |row| {
+                    row.child(kit::secondary_text("Outside these results"))
+                })
+                .child(
+                    kit::Link::new("world-show-in-list", "Show in list")
+                        .on_click(kit::clicked(cx, |root| root.app.world_page.show_in_list())),
+                ),
+        )
+    } else {
+        filter_bar
+    };
     let keys = keys(rows.len()).start_at(open);
     let tools = match layout {
         Layout::Storylines | Layout::Reminders => kit::Segmented::new(
@@ -459,18 +511,6 @@ pub(super) fn render(
                 )
             },
         )
-        .when(outside, |column| {
-            column.child(
-                kit::wrapping_row()
-                    .gap(theme::XS)
-                    .pb(theme::XS)
-                    .child(kit::secondary_text("Outside these results"))
-                    .child(
-                        kit::Link::new("world-show-in-list", "Show in list")
-                            .on_click(kit::clicked(cx, |root| root.app.world_page.show_in_list())),
-                    ),
-            )
-        })
         .child(div().flex_1().min_h_0().child({
             let row_keys = keys.clone();
             keys.measured(
@@ -662,6 +702,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             rows
         },
     )
+    .row_menus(|id| uuid::Uuid::parse_str(id).is_ok())
 }
 
 /// A press on row `at`: what Enter does to it (`keys`), and the row has the keyboard's place.
@@ -713,7 +754,9 @@ fn row(
             let root = entity.upgrade();
             let root = root.as_ref().map(|root| root.read(cx));
             let selected = root.is_some_and(|root| root.app.world_page.row_selected(note.id));
-            let unsaved = root.is_some_and(|root| root.app.world_note_unsaved(note.id));
+            let unsaved = root.is_some_and(|root| {
+                root.app.world_note_unsaved(note.id) || root.app.world_page.has_name_draft(note.id)
+            });
             let index = root.and_then(|root| root.app.lookup.index());
             let indent = theme::L * note.depth.min(6) as f32;
             let tree = root.is_some_and(|root| root.app.world_page.tree_shown());
@@ -775,9 +818,10 @@ fn row(
                 .child(row)
                 .into_any_element()
         }
-        Flat::BrokenHeading(count) => {
-            kit::group_heading("Cannot be read", *count, false).into_any_element()
-        }
+        Flat::BrokenHeading(count) => div()
+            .pl(theme::ICON_SLOT)
+            .child(kit::group_heading("Cannot be read", *count, false))
+            .into_any_element(),
         Flat::Broken { path, cause, hover } => {
             let open = entity
                 .upgrade()
@@ -791,9 +835,10 @@ fn row(
                 (press(entity, keys, at), keys.listed()),
             )
         }
-        Flat::DraftHeading(count) => {
-            kit::group_heading("Repair drafts", *count, false).into_any_element()
-        }
+        Flat::DraftHeading(count) => div()
+            .pl(theme::ICON_SLOT)
+            .child(kit::group_heading("Repair drafts", *count, false))
+            .into_any_element(),
         Flat::Draft(path) => {
             kit::two_line_row(("world-draft", at), path.clone(), "Unsaved repair", false)
                 .listed(keys.listed())
@@ -822,7 +867,11 @@ fn heading(
         .pt(if first { theme::XS } else { theme::L })
         .pb(theme::XS);
     let Some(open) = open else {
-        return place.child(body).into_any_element();
+        return place
+            .pl(theme::ICON_SLOT)
+            .min_h(theme::MIN_TARGET)
+            .child(body)
+            .into_any_element();
     };
     let key = key.clone();
     let entity = entity.clone();
@@ -880,7 +929,7 @@ fn note_row(
         };
         let place = index
             .place_of(id)
-            .map_or_else(|| "Unplaced".into(), |at| index.shown_name(at));
+            .map_or_else(|| "No place".into(), |at| index.shown_name(at));
         let detail = second
             .filter(|_| !note.terms.is_empty() || !note.kept.is_empty())
             .unwrap_or_else(|| item.summary().to_owned());

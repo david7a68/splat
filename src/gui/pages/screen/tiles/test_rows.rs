@@ -78,6 +78,7 @@ pub(super) fn view(
                     .into_any_element(),
                 act: press(format!("act {key}")),
                 button: parts.act.then(|| tile::RowButton {
+                    place: tile::Placement::Beside,
                     label: "Go".into(),
                     icon: None,
                     hint: None,

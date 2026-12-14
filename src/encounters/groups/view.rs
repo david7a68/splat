@@ -183,7 +183,7 @@ pub fn changes_form(
     let overrides = match Overrides::parse(block) {
         Ok(overrides) => overrides,
         Err(error) => {
-            form.unreadable = Some(format!("{error} Repair it in Library → Campaign entries."));
+            form.unreadable = Some(format!("{error} Repair it in Library → Campaign only."));
             return form;
         }
     };
@@ -594,6 +594,57 @@ pub fn encounter_loot_key(draft: Uuid) -> String {
 }
 
 impl Encounters {
+    /// Pending fields follow row identity, including moves and recovery.
+    pub fn pending_choice(
+        &self,
+        pending: impl Fn(&str) -> bool,
+    ) -> Option<(ChangesOf, String, String)> {
+        let snapshot = self.snapshot.as_ref()?;
+        let shown = self.draft.as_ref().filter(|_| self.group_draft.is_none());
+        if let Some(draft) = shown {
+            for slot in &draft.setup.roster {
+                let key = row_key(draft.results_key.id(), &slot.key);
+                if pending(&key) {
+                    return Some((
+                        ChangesOf::Row(slot.key.clone()),
+                        key,
+                        super::super::shown_row_name(slot, snapshot),
+                    ));
+                }
+            }
+        }
+        let groups = self
+            .group_draft
+            .iter()
+            .map(|group| (GroupAt::Open, group))
+            .chain(shown.into_iter().flat_map(|draft| {
+                draft
+                    .groups
+                    .iter()
+                    .enumerate()
+                    .map(|(index, group)| (GroupAt::Owned(index), group))
+            }));
+        for (at, group) in groups {
+            for (i, member) in group.setup.members.iter().enumerate() {
+                let key = member_key(member);
+                if pending(&key) {
+                    let name = entry_of(snapshot, &member.creature).map_or_else(
+                        || group.name(),
+                        |entry| shown_name(&member.overrides, entry.name.clone()),
+                    );
+                    return Some((ChangesOf::Member(at, i), key, name));
+                }
+            }
+        }
+        None
+    }
+
+    pub fn encounter_loot_owner(&self) -> Option<String> {
+        self.draft
+            .as_ref()
+            .map(|draft| encounter_loot_key(draft.results_key.id()))
+    }
+
     /// Original rows for restoring a focused quantity from an older draft.
     pub fn encounter_loot(&self) -> &[String] {
         self.draft
@@ -903,6 +954,27 @@ impl Encounters {
             MemberAct::Down(index) if index + 1 < total => {
                 group.setup.members.swap(index, index + 1);
                 self.row_focus = Some(member_key(&group.setup.members[index + 1]));
+            }
+            MemberAct::Duplicate(index) if index < total => {
+                let mut member = group.setup.members[index].clone();
+                let Some(entry) = entry_of(snapshot, &member.creature) else {
+                    return;
+                };
+                if !snapshot
+                    .creature_by_id(entry.id)
+                    .is_some_and(|creature| creature.can_repeat())
+                {
+                    return;
+                }
+                member.id = Default::default();
+                self.row_focus = Some(member_key(&member));
+                let name = shown_name(&member.overrides, entry.name.clone());
+                group.member_new.push(MemberUndo::Added {
+                    name,
+                    member: member.clone(),
+                    whole: true,
+                });
+                group.setup.members.insert(index + 1, member);
             }
             MemberAct::Remove(index) if index < total => {
                 // Only the removed member's own form closes: a form is keyed by its member.

@@ -607,6 +607,16 @@ fn message_in<A: Clone + 'static>(
                 let button = match form {
                     ChoiceForm::Primary => Button::primary(id, choice.words.clone()),
                     ChoiceForm::Lose => Button::destructive(id, choice.words.clone()),
+                    ChoiceForm::Copy { copied } => Button::secondary(
+                        id,
+                        if copied {
+                            "Copied".to_string()
+                        } else {
+                            choice.words.clone()
+                        },
+                    )
+                    .name(choice.words.clone())
+                    .reserve_label(choice.words.clone()),
                     _ => Button::secondary(id, choice.words.clone()),
                 }
                 .density(Density::Read)

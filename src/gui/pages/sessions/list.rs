@@ -9,8 +9,8 @@
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
-    Window, div, prelude::*,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
+    prelude::*,
 };
 use theme::{Density, M, S, Type, XS, colors};
 
@@ -69,9 +69,25 @@ fn keys(
                     sessions
                         .gv_form_open()
                         .then_some("Finish editing the session details first.")
-                })
-                .or_else(|| sessions.delete_blocked(&root.app.timeline, id));
+                });
             vec![
+                kit::RowCommand::keyed(
+                    kit::RowAction::Rename,
+                    "Rename…",
+                    move |root: &mut SplatRoot, _, cx| {
+                        if root.app.sessions.gv_notes_revision() == revision
+                            && !root.app.sessions.gv_locked()
+                            && !root.app.sessions.gv_form_open()
+                        {
+                            super::choose_draft(root, id);
+                            if root.app.sessions.gv_selected() == Some(id) {
+                                root.app.sessions.gv_edit_details();
+                            }
+                            cx.notify();
+                        }
+                    },
+                )
+                .blocked(blocked),
                 kit::RowCommand::keyed(
                     kit::RowAction::Delete,
                     "Delete session",
@@ -82,10 +98,11 @@ fn keys(
                         cx.notify();
                     },
                 )
-                .blocked(blocked),
+                .blocked(blocked.or_else(|| sessions.delete_blocked(&root.app.timeline, id))),
             ]
         },
     )
+    .row_menus(|id| uuid::Uuid::parse_str(id).is_ok())
 }
 
 /// Keep room for Clear inside the field, including while the field is empty.
@@ -117,6 +134,7 @@ fn row(
     (keys, at): (&kit::Keys<SplatRoot>, usize),
     locked: bool,
     playing: bool,
+    compact: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -132,6 +150,13 @@ fn row(
     if let Some(file) = &row.file {
         spoken = format!("{spoken} · {file}");
     }
+    // A short column cannot fit both the date and destination. Keep the cue whole
+    // unless a search hit, twin or recording needs the second line too.
+    let cue_only = compact
+        && row.current
+        && row.excerpt.is_none()
+        && row.file.is_none()
+        && row.state.is_none();
     let second = row.excerpt.as_ref().unwrap_or(&spoken).clone();
     if let Some(excerpt) = row.excerpt {
         spoken = format!("{spoken} · {excerpt}");
@@ -142,7 +167,9 @@ fn row(
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(kit::text::one_line(Type::Small, c.muted, second).min_w_0());
+        .when(!cue_only, |line| {
+            line.child(kit::text::one_line(Type::Small, c.muted, second).min_w_0())
+        });
     if let Some(state) = row.state {
         let look = kit::Status::new(state.icon, state.word, theme::color(state.word_color()))
             .icon_color(theme::color(state.icon_color()));
@@ -166,7 +193,9 @@ fn row(
             state.to_owned()
         };
         detail = detail
-            .child(kit::text(Type::Small, c.muted, "·").flex_none())
+            .when(!cue_only, |line| {
+                line.child(kit::text(Type::Small, c.muted, "·").flex_none())
+            })
             .child(kit::text::one_line(Type::Small, c.muted, label).min_w_0());
         spoken.push_str(" · ");
         spoken.push_str(state);
@@ -211,7 +240,7 @@ fn row(
 
 pub(super) fn render(
     root: &mut SplatRoot,
-    _window: &mut Window,
+    width: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -229,6 +258,7 @@ pub(super) fn render(
     } else {
         let current = root.app.sessions.gv_list_playing();
         let playing = root.app.sessions.gv_played().is_some();
+        let compact = width < theme::PANEL_MIN_WIDTH * 0.75;
         // The list's place in the window, for its search and by the session at its top: a
         // note that comes or goes keeps it. Asked for one or two rows on a quiet frame.
         let handle = root.pages.sessions.list_keys.scroll().clone();
@@ -260,7 +290,15 @@ pub(super) fn render(
                             }?;
                             let title =
                                 super::header::label(root.app.sessions.gv_note_of(shown.id)?);
-                            Some(row(shown, title, (&row_keys, at), locked, playing, cx))
+                            Some(row(
+                                shown,
+                                title,
+                                (&row_keys, at),
+                                locked,
+                                playing,
+                                compact,
+                                cx,
+                            ))
                         })
                         .collect::<Vec<_>>()
                 },

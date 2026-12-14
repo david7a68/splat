@@ -48,7 +48,7 @@ impl Vault for DesktopVault {
     fn forget(&self) -> Result<(), String> {
         match entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err("Local sign-in cleared, but the saved cookie could not be removed. Unlock your keyring and select Disconnect again.".into()),
+            Err(_) => Err("Splat signed out on this computer. Unlock your password manager and try again to remove the saved sign-in.".into()),
         }
     }
 }

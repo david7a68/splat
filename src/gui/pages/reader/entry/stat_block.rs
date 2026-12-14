@@ -785,6 +785,23 @@ impl SpellLinks<'_> {
             out.on_open.clone(),
         );
         out.push(row);
+        // A roll tile's primary action stays one press. Its adjacent link uses
+        // the reader's Tab and reveal path, including spells cast in prose.
+        let mut read = kit::wrapping_row().gap_x(S);
+        let mut any = false;
+        for (at, spell) in line.tiles.iter().enumerate() {
+            if spell.chip.is_some() && out.entry_id(spell.open).is_some() {
+                any = true;
+                read = read.child(out.link(
+                    format!("{id}-read-{at}"),
+                    format!("Read {}", spell.name),
+                    spell.open,
+                ));
+            }
+        }
+        if any {
+            out.push(item(read));
+        }
         // On the run, a concentration spell with no roll has Cast: its caster concentrates on
         // it (`Run::concentrate_on`, as a tile that rolls does when it arms).
         let casts: Vec<String> = out

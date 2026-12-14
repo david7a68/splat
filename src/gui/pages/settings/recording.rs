@@ -19,7 +19,17 @@ pub struct State {
     /// `Transcript and summary instructions` is open.
     pub(crate) prompts_open: bool,
     services_open: bool,
+    reveal_key: bool,
+    edited_key: Option<KeySlot>,
+    pub(super) shown: bool,
     dialog: Option<Dialog>,
+}
+
+impl State {
+    pub(crate) fn resume_key(&mut self) {
+        self.services_open = true;
+        self.reveal_key = true;
+    }
 }
 
 enum Dialog {
@@ -43,6 +53,10 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    if !root.pages.settings.recording.shown {
+        root.app.processing.look_again();
+        kit::refresh_next_frame(window);
+    }
     let lines = root.app.processing.footer_lines();
     let state = root.app.processing.settings_state();
     let save = kit::SaveRow::new(crate::SettingsForm::Recording, "Save settings", &state)
@@ -64,13 +78,18 @@ pub(super) fn render(
     );
     let header = kit::v_flex()
         .flex_none()
-        .pt(L)
+        .pt(XS)
         .pr(SCROLL_BAR_WIDTH)
-        .gap(S)
-        .child(pair(privacy, save).items_center())
+        .gap(XS)
+        .child(
+            kit::v_flex()
+                .max_w(FORM_WIDTH * 2.0 + XL * 2.0 + crate::gui::theme::READER_MEASURE)
+                .child(save),
+        )
+        .child(privacy)
         .child(kit::rule());
     let scope = kit::UndoScope::new("recording-settings");
-    let width = root.page_width(window, cx) - SCROLL_BAR_WIDTH;
+    let width = root.page_width(window, cx) - SCROLL_BAR_WIDTH - S;
     let three = width >= FORM_WIDTH * 2.0 + XL * 2.0 + PANEL_MIN_WIDTH;
     let rows = (f32::from(window.viewport_size().height) / f32::from(Type::Body.line_px()) / 4.)
         .floor() as usize;
@@ -99,6 +118,9 @@ pub(super) fn render(
         .scope(&scope)
         .header(header)
         .child(kit::v_flex().child(form).child(saved_services(root, cx)));
+    root.pages.settings.recording.reveal_key = false;
+    root.pages.settings.recording.edited_key = None;
+    root.pages.settings.recording.shown = true;
     for line in kit::messages::lines(
         "recording-settings-footer",
         &scope,
@@ -125,6 +147,7 @@ pub(super) fn render(
     }
     div()
         .size_full()
+        .pl(S)
         .child(pane)
         .children(dialog(root, window, cx))
         .into_any_element()
@@ -269,7 +292,7 @@ fn discard_dialog(cx: &mut Context<SplatRoot>) -> kit::Dialog {
             )),
         )
         .action(
-            Button::secondary("discard-keys-cancel", "Cancel")
+            Button::secondary("discard-keys-cancel", "Keep the changes")
                 .on_click(kit::clicked(cx, close_dialog)),
         )
 }
@@ -295,15 +318,15 @@ fn replace_dialog(replacement: KeyReplacement, cx: &mut Context<SplatRoot>) -> k
                     root.app.processing.confirm_replacement(&replacement);
                 }
             })))
-        .action(Button::secondary("replace-keys-cancel", "Cancel")
+        .action(Button::secondary("replace-keys-cancel", "Keep saved keys")
             .on_click(kit::clicked(cx, close_dialog)))
 }
 
 /// Keep the list available even for a service that no longer has a field, such
 /// as a text service after switching to Codex. Only metadata crosses this boundary.
-fn saved_services(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
+fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
     let open = root.pages.settings.recording.services_open;
-    let mut section = kit::QuietSection::new("saved-services", "Saved services")
+    let mut section = kit::QuietSection::new("saved-services", "Saved keys")
         .open(open)
         .on_toggle(kit::on_edit(cx, |root, open: &bool| {
             root.pages.settings.recording.services_open = *open;
@@ -327,7 +350,7 @@ fn saved_services(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSe
                         .small()
                         .action(
                             Button::secondary(retry, "Try again")
-                                .name(format!("Try again for {name} saved services"))
+                                .name(format!("Try again for {name} saved keys"))
                                 .on_click(kit::clicked(cx, move |root| {
                                     root.app.processing.retry_key(slot)
                                 })),
@@ -337,9 +360,9 @@ fn saved_services(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSe
         }
         complete = false;
     }
-    let rows = root.app.processing.saved_services();
+    let rows = root.app.processing.other_keys();
     if rows.is_empty() && complete {
-        section = section.child(kit::help("No saved keys found."));
+        section = section.child(kit::help("No other saved keys."));
     }
     for (at, row) in rows.into_iter().enumerate() {
         let mut detail = kit::v_flex()
@@ -352,6 +375,19 @@ fn saved_services(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSe
         if let Some(words) = row.pending {
             detail = detail.child(kit::secondary_text(words));
         }
+        let mut actions = kit::wrapping_row().gap(S);
+        if row.temporary {
+            let retry = row.clone();
+            actions = actions.child(
+                Button::secondary(format!("saved-service-retry-{at}"), "Try again")
+                    .name(format!("Try again: {}", row.description))
+                    .blocked(row.pending)
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app.processing.retry_other_key(&retry);
+                    })),
+            );
+        }
+        let reveal = row.temporary && std::mem::take(&mut root.pages.settings.recording.reveal_key);
         let action = Button::quiet(
             format!("saved-service-remove-{at}"),
             if row.temporary {
@@ -360,13 +396,16 @@ fn saved_services(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSe
                 "Remove key"
             },
         )
-        .name(format!("{}: Saved services", row.label))
+        .name(format!("{}: Saved keys", row.label))
         .blocked(row.pending)
         .line_start()
         .on_click(kit::clicked(cx, move |root| {
             root.pages.settings.recording.dialog = Some(Dialog::Remove(row.clone()));
         }));
-        section = section.child(pair(detail, action).items_center().py(S));
+        section = section.child(kit::reveal::revealed(
+            pair(detail, actions.child(action)).items_center().py(S),
+            reveal.then_some(kit::reveal::Align::Least),
+        ));
     }
     section
 }
@@ -410,7 +449,21 @@ fn pair(left: impl IntoElement, right: impl IntoElement) -> gpui::Div {
 }
 
 fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let mut column = kit::v_flex().child(kit::group_heading("Recording", 0, false));
+    let refresh = Button::quiet("recording-refresh", "Refresh")
+        .hint("Look for recording devices again")
+        .blocked(
+            root.app
+                .processing
+                .probing()
+                .then_some("Looking for recording devices."),
+        )
+        .on_click(kit::clicked(cx, |root| root.app.processing.look_again()));
+    let mut column = kit::v_flex().child(
+        kit::h_flex()
+            .gap(S)
+            .child(kit::group_heading("Recording", 0, false))
+            .child(refresh),
+    );
     match root.app.processing.recorder() {
         Recorder::Looking => column = column.child(kit::help("Looking for a recorder…")),
         Recorder::None(words) => column = column.child(kit::help(words)),
@@ -509,7 +562,9 @@ fn service_section(
     let (names, current) = processing.services(slot);
     let custom = (slot == KeySlot::Speech && current == names[names.len() - 1])
         .then_some("The custom service must support the OpenAI audio/transcriptions API.");
+    let mismatch = processing.key_mismatch(slot);
     let service = Dropdown::new(id, name, names, Some(current))
+        .focus(mismatch.is_some() && !root.pages.settings.recording.shown)
         .on_select(kit::on_edit(cx, move |root, name: &&str| {
             root.app.processing.choose_service(slot, name)
         }));
@@ -518,6 +573,15 @@ fn service_section(
         .child(kit::group_heading(heading, 0, false))
         .child(div().pb(S).child(kit::help(intro)))
         .child(kit::field("Service", custom.map(Into::into), None, service));
+    if let Some(words) = mismatch {
+        return column
+            .child(Message::new(Tone::Warning, words).action(
+                Button::secondary(format!("{id}-keep-draft"), "Edit draft service").on_click(
+                    kit::clicked(cx, |root| root.app.processing.focus_key = None),
+                ),
+            ))
+            .into_any_element();
+    }
     if !codex {
         column = column.child(setting_field(root, url, cx));
     }
@@ -634,6 +698,7 @@ fn key_row(
         .focus(focus)
         .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
             root.app.processing.edit_key(slot, key.revision, words);
+            root.pages.settings.recording.edited_key = Some(slot);
         }));
     let mut block = kit::v_flex()
         .gap(XS)
@@ -706,5 +771,10 @@ fn key_row(
         }
         column = column.child(message);
     }
-    column.into_any_element()
+    // A repair link must reveal the whole key field, including its caption
+    // and the line that explains what Save will do.
+    let reveal = focus
+        || root.pages.settings.recording.edited_key == Some(slot)
+        || (key.held || !empty) && std::mem::take(&mut root.pages.settings.recording.reveal_key);
+    kit::reveal::revealed(column, reveal.then_some(kit::reveal::Align::Least))
 }

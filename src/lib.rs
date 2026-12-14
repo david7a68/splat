@@ -155,6 +155,10 @@ struct Splat {
     /// (`campaign_tab`). A campaign not shown yet opens on Packages.
     campaign_tabs: std::collections::HashMap<uuid::Uuid, CampaignTab>,
     settings_tab: SettingsTab,
+    encounter_section: EncounterSection,
+    encounter_search_origin: Option<EncounterSection>,
+    /// A chosen sheet takes priority over inventory when only one fits.
+    party_sheet_open: bool,
     /// How far a touchpad scroll moves content. It belongs to this computer, not a campaign.
     touchpad_speed: touchpad::TouchpadSpeed,
     shown_page: Page,
@@ -211,6 +215,9 @@ impl Default for Splat {
             page: Page::default(),
             campaign_tabs: Default::default(),
             settings_tab: SettingsTab::default(),
+            encounter_section: EncounterSection::default(),
+            encounter_search_origin: None,
+            party_sheet_open: false,
             touchpad_speed: touchpad::TouchpadSpeed::default(),
             shown_page: Page::default(),
             number_preview: None,
@@ -282,6 +289,7 @@ enum CloseState {
 /// Library draft from a Lookup draft beside the Library, or a scene from a note.
 #[derive(Clone, Copy)]
 enum CloseWork {
+    AddCampaign,
     Library,
     Entry,
     Packages,
@@ -387,7 +395,7 @@ impl SettingsForm {
     /// The form holds changes that are not saved.
     pub(crate) fn unsaved(self, app: &Splat) -> bool {
         match self {
-            Self::Packages => app.campaign_content.dirty(),
+            Self::Packages => app.campaign_content.selections_changed(),
             Self::RunSettings => app.encounters.settings_unsaved(),
             Self::SessionFolder => app.sessions.folder_unsaved(),
             Self::CombatFolder(kind) => app.encounters.folder_unsaved(kind),
@@ -533,12 +541,50 @@ enum CampaignTab {
     Link,
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+impl CampaignTab {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Packages => "Packages",
+            Self::RunSettings => "Rules and runs",
+            Self::Link => "Link and folder",
+        }
+    }
+}
+
+/// A search and the chosen section share one measured list. In progress and unread files
+/// scroll with it, so even a campaign with hundreds of paused fights stays virtual.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum EncounterSection {
+    #[default]
+    Ready,
+    Groups,
+    History,
+}
+
+impl EncounterSection {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready to run",
+            Self::Groups => "Groups",
+            Self::History => "History",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum SettingsTab {
     #[default]
     Account,
     Recording,
-    Touchpad,
+}
+
+impl SettingsTab {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Account => "Campaigns and account",
+            Self::Recording => "Recording and processing",
+        }
+    }
 }
 
 impl Splat {
@@ -758,9 +804,8 @@ impl Splat {
                     match read {
                         // A later fight has the newer word on anyone who was in it.
                         Ok(values) => {
-                            from.extend(values.keys().map(|id| (*id, run)));
+                            from.extend(values.keys().map(|id| (*id, (run, name.clone()))));
                             carry.values.extend(values);
-                            carry.from = name;
                         }
                         Err(_) => carry.missing.push(name),
                     }
@@ -922,6 +967,12 @@ impl Splat {
                 items.push((form.close_line(&campaign), CloseWork::Settings(form)));
             }
         }
+        if let Some(path) = self.campaign_content.dirty_repairs().next() {
+            items.push((
+                format!("The repair of {path} has unsaved changes."),
+                CloseWork::Page(Page::Campaign),
+            ));
+        }
         if self.world_page.dirty() {
             items.push((
                 "A World note repair has unsaved changes.".into(),
@@ -1045,10 +1096,7 @@ impl Splat {
         self.check_recovery(&mut items);
         // A recovered Recording form never includes a key or keyring operation.
         if let Some(words) = self.processing.key_close_warning() {
-            items.push((
-                words.to_owned(),
-                CloseWork::Settings(SettingsForm::Recording),
-            ));
+            items.push((words, CloseWork::Settings(SettingsForm::Recording)));
         }
         items
     }
@@ -1439,10 +1487,21 @@ impl Splat {
         self.lookup.open_id(id);
     }
 
-    /// Open `to` beside, in Lookup: its own file, where two files hold one id.
-    pub(crate) fn open_destination_in_lookup(&mut self, to: &crate::lookup::card::Destination) {
-        self.notes_give_way();
-        self.lookup.open_destination(to);
+    /// A campaign sync copy can have a different id in Lookup. Resolve the file again
+    /// at the press, including the owner when two packages use the same relative path.
+    pub(crate) fn open_library_file(&mut self, file: &lookup::EntryFile) {
+        let position = self
+            .lookup
+            .index()
+            .ok_or_else(|| format!("Wait for Lookup to load before opening {}.", file.path))
+            .and_then(|index| index.at_entry_file(file));
+        match position {
+            Ok(at) => {
+                self.notes_give_way();
+                self.lookup.open_position(at);
+            }
+            Err(reason) => self.library.report_error(reason),
+        }
     }
 
     fn notes_give_way(&mut self) {
@@ -1476,6 +1535,9 @@ impl Splat {
         };
         if self.library.dirty() {
             draft(LIBRARY_DRAFT, Resume(CloseWork::Library));
+        }
+        if self.campaign_content.dirty_repairs().next().is_some() {
+            draft("Repair drafts", Resume(CloseWork::Page(Page::Campaign)));
         }
         if self.world_page.dirty() {
             draft(WORLD_REPAIR_DRAFT, Resume(CloseWork::Page(Page::World)));
@@ -1605,13 +1667,12 @@ impl Splat {
         }
         if let Some(run) = self.encounters.run_mut()
             && std::mem::take(&mut run.close_lookup)
+            && run.hide_panel
         {
-            // What the DM asked for is in the side panel. Notes give way only when
-            // they hide it, and their words stay in the draft.
-            if run.hide_panel {
-                self.sessions.notes_open = false;
-                self.notes_gave_way = false;
-            }
+            // The requested card needs its space back. Keep a reference beside
+            // the card when both fit. Lookup retains its entry for reopening.
+            self.sessions.notes_open = false;
+            self.notes_gave_way = false;
             self.lookup.close();
         }
     }
@@ -1706,8 +1767,9 @@ impl Splat {
                 .iter()
                 .find(|module| module.id == package)
         {
-            match content_workspace::use_in_campaign(&campaign, package, &module.name, Some(entry))
-            {
+            match self.campaigns.check_choice().and_then(|()| {
+                content_workspace::use_in_campaign(&campaign, package, &module.name, Some(entry))
+            }) {
                 Ok(()) => {
                     self.library
                         .refresh_destination(&campaign.path, ctx, &self.campaigns);
@@ -1750,9 +1812,11 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_words(&words);
         }
-        if let Some(id) = self.library.peek.take() {
-            self.notes_give_way();
-            self.lookup.open_id(id);
+        if let Some(request) = self.library.peek.take() {
+            match request {
+                library::Peek::Link(id) => self.open_in_lookup(id),
+                library::Peek::File(file) => self.open_library_file(&file),
+            }
         }
         if let Some(id) = self.encounters.peek.take() {
             self.notes_give_way();

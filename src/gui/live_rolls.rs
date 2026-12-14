@@ -12,10 +12,25 @@ fn id() -> ElementId {
     ElementId::Name("beyond-rolls".into())
 }
 
+#[derive(Default)]
+pub(crate) struct History {
+    reading: Reading,
+    rail: bool,
+}
+
+pub(super) fn toggle_rail(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    toggle_from(root, true, window, cx);
+}
+
 pub(super) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    toggle_from(root, false, window, cx);
+}
+
+fn toggle_from(root: &mut SplatRoot, rail: bool, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if kit::menu::is_open(&id(), window, cx) {
         kit::menu::close_open_popup(window, cx);
     } else if !root.modal_open(window, cx) {
+        root.pages.rolls.rail = rail;
         kit::menu::open_for_reading(id(), window, cx);
     }
     cx.notify();
@@ -28,10 +43,20 @@ pub(super) fn layer(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     if !kit::menu::is_open(&id(), window, cx) {
-        root.pages.rolls = Reading::default();
+        root.pages.rolls = History::default();
         return None;
     }
-    let left = root.rail_width(window, cx);
+    let origin = div().absolute().w(px(0.0));
+    let origin = if root.pages.rolls.rail {
+        origin.left(root.rail_width(window, cx)).bottom(S * 2.0)
+    } else if root.app.page == crate::Page::Screen && !root.app.encounters.has_run() {
+        // Without a fight the latest roll is beside Arrange in the bottom band.
+        origin.right(S).bottom(Density::Read.row())
+    } else {
+        origin
+            .right(S)
+            .top(super::pages::run::strip_height(root).unwrap_or(Density::Glance.control()) + S)
+    };
     let at_top =
         kit::menu::layer_scroll(window, cx).is_none_or(|scroll| scroll.offset().y >= px(0.0));
     let panel = kit::target(
@@ -42,17 +67,14 @@ pub(super) fn layer(
             .child(kit::text(Type::Heading, colors().text, "D&D Beyond rolls"))
             .child(history(
                 &root.app.party.reader,
-                Some((&mut root.pages.rolls, at_top)),
+                root.app.settings.account() == crate::settings::Account::Connected,
+                Some((&mut root.pages.rolls.reading, at_top)),
                 cx,
             )),
         "Recent D&D Beyond rolls",
     );
     Some(
-        div()
-            .absolute()
-            .left(left)
-            .top(super::pages::run::strip_height(root).unwrap_or_default() + S * 2.0)
-            .w(px(0.0))
+        origin
             .child(kit::menu::layer_for(&id(), panel, window, cx))
             .into_any_element(),
     )
@@ -73,6 +95,10 @@ pub(crate) fn space(reader: &Reader, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .children(latest(reader, cx))
 }
 
+fn minute(entry: &Entry) -> &str {
+    entry.time.get(..5).unwrap_or(&entry.time)
+}
+
 fn summary(entry: &Entry) -> String {
     match &entry.report {
         Report::Roll(roll) => format!("{}   {} · {}", roll.total, roll.who, roll.label),
@@ -87,7 +113,7 @@ pub(super) fn hint(reader: &Reader) -> String {
     let Some(entry) = reader.rolls.entries().front() else {
         return action.into();
     };
-    let mut text = format!("{} · {}", entry.time, summary(entry));
+    let mut text = format!("{} · {}", minute(entry), summary(entry));
     if let Report::Roll(roll) = &entry.report
         && !roll.detail.is_empty()
     {
@@ -116,7 +142,7 @@ pub(crate) fn latest(reader: &Reader, cx: &mut Context<SplatRoot>) -> Option<Any
 fn report_row(entry: &Entry, newest: bool) -> gpui::Div {
     let c = colors();
     let row = || kit::flex_row().w_full().gap(S).py(XS).pr(XS);
-    let time = || kit::secondary_text(entry.time.clone()).flex_none();
+    let time = || kit::secondary_text(minute(entry).to_owned()).flex_none();
     let notice = |words: gpui::Div| row().child(words.min_w_0().flex_1()).child(time());
     let roll = match &entry.report {
         Report::Lost => return notice(kit::text(Type::Body, c.result.error, "Connection lost")),
@@ -151,10 +177,29 @@ fn report_row(entry: &Entry, newest: bool) -> gpui::Div {
     row().child(total).child(info)
 }
 
+pub(crate) fn empty(reader: &Reader, connected: bool) -> (&'static str, Option<crate::Page>) {
+    if reader.stream_open() {
+        ("Waiting for rolls from D&D Beyond.", None)
+    } else if !connected {
+        (
+            "Connect to D&D Beyond to see rolls.",
+            Some(crate::Page::Settings),
+        )
+    } else if reader.local_scope().is_none() {
+        (
+            "Link this campaign to D&D Beyond to see rolls.",
+            Some(crate::Page::Campaign),
+        )
+    } else {
+        ("Connecting to D&D Beyond…", None)
+    }
+}
+
 /// The tile and the layer both show receipt order. An older page of results stays put
 /// until the DM scrolls to the top. A new message takes no keyboard or pointer action.
 pub(crate) fn history(
     reader: &Reader,
+    connected: bool,
     reading: Option<(&mut Reading, bool)>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -165,16 +210,7 @@ pub(crate) fn history(
         None => (reader.rolls.entries(), false),
     };
     if entries.is_empty() {
-        let words = if reader.stream_open() {
-            "Waiting for rolls from D&D Beyond."
-        } else if reader.local_scope().is_none() {
-            "Link this campaign to D&D Beyond to see rolls."
-        } else if reader.signed_in() {
-            "Connecting to D&D Beyond…"
-        } else {
-            "Connect to D&D Beyond in Settings to see rolls."
-        };
-        return kit::secondary_text(words).into_any_element();
+        return kit::body_text(empty(reader, connected).0).into_any_element();
     }
     for (i, entry) in entries.iter().enumerate() {
         let mut row = report_row(entry, i == 0 && at_top);

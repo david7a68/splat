@@ -570,6 +570,7 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
 pub struct DueRoll {
     pub table: String,
     pub label: String,
+    pub for_names: Option<String>,
     pub blocked: Option<&'static str>,
     pub results: Vec<String>,
 }
@@ -577,6 +578,8 @@ pub struct DueRoll {
 /// One notice, in reading order.
 pub struct DueParts {
     pub words: String,
+    /// The panel gives a day mark its own heading and History button.
+    pub under_heading: Option<String>,
     pub rolls: Vec<DueRoll>,
     /// A note edited since the roll can leave a result without a button.
     pub other_results: Vec<String>,
@@ -595,11 +598,9 @@ const EACH_ROLLED: &str = "Each name has its roll.";
 pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DueParts {
     let mut by_table = std::collections::HashMap::new();
     let mut headings = std::collections::HashMap::new();
-    let mut named = std::collections::HashMap::new();
     for table in mark.tables {
         let heading = rules.table_name(table.key());
         *headings.entry(heading).or_insert(0) += 1;
-        *named.entry((heading, table.names())).or_insert(0) += 1;
     }
     let mut rolls: Vec<_> = mark
         .tables
@@ -611,14 +612,19 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
             let name = rules.table_name(key);
             DueRoll {
                 table: key.to_owned(),
+                for_names: (headings[name] > 1 && !table.names().is_empty())
+                    .then(|| format!("For {}", table.names().join(", "))),
                 label: if headings[name] > 1 {
-                    let names = table.names();
-                    let which = if !names.is_empty() && named[&(name, names)] == 1 {
-                        names.join(", ")
-                    } else {
-                        key.to_owned()
-                    };
-                    format!("Roll {name} · {which}")
+                    let number = at + 1;
+                    let dice = rules
+                        .tables
+                        .as_ref()
+                        .and_then(|tables| tables.table(key))
+                        .map(|source| source.dice.as_str());
+                    match dice {
+                        Some(dice) => format!("Roll {name} ({number}, {dice})"),
+                        None => format!("Roll {name} ({number})"),
+                    }
                 } else {
                     format!("Roll {name}")
                 },
@@ -665,8 +671,10 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
         })
         .collect();
     let short = notice.name(rules);
+    let (words, under_heading) = notice_words(rules, notice, mark);
     DueParts {
-        words: notice_words(rules, notice, mark),
+        words,
+        under_heading,
         ticks: change_keys(notice, mark)
             .into_iter()
             .map(|key| (notice.id.clone(), key))
@@ -695,18 +703,35 @@ pub fn due_rows(trackers: &Trackers) -> Vec<DueRow> {
         return Vec::new();
     }
     let rules = &trackers.rules;
-    trackers
+    let mut names = std::collections::HashMap::new();
+    let mut rows: Vec<_> = trackers
         .state
         .due
         .iter()
         .filter_map(|notice| {
             let mark = super::mark_of(rules, notice)?;
+            let parts = due_parts(rules, notice, mark);
+            *names.entry(parts.short.clone()).or_insert(0) += 1;
             Some(DueRow {
                 notice: notice.clone(),
-                parts: due_parts(rules, notice, mark),
+                parts,
             })
         })
-        .collect()
+        .collect();
+    for row in &mut rows {
+        let parts = &mut row.parts;
+        if names[&parts.short] > 1
+            && let NoticeRef::Value { at, .. } = &row.notice.id
+        {
+            let tracker = rules
+                .def(&row.notice.key)
+                .map_or(row.notice.key.as_str(), |def| def.name.as_str());
+            parts.short = format!("{} at {at} · {tracker}", parts.short);
+            parts.done_name = format!("Done: {}", parts.short);
+            parts.words = format!("{tracker} at {at}: {}", parts.words);
+        }
+    }
+    rows
 }
 
 /// One quick action, as a view outside a tracker's line offers it: its reference (what a DM
@@ -909,19 +934,20 @@ impl Trackers {
 
 /// A Due row's words. A mark at a value names its line: `Old Guard: First seal.` A day mark
 /// names its day, and a row for several days says how many and which comes next, so an older
-/// period says so before it runs: `End of month ×3. Next: Day 32. Move the rival powers.`
-fn notice_words(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> String {
-    match (&notice.id, notice.days.as_slice(), &notice.instance) {
-        (NoticeRef::Day { day, .. }, [_], _) => format!("Day {day}: {}", mark.say),
-        (NoticeRef::Day { mark: key, day }, days, _) => format!(
-            "{} ×{}. Next: Day {day}. {}",
-            rules.day_title(key),
-            days.len(),
-            mark.say
-        ),
-        (_, _, Some(name)) => format!("{name}: {}", mark.say),
-        (_, _, None) => mark.say.to_owned(),
+/// period says so before it runs: `End of month · 3 days due. Next: Day 32. Move the rival powers.`
+fn notice_words(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> (String, Option<String>) {
+    if let NoticeRef::Day { mark: key, day } = &notice.id {
+        let body = match notice.days.len() {
+            1 => format!("Day {day}: {}", mark.say),
+            count => format!("{count} days due. Next: Day {day}. {}", mark.say),
+        };
+        return (format!("{} · {body}", rules.day_title(key)), Some(body));
     }
+    let words = match &notice.instance {
+        Some(name) => format!("{name}: {}", mark.say),
+        None => mark.say.to_owned(),
+    };
+    (words, None)
 }
 
 /// The row's last action: `Done`, which applies the ticked changes and ends one notice. On a
@@ -1143,24 +1169,33 @@ pub fn kept<'f>(
                 FaultMessage::new(&TrackerFault::TimelineNotSaved(words.clone())),
                 UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd),
             ),
-            (None, None) => Said::new(crate::sentence!("Added to the Timeline."))
-                .choice(Choice::new(
-                    MessageChoice::Link {
-                        word: "Show event",
-                        hover: None,
-                    },
-                    TrackerPress::ShowEvent,
-                ))
-                .undo(
-                    UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd),
-                )
-                .into(),
+            (None, None) => with_notice(
+                Said::new(
+                    words
+                        .clone()
+                        .then(crate::sentence!("Added to the Timeline."))
+                        .then(crate::sentence!(
+                            "Undo the add first, then undo the tracker change."
+                        )),
+                ),
+                trackers,
+                entries,
+            )
+            .choice(Choice::new(
+                MessageChoice::Link {
+                    word: "Show event",
+                    hover: None,
+                },
+                TrackerPress::ShowEvent,
+            ))
+            .undo(UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd))
+            .into(),
         },
         None => {
             let words = if trackers.reason.is_some()
                 || trackers.view.asking.as_ref().is_some_and(|ask| ask.invalid)
             {
-                crate::sentence!("Last saved.").then(words.clone())
+                words.with_lead(splat_design::lead!("Last change:"))
             } else {
                 words.clone()
             };

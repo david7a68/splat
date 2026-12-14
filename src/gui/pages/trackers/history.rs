@@ -2,7 +2,7 @@
 //! `src/trackers/history.rs`). World's reader calls `render` under the note and `footer` in its
 //! pane's footer. Each tracker and each day mark of the note has a folded section with its entries
 //! in the ledger's order (a tracker's says its start value first); a row with another session's
-//! stamp has `Delete entry` in its menu, whose result and one Undo stand in the footer.
+//! stamp has `Delete tracker change` in its menu, whose result and one Undo stand in the footer.
 #![allow(dead_code, reason = "World’s reader of a house rule note calls these")]
 use super::{TrackerFault, fault_message, focused_heading, measure};
 use crate::design::outcome::{Messages, PaneFrame};
@@ -20,6 +20,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
+
+pub(super) type Previews =
+    crate::design::memo::Memos<String, super::Revision, Arc<crate::trackers::history::Deletion>>;
 
 /// The rows of each open history that its last frame found in or near its reader's view, by
 /// reader, note and member key: World's reader and Lookup's can show one history at two
@@ -131,6 +135,7 @@ pub(crate) fn render(
         )
         .collect();
     let played = trackers.played;
+    let stamp_width = measure::width(window, Type::Small, "Missing session").ceil();
     for (key, name, start) in sections {
         let rows = trackers.history_rows(&key);
         let toggle = (host, id, key.clone());
@@ -193,12 +198,43 @@ pub(crate) fn render(
                 let session = start.then(|| match stamp {
                     Some(_) if stamp == played => "This session".to_owned(),
                     Some(session) => root.app.sessions.gv_note_of(session).map_or_else(
-                        || format!("Session {session}"),
+                        || "Missing session".to_owned(),
                         |note| format!("Session {}", note.number),
                     ),
                     None => "No session".to_owned(),
                 });
-                history_row(row, session, id, played, window, cx)
+                let menu_id =
+                    ElementId::Name(format!("tracker-history-{}-menu", row.entry.id).into());
+                let mut menu = kit::MenuButton::new(
+                    menu_id.clone(),
+                    kit::Button::quiet(
+                        ElementId::Name(format!("tracker-history-{}-more", row.entry.id).into()),
+                        "",
+                    )
+                    .icon(crate::gui::icons::EXPAND)
+                    .name(format!("More actions for {}", row.words))
+                    .density(Density::Read),
+                );
+                if kit::menu::is_open(&menu_id, window, cx) {
+                    let item = if stamp == played {
+                        kit::MenuItem::new("Delete tracker change").blocked(Some(REMOVE_PLAYED))
+                    } else {
+                        let cache = &mut root.pages.trackers.history_menu;
+                        cache.retain(|entry| entry == &row.entry.id);
+                        let preview = cache
+                            .get_or(row.entry.id.as_str(), trackers.revision(), || {
+                                Arc::new(trackers.deletion(&row.entry))
+                            })
+                            .clone();
+                        kit::MenuItem::new(preview.label.clone())
+                            .detail(preview.detail.clone())
+                            .on_click(kit::clicked(cx, move |root| {
+                                root.app.trackers.remove_shown(id, &preview)
+                            }))
+                    };
+                    menu = menu.item(item.removal());
+                }
+                history_row(row, session, stamp_width, menu, window)
             })
             .collect();
         column = column.child(rows_in_view(
@@ -272,58 +308,44 @@ fn near_view(
     first.min(last)..last
 }
 
-/// One history row: its words, its value, and its menu with `Delete entry` (off for a row of the
+/// One history row: its words, its value, and its menu with `Delete tracker change` (off for a row of the
 /// session being played).
 fn history_row(
     row: &Row,
     session: Option<String>,
-    id: uuid::Uuid,
-    played: Option<uuid::Uuid>,
+    stamp_width: Pixels,
+    menu: kit::MenuButton,
     window: &mut Window,
-    cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     #[cfg(test)]
     ROWS_BUILT.with(|built| built.set(built.get() + 1));
     let c = colors();
-    let removable = row.entry.session != played;
-    let entry = row.entry.clone();
     let row_id =
         |part: &str| ElementId::Name(format!("tracker-history-{}-{part}", row.entry.id).into());
-    let menu = kit::MenuButton::new(
-        row_id("menu"),
-        kit::Button::quiet(row_id("more"), "")
-            .icon(crate::gui::icons::EXPAND)
-            .name(format!("More actions for {}", row.words))
-            .density(Density::Read),
-    )
-    .item(
-        kit::MenuItem::new("Delete entry")
-            .removal()
-            .blocked((!removable).then_some(REMOVE_PLAYED))
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.trackers.remove(id, &entry);
-            })),
-    );
-    let words = div()
+    let words = kit::text(Type::Body, c.text, row.words.clone())
         .id(row_id("words"))
         .flex_1()
         .min_w_0()
-        .ty(Type::Body)
-        .text_color(c.text)
         .truncate()
-        .child(row.words.clone())
         .tooltip(kit::tooltip::tip(row.words.clone().into()));
     kit::h_flex()
         .gap(S)
         .h(Density::Read.control())
-        .children(session.map(|session| {
-            kit::secondary_text(session.clone())
-                .id(row_id("session"))
-                .max_w(measure::width(window, Type::Small, "This session"))
+        .child(
+            div()
+                .w(stamp_width)
                 .flex_none()
-                .truncate()
-                .tooltip(kit::tooltip::tip(session.into()))
-        }))
+                .children(session.map(|session| {
+                    let hint = row
+                        .entry
+                        .session
+                        .map_or_else(|| session.clone(), |id| format!("{session} · {id}"));
+                    kit::secondary_text(session)
+                        .id(row_id("session"))
+                        .truncate()
+                        .tooltip(kit::tooltip::tip(hint.into()))
+                })),
+        )
         .child(words)
         .children(row.value.map(|value| {
             let value = value.to_string();

@@ -13,7 +13,7 @@ const FORM: &str = "SessionForm";
 
 /// The date lives outside the title row. Both are one details form.
 pub(super) fn owns_save(root: &SplatRoot) -> bool {
-    root.app.sessions.gv_editing_details() && root.pages.save.form() == Some(FORM)
+    root.pages.save.form() == Some(FORM)
 }
 
 pub(crate) fn editing_field(window: &Window) -> bool {
@@ -104,10 +104,17 @@ pub(super) fn metadata(
         )
         .placeholder("YYYY-MM-DD")
         .focus_selected(focus);
-        return row
-            .child(controls(cx).w(L * 9.).max_w_full().child(date))
-            .into_any_element();
+        row = row.child(controls(cx).w(L * 9.).max_w_full().child(date));
+        if sessions.gv_date_only() {
+            row = row.child(fields(root, cx));
+        }
+        return row.into_any_element();
     }
+    let date = if sessions.gv_parked_date() {
+        format!("{date} · Unsaved date")
+    } else {
+        date
+    };
     row = row.child(
         kit::Button::quiet("session-date", date)
             .density(theme::Density::Read)
@@ -128,6 +135,7 @@ pub(super) fn metadata(
             .hint("Open recordings")
             .density(theme::Density::Read)
             .on_click(kit::clicked(cx, |root| {
+                root.app.sessions.gv_close_reading();
                 root.app.sessions.gv_choose_panel(Panel::Recordings)
             })),
         );
@@ -148,23 +156,33 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .text_type(Type::Heading)
         .focus_selected(form.focus_title && form.editing.is_some())
         .focus(form.focus_title && form.editing.is_none());
-    let word = if form.editing.is_some() {
+    let date_only = root.app.sessions.gv_date_only() && root.app.sessions.gv_editing_details();
+    let word = if date_only {
+        "Save"
+    } else if form.editing.is_some() {
         "Save session"
     } else {
         "Create session"
     };
     let buttons = kit::button::form_actions(
-        kit::Button::quiet("session-cancel", "Cancel")
-            .when_else(
-                form.editing.is_none(),
-                |button| button.line_start(),
-                |button| button.compact(),
-            )
-            .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel())),
+        kit::Button::quiet(
+            "session-cancel",
+            if form.editing.is_none() && form.changed {
+                "Discard draft"
+            } else {
+                "Cancel"
+            },
+        )
+        .when_else(
+            form.editing.is_none(),
+            |button| button.line_start(),
+            |button| button.compact(),
+        )
+        .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel())),
         kit::Button::primary("session-create", word)
-            .when(form.editing.is_some(), |button| {
-                button.compact().key_when("Ctrl+S", owns_save(root))
-            })
+            .when(date_only, |button| button.name("Save session"))
+            .when(form.editing.is_some(), |button| button.compact())
+            .key_when("Ctrl+S", owns_save(root))
             .blocked(form.reason)
             .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_create())),
     )
@@ -177,8 +195,15 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let error = form
         .error
         .map(|words| kit::Message::new(kit::Tone::Error, words));
-    let mut column = controls(cx).w(FORM_WIDTH).max_w_full();
-    if root.app.sessions.gv_editing_details() {
+    let mut column = controls(cx)
+        .when(!date_only, |form| form.w(FORM_WIDTH))
+        .when(form.editing.is_none(), |form| form.pl(S))
+        .max_w_full();
+    if date_only {
+        column = column
+            .child(buttons)
+            .children(kept.map(|line| line.pt(theme::XS)));
+    } else if root.app.sessions.gv_editing_details() {
         let line = kit::h_flex()
             .gap(S)
             .child(kit::secondary_text("#"))
@@ -190,7 +215,9 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                     .child(title.placeholder("Title (optional)")),
             )
             .child(buttons);
-        column = column.child(line);
+        column = column
+            .child(line)
+            .children(kept.map(|line| line.pt(theme::XS)));
     } else {
         let date = input(&key, FormField::Date, "Date", form.date, cx);
         let templates = root.app.sessions.gv_templates();
@@ -218,10 +245,10 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                     ),
             )
             .children(template.map(|template| kit::field("Template", None, None, template).pb(S)))
+            .children(kept.map(|line| line.pb(S)))
             .child(buttons);
     }
     column
-        .children(kept.map(|kept| kept.pt(theme::XS)))
         .children(error.map(|error| div().pt(S).child(error)))
         .into_any_element()
 }
@@ -239,19 +266,24 @@ pub(super) fn delete_dialog(
     } else {
         format!("the note of {}", ask.label)
     };
+    let stays = ask.stays();
     let (words, confirm) = if ask.to_trash() {
         (
-            format!(
-                "This moves {files} to the Trash. {} You can undo this.",
-                ask.stays()
-            ),
+            [
+                format!("This moves {files} to the Trash."),
+                stays,
+                "You can undo this.".to_owned(),
+            ]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
             "Delete session",
         )
     } else {
         (
             format!(
-                "This disk has no Trash, so this deletes {files} for good. You cannot undo this. {}",
-                ask.stays()
+                "This disk has no Trash, so this deletes {files} for good. You cannot undo this. {stays}"
             ),
             "Delete for good",
         )

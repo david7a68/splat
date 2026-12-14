@@ -15,7 +15,7 @@ use splat_party::members::{Draft, Field, Prompt, SAVE_OR_DISCARD};
 
 /// Both Add controls send the next keystroke to Name. A refused switch leaves the old form alone.
 pub(super) fn add(root: &mut SplatRoot) {
-    super::inventory::close(root);
+    root.pages.party.focus_inventory = false;
     let hand = &mut root.app.party.by_hand;
     hand.add();
     root.pages.party.focus_name = !hand.dirty();
@@ -39,7 +39,22 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     let draft = root.app.party.by_hand.form.clone()?;
     let key = form_key(&draft);
     let problem = draft.form.check_fields().err();
-    let state = state(&draft, problem.as_ref().map(|(_, words)| words.as_str()));
+    let state = state(
+        &root.app.party.by_hand,
+        &draft,
+        problem.as_ref().map(|(_, words)| words.as_str()),
+    );
+    let disk = draft
+        .of
+        .as_ref()
+        .filter(|_| state.file_changed())
+        .and_then(|(id, ..)| {
+            root.app
+                .party
+                .by_hand
+                .member(*id)
+                .map(|member| &member.form)
+        });
     let focus_name = std::mem::take(&mut root.pages.party.focus_name) && draft.of.is_none();
     let title = draft
         .of
@@ -79,14 +94,9 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
                 .child(kit::text::one_line(Type::Title, c.text, title.to_owned()))
                 .child(kit::secondary_text(kind)),
         )
-        // Marked as its list row is (`ByHand::unsaved`).
-        .when(
-            root.app.party.by_hand.unsaved() == Some(draft.of()),
-            |line| line.child(kit::unsaved_mark("party-hand-unsaved")),
-        )
         .when_some(draft.of.as_ref().map(|(id, ..)| *id), |line, id| {
             line.child(
-                kit::Button::quiet("party-hand-delete", "Delete")
+                kit::Button::quiet("party-hand-delete", "Delete character")
                     .name(format!("Delete {}", draft.saved.name))
                     .blocked(draft.dirty().then_some(SAVE_OR_DISCARD))
                     .on_click(kit::clicked(cx, move |root| {
@@ -118,7 +128,8 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
             format!("Save row: {}", status.word),
         ))
     });
-    if state.discard_shown() {
+    // The comparison is inline, so this row still owns Discard after a file change.
+    if draft.dirty() {
         row = row.child(kit::Button::quiet("party-hand-discard", "Discard").on_click(discard));
     } else if state.cancel_shown() {
         row = row.child(kit::Button::quiet("party-hand-cancel", "Cancel").on_click(cancel));
@@ -126,18 +137,26 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     // The reason has a line of its own under the row, which keeps its room in every state, so
     // the first edit moves nothing and the pane's narrow width never squeezes the row.
     let explaining = draft.error.is_some() || !matches!(draft.prompt, Prompt::None | Prompt::Stay);
-    let reason = if explaining {
+    let reason = if explaining || state.file_changed() {
         None
+    } else if let Some((_, words)) = problem.as_ref().filter(|_| draft.dirty()) {
+        Some(words.as_str())
     } else if draft.of.is_none() && problem.is_some() {
         Some("Name, level, armor class and maximum HP are required.")
-    } else if problem.is_some() || matches!(draft.prompt, Prompt::Stay) {
-        None
     } else {
-        state.row_reason()
+        None
     };
-    let reason = div()
-        .min_h(px(18.0))
-        .children(reason.map(|words| kit::secondary_text(words.to_owned())));
+    let reason = div().min_h(px(18.0)).children(reason.map(|words| {
+        kit::text(
+            Type::Small,
+            if draft.dirty() {
+                c.result.warning
+            } else {
+                c.muted
+            },
+            words.to_owned(),
+        )
+    }));
     let row = row.child(div().flex_1()).child(save);
     let text = |field: Field, caption: &'static str, width: Option<gpui::Pixels>| {
         let mut input = kit::TextField::new(
@@ -154,11 +173,17 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         if let Some(width) = width {
             input = input.width(width);
         }
-        let wrong = problem
-            .as_ref()
-            .filter(|(bad, _)| draft.dirty() && *bad == field && !explaining)
-            .map(|(_, words)| words.clone().into());
-        kit::field(caption, None, wrong, input)
+        let changed = disk.filter(|saved| {
+            saved.value(field) != draft.form.value(field)
+                || saved.value(field) != draft.saved.value(field)
+        });
+        kit::field(caption, None, None, input).children(changed.map(|saved| {
+            let value = saved.value(field);
+            kit::secondary_text(format!(
+                "On disk: {}",
+                if value.is_empty() { "empty" } else { value }
+            ))
+        }))
     };
     let number = px(72.0);
     let line = || kit::flex_row().gap(M).items_start();
@@ -170,7 +195,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
             .child(
                 line()
                     .child(text(Field::Level, "Level", Some(number)).flex_1().min_w_0())
-                    .child(div().flex_1().min_w(px(160.0)).child(text(
+                    .child(div().flex_grow(2.).flex_basis(M).min_w_0().child(text(
                         Field::Class,
                         "Class",
                         None,
@@ -199,8 +224,10 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
                             }),
                         ),
                     )
+                    .children(disk.filter(|saved| saved.guest != guest || saved.guest != draft.saved.guest).map(|saved|
+                        kit::secondary_text(if saved.guest { "On disk: Guest" } else { "On disk: Member" })))
                     .child(kit::help(
-                        "A guest plays today but is not a member of the campaign.",
+                        "A guest stays in the party and counts toward encounter budgets until you remove them.",
                     )),
             );
     let mut column = kit::v_flex()
@@ -213,6 +240,12 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         column = column.child(kit::Message::new(kit::Tone::Error, error.clone()));
     }
     column = match &draft.prompt {
+        Prompt::None if state.file_changed() && draft.error.is_none() => {
+            column.child(kit::Message::new(
+                kit::Tone::Warning,
+                "The note changed. Check the file before discarding your edits.",
+            ))
+        }
         Prompt::None => column,
         Prompt::Changed(words) if draft.error.as_ref() == Some(words) => column,
         Prompt::Stay if draft.error.is_some() => column,
@@ -299,7 +332,11 @@ pub(super) fn discarded(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<An
 }
 
 /// The form's save row, by the one rule of a save row.
-fn state<'a>(draft: &Draft, problem: Option<&'a str>) -> DraftState<'a> {
+fn state<'a>(
+    hand: &splat_party::members::ByHand,
+    draft: &Draft,
+    problem: Option<&'a str>,
+) -> DraftState<'a> {
     let new = draft.of.is_none();
     let mut state = DraftState::new(
         if new {
@@ -317,6 +354,9 @@ fn state<'a>(draft: &Draft, problem: Option<&'a str>) -> DraftState<'a> {
         } else {
             Diagnosis::refused(problem)
         });
+    }
+    if hand.changed_on_disk(draft) {
+        state = state.changed_on_disk();
     }
     if draft.error.is_some() {
         state = state.not_saved();
@@ -337,7 +377,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         return;
     };
     let problem = draft.form.problem();
-    if state(draft, problem.as_deref()).can_save() {
+    if state(&party.by_hand, draft, problem.as_deref()).can_save() {
         party.save_character();
         cx.notify();
     }

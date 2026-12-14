@@ -12,11 +12,12 @@ use gpui::{
 };
 use std::sync::Arc;
 
-pub(super) const SEARCH_HINT: &str = "Name or text…";
+pub(super) const SEARCH_HINT: &str = "Search the Library…";
 
 /// The scope drop-down (`Library::scope_menu`): what the catalogue shows. Choosing here never
 /// changes the active campaign.
 fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    use crate::library::{Scope, scope_name};
     let (choices, chosen, group) = root.app.library.scope_choices(&root.app.campaigns);
     kit::Dropdown::keyed(
         "library-scope",
@@ -25,8 +26,11 @@ fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement
         Some(chosen),
     )
     .group_at(group)
-    .trigger_label(crate::library::Scope::Uses, "Available here")
-    .trigger_label(crate::library::Scope::Campaign, "Campaign only")
+    .trigger_label(Scope::Uses, scope_name(&root.app.campaigns, Scope::Uses))
+    .trigger_label(
+        Scope::Campaign,
+        scope_name(&root.app.campaigns, Scope::Campaign),
+    )
     .one_line()
     .on_select(kit::on_edit(cx, |root, scope: &crate::library::Scope| {
         root.app.library.choose_scope(*scope)
@@ -351,10 +355,37 @@ pub(super) fn entries_column(
         "Search the Library",
         SEARCH_HINT,
         cx,
-        |root, words| root.app.library.set_search(words),
+        |root, words| {
+            root.pages.library.find_after_open = None;
+            root.app.library.set_search(words);
+        },
     )
+    .on_enter(super::act(cx, |root, _, cx| {
+        // When no row has the keyboard, Enter accepts the list's preview.
+        if let Some(entry) = super::reading(root) {
+            root.app.library.use_reader();
+            root.pages.library.find_after_open = Some(entry);
+            cx.notify();
+        }
+    }))
     .clearable("library-search-clear", "Clear");
-    column = column.child(keys.field(field, cx));
+    column = column.child(keys.field(field, cx).on_action(cx.listener(
+        |root, _: &kit::find::Find, window, cx| {
+            if root
+                .pages
+                .library
+                .find_after_open
+                .take()
+                .is_some_and(|entry| Some(entry) == super::reading(root))
+                && !root.modal_open(window, cx)
+            {
+                root.pages.library.find.open(window, cx);
+                cx.notify();
+            } else {
+                cx.propagate();
+            }
+        },
+    )));
     if compact && list.about.is_some() {
         column = column.child(sections_list(root, list, false, window, cx));
     }
@@ -567,9 +598,15 @@ fn entry_keys(root: &mut SplatRoot, list: &ListView) -> kit::Keys<SplatRoot> {
         list.rows,
         10,
         |root: &mut SplatRoot| &mut root.pages.library.keys,
-        |root: &mut SplatRoot, row, _, cx| {
+        |root: &mut SplatRoot, row, window, cx| {
             if let Some(entry) = root.app.library.entry_row(row, None) {
                 root.app.library.press_entry(entry.note);
+                root.pages.library.find_after_open =
+                    if !root.pages.library.keys.focused(window) && !root.app.library.dirty() {
+                        super::reading(root)
+                    } else {
+                        None
+                    };
                 cx.notify();
             }
         },
@@ -579,6 +616,7 @@ fn entry_keys(root: &mut SplatRoot, list: &ListView) -> kit::Keys<SplatRoot> {
         |root: &mut SplatRoot| std::rc::Rc::new(EntryIds(root.app.library.list_rows())),
         entry_commands,
     )
+    .row_menus(|_| true)
 }
 
 /// What an entry's row does from its keys and its menu: the one list of its commands, so a new
@@ -588,6 +626,9 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
         return Vec::new();
     };
     let mut commands = entry_links(root, id);
+    if commands.is_empty() {
+        commands.push(kit::RowCommand::unavailable_link());
+    }
     if let Some(revision) = root.app.library.delete_version(row) {
         commands.push(
             kit::RowCommand::keyed(
@@ -627,12 +668,6 @@ fn entry_links(root: &SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     };
     let link = link.text().to_owned();
     let owner = SharedString::from(id.to_owned());
-    let entry = &index.items[position].entry;
-    let to = crate::lookup::card::Destination::Object {
-        id: entry.id,
-        path: entry.path.clone(),
-        heading: None,
-    };
     vec![
         kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
@@ -648,7 +683,7 @@ fn entry_links(root: &SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             kit::RowAction::Beside,
             "Open in Lookup",
             move |root: &mut SplatRoot, _, cx| {
-                root.app.open_destination_in_lookup(&to);
+                root.app.open_library_file(&file);
                 cx.notify();
             },
         ),

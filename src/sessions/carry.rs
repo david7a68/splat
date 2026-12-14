@@ -884,7 +884,7 @@ impl Sessions {
 
     /// What `Carry over` would add now, as its hover says it, or why it is blocked. Read again
     /// only when the note's words change.
-    pub(super) fn carry_offer(&mut self) -> Option<Result<(usize, String), String>> {
+    pub(super) fn carry_offer(&mut self) -> Option<Result<(String, String), String>> {
         let revision = self.draft.as_ref().map(crate::sessions::Draft::revision)?;
         let (_, Some(last)) = self.last_time.as_mut()? else {
             return None;
@@ -902,7 +902,17 @@ impl Sessions {
         }
         match (source, last.offer.as_ref()) {
             (Err(words), _) => Some(Err(words.clone())),
-            (Ok(_), Some((_, Some(offer)))) => Some(Ok((offer.count(), offer.hover()))),
+            (Ok(_), Some((_, Some(offer)))) => {
+                let mut summary = offer.listed("recap");
+                if offer.recap == Recap::Swap {
+                    summary = if summary.is_empty() {
+                        "recap link".into()
+                    } else {
+                        format!("recap link, {summary}")
+                    };
+                }
+                Some(Ok((summary, offer.hover())))
+            }
             _ => None,
         }
     }

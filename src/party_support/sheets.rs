@@ -40,7 +40,7 @@ pub struct Party {
     pub by_hand: crate::members::ByHand,
     /// The fight (its run) that gave each member's value in tonight's values, as the app last
     /// built them (`drop_rested`).
-    tonight_from: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
+    tonight_from: std::collections::BTreeMap<uuid::Uuid, (uuid::Uuid, String)>,
     /// Members whose sheet took a long rest, with the fight whose value
     /// the rest replaced (`long_rest_taken`).
     rested: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
@@ -137,7 +137,7 @@ impl Party {
             return;
         };
         let splat_id = record.definition.splat_id;
-        if let Some(run) = self.tonight_from.get(&splat_id) {
+        if let Some((run, _)) = self.tonight_from.get(&splat_id) {
             self.rested.insert(splat_id, *run);
         }
     }
@@ -155,13 +155,35 @@ impl Party {
     pub fn drop_rested(
         &mut self,
         carry: &mut Carry,
-        from: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
+        from: std::collections::BTreeMap<uuid::Uuid, (uuid::Uuid, String)>,
     ) {
         carry.values.retain(|id, _| {
             from.get(id)
-                .is_none_or(|run| self.rested.get(id) != Some(run))
+                .is_none_or(|(run, _)| self.rested.get(id) != Some(run))
         });
+        let mut fights = carry.values.keys().filter_map(|id| from.get(id));
+        if let Some((run, name)) = fights.next() {
+            carry.from = if fights.any(|(other, _)| other != run) {
+                "several fights".to_owned()
+            } else {
+                name.clone()
+            };
+        }
         self.tonight_from = from;
+    }
+
+    /// A sheet may have missed the latest fight, or taken a rest since it.
+    pub fn hp_source(&self, id: uuid::Uuid, max_hp: Option<i64>) -> Option<&str> {
+        let carry = self.tonight.as_ref()?;
+        match self.session_hp(id, max_hp)?.2 {
+            HpFrom::Tonight => Some(
+                self.tonight_from
+                    .get(&id)
+                    .map_or(&carry.from, |(_, name)| name),
+            ),
+            HpFrom::LongRest => Some("the long rest"),
+            _ => None,
+        }
     }
 
     pub fn connected(&self) -> bool {
@@ -275,6 +297,10 @@ impl Party {
                         |row| row.conditions.clone(),
                     ),
                     hp_from,
+                    fight_name: record
+                        .filter(|_| hp_from == HpFrom::Tonight)
+                        .and_then(|r| self.hp_source(r.definition.splat_id, r.stat("max_hp")))
+                        .map(str::to_owned),
                 }
             })
             .chain(self.by_hand.members().iter().map(|member| {
@@ -305,6 +331,10 @@ impl Party {
                     spell_dc: None,
                     conditions: in_run.map_or_else(Vec::new, |row| row.conditions.clone()),
                     hp_from,
+                    fight_name: (hp_from == HpFrom::Tonight)
+                        .then(|| self.hp_source(member.id, facts.max_hp))
+                        .flatten()
+                        .map(str::to_owned),
                 }
             }))
             .collect::<Vec<_>>();
@@ -329,11 +359,15 @@ impl Party {
             && glances
                 .iter()
                 .any(|g| !g.by_hand || g.hp_from != HpFrom::Sheet);
+        let mut fights = glances.iter().filter_map(|g| g.fight_name.as_deref());
+        let first = fights.next();
+        let different_fights = fights.any(|name| Some(name) != first);
         if varied
+            || different_fights
             || has(HpFrom::LongRest)
             || (strongest == Some(HpFrom::Fight) && has(HpFrom::Tonight))
         {
-            let mixed = mixed || varied;
+            let mixed = mixed || varied || different_fights;
             return crate::party_bar::Source {
                 icon: if mixed {
                     icons::PARTY
@@ -371,9 +405,12 @@ impl Party {
             return crate::party_bar::Source {
                 icon: icons::ENCOUNTERS,
                 word: if mixed {
-                    format!("After {}, else as each sheet says", carry.from)
+                    format!(
+                        "After {}, else as each sheet says",
+                        first.unwrap_or(&carry.from)
+                    )
                 } else {
-                    format!("After {}", carry.from)
+                    format!("After {}", first.unwrap_or(&carry.from))
                 },
                 short: if mixed {
                     "Fights and sheets"
@@ -753,11 +790,43 @@ pub fn overview_death_saves(record: &EntitySnapshot, live: Option<&LiveValues>) 
     ))
 }
 
-pub type SheetEntry = (String, String, String, Option<u64>);
+pub type SheetEntry = (String, String, String, Option<u64>, Option<Preparation>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Preparation {
+    Prepared,
+    Always,
+    Unprepared,
+    Unknown,
+}
+
+impl Preparation {
+    fn of(spell: &Value) -> Self {
+        if spell["alwaysPrepared"] == true {
+            Self::Always
+        } else {
+            match spell["prepared"].as_bool() {
+                Some(true) => Self::Prepared,
+                Some(false) => Self::Unprepared,
+                None => Self::Unknown,
+            }
+        }
+    }
+
+    pub fn matches(search: &str, state: Option<Self>) -> Option<bool> {
+        match search.trim() {
+            "prepared" => Some(matches!(state, Some(Self::Prepared | Self::Always))),
+            "always prepared" => Some(state == Some(Self::Always)),
+            "not prepared" | "unprepared" => Some(state == Some(Self::Unprepared)),
+            "unknown" | "preparation unknown" => Some(state == Some(Self::Unknown)),
+            _ => None,
+        }
+    }
+}
 
 pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
     let d = &record.source.raw;
-    let mut entries: Vec<(String, String, String, Option<u64>)> = Vec::new();
+    let mut entries = Vec::<SheetEntry>::new();
     let mut add = |v: &Value, source: &str| {
         let def = if v["definition"].is_object() {
             &v["definition"]
@@ -777,6 +846,7 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
             "feat" => "Feat",
             other => other,
         };
+        let preparation = (page == 2 && def["level"] != 0).then(|| Preparation::of(v));
         let meta = match page {
             3 => format!(
                 "Qty {} · {}{}",
@@ -792,16 +862,12 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
                     ""
                 }
             ),
-            2 if def["level"].as_u64().is_some_and(|level| level > 0) => {
-                if v["alwaysPrepared"] == true {
-                    "Always prepared".into()
-                } else if v["prepared"] == false {
-                    "Not prepared".into()
-                } else {
-                    String::new()
-                }
-            }
-            2 => String::new(),
+            2 => match preparation {
+                Some(Preparation::Always) => "Always prepared".into(),
+                Some(Preparation::Unprepared) => "Not prepared".into(),
+                Some(Preparation::Unknown) => "Preparation unknown".into(),
+                _ => String::new(),
+            },
             _ => source.into(),
         };
         let mut extra = Vec::new();
@@ -848,6 +914,7 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
             extra.join(" · "),
             splat::character::description_text(desc),
             def["level"].as_u64(),
+            preparation,
         ));
     };
     match page {
@@ -903,7 +970,13 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
     if page == 4
         && let (_, Some((_, feature))) = splat::character::profile::background(d)
     {
-        entries.push((feature.name, "Background".into(), feature.description, None));
+        entries.push((
+            feature.name,
+            "Background".into(),
+            feature.description,
+            None,
+            None,
+        ));
     }
     entries.sort_by(|a, b| {
         if page == 2 {
@@ -1218,7 +1291,13 @@ mod tests {
         // Mira took a long rest on her sheet after the bridge fight.
         party.rested.insert(mira, bridge);
         let mut carry = tonight(BTreeMap::from([(mira, (5, 0)), (ash, (9, 0))]));
-        party.drop_rested(&mut carry, BTreeMap::from([(mira, bridge), (ash, bridge)]));
+        party.drop_rested(
+            &mut carry,
+            BTreeMap::from([
+                (mira, (bridge, "Bridge".to_owned())),
+                (ash, (bridge, "Bridge".to_owned())),
+            ]),
+        );
         assert_eq!(
             carry.values,
             BTreeMap::from([(ash, (9, 0))]),
@@ -1226,7 +1305,21 @@ mod tests {
         );
         // The shrine fight gives her a value, the same one by chance: it counts.
         let mut carry = tonight(BTreeMap::from([(mira, (5, 0)), (ash, (9, 0))]));
-        party.drop_rested(&mut carry, BTreeMap::from([(mira, shrine), (ash, bridge)]));
+        party.drop_rested(
+            &mut carry,
+            BTreeMap::from([
+                (mira, (shrine, "Shrine".to_owned())),
+                (ash, (bridge, "Bridge".to_owned())),
+            ]),
+        );
+        assert_eq!(carry.from, "several fights");
+        party.tonight.revise(|tonight| {
+            *tonight = Some(carry.clone());
+            crate::design::memo::Changed::Yes
+        });
+        assert_eq!(party.hp_source(mira, None), Some("Shrine"));
+        assert_eq!(party.hp_source(ash, None), Some("Bridge"));
+        assert_eq!(party.hp_source(Uuid::from_u128(3), Some(8)), None);
         assert_eq!(
             carry.values.get(&mira),
             Some(&(5, 0)),

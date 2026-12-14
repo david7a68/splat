@@ -461,7 +461,11 @@ pub(super) enum RefusalPlace {
 #[derive(Clone)]
 pub(super) enum MemberUndo {
     /// A count above one means Add increased the last unchanged member.
-    Added { member: MemberDraft, name: String },
+    Added {
+        member: MemberDraft,
+        name: String,
+        whole: bool,
+    },
     /// `Use` on a member this campaign could not find: its creature before and after.
     Replaced(Replaced),
     /// A removed member, at its place.
@@ -481,12 +485,24 @@ impl MemberUndo {
     }
 
     /// The result's words.
-    pub(super) fn words(&self) -> String {
+    pub(super) fn words(&self, group: &str) -> String {
+        let destination = if group.trim().is_empty() {
+            String::new()
+        } else {
+            format!(" to {group}")
+        };
         match self {
-            Self::Added { member, name } if member.count > 1 => {
-                format!("Added “{name}”. Count is now {}.", member.count)
+            Self::Added {
+                member,
+                name,
+                whole: false,
+            } if member.count > 1 => {
+                format!(
+                    "Added “{name}”{destination}. Count is now {}.",
+                    member.count
+                )
             }
-            Self::Added { name, .. } => format!("Added “{name}”."),
+            Self::Added { name, .. } => format!("Added “{name}”{destination}."),
             Self::Replaced(result) => result.words.clone(),
             Self::Removed { name, .. } => format!("Removed “{name}”."),
         }
@@ -618,7 +634,7 @@ impl GroupDraft {
         }
         let setup: GroupSetup =
             serde_yaml_ng::from_value(entry.fields["splat_encounter_group"].clone())
-                .map_err(|e| format!("{path} needs repair in Library → Campaign entries: {e}"))?;
+                .map_err(|e| format!("{path} needs repair in Library → Campaign only: {e}"))?;
         let notes = splat::content::list_formats::prose(&entry);
         Ok(Self {
             recovery: Default::default(),
@@ -710,9 +726,9 @@ impl GroupDraft {
         self.members_saved = None;
         self.touch();
         match undo {
-            MemberUndo::Added { member, .. } => {
+            MemberUndo::Added { member, whole, .. } => {
                 let at = self.added_member(member).ok_or(())?;
-                if member.count == 1 {
+                if *whole || member.count == 1 {
                     self.setup.members.remove(at);
                 } else {
                     self.setup.members[at].count -= 1;
@@ -807,6 +823,7 @@ impl GroupDraft {
             None => self.add_as(id, how),
         }
         self.member_new.push(MemberUndo::Added {
+            whole: false,
             member: self.setup.members.last().expect("added member").clone(),
             name: name.to_owned(),
         });
@@ -1313,6 +1330,7 @@ pub(super) fn load(snapshot: &Snapshot, campaign: Uuid) -> Vec<Arc<RunGroup>> {
 /// an encounter's groups are a look-up.
 #[derive(Default)]
 pub(super) struct GroupList {
+    by_id: std::collections::HashMap<Uuid, usize>,
     rows: Arc<Vec<Arc<RunGroup>>>,
     /// The groups for any encounter: they name none.
     for_any: Vec<usize>,
@@ -1327,6 +1345,7 @@ impl GroupList {
         splat_session_records::walks::walked(rows.len());
         let mut list = Self::default();
         for (at, group) in rows.iter().enumerate() {
+            list.by_id.insert(group.id, at);
             match group.encounter {
                 None => list.for_any.push(at),
                 Some(encounter) => {
@@ -1339,6 +1358,10 @@ impl GroupList {
         }
         list.rows = Arc::new(rows);
         list
+    }
+
+    pub(super) fn by_id(&self, id: Uuid) -> Option<&RunGroup> {
+        self.rows.get(*self.by_id.get(&id)?).map(Arc::as_ref)
     }
 
     /// The groups as one shared list, for a run's reads.
@@ -1623,6 +1646,11 @@ pub(super) struct Shown {
     print: splat_campaign::file_batch::Print,
 }
 impl Shown {
+    /// A menu can outlive both the selected row and the file it showed.
+    pub(super) fn matches(&self, id: Uuid, text: &str) -> bool {
+        self.id == id && self.print == splat_campaign::file_batch::Print::of(text.as_bytes())
+    }
+
     /// The row at `path` in the snapshot's groups or fights. `None` when the list holds no such
     /// row or no print for it.
     pub(super) fn of(snapshot: &Snapshot, path: &str) -> Option<Self> {
@@ -2162,6 +2190,7 @@ pub struct GroupView {
 /// A change to a group's member from its row.
 #[derive(Clone, Copy, Debug)]
 pub enum MemberAct {
+    Duplicate(usize),
     Up(usize),
     Down(usize),
     Remove(usize),
@@ -2315,6 +2344,15 @@ impl Encounters {
         let kinds = self.kept_results(false);
         self.drop_line(super::model::Roster::Group, messages);
         self.member_lines(messages, frame, root, self.group_draft.iter());
+        if let Some(draft) = &self.group_draft {
+            let owner = super::KeptOwner {
+                root: root.to_owned(),
+                kind: super::KeptResult::Duplicated(super::Removal(draft.id())),
+            };
+            if let Some(shown) = self.removals.get(&owner) {
+                messages.kept(shown.outcome(frame, |_| self.kept_outcome(owner.kind)));
+            }
+        }
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
         }
@@ -2446,6 +2484,7 @@ mod tests {
                 format!("{groups}/Patrol.md"),
                 "standalone groups follow Campaign.md"
             );
+            let fight_id = fight.id;
             let mut editor = Encounters {
                 active: Some(campaign.clone()),
                 draft: Some(fight),
@@ -2462,7 +2501,29 @@ mod tests {
                 "campaign, creature, encounter, two groups and run"
             );
             editor.refresh_now(&campaign, &[]);
-            editor.duplicate(&campaign, &crate::campaigns::Campaigns::default(), &path);
+            let campaigns = crate::campaigns::Campaigns::default();
+            // A sync replaces the group while its menu is open. The old action must
+            // refuse both before and after the list reads the replacement.
+            let file = root.join(&group.path);
+            let original = fs::read_to_string(&file).unwrap();
+            let new_id = Uuid::new_v4();
+            let replacement = original.replace(&group.id.to_string(), &new_id.to_string());
+            fs::write(&file, &replacement).unwrap();
+            for refresh in [false, true] {
+                if refresh {
+                    editor.refresh_now(&campaign, &[]);
+                    assert!(editor.group_name(new_id).is_some());
+                }
+                editor.duplicate(&campaign, &campaigns, group.id, &group.path);
+                assert_eq!(
+                    editor.error_text(),
+                    Some("The note changed on disk. Nothing was copied.")
+                );
+                assert!(!root.join(groups).join("Patrol copy.md").exists());
+            }
+            fs::write(&file, original).unwrap();
+            editor.refresh_now(&campaign, &[]);
+            editor.duplicate(&campaign, &campaigns, fight_id, &path);
             assert!(
                 root.join(encounters).join("Ambush copy.md").is_file(),
                 "duplicates use the configured folder"

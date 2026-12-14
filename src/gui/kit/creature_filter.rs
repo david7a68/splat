@@ -79,6 +79,7 @@ pub struct FilterBar {
     filter: Filter,
     choices: Option<Arc<Choices>>,
     beside: Option<AnyElement>,
+    below: Option<AnyElement>,
     /// The facts the menu offers, of those `choices` has: every fact unless `facts` says.
     facts: &'static [Facet],
     /// What the bar finds, in its name and empty menu: `creatures` unless `entries` says.
@@ -103,6 +104,7 @@ impl FilterBar {
             filter: filter.clone(),
             choices,
             beside: None,
+            below: None,
             facts: &Facet::ALL,
             entries: "creatures",
             on_change: None,
@@ -119,6 +121,12 @@ impl FilterBar {
     /// Keep these controls beside Filter, above any removable chips.
     pub fn beside(mut self, controls: impl IntoElement) -> Self {
         self.beside = Some(controls.into_any_element());
+        self
+    }
+
+    /// Keep feedback about the open note beside the removable chips.
+    pub fn below(mut self, status: impl IntoElement) -> Self {
+        self.below = Some(status.into_any_element());
         self
     }
 
@@ -215,11 +223,17 @@ impl RenderOnce for FilterBar {
             }
             None => div().into_any_element(),
         };
+        let trigger = if self.beside.is_some() {
+            trigger.reserve_label(format!("Filter (99) {}", icons::DOWN))
+        } else {
+            trigger
+        };
         let trigger = Popover::new(Self::menu_id(&self.id), trigger, menu);
         let (top, mut bar) = if let Some(controls) = self.beside {
+            // Count changes must not shift the controls beside this button.
             (
                 Some(wrapping_row().gap(XS).child(trigger).child(controls)),
-                wrapping_row().gap(S),
+                wrapping_row().min_h(Density::Scan.control()).gap(XS),
             )
         } else {
             (None, wrapping_row().gap(S).child(trigger))
@@ -255,10 +269,7 @@ impl RenderOnce for FilterBar {
             );
         }
         match top {
-            Some(top) => v_flex()
-                .gap(XS)
-                .child(top)
-                .when(count > 0, |column| column.child(bar)),
+            Some(top) => v_flex().gap(XS).child(top).child(bar.children(self.below)),
             None => bar,
         }
     }

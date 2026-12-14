@@ -207,6 +207,7 @@ pub struct SplatRoot {
     pub(crate) cards: kit::link_card::Owner,
     /// The files a partial Save and close managed to save, until the prompt ends.
     close_saved: Vec<String>,
+    copied_draft: Option<kit::Copied<String>>,
     /// A failed window-state write waits before it retries. An idle frame does no I/O.
     state_retry: Option<StateRetry>,
     /// This window's Back and Forward (`places`), for the session of the app only.
@@ -217,7 +218,8 @@ pub struct SplatRoot {
     title: String,
     /// The `Report a problem` button this window last pressed (`keys::report_section`): its
     /// result shows beside that button until Keys opens again or the page changes.
-    reported: Option<(&'static str, keys::Report)>,
+    reported: Option<&'static str>,
+    copied_system: Option<kit::Copied<&'static str>>,
     /// The focused editor when the Keys panel opened, before the panel took focus.
     keys_for_note: bool,
     file_warning: Option<file::Warning>,
@@ -248,11 +250,13 @@ impl SplatRoot {
             focus,
             cards: Default::default(),
             close_saved: Vec::new(),
+            copied_draft: None,
             state_retry: None,
             places: Default::default(),
             windows: saved.windows.clone(),
             title: String::new(),
             reported: None,
+            copied_system: None,
             keys_for_note: false,
             file_warning: None,
             #[cfg(test)]
@@ -266,6 +270,8 @@ impl SplatRoot {
         };
         kit::edge::restore_column_widths(saved.column_widths, cx);
         window.focus(&root.focus, cx);
+        root.pages.settings.focus_name = root.app.campaigns.all().is_empty()
+            && (root.app.page.needs_campaign() || root.app.page == Page::Settings);
         // Before the pages' own interceptors, so the root sees a key before they act on it.
         root._keys = root.watch_keys(window, cx);
         pages::init(&mut root, window, cx);
@@ -322,7 +328,8 @@ impl SplatRoot {
             }
             // An open find bar's Escape closes it (`kit::find`); an open link picker's too
             // (`kit::NoteEditor`, which takes it itself).
-            if kit::find::bar_has_keyboard(window)
+            if kit::field::clears_on_escape(window)
+                || kit::find::bar_has_keyboard(window)
                 || kit::note_editor::link_picker_has_keyboard(window)
             {
                 return;
@@ -494,6 +501,7 @@ impl SplatRoot {
         }
         self.app.page = page;
         self.reported = None;
+        self.copied_system = None;
         cx.notify();
     }
 
@@ -504,6 +512,14 @@ impl SplatRoot {
         let Self { app, ctx, .. } = self;
         ctx.begin_pass();
         let applied = app.campaign_content.tick(ctx, &app.campaigns);
+        // A restart can open the Library or Copy before Packages has read its local draft.
+        let selection_draft = app.campaign_content.selection_draft().or_else(|| {
+            app.recovery
+                .drafts_mut()
+                .filter(|drafts| drafts.is_pending(splat_content::recovery::key::PACKAGE_CHOICES))
+                .and_then(|drafts| drafts.campaign())
+        });
+        app.campaigns.set_selection_draft(selection_draft);
         let (epoch, session) = app.poll_background(ctx);
         let modal = app.window_dialog_open();
         app.sync_party(ctx, epoch, session.clone());
@@ -832,6 +848,9 @@ impl SplatRoot {
     /// A raised layer owns Escape. Give the page's active edit the next step. Otherwise the
     /// panel may close, unless its own editor, a form or the run footer has a step to leave.
     fn take_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if kit::field::clears_on_escape(window) {
+            return false;
+        }
         if kit::menu::escape_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
             cx.notify();
             return true;
@@ -881,6 +900,11 @@ impl SplatRoot {
             }
             false
         } else {
+            if app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
+                app.lookup.reader.drop_choice();
+                cx.notify();
+                return true;
+            }
             app.lookup.reader.takes_escape()
         };
         // Lookup in its tile is not closed by Escape: a tile stays.
@@ -1022,37 +1046,25 @@ impl SplatRoot {
         self.show_page(Page::Settings, cx);
     }
 
-    /// The Settings page: its header and tabs are the shell's; Touchpad is the shell's own tab
-    /// (the shell owns the touchpad speed); the other tabs are the Settings page area's.
+    /// Settings shares the shell’s page header and tab keys.
     fn settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = match self.app.settings_tab {
             SettingsTab::Account => 0,
             SettingsTab::Recording => 1,
-            SettingsTab::Touchpad => 2,
         };
         let tabs = kit::Segmented::new(
             "settings-tabs",
-            [
-                "Campaigns and account",
-                "Recording and processing",
-                "Touchpad",
-            ],
+            [SettingsTab::Account, SettingsTab::Recording].map(SettingsTab::label),
             tab,
         )
         .on_select(crate::gui::kit::on_edit(cx, |root, index: &usize| {
             root.app.settings_tab = match index {
                 0 => SettingsTab::Account,
-                1 => SettingsTab::Recording,
-                _ => SettingsTab::Touchpad,
+                _ => SettingsTab::Recording,
             };
-            root.app.processing.look_again();
         }));
         let body = match self.app.settings_tab {
             // Each tab is a pane, whose body scrolls (`kit::Pane`).
-            SettingsTab::Touchpad => kit::Pane::new("settings-touchpad")
-                .flush()
-                .child(self.touchpad_tab(cx))
-                .into_any_element(),
             SettingsTab::Recording => pages::settings::render_recording(self, window, cx),
             SettingsTab::Account => pages::settings::render_account(self, window, cx),
         };
@@ -1065,8 +1077,8 @@ impl SplatRoot {
             .into_any_element()
     }
 
-    /// Settings → Touchpad: the scrolling speed of this computer's touchpad.
-    fn touchpad_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// This computer’s touchpad speed and a place to try the change.
+    fn touchpad_control(&self, cx: &mut Context<Self>) -> AnyElement {
         let choice = kit::Dropdown::keyed(
             "touchpad-speed",
             "Scrolling speed",
@@ -1084,7 +1096,6 @@ impl SplatRoot {
             (1..=50).map(|n| kit::secondary_text(format!("Sample row {n}")).py(theme::XS)),
         );
         v_flex()
-            .child(kit::group_heading("Touchpad", 0, false))
             .child(kit::field(
                 "Scrolling speed",
                 // The one setting that does not wait for a Save: the DM feels it while scrolling.
@@ -1109,10 +1120,10 @@ impl SplatRoot {
             .into_any_element()
     }
 
-    /// The Campaign page: its header (`Open in Library`) and tabs are the
+    /// The Campaign page: its header (`Open campaign entries`) and tabs are the
     /// shell's; each tab's body is the Campaigns page area's.
     fn campaign_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let entries = kit::Button::quiet("campaign-entries", "Open in Library")
+        let entries = kit::Button::quiet("campaign-entries", "Open campaign entries")
             .icon(icons::DOCUMENT)
             .hint("This campaign’s own entries, in the Library")
             .on_click(cx.listener(|root, _, _, cx| {
@@ -1126,7 +1137,12 @@ impl SplatRoot {
         };
         let tabs = kit::Segmented::new(
             "campaign-tabs",
-            ["Packages", "Rules and runs", "Link and folder"],
+            [
+                CampaignTab::Packages,
+                CampaignTab::RunSettings,
+                CampaignTab::Link,
+            ]
+            .map(CampaignTab::label),
             tab,
         )
         .on_select(crate::gui::kit::on_edit(cx, |root, index: &usize| {
@@ -1142,15 +1158,14 @@ impl SplatRoot {
             CampaignTab::Link => pages::campaigns::render_link(self, window, cx),
         };
         // Preparing Packages refreshes its counts after an edit or a load.
-        let context = (self.app.campaign_tab() == CampaignTab::Packages)
-            .then(|| self.app.campaign_content.context().into());
+        let mut actions = vec![entries.into_any_element()];
+        if self.app.campaign_tab() == CampaignTab::Packages {
+            actions
+                .push(kit::secondary_text(self.app.campaign_content.context()).into_any_element());
+        }
         kit::tabs::scope(v_flex(), "campaign-tabs")
             .size_full()
-            .child(kit::page_header(
-                "Campaign",
-                context,
-                vec![entries.into_any_element()],
-            ))
+            .child(kit::page_header("Campaign", None, actions))
             .child(tabs)
             .child(kit::gap(theme::XS))
             .child(div().flex_1().min_h_0().child(body))

@@ -1076,16 +1076,49 @@ struct KeptLink {
 /// view hides, a press of a fold control, and the bytes whose folds must open.
 #[derive(Clone)]
 pub(crate) struct HeadingFolds {
+    pub owner: splat_content_ui::note_editor::folds::FoldOwner,
     /// The sections this view hides, in order, by their heading line's start and their words
     /// (bytes of the source; outermost only, apart).
     pub hidden: HiddenSections,
     pub on_press: OnHeadingFold,
-    /// The find's matches or a jump's target in hidden rows: the folds that hold these bytes
+    /// A jump's target in hidden rows: the folds that hold these bytes
     /// open after the frame.
     pub on_open: OnOpenFolds,
 }
 
 impl HeadingFolds {
+    /// A Find reveal lasts only as long as this match is current. Keep the
+    /// owner's folds intact and recompute the outermost hidden rows once.
+    fn show_match(
+        &mut self,
+        at: usize,
+        drawn: Range<usize>,
+        kept: &Entity<Prepared>,
+        cx: &mut App,
+    ) {
+        if !self.hides(at) {
+            return;
+        }
+        let key = self.hidden.revision();
+        if let Some((revision, anchor, hidden)) = &kept.read(cx).found_hidden
+            && (*revision, *anchor) == (key, at)
+        {
+            self.hidden = hidden.clone();
+            return;
+        }
+        let ranges = self.owner.read(|folds| {
+            folds
+                .hidden_except(&drawn, Some(at))
+                .into_iter()
+                .map(|fold| (fold.line.start, fold.body.clone()))
+                .collect()
+        });
+        self.hidden = Rc::new(crate::design::memo::Revised::new(ranges));
+        kept.update(cx, |kept, _| {
+            kept.found_hidden = Some((key, at, self.hidden.clone()))
+        });
+    }
+
     fn hides(&self, at: usize) -> bool {
         let after = self.hidden.partition_point(|(_, body)| body.start <= at);
         self.hidden[..after]
@@ -1098,6 +1131,7 @@ impl HeadingFolds {
     pub(crate) fn reader(snapshot: Snapshot, hidden: HiddenSections) -> Self {
         let press = snapshot.clone();
         Self {
+            owner: snapshot.folds.clone(),
             hidden,
             on_press: Rc::new(move |line, open, _, _| {
                 press.folds.update(|folds| {
@@ -1211,8 +1245,8 @@ struct Prepared {
         ),
         placed::Hidden,
     )>,
-    /// The matches and the hidden sections whose matches in hidden rows were last asked open.
-    found_hidden: Option<(crate::design::memo::Revision, crate::design::memo::Revision)>,
+    /// The current match's temporary opening, for this revision of hidden sections.
+    found_hidden: Option<(crate::design::memo::Revision, usize, HiddenSections)>,
     /// The state of each embed's reader, by its element id (`Part::Embed`): owned here, so the
     /// embed's matches are found while it is not drawn, and dropped with the embed.
     embedded: HashMap<ElementId, Entity<Prepared>>,
@@ -1670,14 +1704,11 @@ enum FindPart {
 impl Markdown {
     /// The rows the sections this view hides take (`HeadingFolds::hidden`), given to the
     /// heights: found again only for other blocks or other hidden sections, by two searches
-    /// per section. Matches in the document or in one of its embedded notes
-    /// open the enclosing sections after the frame.
+    /// per section.
     fn hidden_rows(
         &self,
         kept: &Entity<Prepared>,
         rows: &Rc<Vec<Row>>,
-        matches: Option<(&super::find::Found, &[FindPart])>,
-        window: &mut Window,
         cx: &mut App,
     ) -> placed::Hidden {
         let Some(folds) = &self.heading_folds else {
@@ -1710,34 +1741,6 @@ impl Markdown {
             }
         });
         kept.read(cx).heights.borrow_mut().hide(hidden.clone());
-        if let Some((found, parts)) = matches
-            && !folds.hidden.is_empty()
-        {
-            let mut inside = Vec::new();
-            let now = (found.revision(), folds.hidden.revision());
-            if kept.read(cx).found_hidden != Some(now) {
-                kept.update(cx, |kept, _| kept.found_hidden = Some(now));
-                inside.extend(
-                    found
-                        .iter()
-                        .map(|found| found.anchor)
-                        .filter(|at| folds.hides(*at)),
-                );
-            }
-            // An embed can change independently. Its anchor is the place
-            // in this document that opens the parent folds.
-            for part in parts {
-                if let FindPart::Embed { anchor, segments } = part
-                    && folds.hides(*anchor)
-                    && segments.iter().any(|(_, found)| !found.is_empty())
-                {
-                    inside.push(*anchor);
-                }
-            }
-            if !inside.is_empty() {
-                (folds.on_open)(inside, window, cx);
-            }
-        }
         hidden
     }
 
@@ -1953,7 +1956,7 @@ fn embed_reader(
 }
 
 impl RenderOnce for Markdown {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ready = self.prepare(window, cx);
         // The note's id, for its headings' jump.
         let note = self.note();
@@ -1997,8 +2000,6 @@ impl RenderOnce for Markdown {
         }
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
-        let matches = own.as_ref().map(|own| &own.0).zip(parts.as_deref());
-        let hidden = self.hidden_rows(&kept, &rows, matches, window, cx);
         // The find's marks: each part reported in document order (the parent reported an
         // embed's reader's parts, `given`), the document's own merged, and where its current
         // match is when that is in an embed (`Marks::inner`).
@@ -2047,13 +2048,11 @@ impl RenderOnce for Markdown {
                             }
                         }
                         FindPart::Embed { anchor, segments } => {
-                            if segments.iter().any(|(id, _)| {
-                                given
-                                    .get(id)
-                                    .is_some_and(|marks| marks.current.is_some() && marks.reveal)
+                            if let Some(inner) = segments.iter().find_map(|(id, _)| {
+                                given.get(id).filter(|marks| marks.current.is_some())
                             }) {
                                 marks.inner = Some(*anchor);
-                                marks.reveal = true;
+                                marks.reveal = inner.reveal;
                             }
                         }
                     }
@@ -2062,6 +2061,20 @@ impl RenderOnce for Markdown {
             }
             _ => (None, None),
         };
+        if let Some(folds) = &mut self.heading_folds
+            && let Some(marks) = &marks
+            && let Some(anchor) = marks
+                .inner
+                .or_else(|| marks.current.map(|at| marks.found[at].anchor))
+        {
+            folds.show_match(
+                anchor,
+                self.start..self.end.unwrap_or(self.source.len()),
+                &kept,
+                cx,
+            );
+        }
+        let hidden = self.hidden_rows(&kept, &rows, cx);
         // The drawn rows' geometry: for presses, and for a selection or matches to show on them.
         let presses = (on_press_source.is_some()
             || !self.selection.is_empty()
@@ -2199,8 +2212,40 @@ impl RenderOnce for Markdown {
                 };
                 let area = source::control(div().w_full().child(element), presses.as_ref())
                     .into_any_element();
+                // A single heading keeps its own disclosure while its words are an
+                // input. A selection spanning rows has a single, literal editor.
+                let heading = (covered.len() == 1)
+                    .then(|| &rows[covered.start])
+                    .and_then(|row| {
+                        row.blocks.clone().find_map(|at| {
+                            let Block::Paragraph(p) = &draw.blocks[at] else {
+                                return None;
+                            };
+                            let fold = p.fold.as_ref()?;
+                            (fold.key == parse::FoldOf::Heading(hole.range.start))
+                                .then_some((at, p, fold))
+                        })
+                    });
                 let element = if let Some((at, table, laid, quotes)) = active {
                     quoted(draw.table(at, table, &laid, Some(area), window, cx), quotes)
+                } else if let Some((at, p, fold)) = heading {
+                    let heading = draw.folding(
+                        at,
+                        (&p.words.text, p.words.line, true),
+                        fold,
+                        area,
+                        window,
+                        cx,
+                    );
+                    div()
+                        .w_full()
+                        .relative()
+                        .when_some(draw.prose_measure, |row, measure| row.max_w(measure))
+                        .child(heading)
+                        .when(p.section_rule && draw.heading_rules, |row| {
+                            row.child(section_rule())
+                        })
+                        .into_any_element()
                 } else {
                     // A keystroke or reload can turn an ordinary table into a roll table.
                     if draw.table_width.is_some()
@@ -3119,8 +3164,9 @@ impl Draw {
                     let body = v_flex()
                         .when_some(self.prose_measure, |block, measure| block.max_w(measure))
                         .when(paragraph.code_block, |body| {
-                            body.bg(colors().well)
-                                .rounded(RADIUS_CONTROL)
+                            // The editor already supplies the well. A second opaque
+                            // fill would cover the selection and Find marks beneath.
+                            body.rounded(RADIUS_CONTROL)
                                 .border_l(HAIRLINE_WIDTH)
                                 .border_r(HAIRLINE_WIDTH)
                                 .border_color(colors().rule)
@@ -3168,7 +3214,7 @@ impl Draw {
                     let heading = match fold {
                         Some(fold) => self.folding(
                             at,
-                            (title, Type::Section.line_px()),
+                            (title, Type::Section.line_px(), false),
                             fold,
                             heading.into_any_element(),
                             window,
@@ -3426,7 +3472,7 @@ impl Draw {
     fn folding(
         &self,
         at: usize,
-        (title, line): (&str, Pixels),
+        (title, line, editing): (&str, Pixels, bool),
         fold: &parse::FoldMark,
         words: AnyElement,
         window: &mut Window,
@@ -3509,14 +3555,54 @@ impl Draw {
             // Keep the control beside the title, reserving its target even on a
             // wrapped heading. The words start at the same edge as the input.
             let width = match &self.blocks[at] {
+                // A Setext heading or an edited title can span source lines.
+                // GPUI shapes one line at a time. The control follows the first one.
+                Block::Paragraph(p) if title.contains('\n') => {
+                    let first = title.lines().next().unwrap_or_default();
+                    let mut left = first.len();
+                    let mut runs = runs(&p.words);
+                    runs.retain_mut(|run| {
+                        run.len = run.len.min(left);
+                        left -= run.len;
+                        run.len > 0
+                    });
+                    window
+                        .text_system()
+                        .shape_line(first.to_owned().into(), p.size, &runs, None)
+                        .width
+                        .ceil()
+                }
                 Block::Paragraph(p) => window
                     .text_system()
                     .shape_line(p.words.text.clone().into(), p.size, &runs(&p.words), None)
                     .width
                     .ceil(),
-                _ => super::measure::width(window, Type::Section, title),
+                _ => super::measure::width(
+                    window,
+                    Type::Section,
+                    title.lines().next().unwrap_or_default(),
+                ),
             };
             let lift = ((line - MIN_TARGET) / 2.0).min(px(0.0));
+            if editing {
+                // Leave the input full width as the DM types. Only the control's
+                // position follows the shaped words.
+                return div()
+                    .relative()
+                    .w_full()
+                    .pr(MIN_TARGET)
+                    .child(words)
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top(lift)
+                            .w_full()
+                            .max_w(width + MIN_TARGET + S)
+                            .child(div().absolute().right_0().child(control)),
+                    )
+                    .into_any_element();
+            }
             return div()
                 .relative()
                 .max_w(width + MIN_TARGET + S)
@@ -3545,7 +3631,7 @@ impl Draw {
         let words = match (&paragraph.fold, hidden) {
             (Some(fold), false) => self.folding(
                 at,
-                (&paragraph.words.text, paragraph.words.line),
+                (&paragraph.words.text, paragraph.words.line, false),
                 fold,
                 words,
                 window,
@@ -4204,17 +4290,16 @@ impl Draw {
             let ctx = self.ctx.clone();
             let key = marker.key.clone();
             move |window: &mut Window, _: &mut App| {
-                let typed = ctx
-                    .as_ref()
-                    .map(|ctx| crate::roll_table::set_typed_in(ctx, reader, String::new()))
-                    .unwrap_or_default();
+                let Some(ctx) = &ctx else { return };
+                let typed = crate::roll_table::typed_in(ctx, reader);
                 match crate::design::parse_signed(&typed) {
-                    Some(value) => ask(Some(value), window),
+                    Some(value) => {
+                        crate::roll_table::set_typed_in(ctx, reader, String::new());
+                        ask(Some(value), window);
+                    }
                     None if typed.trim().is_empty() => {}
                     None => {
-                        if let Some(ctx) = &ctx {
-                            crate::roll_table::typed_not_a_number_in(ctx, reader, &key);
-                        }
+                        crate::roll_table::typed_not_a_number_in(ctx, reader, &key);
                         window.refresh();
                     }
                 }
@@ -4368,10 +4453,9 @@ impl Draw {
                     })
                     .children(result.map(|result| {
                         let words = format!("{ROLL_RESULT}: {result}");
-                        // The result's line is the whole kept line, the gap `S` under Roll.
+                        // Shrink long results for the actions, keep Copy next to short ones.
                         super::target(
                             div()
-                                .flex_1()
                                 .min_w_0()
                                 .h_full()
                                 .flex()

@@ -41,6 +41,8 @@ pub(super) fn choices(root: &mut SplatRoot, skip: Option<Uuid>) -> Choices {
 #[derive(Default)]
 pub(super) struct Matches {
     rows: Option<Vec<usize>>,
+    query: String,
+    excerpts: Vec<std::cell::OnceCell<Option<String>>>,
     skip: Option<usize>,
     count: usize,
 }
@@ -88,6 +90,8 @@ impl kit::PickerSource<SplatRoot> for Choices {
         let rows = self.titles.matching(sessions, words);
         let mut found = Matches {
             count: rows.as_ref().map_or(sessions.gv_notes().len(), Vec::len),
+            query: words.to_owned(),
+            excerpts: vec![std::cell::OnceCell::new(); rows.as_ref().map_or(0, Vec::len)],
             rows,
             skip: None,
         };
@@ -112,14 +116,22 @@ impl kit::PickerSource<SplatRoot> for Choices {
         range
             .filter_map(|row| {
                 let note = sessions.gv_notes().get(found.place(row)?)?;
-                let detail = self
-                    .titles
-                    .twin_path(sessions, note)
-                    .map(|path| kit::picker::Detail::Path(path.into()))
-                    .or_else(|| {
-                        (!note.date.is_empty())
-                            .then(|| kit::picker::Detail::Words(note.date.clone().into()))
-                    });
+                let excerpt = found.excerpts.get(row).and_then(|slot| {
+                    slot.get_or_init(|| sessions.gv_excerpt(note, &found.query))
+                        .as_ref()
+                });
+                let path = self.titles.twin_path(sessions, note);
+                use kit::picker::Detail;
+                let detail = match (excerpt, path) {
+                    (Some(hit), Some(path)) => {
+                        Some(Detail::Words(format!("{hit} · {path}").into()))
+                    }
+                    (Some(hit), None) => Some(Detail::Words(hit.clone().into())),
+                    (None, Some(path)) => Some(Detail::Path(path.into())),
+                    (None, None) => {
+                        (!note.date.is_empty()).then(|| Detail::Words(note.date.clone().into()))
+                    }
+                };
                 Some(kit::PickerRow {
                     key: note.id,
                     words: super::header::label(note).into(),
@@ -198,14 +210,26 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let source = choices(root, Some(owner.1));
     let sessions = &root.app.sessions;
     let note = &sessions.gv_notes()[place];
+    let label = if note.title.trim().is_empty() {
+        note.label()
+    } else {
+        format!("{} · {}", note.number, note.title)
+    };
     let title = kit::Picker::new("comparison-session", "Comparison session", source, cx)
-        .chosen(super::header::label(note), Some(note.id))
+        .chosen(label, Some(note.id))
+        .choices_width(crate::gui::theme::READER_MEASURE)
         .search_name("Find a session to compare")
         .shortcut("Ctrl+Shift+P")
         .one_line()
-        .on_pick(move |root, pick, _, _| {
+        .on_search_pick(move |root, pick, query, window, cx| {
             if let kit::Pick::Row(id) = pick {
-                root.pages.sessions.comparison.chosen.insert(owner, id);
+                let state = &mut root.pages.sessions.comparison;
+                state.chosen.insert(owner, id);
+                if let Some(term) = root.app.sessions.gv_body_term(id, query) {
+                    let find = kit::FindHandle::default();
+                    find.excerpt(&term, 0, window, cx);
+                    state.search = Some(((owner.0, id), find));
+                }
             }
             kit::Answer::Took
         });
@@ -227,14 +251,8 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         );
     let header = kit::wrapping_row()
         .gap_x(S)
-        .child(
-            kit::h_flex()
-                .flex_1()
-                .min_w(super::LIST_MIN - S)
-                .gap(S)
-                .child(div().flex_1().min_w_0().child(title))
-                .child(navigation),
-        )
+        .child(div().w_full().min_w_0().child(title))
+        .child(navigation)
         .child(
             kit::h_flex()
                 .gap(S)

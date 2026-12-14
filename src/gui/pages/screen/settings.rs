@@ -335,7 +335,7 @@ pub(super) fn section_button(
     let change = tile::on(root, tab, cx, move |root, _, window, cx| {
         choose_section(root, SectionFor::Change(&selected), window, cx);
     });
-    kit::IconButton::new(id, crate::gui::icons::OUTLINE, CHANGE_SECTION)
+    kit::IconButton::new(id, crate::gui::icons::OUTLINE, "Change section…")
         .on_click(change)
         .into_any_element()
 }
@@ -344,14 +344,11 @@ pub(super) fn quick_button(
     root: &SplatRoot,
     tab: &TabKey,
     cx: &mut Context<SplatRoot>,
-) -> kit::Button {
-    kit::Button::quiet(
+) -> kit::Link {
+    kit::Link::new(
         format!("screen-choose-actions-{}", tab.element_name()),
-        "Change actions",
+        "Change actions…",
     )
-    .opens_form()
-    .plain()
-    .density(Density::Read)
     .on_click(quick_settings(root, tab, cx))
 }
 
@@ -532,7 +529,7 @@ pub(super) fn dialog(
             );
             if picking {
                 dialog = dialog.action(
-                    kit::Button::quiet("screen-section-options", "Section settings…").on_click(
+                    kit::Button::quiet("screen-section-options", "Choose another note…").on_click(
                         cx.listener(move |root, _, window, cx| {
                             if let Some(open) = current(root, owner, window, cx)
                                 && let Draft::Section(_, form) = &mut open.draft
@@ -546,7 +543,7 @@ pub(super) fn dialog(
                 );
             } else {
                 let button = if unresolved.is_some() {
-                    kit::Button::primary("screen-settings-save", "Save unresolved path")
+                    kit::Button::primary("screen-settings-save", "Save without a matching note")
                 } else {
                     let target = entity.clone();
                     dialog = dialog.on_save(move |window, cx| {
@@ -556,7 +553,7 @@ pub(super) fn dialog(
                             }
                         });
                     });
-                    kit::Button::primary("screen-settings-save", "Save tile").key("Ctrl+S")
+                    kit::Button::primary("screen-settings-save", "Save").key("Ctrl+S")
                 };
                 dialog = dialog.action(button.blocked(waits).on_click(cx.listener(
                     move |root, _, window, cx| {
@@ -627,7 +624,7 @@ fn section_choices(
 ) -> (AnyElement, Option<FocusHandle>) {
     let Some(note) = settings.offered(root) else {
         return (
-            kit::secondary_text("Choose a note in Section settings.").into_any_element(),
+            kit::secondary_text("Choose another note to see its headings.").into_any_element(),
             None,
         );
     };

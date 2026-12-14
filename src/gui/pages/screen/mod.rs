@@ -104,6 +104,7 @@ pub struct State {
     embedded_results: Vec<tile::PageLine>,
     undo_widths: kit::messages::UndoWidths,
     result_scroll: ScrollHandle,
+    play_height: std::rc::Rc<std::cell::Cell<Pixels>>,
     /// The page's mode in this window, with its open form or Arrange drag.
     /// It is read through `PageMode::at` ([`ground`]).
     pub(crate) mode: screen::PageMode<Form>,
@@ -526,18 +527,34 @@ fn tab_names(root: &SplatRoot, tabs: &screen::Tabs) -> Vec<(String, String)> {
             (title, detail)
         })
         .collect::<Vec<_>>();
-    labels
+    let mut counts = HashMap::new();
+    let mut labels: Vec<_> = labels
         .into_iter()
-        .enumerate()
-        .map(|(at, (title, detail))| {
-            if seen[&title] > 1 {
-                let name = format!("{} · {detail}", at + 1);
-                (name.clone(), name)
+        .zip(tabs.as_slice())
+        .map(|((title, detail), tab)| {
+            let name = if seen[&title] == 1 {
+                title
+            } else if let screen::Kind::Entry(pin) = tab.kind()
+                && let Some(index) = root.app.lookup.index()
+                && let screen::resolved::Resolved::One(one) = pin.entry.resolve(&index)
+                && let Some(source) = index.items[one.at()].source_label()
+            {
+                format!("{title} · {source}")
             } else {
-                (title, detail)
-            }
+                detail.clone()
+            };
+            *counts.entry(name.clone()).or_insert(0) += 1;
+            (name, detail)
         })
-        .collect()
+        .collect();
+    // Two copies from the same source still need distinct names.
+    for (at, (name, detail)) in labels.iter_mut().enumerate() {
+        if counts[name.as_str()] > 1 {
+            *name = format!("{} · {name}", at + 1);
+            *detail = format!("{} · {detail}", at + 1);
+        }
+    }
+    labels
 }
 
 /// A destination names the visible tab in this window. Number only repeated labels,
@@ -646,10 +663,22 @@ fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
     root.page_width(window, cx) - theme::SCROLL_BAR_WIDTH - L
 }
 
+/// Fit the seven starter rows between the play bar and band. Allow two rows
+/// apiece for wrapping controls, plus the gutters. An explicit row height wins.
+fn row_height(root: &SplatRoot, window: &Window) -> screen::RowHeight {
+    let kept = &root.app.screen_kept;
+    if root.app.screen.fits_window() && kept.row_height.is_none() {
+        let room =
+            window.viewport_size().height - theme::Density::Read.row() * 4. - L * 6. - S * 2.;
+        return screen::RowHeight::new((f32::from(room) / 7.) as i64);
+    }
+    screen::settings(kept).row_height
+}
+
 /// The grid's measures now: the room's width and the row height as they are at this call, by
 /// the function the grid's layout uses ([`gauge_of`]). A drag's every event takes them here.
 pub(super) fn gauge(root: &SplatRoot, window: &Window, cx: &gpui::App) -> screen::Gauge {
-    let row_height = screen::settings(&root.app.screen_kept).row_height.px();
+    let row_height = row_height(root, window).px();
     gauge_of(room_width(root, window, cx), row_height)
 }
 
@@ -858,13 +887,46 @@ pub(crate) fn render(
         .flex_col()
         .size_full()
         .children(if arranging {
-            arrange::guidance(root, cx)
+            arrange::guidance(root, window, cx)
         } else {
-            super::sessions::planner::play_bar(root, cx)
+            let height = root.pages.screen.play_height.clone();
+            let bar = super::sessions::planner::play_bar(root, cx);
+            if bar.is_none() {
+                height.set(px(0.));
+            }
+            bar.map(|bar| {
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(bar)
+                    .child(
+                        gpui::canvas(
+                            |_, _, _| (),
+                            move |bounds, (), _, _| height.set(bounds.size.height),
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .into_any_element()
+            })
         })
-        .children(root.app.screen.temporary().then(|| kit::secondary_text(
-            "Using the built-in screen until DM screen.json is readable. Layout changes are off."
-        )))
+        .children(
+            root.app
+                .screen
+                .screen()
+                .err()
+                .filter(|_| root.app.screen.temporary())
+                .map(|fault| {
+                    with_folder(
+                        root,
+                        kit::Message::new(
+                            kit::Tone::Warning,
+                            "Using the built-in screen. Layout changes are off.",
+                        )
+                        .detail(kit::secondary_text(fault.words())),
+                    )
+                }),
+        )
         .child(div().flex_1().min_h_0().child(body))
         .children(results)
         .children(band)
@@ -897,7 +959,9 @@ pub(super) fn resume_button(
     }
     let path = run.path.clone();
     Some(
-        kit::Button::primary_when(primary, id, "Resume")
+        kit::Button::primary_when(primary, id, format!("Resume fight · {}", run.encounter))
+            .name("Resume fight")
+            .fit()
             .icon(icons::RUN)
             .hint(format!("Resume “{}”", run.encounter))
             .on_click(kit::clicked(cx, move |root| {
@@ -999,7 +1063,7 @@ const ARRANGE_WAITS_FOR_FILE: &str = "Fix DM screen.json to arrange tiles.";
 
 /// When the DM screen shows a session, after the page's purpose (`Page::purpose`).
 pub(crate) const NOT_PLAYED_RULE: &str =
-    "Choose Play on the Session page, begin combat, resume a fight or start recording.";
+    "Choose Play on the Session page, start round 1, resume a fight or start recording.";
 
 /// `DM screen.json` cannot be read: in the empty state's place, what is wrong and where in plain
 /// words, the parser's words in muted `Small` (`outcome::fault_words`), the next step, and
@@ -1036,9 +1100,13 @@ fn fault_message(root: &SplatRoot, unreadable: &screen::Unreadable) -> kit::Mess
     } else {
         "Splat reads the file again when it changes."
     };
-    let mut message = kit::Message::new(kit::Tone::Error, unreadable.headline())
+    let message = kit::Message::new(kit::Tone::Error, unreadable.headline())
         .detail(kit::secondary_text(unreadable.words()))
         .detail(kit::body_text(next));
+    with_folder(root, message)
+}
+
+fn with_folder(root: &SplatRoot, mut message: kit::Message) -> kit::Message {
     if let Some(root_folder) = root.app.screen.root()
         && let Some(url) = crate::design::outcome::file_url(root_folder)
     {
@@ -1305,41 +1373,56 @@ fn footer(
         }),
     );
     lines.extend(to_page);
-    // Keep space for the fold and its first actions as it opens.
-    const FOOTER_ROWS: usize = 4;
-    let scroll = folds || lines.len() > FOOTER_ROWS;
+    // Reserve only the newest result and the fold. When opened, history grows
+    // upward over the bottom of the grid, never moving a tile under the pointer.
+    let row = theme::Density::Read.control() + S;
+    let scroll = folds || lines.len() > 2;
     let content = kit::v_flex()
         .gap(S)
         .children(lines.into_iter().map(|line| line.element));
     let content = if scroll {
-        // Opening the older results must leave room to see and arrange the grid.
-        let row = theme::Density::Read.control() + S;
-        div()
-            .h(row * FOOTER_ROWS as f32)
-            .child(kit::scroll::scroll_column_with(
-                "screen-result-scroll",
-                &root.pages.screen.result_scroll,
-                content.pt(S).pb(S),
-            ))
-            .into_any_element()
+        kit::scroll::fitting_column_with(
+            "screen-result-scroll",
+            &root.pages.screen.result_scroll,
+            // Message actions extend above their first text line. Keep this
+            // inset inside the scroll clip so Undo remains a whole target.
+            content.pt(S),
+        )
+        .into_any_element()
     } else {
         content.into_any_element()
     };
-    Some(
-        kit::target(
-            kit::v_flex()
-                .flex_none()
-                .py(S)
-                .border_t(theme::HAIRLINE_WIDTH)
-                .border_color(colors().hairline)
-                .id("screen-results")
-                .role(gpui::Role::Group)
-                .aria_label("DM screen results")
-                .child(content),
-            "DM screen results",
-        )
-        .into_any_element(),
-    )
+    let footer = kit::target(
+        kit::v_flex()
+            .flex_none()
+            .pt(if scroll { px(0.) } else { S })
+            .pb(S)
+            .border_t(theme::HAIRLINE_WIDTH)
+            .border_color(colors().hairline)
+            .id("screen-results")
+            .role(gpui::Role::Group)
+            .aria_label("DM screen results")
+            .child(content),
+        "DM screen results",
+    );
+    Some(if scroll {
+        div()
+            .relative()
+            .flex_none()
+            .h(row * 2. + S)
+            .child(
+                footer
+                    .absolute()
+                    .bottom_0()
+                    .w_full()
+                    .max_h(row * 4. + S * 2.)
+                    .bg(colors().page)
+                    .occlude(),
+            )
+            .into_any_element()
+    } else {
+        footer.into_any_element()
+    })
 }
 
 /// Lay out the grid at its full size before drawing it on the page or scaling its preview.
@@ -1369,7 +1452,7 @@ fn grid(
     let grid_width = width.max(px(screen::MIN_GRID_WIDTH));
     // `render` brought the mode up to date with this grid and room.
     let arranging = root.pages.screen.mode.last().arranging();
-    let row_height = screen::settings(&root.app.screen_kept).row_height.px();
+    let row_height = row_height(root, window).px();
     let gap = f32::from(L);
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
@@ -1515,6 +1598,7 @@ fn grid(
                         &handle,
                         &gesture,
                         grid_width > width,
+                        "Pan left or right with Shift+Page Up or Shift+Page Down, or Alt+Shift+wheel.",
                         XS,
                         div()
                             .w(grid_width + XS + L)

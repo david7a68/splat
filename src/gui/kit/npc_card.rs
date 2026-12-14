@@ -1,5 +1,5 @@
 //! A generated NPC on a card that holds it (World's, Lookup's, a note editor's `/` card): its
-//! parts, each with its own Reroll (`npc_parts`), and the card's `Undo reroll all`
+//! parts, each with its own Reroll (`npc_parts`), and the card's `Undo reroll`
 //! (`undo_reroll_button`). One part, so the three cards draw them alike.
 use crate::gui::{icons, kit, theme};
 use gpui::{
@@ -8,10 +8,10 @@ use gpui::{
 };
 use std::sync::Arc;
 
-/// What Enter in the name field does (a card that saves on Enter).
+/// Every field on a generated card saves on Enter.
 pub(crate) type OnEnter = Box<dyn Fn(&mut Window, &mut gpui::App) + 'static>;
 
-/// `Undo reroll all` on a card that holds a generated NPC (World's, Lookup's, a session note's
+/// `Undo reroll` on a card that holds a generated NPC (World's, Lookup's, a session note's
 /// `/` menu), while its `npc_generator::RerollUndo` holds the NPC from before: it brings that
 /// NPC back. The next roll or change of the card, and its close, take it away.
 fn undo_reroll_button(id: impl Into<ElementId>) -> kit::Button {
@@ -19,7 +19,7 @@ fn undo_reroll_button(id: impl Into<ElementId>) -> kit::Button {
 }
 
 /// The words of `undo_reroll_button`.
-pub(crate) const UNDO_REROLL: &str = "Undo reroll all";
+pub(crate) const UNDO_REROLL: &str = "Undo reroll";
 
 /// Each card reports the proposed file or its current problem next to Save.
 pub(crate) fn destination(path: &Result<String, String>) -> AnyElement {
@@ -63,7 +63,7 @@ pub(crate) fn actions(
         .density(density)
         .on_click(discard);
     kit::button::line(
-        [save, again, discard]
+        [discard, save, again]
             .into_iter()
             .chain(undo.map(|undo| undo_reroll_button(undo_id).on_click(undo))),
     )
@@ -94,15 +94,13 @@ pub(crate) fn npc_parts(
     (name_id, reroll_id): (ElementId, ElementId),
     npc: &splat_content_ui::npc_generator::Generated,
     on_name: impl Fn(&str, &mut Window, &mut gpui::App) + 'static,
-    on_enter: Option<OnEnter>,
+    on_enter: OnEnter,
     mut on_attribute: impl FnMut(usize) -> Box<dyn Fn(&str, &mut Window, &mut gpui::App) + 'static>,
     mut on_reroll: impl FnMut(
         splat_content_ui::npc_generator::Part,
     )
         -> Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>,
 ) -> Vec<AnyElement> {
-    use super::WithTooltip as _;
-    use gpui::InteractiveElement as _;
     use splat_content_ui::npc_generator::Part;
     let mut reroll = |part: Part, at: usize| {
         kit::Button::quiet(
@@ -114,57 +112,44 @@ pub(crate) fn npc_parts(
         .name(format!("Reroll {}", part.label().to_lowercase()))
         .on_click(on_reroll(part))
     };
-    let mut rows = vec![
-        kit::field(
-            "Name",
-            None,
-            None,
-            super::h_flex()
-                .gap(theme::S)
-                .child(
-                    div().flex_1().min_w_0().max_w(theme::FORM_WIDTH).child(
-                        kit::TextField::new(name_id, npc.name.clone())
-                            .name("NPC name")
-                            .on_change(on_name)
-                            .when_some(on_enter, |field, on_enter| {
-                                field.on_enter(move |window, cx| on_enter(window, cx))
-                            }),
-                    ),
-                )
-                .child(reroll(Part::Name, 0)),
-        )
-        .into_any_element(),
-    ];
+    let enter: super::OnAct = on_enter.into();
+    let save = enter.clone();
+    // The field comes first in Tab order. Put the reroll beside the caption so the
+    // full width below is available for reading, even on a narrow card.
+    let row = |part: Part, field: AnyElement, action: kit::Button| {
+        super::v_flex()
+            .max_w(theme::FORM_WIDTH)
+            .gap(theme::XS)
+            .relative()
+            .child(
+                super::h_flex()
+                    .h(theme::Density::Read.control())
+                    .child(kit::secondary_text(part.label())),
+            )
+            .child(field)
+            .child(div().absolute().top_0().right_0().child(action))
+            .into_any_element()
+    };
+    let mut rows = vec![row(
+        Part::Name,
+        kit::TextField::new(name_id, npc.name.clone())
+            .name("NPC name")
+            .on_change(on_name)
+            .on_enter(move |window, cx| save(window, cx))
+            .into_any_element(),
+        reroll(Part::Name, 0),
+    )];
     for (at, part) in Part::ALL.into_iter().enumerate().skip(1) {
         let id = ElementId::NamedChild(Arc::new(reroll_id.clone()), part.label().into());
-        let value = gpui::SharedString::from(npc.part(part).to_owned());
-        let tip_id = ElementId::NamedChild(Arc::new(id.clone()), "full-trait".into());
-        rows.push(
-            kit::field(
-                part.label(),
-                None,
-                None,
-                super::h_flex()
-                    .gap(theme::S)
-                    .child(
-                        div()
-                            .id(tip_id)
-                            .flex_1()
-                            .min_w_0()
-                            .max_w(theme::FORM_WIDTH)
-                            // A long trait can run past the end of a narrow field.
-                            // Hover reads it without moving the caret to scroll.
-                            .when(!value.is_empty(), |field| field.with_tooltip(value.clone()))
-                            .child(
-                                kit::TextField::new(id, value)
-                                    .name(format!("NPC {}", part.label().to_lowercase()))
-                                    .on_change(on_attribute(at - 1)),
-                            ),
-                    )
-                    .child(reroll(part, at)),
-            )
-            .into_any_element(),
-        );
+        rows.push(row(
+            part,
+            kit::TextEditor::new(id, npc.part(part).to_owned())
+                .name(format!("NPC {}", part.label().to_lowercase()))
+                .wrapped_line(enter.clone())
+                .on_change(on_attribute(at - 1))
+                .into_any_element(),
+            reroll(part, at),
+        ));
     }
     rows
 }

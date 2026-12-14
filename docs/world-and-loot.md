@@ -6,7 +6,7 @@
   Follow Markdown and Obsidian links in the reader. If several files match a
   link, choose one. If none match, Splat offers to create a note.
 - Edit plain notes and typed entries in World or Lookup. Click a line or
-  press Tab to edit the formatted words. For an empty note, select **Write**.
+  press Tab to edit the formatted words. In an empty note, type at the prompt.
   Editing a plain note keeps its properties and adds no Splat fields.
   Press Ctrl+E to edit the Markdown throughout the note. Press Ctrl+E again to return.
   See how to [edit link labels and format text](sessions-and-timeline.md#edit-notes-and-templates).
@@ -16,22 +16,25 @@
 - **Recent play** shows excerpts from saved notes. When you edit a session,
   you can leave the entry open. The excerpts refresh after each save.
   **Updating…** means Splat is still checking the index.
-- Right-click a World row and select **Rename…**, or press F2. Enter a new
+- Open **⋯** on the note or its row and select **Rename…**, or press F2 on the row. Enter a new
   name and select **Rename** to move the file and update its links. Escape
   keeps the new name as a draft. Open **Rename…** again to finish or discard it.
+  If the name cannot change, the dialog stays open and shows the reason.
 - Select **Delete note** on the same menu, or press Delete on the row. Splat
-  keeps the note if a link or a draft needs it. Use **Undo** in the footer to
+  keeps the note if a link or a draft needs it. For links from several notes,
+  use **Copy file list** to get their paths. Use **Undo** in the footer to
   restore a deleted note while Splat is open. Use **Older** and **Newer**
   to find another deletion.
 - Use **Edit in Obsidian** to edit a file. Splat saves your text first, and it
   reads the changes when you return.
 - A read-only note is never changed: Splat keeps your words and says why.
-- Change a typed entry where you read it. Choose **Set place**, **Set home
-  base**, **Set stat block**, **Add to group** or **Set status** on an empty
-  row. For a link, select **Change** beside it. Choosing a result saves that
+- Change a typed entry where you read it. Use the plus buttons below the
+  existing values to add a place, group or status. An NPC also has buttons
+  for a stat block and home base. Select **Change** beside a value to edit
+  it. Choosing a result saves that
   field. **Create location** or **Create faction** saves the link and makes
   the new note. **Undo** reverses both changes.
-- Select a status to edit it. Press Enter or Ctrl+S in that field, or select
+- Select **Change** beside a status. Press Enter or Ctrl+S in that field, or select
   **Save status**. Escape closes an unchanged field and keeps unfinished
   words. Your note text saves independently.
 - If the file changed on disk while you had unsaved words, compare your draft
@@ -48,11 +51,15 @@
 World includes campaign Markdown notes. Session notes, templates, recordings,
 tracker and Timeline files, and files in hidden folders have their own views or
 stay out of World. Unreadable notes appear under **Cannot be read**.
+Select the count above the list to choose a file. **Close note** keeps a repair
+draft and leaves your search in place.
 
 ## Create an NPC or location
 
 - In World, open **New** and choose a kind of note. Escape puts your work
   away. Choose the same kind again to resume it, including after a restart.
+  In **Things to check**, **New note…** starts the named note. Use **Continue**
+  to switch back to a draft you started earlier.
   When Splat makes a note, you can type in its body immediately.
 - Select **New NPC** or **New location** in Lookup to use the search name.
   Splat saves the note in `NPCs/` or `Locations/`. To give a plain note a type,
@@ -62,11 +69,11 @@ stay out of World. Unreadable notes appear under **Cannot be read**.
   See [Templates](obsidian-file-layouts.md#templates).
 - Select **Generate NPC** to roll a name, look, manner and want. Select
   **Reroll** beside one part to roll only that part, or **Reroll all** to try
-  again. **Undo reroll all** brings back the NPC from before. Type your own name in **Name** if you like. Check the path and select
-  **Save NPC** to write the note. In the name field, Enter and Ctrl+S also
-  save the NPC. If another note has the name, the card stays.
+  again. **Undo reroll** brings back the NPC from before either action.
+  Edit any field, check the path and select **Save NPC** to write the note.
+  Enter in any field or Ctrl+S also saves the NPC. If another note has the name, the card stays.
   Change the name and save again.
-- Use **Set stat block** to give an NPC combat stats. An NPC
+- Use **+ Stat block** to give an NPC combat stats. An NPC
   with a stat block can join the open fight through **Add to fight**. Splat
   uses the NPC's name and leaves the encounter template in place.
 

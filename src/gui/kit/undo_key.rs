@@ -40,6 +40,7 @@ use gpui::{
 };
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The key, as the Undo it presses shows it.
 pub const KEY: &str = "Ctrl+Z";
@@ -141,6 +142,17 @@ struct Line {
     visible: bool,
 }
 
+const REMINDER: Duration = Duration::from_secs(3);
+
+/// Scroll once, then explain the second press beside this exact result.
+struct Reveal {
+    id: ElementId,
+    scope: UndoScope,
+    order: Option<ResultOrder>,
+    scroll: bool,
+    at: Instant,
+}
+
 /// What one window painted in its last frame, and its key state.
 #[derive(Default)]
 struct Drawn {
@@ -149,8 +161,7 @@ struct Drawn {
     regions: Vec<(UndoScope, Bounds<Pixels>)>,
     /// The Undo button that shows the key (`shows_key`), as the last paint chose it.
     labelled: Option<ElementId>,
-    /// A key asked to see this exact result. Expires after one frame.
-    reveal: Option<(ElementId, UndoScope, Option<ResultOrder>)>,
+    reveal: Option<Reveal>,
     /// Whether the window has a drawn frame: before it, where the keyboard is cannot be asked.
     rendered: bool,
     /// The scope of the innermost surface the DM's last press landed in (`end_frame`), for the
@@ -264,6 +275,9 @@ fn chosen(page: &FocusHandle, window: &Window, cx: &mut App) -> Option<usize> {
 /// whether a modal is open): a key for another view acts on none of them.
 pub fn begin_frame(view: u64, window: &Window, cx: &mut App) {
     drawn(window, cx, |drawn| {
+        if drawn.view != view {
+            drawn.reveal = None;
+        }
         drawn.view = view;
         drawn.lines.clear();
         drawn.regions.clear();
@@ -286,8 +300,13 @@ pub fn end_frame(page: FocusHandle) -> impl IntoElement {
                 // The first frame cannot ask where the keyboard is: the next one chooses.
                 let first = !drawn.rendered && !drawn.lines.is_empty();
                 let moved = drawn.labelled != id || first;
+                if let Some(request) = &mut drawn.reveal {
+                    request.scroll = false;
+                    if id.as_ref() != Some(&request.id) || request.at.elapsed() >= REMINDER {
+                        drawn.reveal = None;
+                    }
+                }
                 drawn.labelled = id;
-                drawn.reveal = None;
                 drawn.rendered = true;
                 moved
             });
@@ -358,14 +377,15 @@ fn register(
     window: &Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let (index, reveal) = drawn(window, cx, |drawn| {
+    let (index, reveal, remind) = drawn(window, cx, |drawn| {
         let index = drawn.lines.len();
-        let reveal = drawn
+        let request = drawn
             .reveal
             .as_ref()
-            .is_some_and(|(button, owner, ticket)| {
-                button == &id && owner == &scope && *ticket == order
-            });
+            .filter(|request| request.id == id && request.scope == scope && request.order == order);
+        let reveal = request.is_some_and(|request| request.scroll);
+        let remind = press.is_some()
+            && request.is_some_and(|request| !request.scroll && request.at.elapsed() < REMINDER);
         drawn.lines.push(Line {
             id,
             scope,
@@ -373,9 +393,9 @@ fn register(
             press,
             visible: false,
         });
-        (index, reveal)
+        (index, reveal, remind)
     });
-    gpui::canvas(
+    let marker = gpui::canvas(
         move |bounds, window, cx| {
             if reveal {
                 super::reveal::ask(bounds, super::reveal::Align::Least, window, cx);
@@ -389,7 +409,12 @@ fn register(
     .absolute()
     .top_0()
     .left_0()
-    .size_full()
+    .size_full();
+    gpui::div().absolute().inset_0().child(marker).children(
+        remind.then(|| {
+            super::tooltip::anchored("undo-reminder", "Press Ctrl+Z again to undo.".into())
+        }),
+    )
 }
 
 /// The Undo look: its icon before its words. Every Undo button has it, and only this part gives
@@ -524,14 +549,29 @@ pub fn key_down(
         return None;
     }
     let at = chosen(page, window, cx)?;
-    let press = drawn(window, cx, |drawn| {
+    let (press, reveal) = drawn(window, cx, |drawn| {
         let line = &drawn.lines[at];
         if line.visible {
-            return line.press.clone();
+            drawn.reveal = None;
+            return (line.press.clone(), false);
         }
-        drawn.reveal = Some((line.id.clone(), line.scope.clone(), line.order));
-        None
+        drawn.reveal = Some(Reveal {
+            id: line.id.clone(),
+            scope: line.scope.clone(),
+            order: line.order,
+            scroll: true,
+            at: Instant::now(),
+        });
+        (None, true)
     });
+    if reveal {
+        window
+            .spawn(cx, async move |cx| {
+                cx.background_executor().timer(REMINDER).await;
+                let _ = cx.update(|window, _| window.refresh());
+            })
+            .detach();
+    }
     if press.is_none() {
         window.refresh();
     }

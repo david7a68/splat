@@ -11,7 +11,7 @@ use crate::design::{
 use std::time::Instant;
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Filter {
     #[default]
     All,
@@ -381,8 +381,8 @@ pub struct TimelinePage {
     pub selected: Option<String>,
     /// A visible event stays in its old search until the selection or filters change.
     pub held: Option<String>,
-    /// The filters the most recent Add had to clear to show its event.
-    pub before_add: Option<(Filter, String, Option<Uuid>)>,
+    /// Filters relaxed by the most recent Add or event link.
+    pub previous_filters: Option<(Filter, String, Option<Uuid>)>,
     /// Reopen only the event whose deletion closed this form.
     pub removed_open: Option<String>,
     pub copied: Option<(String, Instant)>,
@@ -747,14 +747,37 @@ pub fn file_act(book: &mut Book, act: FileAct, ticket: Option<design::results::T
 }
 
 impl TimelinePage {
-    /// Show one event, whatever the filters were hiding.
+    /// Opening a link and adding an event relax only filters that hide the destination.
+    fn expose(&mut self, id: &str, book: &Book) {
+        self.scroll_to = None;
+        let previous = (self.filter, self.search.clone(), self.session);
+        if let Some(at) = book.position(id) {
+            let event = &book.events()[at];
+            if !self.filter.includes(event.kind) {
+                self.filter = Filter::All;
+            }
+            if self.session.is_some() && !event.is_in(self.session) {
+                self.session = None;
+            }
+            if !matches(
+                Filter::All,
+                &self.search,
+                None,
+                event,
+                book.shape().days()[at],
+            ) {
+                self.search.clear();
+            }
+            self.scroll_to = Some(at);
+        }
+        self.previous_filters =
+            (previous != (self.filter, self.search.clone(), self.session)).then_some(previous);
+    }
+
     pub fn reveal(&mut self, id: &str, book: &Book) {
-        self.filter = Filter::All;
-        self.search.clear();
-        self.session = None;
+        self.expose(id, book);
         self.reset_detail = true;
         self.select(Some(id.to_owned()));
-        self.scroll_to = book.position(id);
     }
 
     /// The saved runs and the revision of their facts, from the campaign's encounters. The runs
@@ -932,7 +955,6 @@ impl TimelinePage {
         session: Option<&str>,
         written_as: Option<u32>,
         on_road: Option<&str>,
-        new_day: bool,
     ) -> RowWords {
         let title = event.label(day);
         let open = event.run.is_some() && event.run == self.open_run;
@@ -945,14 +967,8 @@ impl TimelinePage {
             }
             detail.push_str(on_road);
         }
-        // Repeat the day only when a filter or search can hide its heading.
-        if event.kind != Kind::Day
-            && day > 0
-            && (new_day
-                || self.filter != Filter::All
-                || !self.search.trim().is_empty()
-                || self.session.is_some())
-        {
+        // A row keeps its date when its neighbours scroll out of view.
+        if event.kind != Kind::Day && day > 0 {
             detail = if detail.is_empty() {
                 format!("Day {day}")
             } else {
@@ -1078,6 +1094,7 @@ impl TimelinePage {
 
     /// `Show all events`: the filters, the search and the session filter clear.
     pub fn show_all(&mut self) {
+        self.previous_filters = None;
         self.search.clear();
         self.filter = Filter::All;
         self.session = None;
@@ -1086,28 +1103,7 @@ impl TimelinePage {
     /// An event the DM just added (with the buttons or `Start with day 1`): it opens, its Title
     /// takes the keyboard, and its result keeps its Undo until the next act on it.
     pub fn record_added(&mut self, id: String, book: &mut Book) {
-        let previous = (self.filter, self.search.clone(), self.session);
-        if let Some(at) = book.position(&id) {
-            let event = &book.events()[at];
-            if !self.filter.includes(event.kind) {
-                self.filter = Filter::All;
-            }
-            if self.session.is_some() && !event.is_in(self.session) {
-                self.session = None;
-            }
-            if !matches(
-                Filter::All,
-                &self.search,
-                None,
-                event,
-                book.shape().days()[at],
-            ) {
-                self.search.clear();
-            }
-            self.scroll_to = Some(at);
-        }
-        self.before_add =
-            (previous != (self.filter, self.search.clone(), self.session)).then_some(previous);
+        self.expose(&id, book);
         self.select(Some(id.clone()));
         self.focus_title = true;
         // The Timeline page finds its add by its event (`added_shown`), not by a ticket.
@@ -1289,11 +1285,8 @@ impl TimelinePage {
                         .own_session()
                         .and_then(|id| self.session_choices.get(&id))
                         .map(|session| short_session(&session.words).to_owned());
-                    let mut words =
+                    let words =
                         added_message(label.as_deref().unwrap_or(""), to.as_deref(), restores);
-                    if event.own_session().is_none() && event.kind == Kind::LongRest {
-                        words.push_str(" Assign a session to apply it to a fight.");
-                    }
                     let words = as_sentence(&words);
                     // The Undo names the added event, as its words do.
                     Said::new(words)
@@ -1851,7 +1844,7 @@ mod tests {
             } else {
                 icons::LONG_REST
             };
-            let words = TimelinePage::default().row_words(&event, 0, None, None, None, false);
+            let words = TimelinePage::default().row_words(&event, 0, None, None, None);
             assert_eq!(words.name, format!("{} · {icon} {word}", event.label(0)));
             assert!(
                 words
@@ -1863,41 +1856,30 @@ mod tests {
                 words.spans
             );
             event.set_own_session(None);
-            let words = TimelinePage::default().row_words(&event, 0, None, None, None, false);
+            let words = TimelinePage::default().row_words(&event, 0, None, None, None);
             assert!(words.name.contains("Starting HP unchanged"));
         }
     }
 
-    /// A row repeats its day only when a filter can hide the day's heading.
+    /// Dates stay with each row when the list scrolls or its filters change.
     #[test]
-    fn iter1_c_day_appears_only_when_filters_hide_day_headings() {
+    fn day_stays_with_the_event_in_every_view() {
         for filtered in [false, true] {
             let mut book = Book::default();
             book.add(Kind::ShortRest, None);
             let event = book.events_mut().remove(0);
             let detail = event.summary_with_result(None, "");
-            let expected_detail = if filtered {
-                if detail.is_empty() {
-                    "Day 1".into()
-                } else {
-                    format!("Day 1 · {detail}")
-                }
+            let expected_detail = if detail.is_empty() {
+                "Day 1".into()
             } else {
-                detail
+                format!("Day 1 · {detail}")
             };
-            let expected = if expected_detail.is_empty() {
-                event.label(1)
-            } else {
-                format!("{} · {expected_detail}", event.label(1))
-            };
+            let expected = format!("{} · {expected_detail}", event.label(1));
             let mut page = TimelinePage::default();
             if filtered {
                 page.filter = Filter::Rests;
             }
-            assert_eq!(
-                page.row_words(&event, 1, None, None, None, false).name,
-                expected
-            );
+            assert_eq!(page.row_words(&event, 1, None, None, None).name, expected);
         }
     }
 
@@ -1990,7 +1972,20 @@ mod tests {
         page.record_added(rest.clone(), &mut book);
         assert_eq!(page.view(&book).rows, [2]);
         assert!(page.search == "Day 3" && page.session == session && page.filter == Filter::Rests);
-        assert!(page.before_add.is_none());
+        assert!(page.previous_filters.is_none());
+        page.reveal(&rest, &book);
+        assert!(page.search == "Day 3" && page.session == session && page.filter == Filter::Rests);
+        assert!(page.previous_filters.is_none());
+        page.reveal(&travel, &book);
+        assert!(page.search.is_empty() && page.session == session && page.filter == Filter::All);
+        let (filter, search, assigned) =
+            page.previous_filters.take().expect("restore the old view");
+        assert_eq!(
+            (filter, search.as_str(), assigned),
+            (Filter::Rests, "Day 3", session)
+        );
+        page.filter = filter;
+        page.select(Some(rest.clone()));
         page.search = "rest".into();
         assert_eq!(page.view(&book).rows, [2]);
         book.edit_event(&rest, |event| event.kind = Kind::Travel);
@@ -2000,7 +1995,12 @@ mod tests {
         let other = book.add(Kind::ShortRest, None);
         page.record_added(other, &mut book);
         assert!(page.session.is_none() && page.search == "rest" && page.filter == Filter::Rests);
-        assert!(page.before_add.is_some());
+        assert!(page.previous_filters.is_some());
+        page.show_all();
+        assert!(
+            page.previous_filters.is_none(),
+            "Show all ends the offer to restore filters"
+        );
     }
 
     /// #979: a search tests only the events its words can match. Books of 300 and of 30,000

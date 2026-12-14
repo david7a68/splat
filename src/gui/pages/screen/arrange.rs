@@ -118,6 +118,7 @@ fn geometry_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Geometry {
 /// `Rename` was refused, while that is said.
 pub(crate) struct RenameOpen {
     pub(crate) pending: GridRename,
+    keep: Option<String>,
     pub(super) field: settings::Field,
     pub(super) refused: Option<Reason>,
 }
@@ -164,7 +165,11 @@ pub(crate) fn request_trackers(
 }
 
 /// Only an explicit press of the offered action leaves Arrange.
-pub(super) fn guidance(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+pub(super) fn guidance(
+    root: &SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let (words, action) = match root.pages.screen.arrange.hint.as_ref() {
         Some(Hint::Layout(words)) => (words.as_str(), None),
         Some(Hint::Lookup) => (
@@ -175,11 +180,14 @@ pub(super) fn guidance(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
             "Finish arranging to open Trackers.",
             Some("Done and open Trackers"),
         ),
-        None if root.app.sessions.live_place().is_some() => (
+        None if root.app.screen.has_layout_undo() && kit::menu::any_open(window, cx) => (
+            "Close the menu to undo the last layout change with Ctrl+Z.",
+            None,
+        ),
+        None => (
             "Drag a tile or use the arrows. Shift+arrows resize it.",
             None,
         ),
-        None => return None,
     };
     let line = kit::h_flex()
         .gap(S)
@@ -211,6 +219,7 @@ pub(super) fn guidance(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     Some(
         kit::v_flex()
             .flex_none()
+            .min_h(root.pages.screen.play_height.get())
             .pb(S)
             .child(line)
             .child(kit::rule())
@@ -251,6 +260,12 @@ pub(super) fn acts_on(
     shown && mode.arranging()
 }
 
+fn minimum_size(subject: &str, least: Span) -> String {
+    let columns = crate::design::count(usize::from(least.cols), "column", "columns");
+    let rows = crate::design::count(least.rows as usize, "row", "rows");
+    format!("{subject} needs at least {columns} and {rows}.")
+}
+
 /// An act on one tile, held and committed in this one event, while Arrange mode is on and its
 /// grid is the one shown (`acts_on`).
 fn on_tile(
@@ -275,11 +290,7 @@ fn on_tile(
         let reason = match dest {
             None => Some("The tile would cross the edge of the grid.".to_owned()),
             Some(to) if !held.was().fits(to) => {
-                let least = held.was().tabs().least();
-                Some(format!(
-                    "This tile needs at least {} columns and {} rows.",
-                    least.cols, least.rows
-                ))
+                Some(minimum_size("This tile", held.was().tabs().least()))
             }
             Some(to) => shown
                 .grid
@@ -389,8 +400,9 @@ pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Conte
 }
 
 /// The band's right end in Play.
-pub(super) fn arrange_button(cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn arrange_button(temporary: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     kit::Button::quiet("screen-arrange", "Arrange")
+        .blocked(temporary.then_some(super::ARRANGE_WAITS_FOR_FILE))
         .density(Density::Read)
         .on_click(cx.listener(move |root, _, window, cx| {
             go(root, Move::Arrange, window, cx);
@@ -439,7 +451,7 @@ pub(super) fn band(
             {
                 super::show_grid(root, campaign, &id);
                 if let Some(screen::View::Grid(shown)) = super::view(root) {
-                    open_rename(root, shown.grid_key(), window, cx);
+                    open_rename(root, shown.grid_key(), true, window, cx);
                 }
             }
             cx.notify();
@@ -458,7 +470,7 @@ pub(super) fn band(
     )
     .item(
         kit::MenuItem::new("Rename…").on_click(cx.listener(move |root, _, window, cx| {
-            open_rename(root, rename_grid.clone(), window, cx);
+            open_rename(root, rename_grid.clone(), false, window, cx);
             cx.notify();
         })),
     )
@@ -496,7 +508,7 @@ pub(super) fn band(
                 cx.listener(move |root, _, window, cx| add(root, &empty_grid, None, window, cx)),
             ),
     );
-    let height = screen::settings(&root.app.screen_kept).row_height;
+    let height = super::row_height(root, window);
     let well = kit::stepper::well_for(window, 3);
     let row_height = kit::Stepper::new(
         "screen-row-height",
@@ -596,7 +608,7 @@ pub(super) fn add(
     cx.notify();
 }
 
-/// Shared by Arrange and Show section. Neither path can move an existing tile.
+/// Shared by Arrange and Add Current section tile. Neither path can move an existing tile.
 pub(super) fn add_to_free_space(
     root: &mut SplatRoot,
     grid: &GridKey,
@@ -1007,12 +1019,23 @@ pub(super) fn tile_actions(
                     let entity = entity.clone();
                     let (a, b, grid) = (source.id.clone(), other.id.clone(), shown.grid_key());
                     let shown = shown.clone();
-                    let fits = source.fits(other.place) && other.fits(source.place);
+                    let too_small = if !source.fits(other.place) {
+                        Some(source)
+                    } else if !other.fits(source.place) {
+                        Some(other)
+                    } else {
+                        None
+                    };
                     kit::MenuItem::keyed(
                         other.id.0.clone(),
-                        format!("Swap with {}", swaps.titles[&other.id]),
+                        format!("Swap with “{}”", swaps.titles[&other.id]),
                     )
-                    .blocked((!fits).then_some("One of the tiles needs more room."))
+                    .blocked(too_small.map(|tile| {
+                        minimum_size(
+                            &format!("“{}”", swaps.titles[&tile.id]),
+                            tile.tabs().least(),
+                        )
+                    }))
                     .on_click(move |_, window, cx| {
                         let _ = entity.update(cx, |root, cx| {
                             if acts_on(root, window, cx, grid.grid())
@@ -1042,9 +1065,9 @@ pub(super) fn tile_actions(
         {
             let (key, title) = (key.clone(), kind.title().to_string());
             let name = if matches!(kind, Kind::Section(_)) {
-                "Change section"
+                "Change section…"
             } else {
-                "Change actions"
+                "Change actions…"
             };
             swap.item(
                 kit::MenuItem::new(name).on_click(cx.listener(move |root, _, window, cx| {
@@ -1067,7 +1090,7 @@ pub(super) fn tile_actions(
                 ElementId::Name(format!("screen-settings-{name}").into()),
                 icons::SETTINGS,
                 if matches!(kind, Kind::Section(_)) {
-                    format!("Change section · {title}")
+                    format!("Change section… · {title}")
                 } else {
                     "Change actions…".to_owned()
                 },
@@ -1160,7 +1183,13 @@ pub(super) fn key(
 
 /// Open `Rename` for the grid `grid` names, in Arrange mode: its hold, with its name as the
 /// words.
-fn open_rename(root: &mut SplatRoot, grid: GridKey, window: &Window, cx: &gpui::App) {
+pub(super) fn open_rename(
+    root: &mut SplatRoot,
+    grid: GridKey,
+    added: bool,
+    window: &Window,
+    cx: &gpui::App,
+) {
     if !acts_on(root, window, cx, grid.grid()) {
         return;
     }
@@ -1173,6 +1202,7 @@ fn open_rename(root: &mut SplatRoot, grid: GridKey, window: &Window, cx: &gpui::
         return;
     };
     let mut form = Form::Rename(RenameOpen {
+        keep: added.then(|| format!("Keep {}", pending.draft())),
         pending,
         field,
         refused: None,
@@ -1223,6 +1253,7 @@ pub(super) fn rename_dialog(
         return None;
     };
     let words = open.pending.draft().clone();
+    let close_label = open.keep.as_deref().unwrap_or("Cancel").to_owned();
     let (refused, here) = (open.refused.clone(), open.pending.target_here());
     let focus = std::mem::take(&mut root.pages.screen.arrange.rename_focus);
     let entity = cx.entity().downgrade();
@@ -1253,7 +1284,7 @@ pub(super) fn rename_dialog(
     Some(
         dialog
             .action(
-                kit::Button::secondary("screen-rename-cancel", "Cancel")
+                kit::Button::secondary("screen-rename-cancel", close_label)
                     .on_click(cx.listener(|root, _, window, cx| close(root, window, cx))),
             )
             .action(

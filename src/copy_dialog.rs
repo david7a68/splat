@@ -26,16 +26,33 @@ struct CopyDraft {
 
 /// Editing a field changes the plan, never the outcome of loading the catalogue.
 enum Dependencies {
-    Checking(mpsc::Receiver<Result<Arc<Catalogue>, String>>),
-    Ready(Arc<Catalogue>),
+    Checking(mpsc::Receiver<Result<CopyCatalogue, String>>),
+    Ready(CopyCatalogue),
     Failed(String),
+}
+
+struct CopyCatalogue {
+    source: Arc<Catalogue>,
+    whole: crate::content_workspace::WholePackages,
 }
 
 impl Dependencies {
     fn load(source: &CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Self {
         let modules = campaigns.modules().to_vec();
         let campaign = source.campaign.clone();
-        Self::Checking(ctx.background(move || Catalogue::load(&modules, campaign.as_ref())))
+        let active = campaigns.active_campaign();
+        Self::Checking(ctx.background(move || {
+            let source = Catalogue::load(&modules, campaign.as_ref())?;
+            let whole = active
+                .as_ref()
+                .and_then(|active| {
+                    crate::content_workspace::CampaignDocument::load_with_modules(active, &modules)
+                        .ok()
+                })
+                .map(|doc| doc.whole_packages(&source))
+                .unwrap_or_default();
+            Ok(CopyCatalogue { source, whole })
+        }))
     }
 }
 
@@ -246,7 +263,7 @@ impl CopyDialog {
             return None;
         }
         let catalogue = match &self.dependencies {
-            Dependencies::Ready(catalogue) => catalogue,
+            Dependencies::Ready(catalogue) => &catalogue.source,
             Dependencies::Checking(_) => return Some("Checking content dependencies…"),
             Dependencies::Failed(_) => return None,
         };
@@ -285,7 +302,29 @@ impl CopyDialog {
         None
     }
 
+    pub fn whole(&self, destination: &Destination) -> bool {
+        !destination.is_campaign()
+            && matches!(&self.dependencies,
+            Dependencies::Ready(catalogue) if catalogue.whole.contains(&destination.id))
+    }
+
+    pub fn choice_block(
+        &self,
+        destinations: &[Destination],
+        campaigns: &Campaigns,
+    ) -> Option<&'static str> {
+        let destination = self.selected(destinations)?;
+        if !destination.is_campaign() && !self.whole(destination) && self.used() {
+            campaigns.selection_block()
+        } else {
+            None
+        }
+    }
+
     pub fn create(&mut self, destinations: &[Destination], campaigns: &Campaigns) {
+        if self.choice_block(destinations, campaigns).is_some() {
+            return;
+        }
         let Some(review) = self.review() else { return };
         let plan = &review.plan;
         let result = self
@@ -295,6 +334,11 @@ impl CopyDialog {
                 d.check()?;
                 if d.path != plan.root {
                     return Err("Destination folder changed. Review the copy again.".into());
+                }
+                if !d.is_campaign()
+                    && let Dependencies::Ready(catalogue) = &self.dependencies
+                {
+                    catalogue.whole.check(d.id, campaigns.active_campaign())?;
                 }
                 let files = plan.files()?;
                 let entry = plan.save()?;
@@ -308,7 +352,11 @@ impl CopyDialog {
             }
         };
         let availability = if let Some(package) = &destination.package_name {
-            if self.used()
+            if self.whole(destination)
+                && let Some(id) = campaigns.active_id()
+            {
+                Availability::Active(id)
+            } else if self.used()
                 && let Some(campaign) = campaigns.active_campaign()
             {
                 match crate::content_workspace::choose_in_campaign(
@@ -352,6 +400,7 @@ impl CopyDialog {
         }
         let names = std::iter::once(entry.name.clone())
             .chain(review.shared_names.iter().cloned())
+            .map(|name| format!("“{name}”"))
             .collect::<Vec<_>>()
             .join(", ");
         let saved = SavedCopy {
@@ -396,6 +445,7 @@ impl CopyDialog {
                     path.display()
                 ));
             }
+            campaigns.check_choice()?;
             crate::content_workspace::choose_in_campaign(
                 &active,
                 package.id,

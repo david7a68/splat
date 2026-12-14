@@ -35,6 +35,7 @@ pub(super) enum KeptKind {
     Identities,
     Identity,
     Discarded,
+    NewDraft,
     Removed,
     Heading,
     Vital,
@@ -150,6 +151,7 @@ pub(super) struct LibraryKept {
     identities: Option<(ContentEdits, Sentence)>,
     identity: Option<IdentityUndo>,
     discarded: Option<DiscardedDraft>,
+    new_draft: Option<(Option<Uuid>, super::NewEntry)>,
     removed: Option<LetGo>,
     heading: Option<HeadingFix>,
     vital: Option<StatFix>,
@@ -253,6 +255,7 @@ impl LibraryKept {
         Manifest: manifest: ManifestWrite => manifest, set_manifest, take_manifest;
         Identities: identities: (ContentEdits, Sentence) => identities, set_identities, take_identities;
         Identity: identity: IdentityUndo => identity, set_identity, take_identity;
+        NewDraft: new_draft: (Option<Uuid>, super::NewEntry) => new_draft, set_new_draft, take_new_draft;
         Discarded: discarded: DiscardedDraft => discarded, set_discarded, take_discarded;
         Removed: removed: LetGo => removed, set_removed, take_removed;
         Heading: heading: HeadingFix => heading, set_heading, take_heading;
@@ -342,6 +345,13 @@ impl LibraryKept {
     ) -> Option<KeptLine<'f, A>> {
         let shown = self.marks.get(&KeptOwner::copy(undo))?;
         Some(shown.outcome(frame, |_| make()))
+    }
+
+    pub(super) fn made_for(&self, ticket: &Ticket, path: &std::path::Path) -> bool {
+        self.marks.get_by(ticket).is_some_and(|shown| {
+            let owner = &shown.value().0;
+            owner.kind == KeptKind::Made && owner.file.as_deref() == Some(path)
+        })
     }
 
     /// The place in `copies` of the copy `ticket` names, while it stands.

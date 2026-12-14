@@ -27,8 +27,6 @@ pub const DOCK_HEIGHT: f32 = 36.0 + 4.0 + 28.0 + 8.0;
 pub const OVERFLOW_LINE: f32 = 22.0;
 /// A name-only row when the list has no other way to fit. Still a 24 px target and more.
 pub const TIGHT_ROW: f32 = 25.0;
-/// X8: the Conditions field's words while the dock has no room for `Effect`.
-pub const OTHER_EFFECT_TIMED: &str = "Other effect, such as Bless 10 rounds";
 /// X7: what the Conditions tab records, and what Splat does with a time the DM types.
 pub const CONDITIONS_HELP: &str = "Bless 10 rounds counts down by itself.";
 pub const CONDITIONS_HINT: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
@@ -606,12 +604,64 @@ impl Run {
     }
 
     pub fn open_initiative(&mut self, index: usize) {
-        let value = self.state.participants[index].initiative;
-        self.live_initiative = Some((
-            index,
-            value.map_or_else(String::new, |value| value.to_string()),
-        ));
+        self.live_initiative = Some(index);
         self.focus_field = Some(index);
+    }
+
+    /// A participant has one total draft, whether edited in the row or in Correct.
+    pub fn total_text(&self, index: usize) -> String {
+        let p = &self.state.participants[index];
+        self.correct_totals.get(&p.key).cloned().unwrap_or_else(|| {
+            p.initiative
+                .map_or_else(String::new, |value| value.to_string())
+        })
+    }
+
+    pub fn edit_total(&mut self, index: usize, words: &str) {
+        let Some(p) = self.state.participants.get(index) else {
+            return;
+        };
+        if !Self::invalid_total(words) && crate::design::parse_signed(words) == p.initiative {
+            self.correct_totals.remove(&p.key);
+        } else {
+            self.correct_totals.insert(p.key.clone(), words.to_owned());
+        }
+    }
+
+    pub fn leave_total(&mut self, index: usize, cancel: bool) {
+        if self.live_initiative != Some(index) {
+            return;
+        }
+        if cancel {
+            self.correct_totals
+                .remove(&self.state.participants[index].key);
+        } else if Self::invalid_total(&self.total_text(index)) {
+            return;
+        }
+        self.live_initiative = None;
+        self.focus_field = None;
+    }
+
+    pub fn submit_total(&mut self, index: usize) {
+        let Some(p) = self.state.participants.get(index) else {
+            return;
+        };
+        let key = p.key.clone();
+        let words = self.total_text(index);
+        if Self::invalid_total(&words) {
+            return;
+        }
+        if let Some(total) = crate::design::parse_signed(&words)
+            && p.initiative != Some(total)
+        {
+            self.run_command(Command::Initiative(index, Some(total)));
+            if self.state.participants[index].initiative != Some(total) {
+                return;
+            }
+        }
+        self.correct_totals.remove(&key);
+        self.leave_total(index, false);
+        self.return_focus = self.lookup_open;
     }
 
     /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
@@ -774,8 +824,10 @@ impl Run {
     }
 
     pub fn select(&mut self, index: usize) {
-        // Choosing a participant brings their card back from any fight-wide panel.
-        if matches!(self.panel, Panel::Groups | Panel::Log | Panel::Encounter) {
+        // Bring back the card only when the fight-wide view took its place.
+        if self.panel == Panel::Groups
+            || (!self.reading_column && matches!(self.panel, Panel::Log | Panel::Encounter))
+        {
             self.panel = Panel::Reference;
         }
         self.selection_left_save();
@@ -899,7 +951,7 @@ impl Run {
             messages.outcome(
                 FaultMessage::new(&RunFault::DiskConflict)
                     .choice(Choice::new(
-                        MessageChoice::Choice("Save as a new run"),
+                        MessageChoice::Choice("Save as a new file"),
                         RunPress::SaveAsNew,
                     ))
                     .choice(Choice::new(
@@ -1125,11 +1177,6 @@ impl Run {
         self.focus_conditions = true;
     }
 
-    /// Only a refusal or a target hint takes the second line.
-    pub fn inline_effect(&self) -> bool {
-        self.target_hint(self.panel).is_none() && self.amount_refusal().is_none()
-    }
-
     /// Both effect fields edit the same participant's draft.
     pub fn submit_effect(&mut self, key: &str, inline: bool) {
         let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
@@ -1161,20 +1208,14 @@ impl Run {
         }
     }
 
-    /// E focuses the visible effect field, opening Conditions when needed.
+    /// E always edits the selected row in place, keeping any Amount hint below it.
     pub fn open_effect_field(&mut self) {
         if self.state.phase != Phase::Running {
             return;
         }
-        if self.inline_effect() {
-            let key = self.state.participants[self.selected].key.clone();
-            self.effect_fields.entry(key.clone()).or_default().focus = true;
-            self.effect_open = Some(key);
-        } else {
-            // The Conditions tab's field shows the same draft, the participant's.
-            self.open_conditions_tab();
-            self.focus_other_effect = true;
-        }
+        let key = self.state.participants[self.selected].key.clone();
+        self.effect_fields.entry(key.clone()).or_default().focus = true;
+        self.effect_open = Some(key);
     }
 
     pub fn sync_needs_sign_in(&self) -> bool {
@@ -2237,7 +2278,7 @@ impl design::outcome::Fault for RunFault {
     fn cause(&self) -> design::outcome::Sentence {
         match self {
             Self::DiskConflict => crate::sentence!(
-                "This run changed on disk, perhaps from another copy of Splat or a sync tool. Your run is safe until you choose. Saving has stopped."
+                "The fight file changed on disk. Splat stopped saving. Choose how to keep this fight."
             ),
             Self::Error(words) | Self::Carry(words) => words.clone(),
             Self::Refused(refusal) => refusal.words(),

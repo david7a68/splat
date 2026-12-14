@@ -221,18 +221,25 @@ impl NoteState {
                 target: self.source_link(at, cx).filter(LinkTarget::editable),
             })
         });
-        let plain = selection.is_none() && link.is_none() && mark.is_none();
-        let destination = if plain && let Some(point) = point {
+        // Shift+F10 on a drawn link has no pointer. Move to the link's start,
+        // never paste over a selection left in a different paragraph.
+        let destination = if selection.is_some() {
+            None
+        } else if let Some(point) = point {
             let Some((at, line)) = self.drop_target(point, cx) else {
                 return false;
             };
             // A drawn table cell owns its own structural menu.
-            if model.table_at(at.get()).is_some() && !self.in_open_area(point, cx) {
+            if link.is_none()
+                && mark.is_none()
+                && model.table_at(at.get()).is_some()
+                && !self.in_open_area(point, cx)
+            {
                 return false;
             }
             Some((at, line))
         } else {
-            None
+            drawn.map(|(at, line)| (model.byte(at), line))
         };
         let Some(mut line) = drawn
             .map(|(_, bounds)| bounds)
@@ -434,39 +441,8 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
                 menu::MenuItem::new("Link")
                     .key("Ctrl+K")
                     .checked(popup.link.is_some())
-                    .blocked(
-                        (!format.link).then_some("Select words on one line that can take a link."),
-                    ),
+                    .blocked((!format.link).then_some(links::LINK_SELECTION)),
                 crate::gui::ToggleLookup,
-            ))
-            .item(command(
-                state,
-                stamp,
-                menu::MenuItem::new("Cut").key("Ctrl+X").rule_before(),
-                library::Cut,
-            ))
-            .item(command(
-                state,
-                stamp,
-                menu::MenuItem::new("Copy").key("Ctrl+C"),
-                library::Copy,
-            ));
-    }
-    if popup.selection.is_some()
-        || (popup.link.is_none() && popup.mark.is_none() && popup.cell.is_none())
-    {
-        layer = layer
-            .item(command(
-                state,
-                stamp,
-                menu::MenuItem::new("Paste").key("Ctrl+V"),
-                library::Paste,
-            ))
-            .item(command(
-                state,
-                stamp,
-                menu::MenuItem::new("Select all").key("Ctrl+A"),
-                library::SelectAll,
             ));
     }
     if let Some(mark) = &popup.mark {
@@ -511,6 +487,49 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
         }
         None => {}
     }
+    // Keep the first spelling or table action on Enter. The editing group ends
+    // every context menu except the separate multiline-paste decision.
+    if !matches!(popup.cell, Some(CellMenu::Paste { .. })) {
+        let empty = popup.selection.is_none();
+        let cut = menu::MenuItem::new("Cut").key("Ctrl+X").held(empty);
+        let cut = if !empty || popup.link.is_some() || popup.mark.is_some() || popup.cell.is_some()
+        {
+            cut.rule_before()
+        } else {
+            cut
+        };
+        let cut = if empty {
+            cut.heading_before("Select words to cut or copy")
+        } else {
+            cut
+        };
+        layer = layer
+            .item(command(state, stamp, cut, library::Cut))
+            .item(command(
+                state,
+                stamp,
+                menu::MenuItem::new("Copy").key("Ctrl+C").held(empty),
+                library::Copy,
+            ))
+            .item(command(
+                state,
+                stamp,
+                menu::MenuItem::new("Paste").key("Ctrl+V"),
+                library::Paste,
+            ))
+            .item(command(
+                state,
+                stamp,
+                menu::MenuItem::new("Paste as plain text").key("Ctrl+Shift+V"),
+                super::PastePlain,
+            ))
+            .item(command(
+                state,
+                stamp,
+                menu::MenuItem::new("Select all").key("Ctrl+A"),
+                library::SelectAll,
+            ));
+    }
     let at = popup.line.origin - editor.place.origin;
     Some(
         div()
@@ -518,7 +537,7 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
             .left(at.x)
             .top(at.y)
             .w(px(1.))
-            .child(layer)
+            .child(kit::layer::in_window(layer))
             .into_any_element(),
     )
 }
@@ -533,27 +552,30 @@ fn spelling_actions(
 ) -> menu::LayerMenu {
     let stamp = popup.stamp.map(|_| ());
     let word = &state.read(cx).note.read().source()[mark.range.clone()];
-    for suggestion in &popup.choices {
+    for (index, suggestion) in popup.choices.iter().enumerate() {
         let (state, mark, word, with) = (
             state.clone(),
             mark.clone(),
             word.to_owned(),
             suggestion.clone(),
         );
-        layer = layer.item(
-            menu::MenuItem::keyed(format!("spell-{suggestion}"), suggestion.clone()).on_click(
-                move |_, window, cx| {
-                    state.update(cx, |s, cx| {
-                        s.correct(stamp, &mark, &word, &with, window, cx)
-                    });
-                },
-            ),
-        );
+        let item = menu::MenuItem::keyed(format!("spell-{suggestion}"), suggestion.clone());
+        let item = if index == 0 && (popup.link.is_some() || popup.selection.is_some()) {
+            item.rule_before()
+        } else {
+            item
+        };
+        layer = layer.item(item.on_click(move |_, window, cx| {
+            state.update(cx, |s, cx| {
+                s.correct(stamp, &mark, &word, &with, window, cx)
+            });
+        }));
     }
     let word = word.to_owned();
     let add = state.clone();
     let campaign = menu::MenuItem::new("Add to campaign words");
-    let campaign = if popup.choices.is_empty() {
+    let campaign = if popup.choices.is_empty() && popup.link.is_none() && popup.selection.is_none()
+    {
         campaign
     } else {
         campaign.rule_before()

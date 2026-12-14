@@ -1,5 +1,5 @@
 //! The words in Lookup's search field. Only a search (`Lookup::set_query`) puts words in it,
-//! so every way into a search (the field, Trackers' field, a link to a missing note) gets the
+//! so every way into a search (the field or a link to a missing note) gets the
 //! same matches and the same handling of an empty result. Other code reads the words, or
 //! empties the field when something else opens.
 

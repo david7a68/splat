@@ -5,7 +5,7 @@
 use super::tile::{Body, Room, View};
 use crate::gui::SplatRoot;
 use crate::screen::{Kind, TabKey};
-use gpui::{Context, Window};
+use gpui::{Context, IntoElement, Window};
 
 mod due;
 mod encounters;
@@ -208,10 +208,43 @@ pub(super) fn view(
         Kind::QuickActions(quick) => quick::view(root, quick, room, window, cx),
         Kind::Due => due::view(root, room, window, cx),
         Kind::Rolls => {
+            let reader = &root.app.party.reader;
+            // An unlinked campaign has no reader scope even if the account is connected.
+            let connected = root.app.settings.account() == crate::settings::Account::Connected;
+            if reader.rolls.entries().is_empty() {
+                let (words, next) = crate::gui::live_rolls::empty(reader, connected);
+                let action = next.filter(|_| !room.arranging).map(|page| {
+                    let label = if page == crate::Page::Settings {
+                        "Open Settings"
+                    } else {
+                        "Open Campaign"
+                    };
+                    crate::gui::kit::Link::new(format!("rolls-{}", room.key.element_name()), label)
+                        .on_click(super::tile::on(
+                            root,
+                            &room.key,
+                            cx,
+                            move |root, _, window, cx| {
+                                if page == crate::Page::Settings {
+                                    root.open_account(window, cx);
+                                } else {
+                                    root.app.set_campaign_tab(crate::CampaignTab::Link);
+                                    root.show_page(page, cx);
+                                }
+                            },
+                        ))
+                        .into_any_element()
+                });
+                return View::body(Body::Empty {
+                    words: words.into(),
+                    action,
+                });
+            }
             let tab = root.pages.screen.tab(&room.key, cx);
             let top = tab.body.offset().y >= gpui::px(0.0);
             View::body(Body::Content(crate::gui::live_rolls::history(
                 &root.app.party.reader,
+                connected,
                 (!room.arranging).then_some((&mut tab.kind.rolls, top)),
                 cx,
             )))

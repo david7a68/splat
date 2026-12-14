@@ -43,9 +43,6 @@ pub struct State {
     /// The party bar's `N more`, a keyboard stop.
     pub(crate) more_focus: Option<gpui::FocusHandle>,
     hovered_bar: Option<gpui::ElementId>,
-    /// A member was chosen: on a page too narrow for the sheet beside the list, the chosen
-    /// sheet takes the list's place until `Back to the party`.
-    pub(crate) sheet_open: bool,
     /// The member list's keys and scroll (`kit::KeyList`).
     pub(crate) members: crate::gui::kit::KeyList,
     inventory: kit::KeyList,
@@ -54,6 +51,9 @@ pub struct State {
     stock_list: Option<gpui::ListState>,
     hovered_stack: Option<u64>,
     focus_inventory: bool,
+    /// A narrower window can temporarily replace inventory with a member, without
+    /// abandoning a stack count or the current catalogue search.
+    inventory_visible: bool,
 }
 
 /// Once per frame, before anything draws.
@@ -62,7 +62,8 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     // A page change leaves the inventory, its filter and its scroll with this
     // party. A new campaign or sign-in replaces the reader and its inventory.
     if root.app.party.wants_combat_sync {
-        inventory::close(root);
+        root.app.party_sheet_open = true;
+        root.pages.party.focus_inventory = false;
     } else if root.app.page != crate::Page::Party {
         root.pages.party.hovered_stack = None;
         root.pages.party.focus_inventory = false;
@@ -99,20 +100,31 @@ pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<Spl
 /// A row and a history step reveal the same sheet, including in a narrow window.
 pub(crate) fn show_selected(root: &mut SplatRoot) {
     root.pages.party.review = Review::Closed;
-    inventory::close(root);
-    root.pages.party.sheet_open = root.app.party.by_hand.form.is_none();
+    root.pages.party.focus_inventory = false;
+    root.app.party_sheet_open = root.app.party.by_hand.form.is_none();
+}
+
+/// Ctrl+N and the buttons on the roster or empty page open the same guarded form.
+pub(super) fn new_item(root: &mut SplatRoot) {
+    let party = &root.app.party;
+    if root.pages.party.review == Review::Closed
+        && party.stopping.is_none()
+        && (party.has_members() || (party.by_hand.form.is_none() && !party.reader.loading()))
+    {
+        by_hand::add(root);
+    }
 }
 
 pub(crate) fn review_changes(root: &mut SplatRoot) {
     root.app.page = crate::Page::Party;
-    inventory::close(root);
+    root.pages.party.focus_inventory = false;
     root.pages.party.review = Review::Open;
 }
 
 /// The same read, lock and reason in the header, in an empty party and in review.
 fn refresh_party(header: &PartyHeader, cx: &mut Context<SplatRoot>) -> AnyElement {
     if header.connect {
-        return Link::new("party-connect-to-refresh", "Open Settings")
+        return Link::new("party-connect-to-refresh", "Connect D&D Beyond")
             .on_click(kit::clicked(cx, |root| {
                 root.app.party_page.wants_settings = true
             }))
@@ -144,13 +156,17 @@ pub(crate) fn render(
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
     let widths = Widths::new(root.page_width(window, cx), cx);
+    root.pages.party.inventory_visible = root.app.party.reader.inventory.open()
+        && !reviewing
+        && root.app.party.by_hand.form.is_none()
+        && (!root.app.party_sheet_open || widths.beside_inventory());
     let header = PartyHeader::of(
         &root.app.party,
         connected,
         linked,
         !reviewing
-            && (!root.app.party.reader.inventory.open() || widths.beside_inventory())
-            && (!widths.narrow() || root.pages.party.sheet_open),
+            && (!root.pages.party.inventory_visible || widths.beside_inventory())
+            && (!widths.narrow() || root.app.party_sheet_open),
     );
     let color = match header.icon {
         icons::BUSY => c.connection.busy,
@@ -174,7 +190,7 @@ pub(crate) fn render(
         let live = root.app.party.combat_sync();
         let local = root.app.party.reader.local_scope();
         actions.push(
-            kit::Switch::new("party-combat-sync", "Combat sync", live)
+            kit::Checkbox::new("party-combat-sync", "Combat sync", live)
                 .blocked(
                     (!live && !connected).then_some("Connect to D&D Beyond in Settings to sync."),
                 )
@@ -201,10 +217,10 @@ pub(crate) fn render(
             );
         }
     }
-    let page =
-        kit::v_flex()
-            .size_full()
-            .child(kit::page_header_with("Party", Some(context), actions));
+    actions.push(div().flex_1().min_w_0().child(context).into_any_element());
+    let page = kit::v_flex()
+        .size_full()
+        .child(kit::page_header("Party", None, actions));
     let lines = {
         let crate::Splat {
             party_page, party, ..
@@ -238,12 +254,19 @@ pub(crate) fn render(
             c.connection.busy,
         ))
         .into_any_element()
-    } else if empty && linked && connected && reader.error.is_some() {
-        super::page_empty(
-            crate::Page::Party,
+    } else if empty
+        && linked
+        && connected
+        && let Some(error) = &reader.error
+    {
+        let retry = header
+            .refresh_reason
+            .as_deref()
+            .unwrap_or("Select Refresh party to try again.");
+        kit::empty_state(
             icons::ERROR,
             "Could not read the party",
-            header.refresh_reason.as_deref(),
+            format!("{error} {retry}"),
             Some(
                 kit::wrapping_row()
                     .gap(crate::gui::theme::L)
@@ -288,7 +311,6 @@ pub(crate) fn render(
                             splat_party::combat_sync::UNSENT_SHEET_CHANGES,
                         )
                         .icon(icons::DRAFT)
-                        .line_start()
                         .on_click(kit::clicked(cx, review_changes)),
                     )
                 }),
@@ -313,6 +335,7 @@ const ROSTER: std::ops::Range<gpui::Pixels> = px(384.0)..px(694.0);
 
 struct Widths {
     room: gpui::Pixels,
+    limit: gpui::Pixels,
     list_width: gpui::Pixels,
     drawn: gpui::Pixels,
     sheet_room: gpui::Pixels,
@@ -321,12 +344,14 @@ struct Widths {
 impl Widths {
     fn new(room: gpui::Pixels, cx: &gpui::App) -> Self {
         // The roster takes about half the page unless the DM has dragged its edge.
-        let list_width = (room * 0.4 + px(96.0)).clamp(ROSTER.start, ROSTER.end);
+        let limit = (room - crate::gui::theme::M - FORM_LEAST).clamp(ROSTER.start, ROSTER.end);
+        let list_width = (room * 0.4 + px(96.0)).clamp(ROSTER.start, limit);
         let drawn = kit::edge::column_width(kit::edge::MEMBERS.key(), cx)
             .map_or(list_width, px)
-            .clamp(ROSTER.start, ROSTER.end);
+            .clamp(ROSTER.start, limit);
         Self {
             room,
+            limit,
             list_width,
             drawn,
             sheet_room: room - drawn - crate::gui::theme::M,
@@ -352,7 +377,7 @@ fn body(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let narrow = widths.narrow();
-    let inventory_open = root.app.party.reader.inventory.open();
+    let inventory_open = root.pages.party.inventory_visible;
     let by_hand = &mut root.app.party.by_hand;
     let hand_members = !by_hand.members().is_empty();
     let hand_open = by_hand.form.is_some();
@@ -412,7 +437,7 @@ fn body(
         Some(inventory::pane(root, widths.room, window, cx))
     } else if narrow {
         by_hand::pane(root, cx).or_else(|| {
-            (root.pages.party.sheet_open && root.app.party.selected_sheet().is_some())
+            (root.app.party_sheet_open && root.app.party.selected_sheet().is_some())
                 .then(|| sheet::view(root, connected, widths.room, window, cx))
         })
     } else {
@@ -423,10 +448,12 @@ fn body(
             .name("Back to the party")
             .icon(icons::HISTORY_BACK)
             .on_click(kit::clicked(cx, |root| {
-                inventory::close(root);
+                if root.pages.party.inventory_visible {
+                    inventory::close(root);
+                }
                 root.app.party.by_hand.leave();
                 if root.app.party.by_hand.form.is_none() {
-                    root.pages.party.sheet_open = false;
+                    root.app.party_sheet_open = false;
                 }
             }));
         return kit::v_flex()
@@ -479,7 +506,7 @@ fn body(
         .children(tonight)
         .child(
             kit::Columns::new("party-columns")
-                .column(widths.list_width, ROSTER, list)
+                .column(widths.list_width, ROSTER.start..widths.limit, list)
                 .saved(kit::edge::MEMBERS)
                 .rest(div().size_full().pl(crate::gui::theme::M).child(sheet)),
         )

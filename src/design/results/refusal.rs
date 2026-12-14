@@ -520,49 +520,100 @@ impl Change {
 /// whose words are made here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FailedAct {
+    EntrySearchNotOpened,
+    SectionEditorNotOpened,
     /// Nothing changed: `The plan line for Shrine of Cinders was not removed from Session 1:
     /// The Crossing.`
-    NotRemoved { what: Thing, from: Name },
+    NotRemoved {
+        what: Thing,
+        from: Name,
+    },
     /// Nothing changed: `The recording for Session 1 was not deleted from Session 1: The
     /// Crossing.`
-    NotDeleted { what: Thing, from: Name },
+    NotDeleted {
+        what: Thing,
+        from: Name,
+    },
     /// Start fight: `No fight started from Shrine of Cinders.`
-    NotStarted { encounter: Name },
+    NotStarted {
+        encounter: Name,
+    },
     /// Continue fight: `Bridge Ambush did not go on.`
-    NotContinued { fight: Name },
+    NotContinued {
+        fight: Name,
+    },
     /// The Undo of an ending, which also makes the fight live again: `The ending of Bridge
     /// Ambush was not undone.`
-    EndingNotUndone { fight: Name },
+    EndingNotUndone {
+        fight: Name,
+    },
     /// Carry over: `Nothing was carried over from Session 1 into Session 2.`
-    NotCarried { from: Name, into: Name },
+    NotCarried {
+        from: Name,
+        into: Name,
+    },
     /// The Undo of Carry over: `The carry-over from Session 1 was not undone in Session 2.`
-    CarryNotUndone { from: Name, into: Name },
+    CarryNotUndone {
+        from: Name,
+        into: Name,
+    },
     /// A scene, a creature or an NPC: `The scene “Talk to Hobb” was not added to Session 2.`,
     /// `The creature Cinder Wolf was not added to Bridge Ambush.`
-    NotAdded { what: Thing, to: Name },
+    NotAdded {
+        what: Thing,
+        to: Name,
+    },
     /// A scene ticked: `The scene “Talk to Hobb” was not ticked in Session 2.`
-    NotTicked { what: Thing, within: Name },
+    NotTicked {
+        what: Thing,
+        within: Name,
+    },
     /// A scene's tick cleared: `The scene “Talk to Hobb” was not unticked in Session 2.`
-    NotUnticked { what: Thing, within: Name },
+    NotUnticked {
+        what: Thing,
+        within: Name,
+    },
     /// A plan row moved: `The scene “Talk to Hobb” was not moved in Session 2.`
-    NotMoved { what: Thing, within: Name },
+    NotMoved {
+        what: Thing,
+        within: Name,
+    },
     /// A plan row or Timeline event whose original move still stands.
-    NotMovedBack { what: Thing, within: Name },
+    NotMovedBack {
+        what: Thing,
+        within: Name,
+    },
     /// The Undo of a removal: `The entry “Take seal” was not put back into Trackers.md.`
-    NotPutBack { what: Thing, into: Name },
+    NotPutBack {
+        what: Thing,
+        into: Name,
+    },
     /// The plan's links: `No links to Hobb were changed.`
-    LinksNotChanged { to: Name },
+    LinksNotChanged {
+        to: Name,
+    },
     /// The Undo of a links update: `The links to Hobb were not put back in Session 1.`
-    LinksNotPutBack { to: Name, within: Name },
+    LinksNotPutBack {
+        to: Name,
+        within: Name,
+    },
     /// A tracker's act: `Nothing was recorded for Take seal.`
-    NotRecorded { act: Name },
+    NotRecorded {
+        act: Name,
+    },
     /// A tracker's roll: `Nothing was rolled on Wandering.`
-    NotRolled { table: Name },
+    NotRolled {
+        table: Name,
+    },
     /// The Undo of a tracker's act or of a run's step: `Nothing was undone for Take seal.`,
     /// `Nothing was undone for 7 damage to Cinder Wolf.`
-    NotUndone { act: Name },
+    NotUndone {
+        act: Name,
+    },
     /// The Redo of a run's step: `Nothing was redone for 7 damage to Cinder Wolf.`
-    NotRedone { act: Name },
+    NotRedone {
+        act: Name,
+    },
     /// The Undo of a change of a file Splat writes whole (`DM screen.json`): `Nothing was put
     /// back.`
     NothingPutBack,
@@ -572,6 +623,11 @@ pub enum FailedAct {
 /// every cause; a new kind of cause is a new variant, with its tone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cause {
+    TabTooSmall {
+        cols: u16,
+        rows: u32,
+    },
+    ReadOnlySection,
     /// `The session note changed on disk.` A warning.
     Changed(File),
     /// `The session note has unsaved words, and its file changed on disk.` A warning.
@@ -598,7 +654,10 @@ pub enum Cause {
     CodeNotClosed(File),
     /// `The session note would not show the new lines under Plan for tonight.` A warning: read
     /// back, the act's lines were not in their section.
-    NotShown { file: File, heading: Name },
+    NotShown {
+        file: File,
+        heading: Name,
+    },
     /// `Splat cannot find the run folder.` A warning (R41: missing).
     FolderGone(Folder),
     /// `Splat cannot write in the run folder.` An error: the system refused the write.
@@ -635,7 +694,10 @@ pub enum Cause {
     CharacterElsewhere(Name),
     /// `The package Ashen Marches of Cinder Wolf was not found.` A warning (R41: missing): the
     /// creature's file may still exist (issue #530).
-    PackageNotFound { creature: Name, package: Name },
+    PackageNotFound {
+        creature: Name,
+        package: Name,
+    },
     /// Start's own checks of an encounter (issue #530, item 4), each in the words the editor
     /// already gives it. All are warnings (a rule of the app the act did not meet), except the
     /// roster rows Splat cannot read (an error, R41).
@@ -660,11 +722,21 @@ pub enum Cause {
     /// `Row 3 needs one creature or one party member.`
     RowWithoutCreature(Name),
     /// `The starting HP of the Cinder Wolf row must be a whole number, 0 or more.`
-    StartingNotWhole { rows: Rows, what: Name },
+    StartingNotWhole {
+        rows: Rows,
+        what: Name,
+    },
     /// `The changed side Raiders of the Cinder Wolf row is not a side of this encounter.`
-    ChangedSideMissing { rows: Rows, side: Name },
+    ChangedSideMissing {
+        rows: Rows,
+        side: Name,
+    },
     /// `The starting HP 40 of the Cinder Wolf row is above the changed maximum of 30.`
-    StartingHpAboveMax { rows: Rows, hp: i64, max: i64 },
+    StartingHpAboveMax {
+        rows: Rows,
+        hp: i64,
+        max: i64,
+    },
     /// `The changes of the Cinder Wolf row cannot stand.` Each change says why on its row.
     ChangesInvalid(Rows),
     /// `Splat cannot read the roster rows of Bridge Ambush.md.` An error (R41: unreadable).
@@ -681,7 +753,10 @@ pub enum Cause {
     /// `That notice is no longer due.` A warning.
     NoLongerDue,
     /// A fault in the tracker rules: `Rivals has no line for Party.` A warning.
-    NoLine { tracker: Name, line: Name },
+    NoLine {
+        tracker: Name,
+        line: Name,
+    },
     /// A fault in the tracker rules: `No tracker in play has the key “rivals”.` A warning.
     UnknownTracker(Name),
     /// A fault in the tracker rules: `A change of Rivals has no add or set.` A warning.
@@ -694,7 +769,10 @@ pub enum Cause {
     /// the problems list names.
     TableCannotRoll(Name),
     /// `The roll table “gems” has no row for 7.` A warning.
-    NoRow { table: Name, total: i64 },
+    NoRow {
+        table: Name,
+        total: i64,
+    },
     /// `No amount was typed.` A warning: an action that asks for its amount got none.
     NoNumber,
     /// The tracker's own limit (M13): `Crowd Favor cannot go below 0.` A warning. With a step it
@@ -725,9 +803,9 @@ pub enum Step {
     EnterEncounterName,
     /// `Put those lines in the Loot list, or rename the heading`
     MoveLootLines,
-    /// `Repair this encounter in Library → Campaign entries`
+    /// `Repair this encounter in Library → Campaign only`
     RepairInEntries,
-    /// `Edit those rows in Library → Campaign entries`
+    /// `Edit those rows in Library → Campaign only`
     EditPartyRows,
     /// `Fix the changes of the Cinder Wolf row in the roster`
     FixChanges(Rows),
@@ -780,10 +858,8 @@ impl Step {
             Self::MoveLootLines => {
                 "Put those lines in the Loot list, or rename the heading".to_owned()
             }
-            Self::RepairInEntries => {
-                "Repair this encounter in Library → Campaign entries".to_owned()
-            }
-            Self::EditPartyRows => "Edit those rows in Library → Campaign entries".to_owned(),
+            Self::RepairInEntries => "Repair this encounter in Library → Campaign only".to_owned(),
+            Self::EditPartyRows => "Edit those rows in Library → Campaign only".to_owned(),
             Self::FixChanges(rows) => format!("Fix the changes of {} in the roster", rows.words()),
             Self::FixStartingValues(rows) => {
                 format!(
@@ -840,8 +916,13 @@ impl Way {
 /// takes the step, and then the act's own control.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Recovery {
+    ResizeTile,
+    OpenNoteInLookup,
     /// `Open that session’s notes and remove the plan line there.`
-    ByHand { file: File, change: Change },
+    ByHand {
+        file: File,
+        change: Change,
+    },
     /// `Undo the ending first.`
     First(Step),
     /// `Add it in Arrivals with its HP instead.`
@@ -913,7 +994,9 @@ impl Refusal {
     /// the act did not meet, are a warning.
     pub fn tone(&self) -> Tone {
         match self.0.cause {
-            Cause::Changed(_)
+            Cause::TabTooSmall { .. }
+            | Cause::ReadOnlySection
+            | Cause::Changed(_)
             | Cause::Conflict(_)
             | Cause::Gone(_)
             | Cause::Replaced(_)
@@ -988,6 +1071,8 @@ impl Refusal {
             None => name.as_str().to_owned(),
         };
         let act = match &self.0.act {
+            FailedAct::EntrySearchNotOpened => crate::sentence!("Entry search did not open."),
+            FailedAct::SectionEditorNotOpened => crate::sentence!("The editor did not open."),
             FailedAct::NotRemoved { what, from } => crate::sentence!(
                 "The {} was not removed from {}.",
                 what.phrase(),
@@ -1063,7 +1148,44 @@ impl Refusal {
             }
             FailedAct::NothingPutBack => crate::sentence!("Nothing was put back."),
         };
-        let cause = match &self.0.cause {
+        let cause = self.0.cause.words();
+        let next = match &self.0.recovery {
+            Recovery::ResizeTile => crate::sentence!("Resize the tile in Arrange."),
+            Recovery::OpenNoteInLookup => crate::sentence!("Open the note in Lookup."),
+            Recovery::ByHand { file, change } => {
+                crate::sentence!("Open {} and {} there.", file.words().opens, change.words())
+            }
+            Recovery::First(Step::ReplaceRows(rows))
+                if rows.count() > 1
+                    && matches!(&self.0.cause, Cause::CreatureDeleted(missing) if missing == rows) =>
+            {
+                crate::sentence!("Choose replacements first.")
+            }
+            Recovery::First(step) => crate::sentence!("{} first.", step.words()),
+            Recovery::Instead(way) => crate::sentence!("{} instead.", way.words()),
+            Recovery::StartNewRun => crate::sentence!("Start another fight to play it again."),
+            Recovery::PressAgain => {
+                crate::sentence!("Press it again to record it for this session.")
+            }
+            // M13: the answer ends at its cause.
+            Recovery::AtLimit(_) => return act.then(cause),
+        };
+        act.then(cause).then(next)
+    }
+}
+
+impl Cause {
+    /// A disabled menu choice gives the same reason as the refused keyboard action.
+    pub fn words(&self) -> Sentence {
+        match self {
+            Cause::TabTooSmall { cols, rows } => {
+                crate::sentence!(
+                    "This tab needs at least {} columns and {} rows.",
+                    cols,
+                    rows
+                )
+            }
+            Cause::ReadOnlySection => crate::sentence!("This section is read-only."),
             Cause::Changed(file) => crate::sentence!("{} changed on disk.", file.words().subject),
             Cause::Conflict(file) => crate::sentence!(
                 "{} has unsaved words, and its file changed on disk.",
@@ -1254,27 +1376,7 @@ impl Refusal {
             Cause::AtLimit(Limit::ChangedSince(file)) => {
                 crate::sentence!("{} changed since.", file.words().subject)
             }
-        };
-        let next = match &self.0.recovery {
-            Recovery::ByHand { file, change } => {
-                crate::sentence!("Open {} and {} there.", file.words().opens, change.words())
-            }
-            Recovery::First(Step::ReplaceRows(rows))
-                if rows.count() > 1
-                    && matches!(&self.0.cause, Cause::CreatureDeleted(missing) if missing == rows) =>
-            {
-                crate::sentence!("Choose replacements first.")
-            }
-            Recovery::First(step) => crate::sentence!("{} first.", step.words()),
-            Recovery::Instead(way) => crate::sentence!("{} instead.", way.words()),
-            Recovery::StartNewRun => crate::sentence!("Start another fight to play it again."),
-            Recovery::PressAgain => {
-                crate::sentence!("Press it again to record it for this session.")
-            }
-            // M13: the answer ends at its cause.
-            Recovery::AtLimit(_) => return act.then(cause),
-        };
-        act.then(cause).then(next)
+        }
     }
 }
 
@@ -1359,6 +1461,25 @@ mod tests {
         };
         let wolf_row = || Rows::new([name("Cinder Wolf")]).unwrap();
         let cases = [
+            case(
+                Refusal::new(
+                    FailedAct::EntrySearchNotOpened,
+                    Cause::TabTooSmall { cols: 3, rows: 2 },
+                    Recovery::ResizeTile,
+                ),
+                "Entry search did not open. This tab needs at least 3 columns and 2 rows. \
+                 Resize the tile in Arrange.",
+                Tone::Warning,
+            ),
+            case(
+                Refusal::new(
+                    FailedAct::SectionEditorNotOpened,
+                    Cause::ReadOnlySection,
+                    Recovery::OpenNoteInLookup,
+                ),
+                "The editor did not open. This section is read-only. Open the note in Lookup.",
+                Tone::Warning,
+            ),
             // Start fight (E0).
             start_fight(
                 Cause::CreatureDeleted(
@@ -1417,34 +1538,34 @@ mod tests {
             start_fight(
                 Cause::SideUnnamed,
                 Recovery::First(Step::RepairInEntries),
-                "A side has no name. Repair this encounter in Library → Campaign entries first.",
+                "A side has no name. Repair this encounter in Library → Campaign only first.",
                 Tone::Warning,
             ),
             start_fight(
                 Cause::HostileSideMissing,
                 Recovery::First(Step::RepairInEntries),
-                "A hostile side is missing. Repair this encounter in Library → Campaign entries first.",
+                "A hostile side is missing. Repair this encounter in Library → Campaign only first.",
                 Tone::Warning,
             ),
             start_fight(
                 Cause::SideWithoutFoes,
                 Recovery::First(Step::RepairInEntries),
                 "A side has no list of the sides it fights. Repair this encounter in Library → Campaign \
-                    entries first.",
+                    only first.",
                 Tone::Warning,
             ),
             start_fight(
                 Cause::RowKeyShared(wolf_row()),
                 Recovery::First(Step::RepairInEntries),
                 "The key of the Cinder Wolf row is missing or shared with another row. Repair this \
-                    encounter in Library → Campaign entries first.",
+                    encounter in Library → Campaign only first.",
                 Tone::Warning,
             ),
             start_fight(
                 Cause::RowSideMissing(wolf_row()),
                 Recovery::First(Step::RepairInEntries),
                 "The side of the Cinder Wolf row is not in this encounter. Repair this encounter in \
-                    Library → Campaign entries first.",
+                    Library → Campaign only first.",
                 Tone::Warning,
             ),
             start_fight(
@@ -1458,14 +1579,14 @@ mod tests {
                 Cause::PartyFromCampaign,
                 Recovery::First(Step::EditPartyRows),
                 "This encounter fills some rows from the campaign’s party. Edit those rows in Library → \
-                    Campaign entries first.",
+                    Campaign only first.",
                 Tone::Warning,
             ),
             start_fight(
                 Cause::RowWithoutCreature(name("Row 3")),
                 Recovery::First(Step::RepairInEntries),
                 "Row 3 needs one creature or one party member. Repair this encounter in Library → Campaign \
-                    entries first.",
+                    only first.",
                 Tone::Warning,
             ),
             start_fight(
@@ -1516,7 +1637,7 @@ mod tests {
             start_fight(
                 Cause::EncounterUnreadable(name("Bridge Ambush.md")),
                 Recovery::First(Step::RepairInEntries),
-                "Splat cannot read Bridge Ambush.md. Repair this encounter in Library → Campaign entries \
+                "Splat cannot read Bridge Ambush.md. Repair this encounter in Library → Campaign only \
                     first.",
                 Tone::Error,
             ),

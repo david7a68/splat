@@ -135,7 +135,7 @@ pub struct NavToggle {
     label: SharedString,
     key: SharedString,
     state: PanelState,
-    count: usize,
+    count: Option<super::Button>,
     hint: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -160,7 +160,7 @@ impl NavToggle {
             icon,
             label: label.into(),
             key: key.into(),
-            count: 0,
+            count: None,
             state: if open {
                 PanelState::Open
             } else {
@@ -171,8 +171,8 @@ impl NavToggle {
         }
     }
 
-    /// In the icon slot so a count never displaces the label or the shortcut.
-    pub fn count(mut self, count: usize) -> Self {
+    /// An independent action in the icon slot. Tab reaches it before the toggle.
+    pub fn count(mut self, count: Option<super::Button>) -> Self {
         self.count = count;
         self
     }
@@ -198,6 +198,16 @@ impl RenderOnce for NavToggle {
         let open = self.state == PanelState::Open;
         let waiting = self.state == PanelState::Waiting;
         let color = if open { c.text } else { c.muted };
+        // Keep the whole word beside the key even when the count grows to 99+.
+        let label_type = if self
+            .count
+            .as_ref()
+            .is_some_and(|count| count.width(window) > Density::Read.control())
+        {
+            Type::Small
+        } else {
+            Type::Body
+        };
         let name = if waiting {
             format!("{} (waiting)", self.label).into()
         } else {
@@ -221,45 +231,33 @@ impl RenderOnce for NavToggle {
             // The name, and the state apart from it (`expanded`): assistive technology reads
             // `Lookup`, expanded, never the shown words run together (`LookupOpen`).
             .aria_label(name.clone())
-            .child(if self.count > 0 {
-                let count = if self.count > 99 {
-                    "99+".to_owned()
-                } else {
-                    self.count.to_string()
-                };
-                div()
-                    .min_w(px(WORDS_LEFT))
-                    .px(XS)
-                    .flex_none()
-                    .ty(Type::Small)
-                    .text_color(c.accent)
-                    .child(count)
-            } else {
+            .when(self.count.is_some(), |item| item.gap(XS))
+            .children(self.count.is_none().then(|| {
                 div()
                     .w(px(WORDS_LEFT))
                     .pl(px(ICON_LEFT))
                     .flex_none()
                     .icon_font(Type::Body)
                     .child(SharedString::new_static(if waiting {
-                        crate::gui::icons::BUSY
+                        crate::gui::icons::EDIT
                     } else {
                         self.icon
                     }))
-            })
+            }))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .ty(Type::Body)
+                    .ty(label_type)
                     .truncate()
                     .child(self.label.clone()),
             )
             .child(
                 super::text(Type::Small, if open { c.text } else { c.faint }, self.key)
-                    .pr(XS)
+                    .when(self.count.is_none(), |key| key.pr(XS))
                     .flex_none(),
             )
-            .when(open || waiting, |item| {
+            .when((open || waiting) && self.count.is_none(), |item| {
                 item.child(
                     div()
                         .absolute()
@@ -286,6 +284,31 @@ impl RenderOnce for NavToggle {
         let item = super::expanded(item, &self.label, open);
         let item = if waiting { target(item, name) } else { item };
         let item = target(item, self.label.clone());
-        target(item, element_name(&self.id))
+        let item = target(item, element_name(&self.id));
+        if let Some(count) = self.count {
+            // Use half the rail inset for the gap. A wide count needs its
+            // padding clear of the mark, so borrow from the other edge then.
+            let wide = label_type == Type::Small;
+            super::h_flex()
+                .relative()
+                .when(!wide, |row| row.ml(-XS))
+                .when(wide, |row| row.mr(-XS))
+                .child(count)
+                .child(div().flex_1().min_w_0().child(item))
+                .when(open, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(if wide { px(0.0) } else { XS })
+                            .h_full()
+                            .w(MARK_WIDTH)
+                            .bg(c.accent),
+                    )
+                })
+                .into_any_element()
+        } else {
+            item.into_any_element()
+        }
     }
 }

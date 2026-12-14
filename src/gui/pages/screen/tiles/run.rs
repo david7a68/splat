@@ -1,12 +1,12 @@
-//! The run tile, `Fight`: each side with its count and HP states first, then the round and
-//! current turn, then reminders or the next name. It reads the run and changes nothing.
-//! Enter, or a press on `Back to fight` (an icon
-//! button at the title line's end, so the body fits the kind's default span), shows the Run page.
-//! With no fight open: `No fight open`.
+//! The fight strip holds initiative. The Fight tile names the sides and the
+//! creatures who need attention. A press on the summary returns to the run.
 use super::super::tile::{Body, Room, View};
 use crate::gui::theme::{Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use gpui::{Context, ElementId, IntoElement, ParentElement, Styled};
+use gpui::{
+    Context, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled,
+};
 
 /// The tile.
 pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot>) -> View {
@@ -14,7 +14,21 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
     let Some(run) = root.app.encounters.run() else {
         return View::body(Body::Empty {
             words: crate::NO_FIGHT_OPEN.into(),
-            action: None,
+            action: (!room.arranging).then(|| {
+                kit::Link::new(
+                    format!("screen-{}-encounters", room.key.element_name()),
+                    "Open Encounters",
+                )
+                .on_click(super::super::tile::on(
+                    root,
+                    &room.key,
+                    cx,
+                    |root, _, _, cx| {
+                        root.show_page(crate::Page::Encounters, cx);
+                    },
+                ))
+                .into_any_element()
+            }),
         });
     };
     let strip = run.strip();
@@ -23,15 +37,6 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
         column = column.child(kit::text::one_line(Type::Small, c.text, side));
     }
     if strip.running {
-        column = column.child(kit::text::one_line(
-            Type::Name,
-            c.turn.current,
-            format!(
-                "Round {} · {}",
-                strip.round,
-                strip.current.as_deref().unwrap_or("?")
-            ),
-        ));
         if let Some((words, _, full)) = run.turn_reminders() {
             column = column.child(crate::gui::pages::run::turn_reminder(
                 ElementId::Name(
@@ -45,12 +50,19 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
                 words,
                 full,
             ));
-        } else if let Some(next) = &strip.next {
-            column = column.child(kit::text::one_line(
-                Type::Small,
-                c.muted,
-                format!("Next: {next}"),
-            ));
+        }
+        use crate::design::{HpState, hp_state};
+        for (state, label) in [(HpState::Zero, "At 0 HP"), (HpState::Bloodied, "Bloodied")] {
+            let names = run
+                .state
+                .participants
+                .iter()
+                .filter(|p| p.present && hp_state(p.hp(), p.max_hp) == state)
+                .map(|p| p.shown_name())
+                .collect::<Vec<_>>();
+            if !names.is_empty() {
+                column = column.child(kit::body_text(format!("{label}: {}", names.join(", "))));
+            }
         }
     } else {
         column = column.child(kit::text::one_line(
@@ -59,6 +71,23 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
             format!("{} · {}", run.state_words(false), strip.name),
         ));
     }
+    if room.arranging {
+        return View::body(Body::Content(column.into_any_element()));
+    }
+    let summary = column
+        .id(ElementId::Name(
+            format!("screen-{}-fight-summary", room.key.element_name()).into(),
+        ))
+        .min_h(crate::gui::theme::MIN_TARGET)
+        .cursor_pointer()
+        .on_click(super::super::tile::on(
+            root,
+            &room.key,
+            cx,
+            |root, _, _, cx| {
+                root.show_page(crate::Page::Run, cx);
+            },
+        ));
     let open = kit::IconButton::new(
         ElementId::Name(
             format!(
@@ -81,14 +110,19 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
     View {
         actions: vec![open.into_any_element()],
         warning: None,
-        body: Body::Content(column.into_any_element()),
+        body: Body::Content(summary.into_any_element()),
     }
 }
 
 /// Enter on the tile shows the Run page while a fight is open.
 pub(super) fn key(root: &mut SplatRoot, key: &str, own: bool, cx: &mut Context<SplatRoot>) -> bool {
-    if key == "enter" && own && root.app.encounters.has_run() {
-        root.show_page(crate::Page::Run, cx);
+    if key == "enter" && own {
+        let page = if root.app.encounters.has_run() {
+            crate::Page::Run
+        } else {
+            crate::Page::Encounters
+        };
+        root.show_page(page, cx);
         return true;
     }
     false

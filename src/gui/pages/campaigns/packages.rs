@@ -311,7 +311,7 @@ fn repairs(
         let toggle_path = row.path.clone();
         column = column.child(
             div().pb(S).child(
-                Message::new(Tone::Error, row.words).action(
+                Message::new(Tone::Error, row.words).actions_under().action(
                     Button::secondary(
                         ("content-repair-toggle", at),
                         if row.state.is_some() {
@@ -491,9 +491,13 @@ fn review_row(
     let element = match &row.blocked {
         Some(reason) => {
             let name = &row.name;
-            Checkbox::new(("content-review", at), format!("{name} · {reason}"), false)
-                .blocked(Some(reason.clone()))
-                .into_any_element()
+            Checkbox::new(
+                ("content-review", at),
+                format!("{name} · On hold · {reason}"),
+                false,
+            )
+            .blocked(Some(reason.clone()))
+            .into_any_element()
         }
         None => {
             let (key, chosen, entity) = (row.key.clone(), row.chosen, entity.clone());
@@ -596,26 +600,34 @@ fn review(
                 kit::Heading::Section("Campaign package: changes to review"),
                 true,
             ))
-            .child(kit::help(APPLY_HINT))
+            .children((rows.available > 0).then(|| kit::help(APPLY_HINT)))
             .child(list)
-            .child(
-                kit::wrapping_row()
-                    .gap(S)
-                    .child(
-                        Button::secondary("content-review-apply", apply)
-                            .density(Density::Read)
-                            .hint(APPLY_HINT)
-                            .blocked(refusal)
-                            .on_click(kit::clicked(cx, move |root| {
-                                let crate::gui::SplatRoot { app, ctx, .. } = root;
-                                app.campaign_content
-                                    .apply_changes(ctx, &app.campaigns, &applied);
-                            })),
-                    )
-                    .child(kit::help(refusal.unwrap_or(
-                        "Saving selections leaves these changes for review.",
-                    ))),
-            )
+            .when(rows.available == 0, |column| {
+                column.children(refusal.map(kit::help))
+            })
+            .when(rows.available > 0, |column| {
+                column.child(
+                    kit::wrapping_row()
+                        .gap(S)
+                        .child(
+                            Button::secondary("content-review-apply", apply)
+                                .density(Density::Read)
+                                .hint(APPLY_HINT)
+                                .blocked(refusal)
+                                .on_click(kit::clicked(cx, move |root| {
+                                    let crate::gui::SplatRoot { app, ctx, .. } = root;
+                                    app.campaign_content.apply_changes(
+                                        ctx,
+                                        &app.campaigns,
+                                        &applied,
+                                    );
+                                })),
+                        )
+                        .child(kit::help(refusal.unwrap_or(
+                            "Saving selections leaves these changes for review.",
+                        ))),
+                )
+            })
             .into_any_element(),
     )
 }
@@ -761,7 +773,8 @@ fn lists(
     .rows(
         move |_| std::rc::Rc::clone(&index),
         move |root, id| package_commands(root, campaign, id),
-    );
+    )
+    .row_menus(|id| uuid::Uuid::parse_str(id).is_ok());
     let mut items = Vec::new();
     for (at, row) in rows.iter().enumerate() {
         let module = row.id;
@@ -879,7 +892,12 @@ fn lists(
     let right = if root.app.campaign_content.needed_shown() {
         needed_column(root, active, cx)
     } else {
-        package_column(root, active, cx)
+        package_column(
+            root,
+            active,
+            room - modules_column().width(room, cx) - M,
+            cx,
+        )
     };
     kit::flex_row()
         .key_context(super::super::save::scope(
@@ -1011,9 +1029,9 @@ fn needed_column(
     let row_keys = keys.clone();
     if count == 0 {
         let words = if root.app.campaign_content.needed_count() == 0 {
-            "No other entries are needed."
+            "No other entries are needed.".to_owned()
         } else {
-            "No entries match."
+            crate::design::no_matches("entries")
         };
         return column.child(kit::help(words)).into_any_element();
     }
@@ -1057,6 +1075,7 @@ fn needed_column(
 fn package_column(
     root: &mut SplatRoot,
     active: &crate::persistence::Campaign,
+    width: gpui::Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let Some(view) = root.app.campaign_content.package_view() else {
@@ -1068,7 +1087,8 @@ fn package_column(
     let state = match (view.count, view.all, view.chosen) {
         (0, true, _) => "No entries yet. Future additions included.",
         (_, true, _) => "Whole package, including future additions",
-        (_, _, true) => "Chosen entries only",
+        (_, _, true) => "Current choices only",
+        _ if view.required > 0 => "Required entries only",
         _ => "Not used",
     };
     let mut head = kit::wrapping_row()
@@ -1150,7 +1170,8 @@ fn package_column(
                 },
             )]
         },
-    );
+    )
+    .row_menus(|id| uuid::Uuid::parse_str(id).is_ok());
     let field = search(
         root,
         id("package_entry_search", module),
@@ -1165,9 +1186,9 @@ fn package_column(
         .child(keys.field(field, cx));
     if count == 0 {
         let words = if view.count == 0 {
-            "No entries yet."
+            "No entries yet.".to_owned()
         } else {
-            "No entries match."
+            crate::design::no_matches("entries")
         };
         return column
             .when(view.count != 0 || !view.all, |column| {
@@ -1176,6 +1197,7 @@ fn package_column(
             .into_any_element();
     }
     let row_keys = keys.clone();
+    let show_source = width >= crate::gui::theme::LIST_MEASURE;
     let list = keys.fill(
         ElementId::Name(SharedString::from(format!("package_entries-{module}"))),
         "Entries in this package",
@@ -1218,7 +1240,16 @@ fn package_column(
                             .min_w_0()
                             .id(id("content-entry-subtitle", entry))
                             .with_tooltip(detail),
-                    ),
+                    )
+                    .children(show_source.then(|| {
+                        let source = kit::text::path_line(Type::Small, c.muted, row.path.clone())
+                            .ml_auto()
+                            .w(width / 3.0)
+                            .min_w_0()
+                            .id(id("content-entry-file", entry))
+                            .with_tooltip(row.path);
+                        kit::target(source, format!("id:content-entry-file-{entry}"))
+                    })),
             )
         }),
         cx,

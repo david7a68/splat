@@ -101,6 +101,7 @@ impl Pane {
 
     /// Route Ctrl+F to this pane without adding a new row above the content.
     /// The host draws a `FindBar` in place of one of its existing controls.
+    /// Accepting a search result can give the pane the keyboard with `FindHandle::focus_reader`.
     pub fn find_in_header(mut self, find: &super::FindHandle) -> Self {
         self.find = Some((find.clone(), None));
         self
@@ -158,15 +159,21 @@ impl RenderOnce for Pane {
                 super::scroll::reading(body_id, &handle, body, true, window, cx).into_any_element()
             }
         };
-        let find = self.find.map(|(find, placeholder)| {
-            let id = ElementId::NamedChild(
-                std::sync::Arc::new(self.id.clone()),
-                SharedString::new_static("find"),
-            );
-            let bar = placeholder.map(|words| super::FindBar::new(id, &find).placeholder(words));
-            (find, bar)
-        });
-        let (find, bar) = find.unzip();
+        let (find, bar, reader) = match self.find {
+            None => (None, None, None),
+            Some((find, None)) => {
+                let reader = find.reader_focus(cx);
+                (Some(find), None, Some(reader))
+            }
+            Some((find, Some(words))) => {
+                let id = ElementId::NamedChild(
+                    std::sync::Arc::new(self.id.clone()),
+                    SharedString::new_static("find"),
+                );
+                let bar = super::FindBar::new(id, &find).placeholder(words);
+                (Some(find), Some(bar), None)
+            }
+        };
         let pane = div();
         // The pane is its scope's surface (`scope`): Ctrl+Z with the keyboard in it presses that
         // scope's Undo (`kit::undo_key`).
@@ -180,6 +187,7 @@ impl RenderOnce for Pane {
             .size_full()
             .min_h_0()
             .when(self.padded, |pane| pane.px(M))
+            .when_some(reader, |pane, focus| pane.track_focus(&focus))
             .when_some(find, |pane, find| {
                 pane.relative()
                     .on_action(find.on_find())
@@ -187,7 +195,7 @@ impl RenderOnce for Pane {
                     .child(find.region())
             })
             .when_some(self.header, |pane, header| pane.child(header))
-            .children(bar.flatten())
+            .children(bar)
             .child(
                 div()
                     .relative()

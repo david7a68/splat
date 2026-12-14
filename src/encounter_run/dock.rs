@@ -47,9 +47,8 @@ pub enum Amount {
 pub enum Press {
     /// Enter: damage, or what the sign says.
     Enter,
-    /// Shift+Enter: heal, or what the sign says.
-    ShiftEnter,
     Damage,
+    /// Shift+Enter and the Heal button have one meaning.
     Heal,
     TempHp,
 }
@@ -113,11 +112,11 @@ impl Amount {
     pub fn act(self, press: Press) -> Result<(Act, i64), String> {
         match (self, press) {
             (Self::Plain(n), Press::Enter | Press::Damage) => Ok((Act::Damage, n)),
-            (Self::Plain(n), Press::ShiftEnter | Press::Heal) => Ok((Act::Heal, n)),
+            (Self::Plain(n), Press::Heal) => Ok((Act::Heal, n)),
             (Self::Plain(n), Press::TempHp) => Ok((Act::TempHp, n)),
-            (Self::Heal(n), Press::Enter | Press::ShiftEnter | Press::Heal) => Ok((Act::Heal, n)),
+            (Self::Heal(n), Press::Enter | Press::Heal) => Ok((Act::Heal, n)),
             (Self::Damage(n), Press::Enter | Press::Damage) => Ok((Act::Damage, n)),
-            (Self::SetHp(n), Press::Enter | Press::ShiftEnter) => Ok((Act::SetHp, n)),
+            (Self::SetHp(n), Press::Enter) => Ok((Act::SetHp, n)),
             (Self::Heal(n), _) => Err(format!(
                 "+{n} heals. Press Enter or choose Heal, or type the amount without a sign."
             )),
@@ -303,13 +302,13 @@ mod tests {
         assert_eq!(read(" ").unwrap_err(), "Type an amount first.");
         // The sign decides; a press that says another verb is refused.
         assert_eq!(Amount::Plain(4).act(Press::Enter), Ok((Act::Damage, 4)));
-        assert_eq!(Amount::Plain(4).act(Press::ShiftEnter), Ok((Act::Heal, 4)));
+        assert_eq!(Amount::Plain(4).act(Press::Heal), Ok((Act::Heal, 4)));
         assert_eq!(Amount::Plain(4).act(Press::TempHp), Ok((Act::TempHp, 4)));
         assert_eq!(Amount::Heal(4).act(Press::Enter), Ok((Act::Heal, 4)));
         assert_eq!(Amount::Damage(4).act(Press::Enter), Ok((Act::Damage, 4)));
         assert_eq!(Amount::SetHp(4).act(Press::Enter), Ok((Act::SetHp, 4)));
         assert!(Amount::Heal(4).act(Press::Damage).is_err());
-        assert!(Amount::Damage(4).act(Press::ShiftEnter).is_err());
+        assert!(Amount::Damage(4).act(Press::Heal).is_err());
         assert!(Amount::Damage(4).act(Press::TempHp).is_err());
         assert!(Amount::SetHp(4).act(Press::Heal).is_err());
     }

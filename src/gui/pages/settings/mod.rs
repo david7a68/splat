@@ -1,6 +1,6 @@
 //! Settings → Campaigns and account, and Recording and processing (state: `src/settings.rs`,
 //! `src/campaigns.rs`). The shell draws the header, the tabs
-//! and Touchpad (`SplatRoot::settings_page`).
+//! and touchpad sample (`SplatRoot::touchpad_control`).
 //!
 //! Each group owns its results. The groups stack in a single scroll when narrow.
 pub(crate) mod account;
@@ -27,6 +27,7 @@ pub struct State {
     account_open: bool,
     /// `How to get your sign-in cookie` is open.
     pub(crate) cookie_help_open: bool,
+    touchpad_open: bool,
     /// The add form's name field takes the keyboard in the next frame.
     pub(crate) focus_name: bool,
     /// `Add from D&D Beyond` is open (`None`: open while there is no campaign).
@@ -48,6 +49,7 @@ pub(crate) enum Reveal {
     Import,
     /// The account form, opened for the sign-in cookie.
     Connect,
+    Touchpad,
 }
 
 /// `Connect…` and the add form's `connect your account`: the account group shows its
@@ -73,12 +75,17 @@ pub(crate) fn save_key(root: &mut SplatRoot) {
             campaign_list::save_details_key(root);
         }
         crate::SettingsTab::Recording => recording::save(root),
-        crate::SettingsTab::Touchpad => {}
     }
 }
 
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
+    if root.app.page != crate::Page::Settings
+        || root.app.settings_tab != crate::SettingsTab::Recording
+    {
+        root.pages.settings.recording.shown = false;
+        root.app.processing.focus_key = None;
+    }
     archives::poll(root);
 }
 
@@ -234,7 +241,18 @@ pub(crate) fn render_account(
 
 /// About Splat, at the end of the account column: `Splat 0.1.0`, then `Keys` (the Keys panel,
 /// as F1 opens it) and `Report a problem` (`gui::keys`), with what the report does.
-fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn about(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let open = root.pages.settings.touchpad_open;
+    let mut touchpad = kit::Section::new("settings-touchpad", "Touchpad", open).on_toggle(
+        kit::on_edit(cx, |root, open: &bool| {
+            root.pages.settings.touchpad_open = *open;
+            root.pages.settings.reveal = open.then_some(Reveal::Touchpad);
+        }),
+    );
+    if open {
+        touchpad = touchpad.child(root.touchpad_control(cx));
+    }
+    let touchpad = revealed(root, Reveal::Touchpad, touchpad.into_any_element());
     kit::v_flex()
         .pl(crate::gui::theme::S)
         .pt(L)
@@ -247,7 +265,7 @@ fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .child(
             kit::flex_row()
                 .flex_wrap()
-                .items_center()
+                .items_start()
                 .gap(L)
                 .child(
                     kit::Button::quiet("settings-keys", "Keys")
@@ -265,7 +283,7 @@ fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                     cx,
                 )),
         )
-        .child(kit::help(crate::gui::keys::REPORT_HINT))
+        .child(touchpad)
         .into_any_element()
 }
 

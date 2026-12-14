@@ -284,9 +284,62 @@ impl Segmented {
     }
 }
 
+/// One tab. A host that previews before switching can supply its own focus and hover.
+pub(crate) fn segment(
+    id: ElementId,
+    words: &SharedString,
+    chosen: bool,
+    (plain, strong): (Type, Type),
+) -> gpui::Stateful<gpui::Div> {
+    let c = colors();
+    // The widest state's words keep the room (`Strong`), drawn invisibly under the shown
+    // words, so a segment is as wide chosen or not.
+    let room = div()
+        .ty(strong)
+        .text_color(gpui::transparent_black())
+        .h(px(0.0))
+        .overflow_hidden()
+        .child(words.clone());
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .h(Density::Read.control())
+        .px(S)
+        .rounded(RADIUS_CONTROL)
+        // The chosen segment is no target, so it shows no hover fill: under the pointer
+        // that chose it, it keeps the underline alone.
+        .when(!chosen, |segment| {
+            segment.cursor_pointer().hover(|s| s.bg(c.hover))
+        })
+        .role(gpui::Role::Tab)
+        .aria_label(words.clone())
+        .aria_selected(chosen)
+        .child(
+            div()
+                .ty(if chosen { strong } else { plain })
+                .text_color(if chosen { c.text } else { c.muted })
+                .whitespace_nowrap()
+                .child(words.clone()),
+        )
+        .child(room)
+        .when(chosen, |segment| {
+            segment.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(px(2.0))
+                    .right(px(2.0))
+                    .h(UNDERLINE_WIDTH)
+                    .bg(c.accent),
+            )
+        })
+}
+
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = colors();
         // Each segment's own keyboard focus, kept under its key, so Left and Right can move it.
         let focus: Vec<FocusHandle> = self
             .options
@@ -337,51 +390,7 @@ impl RenderOnce for Segmented {
             .map(|(index, (key, words))| {
                 let chosen = index == self.chosen;
                 let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), key.clone());
-                // The widest state's words keep the room (`Strong`), drawn invisibly under the shown
-                // words, so a segment is as wide chosen or not.
-                let (plain, strong) = self.faces();
-                let room = div()
-                    .ty(strong)
-                    .text_color(gpui::transparent_black())
-                    .h(px(0.0))
-                    .overflow_hidden()
-                    .child(words.clone());
-                let segment = div()
-                    .id(id.clone())
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .h(Density::Read.control())
-                    .px(S)
-                    .rounded(RADIUS_CONTROL)
-                    // The chosen segment is no target, so it shows no hover fill: under the pointer
-                    // that chose it, it keeps the underline alone.
-                    .when(!chosen, |segment| {
-                        segment.cursor_pointer().hover(|s| s.bg(c.hover))
-                    })
-                    .role(gpui::Role::Tab)
-                    .aria_label(words.clone())
-                    .aria_selected(chosen)
-                    .child(
-                        div()
-                            .ty(if chosen { strong } else { plain })
-                            .text_color(if chosen { c.text } else { c.muted })
-                            .whitespace_nowrap()
-                            .child(words.clone()),
-                    )
-                    .child(room)
-                    .when(chosen, |segment| {
-                        segment.child(
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .left(px(2.0))
-                                .right(px(2.0))
-                                .h(UNDERLINE_WIDTH)
-                                .bg(c.accent),
-                        )
-                    });
+                let segment = segment(id.clone(), words, chosen, self.faces());
                 let mut segment = super::focus::tab_stop(
                     segment,
                     &focus[index],

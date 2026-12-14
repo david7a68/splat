@@ -155,7 +155,7 @@ struct Remote {
     can_edit: bool,
     groups: Groups,
     labels: BTreeMap<String, String>,
-    /// The most a value can be, where the sheet says: an item's charges, a companion's HP.
+    /// Resource capacities, item charges and companion HP where the sheet gives them.
     limits: BTreeMap<String, i64>,
     hit_dice: Vec<HitDice>,
     record: Option<EntitySnapshot>,
@@ -284,15 +284,17 @@ impl Remote {
             }
         }
         let mut labels = BTreeMap::new();
+        let mut limits = BTreeMap::new();
         fn resources(
             value: &Value,
             groups: &mut Groups,
             labels: &mut BTreeMap<String, String>,
+            limits: &mut BTreeMap<String, i64>,
         ) -> Result<(), String> {
             match value {
                 Value::Array(items) => {
                     for item in items {
-                        resources(item, groups, labels)?;
+                        resources(item, groups, labels, limits)?;
                     }
                 }
                 Value::Object(map) => {
@@ -308,6 +310,14 @@ impl Remote {
                             return Err("Conflicting resource identities.".into());
                         }
                         groups.insert(key.clone(), group);
+                        // Raw maxUses is only a base when a modifier or proficiency applies.
+                        let limited = &value["limitedUse"];
+                        if limited["statModifierUsesId"].is_null()
+                            && limited["useProficiencyBonus"] != true
+                            && let Some(capacity) = limited["maxUses"].as_i64().filter(|n| *n > 0)
+                        {
+                            limits.insert(key.clone(), capacity);
+                        }
                         labels.insert(
                             key,
                             value["name"]
@@ -319,7 +329,7 @@ impl Remote {
                     }
                     for (key, child) in map {
                         if key != "definition" && key != "limitedUse" {
-                            resources(child, groups, labels)?;
+                            resources(child, groups, labels, limits)?;
                         }
                     }
                 }
@@ -328,7 +338,7 @@ impl Remote {
             Ok(())
         }
         for source in ["actions", "spells", "classSpells"] {
-            resources(&raw[source], &mut groups, &mut labels)?;
+            resources(&raw[source], &mut groups, &mut labels, &mut limits)?;
         }
         if let Some(inspiration) = raw.get("inspiration") {
             let inspiration = match inspiration {
@@ -355,7 +365,6 @@ impl Remote {
             }
             groups.insert("currency".into(), coins.into());
         }
-        let mut limits = BTreeMap::new();
         for item in raw["inventory"].as_array().into_iter().flatten() {
             let id = item["id"].as_u64().ok_or("An item has no source ID.")?;
             let key = format!("item/{id}");
@@ -1432,6 +1441,9 @@ impl CombatSync {
     pub fn hp_conflicts_only(&self) -> bool {
         self.blocked.keys().all(|key| key == "hp")
     }
+    pub fn hp_conflict(&self) -> bool {
+        self.enabled && self.blocked.contains_key("hp")
+    }
     fn only_here(&self) -> impl Iterator<Item = (&String, &Value)> {
         self.desired.iter().filter(|(key, value)| {
             let differs = self.remote.as_ref().and_then(|r| r.groups.get(*key)) != Some(*value);
@@ -1494,6 +1506,10 @@ impl CombatSync {
         self.error.as_deref().filter(
             |error| !matches!(self.notice(), Some(ActionNotice::Failed(words)) if words == *error),
         )
+    }
+    /// A failed background read has no unconfirmed write or one-shot action to review.
+    pub fn read_failed(&self) -> bool {
+        self.enabled && self.error.is_some() && !self.dirty() && !self.failed_action()
     }
     pub(crate) fn has_work(&self) -> bool {
         self.busy() || self.pending_work()
@@ -1975,16 +1991,25 @@ impl CombatSync {
                     message: message.clone(),
                     splat: describe(key, self.desired.get(key), max),
                     beyond: describe(key, sheet, max),
-                    use_label: format!("Use {} from D&D Beyond", short_value(key, sheet, max)),
-                    keep_label: format!(
-                        "Keep {}, {}",
-                        short_value(key, self.desired.get(key), max),
+                    use_label: if sheet.is_none() {
+                        format!(
+                            "Discard {} in Splat",
+                            describe(key, self.desired.get(key), max)
+                        )
+                    } else {
+                        format!(
+                            "Use {} in Splat",
+                            short_value(key, sheet, self.desired.get(key), max)
+                        )
+                    },
+                    keep_label: {
+                        let value = short_value(key, self.desired.get(key), sheet, max);
                         if read_only {
-                            "in Splat only"
+                            format!("Keep {value} in Splat only")
                         } else {
-                            "send to D&D Beyond"
+                            format!("Send {value} to D&D Beyond")
                         }
-                    ),
+                    },
                     busy,
                     keep_blocked: busy.or((!writable)
                         .then_some("This sign-in cannot edit this character on D&D Beyond.")),
@@ -2152,11 +2177,41 @@ fn signed(n: i64) -> String {
         format!("+{n}")
     }
 }
-/// A value on a button: the number, for HP, and otherwise which side's values.
-fn short_value(key: &str, value: Option<&Value>, max_hp: i64) -> String {
-    match (key, value) {
-        ("hp", Some(hp)) => format!("{} HP", fraction(current_hp(hp, max_hp), max_hp)),
-        _ => "these values".to_owned(),
+/// Keep a single changed value prominent even when its wire group contains many fields.
+fn short_value(key: &str, value: Option<&Value>, other: Option<&Value>, max_hp: i64) -> String {
+    let (Some(value), Some(other)) = (value, other) else {
+        return describe(key, value, max_hp);
+    };
+    match key {
+        "hp" if value["temporaryHitPoints"] == other["temporaryHitPoints"] => {
+            format!("{} HP", fraction(current_hp(value, max_hp), max_hp))
+        }
+        "hp" if value["removedHitPoints"] == other["removedHitPoints"] => {
+            format!("{} temp HP", value["temporaryHitPoints"])
+        }
+        "hp" => format!(
+            "{} HP + {} temp HP",
+            current_hp(value, max_hp),
+            value["temporaryHitPoints"]
+        ),
+        "slots" | "pact" | "currency" => {
+            let changes = value
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(field, count)| other.get(field.as_str()) != Some(*count))
+                .map(|(field, count)| match field.strip_prefix("level") {
+                    Some(level) => format!("L{level} {count} spent"),
+                    None => format!("{count} {field}"),
+                })
+                .collect::<Vec<_>>();
+            if changes.is_empty() {
+                describe(key, Some(value), max_hp)
+            } else {
+                changes.join(", ")
+            }
+        }
+        _ => describe(key, Some(value), max_hp),
     }
 }
 
@@ -2386,7 +2441,10 @@ mod tests {
                 values: BTreeMap::from([(mira, (4, 0)), (ash, (8, 1))]),
                 missing: Vec::new(),
             };
-            let from = BTreeMap::from([(mira, fight), (ash, fight)]);
+            let from = BTreeMap::from([
+                (mira, (fight, "Bridge".to_owned())),
+                (ash, (fight, "Bridge".to_owned())),
+            ]);
             party.drop_rested(&mut carry, from.clone());
             let owner = party.selected_owner().unwrap();
             let confirmed = first == a;
@@ -2490,7 +2548,13 @@ mod tests {
         assert_eq!(fraction("Unknown", "Unknown"), "Unknown/Unknown");
         let hp = serde_json::json!({"removedHitPoints": 8, "temporaryHitPoints": 3});
         assert_eq!(describe("hp", Some(&hp), 62), "54/62 HP, 3 temporary HP");
-        assert_eq!(short_value("hp", Some(&hp), 62), "54/62 HP");
+        let before = serde_json::json!({"removedHitPoints": 0, "temporaryHitPoints": 3});
+        assert_eq!(short_value("hp", Some(&hp), Some(&before), 62), "54/62 HP");
+        let changed = serde_json::json!({"removedHitPoints": 0, "temporaryHitPoints": 0});
+        assert_eq!(
+            short_value("hp", Some(&hp), Some(&changed), 62),
+            "54 HP + 3 temp HP"
+        );
     }
 
     #[test]
@@ -2907,6 +2971,20 @@ mod tests {
         );
         assert_eq!(*sync.desired, sent);
         assert!(sync.blocked.contains_key("hp"));
+        sync.desired.write().get_mut("hp").unwrap()["removedHitPoints"] = 12.into();
+        sync.desired.write().get_mut("hp").unwrap()["temporaryHitPoints"] = 5.into();
+        let row = &sync.conflict_rows()[0];
+        assert_eq!(row.use_label, "Use 3 temp HP in Splat");
+        assert_eq!(row.keep_label, "Send 5 temp HP to D&D Beyond");
+        assert_eq!(
+            short_value(
+                "slots",
+                Some(&json!({"level1": 1, "level2": 3})),
+                Some(&json!({"level1": 1, "level2": 0})),
+                0
+            ),
+            "L2 3 spent"
+        );
     }
     fn full_remote(can_edit: bool) -> Remote {
         Remote::from_raw(

@@ -421,6 +421,11 @@ impl DmScreen {
         );
     }
 
+    /// The Arrange guidance can explain when a menu has borrowed the Undo shortcut.
+    pub fn has_layout_undo(&self) -> bool {
+        !self.history.results.is_empty()
+    }
+
     pub fn undo_tab(&self, ticket: &Ticket) -> Option<&super::TabSelection> {
         match &self.history.results.get_by(ticket)?.value().shows {
             Shows::Tab(key) | Shows::TabAdded(key) => Some(key),

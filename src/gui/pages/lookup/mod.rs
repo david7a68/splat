@@ -203,23 +203,43 @@ pub(crate) fn has_keyboard(root: &SplatRoot, window: &Window, cx: &gpui::App) ->
 }
 
 /// A step of Lookup's own history, by key inside it or by a side button over it.
-fn press_step(root: &mut SplatRoot, step: Step, window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(super) fn press_step(
+    root: &mut SplatRoot,
+    step: Step,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
     if !root.modal_open(window, cx) {
         if root.app.lookup.on_trackers()
+            || !root.app.lookup.reader.link_choices().is_empty()
             || !matches!(step, Step::Back)
             || !super::screen::return_to_tab(root, window, cx)
         {
+            let inside = has_keyboard(root, window, cx) && root.app.lookup.can_step(step);
             root.app.lookup.go(step);
+            if inside {
+                focus_reader(root, window, cx);
+            }
         }
         cx.stop_propagation();
         cx.notify();
     }
 }
 
+fn focus_reader(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    use crate::lookup::panel_view::Showing;
+    if !root.app.lookup.on_trackers()
+        && matches!(
+            root.app.lookup.showing(),
+            Showing::Entry(_) | Showing::Written(_)
+        )
+    {
+        root.pages.lookup.jump.find.focus_reader(window, cx);
+    }
+}
+
 /// Once per frame, before anything draws. Refresh only changed session and event words.
 pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
-    // A press on a result row, or Lookup closing under its field, leaves nothing with the
-    // keyboard: the root takes it back in that draw (`SplatRoot::watch_keys`).
     let app = &mut root.app;
     let campaign = app.lookup.campaign().map(|campaign| campaign.id);
     if campaign != root.pages.lookup.campaign {

@@ -253,6 +253,11 @@ impl Sentence {
         Some(Self(Cow::Owned(sentence)))
     }
 
+    /// Add a checked introduction without changing the sentence’s end mark.
+    pub fn with_lead(&self, lead: Lead) -> Self {
+        Self(Cow::Owned(format!("{} {}", lead.0, self.0)))
+    }
+
     /// This sentence, then `next`, with one space.
     pub fn then(self, next: Sentence) -> Self {
         Self(Cow::Owned(format!("{} {}", self.0, next.0)))
@@ -2090,6 +2095,13 @@ fn kept_place(has_undo: bool) -> FooterRank {
 pub struct Press<A> {
     pub id: A,
     pub ticket: Option<Ticket>,
+}
+
+impl<A> Press<A> {
+    /// Match a receipt to the same kept line without sharing its ticket.
+    pub fn ticket_order(&self) -> Option<crate::design::ResultOrder> {
+        self.ticket.as_ref().map(Ticket::order)
+    }
 }
 
 /// A pane's footer messages for this frame, owned and typed: built before the body runs, from

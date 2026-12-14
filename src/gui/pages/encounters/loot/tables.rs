@@ -18,6 +18,8 @@ pub(super) struct Tables {
     word: String,
     #[serde(skip)]
     page: usize,
+    #[serde(skip)]
+    browsing: bool,
     selected: Option<Selection>,
     // An existing deferred roll is replaced only when the DM accepts the preview
     // or saves a different roll. A change to this row cancels the target.
@@ -66,6 +68,10 @@ impl Selection {
 }
 
 impl Tables {
+    pub(super) fn stop_browsing(&mut self) {
+        self.browsing = false;
+    }
+
     pub(super) fn idle(&self) -> bool {
         self.replace.is_none() && self.selected.as_ref().is_none_or(|s| s.preview.is_none())
     }
@@ -76,6 +82,7 @@ impl Tables {
     }
 
     pub(super) fn finish(&mut self) {
+        self.browsing = false;
         self.reviewed = None;
         self.replace = None;
         if let Some(sel) = &mut self.selected {
@@ -84,6 +91,7 @@ impl Tables {
     }
 
     fn select(&mut self, table: &Table, count: u32) {
+        self.browsing = false;
         self.selected = Some(Selection {
             table: table.clone(),
             count,
@@ -188,7 +196,37 @@ impl List {
         }
     }
 
-    fn pick(&self, state: &LootState, catalog: &Catalogue, cx: &mut Context<SplatRoot>) -> Div {
+    fn choose_table(&self, root: &mut SplatRoot, key: &str) {
+        if let Some(index) = loot_editor::catalogue(&root.ctx)
+            && let Some(table) = index.table(key)
+        {
+            let state = self.state(root);
+            if state
+                .tables
+                .selected
+                .as_ref()
+                .is_some_and(|sel| sel.preview.is_some() && sel.table == *table)
+            {
+                state.tables.stop_browsing();
+            } else {
+                let times = state
+                    .tables
+                    .replace
+                    .as_ref()
+                    .map_or(1, |(_, line)| loot_editor::typed_times(line));
+                state.tables.select(table, times);
+            }
+            state.reason = None;
+        }
+    }
+
+    fn pick(
+        &self,
+        root: &SplatRoot,
+        state: &LootState,
+        catalog: &Catalogue,
+        cx: &mut Context<SplatRoot>,
+    ) -> Div {
         let mut panel = kit::v_flex().gap(XS);
         let tables = &state.tables;
         let found = state
@@ -197,28 +235,51 @@ impl List {
             .tables
             .expect("table search");
         let list = self.clone();
-        panel = panel.child(
-            kit::TextField::new(self.id("find-table"), tables.word.clone())
-                .name("Find a roll table")
-                .placeholder("Find a roll table…")
-                .clearable(self.id("clear-table"), "Clear table search")
-                .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, word: &str| {
-                    let state = list.state(root);
-                    state.tables.word = word.to_owned();
-                    state.tables.page = 0;
-                    state.tables.selected = None;
-                    state.reason = None;
-                })),
-        );
-        if found.is_empty() {
-            return panel.child(kit::help("No tables match."));
-        }
+        let input = kit::TextField::new(self.id("find-table"), tables.word.clone())
+            .search()
+            .name("Find a roll table")
+            .placeholder("Find a roll table…")
+            .clearable(self.id("clear-table"), "Clear table search")
+            .on_escape(super::super::editor::on_key(
+                cx,
+                self.update(|s| {
+                    if s.tables.word.is_empty() {
+                        s.tables.stop_browsing();
+                    } else {
+                        s.tables.word.clear();
+                        s.tables.page = 0;
+                    }
+                }),
+            ))
+            .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, word: &str| {
+                let state = list.state(root);
+                state.tables.word = word.to_owned();
+                state.tables.page = 0;
+                state.reason = None;
+            }));
         let start = page_start(tables.page, found.len(), self.page);
+        let keys: Vec<_> = (start..(start + self.page).min(found.len()))
+            .map(|i| catalog.sources.tables[found.at(i).unwrap()].key.clone())
+            .collect();
+        let owner = self.id(&format!("table-choice:{start}:{}", tables.word));
+        let active = super::super::common::active_choice(root, &owner, keys.len());
+        let list = self.clone();
+        panel = panel.child(super::super::common::picker_keys(
+            input,
+            owner,
+            keys.len(),
+            move |root, i| list.choose_table(root, &keys[i]),
+            cx,
+        ));
+        if found.is_empty() {
+            return panel.child(kit::help(crate::design::no_matches("tables")));
+        }
         for row in start..(start + self.page).min(found.len()) {
             let table = &catalog.sources.tables[found.at(row).unwrap()];
             let key = table.key.clone();
             let list = self.clone();
-            panel = panel.child(
+            let selected = active == row - start;
+            panel = panel.child(kit::reveal::revealed(
                 kit::Button::quiet(
                     self.id(&format!("choice:{key}")),
                     format!("{key} · {} · {}", table.dice, table.path),
@@ -227,27 +288,20 @@ impl List {
                 .line_start()
                 .density(Density::Read)
                 .fit()
+                .selected(selected)
                 .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                    if let Some(index) = loot_editor::catalogue(&root.ctx)
-                        && let Some(table) = index.table(&key)
-                    {
-                        let state = list.state(root);
-                        let times = state
-                            .tables
-                            .replace
-                            .as_ref()
-                            .map_or(1, |(_, line)| loot_editor::typed_times(line));
-                        state.tables.select(table, times);
-                        state.reason = None;
-                    }
+                    list.choose_table(root, &key)
                 })),
-            );
+                (selected && root.pages.encounters.reveal_choice.take())
+                    .then_some(kit::reveal::Align::Least),
+            ));
         }
         panel.child(self.pages("tables", start, found.len(), |s, p| s.tables.page = p, cx))
     }
 
     pub(super) fn tables(
         &self,
+        root: &SplatRoot,
         state: &LootState,
         catalog: &Catalogue,
         cx: &mut Context<SplatRoot>,
@@ -268,8 +322,25 @@ impl List {
             if catalog.sources.tables.is_empty() {
                 return panel.child(kit::help(loot_editor::NO_TABLES));
             }
-            return panel.child(self.pick(state, catalog, cx));
+            return panel.child(self.pick(root, state, catalog, cx));
         };
+        if tables.browsing {
+            return panel
+                .child(
+                    kit::h_flex()
+                        .gap(S)
+                        .child(
+                            kit::Button::quiet(self.id("cancel-table"), "Cancel")
+                                .line_start()
+                                .on_click(kit::clicked(
+                                    cx,
+                                    self.update(|s| s.tables.browsing = false),
+                                )),
+                        )
+                        .children(clear),
+                )
+                .child(self.pick(root, state, catalog, cx));
+        }
         let table = &sel.table;
         let choose = kit::Button::secondary(
             self.id("change-table"),
@@ -281,7 +352,7 @@ impl List {
         .on_click(kit::clicked(
             cx,
             self.update(|s| {
-                s.tables.selected = None;
+                s.tables.browsing = true;
                 s.tables.word.clear();
                 s.tables.page = 0;
                 s.reason = None;

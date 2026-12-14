@@ -1330,28 +1330,31 @@ struct PackageWarnings {
     unavailable: Vec<Unavailable>,
 }
 
-/// A package row's count, in one form: `All chosen · 2,065 entries`, `None chosen · 6 entries`,
-/// `3 of 6 chosen`. Round 27 FA6: a ticked box counts as chosen, whoever ticked it, so an entry
-/// that other choices need (ticked and locked) counts too; the list `Needed by your entries`
-/// says which they are. `ticked` is the DM's choices and the needed entries together.
-/// `indeterminate` is the package box's own state: a box that is not fully ticked never says
-/// `All chosen`.
-fn package_count(ticked: usize, total: usize, indeterminate: bool) -> String {
-    let entries = || {
-        if total == 0 {
-            String::new()
+/// A whole package also chooses future additions. Locked entries are available
+/// without being explicit choices, so keep their number separate.
+fn package_count(ticked: usize, required: usize, total: usize, whole: bool) -> String {
+    if whole {
+        return if total == 0 {
+            "Future additions included".to_owned()
         } else {
-            format!(" · {}", design::count(total, "entry", "entries"))
-        }
-    };
-    let ticked = ticked.min(total);
-    if ticked == 0 {
-        format!("None chosen{}", entries())
-    } else if ticked == total && !indeterminate {
-        format!("All chosen{}", entries())
-    } else {
-        design::outcome::chosen_count(ticked, total, "")
+            format!("All chosen · {}", design::count(total, "entry", "entries"))
+        };
     }
+    if ticked == 0 {
+        return if total == 0 {
+            "None chosen".to_owned()
+        } else {
+            format!("None chosen · {}", design::count(total, "entry", "entries"))
+        };
+    }
+    let mut detail = design::outcome::chosen_count(ticked.saturating_sub(required), total, "");
+    if required > 0 {
+        detail.push_str(&format!(
+            " · {}",
+            design::count(required, "required", "required")
+        ));
+    }
+    detail
 }
 
 /// Whether a package's faulty manifest is still on the disk: then it cannot be read, an error;
@@ -1559,13 +1562,31 @@ impl CampaignContent {
             .is_some_and(|s| s.document.changed(&self.saved_selections))
     }
 
+    pub fn selection_draft(&self) -> Option<Uuid> {
+        self.active
+            .as_ref()
+            .filter(|_| self.selections_changed())
+            .map(|campaign| campaign.id)
+    }
+
+    pub fn dirty_repairs(&self) -> impl Iterator<Item = &str> {
+        self.repairs
+            .iter()
+            .filter(|repair| repair.dirty())
+            .map(|repair| repair.path.as_str())
+    }
+
     pub fn dirty(&self) -> bool {
-        self.repairs.iter().any(Repair::dirty) || self.selections_changed()
+        self.dirty_repairs().next().is_some() || self.selections_changed()
     }
 
     pub fn context(&self) -> String {
         self.snapshot.as_ref().map_or_else(String::new, |snapshot| {
-            design::count(snapshot.counted.chosen, "entry chosen", "entries chosen")
+            design::count(
+                snapshot.counted.chosen,
+                "entry available",
+                "entries available",
+            )
         })
     }
 

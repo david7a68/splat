@@ -18,9 +18,10 @@ use uuid::Uuid;
 
 const DEFAULT_AGE: usize = 2;
 fn page_size(window: &gpui::Window) -> usize {
-    let extra =
-        (window.viewport_size().height - gpui::px(crate::gui::WINDOW_SIZE.1)).max(gpui::px(0.0));
-    5 + (extra / (Type::Small.line_px() + XS)) as usize
+    // Leave room for the title, age, action and folder headings, including long paths.
+    let row = Type::Small.line_px() + XS;
+    let available = window.viewport_size().height - row * 19.0;
+    ((available / row) as usize).max(5)
 }
 
 /// One background scan per visit to the campaign list. Dropping the receiver
@@ -268,7 +269,7 @@ pub(super) fn dialog(
                         .child(kit::secondary_text("Older than"))
                         .child(ages),
                 )
-                .action(cancel(cx, "Cancel"));
+                .action(cancel(cx, "Keep the archives"));
             let Step::Review(preview) = &cleanup.step else {
                 return Some(
                     rows(
@@ -317,7 +318,7 @@ pub(super) fn dialog(
                 } else {
                     (
                         format!(
-                            "Splat will permanently delete {} and move {} to the Trash. Splat can’t undo this.",
+                            "Splat will delete {} for good and move {} to the Trash. Splat can’t undo this.",
                             count(preview.permanent),
                             count(total - preview.permanent)
                         ),
@@ -350,10 +351,10 @@ pub(super) fn dialog(
             let permanent = report.deleted - report.trashed;
             let summary = match (report.trashed, permanent) {
                 (0, 0) => "No archives removed.".to_owned(),
-                (0, n) => format!("Permanently deleted {}.", count(n)),
+                (0, n) => format!("Deleted {} for good.", count(n)),
                 (n, 0) => format!("Moved {} to the Trash.", count(n)),
                 (n, m) => format!(
-                    "Moved {} to the Trash. Permanently deleted {}.",
+                    "Moved {} to the Trash. Deleted {} for good.",
                     count(n),
                     count(m)
                 ),

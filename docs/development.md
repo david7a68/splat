@@ -248,7 +248,7 @@ next frame routes the request.
 modal layer is open (the close prompt, the copy dialog, a kit dialog or menu). `root.page_width(window)` is
 the page's own width: the window less the rail, the side panel and the page's sides. `root.rail_width()`
 and `root.side_width()` are the shell's columns in this frame. Never compute them from the rail or panel
-tokens: the DM can drag both. The touchpad speed (Settings → Touchpad) scales every touchpad scroll in the
+tokens: the DM can drag both. The touchpad speed (Settings → Campaigns and account → Touchpad) scales every touchpad scroll in the
 window (`gui::touchpad`), so a page does nothing for it.
 
 On Session, `PanelState` tracks the left panel and `Agenda` tracks **Plan**
@@ -314,7 +314,7 @@ and `lookup::render_panel` (the side panel, `PANEL_MIN_WIDTH` wide; Lookup calls
 while `lookup.on_trackers()`), `library::render_copy_dialog` (while `app.copy_dialog` is open),
 `settings::render_account`, `render_recording`, `render_add_campaign_form`, and
 `campaigns::render_packages`, `render_run_settings` and `render_link`. The shell draws the Settings and
-Campaign headers and tabs, Settings → Touchpad, the no-campaign state of pages that need a campaign, the
+Campaign headers and tabs, Settings → Campaigns and account → Touchpad, the no-campaign state of pages that need a campaign, the
 rail and the close prompt. To add a hook, add it to the area's folder and one call in `gui/mod.rs`.
 
 Event handlers are `cx.listener(|root: &mut SplatRoot, event, window, cx| { …; cx.notify() })`. Kit parts

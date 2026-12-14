@@ -805,14 +805,14 @@ impl PlayedFault {
     pub fn words(&self) -> String {
         match self {
             Self::File { file, reason } => {
-                format!("Splat cannot read tonight’s session note, {file}: {reason}")
+                format!("Splat cannot read this session’s note, {file}: {reason}")
             }
             Self::Properties { file } => {
-                format!("Splat cannot read the properties of tonight’s session note, {file}.")
+                format!("Splat cannot read the properties of this session’s note, {file}.")
             }
             Self::TwoFiles(files) => {
                 format!(
-                    "Two files claim tonight’s session note: {}.",
+                    "Two files claim this session’s note: {}.",
                     files.join(" and ")
                 )
             }
@@ -1401,7 +1401,7 @@ fn scene_fault(
 pub enum SceneAct {
     Add(String),
     Reminder(String),
-    Tick(Slot, TaskLine),
+    Tick(TaskLine),
     /// The row's place, and its line's place among the plan's lines.
     Remove(Slot, usize, TaskLine),
     StartFight(crate::world::StartFight),
@@ -2093,7 +2093,7 @@ impl Rewards {
                 }) = &self.seen
             {
                 words.push_str(&format!(
-                    " XP tonight: {} for {fights} {}.",
+                    " XP this session: {} for {fights} {}.",
                     crate::encounter_run::grouped_number(*xp),
                     if *fights == 1 { "fight" } else { "fights" }
                 ));
@@ -4117,6 +4117,24 @@ impl Sessions {
             ))
     }
 
+    /// Taking a party rest completes one matching reminder in the open plan. It is an
+    /// ordinary checkbox edit, so the editor can undo it separately from the Timeline event.
+    pub fn complete_rest(&mut self, session: Uuid, rest: &str) {
+        if self.selected != Some(session) {
+            return;
+        }
+        let Some(draft) = &self.draft else { return };
+        let task = crate::sessions::plan_lines(&draft.body)
+            .into_iter()
+            .find_map(|line| match line {
+                PlanLine::Task(task) if !task.done && task.words == rest => Some(task),
+                _ => None,
+            });
+        if let Some(task) = task {
+            self.scene_act(SceneAct::Tick(task), Some(session));
+        }
+    }
+
     /// One scene act, through the note's one act path: it follows the disk, changes the one line
     /// that the row was drawn from and saves at once. What it could not do shows where the DM
     /// acted. An act whose save failed keeps its Undo: the fragment waits in the draft.
@@ -4188,7 +4206,7 @@ impl Sessions {
                 }
                 (result.map(drop), (failed, false))
             }
-            SceneAct::Tick(_, task) => {
+            SceneAct::Tick(task) => {
                 let what = scene_thing(&plain_links(&task.words));
                 let failed = if task.done {
                     FailedAct::NotUnticked { what, within }

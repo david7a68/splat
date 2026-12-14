@@ -364,8 +364,31 @@ fn quick_actions_notices_and_amounts() {
         (after.top() - before.top()).abs() < px(1.0),
         "the action stays under the pointer: {before:?} then {after:?}"
     );
-    // The rail reaches the notice above the held action while Trackers is already open.
+    // Toggling leaves the keyboard on the same control. The count jumps separately.
     shell.click("id:nav-trackers");
+    assert!(
+        !shell.trackers_open(),
+        "the rail closes Trackers even with a notice due"
+    );
+    shell.click("id:nav-trackers");
+    expect_focus(&mut shell, "Cistern or Sands");
+    let toggle = shell.expect_unclipped("id:nav-trackers");
+    let jump = shell.expect_unclipped("First due notice");
+    assert!(
+        !toggle.contains(&jump.center()),
+        "the count has its own target"
+    );
+    let room = shell.in_window(|window, _| {
+        use crate::gui::{kit::measure::width, theme};
+        width(window, theme::Type::Body, "Trackers")
+            + theme::XS
+            + width(window, theme::Type::Small, "Ctrl+T")
+    });
+    assert!(
+        toggle.size.width >= room,
+        "the full label and shortcut need a gap beside the count: {toggle:?}, need {room:?}"
+    );
+    shell.click("First due notice");
     expect_focus(&mut shell, "Roll Rival Track");
     assert_eq!(shell.due_count(), 1);
     shell.expect_bounds("Done: Bell", "the Bell is due");
@@ -410,7 +433,13 @@ fn quick_actions_notices_and_amounts() {
     assert!(!shell.has_text(|s| s.contains("whole number")));
     shell.press("enter");
     assert_eq!(value(&mut shell, "race_clock", None), race + 40);
-    assert!(shell.due_count() > 0, "the amount raised a Due row");
+    assert_eq!(shell.due_count(), 2);
+    for at in [40, 60] {
+        shell.expect_bounds(
+            &format!("Done: Bell at {at} · Elapsed race time"),
+            "each Bell has its own name",
+        );
+    }
     let after = shell.expect_bounds("Fight minute…", "the action asks for a number");
     assert!(
         (after.top() - before.top()).abs() < px(1.0),
@@ -419,7 +448,7 @@ fn quick_actions_notices_and_amounts() {
     // Escape ends a typed amount, not Lookup.
     shell.click("Fight minute…");
     shell.type_text("5");
-    shell.click("Search Lookup");
+    shell.click("Find a tracker");
     assert_eq!(
         shell.read_app(|app| app.trackers.test_typed().map(str::to_owned)),
         Some("5".into()),
@@ -499,7 +528,7 @@ fn quick_actions_notices_and_amounts() {
     // The result names the Party's seal, while the rail leads to the first unfinished roll.
     shell.click("Show notice");
     expect_focus(&mut shell, "Done: First seal for Party");
-    shell.click("id:nav-trackers");
+    shell.click("First due notice");
     expect_focus(&mut shell, "Roll Wandering, 0:40 to 1:19");
     let rival = shell
         .text_bounds(|words| words.starts_with("Convicts: "))
@@ -561,8 +590,22 @@ fn quick_actions_notices_and_amounts() {
     });
     shell.settle();
     assert_eq!(shell.due_count(), 3);
-    shell.click("id:nav-trackers");
+    shell.click("First due notice");
     expect_focus(&mut shell, "Crowd Favor +1");
+    shell.expect_unclipped("History of End of month");
+    shell.click("History of End of month");
+    expect_focus(&mut shell, "End of month history");
+    // Fold this section before opening Seals in each reader below.
+    shell.press("enter");
+    assert!(!shell.read(|root| {
+        root.pages
+            .trackers
+            .history_open
+            .iter()
+            .any(|(_, _, key)| key == "month_end")
+    }));
+    shell.press("alt-left");
+    expect_focus(&mut shell, "History of End of month");
     press_in_view(&mut shell, "Done: End of month, Day 32");
     shell.update_and_notify(|root| {
         root.app.timeline.remove(&road);
@@ -633,6 +676,7 @@ fn quick_actions_notices_and_amounts() {
         shell.shows_text("This session"),
         "history marks the current session"
     );
+    assert!(shell.shows_text("Missing session"));
     shell.capture("trackers__07-tracker-history-in-the-reader__1200x800");
     // Return to Trackers. The shortcut finds the rule by id, unfolds the chosen history
     // and leaves the session in place. An older press can be corrected right here.
@@ -641,7 +685,10 @@ fn quick_actions_notices_and_amounts() {
     press_in_view(&mut shell, "History of Seals");
     assert_eq!(shell.page(), crate::Page::Sessions);
     expect_focus(&mut shell, "Seals history");
-    shell.click_through(&["id:tracker-history-c-01de5ea1-more", "Delete entry"]);
+    shell.click("id:tracker-history-c-01de5ea1-more");
+    shell.expect_unclipped("Delete tracker change");
+    assert!(shell.shows_text("Take seal: Keyring +1"));
+    shell.click("Delete tracker change");
     assert_eq!(value(&mut shell, "seals", Some("Keyring")), 0);
     assert_eq!(value(&mut shell, "seals", Some("Old Guard")), 1);
     shell.click("Undo delete Take seal: Keyring +1");
@@ -689,6 +736,16 @@ fn quick_actions_notices_and_amounts() {
     };
     let first = in_view(window.height);
     assert!(!first.is_empty(), "the first rows are in view");
+    let starts: Vec<_> = shell
+        .texts()
+        .into_iter()
+        .filter(|(words, _)| words.starts_with("Seal 0"))
+        .map(|(_, bounds)| bounds.left())
+        .collect();
+    assert!(
+        starts.len() > 1 && starts.iter().all(|x| *x == starts[0]),
+        "the session column stays reserved: {starts:?}"
+    );
     let heading = shell.expect_bounds("Seals history 602", "the heading");
     shell.scroll(
         heading.center(),
@@ -855,6 +912,44 @@ fn tracker_panel_layout() {
                 "future day marks show their schedule"
             );
             shell.expect_unclipped("History of Market");
+            assert!(shell.has_text(|words| {
+                words
+                    .replace('\u{200A}', "")
+                    .eq_ignore_ascii_case("Coming up")
+            }));
+            shell.type_text("inn");
+            shell.expect_no_target("History of Market", "the filter includes day marks");
+            shell.press("escape");
+            assert!(
+                shell.trackers_open(),
+                "Escape clears Find before closing Trackers"
+            );
+            assert_eq!(shell.read(|root| root.pages.trackers.find.clone()), "");
+            shell.expect_unclipped("History of Market");
+            let grouped =
+                change("> trackers:\n>   seals: {name: Seals, pin: true, per: [Party, Keyring]}\n");
+            shell.outside_change_of("Tournament.md", grouped.as_bytes(), |root| {
+                root.app.trackers.rules.def("seals").is_some()
+            });
+            assert!(
+                !shell
+                    .has_text(|words| words.replace('\u{200A}', "").eq_ignore_ascii_case("Pinned"))
+            );
+            shell.type_text("key");
+            assert!(shell.trackers_open());
+            shell.expect_unclipped("History of Seals");
+            shell.expect_unclipped("Set value: Seals · Keyring");
+            shell.expect_no_target("Set value: Seals · Party", "only the matching instance");
+            shell.press("escape");
+            shell.expect_unclipped("Set value: Seals · Party");
+            shell.type_text("party");
+            shell.expect_no_target(
+                "Set value: Seals · Keyring",
+                "Escape kept the search focused",
+            );
+            shell.type_text("xyz");
+            assert!(shell.shows_text(&crate::design::no_matches("trackers")));
+            shell.click("Clear tracker search");
             let rules = change(
                 "> trackers:\n>   food: {name: Rations, start: 4}\n>   bad: {name: Gold, start: wrong}\n>   good: {name: Water, start: 2}\n",
             );
@@ -875,14 +970,62 @@ fn tracker_panel_layout() {
                     && warning.bottom() <= last.top(),
                 "the warning stays between its neighbours"
             );
-            shell.click("Find in Trackers");
+            assert!(
+                shell
+                    .has_text(|words| words.contains("In Tournament, set start to a whole number"))
+            );
+            assert!(!shell.has_text(|words| words.contains("untagged enum")));
+            let old_query = shell.lookup_query();
+            shell.click("Find a tracker");
+            shell.type_text("ration");
+            shell.press("ctrl-f");
             shell.type_text("water");
             shell.expect_no_target("Set value: Rations", "local find filters only the trackers");
             shell.expect_unclipped("Set value: Water");
-            shell.click("Return to Lookup search");
+            assert_eq!(shell.lookup_query(), old_query);
+            shell.press("escape");
             shell.expect_unclipped("Set value: Rations");
         },
-        |shell| shell.read(|root| root.pages.trackers.scroll.bounds().size),
+        |shell| {
+            use crate::trackers::ledger::{self, Entry, Op};
+            let panel = shell.read(|root| root.pages.trackers.scroll.bounds().size);
+            let size = shell.size();
+            let suffix = format!("{}x{}", f32::from(size.width), f32::from(size.height));
+            // The last resupply changed two stores. Either row exposes the same deletion.
+            let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+            let supply = |id: &str, tracker: &str| Entry {
+                id: id.to_owned(),
+                tracker: Some(tracker.into()),
+                why: Some("Resupply".into()),
+                add: Some(1),
+                press: Some("u-10000001".into()),
+                session: Some(uuid::Uuid::from_u128(7)),
+                ..Entry::default()
+            };
+            ledger::commit(&ledger, |_| {
+                Ok(Op::Append(vec![
+                    supply("c-10000001", "food"),
+                    supply("c-10000002", "good"),
+                ]))
+            })
+            .unwrap();
+            shell.update_and_notify(|root| root.app.trackers.read_disk());
+            shell.click("History of Water");
+            expect_focus(shell, "Water history");
+            shell.expect_unclipped("id:tracker-history-c-10000002-more");
+            assert!(shell.shows_text("Missing session"));
+            shell.click("id:tracker-history-c-10000002-more");
+            shell.expect_unclipped("Delete 2 tracker changes");
+            assert!(shell.shows_text("Resupply: Rations +1, Water +1"));
+            shell.capture(&format!("tracker-panel__delete__{suffix}"));
+            shell.click("Delete 2 tracker changes");
+            assert_eq!(value(shell, "food", None), 4);
+            assert_eq!(value(shell, "good", None), 2);
+            shell.click("Undo delete Resupply: Rations +1, Water +1");
+            assert_eq!(value(shell, "food", None), 5);
+            assert_eq!(value(shell, "good", None), 3);
+            panel
+        },
     );
     assert!(sizes.minimum.height < sizes.narrow.height);
     assert!(sizes.compact.height < sizes.desktop.height);
@@ -959,13 +1102,19 @@ fn trackers_at_the_smallest_window() {
                 && rules.table_name("wander_early") == "Encounters"
         },
     );
-    shell.click("id:nav-trackers");
-    let rival = "Roll Encounters · Old Guard, Keyring, Convicts";
-    let wander = "Roll Encounters · wander_early";
+    shell.press("ctrl-t");
+    assert!(!shell.trackers_open());
+    shell.click("First due notice");
+    let rival = "Roll Encounters (1, 1d6)";
+    let wander = "Roll Encounters (2, 1d8)";
+    shell.expect_unclipped(rival);
+    assert!(shell.shows_text("For Old Guard, Keyring, Convicts"));
     expect_focus(&mut shell, rival);
     let rival_result = shell.text_bounds(|s| s.starts_with("Old Guard: ")).unwrap();
     assert!(rival_result.bottom() <= shell.expect_bounds(wander, "other source").top());
-    press_in_view(&mut shell, wander);
+    reveal_in_view(&mut shell, wander);
+    shell.expect_unclipped(wander);
+    shell.click(wander);
     assert!(shell.has_text(|s| s.starts_with("Encounters: ")));
     shell.capture("trackers__04b-two-tables__960x640");
     shell.click("Undo: Encounters roll");
@@ -1000,7 +1149,15 @@ fn editable_values_and_repeated_presses() {
             let button = shell
                 .expect_bounds(&label, "the whole value is editable")
                 .dilate(FOCUS_WIDTH);
+            let history_name = name.split(" · ").next().unwrap();
+            let history =
+                shell.expect_bounds(&format!("History of {history_name}"), "one History column");
             let right = shell.size().width - M - SCROLL_BAR_WIDTH;
+            assert!(
+                (history.right() - right).abs() <= px(1.),
+                "{history_name}: {history:?} must end at {right:?}"
+            );
+            let right = history.left() - crate::gui::theme::S;
             assert!(
                 (button.right() - right).abs() <= px(1.) && button.size.height >= MIN_TARGET,
                 "{label} should end at {right:?}, got {button:?}"
@@ -1022,7 +1179,7 @@ fn editable_values_and_repeated_presses() {
             assert_eq!(*edge.get_or_insert(digit.right()), digit.right(), "{label}");
         }
         shell.click("Crowd loves it");
-        shell.press("tab tab");
+        shell.press("tab tab tab");
         expect_focus(&mut shell, "History of Souls in the jar");
         shell.press("enter");
         expect_focus(&mut shell, "Souls in the jar history");
@@ -1032,7 +1189,7 @@ fn editable_values_and_repeated_presses() {
         );
         shell.press("alt-left");
         expect_focus(&mut shell, "History of Souls in the jar");
-        shell.press("tab");
+        shell.press("shift-tab");
         let souls = "Set value: Souls in the jar";
         expect_focus(&mut shell, souls);
         let shot = shell.capture(&format!("trackers__05-value-focus__{size}"));

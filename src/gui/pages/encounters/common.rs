@@ -15,6 +15,52 @@ use splat_encounters_ui::encounters::model::{
     ChangesOf, GroupAt, Line, MemberAct, NarrowPane, NoteField, RosterAct, SaveTarget,
 };
 
+/// The paged pickers keep the active result under the search field's keyboard.
+pub(super) fn picker_keys(
+    field: kit::TextField,
+    id: ElementId,
+    count: usize,
+    pick: impl Fn(&mut SplatRoot, usize) + 'static,
+    cx: &mut Context<SplatRoot>,
+) -> kit::TextField {
+    let root = cx.weak_entity();
+    let owner = id.clone();
+    field
+        .list_keys(move |event, _, cx| {
+            if count == 0 || event.keystroke.modifiers.modified() {
+                return;
+            }
+            let delta = match event.keystroke.key.as_str() {
+                "up" => -1,
+                "down" => 1,
+                _ => return,
+            };
+            let _ = root.update(cx, |root, cx| {
+                let next = active_choice(root, &owner, count)
+                    .saturating_add_signed(delta)
+                    .min(count - 1);
+                root.pages.encounters.choice = Some((owner.clone(), next));
+                root.pages.encounters.reveal_choice.set(true);
+                cx.stop_propagation();
+                cx.notify();
+            });
+        })
+        .on_enter(super::editor::on_key(cx, move |root| {
+            if count > 0 {
+                pick(root, active_choice(root, &id, count));
+            }
+        }))
+}
+
+pub(super) fn active_choice(root: &SplatRoot, id: &ElementId, count: usize) -> usize {
+    root.pages
+        .encounters
+        .choice
+        .as_ref()
+        .filter(|(key, at)| key == id && *at < count)
+        .map_or(0, |(_, at)| *at)
+}
+
 /// An encounter and each of its groups have their own note and typing history.
 pub(super) fn notes(
     root: &mut SplatRoot,
@@ -84,6 +130,84 @@ pub(super) fn save_button(root: &SplatRoot, target: SaveTarget, primary: bool) -
     kit::Button::primary_when(primary && owner, id, label).key_when("Ctrl+S", owner)
 }
 
+/// Review a staged choice without accepting it or changing any other draft.
+pub(super) fn pending(root: &SplatRoot) -> Option<(Option<ChangesOf>, String, String)> {
+    use splat_encounters_ui::encounters::model::change_loot_key;
+    let state = &root.pages.encounters;
+    let effect = |key: &str| state.other_effects.get(key).is_some_and(|s| !s.is_empty());
+    let loot = |key: &str| {
+        state
+            .loot
+            .get(key)
+            .is_some_and(super::loot::LootState::pending)
+    };
+    if let Some((of, key, name)) = root
+        .app
+        .encounters
+        .pending_choice(|key| effect(key) || loot(&change_loot_key(key)))
+    {
+        if effect(&key) {
+            return Some((Some(of), key, format!("effect for {name}")));
+        }
+        return Some((Some(of), change_loot_key(&key), format!("loot for {name}")));
+    }
+    if root.app.encounters.group_open().is_some() {
+        return None;
+    }
+    let key = root.app.encounters.encounter_loot_owner()?;
+    loot(&key).then_some((None, key, "unfinished loot".to_owned()))
+}
+
+pub(super) fn editor_state(
+    root: &SplatRoot,
+    status: &(String, String, crate::design::Color),
+    cx: &mut Context<SplatRoot>,
+) -> Div {
+    let (icon, word, color) = status;
+    let mut row = kit::wrapping_row()
+        .items_center()
+        .gap(S)
+        .min_h(theme::Density::Read.control());
+    let pending = pending(root);
+    if pending.is_none()
+        || root
+            .app
+            .encounters
+            .group_open()
+            .unwrap_or_else(|| root.app.encounters.encounter_dirty())
+    {
+        row = row.child(kit::status(&kit::Status::new(
+            icon.clone(),
+            word.clone(),
+            theme::color(*color),
+        )));
+    }
+    if let Some((of, key, name)) = pending {
+        row = row.child(
+            kit::Button::quiet("review-encounter-choice", format!("Review {name}"))
+                .density(theme::Density::Read)
+                .icon(icons::EDIT)
+                .fit()
+                .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                    root.app.encounters.show_narrow_pane(NarrowPane::Roster);
+                    if let Some(of) = &of {
+                        root.app.encounters.close_form();
+                        match of {
+                            ChangesOf::Row(slot) => toggle_row(root, slot),
+                            ChangesOf::Member(at, index) => toggle_member(root, *at, *index),
+                        }
+                        root.pages.encounters.reveal = None;
+                    }
+                    if let Some(loot) = root.pages.encounters.loot.get_mut(&key) {
+                        loot.review();
+                    }
+                    root.pages.encounters.review_choice = Some(key.clone());
+                })),
+        );
+    }
+    row
+}
+
 /// Check the form keys both when drawing actions and at the press. A keyboard
 /// action can arrive before the next frame or draft checkpoint.
 pub(super) fn guard_group_choices(root: &mut SplatRoot) {
@@ -135,15 +259,25 @@ pub(super) fn editor_frame(
     root: &SplatRoot,
     head: Div,
     body: AnyElement,
-    lines: Vec<Line>,
+    (lines, receipt): (Vec<Line>, Option<AnyElement>),
+    add_width: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let height = root.pages.encounters.body_height.clone();
     let scope = kit::UndoScope::new(editor_id);
-    let footer_lines = footer(footer_id, &scope, lines, cx);
+    let mut footer_lines = footer(footer_id, &scope, lines, cx);
+    footer_lines.extend(receipt);
     scope
         .column()
         .size_full()
+        .max_w(
+            theme::FORM_WIDTH
+                + theme::LIST_MEASURE
+                + theme::XXL
+                + S
+                + theme::SCROLL_BAR_WIDTH
+                + add_width,
+        )
         .min_w_0()
         .overflow_hidden()
         .child(room_probe(root.pages.encounters.room.clone()))
@@ -478,6 +612,7 @@ pub(super) fn revealed_form(
 
 /// After the editor's rows are built: the reveal a press asked for has acted.
 pub(super) fn reveal_drawn(root: &mut SplatRoot) {
+    root.pages.encounters.review_choice = None;
     root.pages.encounters.reveal = None;
     root.pages.encounters.switching = false;
     root.pages.encounters.focus_row = None;
@@ -487,7 +622,9 @@ pub(super) fn reveal_drawn(root: &mut SplatRoot) {
 /// Before the editor draws the draft `owner` (`group`: a group's id, else an encounter
 /// draft's): the roster pane's scroll is that draft's, so another draft starts at the top.
 pub(super) fn scroll_owner(root: &mut SplatRoot, group: bool, owner: u128, narrow: bool) {
+    let pending = pending(root);
     let state = &mut root.pages.encounters;
+    state.pending_row = pending.and_then(|(target, _, words)| Some((target?, words)));
     state.added_row = root.app.encounters.take_added_row(narrow);
     state.focus_row = root.app.encounters.take_row_focus();
     if state.roster_owner != Some((group, owner)) {
@@ -536,6 +673,12 @@ pub(super) fn row_block(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let state = &root.pages.encounters;
+    let block = match &state.pending_row {
+        Some((target, words)) if !open && *target == of => {
+            block.child(kit::secondary_text(format!("{words} pending")))
+        }
+        _ => block,
+    };
     let moved = state.focus_row.as_deref() == Some(key) || state.added_row.as_deref() == Some(key);
     let switching = open && state.switching && state.reveal.as_ref() == Some(&of);
     let tops = state.row_tops.clone();
@@ -552,6 +695,7 @@ pub(super) fn row_block(
                 if open
                     && stroke.key == "escape"
                     && !mods.modified()
+                    && !kit::field::clears_on_escape(window)
                     && root.pages.encounters.other_side.is_none()
                 {
                     root.app.encounters.close_form();

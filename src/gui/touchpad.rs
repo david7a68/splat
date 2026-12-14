@@ -1,4 +1,4 @@
-//! The touchpad's scrolling speed (Settings → Touchpad, `touchpad::TouchpadSpeed`) in the GPUI
+//! The touchpad's scrolling speed (Settings → Campaigns and account → Touchpad, `touchpad::TouchpadSpeed`) in the GPUI
 //! app. GPUI has no hook to scale scroll events, so the root takes each touchpad scroll before any
 //! element sees it (the capture phase, first listener), drops it, and sends it again with its
 //! distance multiplied by the chosen speed, once the current event is done. Every scroll area in

@@ -64,7 +64,7 @@ pub(super) fn render(
         root.app.encounters.rule_warnings(&active),
         handler(),
     );
-    let mut initiative = kit::v_flex().children(warnings).child(kit::field(
+    let mut initiative = kit::v_flex().child(kit::field(
         "Roll NPC initiative",
         Some(INITIATIVE_HELP.into()),
         None,
@@ -131,7 +131,11 @@ pub(super) fn render(
                 root.app.encounters.set_weigh_for(next);
             })),
         );
-    if let Some((count, level)) = stated {
+    {
+        let (count, level) = stated.or(form.previous_party).unwrap_or(WEIGH_FOR_NEW);
+        let closed = closed.or(stated
+            .is_none()
+            .then_some("Select Use a fallback party first."));
         let (most, highest) = form.weigh_most;
         let number = |at: i64| u64::try_from(at).unwrap_or(1);
         weigh = weigh.child(
@@ -181,18 +185,25 @@ pub(super) fn render(
         == crate::trackers::view::HouseRuleStep::MakeNote
     {
         let (_, words) = crate::trackers::view::HouseRuleStep::MakeNote.words();
+        let reason = root.app.encounters.make_house_rule_blocked();
         rules = rules.child(kit::field(
             "House rules in play",
             Some(words.into()),
             None,
-            kit::flex_row().child(
-                kit::Button::secondary(id("run-make-rule"), crate::trackers::view::MAKE_HOUSE_RULE)
-                    .blocked(root.app.encounters.make_house_rule_blocked())
+            kit::wrapping_row()
+                .gap(S)
+                .child(
+                    kit::Button::secondary(
+                        id("run-make-rule"),
+                        crate::trackers::view::MAKE_HOUSE_RULE,
+                    )
+                    .blocked(reason)
                     .on_click(cx.listener(|root, _, _, cx| {
                         root.app.trackers.wants_house_rule_note = true;
                         cx.notify();
                     })),
-            ),
+                )
+                .children(reason.map(kit::help)),
         ));
     }
     if !form.house_rules.is_empty() {
@@ -213,13 +224,14 @@ pub(super) fn render(
             switches,
         ));
     }
-    let (groups, width) = super::form_groups(root.page_width(window, cx), initiative, rules);
+    let groups = super::form_groups(root.page_width(window, cx), initiative, rules);
     let mut pane = Pane::new("run-settings")
         .flush()
         .scope(&scope)
         .children(crate::gui::pages::settings::campaign_list::blocked_reason(
             closed,
         ))
+        .children(warnings)
         .child(groups.pt(S));
     if let Some(row) = row {
         let save_active = active.clone();
@@ -239,7 +251,7 @@ pub(super) fn render(
             root.app.encounters.discard_run_settings();
             cx.notify();
         }));
-        pane = pane.header(kit::v_flex().w(width).child(save).child(kit::rule()));
+        pane = pane.header(kit::v_flex().child(save).child(kit::rule()));
     }
     for line in footer {
         pane = pane.footer(line);

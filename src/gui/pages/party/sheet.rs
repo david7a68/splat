@@ -127,7 +127,11 @@ pub(super) fn view(
                         )
                         .search()
                         .clearable("party-sheet-clear", "Clear sheet filter")
-                        .placeholder(format!("Find {}…", SHEET_PAGES[page].1.to_lowercase()))
+                        .placeholder(if page == 2 {
+                            "Find spells or type prepared…".to_owned()
+                        } else {
+                            format!("Find {}…", SHEET_PAGES[page].1.to_lowercase())
+                        })
                         .name("Filter this page")
                         .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
                             root.pages.party.search = words.to_owned();
@@ -159,11 +163,41 @@ pub(super) fn view(
             search,
             roller: None,
         };
+        if page == 0
+            && let Some(source) = root
+                .app
+                .party
+                .hp_source(record.definition.splat_id, record.stat("max_hp"))
+        {
+            body = body.child(kit::secondary_text(format!(
+                "HP from {source}. Sync shows the D&D Beyond sheet."
+            )));
+        }
         body = body.child(page_body(root, record, page, live.as_ref(), reader, cx));
         if page == 0 {
             body = body
                 .child(kit::gap(M))
                 .child(technical(root, record, tech, cx));
+            if room >= LIST_MEASURE * 2. + L {
+                // Share the pane's scroll, but keep one owner of the observed Overview width.
+                let actions = Reader {
+                    key: "party",
+                    entries: sheet_entries(record, 1),
+                    search: String::new(),
+                    roller: None,
+                    actions: Some(attack_tiles(record, sheet_chips(record), "", cx)),
+                };
+                let right = page_body(root, record, 1, None, actions, cx);
+                body = kit::v_flex().child(
+                    kit::flex_row()
+                        .gap(L)
+                        .child(body.w(LIST_MEASURE).flex_none())
+                        .child(kit::target(
+                            div().pt(S).flex_1().min_w_0().child(right),
+                            "Actions beside Overview",
+                        )),
+                );
+            }
         }
     } else if !root.app.party.reader.loading() {
         body = body.child(kit::text(Type::Body, c.muted, missing_sheet(connected)));
@@ -217,7 +251,11 @@ fn sync_heading(
     use splat_party::combat_sync::SyncState;
     let sync = root.app.party.combat();
     let state = sync.map_or(SyncState::Off, |sync| sync.state());
-    let status = kit::Status::of(&super::sync_editor::editor_status(state));
+    let mut shown = super::sync_editor::editor_status(state);
+    if sync.is_some_and(|s| s.read_failed()) {
+        shown.word = "Read failed";
+    }
+    let status = kit::Status::of(&shown);
     // Reserve the status width even while idle. "Sync pending" must not
     // move the read time to another line at the start of a timed check.
     let saved = super::sync_editor::editor_status(SyncState::Matching);
@@ -253,7 +291,7 @@ fn sync_body(
         return kit::help("Link this campaign to D&D Beyond to read the sheet.").into_any_element();
     };
     if !connected {
-        return kit::help("Connect in Settings to read this sheet.").into_any_element();
+        return kit::help("Connect D&D Beyond to read this sheet.").into_any_element();
     }
     if !party.combat().is_some_and(|sync| sync.enabled) {
         // A read with sync off goes through the read-only party reader. It has
@@ -318,7 +356,9 @@ pub(crate) fn page_body(
     kit::v_flex()
         .relative()
         .child(kit::on_prepaint(move |bounds, window, _| {
-            if width.replace(bounds.size.width) != bounds.size.width {
+            if (page == 0 || page == BACKGROUND_PAGE)
+                && width.replace(bounds.size.width) != bounds.size.width
+            {
                 window.refresh();
             }
         }))
@@ -429,6 +469,7 @@ fn numeral(
     bonus: Option<i64>,
     record: &EntitySnapshot,
     reader: &Reader,
+    compact_proficiency: bool,
     link: impl FnOnce(i64) -> RollLink,
 ) -> AnyElement {
     match bonus {
@@ -439,7 +480,9 @@ fn numeral(
             link(bonus),
             RollSource::sheet(record),
         )
+        .when(compact_proficiency, |button| button.marked("Proficient"))
         .roller(reader.roller)
+        .rail_only(reader.key == "party")
         .into_any_element(),
         None => kit::text(Type::Numeral, colors().text, "—")
             .min_w(MIN_TARGET)
@@ -514,6 +557,7 @@ fn overview(
                 )
                 .score(label)
                 .roller(reader.roller)
+                .rail_only(reader.key == "party")
                 .into_any_element(),
                 None => kit::fact::roll_tile(&label, kit::text(Type::Numeral, c.text, value))
                     .into_any_element(),
@@ -558,6 +602,7 @@ fn overview(
                     record.stat(&format!("{ability}_save")),
                     record,
                     reader,
+                    false,
                     |bonus| d20(D20::Save, bonus, ability),
                 ),
                 name,
@@ -573,9 +618,11 @@ fn overview(
         .map(|at| {
             let skill = &record.character.skills[at];
             let mut marks = Vec::new();
+            let compact_proficiency =
+                reader.key == "party" && room < px(460.0) && skill.proficient && !skill.expertise;
             if skill.expertise {
                 marks.push("Expertise");
-            } else if skill.proficient {
+            } else if skill.proficient && !compact_proficiency {
                 marks.push("Proficient");
             } else if skill.half_proficient {
                 marks.push("Half");
@@ -592,6 +639,7 @@ fn overview(
                     record.stat(&skill.stat),
                     record,
                     reader,
+                    compact_proficiency,
                     |bonus| d20(D20::Skill, bonus, &skill.name),
                 ),
                 skill.name.clone(),
@@ -953,7 +1001,13 @@ fn details(
             *copy += 1;
             (entry, *copy)
         })
-        .filter(|((name, source, _, _), _)| {
+        .filter(|((name, source, _, _, preparation), _)| {
+            if page == 2
+                && let Some(matches) =
+                    splat_party::party::Preparation::matches(&search, *preparation)
+            {
+                return matches;
+            }
             search.is_empty() || format!("{name} {source}").to_lowercase().contains(&search)
         })
         .collect();
@@ -994,7 +1048,7 @@ fn details(
         ));
     }
     let mut last_level = None;
-    for (at, ((name, meta, description, level), copy)) in filtered.into_iter().enumerate() {
+    for (at, ((name, meta, description, level, _), copy)) in filtered.into_iter().enumerate() {
         if page == 2 && (at == 0 || last_level != *level) {
             column = column.child(section(
                 &match level {

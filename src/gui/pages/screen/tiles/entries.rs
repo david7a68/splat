@@ -192,7 +192,7 @@ pub(super) fn view(
                 return View::body(Body::Content(preview(index, one.at(), room)));
             }
             let scroll = root.pages.screen.tab(&room.key, cx).body.clone();
-            reader(root, index, one.at(), &room.key, &scroll, cx)
+            reader(root, index, one.at(), room, &scroll, cx)
         }
         (Some(resolved), Some(index)) => {
             let words = match resolved {
@@ -280,10 +280,24 @@ pub(in crate::gui::pages::screen) fn open_search(
     let Some(data) = root.app.screen.tile(tile) else {
         return;
     };
-    if super::super::tabs::too_small(data, crate::screen::ENTRY_LEAST).is_some() {
+    if let Some(reason) = super::super::tabs::size_block(data, crate::screen::ENTRY_LEAST) {
+        if let Some(tab) = super::super::current_tab(root, tile) {
+            use crate::design::results::{FailedAct, Recovery, Refusal};
+            root.app.screen.refused(
+                &tab,
+                Refusal::new(
+                    FailedAct::EntrySearchNotOpened,
+                    reason,
+                    Recovery::ResizeTile,
+                ),
+            );
+        }
         return;
     }
     let tabs = data.tabs().clone();
+    if let Some(tab) = super::super::current_tab(root, tile) {
+        root.app.screen.end_tab_refusal(&tab);
+    }
     let picker = &mut root.pages.screen.tile(tile, cx).tabs.search;
     match picker.0.as_mut() {
         Some((stamp, search)) if stamp == &tabs && matches!(search.purpose, Purpose::Pin) => {
@@ -333,8 +347,10 @@ fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>
         Purpose::Replace(_) => "Search for a replacement entry",
     };
     let (change, enter, escape, keys) = (tile.clone(), tile.clone(), tile.clone(), tile.clone());
+    let cancel = tile.clone();
     let field = kit::TextField::new(id(tile, "search"), words)
         .search()
+        .tight()
         .placeholder(format!("{label}…"))
         .name(label)
         .focus_selected(focus)
@@ -388,6 +404,14 @@ fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>
         .flex()
         .items_center()
         .child(div().flex_1().min_w_0().child(field))
+        .child(
+            kit::Button::quiet(id(tile, "cancel-search"), "Cancel")
+                .density(Density::Read)
+                .on_click(tile::on_tile(tile, cx, move |root, _, window, cx| {
+                    close_search(root, &cancel, window, cx);
+                    cx.notify();
+                })),
+        )
         .into_any_element()
 }
 
@@ -728,10 +752,11 @@ fn reader(
     root: &mut SplatRoot,
     index: &Arc<ContentIndex>,
     at: usize,
-    tile: &TabKey,
+    room: &Room,
     scroll: &ScrollHandle,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let tile = &room.key;
     // A note link by where it goes, as the reader of its words found it; a bold name by its
     // words. Ctrl with the press pins the entry here.
     let follow: crate::gui::pages::reader::entry::OnNote = {
@@ -801,7 +826,17 @@ fn reader(
         .child(kit::scroll::scroll_column_with(
             ElementId::Name(format!("screen-{}-reader", tile.element_name()).into()),
             scroll,
-            div().pr(S).child(view),
+            div()
+                .pr(S)
+                .children(room.compact_entry.then(|| {
+                    kit::text(
+                        Type::Name,
+                        colors().text,
+                        index.items[at].entry.name.clone(),
+                    )
+                    .mb(XS)
+                }))
+                .child(view),
         ))
         .child(kit::scroll::foot_rule(scroll))
         .into_any_element()

@@ -169,11 +169,9 @@ fn locate(held: &Held, drawing: &[Reported], starts: &HashMap<ElementId, usize>)
         .iter()
         .position(|found| *found == held.at)
         .or_else(|| {
-            found.iter().position(|found| {
-                // Cells on the same row share their scroll anchor. Only the
-                // source place can distinguish the next match on that row.
-                found.source.as_ref().map_or(found.anchor, |r| r.start) >= held.at.anchor
-            })
+            found
+                .iter()
+                .position(|found| found.start() >= held.at.start())
         });
     if let Some(at) = at {
         return Some(start + at);
@@ -357,6 +355,8 @@ enum Move {
     },
     Close,
     Words(String),
+    /// A selected phrase must not fall back to another occurrence while we count.
+    Selected(String),
     Occurrence(usize),
     /// Enter (`true`) or Shift+Enter, over `total` matches.
     Step {
@@ -431,6 +431,14 @@ impl Bar {
                 told: None,
                 ..open
             }),
+            (Bar::Open(open), Move::Selected(words)) => Bar::Open(Open {
+                words,
+                current: None,
+                reveal: true,
+                held: None,
+                told: None,
+                ..open
+            }),
             (Bar::Open(open), Move::Occurrence(at)) => Bar::Open(Open {
                 current: Some(at),
                 reveal: true,
@@ -483,12 +491,16 @@ impl Bar {
 
 #[derive(Default)]
 struct State {
+    /// A reader reached from search keeps the keyboard here across entry changes.
+    reader: Option<FocusHandle>,
     /// A source editor's matches for this draft revision. A changed query
     /// clears them in FindHandle::step, even if the draft stayed the same.
     source: Option<(Revision, Found)>,
     bar: Bar,
     /// The open bar's words, made ready (`Needle`), made again only when they change.
     query: Option<Query>,
+    /// The selection that seeded this query, until its editor reports the new matches.
+    selected: Option<(gpui::EntityId, Range<usize>)>,
     /// The documents' matches in the last frame that drew them, in draw order.
     shown: Vec<Reported>,
     /// Each shown document's first match, counted over the documents before it, and the total:
@@ -599,6 +611,9 @@ pub(crate) fn row_mark(
 impl FindHandle {
     fn step(&self, step: Move) {
         let mut state = self.0.borrow_mut();
+        if matches!(step, Move::Words(_) | Move::Close | Move::Step { .. }) {
+            state.selected = None;
+        }
         let bar = std::mem::take(&mut state.bar);
         state.bar = bar.step(step);
         // The query follows the open bar's words: made again only when they change.
@@ -631,6 +646,21 @@ impl FindHandle {
     /// The DM's words while the bar is open and holds some, made ready: what a document marks.
     pub(super) fn query(&self) -> Option<Query> {
         self.0.borrow().query.clone()
+    }
+
+    /// The keyboard place of a pane that shares its header with search.
+    pub(super) fn reader_focus(&self, cx: &mut App) -> FocusHandle {
+        self.0
+            .borrow_mut()
+            .reader
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// Accept a search result. Ctrl+F now searches the open text in the
+    /// pane with this handle (`Pane::find_in_header`). A preview never calls this.
+    pub fn focus_reader(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.reader_focus(cx), cx);
     }
 
     /// Ctrl+F in the host: the bar opens, or, open, its field takes the keyboard again with its
@@ -718,14 +748,9 @@ impl FindHandle {
         } else {
             Move::Open(from)
         });
-        let read = editor.read(cx);
-        if !read.selection.is_empty()
-            && read.selection.len() <= 512
-            && let Some(words) = read.words.get(read.selection)
-            && !words.contains(['\r', '\n'])
-            && !words.trim().is_empty()
-        {
-            self.step(Move::Words(words.to_owned()));
+        if let Some((id, range, words)) = editor.find_selection(cx) {
+            self.step(Move::Selected(words));
+            self.0.borrow_mut().selected = Some((id, range));
         }
         window.refresh();
     }
@@ -1080,8 +1105,18 @@ impl FindHandle {
                 {
                     found = locate(held, &drawing, &state.starts);
                 }
+                let selected = state.selected.take();
+                if let Some((editor, range)) = &selected {
+                    found = drawing.iter().find_map(|part| {
+                        if part.replace.as_ref()?.editor != *editor {
+                            return None;
+                        }
+                        let at = part.found.iter().position(|m| range.contains(&m.start()))?;
+                        Some(state.starts.get(&part.id)? + at)
+                    });
+                }
                 state.shown = drawing;
-                (!same || found.is_some(), found)
+                (!same || found.is_some() || selected.is_some(), found)
             };
             let total = handle.total();
             handle.step(Move::Counted { total, found });
@@ -1297,9 +1332,9 @@ impl RenderOnce for FindBar {
                     super::wrapping_row()
                         .gap(XS)
                         .justify_between()
+                        .children(expand)
                         .children(count)
-                        .child(super::h_flex().gap(XS).children(navigation))
-                        .children(expand),
+                        .child(super::h_flex().gap(XS).ml_auto().children(navigation)),
                 )
                 .into_any_element();
         }
@@ -1308,22 +1343,23 @@ impl RenderOnce for FindBar {
             .w_full()
             .pb(self.gap_below)
             .child(div().flex_1().min_w_0().self_start().child(field))
+            .children(expand)
             .children(count);
         let Some(replace) = replace else {
-            return bar
-                .child(row.children(navigation).children(expand))
-                .into_any_element();
+            return bar.child(row.children(navigation)).into_any_element();
         };
-        // Tab follows paint order. Keep the navigation buttons at the end of the first row,
-        // but draw them last so Tab and Shift+Tab go directly between the two fields.
+        // The editor's bar grows upward. Keep the navigation at its lower right.
+        // A reader grows downward from its header. Drawing the controls last
+        // keeps Tab and Shift+Tab going directly between the two fields.
         let room = (Density::Read.control() + XS) * navigation.len() as f32;
         bar.relative()
             .child(row.pr(room))
-            .child(replace)
+            .child(replace.when(self.editable, |row| row.pr(room)))
             .child(
                 super::h_flex()
                     .absolute()
-                    .top_0()
+                    .when(self.editable, |row| row.bottom(S))
+                    .when(!self.editable, |row| row.top_0())
                     .right_0()
                     .h(CONTROL_HEIGHT)
                     .gap(XS)

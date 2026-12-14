@@ -136,14 +136,23 @@ pub struct Participant {
     pub name: String,
     pub side: String,
     pub cr: Option<String>,
-    pub hp: Option<i64>,
+    pub hp: Option<String>,
     pub ac: Option<i64>,
     pub loot: Option<String>,
     pub note: Option<String>,
 }
 
+fn starting_hp(max: i64, initial: Option<&Mapping>) -> String {
+    let value = |field: &str| initial?.get(field)?.as_u64();
+    let mut text = value("hp").map_or_else(|| max.to_string(), |hp| design::fraction(hp, max));
+    if let Some(temp) = value("temporary_hp").filter(|n| *n > 0) {
+        text.push_str(&format!(" {} +{temp}", icons::TEMP_HP));
+    }
+    text
+}
+
 impl Participant {
-    fn new(entry: &Entry, side: &str, changes: &Overrides) -> Self {
+    fn new(entry: &Entry, side: &str, changes: &Overrides, initial: Option<&Mapping>) -> Self {
         let base = splat::content::overrides::Base::of(entry, side);
         let stats = changes.resolve(&base).ok();
         Self {
@@ -152,7 +161,10 @@ impl Participant {
             cr: crate::library::presentation::challenge_text(entry)
                 .and_then(|text| text.split_whitespace().next())
                 .map(str::to_owned),
-            hp: stats.as_ref().and_then(|stats| stats.max_hp),
+            hp: stats
+                .as_ref()
+                .and_then(|stats| stats.max_hp)
+                .map(|max| starting_hp(max, initial)),
             ac: stats.and_then(|stats| stats.armor_class),
             loot: changes.loot.clone(),
             note: changes.note.clone(),
@@ -166,6 +178,7 @@ impl Preview {
         setup: &Setup,
         catalogue: &Catalogue,
         known: &BTreeMap<String, String>,
+        synced_sheet: impl Fn(Uuid) -> bool,
     ) -> Self {
         let prose = splat::content::list_formats::prose(entry);
         let list::Notes {
@@ -178,7 +191,12 @@ impl Preview {
             let count = slot.count();
             let side = slot.side_now();
             let member = match (entry, Overrides::parse(&slot.overrides)) {
-                (Some(entry), Ok(changes)) => Participant::new(entry, side, &changes),
+                (Some(entry), Ok(changes)) => Participant::new(
+                    entry,
+                    side,
+                    &changes,
+                    (!setup.combat_sync || !synced_sheet(entry.id)).then_some(&slot.initial),
+                ),
                 _ => Participant {
                     name: roster_name(slot, entry, known),
                     side: design::reader::human_label(side),
@@ -214,7 +232,7 @@ impl Preview {
                 .map(|member| {
                     (
                         member.count,
-                        Participant::new(&member.entry, &group.side, &member.overrides),
+                        Participant::new(&member.entry, &group.side, &member.overrides, None),
                     )
                 })
                 .collect(),
@@ -247,6 +265,7 @@ pub struct RunRow {
 
 /// A Ready to run row.
 pub struct ReadyRow {
+    pub id: Uuid,
     pub path: String,
     pub name: String,
     /// Only a duplicate has a file in its displayed name. Search still indexes the note name.
@@ -401,6 +420,7 @@ impl LedgerSearch {
 }
 
 pub struct GroupRow {
+    pub id: Uuid,
     pub xp: Option<String>,
     pub members: String,
     pub summary: String,
@@ -434,6 +454,7 @@ pub struct PastRow {
     pub template: Option<(String, Option<&'static str>)>,
     /// Only a played encounter that has left Ready can return to it.
     pub keep_ready: Option<Uuid>,
+    pub continue_blocked: Option<&'static str>,
     pub read: Option<ReadRun>,
 }
 
@@ -574,6 +595,14 @@ impl Encounters {
         }
         summary.log.clear();
         Ok(read_run(&summary, None, None))
+    }
+
+    /// Both the summary and expanded log follow the same last-play rule.
+    pub fn update_recap(read: &mut ReadRun, row: &PastRow, timeline: &crate::timeline::Book) {
+        read.continue_blocked = row.continue_blocked;
+        read.not_last = continue_rule(timeline, read.id).map(|reason| {
+            crate::encounter_run::continue_reason(reason, row.template.is_some()).to_owned()
+        });
     }
 
     pub fn history_rewards(&self, id: Uuid) -> Option<&splat_session_records::rewards::Rewards> {
@@ -750,13 +779,9 @@ impl Encounters {
             (&told, now, &mut until),
             (start_blocked, loading),
         );
-        let in_progress_reason = match page.runs_unread {
-            Some(fault) => Some(fault.list_words(false).to_owned()),
-            None if page.in_progress.is_empty() => {
-                Some("No unfinished fights yet. Start one from Ready to run.".to_owned())
-            }
-            None => None,
-        };
+        let in_progress_reason = page
+            .runs_unread
+            .map(|fault| fault.list_words(false).to_owned());
         let ready = ready_rows(
             &page,
             &snapshot.templates,
@@ -905,6 +930,7 @@ fn ready_rows(
             let difficulty = (!row.unfinished_run).then_some(&template.difficulty);
             let label = BelongsRow::saved_label(templates, template);
             ReadyRow {
+                id: template.id,
                 path: template.path.clone(),
                 search_name: label.as_ref().map(|_| template.name.clone()),
                 name: label.unwrap_or_else(|| template.name.clone()),
@@ -935,6 +961,7 @@ fn ready_rows(
 
 fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSet> {
     let row = |group: &crate::encounter_run::RunGroup| GroupRow {
+        id: group.id,
         path: group.path.clone(),
         name: group.name.clone(),
         detail: groups::row_detail(group),
@@ -1059,6 +1086,7 @@ fn history_view(
                             let start = blocked.or(template.start_blocked());
                             (template.path.clone(), start)
                         }),
+                        continue_blocked: blocked.filter(|_| !here),
                         read,
                     }
                 })
@@ -1158,6 +1186,7 @@ pub struct EditorView {
     pub save_primary: bool,
     pub save_blocked: Option<String>,
     pub start_word: &'static str,
+    pub start_reserve: &'static str,
     pub start_primary: bool,
     pub replace_missing: Option<String>,
     pub start_blocked: Option<String>,
@@ -1209,6 +1238,7 @@ pub struct RosterView {
     /// The difficulty after the heading: its form's parts (each with whether it is the word),
     /// and the party's budgets on hover.
     pub difficulty: Vec<(String, bool)>,
+    pub unknown_xp: bool,
     pub budgets: Option<String>,
     pub rows: Vec<RosterRow>,
     /// Unread roster rows after the last row.
@@ -1234,6 +1264,8 @@ pub struct RosterRow {
     pub name: String,
     /// How many of its creature the row brings to a fight (the Roster's Count).
     pub count: u64,
+    pub can_repeat: bool,
+    pub extra_character: bool,
     /// The row's unread roster rows above it (`Line N: …`).
     pub faults_before: Vec<String>,
     /// The second line's parts: words, colour, and whether it is the Bloodied state.
@@ -1609,6 +1641,10 @@ impl Encounters {
             .as_ref()
             .and_then(crate::encounter_run::Run::source)
             .is_some_and(|source| source == draft_id);
+        let setup = own_open
+            && self.run.as_ref().is_some_and(|run| {
+                matches!(run.state.phase, splat_campaign::encounter_run::Phase::Setup)
+            });
         Some(EditorView {
             draft: draft_id,
             name,
@@ -1622,7 +1658,18 @@ impl Encounters {
                 .clone()
                 .or_else(|| state.save_blocked().map(str::to_owned)),
             // Its press saves a changed draft first, and its word says so.
-            start_word: if own_open && dirty {
+            start_reserve: if own_open {
+                "Save and return to setup"
+            } else if unfinished.is_some() {
+                "Save and resume"
+            } else {
+                "Save and start"
+            },
+            start_word: if setup && dirty {
+                "Save and return to setup"
+            } else if setup {
+                "Back to setup"
+            } else if own_open && dirty {
                 "Save and return to fight"
             } else if own_open {
                 "Back to fight"
@@ -1717,7 +1764,8 @@ impl Encounters {
             .as_ref()
             .and_then(|editor| editor.copy.as_ref())
             .map(|copy| copy.destination(draft));
-        let rows = draft
+        let mut characters = BTreeSet::new();
+        let rows: Vec<_> = draft
             .setup
             .roster
             .iter()
@@ -1737,6 +1785,24 @@ impl Encounters {
                         .map(RosterFault::words)
                         .collect(),
                 );
+                if let Some(creature) = slot
+                    .definition(&snapshot.catalogue)
+                    .and_then(|entry| snapshot.creature_by_id(entry.id))
+                    && creature.repeated_character(slot, &mut characters)
+                {
+                    row.extra_character = true;
+                    row.faults_before.push(if slot.count() > 1 {
+                        format!(
+                            "Set the count for {} to 1. A character can only join once.",
+                            row.name
+                        )
+                    } else {
+                        format!(
+                            "{} is already in this fight. Remove the extra row.",
+                            row.name
+                        )
+                    });
+                }
                 if copy_target == Some(CopyTarget::Row(i)) {
                     row.parts
                         .insert(0, ("Copy goes here".to_owned(), colors().accent, false));
@@ -1745,6 +1811,17 @@ impl Encounters {
             })
             .collect();
         let (form, budgets) = match difficulty.as_deref() {
+            Some(difficulty) if difficulty.unknown > 0 => (
+                vec![(
+                    format!(
+                        "{} + {} not known",
+                        crate::difficulty::xp_words(difficulty.xp),
+                        difficulty.unknown
+                    ),
+                    false,
+                )],
+                None,
+            ),
             Some(difficulty) => (
                 crate::difficulty::Line::roster(difficulty, crate::difficulty::Summary::default())
                     .fit(|_| true)
@@ -1789,13 +1866,13 @@ impl Encounters {
             }
         });
         Some(RosterView {
-            count: draft
-                .setup
-                .roster
+            count: rows
                 .iter()
-                .map(|slot| slot.count() as usize)
+                .filter(|row| !row.extra_character)
+                .map(|row| row.count as usize)
                 .sum(),
             difficulty: form,
+            unknown_xp: difficulty.as_ref().is_some_and(|value| value.unknown > 0),
             budgets,
             rows,
             faults_after: faults
@@ -1825,6 +1902,20 @@ impl Encounters {
 
     /// A roster change from a row's menu.
     pub fn roster_act(&mut self, act: RosterAct) {
+        if let RosterAct::Duplicate(at) = act {
+            let Some(snapshot) = &self.snapshot else {
+                return;
+            };
+            let creature = self
+                .draft
+                .as_ref()
+                .and_then(|draft| draft.setup.roster.get(at))
+                .and_then(|slot| slot.definition(&snapshot.catalogue))
+                .and_then(|entry| snapshot.creature_by_id(entry.id));
+            if !creature.is_some_and(Creature::can_repeat) {
+                return;
+            }
+        }
         // Only a removal names its row.
         let name = match act {
             RosterAct::Remove(at) => self
@@ -2013,6 +2104,7 @@ impl Encounters {
 
     /// Enter in the name field: the search takes the keyboard next.
     pub fn ask_focus_search(&mut self) {
+        self.show_narrow_pane(NarrowPane::Add);
         self.focus_search = true;
     }
 
@@ -2346,7 +2438,22 @@ fn roster_row(
             creature
                 .zip(definition)
                 .map_or_else(String::new, |(creature, entry)| {
-                    groups::shown_detail(&slot.overrides, entry, &slot.side, creature)
+                    let detail = groups::shown_detail(&slot.overrides, entry, &slot.side, creature);
+                    if synced || slot.initial.is_empty() {
+                        return detail;
+                    }
+                    let changed = Overrides::parse(&slot.overrides)
+                        .ok()
+                        .and_then(|changes| changes.resolve_for(entry, &slot.side).ok());
+                    if let Some(max) = max_hp(entry, changed.as_ref()) {
+                        detail.replacen(
+                            &format!("HP {max}"),
+                            &format!("HP {}", starting_hp(max, Some(&slot.initial))),
+                            1,
+                        )
+                    } else {
+                        detail
+                    }
                 })
         },
         |record| crate::party::SheetNow::of(record).line(),
@@ -2461,6 +2568,8 @@ fn roster_row(
         index: i,
         name,
         count: slot.count(),
+        can_repeat: creature.is_some_and(Creature::can_repeat),
+        extra_character: false,
         faults_before,
         parts,
         missing: missing.then(|| {
@@ -2596,7 +2705,7 @@ impl GroupMatches {
     }
 
     pub fn preview(&self, at: usize) -> Option<&RunGroup> {
-        self.group(at).filter(|group| !group.warnings.is_empty())
+        self.group(at)
     }
 
     pub fn copy_blocked(&self, at: usize) -> Option<&'static str> {

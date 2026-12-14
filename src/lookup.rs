@@ -784,7 +784,7 @@ pub struct ContentIndex {
     pub duplicate_world: BTreeMap<String, Vec<String>>,
     /// World notes whose name another World note also has, found once when the index loads, so
     /// a result or a chooser names their folder without a search on each frame.
-    shared_world_names: Arc<HashSet<usize>>,
+    shared_world_names: Arc<HashMap<usize, String>>,
     /// Each session note's name as the Sessions page shows it (`sessions::Note::label`:
     /// `Session 1: The Crossing`), by the lower-case link that opens it (`session_names`). Read
     /// when the index loads; a file change, or a session's new number or title
@@ -1024,16 +1024,21 @@ impl Item {
         self.result_detail_marked(None)
     }
 
-    /// The result detail with a fault mark (`⚠ Place not found`) before the optional summary,
-    /// so a cut detail keeps the fault longest.
-    pub fn result_detail_marked(&self, fault: Option<&str>) -> String {
-        let source = if self.private {
+    /// The source on result rows and on repeated pin names.
+    pub fn source_label(&self) -> Option<&str> {
+        if self.private {
             Some("Campaign")
         } else if let Some(name) = self.builtin {
             name.source()
         } else {
             Some(self.owner.as_str())
-        };
+        }
+    }
+
+    /// The result detail with a fault mark (`⚠ Place not found`) before the optional summary,
+    /// so a cut detail keeps the fault longest.
+    pub fn result_detail_marked(&self, fault: Option<&str>) -> String {
+        let source = self.source_label();
         // The file is what tells two duplicate rows apart, so it comes first and is cut last.
         let subtitle = if self.duplicate_identity {
             format!("{} · {}", self.entry.path, self.subtitle)
@@ -2835,12 +2840,7 @@ impl ContentIndex {
                 let items = (0..self.items.len())
                     .filter(|&at| {
                         let item = &self.items[at];
-                        item.entry.kind == "item"
-                            && (item.private
-                                || self
-                                    .usable
-                                    .as_ref()
-                                    .is_none_or(|usable| usable.contains(&item.entry.id)))
+                        item.entry.kind == "item" && self.usable_in_play(item)
                     })
                     .filter_map(|at| {
                         let item = &self.items[at];
@@ -3075,7 +3075,7 @@ impl ContentIndex {
 
     /// The World notes whose name another World note in another file also has. It runs once
     /// per index; the test count is kept here.
-    fn find_shared_world_names(&self) -> HashSet<usize> {
+    fn find_shared_world_names(&self) -> HashMap<usize, String> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(campaign) = &self.campaign {
             *SHARED_NAME_SEARCHES
@@ -3094,15 +3094,31 @@ impl ContentIndex {
                     .push(at);
             }
         }
-        by_name
-            .into_values()
-            .filter(|found| {
-                found
-                    .iter()
-                    .any(|&at| self.items[at].entry.path != self.items[found[0]].entry.path)
+        // Count folder suffixes once for each shared name. If two files
+        // share even their folder, only the full file path tells them apart.
+        let suffixes = |at: usize| {
+            let path = self.items[at].entry.path.as_str();
+            path.rsplit_once('/').into_iter().flat_map(|(folder, _)| {
+                folder
+                    .rmatch_indices('/')
+                    .map(move |(at, _)| &folder[at + 1..])
+                    .chain(std::iter::once(folder))
             })
-            .flatten()
-            .collect()
+        };
+        let mut labels = HashMap::new();
+        for found in by_name.into_values().filter(|found| found.len() > 1) {
+            let mut counts = HashMap::new();
+            for suffix in found.iter().copied().flat_map(suffixes) {
+                *counts.entry(suffix).or_insert(0) += 1;
+            }
+            for at in found {
+                let suffix = suffixes(at)
+                    .find(|suffix| counts[suffix] == 1)
+                    .unwrap_or(&self.items[at].entry.path);
+                labels.insert(at, suffix.to_owned());
+            }
+        }
+        labels
     }
 
     /// A World note's name as a result or a chooser shows it: with its folder when another World
@@ -3123,18 +3139,15 @@ impl ContentIndex {
         #[cfg(any(test, feature = "test-support"))]
         SHOWN_NAMES.with(|count| count.set(count.get() + 1));
         let entry = &self.items[at].entry;
-        if !self.shared_world_names.contains(&at) {
-            return self.name_of(&self.items[at]).to_owned();
-        }
-        match entry.path.rsplit_once('/') {
-            Some((folder, _)) => format!("{} ({folder})", entry.name),
-            None => format!("{} ({})", entry.name, entry.path),
+        match self.shared_world_names.get(&at) {
+            Some(detail) => format!("{} ({detail})", entry.name),
+            None => self.name_of(&self.items[at]).to_owned(),
         }
     }
 
     /// Whether another World note has this note's name (found when the index loads).
     pub fn shares_name(&self, at: usize) -> bool {
-        self.shared_world_names.contains(&at)
+        self.shared_world_names.contains_key(&at)
     }
 
     /// Whether this world entry's `In` chain leads back to it.
@@ -3342,6 +3355,16 @@ impl ContentIndex {
                 entry.path.trim_end_matches(".md")
                     == page.strip_prefix("srd-5.2.1/").unwrap_or(page)
             })
+    }
+
+    /// A campaign can read unchosen references. Play actions require a selected entry
+    /// or one of the entries that its notes require.
+    pub(crate) fn usable_in_play(&self, item: &Item) -> bool {
+        item.private
+            || self
+                .usable
+                .as_ref()
+                .is_none_or(|usable| usable.contains(&item.entry.id))
     }
 
     /// The campaign's world notes and entries, in name order.
@@ -4299,6 +4322,7 @@ enum Shown {
 struct Visit {
     shown: Shown,
     selected: Option<Selection>,
+    passage: u64,
 }
 
 /// A row number belongs to one set of matches. Keep the address of the result
@@ -4367,8 +4391,6 @@ pub enum SearchFocus {
     Keep,
     /// With its words selected, so typing replaces them (Ctrl+K).
     Selected,
-    /// With the caret after its words, so typing goes on (words typed above Trackers).
-    End,
 }
 
 /// What the page leaves Lookup this frame: the one answer of `pages::screen::lookup_host`,
@@ -4441,6 +4463,9 @@ pub struct Lookup {
     reading_written: Option<usize>,
     /// What was on screen, by identity. A new index or a reordered session list can change positions.
     trail: Trail<Visit>,
+    /// A deliberate heading jump keeps a distinct scroll position for Back and Forward.
+    passage: u64,
+    next_passage: u64,
     /// What is on screen is the best match of the words being typed (`show_typed`).
     typed_shown: bool,
     waiting_for: Option<WaitingFor>,
@@ -4467,9 +4492,6 @@ pub struct Lookup {
     /// Whether that NPC's card is the view. An entry that opens takes its place, under the
     /// row `<name> ✎ Unsaved NPC · Show`.
     generated_shown: bool,
-    /// Campaign tables the generator could not use.
-    generator_problems: Vec<crate::npc_generator::TableProblem>,
-    generator_sources: Vec<String>,
     pub open_world_repair: Option<String>,
     /// A generated NPC that `Use your own names` hands to the World page.
     pub open_world_names: Option<GeneratedCard>,
@@ -5015,19 +5037,6 @@ impl Lookup {
         self.typed_shown = false;
     }
 
-    /// Words typed in the search field over Trackers: a new search, which leaves Trackers for
-    /// its results (`search_over_trackers`).
-    pub fn search_from_trackers(&mut self, typed: &str) {
-        if typed.is_empty() {
-            return;
-        }
-        // One search, as the field's own: it leaves Trackers and opens the results.
-        self.set_query(typed);
-        // Lookup's own field takes the place of Trackers' as the DM types: it takes the keyboard
-        // with the caret after the words, so the next key goes on in it.
-        self.focus_search = SearchFocus::End;
-    }
-
     /// Recover the card without opening Lookup over the page the DM left.
     pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
         let Some(active) = self.campaign.as_ref() else {
@@ -5050,15 +5059,7 @@ impl Lookup {
         {
             self.keep_generated(card);
         }
-        drafts.keep(
-            splat_content::recovery::key::LOOKUP_NPC,
-            self.held.get().map(|npc| GeneratedCard {
-                campaign,
-                npc: npc.clone(),
-                problems: self.generator_problems.clone(),
-                sources: self.generator_sources.clone(),
-            }),
-        );
+        drafts.keep(splat_content::recovery::key::LOOKUP_NPC, self.held.card());
     }
 
     /// The name of the NPC this panel rolled and has not saved.
@@ -5083,10 +5084,8 @@ impl Lookup {
 
     /// Take back a generated NPC that the World page did not take.
     pub fn keep_generated(&mut self, card: GeneratedCard) {
-        self.held.hold(card.npc);
+        self.held.hold(card);
         self.show_now(Landing::Card);
-        self.generator_problems = card.problems;
-        self.generator_sources = card.sources;
     }
 
     /// Open one entry from a link somewhere else in the app.
@@ -5162,7 +5161,6 @@ impl Lookup {
                     ids.iter().filter_map(|&id| index.position(id)).collect();
                 self.show();
                 self.leave_trackers();
-                self.query.clear();
                 self.reader.choose_link(positions, words);
             }
             card::Destination::Timeline(id) => self.reader.open_timeline = Some(id.clone()),
@@ -5197,6 +5195,7 @@ impl Lookup {
         self.trail.leave(Some(Visit {
             shown: Shown::Tracker(note, key.clone()),
             selected: None,
+            passage: 0,
         }));
         self.tracker_focus = Some((note, key));
     }
@@ -5232,7 +5231,19 @@ impl Lookup {
     }
 
     fn navigate(&mut self, position: usize) {
+        let jump = self.reader.heading_requested();
+        if jump && self.showing() == Showing::Entry(position) {
+            self.trail.leave(self.visit());
+        }
         self.show_now(Landing::Entry(position));
+        if jump {
+            self.next_passage += 1;
+            self.passage = self.next_passage;
+        }
+    }
+
+    pub fn passage(&self) -> u64 {
+        self.passage
     }
 
     fn follow(&mut self, nav: Nav) {
@@ -5360,6 +5371,12 @@ impl Lookup {
             }
             return;
         }
+        if !self.reader.link_choices().is_empty() {
+            if step == Step::Back {
+                self.reader.drop_choice();
+            }
+            return;
+        }
         match self.trail.peek(step).map(|visit| &visit.shown) {
             // The rule stays under Trackers, as on Ctrl+T. Consume just the
             // overlay step, so Forward never lists the same rule twice.
@@ -5380,6 +5397,7 @@ impl Lookup {
         if let Some((visit, landing)) = landed {
             self.typed_shown = false;
             self.land(landing);
+            self.passage = visit.passage;
             self.matches = None;
             self.selected = visit.selected;
             self.results_open = self.selected.as_ref().is_some_and(|row| row.open);
@@ -5395,6 +5413,7 @@ impl Lookup {
         Some(Visit {
             shown: self.shown()?,
             selected: self.selected.clone(),
+            passage: self.passage,
         })
     }
 
@@ -5413,6 +5432,7 @@ impl Lookup {
 
     /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
+        self.passage = 0;
         self.cancel_pending_navigation();
         self.selected = None;
         self.highlight = None;
@@ -5472,6 +5492,7 @@ impl Lookup {
             self.trail.leave(here.map(|shown| Visit {
                 shown,
                 selected: self.selected.clone(),
+                passage: self.passage,
             }));
         }
         self.land(landing);
@@ -5563,7 +5584,7 @@ fn typed_name(typed: &str) -> String {
 
 /// The World page's words for using the campaign's own names. The marker itself is copied, not
 /// shown, because the DM types it in another program.
-pub const OWN_NAMES_HELP: &str = "Built-in names. To use your own, add a table of names to a note. Paste the marker on the line above the table.";
+pub const OWN_NAMES_HELP: &str = "Built-in names. To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
 /// The exact line that marks a table of names, for `Copy the marker`.
 pub(crate) const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
 pub const COPY_MARKER: &str = "Copy the marker";
@@ -5844,9 +5865,14 @@ mod tests {
         );
 
         // Row 17 of the session-cycle design: the held NPC's card is a place on the trail too.
-        let tally = || crate::npc_generator::Generated {
-            name: "Tally".into(),
-            attributes: Default::default(),
+        let tally = || GeneratedCard {
+            campaign: Uuid::nil(),
+            npc: crate::npc_generator::Generated {
+                name: "Tally".into(),
+                attributes: Default::default(),
+            },
+            sources: Vec::new(),
+            problems: Vec::new(),
         };
         lookup.held.hold(tally());
         lookup.show_now(Landing::Card);
@@ -6172,16 +6198,18 @@ mod tests {
             index.position(world::note_id("NPCs/Docket.md")),
             "Back after a search that found nothing returns to the entry it left"
         );
-        // Words typed in Trackers' field are the same search.
-        lookup.open_words("docket");
+        // Moving from Trackers to Lookup does not replace the previous search.
+        lookup.set_query("docket");
         lookup.toggle_trackers();
         assert!(lookup.on_trackers());
-        lookup.search_from_trackers(MISSING);
+        lookup.take_keyboard();
+        assert_eq!(lookup.query(), "docket");
+        lookup.set_query(MISSING);
         assert!(!lookup.on_trackers() && lookup.results_open);
         assert_eq!(lookup.query(), MISSING);
         assert_eq!(
             lookup.current, None,
-            "Trackers' search that finds nothing shows no old entry"
+            "a search after leaving Trackers that finds nothing shows no old entry"
         );
         // A missing name searches at once in a Lookup that has read no found notes yet (a
         // World link followed before Lookup opened): the found notes' empty index is made as
@@ -7648,12 +7676,38 @@ mod tests {
         };
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
         let mut first = lookup();
-        first.held.hold(npc.clone());
+        first.held.hold(GeneratedCard {
+            campaign: campaign.id,
+            npc: npc.clone(),
+            sources: tables.sources.clone(),
+            problems: tables.problems.clone(),
+        });
         first.recover(&mut drafts);
         drafts.restart();
         let mut second = lookup();
         second.recover(&mut drafts);
         assert_eq!(second.generated(), Some(&npc));
+        assert_eq!(second.generator_facts().0, tables.sources.as_slice());
+
+        // The table moved outside the app. Undo restores the original card's source.
+        std::fs::rename(
+            campaign.path.join("NPC Tables.md"),
+            campaign.path.join("New Tables.md"),
+        )
+        .unwrap();
+        second.index = Some(Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()));
+        second.show_card();
+        for all in [false, true] {
+            if all {
+                second.generate();
+            } else {
+                second.reroll_generated(crate::npc_generator::Part::Name);
+            }
+            assert_eq!(second.generator_facts().0, ["npc-name: New Tables.md"]);
+            second.undo_reroll_generated();
+            assert_eq!(second.generated(), Some(&npc));
+            assert_eq!(second.generator_facts().0, tables.sources.as_slice());
+        }
         second.discard_generated();
         second.recover(&mut drafts);
         assert!(drafts.is_empty());

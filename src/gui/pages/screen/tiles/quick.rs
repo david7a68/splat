@@ -249,9 +249,7 @@ pub(super) fn view(
         return View::body(Body::Empty {
             words: NONE_CHOSEN.into(),
             action: (!room.arranging).then(|| {
-                super::super::settings::quick_button(root, &room.key, cx)
-                    .line_start()
-                    .into_any_element()
+                super::super::settings::quick_button(root, &room.key, cx).into_any_element()
             }),
         });
     }
@@ -395,7 +393,7 @@ pub(super) fn view(
         kit::wrapping_row()
             .gap(S)
             .child(kit::secondary_text(words))
-            .child(super::super::settings::quick_button(root, &room.key, cx).line_start())
+            .child(super::super::settings::quick_button(root, &room.key, cx))
     });
     let warning = match wrong.len() {
         0 => None,
@@ -508,12 +506,22 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
             "No quick actions are in play.",
         ));
     }
-    for (slot, (reference, words)) in boxes.into_iter().enumerate() {
-        let place = draft
-            .chosen
-            .as_slice()
-            .iter()
-            .position(|chosen| *chosen == reference);
+    // Keep each control's identity as it moves. The stable sort leaves
+    // unchosen actions in the same order as in Trackers.
+    let mut rows: Vec<_> = boxes
+        .into_iter()
+        .enumerate()
+        .map(|(slot, (reference, words))| {
+            let place = draft
+                .chosen
+                .as_slice()
+                .iter()
+                .position(|chosen| *chosen == reference);
+            (slot, reference, words, place)
+        })
+        .collect();
+    rows.sort_by_key(|(_, _, _, place)| place.unwrap_or(usize::MAX));
+    for (slot, reference, words, place) in rows {
         let toggled = reference.clone();
         let checkbox = kit::Checkbox::new(
             ElementId::Name(format!("screen-settings-quick-{slot}").into()),

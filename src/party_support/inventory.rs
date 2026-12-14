@@ -310,6 +310,8 @@ pub enum Pane {
     Catalog,
     Confirm(Review),
     Adjust(Review),
+    /// Back to the roster hides a proposed count without submitting or cancelling it.
+    Paused(Review),
 }
 
 /// Keep bad input with the proposal. A hidden stack cannot leave a valid
@@ -353,7 +355,21 @@ impl Inventory {
     }
 
     pub fn open(&self) -> bool {
-        !matches!(self.pane, Pane::Closed)
+        !matches!(self.pane, Pane::Closed | Pane::Paused(_))
+    }
+
+    pub fn hide(&mut self) {
+        match std::mem::take(&mut self.pane) {
+            Pane::Adjust(review) | Pane::Paused(review) => self.pane = Pane::Paused(review),
+            _ => self.show(Pane::Closed),
+        }
+    }
+
+    pub fn resume(&mut self) {
+        match std::mem::take(&mut self.pane) {
+            Pane::Adjust(review) | Pane::Paused(review) => self.pane = Pane::Adjust(review),
+            _ => self.show(Pane::Items),
+        }
     }
 
     pub fn adding(&self) -> bool {
@@ -376,7 +392,7 @@ impl Inventory {
     }
 
     pub fn adjustment(&self) -> Option<(&Item, u32)> {
-        let Pane::Adjust(review) = &self.pane else {
+        let (Pane::Adjust(review) | Pane::Paused(review)) = &self.pane else {
             return None;
         };
         if review.rejected.is_some()
@@ -436,7 +452,9 @@ impl Inventory {
     }
 
     pub fn cancel(&mut self) {
-        self.pane = if self.adding() {
+        self.pane = if !self.open() {
+            Pane::Closed
+        } else if self.adding() {
             Pane::Catalog
         } else {
             Pane::Items
@@ -1002,6 +1020,12 @@ mod tests {
             Some((rope, 7)),
             "a hidden item keeps its proposal"
         );
+        inv.hide();
+        assert!(!inv.open());
+        inv.resume();
+        assert!(inv.open());
+        assert_eq!(inv.query(), "Chalk");
+        assert_eq!(inv.adjustment(), Some((rope, 7)));
         inv.filter("");
         inv.toggle(201);
         inv.accept(run(&mut shop, Request::Refresh, &gate));

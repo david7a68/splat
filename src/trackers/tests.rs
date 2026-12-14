@@ -408,6 +408,12 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
     let pressed = t.newest().to_vec();
     assert_eq!(pressed.len(), 2);
     assert!(pressed[0].press.is_some() && pressed[0].press == pressed[1].press);
+    let preview = t.deletion(&pressed[1]);
+    assert_eq!(preview.label, "Delete 2 tracker changes");
+    assert_eq!(
+        preview.detail,
+        "Collect soul: Elapsed race time +10, Souls in the jar +1"
+    );
     assert_eq!(value(&race, "souls", None), 1);
     let t = &mut race.trackers;
     assert_eq!(
@@ -1216,6 +1222,8 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     t.played = Some(Uuid::from_u128(1));
     t.press("race_clock", None, "Enter room", None);
     t.press("race_clock", None, "Enter room", None);
+    let before_roll = t.deletion(&t.test_history()["race_clock"][1].entry);
+    assert_eq!(before_roll.label, "Delete tracker change");
     let bell = t.state.due[0].clone();
     t.roll_notice(&bell, "wander_early", &t.asker(TRACKERS));
     t.done(&bell, &[], &t.asker(TRACKERS));
@@ -1233,6 +1241,17 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     );
     assert_eq!(rows[3], "Bell is done.");
     assert_eq!(t.test_history()["race_clock"][1].value, Some(20));
+    // A stale press must not silently delete the roll and Done too.
+    let kept = t.ledger.clone();
+    t.remove_shown(note, &before_roll);
+    assert_eq!(t.ledger, kept);
+    assert_eq!(
+        t.test_history_reason(),
+        Some((
+            note,
+            refused(history("Enter room", false), Refused::LedgerChanged)
+        ))
+    );
     // The first room is what the second room's crossing depends on: Remove of it would
     // leave the roll and the Done with no notice, so it writes nothing and names them.
     let before = file(&race);
@@ -1259,6 +1278,9 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     // The crossing itself leaves with its notice's roll and Done, as Undo of it would.
     let t = &mut race.trackers;
     let second = t.test_history()["race_clock"][1].entry.clone();
+    let preview = t.deletion(&second);
+    assert_eq!(preview.label, "Delete 3 tracker changes");
+    assert!(preview.detail.ends_with("and 2 related entries"));
     let kept = t.ledger.clone();
     t.remove(note, &second);
     assert_eq!(t.test_history_reason(), None);

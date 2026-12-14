@@ -80,13 +80,6 @@ pub(super) fn list(
             .children(reload),
     );
     column = column.children(blocked_reason(blocked));
-    if all.is_empty() {
-        column = column.child(kit::gap(XS)).child(kit::text(
-            Type::Body,
-            c.muted,
-            "No campaign yet. Add one below.",
-        ));
-    }
     let active = campaigns.active_id();
     let editing = campaigns.editing();
     for (campaign, label) in &all {
@@ -96,7 +89,7 @@ pub(super) fn list(
                 .gap(S)
                 .child(kit::text(Type::Name, c.text, label.clone()))
                 .when(is_active, |line| {
-                    line.child(kit::status(&Status::new(icons::OK, "Open", c.text)))
+                    line.child(kit::status(&Status::new(icons::OK, "Current", c.text)))
                 }),
         );
         if !campaign.path.is_dir() {
@@ -130,7 +123,6 @@ pub(super) fn list(
         )));
         let campaign_id = campaign.id;
         let notice = super::archives::notice(root, campaign_id);
-        let has_notice = notice.is_some();
         if let Some((words, age)) = notice {
             block = block.child(
                 kit::h_flex()
@@ -181,14 +173,11 @@ pub(super) fn list(
             .icon(icons::EXPAND)
             .name(format!("More actions for {label}"))
             .blocked(unwritable);
-        let mut menu = MenuButton::new(id("campaign-menu", campaign_id), more);
-        if !has_notice {
-            menu = menu.item(
-                MenuItem::new("Clean up archives…").on_click(kit::clicked(cx, move |root| {
-                    super::archives::open(root, campaign_id, None)
-                })),
-            );
-        }
+        let menu = MenuButton::new(id("campaign-menu", campaign_id), more).item(
+            MenuItem::new("Clean up archives…").on_click(kit::clicked(cx, move |root| {
+                super::archives::open(root, campaign_id, None)
+            })),
+        );
         actions = actions.child(
             menu.item(
                 MenuItem::new("Remove from Splat")
@@ -326,8 +315,9 @@ pub(crate) fn add_form(
     } else {
         "Add campaign"
     };
+    let connect_ready = root.app.page == crate::Page::Settings && root.app.settings.connect_ready();
     let create = Button::primary_when(
-        primary && creation.reason().is_none(),
+        primary && creation.reason().is_none() && !connect_ready,
         "campaign-add",
         label,
     )
@@ -358,14 +348,15 @@ pub(crate) fn add_form(
         kept = kept.child(kit::secondary_text(reason).flex_1().min_w_0());
     } else if let Some(preview) = creation.preview() {
         // The whole folder, cut at its start when it does not fit; whole on hover.
-        let words = format!("Will create {preview}");
         kept = kept.child(
-            div()
+            kit::h_flex()
                 .id("campaign-add-preview")
                 .flex_1()
                 .min_w_0()
-                .child(kit::text::path_line(Type::Small, c.muted, words.clone()))
-                .with_tooltip(words),
+                .gap(XS)
+                .child(kit::secondary_text("Will create").flex_none())
+                .child(kit::text::path_line(Type::Small, c.muted, preview.to_owned()).min_w_0())
+                .with_tooltip(format!("Will create {preview}")),
         );
     } else {
         kept = kept.child(div().flex_1());
@@ -388,11 +379,15 @@ pub(crate) fn add_form(
             .pb(XS),
         )
         .child(kit::help(crate::campaigns::FOLDER_HELP))
-        .children(existing.map(|name| {
-            kit::help(format!(
-                "Campaign.md names this campaign {name}. Rename it later with Edit details."
-            ))
-        }))
+        .children(
+            existing
+                .filter(|_| !campaigns.can_register_copy())
+                .map(|name| {
+                    kit::help(format!(
+                        "Campaign.md names this campaign {name}. Rename it later with Edit details."
+                    ))
+                }),
+        )
         .child(kit::gap(XS))
         .child(kept.child(create))
         .into_any_element()
@@ -482,8 +477,7 @@ fn commit(root: &mut SplatRoot) {
     }
 }
 
-/// The details form of the campaign being edited: its name, its folder with Browse…, the
-/// folder's help, then a save row (its state and Discard or Cancel; Save details at the right).
+/// The save row precedes the campaign name, folder, Browse… and folder help.
 /// While a campaign change is blocked (`locked`), Save details waits with that reason.
 pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let locked = form_lock(root);
@@ -540,6 +534,7 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         .w_full()
         .max_w(FORM_WIDTH)
         .pt(XS)
+        .child(kit::v_flex().pb(S).child(save))
         .child(kit::field("Campaign name", None, None, name_field).pb(S))
         .child(
             kit::field(
@@ -561,13 +556,12 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
             .pb(XS),
         )
         .child(kit::help(crate::campaigns::FOLDER_HELP))
-        .child(save)
         .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
         .into_any_element()
 }
 
 /// The first campaign's form error, where its page has no footer (`form_error_inline`): a
-/// fault with `Register as a new campaign` when the folder is a copy.
+/// fault with `Add as a new campaign` when the folder is a copy.
 pub(crate) fn form_error_inline(
     root: &SplatRoot,
     cx: &mut Context<SplatRoot>,
@@ -577,7 +571,7 @@ pub(crate) fn form_error_inline(
     if root.app.campaigns.can_register_copy() {
         let (name, _) = root.app.campaigns.form_words();
         message = message.action(
-            Button::secondary("campaign-register-new", "Register as a new campaign")
+            Button::secondary("campaign-register-new", "Add as a new campaign")
                 .blocked(list_lock(root).or(name.trim().is_empty().then_some("Type a name first.")))
                 .on_click(kit::clicked(cx, |root| {
                     if list_lock(root).is_none() && root.can_leave_campaign() {

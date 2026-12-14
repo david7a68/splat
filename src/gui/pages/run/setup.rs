@@ -30,6 +30,14 @@ pub(super) fn render(
                 .position(|p| p.initiative.is_none() && p.present);
         }
     }
+    // Keep room for a full roster and a card before adding a second reading pane.
+    let card = super::panel_width(Side::Live, room, window_width);
+    let spare = room - px(theme::RUN_LARGE.max_width) - card - theme::M * 2.0;
+    let reading = (spare >= theme::PANEL_MIN_WIDTH).then(|| spare.min(theme::PANEL_MAX_WIDTH));
+    let room = room - reading.map_or(px(0.0), |width| width + theme::M);
+    if let Some(run) = root.app.encounters.run_mut() {
+        run.reading_column = reading.is_some() && !run.hide_panel;
+    }
     let side = super::side_width(Side::Setup, room, window_width, cx);
     let arrivals = super::arrivals_prepare(root);
     let Some(run) = root.app.encounters.run() else {
@@ -73,10 +81,25 @@ pub(super) fn render(
         .child(kit::layer::room_end());
     let mut page = kit::flex_row().size_full().child(main);
     if !run.hide_panel {
-        let panel = panel::render(root, run, run.panel, side, arrivals, window, cx);
+        let card = match run.panel {
+            Panel::Log | Panel::Encounter if run.reading_column => Panel::Reference,
+            panel => panel,
+        };
+        let panel = panel::render(root, run, card, side, arrivals, window, cx);
         page = page.child(div().w(theme::M).flex_none()).child(
             super::side_column(Side::Setup, room, window_width).render(room, panel, window, cx),
         );
+        if let Some(width) = reading {
+            page = page
+                .child(div().w(theme::M).flex_none())
+                .child(panel::reading_column(
+                    root,
+                    run,
+                    width,
+                    window.viewport_size().height,
+                    cx,
+                ));
+        }
     }
     page.into_any_element()
 }
@@ -150,7 +173,7 @@ fn header(
         )
         .child(modes);
     let begin = kit::v_flex().items_end().child(
-        kit::Button::primary("run-begin-combat", "Begin combat")
+        kit::Button::primary("run-begin-combat", "Start round 1")
             .density(Density::Glance)
             .when_some(begin_focus, |button, handle| button.focus_handle(handle))
             .blocked(blocked.clone())
@@ -207,13 +230,17 @@ fn header(
     // buttons to the next line when the actions leave too little room.
     let close = super::footer::close_button(run, "run-close", false, cx).line_start();
     let add = kit::Button::quiet("run-add-to-fight", "Add to fight")
-        .opens_form()
         .icon(icons::ADD)
         .name("Add to fight")
         .hint("Add an encounter group or a creature (Ctrl+G)")
         .density(Density::Read)
         .selected(run.panel == Panel::Groups && !run.hide_panel)
         .on_click(on_run(cx, |run| run.show_arrivals()));
+    let add = if width >= px(theme::RUN_COMPACT.max_width) {
+        add.key("Ctrl+G")
+    } else {
+        add
+    };
     let sync = super::footer::sync_party(run, cx);
     let action_width =
         |button: &kit::Button| button.width(window).ceil() - button.hang() + theme::XS;
@@ -235,7 +262,7 @@ fn header(
         .flex_none()
         .gap(theme::XS)
         .pb(theme::XS)
-        .child(super::header::path(run, cx))
+        .child(super::header::path(run, None, cx))
         .child(first)
         .child(ready)
         .child(
@@ -246,6 +273,7 @@ fn header(
                 .children(sync)
                 .child(undo),
         )
+        .children(super::header::setup_sync(run, width, window, cx))
         .children(run.close_reason().map(kit::secondary_text))
 }
 
@@ -399,7 +427,9 @@ pub(super) fn row_menu_id(key: &str) -> ElementId {
 /// Keep the correction tools open while the DM works down the list.
 fn select(run: &mut Run, index: usize) {
     run.selected = index;
-    if matches!(run.panel, Panel::Encounter | Panel::Log | Panel::Groups) {
+    if run.panel == Panel::Groups
+        || (!run.reading_column && matches!(run.panel, Panel::Encounter | Panel::Log))
+    {
         run.panel = Panel::Reference;
     }
     run.close_lookup |= run.hide_panel;
@@ -419,10 +449,10 @@ fn row(
 ) -> AnyElement {
     let p = &run.state.participants[index];
     let selected = run.selected == index
-        && matches!(
+        && (matches!(
             run.panel,
             Panel::Reference | Panel::Conditions | Panel::Record
-        );
+        ) || (run.reading_column && run.panel != Panel::Groups));
     let mut detail = detail_line(run, p, wide);
     if shared_roll && p.present {
         detail.push(("Shared roll".to_owned(), colors().muted));
@@ -528,21 +558,21 @@ fn row(
         ),
     )
     .item(
-        kit::MenuItem::new("Correct…").on_click(on_run(cx, move |run| {
+        kit::MenuItem::new("Correct").on_click(on_run(cx, move |run| {
             run.selected = index;
             run.panel = Panel::Record;
             run.close_lookup = true;
         })),
     )
     // A heal before combat (a short rest): Correct, with the keyboard in its `Heal` field.
-    .item(kit::MenuItem::new("Heal…").on_click(on_run(cx, move |run| {
+    .item(kit::MenuItem::new("Heal").on_click(on_run(cx, move |run| {
         run.selected = index;
         run.panel = Panel::Record;
         run.close_lookup = true;
         run.focus_heal = true;
     })))
     // A short tag that matches a miniature: Correct, with the keyboard in its `Tag` field.
-    .item(kit::MenuItem::new("Tag…").on_click(on_run(cx, move |run| {
+    .item(kit::MenuItem::new("Tag").on_click(on_run(cx, move |run| {
         run.selected = index;
         run.panel = Panel::Record;
         run.close_lookup = true;

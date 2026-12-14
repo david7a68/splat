@@ -971,6 +971,8 @@ fn plain(text: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub id: Uuid,
+    /// Field values in the current note, also used to compare an older draft.
+    pub form: Form,
     /// Its path in the campaign.
     pub path: String,
     /// The bytes Splat read, as the file holds them (its line ends, a byte-order mark): a save
@@ -1056,6 +1058,7 @@ pub fn read(root: &Path) -> Read {
             Ok(entry) => match (source(&entry, None), Values::of(&entry)) {
                 (Some(Source::ByHand { guest }), Ok(values)) => read.members.push(Member {
                     id: entry.id,
+                    form: Form::of(&entry),
                     path: relative,
                     facts: Facts::from(&values),
                     text,
@@ -1396,7 +1399,7 @@ impl ByHand {
         } else if current.is_some() {
             draft.prompt = draft.changed_note(
                 path,
-                "Discard to see the current note. You can undo the discard.",
+                "Discard to load the current note. You can undo the discard.",
             );
         } else if !matches!(draft.prompt, Prompt::ConfirmDiscard(_)) {
             draft.prompt = Prompt::Changed(format!(
@@ -1436,6 +1439,14 @@ impl ByHand {
         self.members().iter().find(|member| member.id == id)
     }
 
+    /// This remains true across edits, a failed save and a dismissed warning.
+    pub fn changed_on_disk(&self, draft: &Draft) -> bool {
+        draft.of.as_ref().is_some_and(|(id, path, text)| {
+            self.member(*id)
+                .is_none_or(|m| m.path != *path || m.text != *text)
+        })
+    }
+
     /// Whether the open form may give way to another: not while it holds unsaved values. Then
     /// the form says so and stays, so no click loses what the DM typed.
     pub fn may_leave(&mut self) -> bool {
@@ -1473,7 +1484,7 @@ impl ByHand {
     pub fn select(&mut self, id: Uuid) {
         self.form = self.member(id).and_then(|member| {
             let entry = Entry::parse(&member.path, &plain(&member.text)).ok()?;
-            let form = Form::of(&entry);
+            let form = member.form.clone();
             Some(Draft {
                 of: Some((id, member.path.clone(), member.text.clone())),
                 saved: form.clone(),

@@ -30,7 +30,7 @@ pub(crate) mod test_open;
 pub(crate) mod tests;
 
 use crate::encounter_run::{Command, Phase, Run, view};
-use crate::gui::{SplatRoot, kit, theme};
+use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::{Page, design};
 use gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -45,6 +45,19 @@ pub(crate) use strip::{render_strip, strip_height};
 pub(crate) fn review_conflict(root: &mut SplatRoot, key: Option<&str>) {
     if let Some(run) = root.app.encounters.run_mut()
         && let Some(index) = run.review_conflict(key)
+    {
+        let id = panel::body_id(run, run.panel, index);
+        root.pages
+            .run
+            .panel_scroll(&id)
+            .set_offset(Default::default());
+    }
+}
+
+/// The strip, setup and live header all open the same sheet at its first problem.
+fn review_error(root: &mut SplatRoot) {
+    if let Some(run) = root.app.encounters.run_mut()
+        && let Some(index) = run.review_error()
     {
         let id = panel::body_id(run, run.panel, index);
         root.pages
@@ -84,9 +97,50 @@ impl State {
     }
 }
 
+/// Copy feedback belongs to the version of the fight that reached the clipboard.
+/// A dice roll can add a Log entry without changing the fight's revision.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CopyOf {
+    Log(usize),
+    Loot,
+}
+
+impl State {
+    fn copy_button(&self, run: &Run, what: CopyOf, cx: &mut Context<SplatRoot>) -> kit::Button {
+        let (id, label) = match what {
+            CopyOf::Log(_) => ("run-log-copy", "Copy log"),
+            CopyOf::Loot => ("run-loot-copy", "Copy loot"),
+        };
+        let owner = (run.id(), *run.revision, what);
+        let copied = self.copied.as_ref().and_then(kit::Copied::owner) == Some(&owner);
+        kit::Button::quiet(id, if copied { "Copied" } else { label })
+            .name(label)
+            .reserve_label(label)
+            .icon(icons::COPY)
+            .density(theme::Density::Read)
+            .on_click(cx.listener(move |root: &mut SplatRoot, _, window, cx| {
+                if let Some(run) = root.app.encounters.run().filter(|run| {
+                    run.id() == owner.0
+                        && *run.revision == owner.1
+                        && !matches!(what, CopyOf::Log(count) if count != run.state.log.len())
+                }) {
+                    let text = match what {
+                        CopyOf::Log(_) => run.log_text(),
+                        CopyOf::Loot => run.loot_markdown(&run.reward_holders()),
+                    };
+                    if !text.is_empty() {
+                        root.pages.run.copied = Some(kit::Copied::write(owner, text, window, cx));
+                        cx.notify();
+                    }
+                }
+            }))
+    }
+}
+
 /// This area's GPUI-only state, kept in `root.pages.run`.
 #[derive(Default)]
 pub struct State {
+    copied: Option<kit::Copied<(uuid::Uuid, u64, CopyOf)>>,
     /// The live roster's scroll, kept so the selected row can be brought into view and the
     /// overflow line can say what is out of it.
     roster_scroll: gpui::ScrollHandle,
@@ -141,6 +195,13 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     }
     stat_block::poll(root, cx);
     root.app.run_page_end(false);
+    // When a side panel gives way, release its field before focusing the
+    // requested control. Otherwise this fallback steals focus from Conditions.
+    let side_open =
+        root.app.lookup.place() == crate::lookup::Place::Panel || root.app.sessions.notes_open;
+    if std::mem::replace(&mut root.pages.run.side_open, side_open) && !side_open {
+        window.focus(&root.focus, cx);
+    }
     if let Some(run) = root.app.encounters.run_mut() {
         run.refresh_portraits();
         run.autosave();
@@ -173,15 +234,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         {
             window.focus(handle, cx);
         }
-    }
-    // When Lookup or Notes closes, the keyboard comes back to the page area, so the run's
-    // letters work again (the closed panel's field no longer holds it); a hidden editor keeps
-    // no key.
-    let side_open =
-        root.app.lookup.place() == crate::lookup::Place::Panel || root.app.sessions.notes_open;
-    let closed = std::mem::replace(&mut root.pages.run.side_open, side_open) && !side_open;
-    if closed {
-        window.focus(&root.focus, cx);
     }
 }
 
@@ -227,6 +279,9 @@ pub(crate) fn render(
     let spare = root.page_width(window, cx) - room - theme::M;
     let reading = (phase == Phase::Running && spare >= theme::PANEL_MIN_WIDTH)
         .then(|| spare.min(theme::PANEL_MAX_WIDTH));
+    if let Some(run) = root.app.encounters.run_mut() {
+        run.reading_column = reading.is_some();
+    }
     let body = match phase {
         Phase::Setup => setup::render(root, window, cx),
         Phase::Running => live::render(root, room, reading, window, cx),
@@ -424,6 +479,7 @@ fn closed(root: &mut SplatRoot, discard: bool, cx: &mut Context<SplatRoot>) {
     if let Some(campaign) = root.app.campaigns.active_campaign() {
         root.app.encounters.close_shown_run(&campaign);
     }
+    root.pages.run.copied = None;
     root.app.run_page_end(true);
     cx.notify();
 }
@@ -499,8 +555,12 @@ fn undo_button_keyed(
         .density(density)
         .name(label.clone())
         .hint(label);
-    let button = if key && matches!(run.state.phase, Phase::Running) && !run.lookup_open {
-        button.key("U")
+    let button = if key
+        && run.step_count() > 0
+        && matches!(run.state.phase, Phase::Running)
+        && !run.lookup_open
+    {
+        button.key(kit::undo_key::KEY)
     } else {
         button
     };

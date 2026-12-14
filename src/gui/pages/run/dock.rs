@@ -72,7 +72,7 @@ pub(super) fn render(
         .when(!narrow && enter == Some(Act::Heal), |button| {
             button.key("Enter")
         })
-        .hint(if act(Press::ShiftEnter) == Some(Act::Heal) {
+        .hint(if act(Press::Heal) == Some(Act::Heal) {
             "Heal (Shift+Enter)"
         } else {
             "Heal"
@@ -113,51 +113,16 @@ pub(super) fn render(
             ))
         })
         .child(amount)
-        .when_else(
-            run.hit_offer().is_some(),
-            |row| {
-                let amount = run.hit_offer().unwrap().damage;
-                row.child(
-                    kit::Button::secondary("run-hit-offer", format!("{amount} damage if it hits"))
-                        .density(Density::Glance)
-                        .name(format!("If it hits: put {amount} damage in Amount"))
-                        .hint("The total is below its AC. Put the damage in Amount if it hits.")
-                        .when(keys, |button| button.key("I"))
-                        .on_click(on_run(cx, Run::take_hit_offer)),
-                )
-            },
-            |row| {
-                row.child(damage)
-                    .child(
-                        div()
-                            .w(if narrow { theme::XS } else { theme::M })
-                            .flex_none(),
-                    )
-                    .child(heal)
-                    .child(temp)
-            },
+        .child(damage)
+        .child(
+            div()
+                .w(if narrow { theme::XS } else { theme::M })
+                .flex_none(),
         )
+        .child(heal)
+        .child(temp)
         .flex_wrap();
-    let second = if let Some(reason) = run.amount_refusal() {
-        // A press that Amount's words refused says why, in place of line two, until those
-        // words change.
-        kit::h_flex()
-            .min_h(px(28.0))
-            .child(kit::target(
-                kit::status(&kit::Status::new(
-                    icons::WARN,
-                    reason.to_owned(),
-                    c.result.warning,
-                )),
-                reason.to_owned(),
-            ))
-            .into_any_element()
-    } else if let Some(hint) = run.target_hint(panel) {
-        kit::h_flex()
-            .min_h(Density::Read.control())
-            .child(kit::secondary_text(hint))
-            .into_any_element()
-    } else if run
+    let second = if run
         .effect_open
         .as_ref()
         .is_some_and(|key| *key == run.state.participants[run.selected].key)
@@ -166,9 +131,13 @@ pub(super) fn render(
     } else {
         selected_line(run, width, cx).into_any_element()
     };
+    // The reference card shares its hint area with the armed controls.
+    let hint = (run.hide_panel || panel != Panel::Reference)
+        .then(|| amount_feedback(run, panel, cx))
+        .flatten();
     let controls = kit::v_flex().w_full().flex_none().gap(theme::XS);
     if run.hide_panel {
-        return controls.child(first).child(second);
+        return controls.child(first).child(second).children(hint);
     }
     let side = crate::design::reader::human_label(&p.side);
     let identity = crate::library::creature::stat_identity(&p.definition);
@@ -227,6 +196,42 @@ pub(super) fn render(
         )
         .child(first)
         .child(second)
+        .children(hint)
+}
+
+/// Feedback belongs below both control rows, even beside Lookup.
+pub(super) fn amount_feedback(
+    run: &Run,
+    panel: Panel,
+    cx: &mut Context<SplatRoot>,
+) -> Option<gpui::AnyElement> {
+    if let Some(reason) = run.amount_refusal() {
+        return Some(
+            kit::target(
+                kit::status(&kit::Status::new(
+                    icons::WARN,
+                    reason.to_owned(),
+                    colors().result.warning,
+                )),
+                reason.to_owned(),
+            )
+            .into_any_element(),
+        );
+    }
+    if let Some(offer) = run.hit_offer() {
+        let amount = offer.damage;
+        return Some(
+            kit::Button::secondary("run-hit-offer", format!("{amount} damage if it hits"))
+                .density(Density::Read)
+                .name(format!("If it hits: put {amount} damage in Amount"))
+                .hint("The total is below its AC. Put the damage in Amount if it hits.")
+                .when(!run.lookup_open, |button| button.key("I"))
+                .on_click(on_run(cx, Run::take_hit_offer))
+                .into_any_element(),
+        );
+    }
+    run.target_hint(panel)
+        .map(|hint| kit::secondary_text(hint).into_any_element())
 }
 
 /// Enter and Shift+Enter in Amount: damage and heal (Shift first, so a heal is never damage).
@@ -243,7 +248,7 @@ fn amount_keys(
     let keys = &event.keystroke;
     if keys.key == "enter" && !keys.modifiers.control && !keys.modifiers.alt {
         run.enter(if keys.modifiers.shift {
-            Press::ShiftEnter
+            Press::Heal
         } else {
             Press::Enter
         });
@@ -347,7 +352,7 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
     let keys = !run.lookup_open;
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .line_start()
-        .icon_after(icons::CHECK_SQUARE)
+        .icon(icons::OUTLINE)
         .density(Density::Read)
         .name("Conditions for this participant")
         .when(keys, |button| {
@@ -369,21 +374,21 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
     } else {
         ""
     };
+    let label = if concentration {
+        "Concentrating"
+    } else {
+        "Concentrate"
+    };
     let conc = toggle(
         "run-dock-conc",
-        if width < px(404.0) {
-            "Conc"
-        } else {
-            "Concentrating"
-        },
-        if concentration {
-            icons::OK
-        } else {
-            icons::CONCENTRATING
-        },
+        if width < px(404.0) { "Conc" } else { label },
+        icons::CONCENTRATING,
         concentration,
-        "Concentrating",
+        label,
     )
+    .when(width >= px(404.0), |button| {
+        button.reserve_label("Concentrating")
+    })
     .hint(format!(
         "{action} concentration{shortcut}. It records your ruling only."
     ))
@@ -405,6 +410,8 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
     kit::h_flex()
         .gap(theme::XS)
         .flex_wrap()
+        // Put the leading glyph on the text edge, clear of the splitter.
+        .pl(theme::ICON_SLOT)
         .child(conditions)
         .child(conc)
         .child(effect)

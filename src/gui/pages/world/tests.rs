@@ -215,16 +215,19 @@ fn world_list_and_new_npc() {
     assert!(shell.read_app(|app| app.world_page.new_kind().is_none()));
     shell.click_through(&["New ▾", "NPC…"]);
     assert!(shell.read_app(|app| app.world_page.new_fields().0 == "Watchkeeper"));
-    shell.click("Discard new note…");
-    shell.expect_unclipped("Keep draft");
-    shell.press("enter");
+    shell.click("Discard new note");
+    assert!(shell.read_app(|app| app.world_page.new_kind().is_none()));
+    shell.click(&undo_words(
+        crate::design::outcome::Verb::Discard,
+        "Watchkeeper",
+    ));
     assert!(shell.read_app(|app| app.world_page.new_fields().0 == "Watchkeeper"));
     shell.click_starting("Setting · ");
     shell.expect_bounds("Edit in Obsidian", "a note opens over an unfinished form");
     shell.click_through(&["New ▾", "NPC…"]);
     assert!(shell.read_app(|app| app.world_page.new_fields().0 == "Watchkeeper"));
     let name = shell.expect_unclipped("Name");
-    let cancel = shell.expect_unclipped("Discard new note…");
+    let cancel = shell.expect_unclipped("Discard new note");
     let create = shell.expect_unclipped("Create NPC");
     assert!(name.bottom() < cancel.top() && cancel.right() < create.left());
     assert_eq!(
@@ -537,6 +540,9 @@ fn list_tools(mut shell: Shell, size: &str) {
     }
     shell.click(&format!("id:world-note-{}", ferry.as_u128() as u64));
     // The filter: Status: Missing keeps the missing keeper only.
+    let grouping = shell.expect_unclipped("Places").center();
+    let checks = shell.target_starting("Things to check · ");
+    let first_top = shell.expect_unclipped(&checks).top();
     shell.click_through(&["Filter notes", "Status"]);
     let status = shell.expect_bounds("Status", "the open filter");
     let search = shell.expect_bounds("Search the world", "the World list");
@@ -548,6 +554,16 @@ fn list_tools(mut shell: Shell, size: &str) {
     shell.click("Filter Status: Missing");
     // Escape closes the open fact, then the menu.
     shell.press("escape escape");
+    assert_eq!(
+        shell.expect_unclipped("Places").center(),
+        grouping,
+        "Filter count keeps the grouping tabs in place"
+    );
+    assert_eq!(
+        shell.expect_unclipped(&checks).top(),
+        first_top,
+        "One chip keeps the rows in place"
+    );
     assert!(
         row_shown(&mut shell, "Mill Keeper") && !row_shown(&mut shell, "Old Mill"),
         "the filter keeps the notes with its status"
@@ -609,6 +625,8 @@ fn list_tools(mut shell: Shell, size: &str) {
     shell.click("Search the world");
     shell.insert_text("crates");
     shell.settle();
+    let checks = shell.target_starting("Things to check · ");
+    shell.expect_unclipped(&checks);
     assert_eq!(
         shell.expect_unclipped("Search the world").size.width,
         search.size.width,
@@ -778,45 +796,31 @@ fn world_places_change_and_undo() {
     shell.expect_no_target("Edit Rook Ambry", "fields are edited in place");
     shell.expect_no_target("Save changes", "each selection commits one field");
     shell.capture("world-places__03-inline-values__1200x800");
-    let pencil = crate::gui::icons::EDIT;
-    assert!(!shell.shows_text(pencil), "The pencil is hidden at rest");
-    for prompt in [
-        "Set stat block",
-        "Set home base",
-        "Add to group",
-        "Set status",
-    ] {
-        assert!(shell.shows_text(prompt), "An empty row offers {prompt}");
-    }
+    let place = shell.expect_unclipped("Change Place");
     let choices = [
         "Change Stat block",
-        "Change Place",
         "Change Home base",
         "Change Part of",
         "Change Status",
     ]
     .map(|name| shell.expect_unclipped(name));
-    for [above, below] in choices.array_windows() {
+    for pair in choices.windows(2) {
         assert!(
-            (below.center().y - above.center().y - crate::gui::theme::Density::Scan.row()).abs()
-                <= px(1.0),
-            "A link and empty values share the same pitch: {choices:?}"
+            pair[0].right() <= pair[1].left() || pair[0].bottom() <= pair[1].top(),
+            "The empty values have separate actions: {choices:?}"
         );
     }
-    let home = choices[2];
-    let label = shell
-        .text_bounds(|text| text == "Home base")
-        .expect("Home base");
-    assert!(
-        home.contains(&label.center()),
-        "The label is part of the empty row's button"
+    assert!(place.bottom() <= choices[0].top());
+    assert_eq!(
+        choices[0].top(),
+        choices[1].top(),
+        "two add actions fit on one line"
     );
-    assert_eq!(home.left(), choices[0].left());
-    shell.click_at(label.center());
+    shell.click_at(choices[1].center());
     shell.expect_unclipped("Find a home base");
     shell.press("escape");
     let shot = shell.capture("world-places__04-focus-home__1200x800");
-    shell.expect_focus_ring(&shot, "Change Home base");
+    shell.expect_ring_color(&shot, "Change Home base", crate::gui::theme::colors().focus);
     shell.press("enter");
     shell.expect_unclipped("Find a home base");
     shell.press("escape tab space");
@@ -947,7 +951,26 @@ fn world_paging_keeps_next_in_place() {
                 if questions {
                     assert!(second > 0);
                 } else {
-                    assert!(shell.shows_text("Page 2 of 4 · up to 24 per section"));
+                    let start = shell.read_app(|app| app.world_page.connection_start);
+                    assert!(start >= 24);
+                    assert!(shell.shows_text(&format!(
+                        "{}–{} of 82",
+                        start + 1,
+                        (2 * start).min(82)
+                    )));
+                    if shell.size() == default_size() {
+                        let name = format!("Keeper {:02}", start + 1);
+                        let member = shell
+                            .texts()
+                            .into_iter()
+                            .find(|(words, bounds)| words == &name && bounds.left() >= left)
+                            .expect("a member on page two");
+                        shell.click_at(member.1.center());
+                        assert_eq!(shell.read_app(|app| app.world_page.connection_start), 0);
+                        shell.press("alt-left");
+                        assert_eq!(shell.read_app(|app| app.world_page.connection_start), start);
+                        shell.scroll_into_view("Next");
+                    }
                 }
                 shell.click_at(first[1]);
                 if questions {
@@ -956,7 +979,16 @@ fn world_paging_keeps_next_in_place() {
                     shell.click("Next");
                     assert_eq!(page(shell), third, "The last page has no next page");
                 } else {
-                    assert!(shell.shows_text("Page 3 of 4 · up to 24 per section"));
+                    let start = shell.read_app(|app| app.world_page.connection_start);
+                    assert!(
+                        start >= 48,
+                        "two presses move forward or stop at the last page"
+                    );
+                    let prefix = format!("{}–", start + 1);
+                    assert!(
+                        shell
+                            .has_text(|line| line.starts_with(&prefix) && line.ends_with(" of 82"))
+                    );
                 }
                 rows
             },
@@ -1006,7 +1038,7 @@ fn world_suggestions_layout() {
             shell.click("New note for Missing 82");
             assert!(shell.read_app(|app| app.world_page.new_fields().0 == "Missing 82"));
             let create = shell.expect_unclipped("Create note");
-            let discard = shell.expect_unclipped("Discard new note…");
+            let discard = shell.expect_unclipped("Discard new note");
             let field = shell.expect_unclipped("Type (optional)");
             assert!(field.bottom() < discard.top() && discard.right() < create.left());
             let size = shell.size();
@@ -1016,6 +1048,14 @@ fn world_suggestions_layout() {
                 f32::from(size.height)
             ));
             assert!(shell.has_text(|text| text.contains("Notes/Missing 82.md")));
+            shell.type_in("Type (optional)", "guild");
+            shell.press("escape");
+            shell.click_starting("Things to check · ");
+            shell.click("New note for Missing 81");
+            assert!(shell.read_app(|app| app.world_page.new_fields() == ("Missing 81", "")));
+            shell.click("Continue “Missing 82”");
+            assert!(shell.read_app(|app| app.world_page.new_fields() == ("Missing 82", "guild")));
+            shell.expect_unclipped("Continue “Missing 81”");
             visible
         },
     );
@@ -1058,7 +1098,12 @@ fn world_repair_layout() {
                 "Save must clear the editor by one gap"
             );
             assert!(status.top() >= row_top, "Invalid overlaps the editor");
-            shell.expect_unclipped("Go to line 3");
+            shell.expect_unclipped("Close note");
+            let jump = shell.expect_unclipped("Go to line 3");
+            assert!(
+                shell.size().height - jump.bottom() < px(80.0),
+                "The editor uses the spare height"
+            );
             editor.size
         },
     );
@@ -1283,6 +1328,12 @@ fn world_held_npc_row_discard_and_undo() {
     let marker = shell.expect_bounds("Copy the marker", "the card offers names help");
     assert!(save.bottom() <= marker.top(), "save before table setup");
     shell.capture("world-held-npc__01-held-npc-card__1200x800");
+    shell.click("Copy the marker");
+    assert_eq!(shell.expect_unclipped("Copied"), marker);
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some(crate::world::model::NAMES_MARKER)
+    );
     let row = format!("{}: {name}", crate::world::UNSAVED_NPC);
     shell.click_starting("Things to check · ");
     shell.expect_bounds(&row, "the held NPC keeps its row");
@@ -1304,7 +1355,13 @@ fn world_held_npc_row_discard_and_undo() {
     );
     shell.expect_no_target("Save NPC", "the note took the pane");
     shell.capture("world-held-npc__03-held-npc-row-over-note__1200x800");
-    shell.click_through(&["Show", "Discard"]);
+    shell.click_through(&["New ▾", "Generate NPC"]);
+    assert!(shell.shows_text("Save or discard this NPC to generate another."));
+    assert_eq!(
+        shell.read_app(|app| app.world_page.held_npc().map(str::to_owned)),
+        Some(name.clone())
+    );
+    shell.click("Discard");
     assert!(shell.read_app(|app| app.world_page.held_npc().is_none()));
     let undo = undo_words(crate::design::outcome::Verb::Discard, &name);
     shell.expect_bounds(&undo, &format!("Discard has {undo:?}"));
@@ -1427,9 +1484,15 @@ fn world_held_npc_row_discard_and_undo() {
         "Undo reroll all brings the NPC back"
     );
     shell.expect_no_target(undo, "the Undo is used up");
-    shell.click_through(&["Reroll all", "Reroll manner"]);
-    shell.expect_no_target(undo, "a change of the card ends its Undo");
+    shell.click("Reroll all");
     shell.replace_in("NPC manner", "Always whistles");
+    shell.expect_no_target(undo, "an edit ends the previous Undo");
+    let custom = held(&mut shell);
+    shell.click("Reroll manner");
+    assert_ne!(held(&mut shell), custom);
+    shell.click(undo);
+    assert_eq!(held(&mut shell), custom);
+    shell.expect_no_target(undo, "a single reroll has just one Undo");
     assert_eq!(held(&mut shell).attributes[1], "Always whistles");
     shell.replace_in("NPC name", "Wren Hallow");
     let saved = held(&mut shell);
@@ -1447,8 +1510,10 @@ fn world_held_npc_row_discard_and_undo() {
     assert_eq!(held(&mut shell), saved);
     shell.expect_no_target(&undo, "one Undo restores the card");
     shell.capture("world-held-npc__08-restored__1200x800");
-    shell.click("Save NPC");
+    shell.click("NPC manner");
+    shell.press("enter");
     shell.settle();
+    assert!(shell.campaign().path.join("People/Wren Hallow.md").exists());
     shell.click_through(&["New ▾", "Generate NPC"]);
     shell.replace_in("NPC name", "A newer card");
     let newer = held(&mut shell);
@@ -1559,11 +1624,17 @@ fn world_edit_round_trip() {
     assert!(!editing(&mut shell));
     let status = shell.expect_unclipped("Change Status");
     shell.pointer_batch(vec![crate::gui::harness::pointer::hover(status.center())]);
-    assert!(
-        shell.shows_text(crate::gui::icons::EDIT),
-        "Hover shows the pencil on the editable status"
+    // The kit probes a button's painted label and its accessible name separately.
+    assert_eq!(
+        shell.expect_unclipped("Change"),
+        status,
+        "Status keeps its visible Change button on hover"
     );
+    assert!(!shell.shows_text(crate::gui::icons::EDIT));
     shell.capture("world-edit-round-trip__05-status-hover__1200x800");
+    shell.click("Change Status");
+    shell.press("enter");
+    assert!(!editing(&mut shell), "Enter closes an unchanged field");
     shell.type_in("Add to Log", "A waiting line");
     shell.click("Change Status");
     shell.press("escape");
@@ -1630,7 +1701,11 @@ fn world_edit_round_trip() {
     assert!(!shell.has_target("Reload and lose my draft"));
     let undo = |name| undo_words(crate::design::outcome::Verb::Reload, name);
     shell.reload_index(Some(faction));
-    shell.click("Change Home base");
+    shell.expect_no_target(
+        "Change Home base",
+        "a faction has no empty Home base action",
+    );
+    shell.click("Change Place");
     shell.press("escape");
     shell.expect_unclipped(&undo("Ashfall Faction"));
     // A second note's reload keeps the first note's draft and its Undo.
@@ -1709,7 +1784,8 @@ fn inline_world_fields_layout() {
                 let home = shell.expect_unclipped("Change Home base");
                 let group = shell.expect_unclipped("Change Part of");
                 let status = shell.expect_unclipped("Change Status");
-                assert!(home.top() < group.top() && group.top() < status.top());
+                assert!(status.top() < home.top());
+                assert!(home.right() <= group.left() || home.bottom() <= group.top());
                 let rows = shell
                     .visible_words()
                     .filter(|words| words.starts_with("Watch "))
@@ -2011,6 +2087,11 @@ fn world_text_is_written_where_it_is_read() {
     );
     shell.capture("world-text__01-text-changed-on-disk__1200x800");
     shell.click("Copy my draft");
+    assert_eq!(
+        shell.expect_unclipped("Copied"),
+        shell.expect_unclipped("Copy my draft"),
+        "the copy button itself confirms the copy"
+    );
     assert!(
         shell
             .clipboard_text()
@@ -2401,6 +2482,19 @@ fn world_broken_note_repair() {
     shell.expect_unclipped("South/Road.md");
     shell.click("North/Road.md");
     assert!(shell.read_app(|app| app.world_page.repair_open("North/Road.md")));
+    shell.reload_index(None);
+    shell.type_in("Search the world", "Broken");
+    shell.click("2 notes cannot be read");
+    shell.expect_unclipped("North/Road.md");
+    shell.click("South/Road.md");
+    assert!(shell.read_app(|app| app.world_page.repair_open("South/Road.md")));
+    shell.click("Close note");
+    assert!(
+        shell.read_app(|app| !app.world_page.repair_open("South/Road.md")
+            && app.world_page.search() == "Broken")
+    );
+    shell.click_through(&["2 notes cannot be read", "South/Road.md"]);
+    assert!(shell.read_app(|app| app.world_page.repair_open("South/Road.md")));
 }
 
 /// A value's picker is a search (`kit::Picker`): Change opens it with the keyboard in its
@@ -2447,6 +2541,14 @@ fn world_escape_closes_a_picker() {
             "the outline distinguishes places that share a name and filename",
         );
     }
+    shell.click_starting("Things to check · ");
+    for folder in ["North", "South"] {
+        shell.expect_bounds(
+            &format!("Gate House ({folder})"),
+            "the checks identify each folder",
+        );
+    }
+    shell.update_app(|app| app.world_page.press_note(rook));
     shell.click("Change Place");
     assert!(shell.read_app(|app| app.world_page.reader.picker_view().is_some()));
     shell.type_text("gate house");
@@ -2739,8 +2841,9 @@ fn world_note_duplicated_offers_each_repair() {
     shell.click(&row);
     shell.press("f2");
     assert!(shell.read_app(|app| app.world_page.files.form().unwrap().words == "Rook Vale"));
-    shell.click_through(&["Discard draft…", "Discard rename"]);
+    shell.click("Discard draft");
     let undo = "Undo separate Rook Ambry copy.md";
+    shell.click("1 older result");
     assert!(
         shell.has_target(undo),
         "{:?}",
@@ -2847,6 +2950,20 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
             (shell.lookup_entry_name().as_deref(), down < px(-500.0)),
             (Some(name), true),
             "Lookup: the link in {name} goes to its own Ford heading: {down:?}"
+        );
+        shell.click("id:lookup-back");
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some(name));
+        assert_eq!(
+            shell.update(|root, _, _| root.pages.lookup.jump.scroll(id).offset().y),
+            px(0.0),
+            "Back returns to the link in the same file"
+        );
+        shell.click("id:lookup-forward");
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some(name));
+        assert_eq!(
+            shell.update(|root, _, _| root.pages.lookup.jump.scroll(id).offset().y),
+            down,
+            "Forward returns to the passage"
         );
         shell.press("escape");
         shell.update_app(|app| app.lookup.close());
@@ -2995,6 +3112,9 @@ fn world_at_960() {
         second != first && (second == rook || second == keep),
         "Down skipped the heading to the other note"
     );
+    shell.click("More actions for the selected row");
+    shell.expect_unclipped("Open in Lookup");
+    shell.press("escape");
     shell.press("shift-f10");
     shell.expect_bounds("Open in Lookup", "the row’s menu is open");
     shell.press("enter");
@@ -3534,7 +3654,12 @@ fn plain_note_folds_and_embeds() {
             "{host}: Find opens a fold for an embed"
         );
         shell.press("escape");
-        // World's reader leaves it open: Lookup's reader of the note starts as written.
+        assert!(
+            !drawn(shell, "An iron gate"),
+            "{host}: the embedded match folds again"
+        );
+        shell.click("Section: Approach");
+        // Leave World's callout open. Lookup's reader of the note starts as written.
         if host == "World" {
             shell.click(fold);
             assert!(drawn(shell, code), "World: open again");
@@ -4085,6 +4210,22 @@ fn world_table_rolls_with_no_marker() {
         before,
         "an unchanged table makes no roll rows on a redraw"
     );
+    shell.click("Your roll for Gift");
+    shell.type_text("x");
+    shell.press("enter");
+    shell.expect_no_target(
+        "Copy the roll on Gift",
+        "an input error has no roll to copy",
+    );
+    shell.expect_no_target(
+        "Add the roll on Gift to the Log",
+        "an input error cannot be logged",
+    );
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("x"));
+    shell.type_text("2");
+    shell.press("enter");
+    shell.expect_unclipped(&format!("{result}: Typed 2 on 1d6: A copper bell"));
     // Copy gives the result's words; Add to Log opens the note's Log line with them.
     shell.click("Copy the roll on Gift");
     shell.expect_unclipped("Copied");
@@ -4104,9 +4245,11 @@ fn world_table_rolls_with_no_marker() {
         shell.has_text(|text| text.contains("before adding this roll")),
         "a roll cannot silently replace a Log draft"
     );
-    shell.click("Discard Log line…");
-    shell.press("down enter");
+    shell.click("Discard Log line");
+    let undo_log = undo_words(crate::design::outcome::Verb::Discard, "Log line");
+    shell.expect_unclipped(&undo_log);
     shell.click("Add the roll on Gift to the Log");
+    shell.expect_no_target(&undo_log, "a new roll replaces the discarded draft");
     shell.expect_bounds(result, "the result stays while the Log line is open");
     shell.press("enter");
     let logged = std::fs::read_to_string(&keepers_path).unwrap();
@@ -4266,15 +4409,28 @@ fn world_log_and_inline_fields_in_lookup() {
     look_up(&mut shell, "Garrow Watch");
     shell.click("Add to Log");
     assert!(log_open(&mut shell), "the Log field opens");
+    shell.press("enter");
+    assert!(log_open(&mut shell), "an empty line stays open");
     shell.press("escape");
     assert!(shell.lookup_open(), "Escape in the field keeps Lookup open");
     assert!(!log_open(&mut shell), "Escape closes the Log field");
     shell.type_in("Add to Log", "The bridge is clear.");
     shell.press("escape");
     assert!(log_open(&mut shell), "Escape keeps a typed Log line");
-    shell.click("Discard Log line…");
-    shell.press("down enter");
-    assert!(!log_open(&mut shell), "confirmed discard closes the field");
+    shell.click("Discard Log line");
+    assert!(!log_open(&mut shell), "discard closes the field");
+    shell.click(&undo_words(
+        crate::design::outcome::Verb::Discard,
+        "Log line",
+    ));
+    assert!(log_open(&mut shell));
+    shell.click("Log line for Garrow Watch");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("The bridge is clear.")
+    );
+    shell.click("Discard Log line");
     shell.press("escape");
     let takes = shell.read_app(|app| app.lookup.reader.takes_escape());
     assert!(
@@ -4287,6 +4443,9 @@ fn world_log_and_inline_fields_in_lookup() {
     look_up(&mut shell, "Garrow Watch");
     shell.expect_no_target("Edit Garrow Watch", "Inline values only");
     shell.type_in("Change Status", "Ready");
+    shell.click("Discard status");
+    shell.expect_no_target("Save status", "discard closes the field");
+    shell.click(&undo_words(crate::design::outcome::Verb::Discard, "Status"));
     shell.press("escape");
     assert!(
         shell.lookup_open()
@@ -4607,8 +4766,8 @@ fn world_empty_links() {
         ]
         .map(|name| shell.expect_unclipped(name).top());
         assert!(
-            order.windows(2).all(|pair| pair[0] < pair[1]),
-            "Field order: {order:?}"
+            order.windows(2).all(|pair| pair[0] <= pair[1]) && order[4] < order[5],
+            "Filled values, then compact actions for empty values, then text: {order:?}"
         );
         shell.type_in("Change Status", "ready");
         shell.capture(&format!(
@@ -4717,6 +4876,7 @@ fn world_note_moved() {
     one_line(&mut shell, "01");
     shell.click("Watch House · 2 matches");
     for path in ["Locations/Watch House.md", "Other/Watch House.md"] {
+        shell.expect_unclipped(&format!("Watch House · {path}"));
         assert!(shell.has_target(&format!("Always use {path}")));
     }
     assert!(shell.has_target("1 note needs fixing"));
@@ -4823,6 +4983,7 @@ fn world_note_moved() {
     shell.reload_index(Some(npc));
     shell.click_starting("Rook Ambry · ");
     shell.expect_bounds("Watch House", "the place is kept");
+    shell.expect_unclipped("Watch House · ");
     // One match left: no chooser, and no words that ask for a choice, in either reader.
     let chooser_open = |shell: &mut Shell, host: crate::gui::pages::world::reader::Host| {
         shell.update(|root, _, _| {
@@ -5016,7 +5177,26 @@ fn world_note_deleted() {
         "9: the footer says so: {:?}",
         crate::gui::kit::probe::names()
     );
-    shell.expect_bounds("Copy draft text", "9: Copy draft text");
+    // Each message keeps its own Copy button. The last matching target is
+    // Gatekeeper's, so check both by their position in the sorted footer.
+    shell.expect_unclipped("Copy draft text");
+    let mut copies = crate::gui::kit::probe::find_all("Copy draft text");
+    copies.sort_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top())));
+    assert_eq!(copies.len(), 2);
+    for (copy, (note, typed)) in copies
+        .into_iter()
+        .zip([(bell, " Bell words."), (gate, " Then deleted.")])
+    {
+        let expected = shell
+            .read_app(|app| app.world_page.reader.texts().words_of(campaign, note))
+            .unwrap();
+        assert!(expected.contains(typed));
+        shell.click_at(copy.center());
+        assert_eq!(shell.expect_unclipped("Copied"), copy);
+        assert_eq!(shell.clipboard_text(), Some(expected));
+        shell.expect_unclipped("Copy draft text");
+    }
+    assert_eq!(unsaved(&mut shell), 2, "Copy keeps both drafts");
     shell.capture("world-note-deleted__06-text-of-a-deleted-note-waits__1200x800");
     // X4: discard A (Bellkeeper, first by name), then B (Gatekeeper): each keeps its own Undo,
     // and the Undo of A gives A's words back and leaves B's Undo.
@@ -5354,6 +5534,10 @@ fn world_part_of_safety() {
     shell.expect_unclipped("Create faction “Ward”");
     assert!(!made("Ward").exists(), "Typing a name makes no file");
     shell.press("escape");
+    shell.expect_unclipped("Find a group");
+    shell.expect_no_target("Create faction “Ward”", "Escape clears the group name");
+    shell.press("escape");
+    shell.expect_no_target("Find a group", "The empty search closes");
     shell.click("Cancel");
     assert!(!made("Ward").exists(), "Cancel keeps the folder unchanged");
     assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
@@ -5952,9 +6136,15 @@ fn world_unfinished_answers_and_threads_after_play() {
         shell.expect_bounds("Thread", "Escape leaves the unfinished task in place");
         shell.click_starting("Questions ·");
         shell.click("Answer Who sent Ira?");
+        show(&mut shell, esen);
+        shell.scroll_into_view("Answer Has Esen arrived?");
+        shell.click("Answer Has Esen arrived?");
+        shell.expect_unclipped("Back to note");
+        shell.press("escape");
+        shell.click_starting("Questions ·");
+        shell.click("Answer Who sent Ira?");
         shell.insert_text("A false lead");
-        shell.click("Discard answer draft…");
-        shell.press("down enter");
+        shell.click("Discard answer draft");
         shell.expect_no_target("Resume answer", "the answer was discarded");
         shell.click("Answer Who sent Ira?");
         shell.insert_text("  The ferryman");
@@ -5984,11 +6174,11 @@ fn world_unfinished_answers_and_threads_after_play() {
         shell.click("Resume answer");
         shell.press("escape");
         shell.click("Resume answer");
-        shell.click("Discard answer draft…");
-        shell.expect_unclipped("Keep draft");
-        shell.expect_unclipped("Discard answer draft");
+        shell.click("Discard answer draft");
+        let undo_answer = undo_words(crate::design::outcome::Verb::Discard, "Who sent Ira?");
+        shell.expect_unclipped(&undo_answer);
         shell.capture(&format!("{NAME}__05-answer-discard__{width}x{height}"));
-        shell.press("enter");
+        shell.click(&undo_answer);
         assert!(shell.read_app(
             |app| app.world_page.answer() == Some(("Ira", "Who sent Ira?", "  The ferryman"))
         ));
@@ -6027,16 +6217,20 @@ fn world_unfinished_answers_and_threads_after_play() {
         let current = "[[Ira]] mends the sail.";
         shell.replace_in("Thread", current);
         let active = shell.target_starting("Discard thread draft from Session 2");
+        let undo = |name: &str| {
+            undo_words(
+                crate::design::outcome::Verb::Discard,
+                &name.replace("Discard thread draft from", "thread from"),
+            )
+        };
         shell.click(&active);
-        shell.expect_unclipped("Keep draft");
-        shell.expect_unclipped("Discard thread draft");
+        shell.expect_unclipped(&undo(&active));
         shell.capture(&format!("{NAME}__06-active-discard__{width}x{height}"));
-        shell.press("enter");
+        shell.click(&undo(&active));
         shell.click("Thread");
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some(current));
         shell.click(&active);
-        shell.press("down enter");
         shell.expect_no_target("Thread", "only the current draft was discarded");
         shell.click(&old);
         assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
@@ -6044,14 +6238,11 @@ fn world_unfinished_answers_and_threads_after_play() {
         shell.replace_in("Thread", current);
         shell.expect_unclipped(&discard);
         shell.click(&discard);
-        shell.expect_unclipped("Keep draft");
-        shell.expect_unclipped("Discard thread draft");
+        shell.expect_unclipped(&undo(&discard));
         shell.capture(&format!("{NAME}__04-discard__{width}x{height}"));
-        shell.press("enter");
+        shell.click(&undo(&discard));
         shell.expect_unclipped(&old);
-        shell.expect_no_target("Keep draft", "Enter keeps the draft and closes the menu");
         shell.click(&discard);
-        shell.press("down enter");
         shell.expect_no_target(&old, "the earlier draft is gone");
         shell.click("Thread");
         shell.press("ctrl-a ctrl-c");
@@ -6099,6 +6290,11 @@ fn window_history_layout() {
             let back = shell.expect_unclipped("id:nav-back");
             let forward = shell.expect_unclipped("id:nav-forward");
             let first = shell.expect_unclipped("Beacon district · Pier 47");
+            let scroll = shell
+                .update(|_, window, cx| crate::gui::kit::menu::layer_scroll(window, cx))
+                .unwrap();
+            assert!(scroll.bounds().size.height <= shell.size().height / 2.);
+            assert!(scroll.max_offset().y > gpui::px(0.));
             let headings = shell
                 .texts()
                 .into_iter()
@@ -6378,10 +6574,10 @@ fn world_continuity() {
         );
         shell.click_through(&["id:nav-back", "id:nav-back"]);
         assert_eq!(shell.selected_world_note(), Some(hall));
-        shell.expect_bounds("By place 4", "the branch counts people and places");
+        shell.expect_bounds("Places 4", "the branch counts people and places");
         shell.click("Collapse Bellhaven");
         assert!(!row_shown(&mut shell, "Esen"), "the branch folds");
-        shell.expect_bounds("By place 4", "the fold keeps the count");
+        shell.expect_bounds("Places 4", "the fold keeps the count");
         shell.click("Expand Bellhaven");
         assert!(row_shown(&mut shell, "Esen"), "the branch opens again");
         shell.click("Types");
@@ -6401,6 +6597,12 @@ fn world_continuity() {
         assert!(!row_shown(&mut shell, "Esen"), "Back restores Only here");
         shell.click("Include nested locations");
         assert!(row_shown(&mut shell, "Esen"));
+        if width == 1200 {
+            assert!(
+                !shell.read(|root| root.pages.world.separate_connections),
+                "Directory keeps room for the note"
+            );
+        }
         capture(&mut shell, "02-directory");
         shell.click("Show all places");
         show(&mut shell, hall);
@@ -6439,7 +6641,7 @@ fn world_continuity() {
             assert_eq!(app.world_page.proposed_place(), Some("Beacon Hall"));
             assert!(app.world_page.error_words().is_none());
         });
-        shell.click_through(&["Discard new note…", "Discard new note"]);
+        shell.click("Discard new note");
         show(&mut shell, hall);
         shell.click_through(&["New ▾", "Generate NPC"]);
         assert_eq!(
@@ -6586,8 +6788,8 @@ fn world_continuity() {
         shell.scroll_into_view(answer);
         shell.expect_unclipped("Open: Who owns the light?");
         assert!(
-            shell.shows_text("Open question"),
-            "the side pane does not repeat the note’s question"
+            shell.shows_text("Who owns the light?"),
+            "the side pane names even a single question"
         );
         shell.click(answer);
         shell.expect_unclipped("Back to note");
@@ -6626,7 +6828,8 @@ fn world_continuity() {
                 "Keeps watch.\n",
             )
         };
-        for at in 1..=25 {
+        // Larger windows fit more than 24 rows on a page.
+        for at in 1..=42 {
             sailor(
                 &mut shell,
                 at,
@@ -6649,8 +6852,8 @@ fn world_continuity() {
             shell.settle();
             assert!(std::fs::read_to_string(&fourth).unwrap().contains(&note));
             assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ira"));
-            // Previous is present on every page. Only the second shows member 25.
-            let last_member = shell.read_app(|app| app.lookup.index().unwrap().members(keeper)[24]);
+            // Previous is present on every page. Only the second shows member 42.
+            let last_member = shell.read_app(|app| app.lookup.index().unwrap().members(keeper)[41]);
             shell.expect_bounds(
                 &format!("id:lookup-world-member-{last_member}"),
                 "Lookup kept page two",
@@ -6667,9 +6870,12 @@ fn world_continuity() {
                 );
             });
         }
-        // Losing the last member on page two brings the first page back into view.
-        sailor(&mut shell, 25, "splat_type: npc");
+        // Leave one full page or less, including on the shortest window.
+        for at in 25..=42 {
+            sailor(&mut shell, at, "splat_type: npc");
+        }
         shell.reload_index(Some(keeper));
+        shell.expect_no_target("id:lookup-world-next", "only one member page remains");
         let first_member = shell.read_app(|app| app.lookup.index().unwrap().members(keeper)[0]);
         shell.expect_bounds(
             &format!("id:lookup-world-member-{first_member}"),
@@ -6754,15 +6960,16 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
             ("North Gate · Wait here.", "No note matches [[North Gate]]"),
             ("Twin · Send a letter.", "Several notes match [[Twin]]"),
         ] {
-            shell.expect_bounds(
-                &format!("Log outcome for The seal · {cue}"),
-                "an unresolved reminder can still be logged",
+            shell.expect_unclipped(cue);
+            assert!(
+                !shell.shows_text(&format!("Log outcome for The seal · {cue}")),
+                "the story name appears once above the choices"
             );
             assert!(shell.has_text(|text| text.contains(warning)), "{warning}");
         }
         shell.capture(&format!("storylines__01-outcomes__{width}x{height}"));
         shell.press("escape");
-        shell.click("Change status");
+        shell.click("Change Party status");
         shell.capture(&format!("storylines__02-status__{width}x{height}"));
         shell.click("Set aside");
         shell.wait_until("status changed", |root| {
@@ -6839,12 +7046,12 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         shell.insert_text("The judge left.");
         shell.capture(&format!("storylines__04-record__{width}x{height}"));
         shell.press("escape");
-        shell.expect_unclipped("Discard Log line…");
-        shell.click("Discard Log line…");
-        shell.expect_unclipped("Keep draft");
         shell.expect_unclipped("Discard Log line");
+        shell.click("Discard Log line");
+        let undo = undo_words(crate::design::outcome::Verb::Discard, "Log line");
+        shell.expect_unclipped(&undo);
         shell.capture(&format!("storylines__05-discard__{width}x{height}"));
-        shell.press("enter");
+        shell.click(&undo);
         shell.click("Log line for The seal");
         shell.press("enter");
         shell.settle();
@@ -6881,16 +7088,16 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         shell.settle();
         shell.click(outcome);
         shell.settle();
-        assert!(
-            shell.has_text(|text| text.contains("Finish or discard the open Log line")),
-            "a second attempt explains why the original outcome is still open"
-        );
+        assert!(!shell.has_text(|text| text.contains("Finish or discard the open Log line")));
+        shell.expect_no_target("Log outcome…", "one composer for the selected reminder");
+        shell.press("end");
+        shell.insert_text(" Still mine.");
         shell.click("Log and clear");
         shell.settle();
         assert!(
             std::fs::read_to_string(&path)
                 .unwrap()
-                .contains("An old answer.")
+                .contains("An old answer. Still mine.")
         );
         shell.click("Undo log and clear");
         shell.wait_until("the cue returns after Undo", |root| {
@@ -6940,15 +7147,29 @@ fn world_file_commands() {
             let id = note_id(shell, "Aryn");
             let visible = shell.whole_rows("world-note-");
             let name = shell.expect_unclipped("New name");
-            shell.expect_unclipped("Discard draft…");
+            let discard = shell.expect_unclipped("Discard draft");
             let keep = shell.expect_unclipped("Keep draft");
             let rename = shell.expect_unclipped("Rename");
-            assert!(name.bottom() < keep.top() && keep.right() < rename.left());
+            assert!(
+                name.bottom() < keep.top()
+                    && keep.right() < discard.left()
+                    && discard.right() < rename.left()
+            );
             assert!(shell.has_text(|words| words.contains("NPCs/Arin.md")));
             shell.press("escape");
             let root = shell.campaign().path;
             let path = root.join("NPCs/Aryn.md");
             let before = std::fs::read(&path).unwrap();
+            let note_row = shell.expect_unclipped(&row(id));
+            assert!(
+                crate::gui::kit::probe::find_all("Unsaved")
+                    .iter()
+                    .any(|mark| note_row.contains(&mark.center()))
+            );
+            shell.click("More actions for Aryn");
+            shell.expect_unclipped("Rename…");
+            shell.expect_unclipped("Delete note");
+            shell.press("escape");
             shell.right_click(&row(id));
             shell.expect_unclipped("Rename…");
             shell.expect_unclipped("Delete note");
@@ -6972,13 +7193,15 @@ fn world_file_commands() {
             let undo = undo_words(Verb::Delete, "Aryn");
             shell.expect_unclipped(&undo);
             shell.capture(&format!("world-files__deleted__{label}"));
-            let first = shell.target_starting("Things to check · ");
-            let first = shell.expect_unclipped(&first);
+            let next = note_id(shell, "Guard 01");
+            assert_eq!(shell.selected_world_note(), Some(next));
+            let first = shell.expect_unclipped(&row(next));
+            let more = shell.expect_unclipped(&format!("id:world-list-menu:{next}-actions"));
             let ring = shell.expect_unclipped("Keyboard row");
             assert_eq!(
                 ring,
-                first.inset(crate::gui::theme::FOCUS_WIDTH),
-                "Delete leaves the ring on the first visible stop"
+                first.union(&more).inset(crate::gui::theme::FOCUS_WIDTH),
+                "Delete follows the adjacent note"
             );
             if label == "1200x800" {
                 let other = note_id(shell, "Guard 01");
@@ -7025,10 +7248,31 @@ fn world_file_commands() {
                 assert!(
                     shell.read_app(|app| app.world_page.files.form().unwrap().words == "Copper")
                 );
-                shell.click_through(&["Discard draft…", "Discard rename"]);
+                shell.click("Discard draft");
+                shell.click(&undo_words(Verb::Discard, "name for “Elm”"));
+                assert!(
+                    shell.read_app(|app| app.world_page.files.form().unwrap().words == "Copper")
+                );
+                shell.click("Discard draft");
+                shell.click("2 older results");
                 shell.click(&undo);
                 assert!(path.is_file() && !root.join("Notes/Elm.md").exists());
                 assert_eq!(shell.selected_world_note(), Some(ash));
+                shell.click("Storylines");
+                assert!(shell.shows_text("No storylines yet."));
+                shell.click("Outline");
+                for file in ["North.md", "South.md"] {
+                    std::fs::write(root.join(file), "[[Ash]] and [[Ash#Door]].").unwrap();
+                }
+                shell.reload_index(Some(ash));
+                shell.click_through(&["More actions for Ash", "Delete note"]);
+                shell.expect_unclipped("Copy file list");
+                shell.click("Copy file list");
+                assert_eq!(
+                    shell.clipboard_text().as_deref(),
+                    Some("North.md\nSouth.md")
+                );
+                assert!(path.is_file());
             }
             visible
         },

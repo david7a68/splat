@@ -2257,6 +2257,41 @@ pub struct CampaignDocument {
     pub text: String,
     pub selections: Vec<PackageSelection>,
 }
+
+/// A whole-package choice includes future notes without a campaign write. Check the
+/// file that supplied that choice before creating such a note, even when it is a copy.
+#[derive(Default)]
+pub struct WholePackages {
+    ids: HashSet<Uuid>,
+    campaign: Uuid,
+    path: String,
+    text: String,
+}
+
+impl WholePackages {
+    pub fn contains(&self, package: &Uuid) -> bool {
+        self.ids.contains(package)
+    }
+
+    pub fn check(&self, package: Uuid, active: Option<Campaign>) -> Result<(), String> {
+        if !self.contains(&package) {
+            return Ok(());
+        }
+        let campaign = active
+            .filter(|active| active.id == self.campaign)
+            .ok_or("The active campaign changed. Review the package choice again.")?;
+        let path = campaign.path.join(&self.path);
+        let current = fs::read(&path).map_err(splat_content::file_fault::on_read(&path))?;
+        if current != self.text.as_bytes() {
+            return Err(format!(
+                "{} changed on disk. Review the package choice again.",
+                self.path
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl CampaignDocument {
     pub fn discover(root: &Path) -> Result<Option<Campaign>, String> {
         let root = root
@@ -2438,6 +2473,22 @@ impl CampaignDocument {
             selections,
         })
     }
+    /// Every entry includes future notes only when the package itself was selected.
+    pub fn whole_packages(self, catalogue: &Catalogue) -> WholePackages {
+        let ids = self
+            .selections
+            .iter()
+            .filter(|choice| choice.selection == Selection::All)
+            .filter_map(|choice| catalogue.resolve_ref(&choice.package).ok())
+            .collect();
+        WholePackages {
+            ids,
+            campaign: self.campaign.id,
+            path: self.path,
+            text: self.text,
+        }
+    }
+
     pub fn load_with_modules(campaign: &Campaign, modules: &[Module]) -> Result<Self, String> {
         let mut document = Self::load(campaign)?;
         document.resolve_packages(modules);
@@ -4595,6 +4646,11 @@ impl Made {
                 .map(|(path, text)| (path, None, text.into_bytes()))
                 .collect(),
         }
+    }
+
+    /// A note was created from scratch. Only a campaign choice can replace a file.
+    pub fn includes_choice(&self) -> bool {
+        self.files.iter().any(|(_, before, _)| before.is_some())
     }
 
     /// Adds the campaign file's write that a choice made (`choose_in_campaign`).

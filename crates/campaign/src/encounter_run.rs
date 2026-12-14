@@ -653,6 +653,19 @@ pub enum Phase {
     Running,
     Ended { outcome: String },
 }
+
+impl Phase {
+    /// Results and History describe an optional outcome in the same words.
+    pub fn outcome_words(&self) -> String {
+        match self {
+            Self::Ended { outcome } if outcome.is_empty() => "No outcome recorded".to_owned(),
+            Self::Ended { outcome } => format!("Outcome: {outcome}"),
+            Self::Setup => "Setup".to_owned(),
+            Self::Running => "Paused".to_owned(),
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub struct State<C = ()> {
@@ -845,10 +858,14 @@ impl<C> State<C> {
         self.phase = Phase::Ended {
             outcome: outcome.clone(),
         };
-        Ok(format!(
-            "Ended manually in round {}. Outcome: {outcome}.",
-            self.round
-        ))
+        let mut entry = format!("Ended in round {}.", self.round);
+        if !outcome.is_empty() {
+            entry.push_str(&format!(" Outcome: {outcome}"));
+            if !outcome.ends_with(['.', '?', '!']) {
+                entry.push('.');
+            }
+        }
+        Ok(entry)
     }
 
     pub fn continue_fight(&mut self) -> Result<String, String> {
@@ -1286,7 +1303,7 @@ pub fn saved_summary(run: &SavedRun) -> FightSummary {
     FightSummary {
         id: run.id,
         ended: matches!(state.phase, Phase::Ended { .. }),
-        end_reason: "Ended manually".to_owned(),
+        end_reason: state.phase.outcome_words(),
         rows: state
             .order
             .iter()

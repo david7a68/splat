@@ -110,7 +110,6 @@ impl Campaigns {
     }
 
     pub fn set_form_name(&mut self, words: &str) {
-        self.end_copy_offer();
         self.name = words.to_owned();
         if self.editing.is_none()
             && self.remote.is_none()
@@ -122,7 +121,9 @@ impl Campaigns {
     }
 
     pub fn set_form_path(&mut self, words: &str) {
-        self.end_copy_offer();
+        if self.path != words {
+            self.end_copy_offer();
+        }
         self.path = words.to_owned();
         self.inspect_folder();
     }
@@ -211,7 +212,7 @@ impl Campaigns {
         self.error.as_deref()
     }
 
-    /// `Register as a new campaign`, from the first campaign's form error.
+    /// `Add as a new campaign`, from the first campaign's form error.
     pub fn register_copy_now(&mut self) {
         if let Err(error) = self.register_campaign_copy() {
             self.error = Some(error);

@@ -77,24 +77,26 @@ struct RawGrid {
 pub fn built_in() -> Screen {
     let mut grid = Grid::new(GridId("table".to_owned()), "Table");
     let section = Kind::Section(super::Section::this_session(crate::sessions::WHAT_HAPPENED));
-    for (id, tabs) in [
-        ("party", Tabs::single(Kind::Party)),
-        ("current-scene", Tabs::single(Kind::CurrentScene)),
+    for (id, col, row, rows, tabs) in [
+        ("party", 0, 0, 3, Tabs::single(Kind::Party)),
+        ("current-scene", 4, 0, 3, Tabs::single(Kind::CurrentScene)),
         (
             "what-happened",
+            4,
+            3,
+            4,
             Tabs::from_fields([
                 ("view".to_owned(), section, Map::new()),
                 ("rolls".to_owned(), Kind::Rolls, Map::new()),
             ]),
         ),
-        ("fights-and-groups", Tabs::single(Kind::Encounters)),
-        ("lookup", Tabs::single(Kind::Lookup)),
+        ("fights-and-groups", 0, 3, 4, Tabs::single(Kind::Encounters)),
+        ("lookup", 8, 0, 7, Tabs::single(Kind::Lookup)),
     ] {
-        let kind = tabs.as_slice()[0].kind();
-        let place = grid.first_free(kind.spec().default);
+        let place = Place::inside(col, row, 4, rows, tabs.least());
         let id = TileId(id.to_owned());
         grid.apply(Change::Add(Tile::with_tabs(id, place, tabs, Map::new())))
-            .expect("a first free place is free");
+            .expect("the starter tiles have disjoint places");
     }
     Screen::new(vec![grid])
 }

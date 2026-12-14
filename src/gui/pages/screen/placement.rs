@@ -16,7 +16,7 @@ use std::cell::Cell;
 
 const SELECT_EXISTING: &str = "Select existing tab";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Side {
     Tab,
     Left,
@@ -66,11 +66,11 @@ impl Zone {
         Some(self.tile(grid)?.tabs().entry(&index, one)?.id().clone())
     }
 
-    fn centre(&self) -> (i64, i64) {
+    fn centre(&self, map: &Map) -> (i64, i64) {
         let p = self.place;
         (
             i64::from(p.col()) * 2 + i64::from(p.span().cols),
-            i64::from(p.row()) * 2 + i64::from(p.span().rows),
+            i64::from(map.row(p.row())) * 2 + i64::from(p.span().rows),
         )
     }
 }
@@ -185,12 +185,87 @@ fn zones(grid: &screen::Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
     out
 }
 
+/// Calculated once for each destination grid. Compress gaps without walking
+/// the empty rows, even if the last tile is thousands of rows away.
+struct Map {
+    zones: Vec<Zone>,
+    gaps: Vec<(u32, u32)>,
+    edges: std::collections::HashSet<(TileId, Side)>,
+    last_tile: u32,
+    height: u32,
+    min_pitch: gpui::Pixels,
+}
+
+impl Map {
+    fn new(grid: &screen::Grid, zones: Vec<Zone>) -> Self {
+        let last_tile = grid
+            .tiles()
+            .iter()
+            .map(|tile| tile.place.end_row())
+            .max()
+            .unwrap_or(0);
+        let mut spans: Vec<_> = zones
+            .iter()
+            .map(|z| z.place)
+            .chain(grid.tiles().iter().map(|t| t.place))
+            .collect();
+        spans.sort_unstable_by_key(|place| place.row());
+        let (mut end, mut omitted) = (0, 0);
+        let mut gaps = Vec::new();
+        for place in spans {
+            let gap = place.row().saturating_sub(end);
+            if gap > 1 {
+                omitted += gap - 1;
+                gaps.push((place.row(), omitted));
+            }
+            end = end.max(place.end_row());
+        }
+        let edges: std::collections::HashSet<_> = zones
+            .iter()
+            .filter_map(|z| Some((z.tile.clone()?, z.side)))
+            .collect();
+        // Fit short windows without shrinking a button below one target.
+        // A tile that splits vertically needs room for both edges and the centre.
+        let min_pitch = grid
+            .tiles()
+            .iter()
+            .map(|tile| {
+                let targets = if edges.contains(&(tile.id.clone(), Side::Top)) {
+                    3.
+                } else {
+                    1.
+                };
+                (MIN_TARGET * targets + XS) / tile.place.span().rows as f32
+            })
+            .chain(
+                zones
+                    .iter()
+                    .filter(|z| z.side == Side::Free)
+                    .map(|z| (MIN_TARGET + XS) / z.place.span().rows as f32),
+            )
+            .fold(gpui::px(0.), |a, b| a.max(b));
+        Self {
+            zones,
+            gaps,
+            edges,
+            last_tile,
+            height: (end - omitted).max(1),
+            min_pitch,
+        }
+    }
+
+    fn row(&self, at: u32) -> u32 {
+        let before = self.gaps.partition_point(|(start, _)| *start <= at);
+        at - before.checked_sub(1).map_or(0, |i| self.gaps[i].1)
+    }
+}
+
 pub(super) struct Picker {
     revision: Revision,
     arranging: bool,
     grid: ShownGrid,
     kind: Kind,
-    zones: Vec<Zone>,
+    map: Map,
     at: usize,
     origin: Option<FocusHandle>,
     focus: FocusHandle,
@@ -204,13 +279,15 @@ impl Picker {
     fn preferred(&self, root: &SplatRoot) -> usize {
         if root.pages.screen.grid_search.is_none()
             && let Some(at) = self
+                .map
                 .zones
                 .iter()
                 .position(|zone| zone.existing(root, &self.grid.grid, &self.kind).is_some())
         {
             return at;
         }
-        self.zones
+        self.map
+            .zones
             .iter()
             .position(|z| z.side == Side::Free)
             .unwrap_or(0)
@@ -225,25 +302,24 @@ impl Picker {
         if self.revision != revision {
             return Err("The grid changed. Refresh the map and choose again.");
         }
-        if let Some(why) = self.error.as_deref() {
-            return Err(why);
-        }
-        self.zones
+        self.map
+            .zones
             .get(self.at)
             .ok_or("Choose a grid with room for this tab.")
     }
 
     fn step(&mut self, dx: i64, dy: i64) {
-        let Some(zone) = self.zones.get(self.at) else {
+        let Some(zone) = self.map.zones.get(self.at) else {
             return;
         };
-        let (x, y) = zone.centre();
+        let (x, y) = zone.centre(&self.map);
         let next = self
+            .map
             .zones
             .iter()
             .enumerate()
             .filter_map(|(at, z)| {
-                let (u, v) = z.centre();
+                let (u, v) = z.centre(&self.map);
                 let forward = (u - x) * dx + (v - y) * dy;
                 let across = ((u - x) * dy - (v - y) * dx).abs();
                 (forward > 0).then_some((forward + across * 3, across, at))
@@ -270,7 +346,7 @@ pub(crate) fn open(
     let mut picker = Picker {
         revision: root.app.screen.revision(),
         arranging,
-        zones: zones(&grid.grid, &kind, arranging),
+        map: Map::new(&grid.grid, zones(&grid.grid, &kind, arranging)),
         grid,
         kind,
         at: 0,
@@ -286,7 +362,7 @@ pub(crate) fn open(
 }
 
 fn pin_control(element: impl Into<ElementId>) -> kit::Button {
-    kit::Button::quiet(element, "Pin")
+    kit::Button::quiet(element, "Pin…")
         .icon(icons::PIN)
         .density(Density::Read)
         .name("Pin to DM screen")
@@ -303,6 +379,16 @@ pub(crate) fn pin_button(
     element: impl Into<ElementId>,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
+    Some(pin_controls(root, id, element, cx)?.0)
+}
+
+/// The compact menu and the drag source apply the same checks to the same file.
+pub(crate) fn pin_controls(
+    root: &SplatRoot,
+    id: uuid::Uuid,
+    element: impl Into<ElementId>,
+    cx: &mut Context<SplatRoot>,
+) -> Option<(AnyElement, kit::MenuItem)> {
     let index = root.app.lookup.index()?;
     root.app.campaigns.active_id()?;
     let pos = index.position(id)?;
@@ -314,18 +400,27 @@ pub(crate) fn pin_button(
     } else {
         None
     };
-    let button =
-        pin_control(element)
-            .blocked(blocked)
-            .on_click(cx.listener(move |root, _, window, cx| {
-                if let Some(index) = root.app.lookup.index()
-                    && let Some(at) = index.position(id)
-                    && let Resolved::One(found) = screen::resolve_at(&index, at)
-                {
-                    open(root, Kind::Entry(Pin::of(&index, found)), window, cx);
-                }
-            }));
-    Some(
+    let target = file.clone();
+    let press = move |root: &mut SplatRoot,
+                      _: &gpui::ClickEvent,
+                      window: &mut Window,
+                      cx: &mut Context<SplatRoot>| {
+        if let Some(index) = root.app.lookup.index()
+            && let Ok(at) = index.at_entry_file(&target)
+            && let Resolved::One(found) = screen::resolve_at(&index, at)
+        {
+            open(root, Kind::Entry(Pin::of(&index, found)), window, cx);
+        }
+    };
+    let button = pin_control(element)
+        .blocked(blocked)
+        .on_click(cx.listener(press.clone()));
+    let item = kit::MenuItem::new("Pin…")
+        .icon(icons::PIN)
+        .accessible_name("Pin to DM screen")
+        .blocked(blocked)
+        .on_click(cx.listener(press));
+    Some((
         kit::drag::source(
             div().id(("drag-pin", id.as_u128() as u64)).child(button),
             blocked.is_none().then(|| {
@@ -336,7 +431,8 @@ pub(crate) fn pin_button(
             }),
         )
         .into_any_element(),
-    )
+        item,
+    ))
 }
 
 fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
@@ -380,21 +476,22 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
             root.app
                 .screen
                 .commit(held, OnTile::Split { keep, new: new() })
-                .map_err(|_| "Could not split the tile. Check DM screen.json.")
+                .map_err(|refused| refused.reason)
         } else if let Some(tab) = z.existing(root, &p.grid.grid, &kind) {
-            if root.app.page != crate::Page::Screen
-                && let Some(at) = p
-                    .grid
-                    .grid
-                    .reading_order()
-                    .iter()
-                    .position(|t| &t.id == key.tile())
-            {
+            if root.app.page != crate::Page::Screen {
+                let neighbour = p.grid.grid.tile(key.tile()).and_then(|tile| {
+                    tile.tabs()
+                        .as_slice()
+                        .iter()
+                        .find(|other| *other.id() != tab)
+                });
+                let with = neighbour.map_or_else(String::new, |other| {
+                    format!(", with “{}”", super::live_title(root, other.kind()))
+                });
                 let answer = format!(
-                    "Selected “{}” in {}, tile {}.",
-                    kind.title(),
+                    "Selected “{}” in {}{with}.",
+                    super::live_title(root, &kind),
                     p.grid.label(),
-                    at + 1
                 );
                 root.pages.screen.pin_selection = Some(((root.app.page, p.revision), answer));
             }
@@ -405,7 +502,7 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
             root.app
                 .screen
                 .commit(held, OnTile::add_tab(kind.clone(), previous))
-                .map_err(|_| "Could not add the tab. Check DM screen.json.")
+                .map_err(|refused| refused.reason)
         }
     } else {
         let Some(held) = root.app.screen.hold(grid.clone()) else {
@@ -414,11 +511,22 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
         root.app
             .screen
             .commit(held, OnGrid::AddTile(new()))
-            .map_err(|_| "Could not add the tile. Check DM screen.json.")
+            .map_err(|refused| refused.reason)
     };
     match result {
         Err(why) => {
-            root.pages.screen.placement.as_mut().unwrap().error = Some(why.into());
+            root.pages.screen.placement.as_mut().unwrap().error = Some(match why {
+                screen::Reason::NotSaved(error) => {
+                    format!("Could not save DM screen.json. {error}")
+                }
+                screen::Reason::Unreadable => {
+                    "Splat cannot read DM screen.json. Fix the file and try again.".to_owned()
+                }
+                screen::Reason::Rule(_) => {
+                    "This pin does not fit here. Choose another place.".to_owned()
+                }
+                _ => "The grid changed. Refresh the map and choose again.".to_owned(),
+            });
             cx.notify();
         }
         Ok(result) => {
@@ -457,6 +565,26 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
     }
 }
 
+/// Describe the selected part of the grid without asking the DM to count cells.
+fn free_location(place: Place, picker: &Picker) -> String {
+    let centre = place.col() * 2 + place.span().cols;
+    let across = if centre < screen::COLUMNS * 2 / 3 {
+        "left"
+    } else if centre > screen::COLUMNS * 4 / 3 {
+        "right"
+    } else {
+        "centre"
+    };
+    let down = if place.row() == 0 {
+        "top"
+    } else if place.row() >= picker.map.last_tile {
+        "bottom"
+    } else {
+        "middle"
+    };
+    format!("{down} {across}")
+}
+
 /// Tile edges are separate targets. The label below the map always gives the full destination.
 fn map(
     root: &SplatRoot,
@@ -466,14 +594,13 @@ fn map(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let bottom = p
-        .zones
-        .iter()
-        .map(|z| z.place.end_row())
-        .chain(p.grid.grid.tiles().iter().map(|t| t.place.end_row()))
-        .max()
-        .unwrap_or(1);
-    let row = MIN_TARGET + XS;
+    let bottom = p.map.height;
+    // Leave room for the title, grid, hint, selection, buttons and dialog insets.
+    let room = (window.viewport_size().height - theme::DIALOG_INSET * 2.0 - theme::XXL * 7.0)
+        .max(MIN_TARGET);
+    let row = gpui::px((f32::from(room) / bottom as f32).floor())
+        .min(MIN_TARGET + XS)
+        .max(p.map.min_pitch);
     let mut map = div().relative().w_full().h(row * bottom as f32);
     let rect = |place: Place| {
         div()
@@ -481,7 +608,7 @@ fn map(
             .left(relative(
                 f32::from(place.col()) / f32::from(screen::COLUMNS),
             ))
-            .top(row * place.row() as f32)
+            .top(row * p.map.row(place.row()) as f32)
             .w(relative(
                 f32::from(place.span().cols) / f32::from(screen::COLUMNS),
             ))
@@ -506,7 +633,7 @@ fn map(
     }
     // A split button can be several rows below the start of the proposed tile.
     let reveal = p.reveal.take();
-    for (at, z) in p.zones.iter().enumerate() {
+    for (at, z) in p.map.zones.iter().enumerate() {
         let tile = z.tile(&p.grid.grid);
         let place = tile.map_or(z.place, |t| t.place);
         let mut target = kit::h_flex()
@@ -532,12 +659,13 @@ fn map(
             Side::Top => target.top_0().left(edge).right(edge).h(edge),
             Side::Bottom => target.bottom_0().left(edge).right(edge).h(edge),
             Side::Tab | Side::Free => {
-                let label = tile.map_or_else(|| "New tile".into(), |t| titles[&t.id].to_string());
+                let label =
+                    tile.map_or_else(|| free_location(z.place, p), |t| titles[&t.id].to_string());
                 let inset = |side| {
                     if tile.is_some()
-                        && p.zones
-                            .iter()
-                            .any(|other| other.tile == z.tile && other.side == side)
+                        && z.tile
+                            .as_ref()
+                            .is_some_and(|id| p.map.edges.contains(&(id.clone(), side)))
                     {
                         edge
                     } else {
@@ -578,6 +706,9 @@ fn map(
                 format!("{SELECT_EXISTING} in {}", titles[&tile.id])
             }
             Some(tile) if z.side == Side::Tab => format!("Add tab to {}", titles[&tile.id]),
+            Some(tile) if matches!(z.side, Side::Bottom | Side::Top) => {
+                format!("{} {}", z.side.label(), titles[&tile.id])
+            }
             Some(tile) => format!("{} of {}", z.side.label(), titles[&tile.id]),
             None => format!(
                 "New tile at column {}, row {}",
@@ -592,13 +723,10 @@ fn map(
             ))),
         );
     }
-    if let Some(z) = p.zones.get(p.at) {
+    if let Some(z) = p.map.zones.get(p.at) {
         map = map.child(rect(z.place).child(div().size_full().bg(c.accent).opacity(0.12)));
     }
     let focus = p.focus.clone();
-    // Leave room for the title, grid, hint, selection, buttons and dialog insets.
-    let room = (window.viewport_size().height - theme::DIALOG_INSET * 2.0 - theme::XXL * 7.0)
-        .max(MIN_TARGET);
     let area = div()
         .id("pin-map-keys")
         .h((row * bottom as f32).min(room) + theme::FOCUS_WIDTH * 2.)
@@ -619,9 +747,9 @@ fn map(
                     "right" => p.step(1, 0),
                     // A staggered grid can have destinations off every arrow's path.
                     "pageup" => p.select(p.at.saturating_sub(1)),
-                    "pagedown" => p.select((p.at + 1).min(p.zones.len().saturating_sub(1))),
+                    "pagedown" => p.select((p.at + 1).min(p.map.zones.len().saturating_sub(1))),
                     "home" => p.select(0),
-                    "end" => p.select(p.zones.len().saturating_sub(1)),
+                    "end" => p.select(p.map.zones.len().saturating_sub(1)),
                     "enter" => {
                         confirm(root, window, cx);
                         cx.stop_propagation();
@@ -660,7 +788,6 @@ pub(crate) fn dialog(
     let mut grids = kit::MenuButton::new(
         "pin-grids",
         kit::Button::quiet("pin-grid", p.grid.label().to_owned())
-            .line_start()
             .icon_after(icons::DOWN)
             .fit(),
     );
@@ -675,7 +802,7 @@ pub(crate) fn dialog(
                     if root.app.screen.revision() == p.revision
                         && let Some(grid) = root.app.screen.preview(p.grid.campaign, i)
                     {
-                        p.zones = zones(&grid.grid, &p.kind, p.arranging);
+                        p.map = Map::new(&grid.grid, zones(&grid.grid, &p.kind, p.arranging));
                         p.grid = grid;
                         p.select(p.preferred(root));
                         p.scroll = Default::default();
@@ -691,30 +818,33 @@ pub(crate) fn dialog(
     let selection = p.selection(root.app.screen.revision());
     let existing = selection.is_ok_and(|z| z.existing(root, &p.grid.grid, &p.kind).is_some());
     let description = selection.map_or_else(str::to_string, |z| {
-        let name = z
-            .tile(&p.grid.grid)
-            .map_or(String::new(), |t| format!(" · {}", titles[&t.id]));
+        if let Some(why) = &p.error {
+            return why.clone();
+        }
+        let Some(tile) = z.tile(&p.grid.grid) else {
+            return format!("New tile, {}", free_location(z.place, p));
+        };
+        let name = &titles[&tile.id];
         if existing {
-            return format!("Already pinned · {}{name}", p.grid.label());
+            return format!("Already pinned · {} · {name}", p.grid.label());
         }
-        if z.side == Side::Tab {
-            return format!("Add tab{name}");
+        match z.side {
+            Side::Tab => format!("New tab in {name}"),
+            Side::Left => format!("Left of {name}"),
+            Side::Right => format!("Right of {name}"),
+            Side::Top => format!("Above {name}"),
+            Side::Bottom => format!("Below {name}"),
+            Side::Free => unreachable!("a free zone has no tile"),
         }
-        format!(
-            "{}{name} · {} × {}",
-            z.side.label(),
-            z.place.span().cols,
-            z.place.span().rows
-        )
     });
     let mut frame = kit::Dialog::new("pin-map", "Pin to DM screen")
             .wide(theme::LIST_MEASURE)
             .initial_focus(p.focus.clone())
-            .child(kit::h_flex().gap(S).pl(S).child(grids).child(kit::text::one_line(
+            .child(kit::h_flex().gap(S).child(kit::text::one_line(
                 Type::Strong,
                 colors().text,
-                p.kind.title().to_string(),
-            )))
+                format!("Pin “{}” to", p.kind.title()),
+            )).child(grids))
             .child(kit::secondary_text(if p.arranging {
                 "Arrows move. Page Up and Page Down reach every place. An edge splits the tile."
             } else {
@@ -746,7 +876,9 @@ pub(crate) fn dialog(
             .action(
                 kit::Button::primary(
                     "pin-confirm",
-                    if existing {
+                    if p.error.is_some() && selection.is_ok() {
+                        "Try again"
+                    } else if existing {
                         SELECT_EXISTING
                     } else {
                         "Pin here"
@@ -915,7 +1047,7 @@ pub(super) fn drop_area(
                 if let Some(p) = root.pages.screen.placement.as_mut()
                     && p.grid.grid_key() == key
                 {
-                    p.zones = vec![zone];
+                    p.map = Map::new(&p.grid.grid, vec![zone]);
                     p.at = 0;
                     confirm(root, window, cx);
                 }

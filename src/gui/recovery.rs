@@ -8,56 +8,64 @@ use std::time::Duration;
 pub(super) const SUBMITTED: Slot<()> = Slot::new("checkpoint-after-action");
 
 /// The rail and close prompt identify each local file and give the same remedy.
-pub(super) fn fault_details(recovery: &crate::recovery::Recovery) -> gpui::Div {
+pub(super) fn fault_details(
+    app: &crate::Splat,
+    copied: Option<&super::kit::Copied<String>>,
+    cx: &gpui::Context<SplatRoot>,
+) -> gpui::Div {
     use super::{kit, theme};
     use gpui::{InteractiveElement, ParentElement, Styled, div};
     use kit::WithTooltip;
     let mut details = kit::v_flex().min_w_0().gap(theme::S);
-    for fault in recovery.faults() {
+    for fault in app.recovery.faults() {
         let (name, key) = if fault.campaign {
-            ("Campaign", "campaign")
+            (app.campaigns.switcher_label(), "campaign")
+        } else if app.recovery.campaign.is_some() {
+            ("Settings", "global")
         } else {
-            ("Global", "global")
+            ("Settings and the Library", "global")
         };
-        let words = if fault.writing {
-            "Splat cannot save its local draft."
-        } else {
-            "Splat cannot read its local draft."
-        };
+        let words = if fault.writing { "save" } else { "read" };
         let path = fault.path.display().to_string();
-        let folder = fault
-            .path
-            .parent()
-            .unwrap_or(fault.path)
-            .display()
-            .to_string();
         let reason = format!("{path} · {}", fault.reason);
-        let line = kit::text::path_line(theme::Type::Small, theme::colors().muted, folder)
-            .id(format!("draft-folder-{key}"))
+        let line = kit::text::path_line(theme::Type::Small, theme::colors().muted, path.clone())
+            .id(format!("draft-path-{key}"))
             .with_tooltip(reason.clone());
+        let label = if copied.and_then(kit::Copied::owner) == Some(&path) {
+            "Copied"
+        } else {
+            "Copy path"
+        };
         details = details.child(
             kit::v_flex()
                 .min_w_0()
-                .child(kit::body_text(format!("{name} · {words}")))
+                .child(kit::body_text(format!(
+                    "Splat cannot {words} drafts for {name}."
+                )))
                 .child(
                     kit::h_flex()
                         .gap(theme::S)
                         .child(div().flex_1().min_w_0().child(line))
                         .child(
-                            kit::Button::secondary(format!("copy-{key}-draft"), "Copy path")
+                            kit::Button::secondary(format!("copy-{key}-draft"), label)
+                                .reserve_label("Copy path")
                                 .name(format!("Copy {key} draft path"))
                                 .hint(reason)
                                 .density(theme::Density::Read)
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                .on_click(cx.listener(move |root, _, window, cx| {
+                                    root.copied_draft = Some(kit::Copied::write(
                                         path.clone(),
-                                    ))
-                                }),
+                                        path.clone(),
+                                        window,
+                                        cx,
+                                    ));
+                                    cx.notify();
+                                })),
                         ),
                 ),
         );
     }
-    details.child(kit::secondary_text(recovery.advice()))
+    details.child(kit::secondary_text(app.recovery.advice()))
 }
 
 impl SplatRoot {

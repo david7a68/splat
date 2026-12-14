@@ -29,6 +29,7 @@ pub struct Glance {
     pub conditions: Vec<Condition>,
     /// Where this member's HP comes from: one member can be in the open fight and another not.
     pub hp_from: HpFrom,
+    pub fight_name: Option<String>,
 }
 
 /// Where one member's HP comes from, strongest first (`Party::glances`).
@@ -122,7 +123,9 @@ impl Glance {
         if self.temp > 0 {
             hp.push_str(&format!(" · Temp HP {}", self.temp));
         }
-        if !self.by_hand || self.hp_from != HpFrom::Sheet {
+        if let Some(fight) = &self.fight_name {
+            hp.push_str(&format!(" · after {fight}"));
+        } else if !self.by_hand || self.hp_from != HpFrom::Sheet {
             hp.push_str(&format!(" · {}", self.hp_from.words()));
         }
         let mut armor = format!("AC {}", known(self.ac));

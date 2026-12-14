@@ -77,15 +77,40 @@ pub(super) fn render(
     let (panel, open) = root.app.sessions.gv_left_panel();
     let shown = open;
     let expanded = root.app.sessions.agenda_open();
-    let left = left_column(width, limit);
+    let paired = shown && panel == Panel::Editor;
+    // At a narrow width, two full-width views are easier to read than two
+    // columns in which even a short sentence wraps four times.
+    let stacked = paired && width < theme::PANEL_MIN_WIDTH * 2. + S + L;
+    let left = if paired && !stacked {
+        let least = theme::PANEL_MIN_WIDTH + S;
+        kit::EdgeColumn::new(
+            kit::edge::SESSIONS,
+            kit::edge::Side::Left,
+            ((limit - L) * 0.375).clamp(least, px(640.)),
+            least..=theme::PANEL_DRAG_MAX_WIDTH,
+        )
+        .page_keeps(theme::PANEL_MIN_WIDTH + L)
+    } else {
+        left_column(width, limit)
+    };
     let left_width = left.width(width, cx);
-    let offset = if shown { left_width + L } else { px(0.) };
+    let offset = if shown && !stacked {
+        left_width + L
+    } else {
+        px(0.)
+    };
     let available = width - offset;
     let column = super::note::column(LIST_MEASURE);
     let gutter = super::note::splitter_gutter();
-    let start = offset;
     let frame = column.width(available, cx);
     let edge = frame - gutter;
+    let spare = (available - frame - L).min(LIST_MEASURE);
+    let versions = (spare >= READER_MEASURE)
+        .then(|| super::note::versions(root, true))
+        .flatten();
+    let comparing = versions.is_some();
+    let beside = expanded && !paired && !comparing && spare >= READER_MEASURE;
+    let start = offset + if beside { spare + L } else { px(0.) };
     let last = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_last_time(book, plan)
     })
@@ -97,8 +122,13 @@ pub(super) fn render(
             .blocked(Some(super::SWITCH_BLOCKED))
             .into_any_element()
     } else {
+        let index = root.app.lookup.index();
+        let count = with_plan(root, |sessions, _, book, plan| {
+            sessions.gv_plan_count(book, plan, index.as_deref())
+        })
+        .unwrap_or_default();
         kit::FoldHeading::new("draft-events", "Plan", expanded)
-            .child(kit::body_text("Plan"))
+            .child(kit::label("Plan", count))
             .on_toggle(cx.listener(|root, _, _, cx| {
                 root.app.sessions.toggle_agenda();
                 cx.notify();
@@ -113,136 +143,146 @@ pub(super) fn render(
         .child(
             kit::h_flex()
                 .flex_none()
-                .min_w((start - S).max(px(0.)))
+                .min_w((offset - S).max(px(0.)))
                 .child(super::selector::render(root, panel, shown, cx)),
         )
-        .child(
-            kit::h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(S)
-                .child(super::form::metadata(root, date, cx))
-                .child(events),
-        );
+        .child(div().pr(S).child(events))
+        .child(super::form::metadata(root, date, cx));
     let top = kit::v_flex().flex_none().w(start + edge).child(toolbar);
-    // The recap and note tools belong to the draft as a whole. Keep both
-    // editors in one row between them, including when the agenda is open.
-    let paired = shown && panel == Panel::Editor;
-    let content_width = left_width - S;
+    let content_width = if stacked { edge } else { left_width - S };
     let carry = matches!(
         last.as_ref().and_then(|last| last.carry.as_ref()),
-        Some(Ok((1.., _)))
+        Some(Ok((summary, _))) if !summary.is_empty()
     );
-    let last = last.and_then(|last| {
-        let comparing = panel == Panel::Compare && open && comparison::showing(root, last.id);
-        if comparing && last.carry.is_none() {
-            return None;
-        }
-        Some(div().flex_none().w(start + edge).child(last_time(
-            root,
-            last,
-            start + edge,
-            comparing,
-            window,
-            cx,
-        )))
+    let mut last = last.map(|last| {
+        div()
+            .flex_none()
+            .w(edge)
+            .child(last_time(root, last, edge, window, cx))
     });
     let mut body = kit::flex_row().flex_1().min_h_0().gap(L);
+    let mut upper = None;
     if shown {
         let content = match panel {
             Panel::Compare => comparison::render(root, cx),
-            Panel::Editor => super::note::render(root, NoteView::Left, window, cx),
+            Panel::Editor => super::note::render(root, NoteView::Left, false, window, cx),
             Panel::Outline => super::planner::outline(root, cx),
             Panel::Recordings => super::recordings::render(root, content_width, window, cx),
-            Panel::List => super::list::render(root, window, cx),
+            Panel::List => super::list::render(root, content_width, cx),
         };
-        body = body.child(left.render(width, div().size_full().pr(S).child(content), window, cx));
+        if stacked {
+            upper = Some(div().flex_1().min_h_0().child(content));
+        } else {
+            body =
+                body.child(left.render(width, div().size_full().pr(S).child(content), window, cx));
+        }
     }
     let mut events = expanded.then(|| {
-        let share = if root.app.sessions.gv_event_open() && root.pages.sessions.plan.more_note {
+        let share = if beside {
+            1.0
+        } else if root.app.sessions.gv_event_open() && root.pages.sessions.plan.more_note {
             0.48
         } else {
             super::plan::SHARE
         };
-        super::plan::render(root, carry, window, cx)
+        super::plan::render(root, carry, beside, window, cx)
             .h(gpui::relative(share))
             .flex_none()
     });
+    if beside {
+        body = body.child(
+            kit::v_flex()
+                .w(spare)
+                .flex_none()
+                .h_full()
+                .relative()
+                .child(super::plan::available(&root.pages.sessions.plan, 1.))
+                .child(kit::layer::room_start(super::plan::menu_lane()))
+                .children(events.take())
+                .child(kit::layer::room_end()),
+        );
+    }
     let shared_events = if paired {
         events.take().map(|events| events.w(start + edge))
     } else {
         None
     };
-    let note = super::note::render(root, NoteView::Page, window, cx);
+    let shared_last = if paired {
+        last.take().map(|line| div().pl(start).child(line))
+    } else {
+        None
+    };
+    let note = super::note::render(root, NoteView::Page, comparing, window, cx);
+    let mut source = paired
+        .then(|| {
+            let left = super::note::handle(root, NoteView::Left)?;
+            let label = if left.is_source(cx) {
+                "Formatted"
+            } else {
+                "Source"
+            };
+            let side = if stacked { "Top" } else { "Left" };
+            Some(
+                kit::Button::quiet("session-left-source", format!("{side} · {label}"))
+                    .name(format!("{label} in left editor"))
+                    .hint("Switch between Source and Formatted (Ctrl+E)")
+                    .line_start()
+                    .density(Density::Read)
+                    .on_click(move |_, window, cx| {
+                        left.focus(window, cx);
+                        left.toggle_source(window, cx);
+                    }),
+            )
+        })
+        .flatten();
     let draft = kit::v_flex()
         .size_full()
         .relative()
         .pr(gutter)
         .gap(XS)
-        .children((expanded && !paired).then(|| super::plan::available(&root.pages.sessions.plan)))
+        .children(last)
+        .children(
+            (expanded && !paired && !beside)
+                .then(|| super::plan::available(&root.pages.sessions.plan, super::plan::SHARE)),
+        )
         .child(kit::layer::room_start(gutter + super::plan::menu_lane()))
         .children(events)
         .child(kit::layer::room_end())
+        .children(upper)
+        .children(if stacked { source.take() } else { None })
         .child(div().flex_1().min_h_0().child(note));
-    let body = body.child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(column.render(available, draft, window, cx)),
-    );
+    let body = body
+        .child(column.render(available, draft, window, cx))
+        .children(versions.map(|versions| div().w(spare).h_full().child(versions)));
     // With two editors the plan is above both columns. Its Add menus can use
     // the left editor's height, staying clear of its splitter and scroll bar.
-    // Otherwise the note column already supplies the enclosing room.
     let shared_room =
         paired.then(|| kit::layer::room_start(width - content_width + super::plan::menu_lane()));
-    let body = kit::v_flex()
-        .size_full()
-        .gap(XS)
-        .children(last)
-        .child(
-            kit::v_flex()
-                .flex_1()
-                .min_h_0()
-                .gap(XS)
-                .relative()
-                .children(
-                    (expanded && paired).then(|| super::plan::available(&root.pages.sessions.plan)),
-                )
-                .children(shared_room)
-                .children(shared_events)
-                .child(body)
-                .children(paired.then(kit::layer::room_end)),
-        )
-        .child(
-            kit::h_flex()
-                .w(start + edge)
-                .child(
-                    div().w(start).pr(S).flex_none().child(
-                        kit::h_flex().justify_end().children(
-                            paired
-                                .then(|| {
-                                    let left = super::note::handle(root, NoteView::Left)?;
-                                    let label = if left.is_source(cx) {
-                                        "Formatted"
-                                    } else {
-                                        "Source"
-                                    };
-                                    Some(kit::Button::quiet("session-left-source", label)
-                        .name(format!("{label} in left editor"))
-                        .hint("Switch the left editor between Source and Formatted (Ctrl+E)")
-                        .density(Density::Read)
-                        .on_click(move |_, window, cx| {
-                            left.focus(window, cx);
-                            left.toggle_source(window, cx);
-                        }))
-                                })
-                                .flatten(),
-                        ),
-                    ),
-                )
-                .child(note_tools(root, window, cx).flex_1().min_w_0()),
-        );
+    let body =
+        kit::v_flex()
+            .size_full()
+            .gap(XS)
+            .children(shared_last)
+            .child(
+                kit::v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(XS)
+                    .relative()
+                    .children((expanded && paired).then(|| {
+                        super::plan::available(&root.pages.sessions.plan, super::plan::SHARE)
+                    }))
+                    .children(shared_room)
+                    .children(shared_events)
+                    .child(body)
+                    .children(paired.then(kit::layer::room_end)),
+            )
+            .child(
+                kit::h_flex()
+                    .w(start + edge)
+                    .child(div().w(start).flex_none().children(source))
+                    .child(note_tools(root, window, cx).flex_1().min_w_0()),
+            );
     let lines = with_plan(root, |sessions, settings, book, plan| {
         sessions.gv_session_footer(settings, book, plan)
     })
@@ -299,8 +339,8 @@ fn note_tools(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
             let noun = if words == 1 { "word" } else { "words" };
             let menu = kit::MenuButton::icon(
                 "session-outline",
-                kit::IconButton::new("session-outline-button", icons::OUTLINE, "Headings")
-                    .hint("Headings and word count"),
+                kit::IconButton::new("session-outline-button", icons::OUTLINE, "Sections")
+                    .hint("Sections and word count"),
             )
             .heading(format!(
                 "{} {noun}",
@@ -367,14 +407,20 @@ pub(super) fn record_control(
 ) -> AnyElement {
     match root.app.sessions.gv_record_control(&root.app.processing) {
         RecordControl::Stop { name } => {
-            kit::Button::secondary("session-stop-recording", "Stop recording")
-                .icon(icons::STOP_RECORDING)
-                .name(name.clone())
-                .hint(name)
-                .on_click(kit::clicked(cx, |root| {
-                    let ctx = root.ctx.clone();
-                    root.app.sessions.gv_stop_recording(&ctx);
-                }))
+            let live = record_line(root, window, false, cx);
+            kit::wrapping_row()
+                .gap(S)
+                .children(live)
+                .child(
+                    kit::Button::secondary("session-stop-recording", "Stop recording")
+                        .icon(icons::STOP_RECORDING)
+                        .name(name.clone())
+                        .hint(name)
+                        .on_click(kit::clicked(cx, |root| {
+                            let ctx = root.ctx.clone();
+                            root.app.sessions.gv_stop_recording(&ctx);
+                        })),
+                )
                 .into_any_element()
         }
         RecordControl::Record { blocked } => {
@@ -626,7 +672,6 @@ fn last_time(
     root: &mut SplatRoot,
     last: LastTimeView,
     width: Pixels,
-    comparing: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -634,30 +679,27 @@ fn last_time(
     let id = last.id;
     let label = last.label;
     let locked = root.app.sessions.gv_locked();
-    let link = (!comparing).then(|| {
-        if locked {
-            kit::Button::quiet("last-time-link", label.clone())
-                .density(Density::Read)
-                .blocked(Some(super::SWITCH_BLOCKED))
-                .into_any_element()
-        } else {
-            kit::Link::new("last-time-link", label.clone())
-                .cut()
-                .hint(last.full)
-                .on_click(kit::clicked(cx, move |root| super::choose_draft(root, id)))
-                .into_any_element()
-        }
-    });
+    let link = if locked {
+        kit::Button::quiet("last-time-link", label.clone())
+            .density(Density::Read)
+            .blocked(Some(super::SWITCH_BLOCKED))
+            .into_any_element()
+    } else {
+        kit::Link::new("last-time-link", label.clone())
+            .cut()
+            .hint(last.full)
+            .on_click(kit::clicked(cx, move |root| super::choose_draft(root, id)))
+            .into_any_element()
+    };
+    let mut summary = String::new();
     let carry = last.carry.map(|carry| {
-        let button = |label: String| {
-            kit::Button::quiet("carry-over", label)
-                .name("Carry over")
-                .density(Density::Read)
-        };
+        let button = kit::Button::quiet("carry-over", "Carry over").density(Density::Read);
         let button = match carry {
-            Ok((0, hover)) => button("Carry over".into()).hint(hover),
-            Ok((count, hover)) => button(format!("Carry over {count}")).hint(hover),
-            Err(reason) => button("Carry over".into()).blocked(Some(reason)),
+            Ok((parts, hover)) => {
+                summary = parts;
+                button.hint(hover)
+            }
+            Err(reason) => button.blocked(Some(reason)),
         };
         let button = if locked {
             button.blocked(Some(super::SWITCH_BLOCKED))
@@ -671,34 +713,33 @@ fn last_time(
             cx.notify();
         }))
     });
-    // Reserve the actions first. Lose the preview before shortening the linked title.
     let fixed = XS
         + kit::measure::width(window, Type::Small, "Last time:")
         + carry
             .as_ref()
             .map_or(px(0.), |button| L + button.width(window));
-    let room = width - fixed - kit::measure::width(window, Type::Body, &label) - XS;
-    let preview =
-        (!comparing && !last.preview.is_empty() && room >= Density::Read.control()).then(|| {
-            kit::text::one_line(Type::Small, c.muted, format!("— {}", last.preview))
-                .max_w(READER_MEASURE.min(room))
-                .flex_shrink_1()
-                .min_w_0()
-                .overflow_hidden()
-        });
-    kit::h_flex()
+    let detail = kit::measure::width(window, Type::Small, &summary) + XS;
+    // Always keep the source and action together. On a narrow draft the list
+    // of things to carry gets its own line instead of squeezing out the title.
+    let below = !summary.is_empty() && width < fixed + detail + L * 6.;
+    let room = width - fixed - detail - kit::measure::width(window, Type::Body, &label) - XS;
+    let preview = (!last.preview.is_empty() && room >= Density::Read.control()).then(|| {
+        kit::text::one_line(Type::Small, c.muted, format!("— {}", last.preview))
+            .max_w(READER_MEASURE.min(room))
+            .flex_shrink_1()
+            .min_w_0()
+            .overflow_hidden()
+    });
+    let mut parts = (!summary.is_empty()).then(|| kit::secondary_text(summary));
+    let row = kit::h_flex()
         .gap(XS)
         .min_w_0()
-        .children((!comparing).then(|| kit::secondary_text("Last time:").flex_none()))
-        .children(link)
+        .child(kit::secondary_text("Last time:").flex_none())
+        .child(link)
         .children(preview)
-        .children(carry.map(|carry| {
-            div()
-                .flex_none()
-                .pl(if comparing { px(0.) } else { L - XS })
-                .child(carry)
-        }))
-        .into_any_element()
+        .children(carry.map(|carry| div().flex_none().pl(L - XS).child(carry)))
+        .children(if below { None } else { parts.take() });
+    kit::v_flex().child(row).children(parts).into_any_element()
 }
 
 /// The open note's file went from the folder while its words are still here: the same header
@@ -718,7 +759,7 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .children(name.map(|name| kit::text(Type::Title, c.text, name)))
         .children(status);
     let has_draft = root.app.sessions.gv_has_draft();
-    let editor = has_draft.then(|| super::note::render(root, NoteView::Page, window, cx));
+    let editor = has_draft.then(|| super::note::render(root, NoteView::Page, false, window, cx));
     let lines = if has_draft {
         root.app.sessions.gv_draft_footer(false)
     } else {

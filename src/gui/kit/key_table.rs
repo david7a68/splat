@@ -319,23 +319,29 @@ pub struct Section {
 }
 
 impl Section {
+    /// Add a shared shortcut to an existing group with the same context.
+    pub(crate) fn push<A>(&mut self, row: &KeyRow<A>) {
+        self.lines.push(Line {
+            keys: row.keys(),
+            words: row.words,
+            chords: row.chords,
+        });
+    }
+
     /// A table whose rows act whenever its page (or the app) is shown.
     pub fn new<A>(heading: &'static str, rows: &[KeyRow<A>]) -> Self {
-        Self {
+        let mut section = Self {
             heading,
             mode: None,
             field: false,
-            lines: rows
-                .iter()
-                .map(|row| Line {
-                    keys: row.keys(),
-                    words: row.words,
-                    chords: row.chords,
-                })
-                .collect(),
+            lines: Vec::with_capacity(rows.len()),
             note: None,
             orders: &[],
+        };
+        for row in rows {
+            section.push(row);
         }
+        section
     }
 
     /// The app's table: its rows of `chords` are the order of every press of them. Escape:

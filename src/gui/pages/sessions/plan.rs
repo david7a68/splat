@@ -79,7 +79,7 @@ enum RowKind {
 impl Probe {
     /// A row counts at its closed height. Reading a Log must not hide the scenes.
     fn fold(&self) -> Option<(f32, f32, f32)> {
-        let viewport = f32::from(self.available? * SHARE - self.header?);
+        let viewport = f32::from(self.available? - self.header?);
         let (mut closed, mut scenes) = (0.0, 0.0);
         for (at, row) in self.rows.iter().enumerate() {
             let (kind, height) = (*row)?;
@@ -106,10 +106,10 @@ fn probe(
 /// Room above the draft, before the content cap. Folding always uses
 /// the usual split, even when the DM opens details or asks for more writing room.
 pub(super) const SHARE: f32 = 0.62;
-pub(super) fn available(state: &State) -> impl IntoElement + use<> {
+pub(super) fn available(state: &State, share: f32) -> impl IntoElement + use<> {
     let probes = state.probes.clone();
     kit::on_prepaint(move |bounds, _, _| {
-        probes.borrow_mut().now.available = Some(bounds.size.height)
+        probes.borrow_mut().now.available = Some(bounds.size.height * share)
     })
 }
 
@@ -224,6 +224,7 @@ fn on(
 pub(super) fn render(
     root: &mut SplatRoot,
     carry: bool,
+    beside: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
@@ -363,6 +364,7 @@ pub(super) fn render(
         },
         root,
         Measures {
+            beside,
             probes: &probes,
             scroll: &scroll,
             width: last.width,
@@ -382,7 +384,7 @@ fn plan_scope() -> kit::UndoScope {
     kit::UndoScope::new("session-plan")
 }
 
-/// The plan's pane: its body, and its message footer under a rule when it has lines. With
+/// The plan's pane: its body and its message footer. The last row carries the rule. With
 /// `probes`, the plan's rows wrote their measures this frame (the fold's probe draws last).
 fn pane(
     body: AnyElement,
@@ -400,12 +402,14 @@ fn pane(
             }
         })
     });
-    let footer = footer::section(footer).map(|section| match probes {
-        Some(probes) => probed(section.flex_none(), probes, |probe, bounds| {
-            probe.footer = bounds.size.height;
-        }),
-        None => section.into_any_element(),
-    });
+    let footer = (!footer.is_empty())
+        .then(|| kit::v_flex().gap(S).pt(S).children(footer))
+        .map(|section| match probes {
+            Some(probes) => probed(section.flex_none(), probes, |probe, bounds| {
+                probe.footer = bounds.size.height;
+            }),
+            None => section.into_any_element(),
+        });
     plan_scope()
         .surface(div())
         .flex()
@@ -419,6 +423,7 @@ fn pane(
 
 /// Where the rows write their measures, the plan's scroll, and the rows' width as last measured.
 struct Measures<'a> {
+    beside: bool,
     probes: &'a Rc<RefCell<Probes>>,
     scroll: &'a ScrollHandle,
     width: Option<Pixels>,
@@ -436,7 +441,7 @@ fn body(
     let mut travel = travel_block(root, window, cx);
     let mut fight = fight_block(root, measures.width, window, cx);
     let probes = measures.probes;
-    let split = root.app.sessions.gv_event_open().then(|| {
+    let split = (!measures.beside && root.app.sessions.gv_event_open()).then(|| {
         let more = root.pages.sessions.plan.more_note;
         let label = if more {
             "More plan space"
@@ -449,13 +454,16 @@ fn body(
                 root.pages.sessions.plan.more_note = !more
             }))
     });
-    let heading = kit::h_flex()
-        .justify_between()
-        .child(plan_heading(&view, cx))
-        .children(split);
+    let heading = view.fold.map(|fold| scene_fold(fold, cx));
     let empty = strip.empty;
     let rests = std::mem::take(&mut strip.rests);
-    let strip = add_strip(&view, strip, cx);
+    // Share the Add row when possible. A dedicated row for one height
+    // control used to scroll the first day out of a short travel plan.
+    let strip = kit::wrapping_row()
+        .gap_x(S)
+        .justify_between()
+        .child(add_strip(&view, strip, cx))
+        .children(split);
     let primary_free = std::cell::Cell::new(view.primary_free);
     let mut rows: Vec<AnyElement> = Vec::new();
     // The reveal after an add or an act: the row after its target, or the target when it is
@@ -537,7 +545,7 @@ fn body(
         .scene_field
         .map(|words| scene_field(words, view.scene_focus, view.scene_link_error, cx));
     let header = probed(
-        kit::v_flex().child(heading).child(strip).children(rests),
+        kit::v_flex().children(heading).child(strip).children(rests),
         probes,
         |probe, bounds| probe.header = Some(bounds.size.height),
     );
@@ -566,20 +574,12 @@ fn body(
         .into_any_element()
 }
 
-/// `Plan 3`, and `N scenes` in the room after it while the scenes fold or the DM opened them:
-/// the section caret and a link that opens the folded scenes in place and closes them again.
-fn plan_heading(view: &PlanView, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// Only the scenes have a second fold. The toolbar owns the plan heading and its count.
+fn scene_fold((count, folded): (usize, bool), cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    let heading = kit::h_flex()
-        .min_h(Density::Read.control())
-        .child(kit::label(view.heading, view.count));
-    let Some((count, folded)) = view.fold else {
-        return heading.into_any_element();
-    };
     let words = crate::design::count(count, "scene", "scenes");
     kit::h_flex()
         .gap(L)
-        .child(heading)
         .child(
             kit::h_flex()
                 .gap(XS)
@@ -646,8 +646,7 @@ fn add_strip(
     };
     for rest in Rest::BOTH {
         rests = rests.item(
-            kit::MenuItem::new(rest.plan_label())
-                .icon(rest.icon())
+            choice(rest, rest.plan_label(), "Reminder in the plan")
                 .on_click(on(cx, PlanAct::PlanRest(rest.title()))),
         );
     }
@@ -897,6 +896,14 @@ impl kit::PickerSource<AddView> for AddChoices {
 
     fn revision(&self, view: &AddView) -> Self::Revision {
         view.names.as_ref().map(|names| names.revision())
+    }
+
+    fn row_icon(&self) -> Option<&'static str> {
+        Some(if self.group {
+            icons::GROUP
+        } else {
+            icons::ENCOUNTERS
+        })
     }
 
     fn find(&self, view: &AddView, words: &str) -> Self::Matches {
@@ -1644,7 +1651,7 @@ fn fight_row(
         format!("plan-fight-open-{path}-{position}"),
         row.name.clone(),
         row.open,
-        PlanAct::TogglePlanned(path.clone()),
+        PlanAct::TogglePlanned(position, path.clone()),
         cx,
     );
     // The roster and the difficulty as one line that wraps between words, its word strong
@@ -1807,10 +1814,10 @@ fn group_row(
         refused,
     } = row;
     let title = row_title(
-        format!("plan-group-{path}"),
+        format!("plan-group-{path}-{position}"),
         name.clone(),
         members.is_some(),
-        PlanAct::TogglePlanned(path.clone()),
+        PlanAct::TogglePlanned(position, path.clone()),
         cx,
     );
     let details = members.map(|members| {
@@ -2076,6 +2083,7 @@ fn scene_field(
         .child(field)
         .child(link)
         .children(link_error.map(|error| kit::Message::new(kit::Tone::Error, error).small()))
+        .children(blocked.map(kit::secondary_text))
         .child(
             kit::flex_row()
                 .gap(S)

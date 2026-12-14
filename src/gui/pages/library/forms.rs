@@ -5,7 +5,7 @@ use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div,
+    Styled, Window, div, prelude::FluentBuilder,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,6 +59,8 @@ pub(super) fn active(
     Some(div().pl(S).child(form).into_any_element())
 }
 
+pub(super) const NEW_ENTRY: &str = "NewLibraryEntry";
+
 /// The New entry form.
 fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let view = {
@@ -68,25 +70,35 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     let Some(view) = view else {
         return div().into_any_element();
     };
+    let blocker = root.app.library.edit_blocker();
+    let reason = blocker
+        .clone()
+        .or_else(|| view.creation.reason().map(str::to_owned));
     let focus_name = root.app.library.take_focus_new_name();
     let folder = folder_field(root, &view.folder, window, cx);
     let create = kit::Button::primary("library-create-entry", "Create entry")
-        .blocked(view.creation.reason())
+        .key_when("Ctrl+S", root.pages.save.form() == Some(NEW_ENTRY))
+        .blocked(reason.clone())
         .on_click(kit::clicked(cx, |root| {
             let app = &mut root.app;
             app.library.create_entry(&app.campaigns);
         }));
     let cancel_label = if root.app.library.entry_draft() {
-        "Discard draft"
+        if view.name.trim().is_empty() {
+            "Discard new entry".to_owned()
+        } else {
+            format!("Discard “{}”", view.name.trim())
+        }
     } else {
-        "Cancel"
+        "Cancel".to_owned()
     };
     let cancel = kit::Button::quiet("library-new-cancel", cancel_label)
         .line_start()
         .on_click(kit::clicked(cx, |root| {
-            root.app.library.close_new_entry();
+            root.app.library.discard_new_entry(&root.app.campaigns);
         }));
     kit::v_flex()
+        .key_context(super::super::save::scope(NEW_ENTRY))
         .w_full()
         .max_w(FORM_WIDTH)
         .child(kit::heading(kit::Heading::Panel("New entry"), true))
@@ -144,18 +156,27 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
                 }),
             )
         }))
+        .children(
+            view.whole
+                .then(|| kit::help("The campaign already includes every entry in this package.")),
+        )
         .child(
             kit::field(
                 "Folder",
-                Some(SharedString::new_static(
-                    "Choose a folder or type a new one. Splat creates it with the entry.",
-                )),
+                Some(SharedString::new_static(FOLDER_HELP)),
                 None,
                 folder,
             )
             .pb(XS),
         )
-        .children(view.creation.reason().map(kit::help))
+        .children(reason.map(kit::help))
+        .when(blocker.is_some(), |form| {
+            form.child(
+                kit::Button::quiet("library-return-to-editor", "Return to editor")
+                    .line_start()
+                    .on_click(kit::clicked(cx, |root| root.app.library.refocus_draft())),
+            )
+        })
         .children(view.creation.preview().map(|(_, relative, destination)| {
             let words = format!("Will create {destination}/{relative}");
             kit::text::path_line(Type::Small, colors().muted, words.clone())
@@ -165,6 +186,9 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         .child(kit::button::form_actions(cancel, create).pt(L))
         .into_any_element()
 }
+
+pub(super) const FOLDER_HELP: &str =
+    "Choose a folder or type a new one. Splat creates it with the entry.";
 
 /// The New entry folder field (`folder_combo` over the destination's folders and the kind's).
 fn folder_field(
@@ -270,14 +294,13 @@ pub(super) fn folder_combo(
             );
         }
     }
-    kit::TextField::new(id, value.to_owned())
+    let field = kit::TextField::new(id, value.to_owned())
         .name("Folder")
         .placeholder("Main folder")
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             set(root, words);
-        }))
-        .trailing(suggestions)
-        .into_any_element()
+        }));
+    suggestions.in_field(field).into_any_element()
 }
 
 /// Manage packages: add a package folder (or register a copy), make a new package, and the
@@ -296,8 +319,7 @@ fn package_form(
     let mut form = kit::v_flex()
         .w_full()
         .max_w(FORM_WIDTH)
-        .child(kit::gap(L))
-        .child(kit::text(Type::Heading, c.text, "Manage packages"))
+        .child(kit::heading(kit::Heading::Panel("Manage packages"), true))
         // Where the DM first meets the word: what a package is.
         .child(kit::help(crate::library::presentation::PACKAGE_MEANS))
         .child(kit::group_heading("Add a package folder", 0, false))
@@ -310,6 +332,18 @@ fn package_form(
                     div().flex_1().min_w_0().child(
                         kit::TextField::new("library-package-folder", view.path.clone())
                             .name("Package folder")
+                            .on_enter(super::act(cx, |root, _, cx| {
+                                let app = &mut root.app;
+                                if app
+                                    .library
+                                    .package_form_view(&app.campaigns)
+                                    .add_blocked
+                                    .is_none()
+                                {
+                                    app.library.add_package_folder(&mut app.campaigns);
+                                }
+                                cx.notify();
+                            }))
                             .on_change(kit::on_edit(cx, |root, words: &str| {
                                 root.app.library.set_package_path(words);
                             })),
@@ -324,7 +358,17 @@ fn package_form(
                 ),
         )
         .child(package_actions(
-            None,
+            (!view.path.is_empty() && !view.copy.as_ref().is_some_and(|copy| copy.naming)).then(
+                || {
+                    kit::Button::quiet("library-clear-path", "Clear folder")
+                        .density(Density::Read)
+                        .line_start()
+                        .on_click(kit::clicked(cx, |root| {
+                            root.app.library.set_package_path("")
+                        }))
+                        .into_any_element()
+                },
+            ),
             kit::Button::secondary("library-add-folder", "Add folder")
                 .blocked(view.add_blocked.clone())
                 .on_click(kit::clicked(cx, |root| {
@@ -334,6 +378,7 @@ fn package_form(
             view.add_blocked.clone(),
         ));
     if let Some(copy) = &view.copy {
+        form = form.child(kit::gap(L));
         let warning = kit::Message::new(kit::Tone::Warning, copy.warning.clone());
         if copy.naming {
             form = form
@@ -363,6 +408,20 @@ fn package_form(
                         div().flex_1().min_w_0().child(
                             kit::TextField::new("library-copy-name", copy.name.clone())
                                 .name("New package name")
+                                .on_enter(super::act(cx, |root, _, cx| {
+                                    let app = &mut root.app;
+                                    if app
+                                        .library
+                                        .package_form_view(&app.campaigns)
+                                        .copy
+                                        .is_some_and(|copy| {
+                                            copy.naming && copy.register_blocked.is_none()
+                                        })
+                                    {
+                                        app.library.register_copied_package(&mut app.campaigns);
+                                    }
+                                    cx.notify();
+                                }))
                                 .on_change(kit::on_edit(cx, |root, words: &str| {
                                     root.app.library.set_copy_name(words);
                                 })),
@@ -418,6 +477,19 @@ fn package_form(
                 kit::TextField::new("library-package-name", view.name.clone())
                     .focus(focus_name)
                     .name("Name")
+                    .on_enter(super::act(cx, |root, _, cx| {
+                        let app = &mut root.app;
+                        if app
+                            .library
+                            .package_form_view(&app.campaigns)
+                            .creation
+                            .reason()
+                            .is_none()
+                        {
+                            app.library.create_package(&mut app.campaigns);
+                        }
+                        cx.notify();
+                    }))
                     .on_change(kit::on_edit(cx, |root, words: &str| {
                         root.app.library.set_package_name(words);
                     })),
@@ -442,6 +514,19 @@ fn package_form(
                         div().flex_1().min_w_0().child(
                             kit::TextField::new("library-package-parent", view.folder.clone())
                                 .name("Parent folder")
+                                .on_enter(super::act(cx, |root, _, cx| {
+                                    let app = &mut root.app;
+                                    if app
+                                        .library
+                                        .package_form_view(&app.campaigns)
+                                        .creation
+                                        .reason()
+                                        .is_none()
+                                    {
+                                        app.library.create_package(&mut app.campaigns);
+                                    }
+                                    cx.notify();
+                                }))
                                 .on_change(kit::on_edit(cx, |root, words: &str| {
                                     let app = &mut root.app;
                                     app.library.set_package_folder(words, &app.campaigns);

@@ -123,6 +123,7 @@ impl EntryText {
         };
         let summary = reading
             .as_ref()
+            .filter(|reading| !reading.summary.trim().is_empty())
             .map(|reading| SharedString::from(reading.summary.clone()));
         let document = entry.map(NoteFile::of);
         let rolls = match (source.folder, &document) {

@@ -15,9 +15,9 @@ Splat keeps a search index in its user cache, outside the campaign and package
 folders. You can delete the index with Splat closed. Splat builds it again from
 the Markdown files when you open the app.
 
-The built-in D&D 2024 SRD is read-only. At the end of an entry, open **What
-Splat applies** to see whether Splat applies the entry and the data it reads,
-and **Source and identifiers** for where it comes from. Use **Edit** to work
+The built-in D&D 2024 SRD is read-only. At the end of an entry, open **Automatic
+and manual rules** to see which rules you must apply by hand. Open **File and source**
+to see where the entry comes from. Use **Edit** to work
 on local entries or **Source** to read the Markdown of a built-in entry.
 [Built-in SRD source package](srd-import.md)
 

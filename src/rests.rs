@@ -57,8 +57,8 @@ impl Rest {
 
     pub(crate) fn record_label(self) -> &'static str {
         match self {
-            Self::Short => "Record short rest",
-            Self::Long => "Record long rest",
+            Self::Short => "Add short rest to Timeline",
+            Self::Long => "Add long rest to Timeline",
         }
     }
 
@@ -383,7 +383,6 @@ impl Rests {
                     whose_sheets(&ask.who, &names)
                 );
                 if ask.who == Who::Party {
-                    words.push_str(&format!(" Send to {}.", names_list(&names)));
                     let mut skipped = held
                         .iter()
                         .map(|sheet| sheet.name.clone())
@@ -886,8 +885,10 @@ impl crate::Splat {
         if let Some(event) = book.event_mut(&id) {
             event.title = event.kind.word().to_owned();
         }
+        let ticket = book.record_added(&id)?;
+        self.sessions.complete_rest(played, rest.title());
         Some(Added {
-            ticket: book.record_added(&id)?,
+            ticket,
             restores: rest == Rest::Long,
             to: self.sessions.added_to_name(Some(played)),
             stands: true,

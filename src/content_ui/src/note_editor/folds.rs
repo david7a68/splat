@@ -1,6 +1,5 @@
-//! Heading folds: the sections of a note the DM folded away while the note is open. The note's
-//! draft owns them (`FoldOwner`, in its `Versions`), and gives the owner to every view in its
-//! snapshot, so each view of the note asks the same one, and the folds go with the draft.
+//! Heading folds: the sections of a note the DM folded away while the note is open.
+//! Each view tracks its own folds against the same draft's words and change log.
 //! Nothing here is saved.
 //!
 //! A fold has one resolved form: its heading's line and the words under it, in bytes of the
@@ -12,6 +11,7 @@
 //! words only when the words come whole (an outside change, a reload), and then holds only with
 //! the bytes it hid. So no path hides words that changed, or other words than the DM folded.
 use super::history::{BodyRevision, Change, Snapshot};
+use crate::design::memo::{Revised, Revision};
 use crate::note_draft::headings::Headings;
 use std::collections::HashMap;
 use std::hash::{Hash as _, Hasher as _};
@@ -256,10 +256,19 @@ impl NoteFolds {
     /// another one it hides. A fold whose heading the view does not draw hides nothing there:
     /// a view never hides words it gives no way to open.
     pub fn hidden(&self, window: &Range<usize>) -> Vec<&Fold> {
+        self.hidden_except(window, None)
+    }
+
+    /// Reveal just the path to the current match. A previously hidden sibling
+    /// remains folded even while its parent is temporarily visible.
+    pub fn hidden_except(&self, window: &Range<usize>, reveal: Option<usize>) -> Vec<&Fold> {
         let mut hidden: Vec<&Fold> = Vec::new();
         let mut until = 0;
         for fold in &self.folds {
-            if fold.line.start < until || !fold.drawn_in(window) {
+            if fold.line.start < until
+                || !fold.drawn_in(window)
+                || reveal.is_some_and(|at| fold.body.contains(&at))
+            {
                 continue;
             }
             until = fold.body.end;
@@ -302,20 +311,37 @@ impl NoteFolds {
     }
 }
 
-/// A note's one owner of its heading folds (`NoteFolds`): its draft keeps it (`Versions`), and
-/// each snapshot of the draft gives it to the views. Clones are the same owner.
-#[derive(Clone, Debug, Default)]
-pub struct FoldOwner(Arc<Mutex<NoteFolds>>);
+/// A set of heading folds (`NoteFolds`). Clones are the same owner.
+#[derive(Clone, Debug)]
+pub struct FoldOwner {
+    scope: Revision,
+    folds: Arc<Mutex<NoteFolds>>,
+}
+
+impl Default for FoldOwner {
+    fn default() -> Self {
+        Self {
+            scope: Revised::new(()).revision(),
+            folds: Arc::default(),
+        }
+    }
+}
 
 impl FoldOwner {
+    /// Stable through edits and reloads. A separate copy of the note starts
+    /// another scope even if it has the same body revision.
+    pub fn scope(&self) -> Revision {
+        self.scope
+    }
+
     /// What `read` answers from the folds now.
     pub fn read<R>(&self, read: impl FnOnce(&NoteFolds) -> R) -> R {
-        read(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        read(&self.folds.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// A change of the folds.
     pub fn update<R>(&self, update: impl FnOnce(&mut NoteFolds) -> R) -> R {
-        update(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        update(&mut self.folds.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -524,6 +550,17 @@ mod tests {
                     .collect()
             };
             assert_eq!(hidden(all(NOTE)), ["## Clues"]);
+            let first_match = NOTE.find("A ford.").unwrap();
+            let nested_match = NOTE.find("Ropes.").unwrap();
+            let leaf = folds.hidden_except(&all(NOTE), Some(first_match));
+            assert_eq!(leaf.len(), 1);
+            assert_eq!(leaf[0].line.start, detail);
+            assert!(
+                folds
+                    .hidden_except(&all(NOTE), Some(nested_match))
+                    .is_empty()
+            );
+            assert_eq!(hidden(all(NOTE)), ["## Clues"], "Find is temporary");
             let body = folds.folds()[0].body.clone();
             assert_eq!(hidden(body.clone()), ["### Detail"]);
             assert!(hidden(body.start..detail + 3).is_empty());
@@ -535,6 +572,8 @@ mod tests {
         let now = follow(&versions, &words);
         assert!(folds.update(|folds| folds.fold(&now, first)));
         let copy = versions.copy_as_new();
+        assert_eq!(folds.scope(), now.folds.scope());
+        assert_ne!(folds.scope(), copy.snapshot(&words).folds.scope());
         assert!(
             copy.snapshot(&words)
                 .folds

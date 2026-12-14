@@ -26,6 +26,7 @@ fn picker(
         cx,
     )
     .title()
+    .choices_width(crate::gui::theme::READER_MEASURE)
     .placeholder("Choose a session")
     .search_name("Find a session")
     .shortcut("Ctrl+Shift+O")
@@ -35,9 +36,10 @@ fn picker(
             .gv_locked()
             .then_some(super::SWITCH_BLOCKED),
     )
-    .on_pick(|root, pick, _, cx| {
+    .on_search_pick(|root, pick, query, _, cx| {
         if let kit::Pick::Row(id) = pick {
             super::choose_draft(root, id);
+            root.app.sessions.gv_show_match(id, query);
             cx.notify();
         }
         kit::Answer::Took
@@ -78,7 +80,7 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
                     if root.app.sessions.gv_selected() == Some(id)
                         && root.app.sessions.switch_play(id)
                     {
-                        root.show_page(crate::Page::Screen, cx);
+                        planner::enter_screen(root, id, cx);
                     }
                 })),
         );
@@ -114,6 +116,7 @@ pub(super) fn render(
     let templates = sessions.gv_templates_shown();
     let form = sessions.gv_form_heading();
     let editing = !templates && sessions.gv_editing_details();
+    let title_edit = editing && !sessions.gv_date_only();
     let locked = sessions.gv_locked();
     let browsing = !templates
         && !folder_missing
@@ -125,8 +128,10 @@ pub(super) fn render(
         .map(|note| (note.id, label(note)));
     let id = selected.as_ref().map(|(id, _)| *id);
     let can_play = browsing && sessions.gv_has_draft();
+    // Keep the action menu with Record when Lookup narrows the header.
+    let compact = width < crate::gui::theme::PANEL_MIN_WIDTH * 2.;
 
-    let new = (browsing && !editing).then(|| {
+    let new = (browsing && !title_edit).then(|| {
         kit::Button::quiet("session-new", "New")
             .opens_form()
             .icon(icons::ADD)
@@ -148,6 +153,7 @@ pub(super) fn render(
     if !templates {
         actions.push(
             kit::Button::quiet("session-templates", "Templates")
+                .when(compact, |button| button.compact())
                 .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_show_templates();
                 }))
@@ -157,6 +163,7 @@ pub(super) fn render(
     if sessions.party_hidden {
         actions.push(
             kit::Button::quiet("session-show-party", "Show party")
+                .when(compact, |button| button.compact())
                 .icon(icons::PARTY)
                 .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.party_bar = Some(true);
@@ -177,7 +184,11 @@ pub(super) fn render(
         return kit::page_header("Templates", context, actions).into_any_element();
     }
     if let Some(id) = id.filter(|_| can_play) {
-        actions.push(planner::play_button(root, id, cx).into_any_element());
+        actions.push(
+            planner::play_button(root, id, cx)
+                .when(compact, |button| button.compact())
+                .into_any_element(),
+        );
     }
     actions.extend(record);
     let editable = id.filter(|_| browsing);
@@ -185,7 +196,7 @@ pub(super) fn render(
         actions.push(action_menu(root, id, cx).into_any_element());
     }
 
-    let title = if editing {
+    let title = if title_edit {
         super::form::fields(root, cx)
     } else if browsing {
         picker(root, selected, cx)
@@ -202,7 +213,7 @@ pub(super) fn render(
         .max_w(width)
         .flex_none()
         .justify_end()
-        .gap(S)
+        .gap(if compact { XS } else { S })
         .children(actions);
     let heading = kit::h_flex()
         .min_h(Density::Glance.control())
@@ -211,10 +222,10 @@ pub(super) fn render(
         .child(
             div()
                 .min_w_0()
-                .when(editing, |slot| slot.flex_1())
+                .when(title_edit, |slot| slot.flex_1())
                 .child(title),
         )
-        .children(editable.filter(|_| !editing).map(|_| {
+        .children(editable.filter(|_| !title_edit).map(|_| {
             kit::IconButton::new("session-rename", icons::EDIT, "Rename session")
                 .hint("Edit title and number")
                 .blocked(locked.then_some(super::SWITCH_BLOCKED))
@@ -223,12 +234,14 @@ pub(super) fn render(
         .children(new);
     let row = kit::wrapping_row()
         .min_h(Density::Scan.control())
-        .justify_end()
         .gap_x(S)
         .child(
             heading
-                .flex_1()
-                .min_w(crate::gui::theme::PANEL_MIN_WIDTH.min(width)),
+                .when(title_edit, |line| {
+                    line.flex_1()
+                        .min_w(crate::gui::theme::PANEL_MIN_WIDTH.min(width))
+                })
+                .max_w(width),
         )
         .child(actions);
     kit::v_flex()

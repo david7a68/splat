@@ -50,6 +50,8 @@ pub struct State {
     pub(crate) asked: kit::markdown::PaneJump<crate::library::model::Reading>,
     /// The reader's find in the entry it shows, in Read (`kit::find`).
     pub(crate) find: kit::FindHandle,
+    /// Enter can hand the next Find to this entry while typing still edits the search.
+    find_after_open: Option<crate::library::model::Reading>,
     /// The entry list's keys as it last drew (`list::entry_keys`): a list key heard on the page
     /// area goes to them (`list_key`).
     pub(super) entry_keys: Option<kit::Keys<SplatRoot>>,
@@ -106,12 +108,19 @@ pub(super) fn new_item(root: &mut SplatRoot) {
 /// The Library's keys as the Keys panel shows them.
 pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     // Heard on the page area, and handed to the entry list (`list_key`); while the list has
-    // the keyboard it takes them itself, as every list does ("In a list").
-    vec![kit::key_table::Section::in_mode(
+    // the keyboard it takes them itself, as every list does.
+    let mut list = kit::key_table::Section::in_mode(
         "In the Library list",
         "nothing else on the page has the keyboard",
         kit::ListCommand::ROWS,
-    )]
+    );
+    for menu in kit::ROW_KEYS
+        .iter()
+        .filter(|row| matches!(row.action, kit::RowAction::Menu))
+    {
+        list.push(menu);
+    }
+    vec![list]
 }
 
 /// The entry the page shows in its reader, from the Library's state (`pages::end_heading_asks`):
@@ -163,10 +172,12 @@ pub(crate) fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> f
 }
 
 const SECTIONS_WIDTH: f32 = 900.;
-const COMPARISON_WIDTH: f32 = 700.;
+// At 960 with Lookup open the source editor alone gets 444 px.
+// Showing the list beside it at 1200 must not shrink that editor.
+const READER_MIN: f32 = 448.;
 
-/// Keep the two readers side by side. At the default window size, taking the
-/// panel's minimum leaves enough room for the section list to stay in place.
+/// Keep the two readers side by side. Give the Library room for its
+/// sections when Lookup can keep at least its minimum width.
 pub(crate) fn lookup_width(root: &SplatRoot, room: gpui::Pixels) -> Option<gpui::Pixels> {
     (root.app.page == Page::Library).then(|| {
         let available = room - theme::M * 2. - px(SECTIONS_WIDTH);
@@ -290,7 +301,15 @@ fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> 
 /// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): the open draft.
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     let app = &mut root.app;
-    app.library.save(&app.campaigns);
+    match app.library.forms() {
+        (false, true) if root.pages.save.form() == Some(forms::NEW_ENTRY) => {
+            app.library.create_entry(&app.campaigns);
+        }
+        (false, false) => {
+            app.library.save(&app.campaigns);
+        }
+        _ => {}
+    }
 }
 
 /// Escape on the page: a form takes it (it closes); else the root's Escape.
@@ -348,10 +367,7 @@ fn body(
     if library.empty_scope() {
         return list::empty_scope(root, width, window, cx);
     }
-    let before_panel = width + f32::from(root.side_width(window, cx).unwrap_or_default());
-    let compact = before_panel < SECTIONS_WIDTH
-        || width < COMPARISON_WIDTH
-        || root.app.library.disk_changed();
+    let compact = width < SECTIONS_WIDTH || root.app.library.disk_changed();
     let lane = theme::SCROLL_BAR_WIDTH;
     let sections_width = f32::from(px(166.0) + lane + theme::S);
     // The list takes a share of the room the sections column leaves (`entries_column`).
@@ -362,14 +378,25 @@ fn body(
     };
     // A narrow comparison still needs a usable entry beside the two lists.
     // Do not write these temporary limits back to the DM's saved splitters.
-    let list_min = if rest < 480. { 192. } else { 220. };
-    let list_width = (rest * 0.38).clamp(list_min, 420.0);
+    let list_min = 220.;
+    let reader_min = if root.side_width(window, cx).is_some() {
+        READER_MIN + f32::from(theme::L)
+    } else {
+        260.
+    }
+    .min(rest - list_min);
+    let two_columns = reader::measure() + theme::L;
+    let list_limit = (rest - f32::from(two_columns)).clamp(420., 560.);
+    let list_width = (rest * 0.38)
+        .clamp(list_min, list_limit)
+        .min(rest - reader_min);
     let sections_max = if compact {
         0.
     } else {
-        (width - list_width - 260.).clamp(sections_width, f32::from(px(280.) + lane + theme::S))
+        (width - list_width - reader_min)
+            .clamp(sections_width, f32::from(px(280.) + lane + theme::S))
     };
-    let list_max = (width - sections_max - 260.).clamp(list_min, 560.);
+    let list_max = (width - sections_max - reader_min).clamp(list_min, 560.);
     let list = {
         let app = &mut root.app;
         app.library
@@ -417,6 +444,8 @@ fn body(
             )
             .saved(kit::edge::ENTRIES);
     }
+    // The splitter group always has the full page width. Constrain only the
+    // reader so opening a wide table cannot resize the other two columns.
     columns.rest(reader).into_any_element()
 }
 

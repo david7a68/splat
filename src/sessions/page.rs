@@ -111,7 +111,7 @@ crate::create_reasons! {
 
 /// Why `form` cannot be made now, judged on its words and on the templates the page lists.
 fn form_reason(form: &Form, templates: &[Template]) -> Option<FormReason> {
-    if form.number.trim().parse::<u32>().is_err() {
+    if form.session_number().is_none() {
         return Some(FormReason::Number);
     }
     // A date's order is how Splat tells an old session from tonight's.
@@ -455,6 +455,8 @@ struct UnsentForms<'a> {
 struct Form {
     /// The file and details the DM saw, even if the folder is read again before Save.
     editing: Option<Note>,
+    #[serde(skip)]
+    date_only: bool,
     number: String,
     title: String,
     date: String,
@@ -466,6 +468,10 @@ struct Form {
 }
 
 impl Form {
+    fn session_number(&self) -> Option<u32> {
+        self.number.trim().parse().ok()
+    }
+
     /// What the DM types or chooses in it: number, title, date and template.
     fn words(&self) -> [&str; 4] {
         [&self.number, &self.title, &self.date, &self.template]
@@ -1033,7 +1039,7 @@ impl DeleteAsk {
         self.bin.is_trash()
     }
 
-    /// What stays, in words: `These stay: 2 fights, 3 Timeline events and 1 recording.`
+    /// What stays, in words: `Its 2 fights, 3 Timeline events and 1 recording stay.`
     pub fn stays(&self) -> String {
         let parts: Vec<String> = [
             (self.fights, "fight", "fights"),
@@ -1046,8 +1052,11 @@ impl DeleteAsk {
         .collect();
         match parts.as_slice() {
             [] => String::new(),
-            [one] => format!("This stays: {one}."),
-            [rest @ .., last] => format!("These stay: {} and {last}.", rest.join(", ")),
+            [one] if self.fights + self.events + self.recordings == 1 => {
+                format!("Its {one} stays.")
+            }
+            [one] => format!("Its {one} stay."),
+            [rest @ .., last] => format!("Its {} and {last} stay.", rest.join(", ")),
         }
     }
 }
@@ -1102,7 +1111,7 @@ pub struct Sessions {
     /// The event open in place in the plan.
     open_event: Option<String>,
     reveal_event: bool,
-    open_planned: Option<String>,
+    open_planned: std::collections::HashMap<Uuid, (usize, String)>,
     show_fight_log: bool,
     /// One link or summary change per note. Drawing a plan reads only that session's result.
     note_changes: std::collections::HashMap<
@@ -1188,7 +1197,7 @@ pub struct Sessions {
     templates_list_only: bool,
     /// Prefer today's session to a higher-numbered future plan. Computed on a folder change.
     today_note: Option<Uuid>,
-    /// The Timeline picker can override the destination of its next manual entry only.
+    /// The destination of manual entries for this visit to Timeline.
     next_event: Option<Option<Uuid>>,
     /// The session in play, or a suggestion while preparing.
     events_to: EventTarget,
@@ -1203,6 +1212,8 @@ pub struct Sessions {
     /// Changed forms hidden by navigation, keyed by the session being edited
     /// (or None for New session). Only Cancel or a successful save ends one.
     other_forms: Vec<Form>,
+    /// Only the toolbar needs the set of sessions with an unfinished date.
+    parked_dates: std::cell::OnceCell<std::collections::HashSet<Uuid>>,
     /// Each form's last Cancel. The footer looks up only the displayed
     /// session's details and this folder's New session.
     discarded_forms: std::collections::HashMap<
@@ -1273,6 +1284,9 @@ pub struct Sessions {
     /// them: the only source of what a job may replace.
     confirm_again: Option<processing::Replace>,
     pub notes_open: bool,
+    /// A quick note can temporarily borrow the shared draft from another
+    /// session. Restore that page on return unless another action chose a note.
+    before_panel: Option<Uuid>,
     focus_notes: Option<NoteLine>,
     /// Back to the note, with its caret where it was.
     refocus_note: bool,
@@ -1326,7 +1340,7 @@ pub struct Sessions {
     /// logic). Ctrl+S waits for it, as every shortcut does.
     pub modal: bool,
     pub wants_processing_settings: bool,
-    pub wants_processing_key: Option<crate::credentials::KeySlot>,
+    pub wants_processing_key: Option<crate::processing::settings::KeyTarget>,
     pub wants_recording_input: bool,
     /// The DM asked to see the session this is about.
     pub wants_sessions_page: bool,
@@ -2402,7 +2416,7 @@ impl Sessions {
                     && alert.kind == AlertKind::Stopped
                     && (settings.input_missing()
                         || alert.missing_input()
-                        || (self.live.is_none() && self.job.is_none()))
+                        || self.record_blocked(settings).is_none())
             })
             .or_else(|| {
                 if self
@@ -2577,7 +2591,7 @@ impl Sessions {
                 self.say_arrived(
                     Tone::Success,
                     format!(
-                        "“{label}” is processed. Read the result, and add the events you want to the timeline."
+                        "“{label}” is processed. Read the result, and add the events you want to the Timeline."
                     ),
                     Some(session),
                 );
@@ -2629,6 +2643,7 @@ impl Sessions {
         self.end_dropped();
         self.overwrites.clear();
         self.selected = None;
+        self.before_panel = None;
         self.template = None;
         self.gv_cancel_new_template();
         self.reading = None;
@@ -2642,7 +2657,8 @@ impl Sessions {
         self.note_changes.clear();
         self.scenes = plan::Scenes::default();
         self.other_scenes.clear();
-        self.other_forms.clear();
+        self.open_planned.clear();
+        self.parked_forms_mut().clear();
         self.other_template = None;
         self.rewards = plan::Rewards::default();
         // Their marks are the old campaign's: they end with its results (review of PR 629, P2).
@@ -2989,6 +3005,7 @@ impl Sessions {
     }
 
     pub fn select(&mut self, session: Option<Uuid>) {
+        self.before_panel = None;
         self.flush();
         // Words that could not be saved stay on screen, with the choice of what to do.
         if self.draft.as_ref().is_some_and(Draft::needs_attention) {
@@ -3331,17 +3348,17 @@ impl Sessions {
         }
         let note = self.gv_note_of(selected)?.clone();
         let Some(played) = current.and_then(|id| self.gv_note_of(id)) else {
-            return Some(crate::sentence!("New events have no session."));
+            return Some(crate::sentence!("Events from play have no session."));
         };
         let (open, destination) = session_warning_names(&note, played);
         Some(if note.number == played.number {
             crate::sentence!(
-                "You are editing {}. New events go to {}.",
+                "You are editing {}. Events from play go to {}.",
                 open,
                 destination
             )
         } else {
-            crate::sentence!("New events go to {}.", destination)
+            crate::sentence!("Events from play go to {}.", destination)
         })
     }
 
@@ -3358,7 +3375,7 @@ impl Sessions {
                 group
             ));
         }
-        Some(words)
+        (self.explicit_play().is_some() || self.run_open || self.recording()).then_some(words)
     }
 
     /// A fight can be open even when its event has no session.
@@ -3380,10 +3397,9 @@ impl Sessions {
         self.next_event.unwrap_or_else(|| self.gv_list_playing())
     }
 
-    pub fn take_timeline_destination(&mut self) -> Option<Uuid> {
-        self.next_event
-            .take()
-            .unwrap_or_else(|| self.gv_list_playing())
+    /// A manual destination belongs to one visit to Timeline.
+    pub fn follow_play_for_events(&mut self) {
+        self.next_event = None;
     }
 
     /// Each listed note's id, file (from the session folder, so two notes of one name in two
@@ -4219,11 +4235,16 @@ impl Sessions {
         })
     }
 
+    fn parked_forms_mut(&mut self) -> &mut Vec<Form> {
+        self.parked_dates.take();
+        &mut self.other_forms
+    }
+
     pub fn leave_form(&mut self) {
         if let Some(form) = self.form.take()
             && form.changed()
         {
-            self.other_forms.push(form);
+            self.parked_forms_mut().push(form);
         }
     }
 
@@ -4237,7 +4258,7 @@ impl Sessions {
                 .iter()
                 .position(|form| form.editing.as_ref().map(|note| note.id) == session)
         {
-            self.form = Some(self.other_forms.swap_remove(at));
+            self.form = Some(self.parked_forms_mut().swap_remove(at));
         }
         self.form.is_some()
     }
@@ -4272,7 +4293,10 @@ impl Sessions {
         };
         if let Ok((discarded, ())) = result.undo_by(ticket, |_| Ok::<(), ()>(())) {
             self.discarded_forms.remove(&owner);
-            self.form = Some(discarded.form);
+            self.form = Some(Form {
+                date_only: false,
+                ..discarded.form
+            });
             self.focus_form = Some(gpui_facade::FormField::Title);
         }
     }
@@ -4331,7 +4355,7 @@ impl Sessions {
         if let Some((active, others)) =
             drafts.restore::<(Option<Form>, Vec<Form>)>(draft_key::SESSION_FORM)
         {
-            self.other_forms = others;
+            *self.parked_forms_mut() = others;
             if let Some(form) = active {
                 if let Some(note) = &form.editing
                     && self.gv_note_of(note.id).is_some()
@@ -4579,7 +4603,7 @@ impl Sessions {
                 self.view = View::Notes;
                 if matches!(item, CloseWork::Form) {
                     if self.unsent_forms().session.is_none()
-                        && let Some(form) = self.other_forms.pop()
+                        && let Some(form) = self.parked_forms_mut().pop()
                     {
                         if let Some(note) = &form.editing {
                             self.select(Some(note.id));
@@ -5105,6 +5129,7 @@ impl Sessions {
         self.form = Some(
             Form {
                 editing: None,
+                date_only: false,
                 number: number.to_string(),
                 title: String::new(),
                 date: crate::hermetic::today(),
@@ -5298,11 +5323,9 @@ impl Sessions {
     }
 
     fn submit_form(&mut self, form: &Form) -> Result<Uuid, String> {
-        let number: u32 = form
-            .number
-            .trim()
-            .parse()
-            .map_err(|_| FormReason::Number.words().to_owned())?;
+        let number = form
+            .session_number()
+            .ok_or_else(|| FormReason::Number.words().to_owned())?;
         if let Some(reason) = form_reason(form, &self.templates) {
             return Err(reason.words().to_owned());
         }
@@ -5448,7 +5471,11 @@ impl Sessions {
                 return;
             };
             if self.selected != Some(current) {
+                let previous = self.before_panel.or(self.selected);
                 self.select(Some(current));
+                if !on_this_page && self.selected == Some(current) {
+                    self.before_panel = previous;
+                }
             }
             // Words that could not be saved came first, and they are on the page.
             if self.selected != Some(current) {
@@ -5989,10 +6016,10 @@ impl Sessions {
             } else {
                 destination
             };
-            let mut notice = NotTonight::notice(words);
+            let mut notice = Notice::new(words);
             if let Some(target) = current.and_then(|id| self.gv_note_of(id)) {
                 notice = notice.choice(Choice::named(
-                    crate::choice!("Open {}", format!("#{}", target.number)),
+                    crate::choice!("Open {}", format!("Session {}", target.number)),
                     SessionAct::Open(current),
                 ));
             }
@@ -6072,7 +6099,7 @@ impl Sessions {
             }));
         }
         // Round 27 FI3, FN2: a marker's Add result, in its own session's footer while its event
-        // stands. The marker row keeps `✓ On the timeline`.
+        // stands. The marker row keeps `✓ On the Timeline`.
         if let Some(shown) = self.marker_result(book) {
             let session = Self::session_name(&self.notes, self.selected);
             messages.kept(shown.outcome(frame, |added| {
@@ -6505,25 +6532,30 @@ impl Sessions {
         // The row after it in the list (else the one before) is shown next. The result has a
         // place of its own: the footer of the page shown, or the empty page when no session is
         // left (`deleted_messages`).
-        let at = self.notes.iter().position(|note| note.id == id);
-        let next = at.and_then(|at| {
-            self.notes
-                .get(at + 1)
-                .or_else(|| at.checked_sub(1).and_then(|before| self.notes.get(before)))
-                .map(|note| note.id)
-        });
+        let next = self.next_in_list(id);
         if open {
             self.draft = None;
+        }
+        let parked = self.other_scenes.remove(&id);
+        let scene = self
+            .scene_line()
+            .map(|(_, words)| words.to_owned())
+            .or(parked);
+        if error.is_some() {
+            // A copy still owns the draft even if Undo is never used.
+            if let Some(words) = &scene {
+                self.other_scenes.insert(id, words.clone());
+            }
         }
         if !trashed.is_empty() {
             self.deleted_sessions.record(kept::DeletedSession {
                 session: self.of_session(Some(id)),
                 label,
                 stays: ask.stays(),
+                scene: scene.filter(|_| error.is_none()),
                 trashed,
             });
         }
-        self.other_scenes.remove(&id);
         if self.selected == Some(id) {
             self.selected = None;
             self.scenes = plan::Scenes::default();
@@ -6551,6 +6583,9 @@ impl Sessions {
         });
         match taken {
             Ok((deleted, ())) => {
+                if let (Some(id), Some(words)) = (deleted.session.session, deleted.scene) {
+                    self.other_scenes.entry(id).or_insert(words);
+                }
                 self.refresh();
                 self.select(deleted.session.session);
             }
@@ -7398,7 +7433,7 @@ mod tests {
         assert_eq!(
             sessions.not_being_played().as_ref().map(Sentence::as_str),
             Some(
-                "You are editing Session 1 - The Bridge 2.md. New events go to Session 1 - The Bridge.md."
+                "You are editing Session 1 - The Bridge 2.md. Events from play go to Session 1 - The Bridge.md."
             ),
             "iter-8-C-ST2-files"
         );
@@ -7408,7 +7443,7 @@ mod tests {
         });
         assert_eq!(
             sessions.not_being_played().as_ref().map(Sentence::as_str),
-            Some("New events go to Session 1: The Bridge.")
+            Some("Events from play go to Session 1: The Bridge.")
         );
         sessions.selected = Some(played.id);
         assert!(sessions.not_being_played().is_none());

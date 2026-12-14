@@ -68,6 +68,14 @@ pub(super) fn cell_text<'a>(
         text.to_mut().remove(other);
         shift(other, -1);
     }
+    escape_pipes(text, shift)
+}
+
+/// A pasted link and ordinary cell input must both stay in one column.
+pub(super) fn escape_pipes(
+    text: Cow<'_, str>,
+    mut shift: impl FnMut(usize, isize),
+) -> Cow<'_, str> {
     if !text.contains('|') {
         return text;
     }

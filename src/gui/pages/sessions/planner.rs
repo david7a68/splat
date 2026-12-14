@@ -301,7 +301,7 @@ fn change(
     let state = &mut root.pages.sessions.planner;
     let Some((words, start)) = changed(&s, how) else {
         state.error =
-            Some("Cannot move or insert the heading here. Check the surrounding Markdown.".into());
+            Some("Cannot move or insert the section here. Check the surrounding Markdown.".into());
         cx.notify();
         return;
     };
@@ -389,16 +389,19 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
     if root.app.sessions.gv_selected() != Some(id) {
         return;
     }
-    let state = &mut root.pages.sessions.planner;
     let target = root.app.sessions.gv_explicit_play();
-    if show || target.is_none() {
-        if !root.app.sessions.gv_start_play(id) {
-            return;
-        }
-        // Follow the chosen section from the same outline as the live menu.
-        state.live = None;
+    if (show || target.is_none()) && !root.app.sessions.gv_start_play(id) {
+        return;
     }
-    state.prep = Some(id);
+    if show {
+        // Show in play explicitly replaces even this session's last section.
+        root.pages.sessions.planner.live = None;
+    }
+    enter_screen(root, id, cx);
+}
+
+pub(super) fn enter_screen(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) {
+    root.pages.sessions.planner.prep = Some(id);
     root.app.lookup.close();
     root.show_page(crate::Page::Screen, cx);
 }
@@ -413,9 +416,7 @@ pub(super) fn play_button(
     let button = if returning {
         kit::Button::quiet("session-play", "Return to play")
     } else {
-        kit::Button::quiet("session-play", "Play")
-            .name("Play session")
-            .hint("Open DM screen")
+        kit::Button::quiet("session-play", "Play session").hint("Start play on the DM screen")
     };
     button
         .icon(icons::RUN)
@@ -453,7 +454,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         .child(div().flex_1())
         .child(
             kit::Button::quiet("outline-add", "New section")
-                .hint("Insert a Markdown heading after this section")
+                .hint("Insert a new section after this one")
                 .icon(icons::ADD)
                 .density(Density::Read)
                 .on_click(cx.listener(move |root, _, window, cx| {
@@ -490,13 +491,12 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         }
         tools = tools.child(arrows);
     }
-    let mut bottom = kit::wrapping_row().pl(L).gap(S);
-    bottom = bottom.child(
+    let mut bottom = Vec::new();
+    bottom.push(
         kit::Button::quiet("outline-link", "Link")
             .name("Link a note at the cursor")
             .hint("Link a note at the cursor or over selected words")
             .icon(icons::LINK)
-            .line_start()
             .density(Density::Read)
             .on_click(cx.listener(move |root, _, window, cx| {
                 if root
@@ -513,11 +513,10 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                 }
             })),
     );
-    bottom = bottom.child(
+    bottom.push(
         kit::Button::quiet("outline-story", "Make storyline…")
-            .line_start()
             .density(Density::Read)
-            .hint("Turn the unchecked task at the cursor into a linked World note")
+            .hint("Turn the unfinished scene at the cursor into a linked World note")
             .on_click(cx.listener(move |root, _, window, cx| {
                 let opened = super::note::page_editor(root).is_some_and(|note| {
                     let Some((s, h)) = root.app.sessions.gv_note_headings() else {
@@ -528,7 +527,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                             .is_some_and(|range| note.story_title(&s.words, range, window, cx))
                 });
                 root.pages.sessions.planner.error =
-                    (!opened).then(|| "Put the cursor on an unchecked task first.".to_owned());
+                    (!opened).then(|| "Put the cursor on an unfinished scene first.".to_owned());
                 cx.notify();
             })),
     );
@@ -539,16 +538,15 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             && let Some(note) = root.app.sessions.gv_note_of(id)
         {
             let path = crate::world::indexed_path(&active.path, &note.path);
-            bottom = bottom.child(
+            bottom.push(
                 kit::Button::quiet("outline-pin", "Pin")
-                    .line_start()
                     .icon(icons::PIN)
                     .density(Density::Read)
                     .blocked(if root.app.screen.screen().is_err() {
                         Some("Fix DM screen.json before pinning.")
                     } else {
                         (model.order.places[&h.as_slice()[at].key].len() != 1)
-                            .then_some("Give this heading a unique name before pinning.")
+                            .then_some("Give this section a unique name before pinning.")
                     })
                     .on_click(cx.listener(move |root, _, window, cx| {
                         super::super::screen::placement::open(
@@ -564,7 +562,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             );
         }
         if playing && live != Some(at) {
-            bottom = bottom.child(
+            bottom.push(
                 kit::Button::secondary("outline-show", "Show in play")
                     .density(Density::Read)
                     .on_click(cx.listener(move |root, _, _, cx| go(root, id, true, cx))),
@@ -688,7 +686,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         .child(tools)
         .child(kit::rule())
         .child(div().flex_1().min_h_0().max_h(rows_height).child(list))
-        .child(bottom)
+        .child(div().pl(L).child(kit::button::line(bottom)))
         .children(error.map(|words| kit::Message::new(kit::Tone::Warning, words).small()))
         .into_any_element()
 }
@@ -706,9 +704,12 @@ pub(super) fn follow_play(root: &mut SplatRoot) {
     }
     let sessions = &mut root.app.sessions;
     let Some(id) = sessions.live_place().map(|place| place.session) else {
-        state.live = None;
+        // Keep the last section in this window. Its session id guards the next Play.
         return;
     };
+    if state.live.as_ref().is_some_and(|live| live.session != id) {
+        state.live = None;
+    }
     if sessions.gv_selected() != Some(id) {
         return;
     }
@@ -856,6 +857,10 @@ fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), Li
     ))
 }
 
+pub(crate) fn has_current_section(root: &mut SplatRoot) -> bool {
+    matches!(live_outline(root), Ok((_, Some(_))))
+}
+
 /// The reader keeps the whole source so Markdown references outside the section resolve.
 pub(crate) struct LiveSection {
     pub(crate) scene: Scene,
@@ -968,30 +973,24 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
             bar = bar.child(div().max_w(theme::LIST_MEASURE).child(menu));
         }
     }
-    bar = bar.child(
-        kit::Button::quiet("play-end", "End play")
-            .density(Density::Read)
-            .hint("Return to prep and clear the session in play")
-            .blocked(root.app.sessions.play_lock())
-            .on_click(cx.listener(move |root, _, _, cx| {
-                if root.app.sessions.gv_end_play() {
-                    root.pages.sessions.planner.live = None;
-                    root.show_page(crate::Page::Sessions, cx);
-                }
-            })),
-    );
-    bar = bar.child(div().flex_1()).child(
-        kit::Button::quiet("play-notes", "Notes")
-            .key("Ctrl+J")
-            .density(Density::Read)
-            .selected(root.app.sessions.notes_open)
-            .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx))),
-    );
+    // Keep End play with the other live controls when a long section warning wraps.
+    let mut actions = kit::wrapping_row()
+        .gap(S)
+        .ml_auto()
+        .max_w_full()
+        .justify_end()
+        .child(
+            kit::Button::quiet("play-notes", "Notes")
+                .key("Ctrl+J")
+                .density(Density::Read)
+                .selected(root.app.sessions.notes_open)
+                .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx))),
+        );
     if let Some(resume) = super::super::screen::resume_button(root, false, cx) {
-        bar = bar.child(resume.density(Density::Read));
+        actions = actions.child(resume.density(Density::Read));
     }
     if root.app.sessions.recording() {
-        bar = bar.child(
+        actions = actions.child(
             kit::Button::secondary("play-stop", "Stop recording")
                 .icon(icons::STOP_RECORDING)
                 .density(Density::Read)
@@ -1000,5 +999,16 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                 })),
         );
     }
-    Some(play_line(bar, None))
+    actions = actions.child(
+        kit::Button::quiet("play-end", "End play")
+            .density(Density::Read)
+            .hint("Return to prep and clear the session in play")
+            .blocked(root.app.sessions.play_lock())
+            .on_click(cx.listener(move |root, _, _, cx| {
+                if root.app.sessions.gv_end_play() {
+                    root.show_page(crate::Page::Sessions, cx);
+                }
+            })),
+    );
+    Some(play_line(bar.child(actions), None))
 }

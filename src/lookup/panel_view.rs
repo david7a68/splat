@@ -459,9 +459,12 @@ impl Lookup {
         }
     }
 
-    /// Back is there.
-    pub fn can_go_back(&self) -> bool {
-        self.trail.peek(Step::Back).is_some()
+    /// Back dismisses a link choice before leaving its source.
+    pub fn can_step(&self, step: Step) -> bool {
+        if !self.reader.link_choices().is_empty() {
+            return step == Step::Back;
+        }
+        self.trail.peek(step).is_some()
     }
 
     /// Back or Forward.
@@ -563,25 +566,28 @@ impl Lookup {
 
     /// `Generate NPC`, or `Again` on its card: a new NPC from the campaign's tables.
     pub fn generate(&mut self) {
-        let Some(index) = self.index.clone() else {
+        let (Some(index), Some(campaign)) = (&self.index, &self.campaign) else {
             return;
         };
         let tables = index.npc_tables();
         match crate::npc_generator::roll(&tables) {
             Ok(npc) => {
-                // On the card, a new roll is `Reroll all`, with its Undo.
+                let card = super::GeneratedCard {
+                    campaign: campaign.id,
+                    npc,
+                    sources: tables.sources,
+                    problems: tables.problems,
+                };
                 if self.generated_on_screen() {
-                    self.held.reroll_all(npc);
+                    self.held.reroll_all(card);
                 } else {
-                    self.held.hold(npc);
+                    self.held.hold(card);
                 }
                 self.show_now(Landing::Card);
                 self.create_error = None;
             }
             Err(error) => self.create_error = Some(error),
         }
-        self.generator_sources = tables.sources;
-        self.generator_problems = tables.problems;
     }
 
     /// The DM's own name for the held NPC, before Save.
@@ -602,25 +608,18 @@ impl Lookup {
 
     /// One part of the held NPC rolled again from the campaign's tables; the others stay.
     pub fn reroll_generated(&mut self, part: crate::npc_generator::Part) {
-        let Some(index) = self.index.clone() else {
-            return;
-        };
-        let tables = index.npc_tables();
-        match self.held.reroll(part, &tables) {
-            Ok(()) => self.create_error = None,
-            Err(error) => self.create_error = Some(error),
+        if let Some(index) = &self.index {
+            self.create_error = self.held.reroll(part, index.npc_tables()).err();
         }
-        self.generator_sources = tables.sources;
-        self.generator_problems = tables.problems;
     }
 
-    /// `Undo reroll all` on the card.
+    /// `Undo reroll` on the card.
     pub fn undo_reroll_generated(&mut self) {
         self.held.undo_reroll();
         self.create_error = None;
     }
 
-    /// The card offers `Undo reroll all`.
+    /// The card offers `Undo reroll`.
     pub fn can_undo_reroll(&self) -> bool {
         self.generated_on_screen() && self.held.can_undo_reroll()
     }
@@ -637,7 +636,10 @@ impl Lookup {
 
     /// The tables the generator rolled from, and those it could not use.
     pub fn generator_facts(&self) -> (&[String], &[crate::npc_generator::TableProblem]) {
-        (&self.generator_sources, &self.generator_problems)
+        match self.held.card() {
+            Some(card) => (&card.sources, &card.problems),
+            None => (&[], &[]),
+        }
     }
 
     /// `Save` on the card.
@@ -654,7 +656,7 @@ impl Lookup {
             &npc.details(),
         );
         let result = made.map(|made| {
-            let card = self.take_card(campaign.id, super::HeldEnd::Saved);
+            let card = self.held.end(super::HeldEnd::Saved);
             creations.record(
                 &campaign,
                 made,
@@ -672,9 +674,7 @@ impl Lookup {
         }
         if let Some(card) = card.filter(|_| !self.held.is_held() && self.discarded_name().is_none())
         {
-            self.held.hold(card.npc);
-            self.generator_problems = card.problems;
-            self.generator_sources = card.sources;
+            self.held.hold(card);
             self.generated_shown = open;
         }
         self.refresh();
@@ -682,8 +682,7 @@ impl Lookup {
 
     /// `Discard` on the card. Its Undo brings the NPC back (`undo_discard_generated`).
     pub fn discard_generated(&mut self) {
-        self.held
-            .discard(self.campaign.as_ref().map(|campaign| campaign.id));
+        self.held.end(super::HeldEnd::Discarded);
         self.create_error = None;
     }
 
@@ -702,20 +701,8 @@ impl Lookup {
 
     /// `Use your own names`: the NPC moves to the World page.
     pub fn generated_to_world(&mut self) {
-        let Some(campaign) = self.campaign.clone() else {
-            return;
-        };
-        self.open_world_names = self.take_card(campaign.id, super::HeldEnd::ToWorld);
+        self.open_world_names = self.held.end(super::HeldEnd::ToWorld);
         self.create_error = None;
-    }
-
-    fn take_card(&mut self, campaign: Uuid, end: super::HeldEnd) -> Option<super::GeneratedCard> {
-        self.held.end(end).map(|npc| super::GeneratedCard {
-            campaign,
-            npc,
-            problems: std::mem::take(&mut self.generator_problems),
-            sources: std::mem::take(&mut self.generator_sources),
-        })
     }
 
     /// The row `<name> ✎ Unsaved NPC · Show`: its card comes back.

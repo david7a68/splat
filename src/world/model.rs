@@ -191,6 +191,16 @@ pub struct JoinView {
     pub sides: Vec<String>,
     pub side: String,
     pub initiative: String,
+    pub initiative_error: Option<&'static str>,
+}
+
+fn initiative(words: &str) -> Result<Option<i64>, &'static str> {
+    match words.trim() {
+        "" => Ok(None),
+        text => design::parse_signed(text)
+            .map(Some)
+            .ok_or("Initiative must be a whole number."),
+    }
 }
 
 /// A press in the join form.
@@ -380,7 +390,11 @@ impl Reader {
             }
             TitleAct::AddToLog => {
                 if let Some(campaign) = campaign.filter(|_| facts.add_log) {
-                    self.open_log(campaign.id, id, &item.entry.name, "");
+                    if let Some(open) = self.held.log_fields.get_mut(&(campaign.id, id)) {
+                        open.field.focus = true;
+                    } else {
+                        self.open_log(campaign.id, id, &item.entry.name, "");
+                    }
                 }
             }
         }
@@ -455,8 +469,7 @@ impl Reader {
                     .and_then(|path| fs::read_to_string(path).ok())
             });
         }
-        let file_line = (!self.compact
-            && (item.is_world_note() || item.entry.kind == "world")
+        let file_line = ((item.is_world_note() || item.entry.kind == "world")
             && item.is_private()
             && campaign.is_some())
         .then(|| FileLineFacts {
@@ -819,6 +832,13 @@ impl Reader {
             ("in", "Place"),
             ("home", "Home base"),
         ] {
+            // Keep hand-written values of every kind. Only people need an empty Home base.
+            if key == "home"
+                && world_type(&item.entry) != WorldType::NPC
+                && reader_field(&item.entry, key).is_none()
+            {
+                continue;
+            }
             if key == "creature" && !fights(&item.entry) {
                 continue;
             }
@@ -887,7 +907,7 @@ impl Reader {
             let value = status(&item.entry);
             rows.push(ValueRow {
                 key: "status",
-                label: "Status",
+                label: status_label(item),
                 value: if status_unread(&item.entry) {
                     ValueShown::NotRead
                 } else if value.is_empty() {
@@ -1151,6 +1171,23 @@ impl Reader {
         self.status_unsaved_now()
     }
 
+    pub fn discard_status(&mut self, campaign: Uuid, id: Uuid, expected: &str) {
+        if self.showing == Some(id)
+            && self.status_field() == Some(expected)
+            && self.status_unsaved()
+        {
+            let draft = StatusDraft {
+                start: self.status_start.clone(),
+                words: self.status.clone(),
+                name: self.showing_name.clone(),
+            };
+            self.held
+                .results
+                .record(ReaderResult::StatusDiscarded((campaign, id), draft));
+            self.close_status(id);
+        }
+    }
+
     /// Close a clean field, or discard its words after the DM chose Discard.
     pub fn close_status(&mut self, id: Uuid) {
         if self.showing == Some(id) {
@@ -1175,6 +1212,7 @@ impl Reader {
         }
         let wanted = self.status.trim().to_owned();
         let go = self.change(campaign, item, index, "status", wanted.into())?;
+        self.end(recovery(Recovery::Status, campaign.id, item.entry.id));
         self.status_editing = false;
         self.status_drafts.remove(&item.entry.id);
         self.settle(go)
@@ -1248,7 +1286,7 @@ impl Reader {
         }
     }
 
-    /// Enter (or `Add`) in the Log field: the line is added, or an empty field closes.
+    /// Enter (or `Add`) in the Log field keeps an empty line open for typing.
     pub fn log_enter(&mut self, item: &Item, campaign: &Campaign) -> Option<Nav> {
         let key = (campaign.id, item.entry.id);
         let words = self
@@ -1260,7 +1298,7 @@ impl Reader {
             .trim()
             .to_owned();
         if words.is_empty() {
-            self.held.log_fields.remove(&key);
+            self.held.log_fields.get_mut(&key)?.field.focus = true;
             return None;
         }
         let origin = self.held.log_fields.get(&key)?.from;
@@ -1274,15 +1312,19 @@ impl Reader {
         self.settle(go)
     }
 
-    /// Escape and Cancel can close only an empty line. Discard confirms the exact draft.
+    /// Escape and Cancel close only empty lines. Discard keeps the whole composer for Undo.
     pub fn discard_log(&mut self, campaign: Uuid, id: Uuid, expected: &str) {
         let key = (campaign, id);
         let logs = &mut self.held.log_fields;
         if logs
             .get(&key)
             .is_some_and(|open| open.field.words == expected)
+            && let Some(line) = logs.remove(&key)
+            && !expected.is_empty()
         {
-            logs.remove(&key);
+            self.held
+                .results
+                .record(ReaderResult::LogDiscarded(key, Box::new(line)));
         }
     }
 
@@ -1343,6 +1385,7 @@ impl Reader {
             sides: sides.clone(),
             side: adding.side.clone(),
             initiative: adding.initiative.clone(),
+            initiative_error: initiative(&adding.initiative).err(),
         })
     }
 
@@ -1370,16 +1413,7 @@ impl Reader {
                     adding.save = false;
                 }
                 let stat_block = &index.items[index.position(adding.stat_block?)?].entry;
-                let total = match adding.initiative.trim() {
-                    "" => None,
-                    text => match design::parse_signed(text) {
-                        Some(total) => Some(total),
-                        None => {
-                            self.error = Some("Initiative must be a whole number.".to_owned());
-                            return None;
-                        }
-                    },
-                };
+                let total = initiative(&adding.initiative).ok()?;
                 let saved = adding.save && index.world_target(&item.entry, "creature").is_none();
                 let side = adding.side.clone();
                 if saved && let Some(campaign) = campaign {
@@ -1443,6 +1477,7 @@ impl Reader {
         campaign: &Campaign,
     ) -> (Option<Nav>, Option<Effect>) {
         let effect = match &press.id {
+            FooterAct::CopyLinkingFiles(links) => Some(Effect::Copy(links.to_string())),
             FooterAct::CopyKeptLinks => press
                 .ticket
                 .as_ref()
@@ -1459,7 +1494,7 @@ impl Reader {
                 .held
                 .gone_log_lines
                 .iter()
-                .find(|gone| gone.id == *id)
+                .find(|gone| gone.id == *id && gone.campaign == campaign.id)
                 .map(|gone| Effect::Copy(gone.words.clone())),
             FooterAct::LostCopy(id) => self
                 .edits
@@ -1469,14 +1504,11 @@ impl Reader {
             FooterAct::OpenEditor(path) => Some(Effect::Edit(path.clone())),
             _ => None,
         };
-        let nav = match press.id {
-            // The view copies or opens; the reader's state follows as in `footer_act`.
-            FooterAct::GoneCopy(id) => {
-                self.end_gone_log(id);
-                None
-            }
-            FooterAct::LostCopy(_) | FooterAct::TextCopy(_) | FooterAct::OpenEditor(_) => None,
-            _ => self.footer_act_plain(press, open, campaign),
+        // Copy leaves the words in view. Only Dismiss removes a lost draft.
+        let nav = if effect.is_some() {
+            None
+        } else {
+            self.footer_act_plain(press, open, campaign)
         };
         (nav, effect)
     }
@@ -1493,6 +1525,19 @@ impl Reader {
             FooterAct::Undo => {
                 let ticket = press.ticket?;
                 let shown = self.held.results.get_by(&ticket)?;
+                match shown.value() {
+                    ReaderResult::LogDiscarded(key, _)
+                        if self.held.log_fields.contains_key(key) =>
+                    {
+                        return None;
+                    }
+                    ReaderResult::StatusDiscarded((_, id), _)
+                        if self.status_editing || self.showing != Some(*id) =>
+                    {
+                        return None;
+                    }
+                    _ => {}
+                }
                 if let ReaderResult::FileRename(owner, _) = shown.value() {
                     let Go::Reload(id) = self.undo_result(ticket, Some(owner.id), campaign)? else {
                         return None;

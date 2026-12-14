@@ -119,21 +119,27 @@ pub fn stat_detail(
     window: &Window,
 ) -> Div {
     let value = value.into();
-    detail_row(
-        label,
-        XL,
-        {
-            let shown = div()
-                .ty(Type::Stat)
-                .line_height(XL)
-                .text_color(color)
-                .child(kit::markdown::select::label(value.clone()));
-            #[cfg(test)]
-            let shown = kit::shown_text(shown, &value);
-            shown
-        },
-        window,
-    )
+    let part = |words: SharedString| {
+        let shown = div()
+            .ty(Type::Stat)
+            .line_height(XL)
+            .text_color(color)
+            .child(kit::markdown::select::label(words.clone()));
+        #[cfg(test)]
+        let shown = kit::shown_text(shown, &words);
+        shown
+    };
+    let shown = if label == "Senses" {
+        // Wrap between senses first, keeping each name with its distance or score.
+        kit::wrapping_row().gap_x(XS).children(
+            value
+                .split_inclusive([',', ';'])
+                .map(|sense| part(sense.trim().to_owned().into()).max_w_full()),
+        )
+    } else {
+        part(value)
+    };
+    detail_row(label, XL, shown, window)
 }
 
 pub(super) fn fact(out: &mut super::Out<'_>, label: &str, value: impl Into<SharedString>) -> Div {

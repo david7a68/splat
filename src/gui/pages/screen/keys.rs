@@ -30,6 +30,7 @@ pub(crate) enum Act {
     Grid,
     /// An Arrange key: `arrange::key` moves, resizes or removes the tile, or ends Arrange.
     Arrange,
+    Rename,
     /// A key the tile that holds the keyboard dispatches (`tiles::key`, `tile::step_rows`).
     InTile,
 }
@@ -47,7 +48,12 @@ pub(crate) const KEYS: &[KeyRow<Act>] = &[
     ),
     KeyRow::new(
         Act::Pan,
-        &[Chord::Alt("pageup"), Chord::Alt("pagedown")],
+        &[
+            Chord::Shift("pageup"),
+            Chord::Shift("pagedown"),
+            Chord::Alt("pageup"),
+            Chord::Alt("pagedown"),
+        ],
         "Pan the grid left or right, also with Alt+Shift+wheel",
     ),
 ];
@@ -96,6 +102,7 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
 
 /// The keys of Arrange, for the tile that holds the keyboard (`arrange::key`).
 pub(crate) const ARRANGE_KEYS: &[KeyRow<Act>] = &[
+    KeyRow::new(Act::Rename, &[Chord::Plain("f2")], "Rename the grid"),
     KeyRow::new(Act::Arrange, &[Chord::Arrows], "Move the tile"),
     KeyRow::new(
         Act::Arrange,
@@ -174,7 +181,17 @@ pub(crate) fn key_down(
         },
         Some(Act::Grid) => show_grid(root, &shown, number.unwrap_or(1) - 1),
         Some(Act::Pan) => {
+            if m.shift && kit::field::typing(window) {
+                return;
+            }
             root.pages.screen.grid(&shown.grid.id).pan(key, window);
+            true
+        }
+        Some(Act::Rename) => {
+            if kit::field::typing(window) {
+                return;
+            }
+            super::arrange::open_rename(root, shown.grid_key(), false, window, cx);
             true
         }
         Some(Act::Arrange) => arrange_key(root, &shown, key, m.shift, window, cx),
@@ -275,7 +292,9 @@ fn arrange_key(
     let on_no_control = window
         .focused(cx)
         .is_none_or(|focused| focused == root.focus);
-    if key == "enter" && !own && !on_no_control {
+    // Let the Stepper discard its unfinished value before Escape can end Arrange.
+    if (key == "enter" && !own && !on_no_control) || (key == "escape" && kit::field::typing(window))
+    {
         return false;
     }
     super::arrange::key(root, held, key, shift, window, cx)

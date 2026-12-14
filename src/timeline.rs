@@ -472,7 +472,7 @@ pub fn played_fight_line(event: &Event, open: bool, continues: bool) -> String {
             .map(|round| crate::encounter_run::state_words(round, paused, ended))
     };
     if let Some((outcome, round)) = event.result.rsplit_once(", round ") {
-        state(round, false, true).map(|words| format!("{outcome} · {words}"))
+        state(round, false, false).map(|words| format!("{outcome} · {words}"))
     } else if let Some(round) = event.result.strip_prefix("Ended in round ") {
         state(round, false, true)
     } else if let Some(round) = event.result.strip_prefix("Round ") {
@@ -2637,9 +2637,20 @@ impl Book {
         self.save();
     }
 
+    /// Start the clock before existing entries without moving any of them.
+    pub fn start_clock(&mut self, session: Option<Uuid>) -> Option<String> {
+        if self.events.is_empty() || self.shape().now().is_some() {
+            return None;
+        }
+        Some(self.add_at(0, Kind::Day, session))
+    }
+
     pub fn add(&mut self, kind: Kind, session: Option<Uuid>) -> String {
+        self.add_at(self.session_end(session), kind, session)
+    }
+
+    fn add_at(&mut self, at: usize, kind: Kind, session: Option<Uuid>) -> String {
         let id = new_id();
-        let at = self.session_end(session);
         self.events
             .insert(at, Event::new(id.clone(), kind, session));
         self.touch();
@@ -3427,12 +3438,12 @@ mod tests {
             (
                 "Held the bridge, round 1",
                 false,
-                "Held the bridge · Ended · Round 1",
+                "Held the bridge · Round 1",
             ),
             (
                 "Held the bridge, round 1",
                 true,
-                "Held the bridge · Ended · Round 1",
+                "Held the bridge · Round 1",
             ),
             ("A custom result", false, "A custom result"),
             ("A custom result", true, "A custom result"),

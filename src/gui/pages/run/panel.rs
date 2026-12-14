@@ -156,16 +156,25 @@ pub(super) fn render(
                 .child(super::dock::render(run, panel, inner, cx))
                 .child(kit::rule());
         }
+        let mut actions = false;
         if panel == Panel::Reference && !(run.sheet.is_some() && run.sheet_for == Some(index)) {
             let scroll = root.pages.run.panel_scroll(&body_id(run, panel, index));
             let mut reading = root.pages.run.card.borrow_mut();
             reading.select(run.id(), &p.key, run.revision.revision());
+            actions = reading.has_actions(
+                run.content
+                    .as_deref()
+                    .map(crate::library::view::Links::revision),
+                || !run.chips(index).is_empty(),
+            );
             top = top.children(reading.shortcuts(&scroll, |name| {
                 kit::Button::quiet(ElementId::Name(format!("run-jump-{name}").into()), name)
             }));
+        } else if panel == Panel::Reference && run.sheet_page == 1 {
+            actions = !run.chips(index).is_empty();
         }
         if panel == Panel::Reference {
-            top = top.child(action_status(run, cx));
+            top = top.child(action_status(run, actions, cx));
         }
         if fight || panel == Panel::Record {
             top = top.child(heading(panel, cx));
@@ -218,7 +227,7 @@ pub(super) fn render(
             body = body.children(sync_block(run, cx));
         }
     }
-    if !fight && p.shows_death_saves() {
+    if !fight && panel != Panel::Record && p.shows_death_saves() {
         body = body.child(death_saves(run, index, cx));
     }
     if live
@@ -263,7 +272,7 @@ pub(super) fn render(
         Panel::Record => body
             .children(changes_block(p))
             .child(record(run, index, window, cx)),
-        Panel::Log => body.child(log(run, cx)),
+        Panel::Log => body.child(log(&root.pages.run, run, cx)),
         Panel::Encounter => body.child(prep(
             run,
             &root.pages.run.panel_scroll(&body_id(run, panel, index)),
@@ -336,7 +345,13 @@ fn close(title: &str, cx: &mut Context<SplatRoot>) -> kit::IconButton {
         icons::CLOSE,
         format!("Close {title}"),
     )
-    .on_click(on_run(cx, |run| run.panel = Panel::Reference))
+    .on_click(on_run(cx, |run| {
+        if run.panel == Panel::Groups {
+            run.close_arrivals();
+        } else {
+            run.panel = Panel::Reference;
+        }
+    }))
 }
 
 pub(super) fn heading(panel: Panel, cx: &mut Context<SplatRoot>) -> gpui::Div {
@@ -380,7 +395,13 @@ fn tabs<const N: usize>(
 ) -> kit::Segmented {
     let chosen = panels
         .iter()
-        .position(|panel| !run.hide_panel && *panel == run.panel)
+        .position(|panel| {
+            !run.hide_panel
+                && (*panel == run.panel
+                    || (run.reading_column
+                        && *panel == Panel::Reference
+                        && matches!(run.panel, Panel::Log | Panel::Encounter)))
+        })
         .unwrap_or(usize::MAX);
     kit::Segmented::new(id, labels, chosen).on_select(kit::on_edit(cx, move |root, at: &usize| {
         if let Some(run) = root.app.encounters.run_mut() {
@@ -419,7 +440,7 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
     kit::v_flex()
         .child(kit::group_heading("Death saves", 0, true))
         .child(
-            kit::h_flex()
+            kit::wrapping_row()
                 .gap(theme::XS)
                 .min_h(Density::Read.control())
                 .child(div().w(px(150.0)).flex_none().child(kit::text(
@@ -469,6 +490,9 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
                         })),
                 ),
         )
+        .child(kit::help(
+            "Roll records the die only. Mark the result yourself. Use Correct to change a count.",
+        ))
 }
 
 /// `D&D Beyond sync` in setup: each character whose sync has not settled (`sync_block`).
@@ -854,17 +878,53 @@ fn chip_click(
 
 /// A roll has the same place on a sheet and a stat block. Save hints have two
 /// lines and a row of actions, even before the first target is chosen.
-fn action_status(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
-    let slot = kit::v_flex()
-        .justify_center()
-        .min_h(Type::Small.line_px() * 2.0 + theme::XS + Density::Read.control());
-    if let Some(armed) = run.armed_view() {
-        return slot.child(armed_line(&armed, cx));
+    let actor = run.panel_row();
+    let sheet = run.sheet.is_some() && run.sheet_for == Some(actor);
+    let mut feedback = super::dock::amount_feedback(run, Panel::Reference, cx);
+    let armed = run.armed_view();
+    let actions = armed.is_some() || actions;
+    let slot = kit::v_flex().when(actions, |column| {
+        column.min_h(Type::Small.line_px() * 3.0 + theme::XS + Density::Read.control())
+    });
+    if let Some(armed) = armed {
+        let hint = if run.amount_refusal().is_some() {
+            kit::v_flex()
+                .min_h(Type::Small.line_px() * 2.0)
+                .children(feedback.take())
+        } else {
+            kit::roll_link::armed_hint(&armed).pl(theme::S)
+        };
+        let mut line = kit::h_flex()
+            .flex_wrap()
+            .gap(theme::S)
+            .pl(theme::S)
+            .child(armed_controls(&armed, cx));
+        let mut detail = kit::h_flex().gap(theme::XS);
+        if actor != run.selected {
+            let kind = if sheet { "sheet" } else { "stat block" };
+            let label = format!("{} · {kind}", run.state.participants[actor].shown_name());
+            detail = detail.child(kit::target(
+                div()
+                    .id("run-actor")
+                    .min_w_0()
+                    .flex_1()
+                    .child(kit::text::one_line(Type::Small, c.accent, label.clone()))
+                    .with_tooltip(label.clone()),
+                label,
+            ));
+        }
+        if run.hit_offer().is_some() {
+            line = line.children(feedback);
+        } else {
+            detail = detail.children(feedback);
+        }
+        return slot.child(hint.pb(theme::XS)).child(line).child(detail);
     }
     if let Some(roll) = run.card_roll() {
         let total = roll.total;
-        return slot.child(
+        return slot.children(feedback).child(
             kit::h_flex()
                 .gap(theme::S)
                 .child(
@@ -885,21 +945,26 @@ fn action_status(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 }),
         );
     }
-    slot.gap(theme::XS)
-        .child(kit::secondary_text(
+    if let Some(feedback) = feedback {
+        return slot.child(feedback);
+    }
+    slot.when(actions, |slot| {
+        slot.child(kit::secondary_text(
             "Choose an action, then click its target.",
         ))
-        .child(kit::secondary_text("Press a number to roll it separately."))
+        .child(kit::secondary_text(
+            "Click an underlined number to roll it separately.",
+        ))
+    })
 }
 
-/// What a click on a row does now, and the armed action's choices.
-fn armed_line(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    kit::roll_link::armed_line(
+fn armed_controls(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    kit::roll_link::armed_actions(
         view,
         |at| ElementId::Name(format!("run-armed-{at}").into()),
         |button, action| button.on_click(on_run(cx, move |run| run.armed_action(action))),
     )
-    .pl(theme::S)
+    .flex_none()
 }
 
 /// The action tiles as one line above the dock while Lookup or Notes hide the panel
@@ -915,6 +980,49 @@ pub(super) fn compact_actions(
     if let Some(armed) = run.armed_view() {
         let name = actor.shown_name();
         let title = format!("{name} · {}", rolls::link_label(&armed.link));
+        let player_target = armed
+            .actions
+            .iter()
+            .any(|(_, action)| *action == rolls::ArmedAction::RollForThem);
+        if (armed.actions.len() == 1 || player_target) && run.hit_offer().is_none() {
+            let hint = if !run.amount.trim().is_empty() {
+                "Enter applies Amount."
+            } else if player_target {
+                "Type the damage."
+            } else if run.save_caster().is_some() {
+                "Click each target."
+            } else {
+                "Click a target."
+            };
+            let hint = match run.armed.as_ref().map(|action| action.mode) {
+                Some(Mode::Advantage) => "Click a target with advantage.",
+                Some(Mode::Disadvantage) => "Click a target with disadvantage.",
+                _ => hint,
+            };
+            return kit::h_flex()
+                .gap(theme::S)
+                .flex_none()
+                .min_h(px(rolls::BAR_BUTTONS + 4.0))
+                .child(
+                    div()
+                        .id("run-compact-armed")
+                        .min_w_0()
+                        .flex_1()
+                        .child(kit::text::one_line(
+                            Type::Strong,
+                            colors().text,
+                            title.clone(),
+                        ))
+                        .with_tooltip(title),
+                )
+                .child(
+                    kit::secondary_text(hint)
+                        .id("run-compact-hint")
+                        .with_tooltip(armed.status.clone()),
+                )
+                .child(armed_controls(&armed, cx))
+                .into_any_element();
+        }
         return kit::v_flex()
             .flex_none()
             .gap(theme::XS)
@@ -930,7 +1038,8 @@ pub(super) fn compact_actions(
                     ))
                     .with_tooltip(title),
             )
-            .child(armed_line(&armed, cx))
+            .child(kit::roll_link::armed_hint(&armed).pl(theme::S))
+            .child(div().pl(theme::S).child(armed_controls(&armed, cx)))
             .into_any_element();
     }
     let chips = run.chips(row);
@@ -1054,25 +1163,6 @@ fn conditions(
             .find(|other| other.key == key)
             .map(crate::encounter_run::Participant::shown_name)
     });
-    if !custom.is_empty() {
-        column = column.child(kit::group_heading("Other effects", 0, false));
-        for (at, words) in custom {
-            column = column.child(
-                kit::h_flex()
-                    .gap(theme::S)
-                    .min_h(Density::Read.control())
-                    .child(div().flex_1().min_w_0().child(kit::body_text(words)))
-                    .child(
-                        kit::Button::quiet(
-                            ElementId::Name(format!("run-effect-remove-{at}").into()),
-                            "Remove",
-                        )
-                        .density(Density::Read)
-                        .on_click(on_command(cx, Command::RemoveCondition(index, at))),
-                    ),
-            );
-        }
-    }
     column = column.child(grid);
     // One Exhaustion level, a stepper: each step replaces the last.
     if let Some(at) = p
@@ -1105,17 +1195,31 @@ fn conditions(
                 ),
         );
     }
+    column = column.child(kit::group_heading("Other effects", 0, false));
+    if !custom.is_empty() {
+        for (at, words) in custom {
+            column = column.child(
+                kit::h_flex()
+                    .gap(theme::S)
+                    .min_h(Density::Read.control())
+                    .child(div().flex_1().min_w_0().child(kit::body_text(words)))
+                    .child(
+                        kit::Button::quiet(
+                            ElementId::Name(format!("run-effect-remove-{at}").into()),
+                            "Remove",
+                        )
+                        .density(Density::Read)
+                        .on_click(on_command(cx, Command::RemoveCondition(index, at))),
+                    ),
+            );
+        }
+    }
     let key = p.key.clone();
     let draft = run
         .effect_fields
         .get(&key)
         .map(|field| field.words.clone())
         .unwrap_or_default();
-    let placeholder = if run.state.phase == Phase::Running && !run.inline_effect() {
-        view::OTHER_EFFECT_TIMED
-    } else {
-        "Other effect…"
-    };
     let add = {
         let key = key.clone();
         move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
@@ -1139,7 +1243,7 @@ fn conditions(
                             ElementId::Name(format!("run-other-effect-{key}").into()),
                             draft.clone(),
                         )
-                        .placeholder(placeholder)
+                        .placeholder("Other effect…")
                         .name("Other effect")
                         .focus(run.focus_other_effect)
                         .on_change(kit::on_edit(cx, move |root, words: &str| {
@@ -1207,17 +1311,24 @@ fn record(
     let well = kit::stepper::well_for(window, longest.max(3) + 1);
     let mut column = kit::v_flex().gap(theme::S).max_w(theme::FORM_WIDTH);
     column = column
-        .child(kit::group_heading("Correct HP", 0, true))
-        .when(sheet_decides, |column| column.child(kit::help(format!(
-            "Current HP syncs with {} on D&D Beyond.", p.shown_name()
-        ))))
+        .child(kit::group_heading("HP", 0, true))
+        .when(sheet_decides, |column| {
+            column.child(kit::help(format!(
+                "Current HP syncs with {} on D&D Beyond.",
+                p.shown_name()
+            )))
+        })
         .child(number_row(
             "Current HP",
             ElementId::Name(format!("run-correct-hp-{}", p.key).into()),
             p.hp(),
             // Each HP field's range follows the other value, so neither Enter nor a step makes
             // a pair that cannot be (current above maximum).
-            (0..=p.max_hp.unwrap_or(1_000_000), false, setup || !p.present),
+            (
+                0..=p.max_hp.unwrap_or(1_000_000),
+                false,
+                setup || !p.present,
+            ),
             false,
             well,
             cx,
@@ -1230,7 +1341,11 @@ fn record(
             "Maximum HP",
             ElementId::Name(format!("run-correct-max-{}", p.key).into()),
             p.max_hp,
-            (p.hp().unwrap_or(1).max(1)..=1_000_000, false, setup || !p.present),
+            (
+                p.hp().unwrap_or(1).max(1)..=1_000_000,
+                false,
+                setup || !p.present,
+            ),
             sheet_decides,
             well,
             cx,
@@ -1239,12 +1354,61 @@ fn record(
                 Command::Health(index, hp, value)
             },
         ))
-        .when(sheet_decides, |column| column.child(kit::help(MAX_FROM_SHEET)))
-        .when(setup, |column| column.child(heal_row(run, index, cx)))
+        .when(sheet_decides, |column| {
+            column.child(kit::help(MAX_FROM_SHEET))
+        })
+        .when(setup, |column| column.child(heal_row(run, index, cx)));
+    let synced = run
+        .syncs
+        .get(&index)
+        .filter(|sync| sync.ready() && (run.connected || run.simulate_connection))
+        .and_then(|sync| sync_editor::run_life(index, sync, window, cx));
+    if let Some(fields) = synced {
+        column = column.child(fields);
+    } else {
+        column = column.child(number_row(
+            "Temporary HP",
+            ElementId::Name(format!("run-correct-temp-{}", p.key).into()),
+            Some(p.temporary_hp),
+            (0..=1_000_000, false, false),
+            false,
+            well,
+            cx,
+            move |_, value| Command::TempHp(index, value.unwrap_or_default()),
+        ));
+        if p.shows_death_saves() {
+            column = column.child(kit::group_heading("Death saves", 0, false));
+            for (label, count, success) in [
+                ("Successes", p.successes, true),
+                ("Failures", p.failures, false),
+            ] {
+                column = column.child(number_row(
+                    label,
+                    ElementId::Name(format!("run-correct-{label}-{}", p.key).into()),
+                    Some(i64::from(count)),
+                    (0..=3, false, false),
+                    false,
+                    well,
+                    cx,
+                    move |run, value| {
+                        // Use the other count at commit, even after another step.
+                        let participant = &run.state.participants[index];
+                        let value = value.unwrap_or_default() as u8;
+                        if success {
+                            Command::DeathSaves(index, value, participant.failures)
+                        } else {
+                            Command::DeathSaves(index, participant.successes, value)
+                        }
+                    },
+                ));
+            }
+        }
+    }
+    column = column
         .child(kit::help(
             "You resolve conditions, Concentration, death saves and recovery. Zero HP does not remove a turn.",
         ))
-        .child(kit::group_heading("Correct initiative", 0, false));
+        .child(kit::group_heading("Initiative", 0, false));
     if run.state.phase == Phase::Setup {
         // M0169: a modifier, so the signed stepper (`+2`, `−1`; reads `-1` too).
         column = column.child(number_row(
@@ -1271,11 +1435,7 @@ fn record(
         } else {
             ("This row moves. The current turn stays.", c.muted)
         };
-        let key = p.key.clone();
-        let text = run.correct_totals.get(&key).cloned().unwrap_or_else(|| {
-            p.initiative
-                .map_or_else(String::new, |value| value.to_string())
-        });
+        let text = run.total_text(index);
         let total = crate::design::parse_signed(&text);
         let invalid = Run::invalid_total(&text);
         let reason = if invalid {
@@ -1286,20 +1446,8 @@ fn record(
             None
         };
         let set = move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-            if let Some(run) = root.app.encounters.run_mut()
-                && let Some(key) = run.state.participants.get(index).map(|p| p.key.clone())
-                && let Some(total) = run
-                    .correct_totals
-                    .get(&key)
-                    .and_then(|text| crate::design::parse_signed(text))
-            {
-                if run.state.participants[index].initiative != Some(total) {
-                    run.run_command(Command::Initiative(index, Some(total)));
-                }
-                if run.state.participants[index].initiative == Some(total) {
-                    run.correct_totals.remove(&key);
-                    run.return_focus = run.lookup_open;
-                }
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.submit_total(index);
             }
             cx.notify();
         };
@@ -1321,14 +1469,7 @@ fn record(
                             .name(format!("Initiative for {}", p.name))
                             .on_change(kit::on_edit(cx, move |root, words: &str| {
                                 if let Some(run) = root.app.encounters.run_mut() {
-                                    if !Run::invalid_total(words)
-                                        && crate::design::parse_signed(words)
-                                            == run.state.participants[index].initiative
-                                    {
-                                        run.correct_totals.remove(&key);
-                                    } else {
-                                        run.correct_totals.insert(key.clone(), words.to_owned());
-                                    }
+                                    run.edit_total(index, words);
                                 }
                             }))
                             .on_enter(super::plain(cx, move |root, _, cx| set(root, cx))),
@@ -1350,15 +1491,7 @@ fn record(
             });
     }
     // A short tag that matches a miniature, shown on the row.
-    column = column
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: "Tag",
-                count: 0,
-            },
-            false,
-        ))
-        .child(tag_row(run, index, cx));
+    column = column.child(tag_row(run, index, cx));
     // The DM's notes on this participant.
     let note_text = run.note_fields.get(&p.key).cloned().unwrap_or_default();
     let empty = note_text.trim().is_empty();
@@ -1661,7 +1794,7 @@ fn sync_settings(
         return kit::v_flex()
             .gap(theme::XS)
             .child(
-                kit::Link::new("run-sync-connect", "Open Settings")
+                kit::Link::new("run-sync-connect", "Connect D&D Beyond")
                     .on_click(on_run(cx, |run| run.wants_sign_in = true)),
             )
             .into_any_element();
@@ -1676,7 +1809,7 @@ fn sync_settings(
     )
 }
 
-/// The extra live column follows the header's Log and Prep tabs. Otherwise it
+/// The extra column follows the header's Log and Prep tabs. Otherwise it
 /// shows at most a screenful of recent entries, without moving the full Log's
 /// scroll position or drawing another set of controls.
 pub(super) fn reading_column(
@@ -1700,7 +1833,7 @@ pub(super) fn reading_column(
     };
     let scroll = root.pages.run.panel_scroll(&id);
     let body = match run.panel {
-        Panel::Log => log(run, cx),
+        Panel::Log => log(&root.pages.run, run, cx),
         Panel::Encounter => prep(run, &scroll, cx),
         _ => {
             let rows = (f32::from(height) / f32::from(Type::Small.line_px())).ceil() as usize;
@@ -1727,29 +1860,12 @@ pub(super) fn reading_column(
 }
 
 /// The Log, newest first, under `Copy log`, which copies it oldest first (`Run::log_text`).
-pub(super) fn log(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let copied = run.log_is_copied();
-    let button = kit::Button::quiet("run-log-copy", "Copy log")
-        .icon(icons::COPY)
+pub(super) fn log(page: &super::State, run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let button = page
+        .copy_button(run, super::CopyOf::Log(run.state.log.len()), cx)
         .line_start()
-        .density(Density::Read)
-        .hint("Copy the whole Log as text, oldest first.")
-        .on_click(
-            cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                // Made at the press: a long Log costs nothing on each frame.
-                if let Some(run) = root.app.encounters.run_mut() {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(run.copy_log()));
-                }
-                cx.notify();
-            }),
-        );
-    let copy = kit::h_flex()
-        .pl(button.hang())
-        .gap(theme::S)
-        .child(button)
-        .when(copied, |line| {
-            line.child(kit::secondary_text("Log copied."))
-        });
+        .hint("Copy the whole Log as text, oldest first.");
+    let copy = kit::h_flex().pl(button.hang()).child(button);
     log_lines(run, run.state.log.len(), Some(copy.into_any_element()))
 }
 
@@ -1758,7 +1874,7 @@ fn log_lines(run: &Run, count: usize, copy: Option<AnyElement>) -> AnyElement {
         return kit::empty_state(
             icons::SESSIONS,
             "No log entries yet",
-            "Begin combat or open Correct to add a note.",
+            "Start round 1 or open Correct to add a note.",
             None::<AnyElement>,
         )
         .into_any_element();
@@ -1958,7 +2074,7 @@ fn arrivals_top(
     column
         .child(kit::label("Encounter groups", offer.len()))
         .when(offer.has_rows(), |column| {
-            column.child(kit::help("Drag a group name to the list, or use Add."))
+            column.child(kit::help("Drag a group to the roster, or use Add."))
         })
         .child(
             kit::Picker::new("run-arrival-find-group", "Find a group", GroupChoices, cx)
@@ -2122,6 +2238,11 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                                 if let Some(run) = root.app.encounters.run_mut() {
                                     run.member_totals.insert(id, words.to_owned());
                                 }
+                            }))
+                            .on_escape(escape_arrival(cx, move |run| {
+                                run.member_totals
+                                    .remove(&id)
+                                    .is_some_and(|words| !words.is_empty())
                             }))
                             .on_enter(super::plain(cx, move |root, _, cx| enter(root, cx))),
                         ),
@@ -2366,6 +2487,11 @@ fn group_row(
                             run.group_totals.insert(id, words.to_owned());
                         }
                     }))
+                    .on_escape(escape_arrival(cx, move |run| {
+                        run.group_totals
+                            .remove(&id)
+                            .is_some_and(|words| !words.is_empty())
+                    }))
                     .on_enter(on_enter),
                 )
                 .with_tooltip(blank.hint()),
@@ -2419,6 +2545,18 @@ fn group_row(
     row
 }
 
+/// Escape clears just the focused field. An empty field returns to the card.
+fn escape_arrival(
+    cx: &mut Context<SplatRoot>,
+    clear: impl Fn(&mut Run) -> bool + 'static,
+) -> super::OnPlain {
+    super::on_run_plain(cx, move |run| {
+        if !clear(run) {
+            run.close_arrivals();
+        }
+    })
+}
+
 /// Find or make up a creature (`add_creature_form`).
 fn creature_form(
     run: &Run,
@@ -2466,6 +2604,13 @@ fn creature_form(
                         })),
                 )
                 .focus(focus == Some(ArrivalFocus::Search))
+                .on_escape(escape_arrival(cx, |run| {
+                    if run.ad_hoc.query.is_empty() {
+                        return false;
+                    }
+                    run.ad_hoc.change_creature();
+                    true
+                }))
                 .on_change(kit::on_edit(cx, |root, words: &str| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         run.ad_hoc.query = words.to_owned();
@@ -2528,7 +2673,7 @@ fn creature_form(
                  hint: String,
                  width: f32,
                  focus: bool,
-                 set: fn(&mut crate::encounter_run::ad_hoc::AdHoc, String),
+                 edit: fn(&mut crate::encounter_run::ad_hoc::AdHoc) -> &mut String,
                  cx: &mut Context<SplatRoot>| {
         kit::h_flex().gap(theme::XS).child(label).child(
             div().key_context("RunField").w(px(width)).child(
@@ -2538,8 +2683,11 @@ fn creature_form(
                     .focus(focus)
                     .on_change(kit::on_edit(cx, move |root, words: &str| {
                         if let Some(run) = root.app.encounters.run_mut() {
-                            set(&mut run.ad_hoc, words.to_owned());
+                            *edit(&mut run.ad_hoc) = words.to_owned();
                         }
+                    }))
+                    .on_escape(escape_arrival(cx, move |run| {
+                        !std::mem::take(edit(&mut run.ad_hoc)).is_empty()
                     }))
                     .on_enter(super::plain(cx, |root, _, cx| {
                         if let Some(run) = root.app.encounters.run_mut() {
@@ -2564,7 +2712,7 @@ fn creature_form(
                     "1".into(),
                     first_field,
                     false,
-                    |form, words| form.count = words,
+                    |form| &mut form.count,
                     cx,
                 ))
                 .child(field(
@@ -2575,7 +2723,7 @@ fn creature_form(
                     add.hp_hint.clone(),
                     fits(&add.hp_hint, 64.0),
                     focus == Some(ArrivalFocus::Hp),
-                    |form, words| form.hp = words,
+                    |form| &mut form.hp,
                     cx,
                 ))
                 .child(field(
@@ -2586,7 +2734,7 @@ fn creature_form(
                     add.ac_hint.clone(),
                     fits(&add.ac_hint, 52.0),
                     false,
-                    |form, words| form.ac = words,
+                    |form| &mut form.ac,
                     cx,
                 )),
         )
@@ -2602,7 +2750,7 @@ fn creature_form(
                         add.blank.placeholder().into(),
                         first_field,
                         false,
-                        |form, words| form.total = words,
+                        |form| &mut form.total,
                         cx,
                     )
                     .id("run-creature-total-box")

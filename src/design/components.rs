@@ -3,9 +3,18 @@
 use super::comparison::aligned;
 use super::{icons, tokens::*};
 
+/// Lists with static labels can keep their empty line in a borrowed row.
+#[macro_export]
+macro_rules! no_matches {
+    ($things:literal) => {
+        concat!("No ", $things, " match. Try fewer words.")
+    };
+}
+pub use crate::no_matches;
+
 /// A search with no results, when the next step is to change the words.
 pub fn no_matches(things: &str) -> String {
-    format!("No {things} match. Try fewer words.")
+    format!(no_matches!("{}"), things)
 }
 
 /// [`words_that_fit`] with any measure of a line's width (the GPUI text system's).

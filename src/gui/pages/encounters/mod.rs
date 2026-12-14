@@ -52,8 +52,7 @@ pub(super) fn unread_rows(
 pub struct State {
     /// The editors that actually have Save buttons in this frame.
     saves: Option<SaveForms>,
-    /// The ledger's one visible section, below In progress.
-    section: list::Section,
+    list_width: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     ledger_room: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     detail_owner: Option<gpui::SharedString>,
     selections: [Option<gpui::SharedString>; 3],
@@ -86,6 +85,8 @@ pub struct State {
     >,
     dead_keys: u64,
     /// Each Changes form's Other effect being typed, by the form's key.
+    pending_row: Option<(splat_encounters_ui::encounters::model::ChangesOf, String)>,
+    pub review_choice: Option<String>,
     pub other_effects: std::collections::HashMap<String, String>,
     /// The width the open editor is laid out at (`common::room_probe`).
     pub room: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
@@ -103,6 +104,8 @@ pub struct State {
     /// The roster's action width by the rows and actions it was measured for.
     pub roster_columns: Option<(u64, gpui::Pixels)>,
     /// Each open replacement picker's words and its `Replace all`, by its row's key.
+    choice: Option<(gpui::ElementId, usize)>,
+    reveal_choice: std::cell::Cell<bool>,
     pub replacing: std::collections::HashMap<String, (String, bool, usize)>,
     added_row: Option<String>,
     focus_row: Option<String>,
@@ -261,7 +264,7 @@ pub(super) fn new_item(root: &mut SplatRoot) {
     let page = &mut app.encounters;
     if matches!(page.page_frame(&app.campaigns), Some(PageShown::List)) {
         let header = page.list_header();
-        if root.pages.encounters.section == list::Section::Groups {
+        if app.encounter_section == list::Section::Groups {
             if header.group_blocked.is_none() {
                 page.new_group();
             }
