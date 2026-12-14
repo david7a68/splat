@@ -332,3 +332,216 @@ impl Run {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Columns of the transition table. Split the two pending bits and the two
+    // causes of a retryable failure so that even a change of diagnosis is visible.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Case {
+        Saved,
+        Dirty,
+        Warning,
+        PendingWarning,
+        Io,
+        Folder,
+        Conflict,
+        PendingConflict,
+    }
+
+    fn file(name: &str) -> Arc<DisplacedFile> {
+        Arc::new(DisplacedFile {
+            path: "Fight.json".into(),
+            kept: name.into(),
+            error: std::io::Error::other("restore failed"),
+        })
+    }
+
+    fn snapshot(case: Case, kept: Option<Arc<DisplacedFile>>) -> Saving {
+        use Case::*;
+        let state = match case {
+            Saved => Save::Saved,
+            Dirty => Save::Dirty,
+            Warning | PendingWarning => Save::Unconfirmed {
+                pending: case == PendingWarning,
+                warning: "Folder unconfirmed.".into(),
+            },
+            Io => Save::Failed(SaveFailure::Other("Write failed.".into())),
+            Folder => Save::Failed(SaveFailure::FolderGone("Runs".into())),
+            Conflict | PendingConflict => Save::Conflict {
+                pending: case == PendingConflict,
+            },
+        };
+        Saving {
+            state,
+            displaced: kept,
+        }
+    }
+
+    fn footer(case: Case, kept: Option<&DisplacedFile>) -> String {
+        use Case::*;
+        let (cause, recovery) = match case {
+            Saved | Dirty => return String::new(),
+            Warning | PendingWarning => return "Folder unconfirmed.".into(),
+            Io => ("Write failed.", "Fix the run folder outside Splat first."),
+            Folder => (
+                "Campaign or run folder is gone: Runs.",
+                "Put the run folder back first.",
+            ),
+            Conflict | PendingConflict => (
+                "The run file changed on disk.",
+                "Choose how to keep this run first.",
+            ),
+        };
+        let detail = kept.map_or_else(String::new, |file| format!(" {}", file.words()));
+        format!("{cause}{detail} {recovery}")
+    }
+
+    #[test]
+    fn every_save_move_keeps_the_state_and_footer_together() {
+        use Case::*;
+        let columns = [
+            Saved,
+            Dirty,
+            Warning,
+            PendingWarning,
+            Io,
+            Folder,
+            Conflict,
+            PendingConflict,
+        ];
+        let [s, d, u, v, i, f, c, p] = columns;
+        let open = |bytes| {
+            SaveMove::Open(Storage::new(
+                "Fight.json".into(),
+                "Runs".into(),
+                Uuid::nil(),
+                bytes,
+            ))
+        };
+        let written = |pending, warning| SaveMove::Written {
+            receipt: Receipt {
+                bytes: Bytes::New(vec![1]),
+                warning,
+            },
+            pending,
+        };
+        let new = file("New.json");
+        let mut failures = Vec::new();
+        for (column, start) in columns.into_iter().enumerate() {
+            for old in [None, Some(file("Old.json"))] {
+                let keep = old.as_deref();
+                let mut check =
+                    |name: &str, change: SaveMove, row: [Case; 8], kept: Option<&DisplacedFile>| {
+                        let mut run = super::super::tests::run();
+                        run.fight.save_step(open(None));
+                        run.fight
+                            .save_step(SaveMove::Rollback(snapshot(start, old.clone()), None));
+                        run.fight.save_step(change);
+                        let saving = &run.fight.saving;
+                        let actual = match &saving.state {
+                            Save::Saved => s,
+                            Save::Dirty => d,
+                            Save::Unconfirmed { pending: false, .. } => u,
+                            Save::Unconfirmed { pending: true, .. } => v,
+                            Save::Failed(SaveFailure::Other(_)) => i,
+                            Save::Failed(SaveFailure::FolderGone(_)) => f,
+                            Save::Conflict { pending: false } => c,
+                            Save::Conflict { pending: true } => p,
+                        };
+                        let frame = crate::design::outcome::PaneFrame::new();
+                        let words = run
+                            .run_messages(&frame, false)
+                            .into_plain()
+                            .into_iter()
+                            .map(|line| line.words)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let expected = row[column];
+                        let pending = matches!(
+                            expected,
+                            Dirty | PendingWarning | Io | Folder | PendingConflict
+                        );
+                        let got = (
+                            actual,
+                            saving.pending(),
+                            saving.displaced.as_ref().map(|file| &file.kept),
+                            words,
+                        );
+                        let want = (
+                            expected,
+                            pending,
+                            kept.map(|file| &file.kept),
+                            footer(expected, kept),
+                        );
+                        if got != want {
+                            failures.push(format!(
+                                "{start:?} displaced={} -> {name}: expected {want:?}, got {got:?}",
+                                old.is_some()
+                            ));
+                        }
+                    };
+                check("open saved", open(Some(vec![1])), [s; 8], None);
+                check("open new", open(None), [d; 8], None);
+                check("dismiss", SaveMove::Dismiss, [s, d, s, d, d, d, c, p], keep);
+                check("edit", SaveMove::Edit, [d, d, v, v, i, f, p, p], keep);
+                for bytes in [None, Some(Bytes::New(vec![1]))] {
+                    check("replace", SaveMove::Replace(bytes), [d; 8], keep);
+                }
+                check("copy", SaveMove::Copy, [d; 8], None);
+                check("written", written(false, None), [s; 8], None);
+                check("written pending", written(true, None), [d; 8], None);
+                let warning = || Some("Folder unconfirmed.".into());
+                check("unconfirmed", written(false, warning()), [u; 8], None);
+                check(
+                    "unconfirmed pending",
+                    written(true, warning()),
+                    [v; 8],
+                    None,
+                );
+                let refused = SaveMove::Refused;
+                check(
+                    "changed",
+                    refused(WriteFault::Changed),
+                    [c, p, c, p, p, p, c, p],
+                    keep,
+                );
+                check(
+                    "not restored",
+                    refused(WriteFault::NotRestored(new.clone())),
+                    [c, p, c, p, p, p, c, p],
+                    Some(&new),
+                );
+                check(
+                    "I/O",
+                    refused(WriteFault::failed("Write failed.".into())),
+                    [s, i, u, i, i, i, c, p],
+                    keep,
+                );
+                check(
+                    "missing folder",
+                    refused(WriteFault::Failed(SaveFailure::FolderGone("Runs".into()))),
+                    [s, f, u, f, f, f, c, p],
+                    keep,
+                );
+                for prior in columns {
+                    for restored in [None, Some(file("Prior.json"))] {
+                        check(
+                            "rollback",
+                            SaveMove::Rollback(snapshot(prior, restored.clone()), None),
+                            [prior; 8],
+                            restored.as_deref(),
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "save transition failures:\n{}",
+            failures.join("\n")
+        );
+    }
+}
