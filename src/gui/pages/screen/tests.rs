@@ -5137,13 +5137,7 @@ fn under(words: &str, heading: &str) -> std::ops::Range<usize> {
 /// The words each tile painted: the texts inside each tile's box, by its title.
 fn painted_in(shell: &mut Shell, title: &str) -> String {
     let tile = tile(shell, title);
-    shell
-        .texts()
-        .into_iter()
-        .filter(|(_, bounds)| tile.contains(&bounds.center()))
-        .map(|(words, _)| words)
-        .collect::<Vec<_>>()
-        .join("\n")
+    words_in_box(shell, tile)
 }
 
 /// A section tile is a window on the note with a start and an end. Enter on the tile gives
@@ -6275,8 +6269,14 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
         !painted_in(&mut shell, "Crossings").contains("Two coppers"),
         "the window ends at the next heading"
     );
+    let tables = ["trips", "trips-2"];
+    let both_tables_read = |shell: &mut Shell| {
+        tables
+            .iter()
+            .all(|id| words_in_notes(shell, id).contains("Every forced trip rolls here."))
+    };
     assert!(
-        words_in_notes(&mut shell, "trips").contains("Every forced trip rolls here."),
+        both_tables_read(&mut shell),
         "a note Splat does not write is read"
     );
     shell.press("alt-3 enter");
@@ -6342,7 +6342,7 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
     let trips = crate::gui::kit::probe::find_all("tile Forced trips");
     assert_eq!(trips.len(), 2);
     // In a tile a table runs to the text width: the tile less its scroll lane.
-    for id in ["trips", "trips-2"] {
+    for id in tables {
         let trip = shell.expect_bounds(trips_tile(id, "tile Forced trips"), "a tile with a table");
         let table = shell.expect_bounds(
             trips_tile(id, crate::gui::kit::markdown::TABLE),
@@ -6370,7 +6370,7 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
     );
     // Roll and the field for the DM's own dice share a top and a bottom, and the result line
     // starts the paragraph gap `S` under them.
-    for id in ["trips", "trips-2"] {
+    for id in tables {
         let roll = shell.expect_bounds(trips_tile(id, "Roll 1d20"), "one roll in each tile");
         let typed = shell.expect_bounds(
             trips_tile(id, "Your roll for Forced trip"),
@@ -6451,7 +6451,7 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
                 .is_some_and(|at| tile(&mut shell, "Crossings").contains(&at.center()))
                 && !stopped.contains("Held for")
                 && section_editor(&mut shell, "crossings").is_none()
-                && painted_in(&mut shell, "Forced trips").contains("Every forced trip"),
+                && both_tables_read(&mut shell),
             "only the affected World tile stops and offers recovery: {choice} / {stopped}"
         );
         if outside.is_none() {
