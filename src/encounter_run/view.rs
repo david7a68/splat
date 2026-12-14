@@ -14,14 +14,6 @@ use splat::content::{Entry, Reference, sides::Role};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// A write can finish with a warning. Only a refusal leaves the command undone.
-#[must_use]
-#[derive(PartialEq, Eq)]
-pub(super) enum CommandOutcome {
-    Done,
-    Refused,
-}
-
 /// Why Setup's `Heal` did nothing.
 pub const HEAL_AMOUNT: &str = "Type a whole number above 0 to heal.";
 /// Why Setup's `Heal` does nothing at full HP.
@@ -498,14 +490,7 @@ impl Run {
         Some(FaultMessage::new(&RunFault::Refused(refusal.clone())))
     }
 
-    /// For controls whose only response is the run's own feedback.
     pub fn run_command(&mut self, command: Command) {
-        match self.command_outcome(command) {
-            CommandOutcome::Done | CommandOutcome::Refused => {}
-        }
-    }
-
-    pub(super) fn command_outcome(&mut self, command: Command) -> CommandOutcome {
         let follow = command.starts_turn();
         // A field that reports each key keeps the keyboard, or the next digit lands in the
         // note. The roll goes on to the first empty field.
@@ -542,10 +527,7 @@ impl Run {
             _ => Vec::new(),
         };
         match self.apply(command) {
-            Err(error) => {
-                self.error = Some(error);
-                CommandOutcome::Refused
-            }
+            Err(error) => self.error = Some(error),
             Ok(()) => {
                 for index in replace_setup {
                     self.setup_inputs.remove(&index);
@@ -558,7 +540,6 @@ impl Run {
                 if follow || (self.page.lookup_open && !keeps_keyboard) {
                     self.follow_with_keyboard();
                 }
-                CommandOutcome::Done
             }
         }
     }
@@ -794,7 +775,8 @@ impl Run {
     /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
     /// keyboard goes on to the first row still without a total.
     pub fn roll_npcs(&mut self, mode: Grouping) {
-        if self.command_outcome(Command::RollNpcs(mode)) == CommandOutcome::Refused {
+        self.run_command(Command::RollNpcs(mode));
+        if self.error.is_some() {
             return;
         }
         self.page.focus_field =
@@ -2130,7 +2112,8 @@ impl Run {
     pub fn heal_in_setup(&mut self, key: &str) {
         match self.setup_heal(key) {
             Ok((index, amount)) => {
-                if self.command_outcome(Command::Heal(index, amount)) == CommandOutcome::Done {
+                self.run_command(Command::Heal(index, amount));
+                if self.error.is_none() {
                     self.heal_fields.remove(key);
                     self.page.return_focus = self.page.lookup_open;
                 }
@@ -2154,7 +2137,8 @@ impl Run {
         let Some(words) = self.tag_fields.get(key).cloned() else {
             return;
         };
-        if self.command_outcome(Command::Tag(index, words)) == CommandOutcome::Done {
+        self.run_command(Command::Tag(index, words));
+        if self.error.is_none() {
             self.tag_fields.remove(key);
             self.page.return_focus = self.page.lookup_open;
         }
@@ -2183,7 +2167,8 @@ impl Run {
                 return;
             }
         };
-        if self.command_outcome(Command::AddGroup(group, total)) == CommandOutcome::Done {
+        self.run_command(Command::AddGroup(group, total));
+        if self.error.is_none() {
             self.group_totals.remove(&id);
             self.page.return_focus = self.page.lookup_open;
         }

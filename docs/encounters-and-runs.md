@@ -231,7 +231,6 @@ they join with the HP they had after the session's last fight or rest. A
 member who is in the fight as absent has **Mark present**.
 
 A tied arrival offers **Move before**. The current turn stays active.
-Splat saves the group before it appears in the fight, including when you add it from the DM screen.
 Undo removes a group as one step.
 
 ### Leave, pause or end a fight

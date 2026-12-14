@@ -640,9 +640,8 @@ impl Run {
             return;
         };
         let group = self.ad_hoc.group(checked);
-        if self.command_outcome(Command::AddCreature(group, total))
-            == super::view::CommandOutcome::Done
-        {
+        self.run_command(Command::AddCreature(group, total));
+        if self.error.is_none() {
             self.ad_hoc = AdHoc::default();
             self.page.return_focus = self.page.lookup_open;
         }
@@ -748,9 +747,8 @@ impl Run {
             }],
             ..group
         });
-        if self.command_outcome(Command::MemberJoins(group, total, carry.cloned()))
-            == super::view::CommandOutcome::Done
-        {
+        self.run_command(Command::MemberJoins(group, total, carry.cloned()));
+        if self.error.is_none() {
             self.member_totals.remove(&id);
             self.page.return_focus = self.page.lookup_open;
         }

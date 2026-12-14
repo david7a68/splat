@@ -2396,43 +2396,15 @@ impl Run {
             self.error = Some(error);
         }
     }
-    /// A planned group joins the fight from the DM screen's encounter tile, by the run's own
-    /// add: one step, saved at once, so that its Undo (`undo_plan_join`) finds the run file's
-    /// bytes from before it, as every step's (`step_files`). Its result is the step's
-    /// (`plan_join_result`). A refusal is the caller's to say, where the DM pressed
-    /// ([`JoinRefused`]): the run keeps nothing of it.
+    /// The DM screen's encounter tile writes the planned group before it joins the roster.
+    /// Its Undo (`undo_plan_join`) restores the file's previous bytes. The tile shows the
+    /// step's result (`plan_join_result`) or its refusal ([`JoinRefused`]).
     pub fn join_from_plan(&mut self, group: Arc<RunGroup>) -> Result<(), JoinRefused> {
-        let name = group.name.clone();
-        let path = self
-            .fight
-            .storage
-            .as_ref()
-            .map(|storage| storage.path.to_path_buf());
-        let saved = self.join_group_on_disk(group, None)?;
-        self.fight.plan_steps.extend(self.newest_step_id());
-        let (Some(step), Some(path)) = (self.newest_step_id(), path) else {
-            return Ok(());
-        };
-        self.fight.plan_join = Some(PlanJoin {
-            step,
-            name,
-            path,
-            saved,
-        });
-        Ok(())
-    }
-    /// A group can also update a plan. Both controls must know the write succeeded
-    /// before reporting the arrival.
-    fn join_group_on_disk(
-        &mut self,
-        group: Arc<RunGroup>,
-        total: Option<i64>,
-    ) -> Result<Option<FileBytes>, JoinRefused> {
         use crate::design::results::{FailedAct, Fallback, Kind, Name, Thing};
         if let Some(why) = group.blocked_for(self.source) {
             return Err(JoinRefused::Words(why.to_owned()));
         }
-        let name = &group.name;
+        let name = group.name.clone();
         let act = FailedAct::NotAdded {
             what: Thing::new(
                 Kind::Group,
@@ -2457,15 +2429,32 @@ impl Run {
             )
             .map_err(JoinRefused::Typed)?;
         }
+        let path = self
+            .fight
+            .storage
+            .as_ref()
+            .map(|storage| storage.path.to_path_buf());
         // The add is worked out, written with the run, and only then is it the run's: a file
         // that changed on disk refuses it, and the roster and the tile show no group.
         let (staged, cast) = self
-            .stage_step(Command::AddGroup(group, total))
+            .stage_step(Command::AddGroup(group, None))
             .map_err(JoinRefused::Words)?;
-        self.on_disk_first(act, staged, Self::with_step, |run, staged| {
-            run.commit_step(staged, cast)
-        })
-        .map_err(JoinRefused::Typed)
+        let saved = self
+            .on_disk_first(act, staged, Self::with_step, |run, staged| {
+                run.commit_step(staged, cast);
+            })
+            .map_err(JoinRefused::Typed)?;
+        self.fight.plan_steps.extend(self.newest_step_id());
+        let (Some(step), Some(path)) = (self.newest_step_id(), path) else {
+            return Ok(());
+        };
+        self.fight.plan_join = Some(PlanJoin {
+            step,
+            name,
+            path,
+            saved,
+        });
+        Ok(())
     }
     /// The run file's bytes with `staged` as its newest step: the Undo stack as `keep_step`
     /// leaves it (its oldest step gone at the limit), and the staged state.
@@ -2829,19 +2818,6 @@ impl Run {
         }
     }
     pub fn apply(&mut self, command: Command) -> Result<(), String> {
-        if let Command::AddGroup(group, total) = command {
-            self.error = None;
-            return self.join_group_on_disk(group, total).map(|_| ()).map_err(
-                |error| match error {
-                    JoinRefused::Words(words) => words,
-                    // A failed restore names both files. Keep that message on the run.
-                    JoinRefused::Typed(reason) => self
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| reason.words().as_str().to_owned()),
-                },
-            );
-        }
         let (staged, cast) = self.stage_step(command)?;
         self.commit_step(staged, cast);
         Ok(())
@@ -3421,16 +3397,14 @@ impl Run {
 
 impl Run {
     /// A change of the run that must be on disk before it shows (#1020, #1021 review): every
-    /// Undo or Redo of a step (`travel`) and a group arrival (`join_group_on_disk`).
+    /// Undo or Redo of a step (`travel`) and a planned group arrival (`join_from_plan`).
     /// `bytes` gives the run file as it holds the change (from `staged`,
     /// the change worked out, and the run's campaign); the one run-file write puts them on disk
     /// while the file holds the bytes the run last wrote or read; only then does `publish` make
     /// the change the run's, in memory, and the baseline moves to the written bytes. A file that
-    /// changed on disk (or one that could not go back, whose files the run's line names), a
-    /// folder that is gone or a write the system refused gives a refusal of `act`, and nothing
-    /// of the run changes. A write on disk whose folder the system did not confirm publishes,
-    /// and the run's line says so. A run with no file publishes at once. It gives the bytes
-    /// written, if any.
+    /// changed on disk, a failed restore, a missing folder or a refused write stops the step.
+    /// A write whose folder the system did not confirm publishes with a warning. A run with
+    /// no file publishes at once. Return the bytes written, if any.
     fn on_disk_first<S>(
         &mut self,
         act: crate::design::results::FailedAct,
@@ -3454,7 +3428,7 @@ impl Run {
             Err(fault) => {
                 let (cause, recovery) = match fault {
                     WriteFault::Changed => (Cause::Changed(File::RunFile), Step::KeepRun),
-                    // The run's line names both files; the run meets the file as it is now.
+                    // Keep both file names with the run.
                     WriteFault::NotRestored(words) => {
                         self.error = Some(words);
                         (Cause::Changed(File::RunFile), Step::KeepRun)
@@ -4628,7 +4602,7 @@ pub enum Arrival {
     Moved,
 }
 
-/// Why the group did not join the fight, from the plan or the run.
+/// Why the encounter tile's join of a planned group did not happen (`Run::join_from_plan`).
 #[derive(Debug)]
 pub enum JoinRefused {
     /// The run file's write refused it: the file changed on disk, its folder is gone, or the
@@ -8190,17 +8164,16 @@ mod tests {
         let synced = b"{\"changed\": \"by a sync tool before the add\"}".to_vec();
         fs::write(&path, &synced).unwrap();
         let steps = run.fight.history.len();
-        let refusal = format!(
-            "The group Reserve was not added to {}. The run file changed on disk. Choose how \
-             to keep this run first.",
-            run.name
-        );
         assert_eq!(
             match run.join_from_plan(guard_group("Reserve", 2)).unwrap_err() {
                 JoinRefused::Typed(refusal) => refusal.words().as_str().to_owned(),
                 JoinRefused::Words(words) => panic!("the write refuses, typed: {words}"),
             },
-            refusal
+            format!(
+                "The group Reserve was not added to {}. The run file changed on disk. Choose how \
+                 to keep this run first.",
+                run.name
+            )
         );
         assert_eq!(
             (run.fight.state.participants.len(), run.fight.history.len()),
@@ -8213,30 +8186,19 @@ mod tests {
             "the file keeps the sync's bytes"
         );
         assert!(run.plan_join_result().is_none(), "no result says Added");
-        run.fight.disk_conflict = false;
-        let wave = guard_group("Reserve", 2);
-        run.set_groups(Arc::new(vec![wave.clone()]));
-        run.add_group_from_panel(wave.id);
-        assert_eq!(
-            (run.error.take(), run.fight.state.participants.len()),
-            (Some(refusal), roster),
-            "the panel reports the outside edit without adding the group"
-        );
         // The sync's change goes back: the file holds the run's own bytes again.
         fs::write(&path, &compact).unwrap();
         run.fight.disk_conflict = false;
 
-        // Replay the same arrival with the same dice and participant keys through both controls.
-        let reserve = guard_group("Reserve", 2);
-        crate::hermetic::closed::repeatable_uuids(100);
-        run.add_group(reserve.clone(), None);
-        let panel = fs::read(&path).unwrap();
-        run.undo();
-        crate::hermetic::closed::repeatable_uuids(100);
-        run.join_from_plan(reserve).unwrap();
-        assert!(
-            panel != compact && fs::read(&path).unwrap() == panel,
-            "both controls write the same arrival before returning"
+        run.join_from_plan(guard_group("Reserve", 2)).unwrap();
+        assert_eq!(
+            Run::open(&path, campaign)
+                .unwrap()
+                .state()
+                .participants
+                .len(),
+            roster + 2,
+            "the plan writes the group before returning"
         );
         run.save().unwrap();
         assert_eq!(run.fight.state.participants.len(), roster + 2);
@@ -13029,14 +12991,6 @@ mod tests {
             Some("This group belongs to a different encounter.")
         );
         assert_eq!(groups[2].blocked_for(None), None);
-        let mut fight = started();
-        fight.came_from(arena);
-        fight.add_group(groups[2].clone(), Some(12));
-        assert_eq!(
-            (fight.error.as_deref(), fight.state().participants.len()),
-            (Some("This group belongs to a different encounter."), 3),
-            "a direct add checks the encounter owner"
-        );
         let offered = OfferedGroups::of(&groups, Some(arena));
         assert_eq!(names(&offered.own), ["Mine"]);
         assert_eq!(names(&offered.any), ["Free"]);
@@ -13939,18 +13893,14 @@ mod tests {
         let id = wave.id;
         run.set_groups(Arc::new(vec![wave]));
         run.group_totals.insert(id, "13".into());
-        splat_campaign::file_batch::fail_folder_sync(true);
+        let path = run.path().unwrap().to_path_buf();
+        let before = fs::read(&path).unwrap();
         run.add_group_from_panel(id);
-        splat_campaign::file_batch::fail_folder_sync(false);
-        let frame = crate::design::outcome::PaneFrame::new();
-        let footer = run.run_messages(&frame, false).into_plain();
         assert!(
-            footer.iter().any(|line| line
-                .words
-                .contains("was saved, but the system did not confirm it")),
-            "show the folder warning"
+            fs::read(&path).unwrap() == before,
+            "the panel leaves the file until poll"
         );
-        assert!(run.page.return_focus, "return focus after the write");
+        assert!(run.page.return_focus, "return focus after the add");
         assert_eq!(run.fight.state.participants[3].initiative, Some(13));
         assert!(!run.group_totals.contains_key(&id), "used once");
         run.add_group_from_panel(Uuid::new_v4());
