@@ -281,7 +281,7 @@ enum Page {
 enum CloseState {
     Open,
     Prompt(design::memo::Revision),
-    AfterApply(Option<Box<recovery::CloseReview>>),
+    AfterApply(Option<Box<unsaved::CloseReview>>),
 }
 
 impl CloseState {

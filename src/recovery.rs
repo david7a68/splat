@@ -386,7 +386,6 @@ impl Recovery {
     }
 }
 
-pub(crate) use crate::unsaved::CloseReview;
 
 #[cfg(test)]
 mod tests {

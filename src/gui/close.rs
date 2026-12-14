@@ -48,7 +48,7 @@ pub fn prompt(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let app = &mut root.app;
-    let Some(shown) = crate::recovery::CloseReview::read(app).map(std::rc::Rc::new) else {
+    let Some(shown) = crate::unsaved::CloseReview::read(app).map(std::rc::Rc::new) else {
         return div().into_any_element();
     };
     let count = shown.len();
