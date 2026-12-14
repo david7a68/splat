@@ -337,11 +337,7 @@ pub(super) fn pane(
             },
             inv.query().to_owned(),
             label,
-            if adding || width < px(500.0) {
-                "Find items…"
-            } else {
-                "Find in party inventory…"
-            },
+            "Find items…",
             cx,
             |root, words| {
                 root.app.party.reader.inventory.filter(words);

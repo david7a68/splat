@@ -7277,7 +7277,7 @@ for rules not yet read or supported.
 Keep the party bar below the Session page. Measure the header with both Record and the live
 clock, microphone detail and Stop. Reserve the larger number of lines so starting or stopping
 leaves the note in place. Use compact controls to save a line when both states fit.
-With the left panel closed, keep the extra line if compacting would move More
+With the left panel closed, keep the extra line if Show party would push More
 past the draft into a strip too narrow for its menu. A warning can use more lines.
 Keep the actions menu in the column under its button, clear of the scroll bar.
 When a narrow strip cannot hold the menu, use the nearest column that can.

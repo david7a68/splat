@@ -186,12 +186,13 @@ impl Inputs {
             } else {
                 gpui::px(0.)
             };
+        let show_party_live = self.party == Some(false);
         let widths = |compact: bool, live: bool| {
             let head = XS + kit::IconButton::SIZE + XS + new_button(compact).width(window);
             let templates = templates_button(compact);
             let lead = kit::title::HeaderWidths::lead(&templates);
             let mut tools = templates.width(window);
-            if self.party == Some(false) || (!live && self.party.is_none()) {
+            if show_party_live || (!live && self.party.is_none()) {
                 tools += gap + party_button(compact).width(window);
             }
             if self.can_play {
@@ -229,10 +230,10 @@ impl Inputs {
         let mut draft = self.draft.clone();
         let mut compact_end = self.page;
         if draft.start == gpui::px(0.) {
-            // Do not trade a line for a More button stranded beyond the
-            // scrollbar when the strip on the right cannot hold its menu.
+            // The extra Show party action can push More beyond the scrollbar.
+            // Keep the ordinary recording row stable when the left panel opens.
             let [_, _, editor, after] = columns.menu_columns(self.page);
-            if after.is_empty() {
+            if show_party_live && after.is_empty() {
                 compact_end = editor.end;
             }
             draft.end = if self.settings {
