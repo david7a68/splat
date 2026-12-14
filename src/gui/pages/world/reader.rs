@@ -112,6 +112,7 @@ pub(super) fn render(
     .find(&find, "Find in note")
     .messages(footer)
     .child(body)
+    .note_column()
     .into_any_element()
 }
 
@@ -665,7 +666,10 @@ fn entry_text(
         links,
     )
     .empty_value_block(empty_value_block)
-    .when_some(text, |view, text| view.text(text))
+    .when_some(text, |view, text| match host {
+        Host::World => view.editor(text),
+        Host::Lookup => view.text(text),
+    })
     .related(related)
     .on_open(move |link, window, cx| go(link, window, cx))
     .on_note(follow)
@@ -784,7 +788,9 @@ fn text_editor(
         crate::gui::links::note_links(root, cx, crate::gui::links::Host::World(id)),
     )
     .handle(&handle)
-    .prose_width(theme::READER_MEASURE)
+    .when(host == Host::Lookup, |editor| {
+        editor.prose_width(theme::READER_MEASURE)
+    })
     .name("Text")
     .document(file)
     .file(std::path::Path::new(&item.entry.path))
@@ -2119,8 +2125,8 @@ fn duplicate_values(
     column.into_any_element()
 }
 
-/// A plain note's text, by its sections (the first heading is the title), at the reader
-/// measure. A note link follows from this note (a link to several notes
+/// A plain note's text, by its sections (the first heading is the title).
+/// A note link follows from this note (a link to several notes
 /// waits for the DM's choice); a web link opens, a bold name goes to Lookup, a dice number rolls;
 /// a followed link's heading scrolls into view.
 fn note_text(

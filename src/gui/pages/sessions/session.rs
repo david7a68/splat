@@ -34,21 +34,6 @@ pub(super) fn left_column(width: Pixels, limit: Pixels) -> kit::EdgeColumn {
     .page_keeps((width - least).min((width * 0.56).min(theme::PANEL_MIN_WIDTH + L)))
 }
 
-/// Keep the two reading panes together, including when Lookup takes its place.
-/// Center the default pair, so dragging either splitter leaves the other edge still.
-pub(super) fn inset(root: &SplatRoot, width: Pixels, window: &Window, cx: &gpui::App) -> Pixels {
-    let lookup = root.side_width(window, cx).unwrap_or_default();
-    let room = (width + lookup - root.lookup_width(window, cx)).min(width);
-    let natural = px(640.) + L + LIST_MEASURE;
-    let chosen = left_column(room, room).width(room, cx)
-        + L
-        + super::note::column(LIST_MEASURE).width(room, cx);
-    ((room - natural) / 2.)
-        .min(room - chosen)
-        .max(px(0.))
-        .round()
-}
-
 pub(super) fn render(
     root: &mut SplatRoot,
     width: Pixels,
@@ -103,17 +88,16 @@ pub(super) fn render(
         px(0.)
     };
     let available = width - offset;
-    let column = super::note::column(LIST_MEASURE);
-    let gutter = super::note::splitter_gutter();
-    let frame = column.width(available, cx);
-    let edge = frame - gutter;
-    let spare = (available - frame - L).min(LIST_MEASURE);
+    // Give the plan or disk comparison its own column only if the draft can
+    // keep a full measure. All remaining space belongs to the draft.
+    let spare = (available - LIST_MEASURE - L).min(LIST_MEASURE);
     let versions = (spare >= READER_MEASURE)
         .then(|| super::note::versions(root, true))
         .flatten();
     let comparing = versions.is_some();
     let beside = expanded && !paired && !comparing && spare >= READER_MEASURE;
     let start = offset + if beside { spare + L } else { px(0.) };
+    let edge = width - start - if comparing { spare + L } else { px(0.) };
     let last = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_last_time(book, plan)
     })
@@ -254,7 +238,7 @@ pub(super) fn render(
             (expanded && !paired && !beside)
                 .then(|| placement.available(&root.pages.sessions.plan)),
         )
-        .child(kit::layer::room_start(gutter + super::plan::menu_lane()))
+        .child(kit::layer::room_start(super::plan::menu_lane()))
         .children(events)
         .child(kit::layer::room_end())
         .children(upper)
@@ -262,13 +246,16 @@ pub(super) fn render(
         .child(div().flex_1().min_h_0().child(note));
     let draft = kit::v_flex()
         .size_full()
-        .pr(gutter)
         .gap(XS)
         .children(last)
         .child(writing);
+    let draft = kit::Pane::new("session-draft")
+        .fixed()
+        .child(draft)
+        .note_column();
     let body = body
-        .child(column.render(available, draft, window, cx))
-        .children(versions.map(|versions| div().w(spare).h_full().child(versions)));
+        .child(draft)
+        .children(versions.map(|versions| div().flex_none().w(spare).h_full().child(versions)));
     // With two editors the plan is above both columns. Its Add menus can use
     // the left editor's height, staying clear of its splitter and scroll bar.
     let shared_room =

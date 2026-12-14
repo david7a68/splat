@@ -848,6 +848,13 @@ fn session_conflict_layout() {
                 if panel {
                     shell.click("Timeline");
                     shell.press("ctrl-j");
+                    shell.settle();
+                    let size = shell.size();
+                    shell.capture(&format!(
+                        "{name}__writing__{}x{}",
+                        f32::from(size.width),
+                        f32::from(size.height)
+                    ));
                 }
                 set_note(shell, &words.replace("ferryman", "boatman"));
                 shell.click("Note text");
@@ -908,7 +915,7 @@ fn session_conflict_layout() {
                 let comparison = shell.expect_unclipped("Session note comparison");
                 let beside = !panel && size.width >= px(1920.);
                 if beside {
-                    assert!(comparison.left() > before.right());
+                    assert_eq!(comparison.right(), before.right());
                     assert!(comparison.size.width >= crate::gui::theme::READER_MEASURE);
                 } else {
                     assert_eq!(comparison.left(), before.left());
@@ -951,7 +958,13 @@ fn session_conflict_layout() {
                 let hide = shell.expect_unclipped("Hide comparison");
                 assert_eq!((hide.left(), hide.top()), (toggle.left(), toggle.top()));
                 if beside {
-                    assert_eq!(editor, before);
+                    assert_eq!(
+                        (editor.origin, editor.bottom()),
+                        (before.origin, before.bottom())
+                    );
+                    assert_eq!(editor.right() + crate::gui::theme::L, comparison.left());
+                    shell.click("Hide comparison");
+                    assert_eq!(shell.expect_unclipped("Note text"), before);
                 } else if panel {
                     assert!(editor.bottom() < comparison.top());
                 } else {
@@ -1539,18 +1552,10 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             menu.right() <= bar || menu.left() >= scroll.right(),
             "in {view}, the session menu {menu:?} clears the draft scrollbar {scroll:?}"
         );
-        if view == "default" {
-            assert!(
-                button.left() > scroll.right(),
-                "More is over the narrow strip"
-            );
-            assert_eq!(menu.right(), bar, "use the nearest edge of the draft");
-        } else {
-            assert!(
-                menu.left() <= button.center().x && button.center().x <= menu.right(),
-                "in {view}, the session menu {menu:?} opens under More {button:?}"
-            );
-        }
+        assert!(
+            menu.left() <= button.center().x && button.center().x <= menu.right(),
+            "in {view}, the session menu {menu:?} opens under More {button:?}"
+        );
         shell.press("escape");
         shell.click("id:session-stop-recording");
         assert_eq!(
@@ -1587,9 +1592,9 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
                 check_recording(shell, "default");
                 shell.click("Hide the party");
                 check_recording(shell, "default-hidden-party");
-                shell.click("Show party");
-                let edge = shell.expect_unclipped("Resize note column").center();
-                shell.drag(edge, gpui::point(edge.x - px(600.), edge.y));
+                shell.click_through(&["Show party", "Show left panel"]);
+                let edge = shell.expect_unclipped("Resize sessions column").center();
+                shell.drag(edge, gpui::point(edge.x + px(600.), edge.y));
                 assert!(
                     shell.expect_unclipped("Note text").size.width
                         <= crate::gui::theme::PANEL_MIN_WIDTH
@@ -8643,11 +8648,14 @@ fn log_from_play() {
     // The longer scene can wrap. Its action stays on its row at both widths.
     let long = format!("Add to Log: {VARRA}: {WORDS}");
     shell.expect_unclipped(&long);
-    shell.update(|_, _, cx| {
-        crate::gui::kit::edge::set_column_width("session_note_frame", Some(425.), cx);
-        cx.notify();
-    });
-    shell.settle();
+    shell.click_through(&["Left panel view", "Outline"]);
+    let split = shell.expect_unclipped("Resize sessions column").center();
+    let right = shell.expect_unclipped("Note text").right();
+    shell.drag(
+        split,
+        gpui::point(right - crate::gui::theme::L - px(420.), split.y),
+    );
+    assert_eq!(shell.expect_unclipped("Note text").size.width, px(420.));
     shell.expect_unclipped(&short);
     shell.expect_unclipped(&long);
     shell.capture("log-from-play__01-done-scene-add-to-log__1200x800");
@@ -8661,6 +8669,7 @@ fn log_from_play() {
         "the longer scene needs no second menu action",
     );
     shell.press("escape");
+    shell.click("Hide left panel");
     shell.click(&short);
     let field = format!("Log line for {VARRA}");
     shell.expect_bounds(&field, "Lookup opens on the entry's Log field");
@@ -8985,19 +8994,11 @@ fn discarded_npc_layout() {
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
     assert_eq!(views.tall.1, views.full_4k.1);
-    // The first session has no comparison. Its draft takes the width of
-    // a single column once there is room for the full measure.
-    let measure = crate::gui::theme::LIST_MEASURE - super::note::splitter_gutter();
-    assert!(views.minimum.0 < views.compact.0);
     assert_eq!(views.minimum.0, views.narrow.0);
-    for width in [
-        views.compact.0,
-        views.desktop.0,
-        views.tall.0,
-        views.full_4k.0,
-    ] {
-        assert_eq!(width, measure);
-    }
+    assert!(views.minimum.0 < views.compact.0);
+    assert!(views.compact.0 < views.desktop.0);
+    assert_eq!(views.desktop.0, views.tall.0);
+    assert!(views.tall.0 < views.full_4k.0);
 }
 
 #[test]
@@ -9287,18 +9288,16 @@ fn two_editors_share_one_draft() {
     );
 }
 
-/// The note's column beside the plan (`session_note_frame`): a drag of its edge moves it, the
-/// width is kept for the next start, and Home on its splitter gives the frame's natural width
-/// back.
+/// Lookup owns the edge beside the note, including across restarts.
 #[test]
-fn note_frame_keeps_its_dragged_width() {
+fn note_frame_follows_lookup_width() {
     let wide = size(px(1600.0), px(900.0));
     let mut shell = Shell::with_size("session-note-frame", Seed::Campaign, wide);
     new_session_on_page(&mut shell, TITLE);
-    let splitter = "Resize note column";
-    let kept =
-        |shell: &mut Shell| shell.read(|root| root.app.ui_store.saved_width("session_note_frame"));
-    let edge = shell.expect_bounds(splitter, "the note’s splitter");
+    shell.press("ctrl-k");
+    let splitter = "Resize Lookup column";
+    let kept = |shell: &mut Shell| shell.read(|root| root.app.ui_store.saved_width("lookup"));
+    let edge = shell.expect_bounds(splitter, "the shared splitter");
     let natural = edge.center().x;
     let record = shell.expect_unclipped("Record this session");
     let editor = shell.expect_bounds("Note text", "the note’s editor");
@@ -9325,14 +9324,15 @@ fn note_frame_keeps_its_dragged_width() {
         "Plan follows the dragged note"
     );
     assert_eq!(shell.expect_unclipped("Record this session"), record);
-    // The Notes panel beside another page keeps its own width: the page's drag is not its.
+    // Notes takes over Lookup's column, including the extra width from the drag.
+    shell.click("Close Lookup");
     shell.click("Timeline");
     shell.press("ctrl-j");
-    let panel = shell.expect_bounds("Note text", "the panel’s editor");
+    let panel = shell.expect_unclipped("Note text");
+    let inner = px(dragged) - crate::gui::theme::M * 2.;
     assert!(
-        panel.size.width < narrower.size.width - px(40.0)
-            && panel.size.width <= super::note::natural_frame_width(),
-        "the panel’s editor {panel:?} is not held to the page note’s {narrower:?}"
+        (inner - panel.size.width).abs() <= px(2.),
+        "the panel’s editor {panel:?} fills the space between its gutters {inner:?}"
     );
     shell.press("ctrl-j");
     shell.click("Session");
@@ -9343,7 +9343,8 @@ fn note_frame_keeps_its_dragged_width() {
         "a new start reads the kept width"
     );
     shell.click("Session");
-    let edge = shell.expect_bounds(splitter, "the note’s splitter");
+    shell.press("ctrl-k");
+    let edge = shell.expect_bounds(splitter, "the shared splitter");
     assert!(
         (f32::from(natural - edge.center().x) - 80.0).abs() <= 1.0,
         "after a new start the note has the dragged width: its edge at {:?}, natural {natural:?}",
@@ -9352,7 +9353,7 @@ fn note_frame_keeps_its_dragged_width() {
     shell.click_at(edge.center());
     shell.press("home");
     assert_eq!(kept(&mut shell), None, "Home forgets the kept width");
-    let edge = shell.expect_bounds(splitter, "the note’s splitter");
+    let edge = shell.expect_bounds(splitter, "the shared splitter");
     assert_eq!(
         edge.center().x,
         natural,
@@ -9396,7 +9397,7 @@ fn note_frame_keeps_its_dragged_width() {
     );
     // The editor's scroll bar sits inside its frame, clear of the splitter.
     // Drag its centre and check that the note scrolls without a resize.
-    let edge = shell.expect_bounds(splitter, "the note’s splitter");
+    let edge = shell.expect_bounds(splitter, "the shared splitter");
     let column = shell.inspect(|cx| note.scroll(cx).bounds());
     assert!(
         column.right() <= edge.center().x - crate::gui::theme::SPLITTER_WIDTH / 2.0,
@@ -9725,11 +9726,20 @@ fn the_note_editor_on_the_page() {
     let start = swept.find(paragraph).expect("the paragraph");
     let note = note_handle(&mut shell);
     let mut differ = Vec::new();
+    shell.click_through(&["Left panel view", "Outline"]);
+    let room = shell.update(|root, window, cx| root.page_width(window, cx)) - crate::gui::theme::L;
+    let mut drawn_widths = std::collections::BTreeSet::new();
     for width in crate::gui::kit::note_editor::tests::sweep_widths() {
         shell.update(move |_, _, cx| {
-            crate::gui::kit::edge::set_column_width("session_note_frame", Some(width), cx);
+            crate::gui::kit::edge::set_column_width(
+                "session_list_panel",
+                Some(f32::from(room) - width),
+                cx,
+            );
             cx.notify();
         });
+        shell.settle();
+        drawn_widths.insert(shell.expect_unclipped("Note text").size.width);
         if let Err(error) = crate::gui::kit::note_editor::tests::wrap_breaks(
             &mut shell,
             &note,
@@ -9742,9 +9752,14 @@ fn the_note_editor_on_the_page() {
         }
     }
     shell.update(|_, _, cx| {
-        crate::gui::kit::edge::set_column_width("session_note_frame", None, cx);
+        crate::gui::kit::edge::set_column_width("session_list_panel", None, cx);
         cx.notify();
     });
+    shell.click("Hide left panel");
+    assert!(
+        drawn_widths.len() >= 26,
+        "the sweep resizes the draft: {drawn_widths:?}"
+    );
     assert!(
         differ.is_empty(),
         "on the page, the open paragraph breaks where the drawn one does:\n{}",
@@ -12092,6 +12107,15 @@ fn storylines_from_a_session_task_and_at_the_table() {
     }
 }
 
+/// The draft ends one page gutter before Lookup or the window edge.
+fn expect_draft_edge(shell: &mut Shell, edge: gpui::Pixels) {
+    shell.expect_no_target("Resize note column", "the draft has no separate splitter");
+    assert_eq!(
+        shell.expect_unclipped("Note text").right() + crate::gui::theme::M,
+        edge
+    );
+}
+
 #[test]
 fn notebook_layout() {
     const CROSSING: &str = "Before dawn, the ferryman found a second set of tracks on the bank. \
@@ -12154,6 +12178,7 @@ fn notebook_layout() {
             let size = shell.size();
             let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             shell.capture(&format!("session-notebook__pair__{dims}"));
+            expect_draft_edge(shell, size.width);
             let toggle = shell.expect_unclipped("Source");
             shell.click("id:session-source");
             shell.capture(&format!("session-notebook__source__{dims}"));
@@ -12232,7 +12257,8 @@ fn notebook_layout() {
             assert!(carry.left() >= last.right() || carry.top() >= last.bottom());
             assert!(previous.right() < split.left() && split.right() < writing.left());
             assert!(writing.left() - split.right() <= crate::gui::theme::L);
-            assert!(writing.size.width <= crate::gui::theme::LIST_MEASURE);
+            let divider = shell.expect_unclipped("Resize Lookup column");
+            expect_draft_edge(shell, divider.center().x);
             assert!(shell.expect_unclipped("Note state").left() >= writing.left());
             let toggle = shell.expect_unclipped("Hide left panel");
             if size == gpui::size(px(1200.), px(800.)) {
@@ -12469,12 +12495,31 @@ fn resize_notebook(shell: &mut Shell, width: f32) {
         shell.press("ctrl-k");
         shell.expect_unclipped("Comparison session");
         let after = shell.expect_unclipped("Note text");
+        assert_eq!(before.left(), after.left(), "the draft starts in place");
+        let divider = shell.expect_unclipped("Resize Lookup column").center();
+        expect_draft_edge(shell, divider.x);
+        let to = gpui::point(divider.x - px(64.), divider.y);
+        shell.drag(divider, to);
         assert_eq!(
-            (before.left(), before.size.width),
-            (after.left(), after.size.width),
-            "Lookup keeps the draft in place"
+            shell.expect_unclipped("Note text").right(),
+            after.right() - px(64.)
         );
+        if shell.size().width == px(1920.) {
+            shell.capture("session-notebook__lookup-resized__1920x1080");
+        }
+        shell.press("right");
+        assert_eq!(
+            shell.expect_unclipped("Note text").right(),
+            to.x + crate::gui::theme::L - crate::gui::theme::M
+        );
+        shell.press("home");
+        assert_eq!(shell.expect_unclipped("Note text"), after);
         shell.press("escape");
+        assert_eq!(
+            shell.expect_unclipped("Note text"),
+            before,
+            "closing Lookup restores the full draft width"
+        );
     }
 
     let splitter = "Resize sessions column";
@@ -12502,33 +12547,10 @@ fn resize_notebook(shell: &mut Shell, width: f32) {
     shell.press("home");
     assert_eq!(shell.expect_unclipped(splitter), edge);
 
-    let natural = shell.expect_unclipped("Note text");
-    shell.click("Resize note column");
-    shell.press("left");
-    let smaller = shell.expect_unclipped("Note text");
-    assert_eq!(natural.left(), smaller.left());
-    assert_eq!(
-        natural.size.width - smaller.size.width,
-        crate::gui::theme::L
-    );
-    shell.press("home");
-    let handle = shell.expect_unclipped("Resize note column").center();
-    shell.drag(handle, gpui::point(handle.x - px(100.), handle.y));
-    let note = shell.expect_unclipped("Note text");
-    let handle = shell.expect_unclipped("Resize note column").center();
-    shell.drag(handle, gpui::point(handle.x + px(100.), handle.y));
-    let growth = shell.expect_unclipped("Note text").size.width - note.size.width;
-    assert!(
-        (growth - px(100.)).abs() <= px(2.),
-        "a 100 px drag grew the draft by {growth:?}"
-    );
-    shell.update(|_, _, cx| {
-        crate::gui::kit::edge::set_column_width("session_note_frame", Some(700.), cx);
-    });
-    shell.settle();
+    expect_draft_edge(shell, px(width));
     check_lookup(shell);
     if width == 2560. {
-        // Both saved columns fit once the empty margin gives way.
+        // Keep the saved left panel width and retire the standalone draft width.
         shell.update(|_, _, cx| {
             use crate::gui::kit::edge;
             let mut widths = edge::column_widths(cx);
@@ -12537,13 +12559,12 @@ fn resize_notebook(shell: &mut Shell, width: f32) {
             edge::restore_column_widths(widths, cx);
             assert_eq!(edge::column_width(edge::SESSIONS.key(), cx), Some(720.));
             assert_eq!(edge::column_width("session_comparison", cx), None);
+            assert_eq!(edge::column_width("session_note_frame", cx), None);
         });
         shell.settle();
         let editor = shell.expect_unclipped("Note text");
-        assert!(
-            editor.size.width > px(940.),
-            "both saved widths fit: {editor:?}"
-        );
+        assert!(editor.size.width > px(960.));
+        expect_draft_edge(shell, px(width));
         check_lookup(shell);
     }
 }

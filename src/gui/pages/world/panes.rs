@@ -1044,7 +1044,6 @@ fn repair(
         .child(
             kit::v_flex()
                 .size_full()
-                .max_w(theme::LIST_MEASURE + theme::S)
                 .gap(theme::S)
                 .child(
                     kit::scroll::scroll_column("world-repair-heading", column.pl(theme::S)).fit(),
@@ -1052,6 +1051,7 @@ fn repair(
                 .child(editor.ml(theme::S).mr(theme::SCROLL_BAR_WIDTH))
                 .child(kit::scroll::scroll_column("world-repair-actions", controls).fit()),
         )
+        .note_column()
         .into_any_element()
 }
 

@@ -938,11 +938,13 @@ fn world_paging_keeps_next_in_place() {
                 // Keeper names also appear in the list. Count only the pane being paged.
                 let left = shell.expect_unclipped("Previous").left();
                 if !questions && shell.read(|root| root.pages.world.separate_connections) {
-                    let list = shell.expect_unclipped("Search the world");
+                    let text = shell.expect_bounds("Text", "the editor beside Connections");
+                    let gap = left - text.right();
                     assert!(
-                        left - list.right() <= crate::gui::theme::LIST_MEASURE + px(120.0),
-                        "Connections stays beside the reader, even on a wide display"
+                        gap > px(0.) && gap <= crate::gui::theme::L * 4.,
+                        "Connections starts just past the editor, with room for its splitter: {gap:?}"
                     );
+                    assert!(shell.size().width - left <= px(500.) + crate::gui::theme::L);
                 }
                 let prefix = if questions {
                     "Where is chart"
@@ -1101,7 +1103,7 @@ fn world_suggestions_layout() {
     );
 }
 
-/// A long source editor gains height in every taller window.
+/// Repair fills the space beside the list and above the diagnostics.
 #[test]
 fn world_repair_layout() {
     let views = crate::gui::harness::layout(
@@ -1123,6 +1125,12 @@ fn world_repair_layout() {
             let status = shell.expect_unclipped("Save row: Invalid");
             // The text field and button targets are inside their hairline borders.
             let edge = crate::gui::theme::HAIRLINE_WIDTH;
+            let right =
+                shell.size().width - crate::gui::theme::M - crate::gui::theme::SCROLL_BAR_WIDTH;
+            assert!(
+                (right - save.right()).abs() <= px(2.) && (right - editor.right()).abs() <= px(2.),
+                "Save and the repair reach the right gutter at {right:?}: {save:?}, {editor:?}"
+            );
             let row_top = editor.bottom() + edge + crate::gui::theme::S;
             assert_eq!(
                 save.top() - edge,
@@ -1144,7 +1152,9 @@ fn world_repair_layout() {
             && views.compact.height < views.desktop.height
             && views.desktop.height < views.tall.height
             && views.full_4k.height == views.tall.height
-            && views.desktop.width >= views.narrow.width,
+            && views.desktop.width > views.narrow.width
+            && views.desktop.width > views.compact.width
+            && views.full_4k.width > views.tall.width,
         "repair uses the extra room: {views:?}"
     );
 }
@@ -1877,7 +1887,7 @@ fn plain_world_editor_layout() {
         Seed::World,
         |shell| {
             let mut route = String::from(
-                "---\ntags: [travel]\n---\n# Coast road\n\n## The crossing\n\nMeet **the ferryman** at dawn.\n\n",
+                "---\ntags: [travel]\n---\n# Coast road\n\n## The crossing\n\nMeet **the ferryman** at dawn.\n\nThe tide covers the path by noon. Follow the white stones along the cliffs until you see the watchtower above the old harbour.\n\n",
             );
             for n in 1..=70 {
                 route.push_str(&format!(
@@ -1891,12 +1901,41 @@ fn plain_world_editor_layout() {
             shell.update_app(move |app| app.world_page.press_note(id));
         },
         |shell| {
-            let width = shell.expect_bounds("Text", "plain World editor").size.width;
+            let editor = shell.expect_bounds("Text", "plain World editor");
+            let size = shell.size();
+            if size.width >= px(1920.) {
+                let prose = shell
+                    .text_bounds(|line| line.starts_with("The tide"))
+                    .expect("the route");
+                assert!(
+                    prose.size.width > crate::gui::theme::READER_MEASURE,
+                    "the words use the editor's width"
+                );
+            }
             let rows = shell
                 .visible_words()
                 .filter(|words| words.starts_with("Mile "))
                 .count();
-            (width, rows)
+            shell.press("ctrl-k");
+            let divider = shell.expect_unclipped("Resize Lookup column");
+            let beside = shell.expect_bounds("Text", "the editor beside Lookup");
+            let gap = divider.left() - beside.right();
+            assert!(
+                gap > px(0.) && gap <= crate::gui::theme::L * 2.,
+                "the editor reaches Lookup: {gap:?}"
+            );
+            shell.capture(&format!(
+                "world-plain-editor__lookup__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            if size.width == px(1920.) {
+                let from = divider.center();
+                shell.drag(from, gpui::point(from.x - px(64.), from.y));
+                let resized = shell.expect_bounds("Text", "the editor follows the shared splitter");
+                assert_eq!(resized.right(), beside.right() - px(64.));
+            }
+            (editor.size.width, rows)
         },
     );
     assert!(
@@ -1908,7 +1947,7 @@ fn plain_world_editor_layout() {
         "more of the route: {views:?}"
     );
     assert!(
-        views.desktop.0 > views.narrow.0 && views.full_4k.0 >= views.tall.0,
+        views.desktop.0 > views.narrow.0 && views.full_4k.0 > views.tall.0,
         "more room to write: {views:?}"
     );
 }

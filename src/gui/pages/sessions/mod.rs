@@ -333,21 +333,10 @@ impl Columns {
         }
     }
 
-    /// Reserve the clock's line before recording starts, including when
-    /// the DM drags a single draft narrower than its usual reading width.
-    fn header_width(&self, page: Pixels) -> Pixels {
-        if self.draft.start > px(0.) || self.draft.end < theme::PANEL_MIN_WIDTH * 2. {
-            self.draft.end
-        } else {
-            page
-        }
-    }
-
     fn menu_columns(&self, width: Pixels) -> [Range<Pixels>; 4] {
         let lane = plan::menu_lane();
         let draft = &self.draft;
-        // A sliver left beside a resized editor cannot hold a list of choices.
-        let mut after = draft.end + note::splitter_gutter() + theme::L..width - lane;
+        let mut after = draft.end + theme::L..width - lane;
         if after.end - after.start < LIST_MIN {
             after.end = after.start;
         }
@@ -374,12 +363,6 @@ pub(crate) fn render(
     let sessions = &root.app.sessions;
     let folder_missing = sessions.folder_missing();
     let templates = sessions.gv_templates_shown();
-    let inset = if !folder_missing && !templates && sessions.gv_selected().is_some() {
-        session::inset(root, width, window, cx)
-    } else {
-        px(0.)
-    };
-    let width = width - inset;
     let (body, columns) = if folder_missing {
         (folder_fault(root, cx), Columns::single(width))
     } else if templates {
@@ -387,25 +370,22 @@ pub(crate) fn render(
     } else {
         notes_view(root, width, window, cx)
     };
-    // Keep the live clock and Stop in the page header, independent of the
-    // panel below. The line break always comes from the same draft width.
-    let page = width - inset;
-    let wrap = columns.header_width(page);
-    let live = root.app.sessions.recording();
-    // With no left panel, Record starts at the draft's left edge on its
-    // own line. The title can use the full page even above a narrow draft.
-    let right = if !live && columns.draft.start > px(0.) {
-        width - wrap
+    // A disk comparison beside a lone draft shares the page header. Opening
+    // it must not wrap the recording controls and move the editor down.
+    let wrap = if columns.draft.start > px(0.) {
+        columns.draft.end
     } else {
-        inset
+        width
     };
-    let header = header::render(root, wrap, &columns, page, folder_missing, window, cx);
+    let live = root.app.sessions.recording();
+    let right = if live { px(0.) } else { width - wrap };
+    let header = header::render(root, wrap, &columns, width, folder_missing, window, cx);
     let column = if kit::menu::is_open(&header::PICKER.into(), window, cx)
         || kit::menu::is_open(&selector::MENU.into(), window, cx)
     {
         px(0.)..columns.first
     } else if live {
-        px(0.)..page
+        px(0.)..width
     } else {
         columns.draft
     };
@@ -421,14 +401,14 @@ pub(crate) fn render(
                 .absolute()
                 .top_0()
                 .h_full()
-                .left(inset + column.start)
+                .left(column.start)
                 .w(column.end - column.start)
                 .child(kit::layer::scroll_room_start(
                     kit::note_editor::frame_inset(),
                 )),
         )
-        .child(kit::v_flex().flex_none().pl(inset).pr(right).child(header))
-        .child(div().pl(inset).flex_1().min_h_0().child(body))
+        .child(kit::v_flex().flex_none().pr(right).child(header))
+        .child(div().flex_1().min_h_0().child(body))
         .child(kit::layer::room_end())
         .children(dialog)
         .into_any_element()

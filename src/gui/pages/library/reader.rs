@@ -18,8 +18,8 @@ use gpui::{
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The width the reader's lines keep (`view::WIDE_READER`).
-const EDITOR_MAX_WIDTH: f32 = crate::library::EDITOR_MAX_WIDTH;
+/// The measure for a read-only source or a lone draft after its file is deleted.
+const SOURCE_MEASURE: gpui::Pixels = px(crate::library::EDITOR_MAX_WIDTH);
 
 /// Two columns of prose and their scroll bar. Comparisons and wide tables
 /// can use the full reader without changing the list or its splitter.
@@ -589,7 +589,7 @@ fn save_row(
     Some(
         kit::manual_save_row("library-draft-scope", result.is_none().then_some(row.word))
             .gap(S)
-            .max_w(px(EDITOR_MAX_WIDTH))
+            .when(!view.toolbar.source, |row| row.max_w(SOURCE_MEASURE))
             .children(result)
             .when(row.discard, |line| {
                 line.child(
@@ -773,15 +773,15 @@ fn entry(
                     cx.notify();
                 }
             }));
-        (
-            div()
-                .size_full()
-                .max_w(px(EDITOR_MAX_WIDTH))
-                .pt(XS)
-                .child(editor)
-                .into_any_element(),
-            LibraryWidth::Pair,
-        )
+        let source = div().size_full().pt(XS).child(editor);
+        if editable {
+            (source.into_any_element(), LibraryWidth::Full)
+        } else {
+            (
+                source.max_w(SOURCE_MEASURE).into_any_element(),
+                LibraryWidth::Pair,
+            )
+        }
     } else {
         read_body(root, &view, index, px(width), window, cx)
     };
@@ -1111,7 +1111,7 @@ fn disk_body(
             .child(kit::group_heading("Your draft", 0, false))
             .child(
                 div()
-                    .max_w(px(EDITOR_MAX_WIDTH))
+                    .max_w(SOURCE_MEASURE)
                     .p(S)
                     .bg(c.well)
                     .border(HAIRLINE_WIDTH)

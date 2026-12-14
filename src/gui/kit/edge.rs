@@ -33,6 +33,8 @@ impl Global for ColumnWidths {}
 
 /// Restore the widths this computer remembers (the root, once at the start).
 pub fn restore_column_widths(mut widths: BTreeMap<String, f32>, cx: &mut App) {
+    // The session draft now fills the space between its neighbours.
+    widths.remove("session_note_frame");
     // All left-panel views now share the list splitter. Keep a previous
     // comparison width if the DM never resized the list.
     if let Some(width) = widths.remove("session_comparison") {
@@ -100,7 +102,6 @@ pub const TEMPLATES: ColumnId = ColumnId::new("template_list_panel", "templates"
 pub const PACKAGES: ColumnId = ColumnId::new("campaign_modules", "campaign packages");
 pub const MEMBERS: ColumnId = ColumnId::new("party_members", "party members");
 pub const NOTES: ColumnId = ColumnId::new(LOOKUP.key(), "session notes");
-pub const NOTE: ColumnId = ColumnId::new("session_note_frame", "note");
 pub const LOOKUP: ColumnId = ColumnId::new("lookup", "Lookup");
 pub const TIMELINE: ColumnId = ColumnId::new("timeline_detail_panel", "timeline details");
 pub const RUN: ColumnId = ColumnId::new("run_panel", "fight panel");

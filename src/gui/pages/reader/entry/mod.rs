@@ -175,12 +175,13 @@ pub struct EntryView {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layout {
     Reader,
+    Editor,
     Tile,
     Library,
 }
 
-/// Keep the scroll bar at the last reading column. Wide tables and
-/// comparisons can use the entire pane.
+/// Keep the scroll bar at the last reading column. Editors, wide tables
+/// and comparisons can use the entire pane.
 #[derive(Clone, Copy)]
 pub(crate) enum LibraryWidth {
     Pair,
@@ -239,14 +240,14 @@ impl Layout {
     fn heading(self, title: SharedString, first: bool) -> gpui::Div {
         match self {
             Self::Tile => kit::TileProse::heading(&title, first),
-            Self::Reader | Self::Library => parts::section_heading(title, first),
+            Self::Reader | Self::Editor | Self::Library => parts::section_heading(title, first),
         }
     }
 
     fn prose(self, document: kit::Markdown) -> AnyElement {
         match self {
             Self::Tile => kit::TileProse::show(document),
-            Self::Reader => document.into_any_element(),
+            Self::Reader | Self::Editor => document.into_any_element(),
             Self::Library => document.wide_tables().into_any_element(),
         }
     }
@@ -363,6 +364,12 @@ impl EntryView {
     pub fn text(mut self, text: impl IntoElement) -> Self {
         self.text = Some(text.into_any_element());
         self
+    }
+
+    /// Only the editor fills the pane. Warnings and references keep their reading width.
+    pub fn editor(mut self, editor: impl IntoElement) -> Self {
+        self.layout = Layout::Editor;
+        self.text(editor)
     }
 
     /// The caller's related entries, after the entry's own content.
@@ -635,7 +642,7 @@ impl Out<'_> {
         }
     }
 
-    /// Markdown made by [`Out::markdown`], which keeps its own measure.
+    /// Markdown or an editor that keeps its own measure.
     pub fn push_prose(&mut self, element: AnyElement) {
         self.items.push(element);
     }
@@ -924,7 +931,7 @@ impl EntryView {
                 if lead_gap {
                     out.push(kit::gap(L));
                 }
-                out.push(caller);
+                out.push_prose(caller);
             }
             None => content(
                 &mut out,

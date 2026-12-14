@@ -234,18 +234,14 @@ pub(crate) fn render(
     {
         let connections = reader::connections(root, &index.items[at], &index, cx);
         let side = (width * 0.27).clamp(connections_range.start, connections_range.end);
-        // Keep the splitter next to the widest content the reader can show.
-        div()
-            .size_full()
-            .max_w(theme::LIST_MEASURE + inset_and_bar + side)
-            .child(kit::ListDetail::with_aside(
-                "world-reading",
-                pane,
-                side,
-                connections_range,
-                kit::Pane::form(("world-context", at), &detail_scope()).child(connections),
-            ))
-            .into_any_element()
+        kit::ListDetail::with_aside(
+            "world-reading",
+            pane,
+            side,
+            connections_range,
+            kit::Pane::form(("world-context", at), &detail_scope()).child(connections),
+        )
+        .into_any_element()
     } else {
         pane
     };
