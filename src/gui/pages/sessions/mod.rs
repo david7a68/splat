@@ -392,7 +392,13 @@ pub(crate) fn render(
     let page = width - inset;
     let wrap = columns.header_width(page);
     let live = root.app.sessions.recording();
-    let right = if live { inset } else { width - wrap };
+    // With no left panel, Record starts at the draft's left edge on its
+    // own line. The title can use the full page even above a narrow draft.
+    let right = if !live && columns.draft.start > px(0.) {
+        width - wrap
+    } else {
+        inset
+    };
     let header = header::render(root, wrap, &columns, page, folder_missing, window, cx);
     let column = if kit::menu::is_open(&header::PICKER.into(), window, cx)
         || kit::menu::is_open(&selector::MENU.into(), window, cx)

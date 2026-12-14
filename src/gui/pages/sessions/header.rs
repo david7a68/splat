@@ -133,16 +133,19 @@ pub(super) fn render(
         .map(|note| (note.id, label(note)));
     let id = selected.as_ref().map(|(id, _)| *id);
     let can_play = browsing && sessions.gv_has_draft();
-    // On a narrow page the live clock and Stop need a second line. Keep the
-    // action row there from the start, so recording never nudges the note.
+    // Reserve the recording line before the clock and Stop appear.
     let split = browsing && id.is_some() && width < crate::gui::theme::PANEL_MIN_WIDTH * 3.;
     // Keep the action menu with Record when Lookup narrows the header.
     let compact = width < crate::gui::theme::PANEL_MIN_WIDTH * 2.;
+    let narrow_page = page < crate::gui::theme::PANEL_MIN_WIDTH * 2.;
+    // Keep the draft number visible beside Lookup while another session records.
+    let words_only = narrow_page && live;
 
     let new = (browsing && !title_edit).then(|| {
         kit::Button::quiet("session-new", "New")
             .opens_form()
-            .icon(icons::ADD)
+            .when(!words_only, |button| button.icon(icons::ADD))
+            .when(words_only, |button| button.compact())
             .name("New session")
             .hint("New session")
             .blocked(locked.then_some(super::SWITCH_BLOCKED))
@@ -172,7 +175,7 @@ pub(super) fn render(
         actions.push(
             kit::Button::quiet("session-show-party", "Show party")
                 .when(compact, |button| button.compact())
-                .icon(icons::PARTY)
+                .when(!words_only, |button| button.icon(icons::PARTY))
                 .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.party_bar = Some(true);
                 }))
@@ -181,7 +184,10 @@ pub(super) fn render(
     }
     let record = if live || (browsing && id.is_some()) {
         Some(kit::title::Action::from(session::record_control(
-            root, window, cx,
+            root,
+            narrow_page,
+            window,
+            cx,
         )))
     } else {
         None
@@ -195,15 +201,15 @@ pub(super) fn render(
     }
     if let Some(id) = id.filter(|_| can_play) {
         actions.push(
-            planner::play_button(root, id, cx)
+            planner::play_button(root, id, words_only, cx)
                 .when(compact, |button| button.compact())
                 .into(),
         );
     }
-    // Leave the second line for the clock, the microphone, Stop and More.
-    // Otherwise a session name beside the microphone can force a third line.
-    let beside_title =
-        (split && live).then(|| kit::title::action_group(std::mem::take(&mut actions)));
+    // Let the title editor use its full line. Beside Lookup, leave room
+    // for the picker until the microphone needs the second line.
+    let beside_title = (split && !title_edit && (live || !narrow_page))
+        .then(|| kit::title::action_group(std::mem::take(&mut actions)));
     actions.extend(record);
     let editable = id.filter(|_| browsing);
     if let Some(id) = editable {

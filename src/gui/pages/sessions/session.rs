@@ -4,6 +4,7 @@ use super::{NoteView, SessionKey, comparison, footer, with_plan};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::Panel;
 use crate::sessions::page::gpui_facade::{LastTimeView, RecordControl, RecordLine};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::rc::Rc;
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
@@ -421,14 +422,21 @@ pub(super) fn note_tools(
 /// The record control: `Record` or `Stop recording`.
 pub(super) fn record_control(
     root: &mut SplatRoot,
+    narrow_page: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     match root.app.sessions.gv_record_control(&root.app.processing) {
         RecordControl::Stop { name } => {
             let live = record_line(root, window, false, cx);
+            let label = if narrow_page {
+                "Stop"
+            } else {
+                "Stop recording"
+            };
             kit::wrapping_row().gap(S).children(live).child(
-                kit::Button::secondary("session-stop-recording", "Stop recording")
+                kit::Button::secondary("session-stop-recording", label)
+                    .when(narrow_page, |button| button.compact())
                     .icon(icons::STOP_RECORDING)
                     .name(name.clone())
                     .hint(name)

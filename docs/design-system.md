@@ -444,10 +444,15 @@ window's state does not go in one.
   (`kit::layer::body_height_start`). Stay clear of both scroll bars and the splitter.
 - On Session, keep the title picker and the view selector over the first column. Align Record and
   its consent with the draft, even on a second line. The comparison picker stays in its reader.
-  During recording, the clock and Stop use the page header. Keep its line break when recording
-  starts and stops. With two lines, put Templates, Show party and Play beside the title to leave
-  the second line for the recording and More. Open More over the column under its button. If the
-  button is above a gutter or a strip too narrow for the menu, use the nearest usable column.
+  During recording, the clock and Stop use the page header. Reserve their line before recording.
+  With two lines, put Templates, Show party and Play beside the title to leave the second line
+  for recording controls and More. Give the title editor a full line. On a page narrower than
+  two panels, keep the actions below the picker until recording starts. Then drop their leading
+  icons beside the title and shorten Return to play and Stop recording to Return and Stop.
+  Keep their full names for hover and keyboard focus. Let long names and warnings wrap. Open the
+  live More menu over the column under its button (`kit::layer::column_menu`). Over a gutter or a
+  strip narrower than the session list minimum, use the nearest column clear of its scrollbar.
+  In a wider strip, let the menu text wrap.
 - A menu is never wider than its room. A menu that opens at a place rather than a control (the note
   editor's link picker at `[[` or `/`) keeps the same room, side, width, keys and close rules. Its owner
   opens and closes it, and it opens above the place when there is no room below.
@@ -4651,8 +4656,8 @@ or just `Session 18` for an untitled note). Use that same name in search
 results, Notes panel, warnings and confirmations. Keep the pencil and the quiet **New…** action beside the title.
 Put **Templates**, **Show party** when needed, **Play session**, **Record** and **More actions for this session**
 after the title controls. Keep the picker and actions above the panes so switching views leaves
-them in place. On a narrow page, start the actions on a second line so the clock and
-**Stop recording** have room when recording starts. A save failure or file conflict leaves
+them in place. On a narrow page, reserve a second line for the recording controls and
+**More actions for this session**. A save failure or file conflict leaves
 the title, notebook panel and open plan in place. Explain why changing sessions must wait.
 Use **New session** as the heading when creating a note. Show the previous selection’s title
 and date above the form. With room for two columns, keep the session list beside the form.
@@ -7211,8 +7216,8 @@ for rules not yet read or supported.
 
 ## Recording and processing
 
-Keep the party bar below the Session page. On a narrow page, give header actions their own
-line before recording starts so the note stays in place when Stop recording and the clock appear.
+Keep the party bar below the Session page. On a narrow page, give recording controls their own
+line before recording starts so the note stays in place when Stop and the clock appear.
 Record opens a popover over the page without moving the draft. Name the session and microphone,
 remind the DM to tell the table and explain that audio stays local until Process. Put the folder
 path on its own line with `Copy recording folder`. Offer `Not now` first. Escape closes the popover.

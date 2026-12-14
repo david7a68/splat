@@ -1496,7 +1496,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
         note.size.height
     }
     fn check_recording(shell: &mut Shell, view: &str) {
-        if view != "narrow-draft" {
+        if matches!(view, "compare" | "wider-panel" | "lookup") {
             shell.expect_unclipped("Comparison session");
         }
         shell.click("Record");
@@ -1511,15 +1511,38 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             top,
             "starting in {view}"
         );
+        let title = shell.expect_unclipped("Session picker value");
+        let number = shell.in_window(|window, _| {
+            crate::gui::kit::measure::width(window, crate::gui::theme::Type::Title, "Session 2…")
+        });
+        assert!(
+            title.size.width >= number,
+            "keep the draft number in {view}"
+        );
         let more = "More actions for this session";
         let button = shell.expect_unclipped(more);
         shell.click(more);
         shell.capture(&format!("record-other-session__{view}-live__{w}x{h}"));
         let menu = crate::gui::kit::probe::layout::menu_bounds().expect("live session actions");
+        let editor = note_handle(shell);
+        let scroll = shell.inspect(|cx| editor.scroll(cx).bounds());
+        let bar = scroll.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
         assert!(
-            menu.left() <= button.center().x && button.center().x <= menu.right(),
-            "in {view}, the session menu {menu:?} opens under More {button:?}"
+            menu.right() <= bar || menu.left() >= scroll.right(),
+            "in {view}, the session menu {menu:?} clears the draft scrollbar {scroll:?}"
         );
+        if view == "default" {
+            assert!(
+                button.left() > scroll.right(),
+                "More is over the narrow strip"
+            );
+            assert_eq!(menu.right(), bar, "use the nearest edge of the draft");
+        } else {
+            assert!(
+                menu.left() <= button.center().x && button.center().x <= menu.right(),
+                "in {view}, the session menu {menu:?} opens under More {button:?}"
+            );
+        }
         shell.press("escape");
         shell.click("id:session-stop-recording");
         assert_eq!(
@@ -1538,6 +1561,12 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             assert!(lines > 0);
             shell.click_through(&["Not now", "Left panel view", "Compare"]);
             check_recording(shell, "compare");
+            if shell.size() == gpui::size(px(960.), px(640.)) {
+                shell.click_through(&["Hide left panel", "Hide the party"]);
+                shell.press("ctrl-k");
+                shell.expect_unclipped("Resize Lookup column");
+                check_recording(shell, "compact-lookup");
+            }
             if shell.size().width == px(1200.) {
                 let split = shell.expect_unclipped("Resize sessions column").center();
                 shell.drag(split, gpui::point(split.x + px(220.), split.y));
@@ -1547,6 +1576,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
                 shell.expect_unclipped("Resize Lookup column");
                 check_recording(shell, "lookup");
                 shell.click_through(&["Close Lookup", "Hide left panel"]);
+                check_recording(shell, "default");
                 let edge = shell.expect_unclipped("Resize note column").center();
                 shell.drag(edge, gpui::point(edge.x - px(600.), edge.y));
                 assert!(
@@ -1554,6 +1584,9 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
                         <= crate::gui::theme::PANEL_MIN_WIDTH
                 );
                 check_recording(shell, "narrow-draft");
+                shell.click("Hide the party");
+                shell.expect_unclipped("Show party");
+                check_recording(shell, "hidden-party");
             }
             (height, lines)
         });

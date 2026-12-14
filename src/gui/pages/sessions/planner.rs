@@ -410,17 +410,26 @@ pub(super) fn enter_screen(root: &mut SplatRoot, id: Uuid, cx: &mut Context<Spla
 pub(super) fn play_button(
     root: &mut SplatRoot,
     id: Uuid,
+    words_only: bool,
     cx: &mut Context<SplatRoot>,
 ) -> kit::Button {
     let sessions = &mut root.app.sessions;
     let returning = sessions.gv_explicit_play().is_some();
-    let button = if returning {
+    let button = if words_only && returning {
+        kit::Button::quiet("session-play", "Return")
+            .name("Return to play")
+            .hint("Return to play")
+    } else if returning {
         kit::Button::quiet("session-play", "Return to play")
     } else {
         kit::Button::quiet("session-play", "Play session").hint("Start play on the DM screen")
     };
+    let button = if words_only {
+        button
+    } else {
+        button.icon(icons::RUN)
+    };
     button
-        .icon(icons::RUN)
         .density(Density::Read)
         .blocked(if sessions.gv_locked() {
             Some("Choose what to keep before playing.")
