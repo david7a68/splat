@@ -144,7 +144,7 @@ pub(crate) fn render_strip(
         || strip.not_saved
         || strip.sync_stopped
         || reminders.is_some()
-        || run.undo_refused.is_some()
+        || run.undo_refused().is_some()
     {
         line.child(div().flex_1())
     } else {
@@ -215,7 +215,7 @@ pub(crate) fn render_strip(
         // only while that step is a Next turn: the strip's Undo takes back only what the strip
         // does. Another step is undone on the Run page. A refusal stands before it in words,
         // until the next Undo or step.
-        if let Some(refusal) = &run.undo_refused {
+        if let Some(refusal) = run.undo_refused() {
             let words = format!("Not undone: {}", refusal.words());
             line = line.child(kit::target(
                 div()

@@ -69,6 +69,7 @@ impl Fight {
             revision: crate::design::memo::Revised::new(0),
             syncs: BTreeMap::new(),
             sync_shadows: BTreeMap::new(),
+            undo_refused: None,
             undo_stopped: false,
             undo_boundary: None,
             last_initiative: None,
@@ -170,6 +171,7 @@ impl Fight {
     /// Number a new step and keep its footer result: the store issues its order now. The
     /// step's number, for the step that joins the history.
     pub(super) fn record_step(&mut self) -> u64 {
+        self.undo_refused = None;
         let step = self.next_step;
         self.next_step += 1;
         self.step_results.record(StepResult {

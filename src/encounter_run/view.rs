@@ -494,7 +494,7 @@ impl Run {
     pub fn undo_refusal_message<A>(&self) -> Option<crate::design::outcome::FaultMessage<A>> {
         use crate::design::outcome::FaultMessage;
 
-        let refusal = self.undo_refused.as_ref()?;
+        let refusal = self.undo_refused()?;
         Some(FaultMessage::new(&RunFault::Refused(refusal.clone())))
     }
 
@@ -1514,6 +1514,7 @@ impl Run {
                 self.move_dialog(super::DialogMove::Stop(review));
                 return;
             }
+            self.move_dialog(super::DialogMove::Answer);
         }
         self.apply_party_sync(plan);
     }

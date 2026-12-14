@@ -158,7 +158,9 @@ enum Dialog {
     None,
     End,
     Stop(crate::combat_sync::StopSync),
-    Close(Box<Dialog>),
+    Close,
+    CloseOverEnd,
+    CloseOverStop(crate::combat_sync::StopSync),
 }
 
 enum DialogMove {
@@ -173,9 +175,12 @@ impl Run {
     fn move_dialog(&mut self, change: DialogMove) {
         use Dialog::*;
         self.dialog = match (std::mem::take(&mut self.dialog), change) {
-            (Close(under), DialogMove::Back) => *under,
-            (close @ Close(_), _) => close,
-            (under, DialogMove::Close) => Close(Box::new(under)),
+            (Close, DialogMove::Back) => None,
+            (CloseOverEnd, DialogMove::Back) => End,
+            (CloseOverStop(review), DialogMove::Back) => Stop(review),
+            (None, DialogMove::Close) => Close,
+            (End, DialogMove::Close) => CloseOverEnd,
+            (Stop(review), DialogMove::Close) => CloseOverStop(review),
             (Stop(_), DialogMove::Answer) | (End, DialogMove::Back) => None,
             (None, DialogMove::Stop(review)) => Stop(review),
             (None, DialogMove::End) => End,
@@ -204,18 +209,17 @@ impl Run {
         self.page.return_focus = self.page.lookup_open && matches!(self.dialog, Dialog::None);
     }
     pub fn closing(&self) -> bool {
-        matches!(self.dialog, Dialog::Close(_))
+        matches!(
+            self.dialog,
+            Dialog::Close | Dialog::CloseOverEnd | Dialog::CloseOverStop(_)
+        )
     }
     pub fn ending(&self) -> bool {
         matches!(self.dialog, Dialog::End)
     }
     pub fn stopping(&self) -> Option<&crate::combat_sync::StopSync> {
-        let pending = match &self.dialog {
-            Dialog::Close(under) => under.as_ref(),
-            other => other,
-        };
-        match pending {
-            Dialog::Stop(review) => Some(review),
+        match &self.dialog {
+            Dialog::Stop(review) | Dialog::CloseOverStop(review) => Some(review),
             _ => None,
         }
     }
@@ -599,6 +603,11 @@ struct Fight {
     next_step: u64,
     /// The steps Undo took back, for Redo (`Redo`, `Run::travel`). Never saved.
     redo: Redo,
+    /// The answer to the DM's last refused Undo of a run step: the run
+    /// file changed on disk, or could not be written, so nothing was undone. It belongs to that
+    /// attempt: Dismiss, the next Undo, the next step and the DM's choice of how to keep the
+    /// run (`keep_this_run`, `save_as_new_run`) end it. Never saved.
+    undo_refused: Option<crate::design::results::Refusal>,
     /// The footer results of the steps, one per step, each owned by its step of this run. Ends:
     /// the step's Undo or its drop from the Undo stack (`owner_changed`), the run's close (the
     /// run goes). Only the newest step's result shows.
@@ -814,11 +823,6 @@ pub struct Run {
     /// with another reason, and the encounter deleted or restored (`answer_still_stands`) end
     /// it. Never saved.
     pub unend_refused: Option<(&'static str, bool, crate::design::results::Refusal)>,
-    /// The answer to the DM's last refused Undo of a run step: the run
-    /// file changed on disk, or could not be written, so nothing was undone. It belongs to that
-    /// attempt: Dismiss, the next Undo, the next step and the DM's choice of how to keep the
-    /// run (`keep_this_run`, `save_as_new_run`) end it. Never saved.
-    pub undo_refused: Option<crate::design::results::Refusal>,
     /// Opened from a save.
     reopened: bool,
     /// Why Prep's `Edit encounter` did not open this run's encounter. This run owns it: the
@@ -1512,7 +1516,6 @@ impl Run {
             setup_inputs: BTreeMap::new(),
             continue_blocked: None,
             unend_refused: None,
-            undo_refused: None,
             reopened: false,
             prep_refusal: None,
             content: None,
@@ -1853,6 +1856,10 @@ impl Run {
         self.rest_order = order;
         self.changed();
     }
+    pub fn undo_refused(&self) -> Option<&crate::design::results::Refusal> {
+        self.fight.undo_refused.as_ref()
+    }
+
     fn prune_casts(&mut self) {
         if self.casts.is_empty() {
             return;
@@ -1874,7 +1881,6 @@ impl Run {
     fn keep_step(&mut self, before: State, named: Named, from_sheet: bool) {
         // A new step ends what Redo held: its steps came before this one.
         self.fight.redo = Redo::None;
-        self.undo_refused = None;
         self.fight.push_step(before, named, from_sheet);
         self.prune_casts();
     }
@@ -2521,7 +2527,7 @@ impl Run {
             return Ok(());
         }
         let outcome = self.travel(Travel::Undo);
-        self.undo_refused = outcome.as_ref().err().cloned();
+        self.fight.undo_refused = outcome.as_ref().err().cloned();
         outcome
     }
     /// The newest step's footer result while that step joined a planned group from the
@@ -2887,7 +2893,6 @@ impl Run {
         let was_ended = self.ended();
         let id = self.fight.commit(staged);
         self.prune_casts();
-        self.undo_refused = None;
         self.notice = None;
         self.dock.reroll = None;
         self.move_offer(rolling::OfferMove::Step);
@@ -3206,7 +3211,7 @@ impl Run {
     /// Ctrl+Z and a footer result's Undo. An earlier refusal ends; a refusal of this one is said
     /// in the run's footer (`undo_refused`).
     pub fn undo(&mut self) {
-        self.undo_refused = None;
+        self.fight.undo_refused = None;
         // An ending from the run file can belong to a fight played before another one, so the
         // app decides it by the Timeline.
         if self.undo_unends_saved() {
@@ -3218,15 +3223,15 @@ impl Run {
     /// The run's one Undo of its newest step, its refusal kept for the run's footer.
     fn undo_said(&mut self) {
         if let Err(refusal) = self.travel(Travel::Undo) {
-            self.undo_refused = Some(refusal);
+            self.fight.undo_refused = Some(refusal);
         }
     }
     /// The run's Redo: the header's Redo and Ctrl+Shift+Z. A refusal is said in the run's
     /// footer, as Undo's is (`undo_refused`).
     pub fn redo(&mut self) {
-        self.undo_refused = None;
+        self.fight.undo_refused = None;
         if let Err(refusal) = self.travel(Travel::Redo) {
-            self.undo_refused = Some(refusal);
+            self.fight.undo_refused = Some(refusal);
         }
     }
     /// The one move through the run's steps (#1020, #1089), whoever asks: Undo takes the
@@ -3383,7 +3388,6 @@ impl Run {
                 let (before, after) = self.redone(&step);
                 let entering = before.phase != Phase::Running && after.phase == Phase::Running;
                 self.fight.state = after;
-                self.undo_refused = None;
                 let id = self
                     .fight
                     .push_step(before, (step.label, step.target), step.from_sheet);
@@ -5087,7 +5091,7 @@ impl Run {
         };
         self.baseline_moved(read.map(Bytes::New));
         self.fight.disk_conflict = false;
-        self.undo_refused = None;
+        self.fight.undo_refused = None;
         self.fight.dirty = true;
         self.error = None;
         self.save()
@@ -5158,7 +5162,7 @@ impl Run {
         match self.save() {
             Ok(()) => {
                 self.fight.disk_conflict = false;
-                self.undo_refused = None;
+                self.fight.undo_refused = None;
                 self.error = None;
                 Ok(())
             }
@@ -8034,8 +8038,7 @@ mod tests {
         assert_eq!(state(&run), kept);
         assert_eq!(fs::read(&path).unwrap(), external);
         assert_eq!(
-            run.undo_refused
-                .as_ref()
+            run.undo_refused()
                 .map(|refusal| refusal.words().as_str().to_owned()),
             Some(
                 "Nothing was redone for 1 damage to Guard 2. The run file changed on disk. \
@@ -8410,8 +8413,7 @@ mod tests {
             "the file keeps its bytes"
         );
         assert_eq!(
-            run.undo_refused
-                .as_ref()
+            run.undo_refused()
                 .map(|refusal| refusal.words())
                 .unwrap()
                 .as_str(),
