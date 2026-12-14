@@ -6655,7 +6655,8 @@ identified, ask the DM to choose a section in the play bar.
   the top.
 - Plain notes and package entries stay read-only in a section tile. The Reader shows the words under the
   heading without a caret. Edit a plain campaign note in World or Lookup. The tile and its heading
-  picker use that file’s live draft while it is open. Reading the tile does not delay a save when
+  picker show unsaved words, save problems and writes waiting for the index. Once the note is
+  clean, they follow the index even if Undo is available. Reading the tile does not delay a save when
   the last editor closes.
 - When a World note cannot open, show the path and reason. If its file disappears, stop the tile
   and offer **Copy draft text** when Splat holds unsaved words for that path. If a save fails,

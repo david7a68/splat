@@ -6097,6 +6097,45 @@ fn world_section_draft_layout() {
                     && painted_in(shell, "Forced trips").contains("Every forced trip"),
                 "the picker and the tile follow the same live edit and Undo: {before:?} / {after:?}"
             );
+            // Reload leaves a clean note in the store for Undo after Lookup closes.
+            let campaign = shell.campaign();
+            let path = campaign.path.join("Gate Mechanics.md");
+            let texts = shell.read_app(|app| app.world_notes.texts().clone());
+            let index = shell.read_app(|app| app.lookup.index().unwrap());
+            let gate = &index.items[index.at_path("Gate Mechanics.md").unwrap()];
+            let id = gate.entry.id;
+            texts.fail_writes(campaign.id, id, None);
+            texts.view(&campaign, gate, Place::Lookup).unwrap();
+            texts.edited(campaign.id, id, Place::Lookup, "My draft.");
+            fs::write(&path, "## Forced trips\n\nFirst change.\n").unwrap();
+            texts.save_now(campaign.id, id);
+            let conflict = texts.disk(campaign.id, id).is_some();
+            texts.reload(campaign.id, id).unwrap();
+            shell.update_and_notify(|_| {});
+            fs::write(&path, "## Forced trips\n\nSecond change.\n\n## Floods\n").unwrap();
+            shell.reload_index(Some(id));
+            let headings = offered(shell, false);
+            let trips = painted_in(shell, "Forced trips");
+            assert!(
+                conflict
+                    && texts.reloaded(campaign.id, id)
+                    && trips.contains("Second change.")
+                    && headings == ["Forced trips", "Floods"],
+                "the tile and picker follow the next outside edit after reload: {trips} / {headings:?}"
+            );
+
+            // Open the current bytes, type and leave Lookup with only the tile showing.
+            texts.reload(campaign.id, id).unwrap();
+            texts.view(&campaign, gate, Place::Lookup).unwrap();
+            let leaving = "## Forced trips\n\nOn leaving.\n";
+            texts.edited(campaign.id, id, Place::Lookup, leaving);
+            shell.update_and_notify(|_| {});
+            shell.update_and_notify(|_| {});
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                leaving,
+                "the plain tile does not delay saving on leave after reload"
+            );
             let width = tile(shell, "Forced trips").size.width;
             let height = shell
                 .expect_bounds("screen-grid", "room for tiles")
