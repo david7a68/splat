@@ -13,8 +13,8 @@
 //! fold over this view's caret moves the caret, to the end of the heading line, and only after
 //! the owner says the fold closed (`close`).
 use super::NoteState;
-use crate::design::memo::{Revised, Revision};
-use crate::gui::kit::markdown::{HeadingFolds, HiddenSections};
+use crate::design::memo::Revision;
+use crate::gui::kit::markdown::{self, HeadingFolds, HiddenSections};
 use gpui::{Context, Window};
 #[cfg(test)]
 use splat_content_ui::note_editor::folds::FoldOwner;
@@ -179,7 +179,7 @@ impl NoteState {
     }
 
     /// The sections the Reader hides: each fold whose heading this view draws, outermost only
-    /// (`NoteFolds::hidden`). Made again only for other words, other folds or another window;
+    /// (`NoteFolds::hidden_except`). Made again only for other words, other folds or another window;
     /// none while the model holds other words than the folds' (`same_words`).
     fn hidden_sections(&mut self, snapshot: &Snapshot, same: bool) -> HiddenSections {
         let drawn = self.drawn_window();
@@ -190,18 +190,13 @@ impl NoteState {
         {
             return hidden.clone();
         }
-        let hidden: Vec<(usize, Range<usize>)> = if same {
-            snapshot.folds.read(|folds| {
-                folds
-                    .hidden(&drawn)
-                    .into_iter()
-                    .map(|fold| (fold.line.start, fold.body.clone()))
-                    .collect()
-            })
+        let hidden = if same {
+            snapshot
+                .folds
+                .read(|folds| markdown::hidden_sections(folds, &drawn, None))
         } else {
-            Vec::new()
+            HiddenSections::default()
         };
-        let hidden = Rc::new(Revised::new(hidden));
         self.folded.hidden = Some((now, hidden.clone()));
         hidden
     }

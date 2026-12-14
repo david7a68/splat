@@ -1707,7 +1707,7 @@ Opening a parent leaves any folded child closed. Tab and Copy skip hidden words.
 them and opens the sections that contain matches, including matches inside embedded notes. A jump
 to a hidden heading opens the sections above it.
 
-The draft owns the editor's heading folds. A section can include an embed, a warning or
+Each editor keeps its own heading folds for the open note. A section can include an embed, a warning or
 the plan count. Each preview keeps the source range it replaces. A hidden title cannot
 fold away the whole note. Each read-only view keeps its own folds until it closes or the indexed
 note changes. Folding never writes the file. When the first block is a foldable callout, Tab
