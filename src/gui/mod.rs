@@ -15,6 +15,7 @@
 use crate::gui::theme::TypeFace;
 
 mod close;
+mod draft_links;
 mod file;
 #[cfg(test)]
 mod gallery;
@@ -411,11 +412,7 @@ impl SplatRoot {
             return false;
         }
         let app = &mut self.app;
-        app.sessions.flush();
-        app.world_page.reader.texts().save_pending();
-        crate::timeline::checks::settle_length(&mut app.timeline, None);
-        app.timeline.run_open = app.encounters.has_run();
-        app.timeline.save();
+        app.flush_for_close();
         self.checkpoint();
         let app = &mut self.app;
         if !app.unsaved_items().is_empty() {
@@ -546,8 +543,7 @@ impl SplatRoot {
                 app.page = Page::Campaign;
                 app.set_campaign_tab(CampaignTab::Packages);
                 cx.notify();
-            } else if crate::recovery::CloseReview::finish_wait(app)
-                || self.should_close(window, cx)
+            } else if crate::unsaved::CloseReview::finish_wait(app) || self.should_close(window, cx)
             {
                 window.remove_window();
                 return;

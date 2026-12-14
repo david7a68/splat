@@ -61,7 +61,7 @@ pub struct State {
     /// Summary, clean, review and raw keep separate places for one open recording.
     reading: [gpui::ScrollHandle; 4],
     /// Focus the template editor or name field once (New template or Keep editing).
-    pub(in crate::gui) focus_template: bool,
+    pub(crate) focus_template: bool,
     /// The plan's scroll and what its last frame measured.
     pub(super) plan: plan::State,
     /// The plan's Add menus (Fight, Group) were open last frame: a search takes the keyboard

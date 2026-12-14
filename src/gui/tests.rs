@@ -3451,7 +3451,7 @@ fn discard_and_close_leaves_the_file() {
     let file = file_holding(shell.home(), "Ash Exposure");
     let before = std::fs::read_to_string(&file).unwrap();
     assert!(!shell.close_window());
-    let earlier = shell.read_app(crate::recovery::CloseReview::read).unwrap();
+    let earlier = shell.read_app(crate::unsaved::CloseReview::read).unwrap();
     shell.press("escape");
     assert!(!shell.close_window());
     assert!(
@@ -3466,7 +3466,7 @@ fn discard_and_close_leaves_the_file() {
     let closes = shell.close_window();
     assert!(!closes, "the draft keeps the window open");
     // A pending edit arrives while the same warning is open. Only its contents change.
-    let library_only = shell.read_app(crate::recovery::CloseReview::read).unwrap();
+    let library_only = shell.read_app(crate::unsaved::CloseReview::read).unwrap();
     shell.update_and_notify(|root| root.app.sessions.gv_set_new_template_name("A winter night"));
     assert!(
         !shell.update_app(|app| library_only.discard(app)),

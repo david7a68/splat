@@ -455,6 +455,13 @@ pub enum CloseWork {
     Scene,
 }
 
+/// The forms that need a decision even after the note editors flush.
+pub enum CampaignForm {
+    Session,
+    Template,
+    Scene,
+}
+
 /// A switch can flush the note editors, but these fields need the DM to act.
 struct UnsentForms<'a> {
     session: Option<&'a Form>,
@@ -4535,12 +4542,12 @@ impl Sessions {
 
     /// Forms that need a decision before switching campaigns. A parked scene
     /// stays local to its session until the file returns.
-    pub fn campaign_forms(&self) -> impl Iterator<Item = CloseWork> {
+    pub fn campaign_forms(&self) -> impl Iterator<Item = CampaignForm> {
         let forms = self.unsent_forms();
         [
-            forms.session.map(|_| CloseWork::Form),
-            forms.template.map(|_| CloseWork::NewTemplate),
-            self.scene_drafts.line().map(|_| CloseWork::Scene),
+            forms.session.map(|_| CampaignForm::Session),
+            forms.template.map(|_| CampaignForm::Template),
+            self.scene_drafts.line().map(|_| CampaignForm::Scene),
         ]
         .into_iter()
         .flatten()

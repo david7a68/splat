@@ -103,6 +103,11 @@ of its content, unique among the owners registered in Splat.
 Two distinct notes claiming the same entry identity, requiring the user to
 identify which keeps that identity and which becomes a new entry.
 
+**Unsaved work**:
+Words or choices the DM would have to recreate, or an operation that needs a
+decision before closing. A local draft keeps unfinished work on this computer
+without submitting it.
+
 **Draft entry**:
 An incomplete or invalid entry retained for editing. Simulations that require
 its unresolved content cannot run until the issues are corrected.

@@ -94,7 +94,7 @@ impl From<&str> for FolderValue {
 }
 
 /// Each destination on Link and folder has its own draft and writes one property.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CombatFolder {
     Runs,
     Encounters,

@@ -1,7 +1,7 @@
 //! Poll only live editors. Close takes the same snapshot immediately. A button or
 //! submission key can retire a draft before the next timer tick.
 use super::SplatRoot;
-use crate::{copy_dialog::CopyDialog, state_context::Slot};
+use crate::state_context::Slot;
 use splat_design::frame_clock;
 use std::time::Duration;
 
@@ -99,7 +99,7 @@ impl SplatRoot {
         ));
     }
 
-    pub(super) fn checkpoint(&mut self) {
+    pub(crate) fn checkpoint(&mut self) {
         self.collect_drafts(false);
     }
 
@@ -108,40 +108,7 @@ impl SplatRoot {
             app, pages, ctx, ..
         } = self;
         app.recovery.next = frame_clock::now() + 1.;
-        if let Some(file) = &mut app.recovery.global {
-            app.campaigns.recover(&mut file.drafts, &app.dndbeyond);
-            app.processing.recover(&mut file.drafts);
-        }
-        if let Some(file) = app
-            .recovery
-            .campaign
-            .as_mut()
-            .or(app.recovery.global.as_mut())
-        {
-            let drafts = &mut file.drafts;
-            app.library.recover(drafts, &app.campaigns);
-            CopyDialog::recover(&mut app.copy_dialog, drafts, &app.campaigns, ctx);
-            if let Some(active) = app.campaigns.active_campaign()
-                && drafts.campaign() == Some(active.id)
-            {
-                app.sessions.recover(drafts);
-                app.timeline.recover(drafts);
-                app.world_page
-                    .recover(drafts, &active, app.lookup.index().as_deref());
-                pages.world.recover_threads(drafts, active.id);
-                app.lookup.recover(drafts);
-                pages.slash_npcs.recover(drafts);
-                app.campaign_content.recover(drafts);
-                app.encounters.recover_settings(drafts);
-                pages.encounters.recover(&mut app.encounters, drafts);
-                if let Some(run) = app.encounters.run_mut() {
-                    run.recover(drafts);
-                }
-                app.party.recover(drafts);
-                pages.screen.recover(drafts);
-                app.trackers.recover(drafts);
-            }
-        }
+        app.collect_drafts(pages, ctx);
         for file in app
             .recovery
             .global
