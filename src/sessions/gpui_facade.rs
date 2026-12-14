@@ -777,6 +777,11 @@ pub struct RecordRequest {
     input: Option<String>,
 }
 
+/// Ordinary microphone details. The header reserves the widest before recording.
+pub const MIC_WAITING: &str = "Waiting for sound";
+pub const MIC_HEARING: &str = "Hearing sound";
+pub const MIC_QUIET: &str = "Quiet";
+
 /// The record line under the title.
 pub enum RecordLine {
     None,
@@ -905,11 +910,11 @@ impl Sessions {
                 (_, None) => RecordLine::None,
                 (health, Some(status)) => {
                     let word = match health {
-                        Health::Starting => "Waiting for sound",
+                        Health::Starting => MIC_WAITING,
                         Health::Stalled | Health::Stopped(_) => "Check the microphone",
                         Health::Silent => "Silent for over a minute",
-                        _ if live.recorder.heard_just_now() => "Hearing sound",
-                        _ => "Quiet",
+                        _ if live.recorder.heard_just_now() => MIC_HEARING,
+                        _ => MIC_QUIET,
                     };
                     let silent = *health == Health::Silent;
                     RecordLine::Live {

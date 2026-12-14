@@ -1660,7 +1660,7 @@ enum RecordingLook {
 
 impl RecordingStatus {
     /// A live recording that saves audio.
-    fn live() -> Self {
+    pub fn live() -> Self {
         let kind = design::StatusKind::Recording;
         Self {
             icon: kind.icon(),

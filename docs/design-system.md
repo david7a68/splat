@@ -814,6 +814,9 @@ Use the following order for Add folder, Create package and Register a copy in Ma
 
 ### Lists and rows
 
+- Use `kit::Pager` for a list with several pages. Give each section a stable key.
+  Keep Previous and Next in that order, then the count. Disable a direction at its end
+  and give the reason on hover and keyboard focus. Omit both buttons for one page.
 - A list row has a fixed height, or a least height when its words wrap. It paints hover in the current
   frame.
 - A row's states stand apart: hover is a fill, selected is a stronger fill and a `selected_mark` bar at the
@@ -2127,7 +2130,7 @@ menu, link each file problem to its entry or the package's About row. Use the re
 when available and keep the original error on hover. Wrap long links. Leave problems without a
 file as text. List files with broken links last, one link per file with the path and count.
 Show up to five issues per page, even when several belong to one file. For multiple pages, show
-`Page N`, `Previous` and `Next`. Only the popover scrolls. Cap its width at `READER_MEASURE`
+`Previous`, `Next` and `Page N`. Only the popover scrolls. Cap its width at `READER_MEASURE`
 and open it under the count. Keep this menu and `Packages` inside the column, clear of the
 scroll bar and splitters. While a load or draft blocks opening a file, show the reason once
 and list the files as text. For a draft, name the entry that needs a decision. Check again
@@ -7264,8 +7267,11 @@ for rules not yet read or supported.
 
 ## Recording and processing
 
-Keep the party bar below the Session page. On a narrow page, give recording controls their own
-line before recording starts so the note stays in place when Stop and the clock appear.
+Keep the party bar below the Session page. Measure the header with both Record and the live
+clock, microphone detail and Stop. Reserve the larger number of lines so starting or stopping
+leaves the note in place. Return the space to the note when both fit on one line. A warning
+can use more lines. Keep the actions menu in the column under its button, clear of the scroll bar.
+When a narrow strip cannot hold the menu, use the nearest column that can.
 Record opens a popover over the page without moving the draft. Name the session and microphone,
 remind the DM to tell the table and explain that audio stays local until Process. Put the folder
 path on its own line with `Copy recording folder`. Offer `Not now` first. Escape closes the popover.

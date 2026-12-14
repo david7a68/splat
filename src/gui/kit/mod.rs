@@ -99,6 +99,8 @@ pub mod nav;
 pub mod note_editor;
 pub mod npc_card;
 pub mod outcome;
+mod pager;
+pub use pager::Pager;
 pub mod pane_step;
 pub mod panes;
 pub mod picker;

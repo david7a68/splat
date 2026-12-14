@@ -114,39 +114,6 @@ pub(crate) fn on_key(
     Box::new(move |window, cx| handler(&(), window, cx))
 }
 
-/// Both directions keep their positions, including on the first and last pages.
-/// The changing count, when present, comes after the buttons.
-fn page_actions(
-    host: reader::Host,
-    section: Option<crate::world::page::Connection>,
-    previous: Option<usize>,
-    next: Option<usize>,
-    cx: &Context<SplatRoot>,
-    choose: impl Fn(&mut SplatRoot, usize) + Copy + 'static,
-) -> gpui::Div {
-    kit::button::line(
-        [
-            (
-                "world-previous",
-                "Previous",
-                previous,
-                "This is the first page.",
-            ),
-            ("world-next", "Next", next, "This is the last page."),
-        ]
-        .map(|(id, label, target, reason)| {
-            let id = section.map_or_else(|| host.id(id), |key| host.id((id, key as usize)));
-            kit::Button::quiet(id, label)
-                .blocked(target.is_none().then_some(reason))
-                .on_click(kit::clicked(cx, move |root| {
-                    if let Some(target) = target {
-                        choose(root, target);
-                    }
-                }))
-        }),
-    )
-}
-
 /// The Undo scope of the page's right side (the open note, the forms, the checks): its results
 /// and its controls share it, whichever view it shows (`kit::undo_key`).
 pub(super) fn detail_scope() -> kit::UndoScope {

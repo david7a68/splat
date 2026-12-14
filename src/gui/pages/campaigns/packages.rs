@@ -538,6 +538,19 @@ fn review(
         * page;
     let end = (start + page).min(total);
     let mut list = kit::v_flex();
+    if total > page {
+        list = list.child(
+            kit::Pager::new(
+                "review",
+                start.checked_sub(page),
+                (end < total).then_some(end),
+            )
+            .count(format!("{}–{end} of {total}", start + 1))
+            .on_turn(kit::on_edit(cx, |root, &at| {
+                root.pages.campaigns.review_start = at
+            })),
+        );
+    }
     for at in start..end {
         if at == rows.available.max(start) {
             list = list.child(kit::label(
@@ -547,28 +560,7 @@ fn review(
         }
         list = list.child(review_row(&rows, at, &entity));
     }
-    if total > page {
-        list = list.child(
-            kit::button::toolbar(
-                Button::quiet("review-previous", "Previous")
-                    .blocked((start == 0).then_some("This is the first page."))
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.pages.campaigns.review_start = start.saturating_sub(page)
-                    })),
-            )
-            .child(kit::secondary_text(format!(
-                "{}–{end} of {total}",
-                start + 1
-            )))
-            .child(
-                Button::quiet("review-next", "Next")
-                    .blocked((end == total).then_some("This is the last page."))
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.pages.campaigns.review_start = end
-                    })),
-            ),
-        );
-    }
+
     Some(
         kit::v_flex()
             .gap(XS)

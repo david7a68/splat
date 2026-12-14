@@ -443,47 +443,22 @@ impl List {
         set: fn(&mut LootState, usize),
         cx: &mut Context<SplatRoot>,
     ) -> Div {
-        let mut row = kit::h_flex().gap(S);
         let page = self.page;
-        if len > page {
-            for (label, icon, target) in [
-                ("Previous", icons::PREVIOUS, start.checked_sub(page)),
-                (
-                    "Next",
-                    icons::NEXT,
-                    (start + page < len).then_some(start + page),
-                ),
-            ] {
-                if label == "Next" {
-                    row = row.child(kit::secondary_text(format!(
-                        "{}–{} of {len}",
-                        start + 1,
-                        (start + page).min(len)
-                    )));
-                }
-                row = row.child(
-                    kit::IconButton::new(
-                        self.id(&format!("{kind}:{label}")),
-                        icon,
-                        format!("{label} {kind}"),
-                    )
-                    .blocked(target.is_none().then_some(if label == "Next" {
-                        "This is the last page."
-                    } else {
-                        "This is the first page."
-                    }))
-                    .on_click(kit::clicked(
-                        cx,
-                        self.update(move |s| {
-                            if let Some(at) = target {
-                                set(s, at)
-                            }
-                        }),
-                    )),
-                );
-            }
+        if len <= page {
+            return kit::h_flex();
         }
-        row
+        let list = self.clone();
+        let end = (start + page).min(len);
+        kit::Pager::new(
+            self.id(kind),
+            start.checked_sub(page),
+            (end < len).then_some(end),
+        )
+        .count(format!("{}–{end} of {len}", start + 1))
+        .icons(
+            kind,
+            kit::on_edit(cx, move |root, &at| set(list.state(root), at)),
+        )
     }
 }
 

@@ -1522,7 +1522,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
         );
         note.size.height
     }
-    fn check_recording(shell: &mut Shell, view: &str) {
+    fn check_recording(shell: &mut Shell, view: &str) -> [usize; 3] {
         if matches!(view, "compare" | "wider-panel" | "lookup") {
             shell.expect_unclipped("Comparison session");
         }
@@ -1540,6 +1540,13 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
                 "keep the draft number in {view}"
             );
         };
+        let rows = |shell: &mut Shell| {
+            shell
+                .visible_words()
+                .filter(|text| text.starts_with("Lantern line"))
+                .count()
+        };
+        let idle = rows(shell);
         check_number(shell);
         shell.click("Record");
         let size = shell.size();
@@ -1554,6 +1561,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             "starting in {view}"
         );
         check_number(shell);
+        let recording = rows(shell);
         let more = "More actions for this session";
         let button = shell.expect_unclipped(more);
         shell.click(more);
@@ -1577,6 +1585,10 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             top,
             "stopping in {view}"
         );
+        check_number(shell);
+        let stopped = rows(shell);
+        shell.capture(&format!("record-other-session__{view}-stopped__{w}x{h}"));
+        [idle, recording, stopped]
     }
     let views =
         crate::gui::harness::layout("record-other-session", Seed::Campaign, prepare, |shell| {
@@ -1588,7 +1600,10 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             assert!(lines > 0);
             shell.click("Not now");
             shell.choose_menu("Left panel view", "Compare");
-            check_recording(shell, "compare");
+            let comparison = check_recording(shell, "compare");
+            let title = shell.expect_unclipped("Session picker");
+            let record = shell.expect_unclipped("Record this session");
+            let inline = record.top() < title.bottom() && title.top() < record.bottom();
             if shell.size() == gpui::size(px(960.), px(640.)) {
                 shell.click_through(&["Hide left panel", "Hide the party"]);
                 shell.press("ctrl-k");
@@ -1619,8 +1634,22 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
                 shell.expect_unclipped("Show party");
                 check_recording(shell, "hidden-party");
             }
-            (height, lines)
+            (height, lines, inline, comparison)
         });
+    for stage in 0..3 {
+        assert!(
+            views.minimum.3[stage] > 0
+                && views.minimum.3[stage] < views.narrow.3[stage]
+                && views.compact.3[stage] < views.desktop.3[stage]
+                && views.desktop.3[stage] < views.tall.3[stage]
+                && views.desktop.3[stage] < views.full_4k.3[stage],
+            "more draft rows at each recording stage {stage}: {views:?}"
+        );
+    }
+    assert!(
+        !views.minimum.2 && views.desktop.2 && views.full_4k.2,
+        "a wide header gives the draft the extra line: {views:?}"
+    );
     assert!(views.minimum.0 < views.narrow.0 && views.compact.0 < views.desktop.0);
     assert!(views.desktop.0 < views.tall.0 && views.tall.0 <= views.full_4k.0);
     assert!(views.minimum.1 < views.narrow.1 && views.compact.1 < views.desktop.1);

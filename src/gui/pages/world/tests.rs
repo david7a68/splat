@@ -7257,7 +7257,7 @@ fn world_continuity() {
             "the tree has its own count beside other groups",
         );
         shell.update_app(|app| app.lookup.open_id(keeper));
-        shell.click("id:lookup-world-next");
+        shell.click("id:lookup-world-Members-next");
         let (_, body) = crate::sessions::split_note(&saved).unwrap();
         for when in ["dusk", "dawn", "dusk"] {
             let note = body.replace(
@@ -7294,7 +7294,10 @@ fn world_continuity() {
             sailor(&mut shell, at, "splat_type: npc");
         }
         shell.reload_index(Some(keeper));
-        shell.expect_no_target("id:lookup-world-next", "only one member page remains");
+        shell.expect_no_target(
+            "id:lookup-world-Members-next",
+            "only one member page remains",
+        );
         let first_member = shell.read_app(|app| app.lookup.index().unwrap().members(keeper)[0]);
         shell.expect_bounds(
             &format!("id:lookup-world-member-{first_member}"),

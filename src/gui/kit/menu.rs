@@ -1663,6 +1663,14 @@ pub(super) struct ChoiceFrame {
     pub ty: Type,
 }
 
+/// The frame beside the title words, including the caret, gap and borders.
+pub fn title_width(window: &Window, words: &str) -> Pixels {
+    super::measure::width(window, Type::Title, words)
+        + S
+        + super::measure::icon_width(window, Type::Body, icons::DOWN)
+        + HAIRLINE_WIDTH * 2.
+}
+
 impl ChoiceFrame {
     /// The trigger in its column: the chosen words and a caret in a field-like frame, with its
     /// keyboard focus kept under the id. A press on it opens or closes the layer of `id`.
