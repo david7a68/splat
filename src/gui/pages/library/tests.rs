@@ -3606,6 +3606,12 @@ fn duplicate_repair_layout() {
         },
         |shell| {
             let editor = shell.expect_unclipped("Markdown editor");
+            let save = shell.expect_unclipped("id:library-save");
+            let right = shell.size().width - crate::gui::theme::M;
+            assert!(
+                (right - save.right()).abs() <= px(2.) && (right - editor.right()).abs() <= px(2.),
+                "Save and the source reach the right gutter at {right:?}: {save:?}, {editor:?}"
+            );
             let first = shell.expect_unclipped("Make Cinder Wolf copy.md a separate entry");
             let second = shell.expect_unclipped("Make Cinder Wolf.md a separate entry");
             let help = shell
@@ -3621,7 +3627,7 @@ fn duplicate_repair_layout() {
     );
     let wider = views.desktop.width > views.narrow.width
         && views.desktop.width > views.compact.width
-        && views.full_4k.width >= views.tall.width;
+        && views.full_4k.width > views.tall.width;
     let taller = views.narrow.height > views.minimum.height
         && views.desktop.height > views.compact.height
         && views.tall.height > views.desktop.height

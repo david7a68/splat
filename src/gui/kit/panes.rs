@@ -159,6 +159,12 @@ impl Pane {
         self
     }
 
+    /// The note fills the space its neighbours leave. Only those neighbours
+    /// have splitters. The pane keeps its own scrolling, menu bounds and F6 stop.
+    pub fn note_column(self) -> gpui::Div {
+        div().size_full().flex_1().min_w_0().child(self.flush())
+    }
+
     /// A standalone form outside a page's own gutters.
     pub fn padded(mut self) -> Self {
         self.padded = true;

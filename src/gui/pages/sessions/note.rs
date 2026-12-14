@@ -385,23 +385,6 @@ pub(super) fn natural_frame_width() -> gpui::Pixels {
     READER_MEASURE + frame_edges()
 }
 
-/// Room kept free at the note column's right edge for its splitter's inner half, so the note's
-/// scroll bar and frame never lie under the splitter.
-pub(super) fn splitter_gutter() -> gpui::Pixels {
-    theme::SPLITTER_WIDTH / 2.0
-}
-
-/// A saved width wins over the space the page offers the draft.
-pub(super) fn column(natural: gpui::Pixels) -> kit::EdgeColumn {
-    kit::EdgeColumn::new(
-        kit::edge::NOTE,
-        kit::edge::Side::Left,
-        natural,
-        theme::PANEL_MIN_WIDTH..=gpui::px(f32::MAX),
-    )
-    .page_keeps(gpui::px(0.0))
-}
-
 pub(super) fn render(
     root: &mut SplatRoot,
     view: NoteView,
@@ -424,9 +407,7 @@ pub(super) fn panel_editor(
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<NoteText>) {
     let (editor, handle) = drawn_editor(root, NoteView::Panel, false, window, cx);
-    // The warning, the two versions and the editable text share one width.
-    let frame = div().size_full().max_w(natural_frame_width()).child(editor);
-    (frame.into_any_element(), handle.map(NoteText))
+    (editor, handle.map(NoteText))
 }
 
 /// Lookup indexes a session note by its file path, independent of session_id.
