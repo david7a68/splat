@@ -1468,43 +1468,73 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             "the consent step leaves the draft in place"
         );
     }
-    let views = crate::gui::harness::layout(
-        "record-other-session",
-        Seed::Campaign,
-        prepare,
-        |shell| {
-            for choice in ["Not now", "Record active session", "Pause fight"] {
-                shell.expect_unclipped(choice);
-            }
-            shell.expect_no_target("Switch and record", "a fight is still running");
-            assert!(shell.has_text(|text| text.contains("table.mic")));
-            assert!(shell.has_text(|text| text.contains("Ferry")));
-            assert!(shell.has_text(|text| text.contains("Tower")));
-            let note = shell.expect_unclipped("Note text");
-            shell.expect_unclipped("Copy recording folder");
-            let consent = crate::gui::kit::probe::layout::menu_bounds().expect("recording consent");
-            let record = shell.bounds("Record this session");
-            assert!(
-                record.is_some_and(|button| {
-                    consent.left() <= button.center().x && button.center().x <= consent.right()
-                }),
-                "the consent layer {consent:?} opens under Record {record:?}"
-            );
-            let editor = note_handle(shell);
-            let scroll = shell.inspect(|cx| editor.scroll(cx).bounds());
-            assert!(
-                consent.left() >= note.left()
-                    && consent.right() <= scroll.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
-                "the consent layer {consent:?} stays inside the draft and clear of its bar {scroll:?}"
-            );
+    fn check_consent(shell: &mut Shell) -> gpui::Pixels {
+        for choice in ["Not now", "Record active session", "Pause fight"] {
+            shell.expect_unclipped(choice);
+        }
+        shell.expect_no_target("Switch and record", "a fight is still running");
+        assert!(shell.has_text(|text| text.contains("table.mic")));
+        assert!(shell.has_text(|text| text.contains("Ferry")));
+        assert!(shell.has_text(|text| text.contains("Tower")));
+        let note = shell.expect_unclipped("Note text");
+        shell.expect_unclipped("Copy recording folder");
+        let consent = crate::gui::kit::probe::layout::menu_bounds().expect("recording consent");
+        let record = shell.bounds("Record this session");
+        assert!(
+            record.is_some_and(|button| {
+                consent.left() <= button.center().x && button.center().x <= consent.right()
+            }),
+            "the consent layer {consent:?} opens under Record {record:?}"
+        );
+        let editor = note_handle(shell);
+        let scroll = shell.inspect(|cx| editor.scroll(cx).bounds());
+        assert!(
+            consent.left() >= note.left()
+                && consent.right() <= scroll.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+            "the consent layer {consent:?} stays inside the draft and clear of its bar {scroll:?}"
+        );
+        note.size.height
+    }
+    fn check_compare(shell: &mut Shell, view: &str) {
+        shell.expect_unclipped("Comparison session");
+        shell.click("Record");
+        let size = shell.size();
+        let (w, h) = (f32::from(size.width), f32::from(size.height));
+        shell.capture(&format!("record-other-session__{view}__{w}x{h}"));
+        check_consent(shell);
+        shell.click("Not now");
+    }
+    let views =
+        crate::gui::harness::layout("record-other-session", Seed::Campaign, prepare, |shell| {
+            let height = check_consent(shell);
             let lines = shell
                 .visible_words()
                 .filter(|text| text.starts_with("Lantern line"))
                 .count();
             assert!(lines > 0);
-            (note.size.height, lines)
-        },
-    );
+            shell.click_through(&["Not now", "Left panel view", "Compare"]);
+            check_compare(shell, "compare");
+            if shell.size().width == px(1200.) {
+                let split = shell.expect_unclipped("Resize sessions column").center();
+                shell.drag(split, gpui::point(split.x + px(220.), split.y));
+                assert!(shell.expect_unclipped("Resize sessions column").center().x > split.x);
+                check_compare(shell, "wider-panel");
+                shell.press("ctrl-k");
+                shell.expect_unclipped("Resize Lookup column");
+                check_compare(shell, "lookup");
+                shell.click_through(&["Close Lookup", "Hide left panel"]);
+                let edge = shell.expect_unclipped("Resize note column").center();
+                shell.drag(edge, gpui::point(edge.x - px(600.), edge.y));
+                assert!(
+                    shell.expect_unclipped("Note text").size.width
+                        <= crate::gui::theme::PANEL_MIN_WIDTH
+                );
+                shell.click("Record");
+                shell.capture("record-other-session__narrow-draft__1200x800");
+                check_consent(shell);
+            }
+            (height, lines)
+        });
     assert!(views.minimum.0 < views.narrow.0 && views.compact.0 < views.desktop.0);
     assert!(views.desktop.0 < views.tall.0 && views.tall.0 <= views.full_4k.0);
     assert!(views.minimum.1 < views.narrow.1 && views.compact.1 < views.desktop.1);

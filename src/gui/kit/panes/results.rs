@@ -19,7 +19,13 @@ pub fn footer_width(width: Pixels) -> Pixels {
 /// while we give the room under it to the footer, so the layout settles once.
 pub(super) struct Room {
     body: ScrollHandle,
-    extra: Rc<Cell<Option<Pixels>>>,
+    space: Rc<Cell<Space>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Space {
+    menu: Pixels,
+    footer: Option<Pixels>,
 }
 
 impl Room {
@@ -32,25 +38,35 @@ impl Room {
         let key = ElementId::NamedChild(Arc::new(id.clone()), "footer-room".into());
         Self {
             body: body.clone(),
-            extra: window
-                .use_keyed_state(key, cx, |_, _| Rc::new(Cell::new(None)))
+            space: window
+                .use_keyed_state(key, cx, |_, _| Rc::new(Cell::new(Space::default())))
                 .read(cx)
                 .clone(),
         }
     }
 
-    pub(super) fn extra(&self) -> Option<Pixels> {
-        self.extra.get()
+    pub(super) fn below_form(&self) -> Pixels {
+        self.space.get().menu
     }
 
     pub(super) fn watch(self, share: f32) -> impl IntoElement {
         kit::on_paint(move |pane, window, _| {
-            let room = self
-                .body
-                .bounds_for_item(0)
-                .map(|item| pane.bottom() - self.body.bounds().top() - item.size.height)
-                .filter(|height| *height > pane.size.height * share);
-            if self.extra.replace(room) != room {
+            let body = self.body.bounds();
+            // A menu can cover results whenever the whole form fits. Only
+            // the footer's height depends on its share of the pane.
+            let space = Space {
+                menu: if self.body.max_offset().y > px(0.) {
+                    px(0.)
+                } else {
+                    pane.bottom() - body.bottom()
+                },
+                footer: self
+                    .body
+                    .bounds_for_item(0)
+                    .map(|item| pane.bottom() - body.top() - item.size.height)
+                    .filter(|height| *height > pane.size.height * share),
+            };
+            if self.space.replace(space) != space {
                 kit::refresh_next_frame(window);
             }
         })
@@ -74,9 +90,10 @@ pub(super) fn footer(
             .flex_none()
             .min_h_0()
             .max_h(relative(share))
-            .when_some(room.and_then(Room::extra), |footer, height| {
-                footer.max_h(height)
-            })
+            .when_some(
+                room.and_then(|room| room.space.get().footer),
+                |footer, height| footer.max_h(height),
+            )
             .when(room.is_none(), |footer| {
                 footer
                     .border_t(HAIRLINE_WIDTH)

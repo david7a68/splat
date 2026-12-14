@@ -211,11 +211,9 @@ impl RenderOnce for Pane {
             .as_ref()
             .filter(|_| fit)
             .map(|handle| results::Room::new(&self.id, handle, window, cx));
-        // A short form lends the area below it to results. Its menus can
-        // still open there. A scrolling body stops at its pinned footer.
         let below = room
             .as_ref()
-            .and_then(results::Room::extra)
+            .map(results::Room::below_form)
             .unwrap_or_default();
         let body = match &handle {
             None => body.size_full().into_any_element(),

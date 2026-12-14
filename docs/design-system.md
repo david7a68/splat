@@ -383,7 +383,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | HP (`hp`) | `hp::readout(hp, max, current: Type, max: Type)`, `hp::readout_in_slot(.., slot)` (the maximum's slot as measured, for a line fitted by measured widths), `hp::bar(hp, max, temp, width)`, `hp::word(hp, max) -> Option<(icon, word, Hsla)>`, `hp::temp(temp, Type)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)` | HP at a glance. Colour is never the only sign |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size) -> Div` | A round picture, or the name's initial on a quiet disc |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Keep punctuation with a link. Omit the invitation to create while the creation form is open. Separate first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`, one line per page), and the no-campaign state uses the same line |
-| Page header (`title`) | `page_header(title, Option<context>, Vec<title::Action>)`, `page_header_with(title, Option<AnyElement>, actions)`, `title::page_header_for(heading, actions)` | Use a text context, a status or a custom heading such as the session picker. The header includes the rule and `L` below it. See [Title lines](#title-lines) |
+| Page header (`title`) | `page_header(title, Option<context>, Vec<title::Action>)`, `page_header_with(title, Option<AnyElement>, actions)`, `title::page_header_for(heading, actions, last_column)` | Use a text context, a status or a custom heading such as the session picker. The header includes the rule and `L` below it. See [Title lines](#title-lines) |
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (Packages' column, the run's arrivals; a page list of such rows is a key list's `keys.measured`; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state, and give it to `ListPlaces::keep` with the rows' ids |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey::new(list, campaign).view(&view), &handle, count, \|row\| Some(RowKey::of(&id)))`, `kept_column(&mut root.pages.lists, &key, gap, rows, \|row\| id, window)` | The row at a list's top, kept by the window for each list, campaign and view (Lists and rows). `kept_column` is a scroll column whose scroll the window keeps; a row's id is asked for only when the place needs it |
@@ -431,7 +431,7 @@ window's state does not go in one.
 
 - A layer opens under its trigger, or above it when it does not fit below and there is more room above.
   It stays inside the pane body (above a pinned footer, clear of the scroll bar's lane) or the side column
-  that holds the trigger, else inside the window. On a short form it can open over results in the spare
+  that holds the trigger, else inside the window. When a form does not scroll, a menu can open over results in the spare
   space below the last field. The rail's campaign menu can extend across the page.
   Other menus stay clear of splitters and scroll bars. For a header above a scrolling column,
   use `kit::layer::scroll_room` around both. It reserves the bar plus the column’s inset. A column
@@ -442,8 +442,10 @@ window's state does not go in one.
 - Plan menus can use the draft below the scroll view. With two editors, keep
   Add menus over the left editor and row actions over the right editor
   (`kit::layer::body_height_start`). Stay clear of both scroll bars and the splitter.
-- On Session, keep the title picker and the view selector over the first column. The recording
-  consent and session actions open over the draft. The comparison picker stays in its reader.
+- On Session, keep the title picker and the view selector over the first column. With a panel beside
+  the draft, align the actions to the draft even on a second line. A wide group can extend to the left
+  so Record and the session menu stay over the draft. During recording the clock and Stop stay in
+  place as panels open and close. The comparison picker stays in its reader.
 - A menu is never wider than its room. A menu that opens at a place rather than a control (the note
   editor's link picker at `[[` or `/`) keeps the same room, side, width, keys and close rules. Its owner
   opens and closes it, and it opens above the place when there is no room below.

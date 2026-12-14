@@ -361,16 +361,19 @@ pub(crate) fn render(
     } else {
         notes_view(root, width, window, cx)
     };
-    // A plan beside the draft can extend beyond the usual two-column inset.
-    let right = if columns.draft.start > px(0.) {
-        inset.min(width - columns.draft.end)
+    // Record opens a menu over the draft. The live clock and Stop belong
+    // to the page and stay put when the Recordings panel opens.
+    let recording = root.app.sessions.recording();
+    let draft = &columns.draft;
+    let right = if !recording && (draft.start > px(0.) || draft.end < theme::PANEL_MIN_WIDTH * 2.) {
+        width - columns.draft.end
     } else {
         inset
     };
     let header = header::render(
         root,
         width - right,
-        columns.draft.start,
+        (!recording && draft.start > px(0.)).then_some(draft.end - draft.start),
         folder_missing,
         window,
         cx,

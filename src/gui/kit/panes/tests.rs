@@ -101,7 +101,8 @@ fn pane_templates_keep_results_reachable() {
                 shell.expect_unclipped("Undo first");
                 assert_eq!(body, shell.expect_unclipped("Editor body"));
             }
-            check_form_menu_and_review(shell);
+            check_form_menu_and_review(shell, "kit-form", 0);
+            check_form_menu_and_review(shell, "kit-form-taller", 20);
             (body.size, visible)
         },
     );
@@ -117,7 +118,7 @@ fn pane_templates_keep_results_reachable() {
     assert!(layout.tall.0.width < layout.full_4k.0.width);
 }
 
-fn check_form_menu_and_review(shell: &mut harness::Shell) {
+fn check_form_menu_and_review(shell: &mut harness::Shell, name: &str, stops: usize) {
     let size = shell.size();
     let [plain, saved] = [false, true].map(|saved| {
         shell.show_preview(Rc::new(move |_, _, _| {
@@ -127,6 +128,7 @@ fn check_form_menu_and_review(shell: &mut harness::Shell) {
                 .item(kit::MenuItem::new("On horseback"));
             let mut form = kit::Pane::new("trip")
                 .header(kit::label("Journey", 1))
+                .children((1..=stops).map(|n| kit::body_text(format!("Stop {n}"))))
                 .child(kit::body_text("The road to the old mill"))
                 .child(menu);
             if saved {
@@ -135,7 +137,11 @@ fn check_form_menu_and_review(shell: &mut harness::Shell) {
             // At minimum height these rows leave between a third and a half
             // of the pane. The open review still gets its full half.
             let reader = kit::Pane::new("places")
-                .children((1..=19).map(|n| kit::body_text(format!("Location {n}"))))
+                .child(kit::target(
+                    kit::v_flex()
+                        .children((1..=19).map(|n| kit::body_text(format!("Location {n}")))),
+                    "Locations",
+                ))
                 .review(
                     kit::QuietSection::new("repair", "Repair duplicate entries")
                         .default_open(true)
@@ -157,7 +163,7 @@ fn check_form_menu_and_review(shell: &mut harness::Shell) {
         shell.click("Travel");
         let state = if saved { "saved" } else { "plain" };
         let (w, h) = (f32::from(size.width), f32::from(size.height));
-        shell.capture(&format!("kit-form-{state}__layout__{w}x{h}"));
+        shell.capture(&format!("{name}-{state}__layout__{w}x{h}"));
         let menu = kit::probe::layout::menu_bounds().expect("travel choices");
         shell.press("escape");
         menu
@@ -167,9 +173,12 @@ fn check_form_menu_and_review(shell: &mut harness::Shell) {
         saved == plain && saved.top() >= trigger.bottom(),
         "the menu stays below Travel with the same room, {plain:?} became {saved:?}"
     );
-    if size.height == px(640.) {
-        let pane = shell.expect_bounds("Places pane", "the column containing the review");
-        let review = shell.expect_bounds("Pane results", "the open repair section scrolls");
+    if size.height == px(640.) && stops == 0 {
+        let pane = shell.expect_unclipped("Places pane");
+        let rows = shell.expect_bounds("Locations", "the full list before scrolling");
+        let spare = pane.size.height - rows.size.height;
+        assert!(pane.size.height / 3. < spare && spare < pane.size.height / 2.);
+        let review = shell.expect_unclipped("Pane results");
         assert!((review.size.height - pane.size.height / 2.).abs() <= px(1.));
     }
 }

@@ -2,8 +2,11 @@
 //! move below the title as a group before any one of them wraps to a further line.
 use crate::design;
 use crate::gui::kit::{self, flex_row, v_flex, wrapping_row};
-use crate::gui::theme::{Density, L, LINE_GAP, S, Type, XS, colors};
-use gpui::{AnyElement, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, div, px};
+use crate::gui::theme::{Density, L, LINE_GAP, PANEL_MIN_WIDTH, S, Type, XS, colors};
+use gpui::{
+    AnyElement, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
+};
 
 /// Convert a control while its leading edge is still known. When the first action
 /// changes, its spacing follows the visible edge of the new control.
@@ -116,22 +119,33 @@ pub fn page_header_with(
         .max_w_full()
         .child(kit::text(Type::Title, colors().text, title).max_w_full())
         .children(context.map(|context| div().max_w_full().child(context)));
-    page_header_for(heading, actions)
+    page_header_for(heading, actions, None)
 }
 
 /// A title that is itself a control, such as the session picker or title editor.
-/// GPUI measures the two flex items at the widths of their contents. The inner row
-/// is limited by the whole page, so it wraps at controls only when it must.
-pub fn page_header_for(heading: Div, actions: Vec<Action>) -> Div {
+/// When the actions belong to the last column, keep them over it even when
+/// they wrap below the heading. A wider group borrows space to its left.
+pub fn page_header_for(heading: Div, actions: Vec<Action>, last_column: Option<Pixels>) -> Div {
     let mut row = wrapping_row()
         .min_h(Density::Scan.control())
         .gap_y(XS)
         .child(heading);
     if let Some(first) = actions.first() {
-        row = row.gap_x(L - first.inset).child(
+        let gap = L - first.inset;
+        row = row.gap_x(gap).child(
             wrapping_row()
                 .flex_none()
                 .max_w_full()
+                .when_some(last_column, |group, width| {
+                    // Grow into the last column only after the title takes
+                    // its natural width. In a narrow column align the end
+                    // of the group instead of wrapping the controls early.
+                    group
+                        .ml_auto()
+                        .when(width >= PANEL_MIN_WIDTH * 2., |group| {
+                            group.flex_grow(1.).max_w(width - gap)
+                        })
+                })
                 .gap(px(design::ACTION_GAP))
                 .children(actions.into_iter().map(|action| action.element)),
         );
