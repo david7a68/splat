@@ -7767,10 +7767,14 @@ mod tests {
         sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
         splat_campaign::file_batch::fail_folder_sync(false);
         sessions.end_dropped();
-        assert!(matches!(
-            sessions.template_draft.as_ref().unwrap().state,
-            DraftState::Failed(_)
-        ));
+        let replaced = sessions.template_draft.as_ref().unwrap();
+        assert!(
+            matches!(replaced.state, DraftState::Unconfirmed { edited: false })
+                && replaced
+                    .problem()
+                    .is_some_and(|why| why.contains("did not confirm")),
+            "a published Overwrite keeps its folder warning"
+        );
         assert_eq!(fs::read_to_string(&a).unwrap(), "Saved and edited");
         assert!(
             sessions.overwrites.contains_key(&a),
