@@ -55,8 +55,6 @@ impl Stream {
         let ctx = ctx.waker();
         thread::spawn(move || {
             let run = (|| -> Result<Event, ()> {
-                let (request, user) =
-                    crate::auth::stream_request(&session, &campaign).map_err(|_| ())?;
                 let addr = ("game-log-api-live.dndbeyond.com", 443)
                     .to_socket_addrs()
                     .map_err(|_| ())?
@@ -71,6 +69,8 @@ impl Stream {
                 let config = tungstenite::protocol::WebSocketConfig::default()
                     .max_message_size(Some(256 * 1024))
                     .max_frame_size(Some(256 * 1024));
+                let (request, user) =
+                    crate::auth::stream_request(&session, &campaign).map_err(|_| ())?;
                 let (mut socket, _) =
                     tungstenite::client_tls_with_config(request, tcp, Some(config), None)
                         .map_err(|_| ())?;

@@ -111,7 +111,7 @@ fn get(client: &Client, session: &Session, url: &str, website: bool) -> Result<V
     let request = if website {
         crate::auth::website_request(session, request)?
     } else {
-        session.authorize(request)
+        session.authorize(request)?
     };
     response(
         request
@@ -136,7 +136,7 @@ fn portrait_request(url: &str) -> Option<String> {
 /// same address waits before another attempt. Returns false while it waits, as nothing changed.
 fn store_portrait(
     client: &Client,
-    gate: &Mutex<bool>,
+    gate: &Mutex<Gate>,
     failures: &Mutex<BTreeMap<String, Instant>>,
     local: Uuid,
     record: &EntitySnapshot,
@@ -174,7 +174,7 @@ fn store_portrait(
         .and_then(|reply| response(reply).map_err(|_| failed()))?;
     // A slow download must not write into a campaign the DM has left.
     if let Ok(active) = gate.lock()
-        && *active
+        && active.open
     {
         cache
             .save_portrait(local, remote, id, url, &bytes)
@@ -276,7 +276,7 @@ pub fn fetch(
     }
     let raw_time = now();
     // SCDS uses POST for a read query. This endpoint cannot edit a character.
-    let bytes=response(session.authorize(client.post("https://character-service-scds.dndbeyond.com/v2/characters")).json(&serde_json::json!({"characterIds":[id.parse::<u64>().map_err(|_|Failure::from("Invalid ID."))?]})).send().map_err(|_|Failure::from("Could not reach computed-character service."))?)?;
+    let bytes=response(session.authorize(client.post("https://character-service-scds.dndbeyond.com/v2/characters"))?.json(&serde_json::json!({"characterIds":[id.parse::<u64>().map_err(|_|Failure::from("Invalid ID."))?]})).send().map_err(|_|Failure::from("Could not reach computed-character service."))?)?;
     Ok(EntitySnapshot::from_beyond(
         raw["data"].clone(),
         computed(&bytes, id)?,
@@ -288,11 +288,10 @@ pub fn fetch(
 }
 #[derive(Clone, PartialEq)]
 struct Scope {
-    epoch: u64,
+    epoch: Option<u64>,
     local: Uuid,
     remote: String,
     path: std::path::PathBuf,
-    connected: bool,
 }
 enum Event {
     Cache(Result<Vec<(Member, StoredSheet)>, String>),
@@ -371,7 +370,7 @@ fn may_save(path: &std::path::Path, tx: &mpsc::Sender<Event>) -> crate::sheet_wr
 fn save_cached(
     records: &[EntitySnapshot],
     path: &std::path::Path,
-    gate: &Arc<Mutex<bool>>,
+    gate: &Arc<Mutex<Gate>>,
     tx: &mpsc::Sender<Event>,
 ) {
     // One reading of the packages serves the whole party; it took about a quarter of each save.
@@ -381,8 +380,11 @@ fn save_cached(
         let Ok(active) = gate.lock() else {
             break;
         };
-        if !*active {
+        if !active.open {
             break;
+        }
+        if active.superseded.contains(&record.source.character_id) {
+            continue;
         }
         match may_save(path, tx) {
             crate::sheet_writer::Turn::Mine => {}
@@ -458,6 +460,22 @@ impl std::ops::Deref for StoredSheet {
     }
 }
 
+/// The lock covers a save. Closing it retires the whole campaign. Within
+/// the one running batch, a newer sheet read retires only that character.
+#[derive(Default)]
+pub(crate) struct Gate {
+    pub(crate) open: bool,
+    superseded: BTreeSet<String>,
+}
+impl Gate {
+    pub(crate) fn opened() -> Self {
+        Self {
+            open: true,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Reader {
     pub inventory: crate::inventory::Inventory,
@@ -466,7 +484,7 @@ pub struct Reader {
     pending: Option<Receiver<Event>>,
     #[cfg(any(test, feature = "test-support"))]
     held_roster: std::sync::Weak<()>,
-    pub(crate) gate: Arc<Mutex<bool>>,
+    pub(crate) gate: Arc<Mutex<Gate>>,
     pub members: Vec<Member>,
     pub sheets: BTreeMap<String, StoredSheet>,
     pub errors: BTreeMap<String, String>,
@@ -517,38 +535,36 @@ pub struct Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         if let Ok(mut gate) = self.gate.lock() {
-            *gate = false;
+            gate.open = false;
         }
     }
 }
 impl Reader {
-    pub fn sync(
+    pub(crate) fn sync(
         &mut self,
         ctx: &StateContext,
-        epoch: u64,
+        session: Option<Session>,
         campaign: Option<(Uuid, String, std::path::PathBuf)>,
-        connected: bool,
         preferred: Option<&str>,
+        visible: bool,
     ) {
         let scope = campaign.map(|(local, remote, path)| Scope {
-            epoch,
+            epoch: session.as_ref().map(Session::epoch),
             local,
             remote,
             path,
-            connected,
         });
         if scope != self.scope {
-            if let Ok(mut gate) = self.gate.lock() {
-                *gate = false;
-            }
+            // Assignment drops the old reader and closes its gate before loading.
             let mut next = Self::default();
             next.scope = scope;
             next.preferred = preferred.map(str::to_owned);
-            next.gate = Arc::new(Mutex::new(true));
+            next.gate = Arc::new(Mutex::new(Gate::opened()));
             *self = next;
             self.load_cache(ctx);
         }
-        self.poll();
+        self.on_page = visible;
+        self.tick(session, ctx);
     }
     pub fn local_scope(&self) -> Option<Uuid> {
         self.scope.as_ref().map(|s| s.local)
@@ -564,6 +580,25 @@ impl Reader {
     pub fn campaign_path(&self) -> Option<&std::path::Path> {
         self.scope.as_ref().map(|s| s.path.as_path())
     }
+    pub(crate) fn supersede(&mut self, id: &str) -> bool {
+        self.pending.is_some()
+            && self
+                .gate
+                .lock()
+                .is_ok_and(|mut gate| gate.superseded.insert(id.to_owned()))
+    }
+
+    fn superseded(&self, id: &str) -> bool {
+        self.gate
+            .lock()
+            .is_ok_and(|gate| gate.superseded.contains(id))
+    }
+
+    pub fn connection(&self) -> Option<(u64, &str)> {
+        let scope = self.scope.as_ref()?;
+        Some((scope.epoch?, &scope.remote))
+    }
+
     pub fn loading(&self) -> bool {
         self.pending.is_some()
     }
@@ -659,7 +694,7 @@ impl Reader {
             ctx.request_repaint();
         });
     }
-    pub fn tick(&mut self, session: Option<Session>, ctx: &StateContext) {
+    fn tick(&mut self, session: Option<Session>, ctx: &StateContext) {
         self.poll();
         // An idle app draws no frames, so ask for one when the cached saves are due.
         if let Some(due) = self.cache_saves_at {
@@ -759,7 +794,8 @@ impl Reader {
         // A request by hand counts for this call only. If the call cannot read now, a later
         // automatic read must not inherit it.
         let by_hand = std::mem::take(&mut self.by_hand);
-        if self.refresh_wait().is_some() {
+        if self.refresh_wait().is_some() || self.connection().map(|c| c.0) != Some(session.epoch())
+        {
             return;
         }
         // Test builds have no route to D&D Beyond. A signed-in test keeps its saved sheets.
@@ -804,7 +840,7 @@ impl Reader {
                     ctx.request_repaint();
                     // The authoritative roster prevents removed members from returning offline.
                     if let Ok(active) = gate.lock()
-                        && *active
+                        && active.open
                     {
                         let saved = crate::hermetic::character_cache().and_then(|c| {
                             c.save_roster(
@@ -828,7 +864,7 @@ impl Reader {
                 };
                 let mut portraits = Vec::new();
                 for id in members {
-                    if gate.lock().map_or(true, |active| !*active) {
+                    if gate.lock().map_or(true, |active| !active.open) {
                         break;
                     }
                     let result = fetch(&client, &session, &id, &scope.remote);
@@ -837,8 +873,13 @@ impl Reader {
                         .err()
                         .is_some_and(|e| e.message.contains("limiting requests"));
                     if let Ok(active) = gate.lock() {
-                        if !*active {
+                        if !active.open {
                             break;
+                        }
+                        // Keep the check and both saves together. A correction
+                        // arriving during this write publishes after it.
+                        if active.superseded.contains(&id) {
+                            continue;
                         }
                         if let Ok(record) = &result {
                             let saved = crate::hermetic::character_cache()
@@ -882,7 +923,7 @@ impl Reader {
                 }
                 // After the sheets, so that a slow image never holds a sheet back.
                 for record in portraits {
-                    if gate.lock().map_or(true, |active| !*active) {
+                    if gate.lock().map_or(true, |active| !active.open) {
                         break;
                     }
                     let stored = store_portrait(&client, &gate, &failures, scope.local, &record);
@@ -913,7 +954,9 @@ impl Reader {
                     match result {
                         Ok(records) => {
                             for (member, sheet) in records {
-                                self.sheets.insert(member.id.clone(), sheet);
+                                if !self.superseded(&member.id) {
+                                    self.sheets.insert(member.id.clone(), sheet);
+                                }
                                 self.members.push(member);
                             }
                             self.select_available();
@@ -955,6 +998,7 @@ impl Reader {
                     self.error = Some(e.message);
                     self.loaded = true;
                 }
+                Ok(Event::Sheet(id, _)) if self.superseded(&id) => {}
                 Ok(Event::Sheet(id, result)) => match *result {
                     Ok(record) => {
                         self.glances_changed();
@@ -993,6 +1037,9 @@ impl Reader {
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.pending = None;
+                    if let Ok(mut gate) = self.gate.lock() {
+                        gate.superseded.clear();
+                    }
                     self.forcing.clear();
                     if !self.refresh_requested && self.next.is_none_or(|t| t < Instant::now()) {
                         self.next = Some(Instant::now() + INTERVAL);
@@ -1190,39 +1237,131 @@ mod tests {
         let ctx = StateContext::new();
         let id = Uuid::new_v4();
         reader.scope = Some(Scope {
-            epoch: 1,
+            epoch: Some(1),
             local: id,
             remote: "12".into(),
             path: "/unused".into(),
-            connected: true,
         });
-        reader.gate = Arc::new(Mutex::new(true));
+        reader.gate = Arc::new(Mutex::new(Gate::opened()));
         let gate = reader.gate.clone();
         let (tx, rx) = mpsc::channel();
         reader.pending = Some(rx);
         reader.sync(
             &ctx,
-            1,
+            Some(Session::for_test(INTERVAL, SAFETY_READ)),
             Some((id, "13".into(), "/unused".into())),
-            true,
             None,
+            true,
         );
-        assert!(!*gate.lock().unwrap());
+        assert!(!gate.lock().unwrap().open);
         assert!(
             tx.send(Event::Stored(Stored::Roster, Err("late".into())))
                 .is_err()
         );
     }
     #[test]
+    fn a_delayed_roll_cannot_cross_sign_ins_on_the_same_campaign() {
+        use crate::auth::{Credentials, Login};
+        use crate::party_stream::{Event, Roll};
+        let mut reader = Reader::default();
+        let ctx = StateContext::new();
+        let local = Uuid::new_v4();
+        let sync = |reader: &mut Reader, login: &Login| {
+            reader.sync(
+                &ctx,
+                login.session(),
+                Some((local, "12".into(), "/unused".into())),
+                None,
+                true,
+            );
+        };
+        let open = |reader: &mut Reader, epoch| {
+            let login = Login::new(epoch, Credentials::for_test(INTERVAL, SAFETY_READ));
+            sync(reader, &login);
+            reader.wait_for_load();
+            sync(reader, &login);
+            let (tx, rx) = mpsc::channel();
+            reader.stream.as_mut().unwrap().rx = rx;
+            (login, tx)
+        };
+        let roll = |who: &str| {
+            Event::Roll(
+                None,
+                Roll {
+                    who: who.into(),
+                    label: "Check".into(),
+                    total: 12,
+                    detail: String::new(),
+                },
+            )
+        };
+        let (a, old) = open(&mut reader, 1);
+        let _ = old.send(roll("A"));
+        sync(&mut reader, &a);
+        let mut pinned = live_rolls::Reading::default();
+        pinned.rows(&reader.rolls, false);
+        drop(a);
+        let (b, current) = open(&mut reader, 2);
+        current.send(roll("B")).unwrap();
+        sync(&mut reader, &b);
+        let _ = old.send(roll("Late A"));
+        sync(&mut reader, &b);
+        let shown = pinned
+            .rows(&reader.rolls, false)
+            .iter()
+            .map(|entry| &entry.report)
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(shown.as_slice(), [live_rolls::Report::Roll(r)] if r.who == "B"),
+            "only B is on screen after A answers late: {shown:?}"
+        );
+    }
+
+    #[test]
+    fn an_older_roster_batch_cannot_replace_a_corrected_sheet() {
+        use crate::test_support::sheets::HEROES;
+        let mut party = crate::party::Party::default();
+        let (tx, rx) = mpsc::channel();
+        party.reader.pending = Some(rx);
+        let a = HEROES[0].snapshot().unwrap();
+        let b = HEROES[1].snapshot().unwrap();
+        let other = b.definition.splat_name.clone();
+        let mut corrected = a.clone();
+        corrected.definition.splat_name = "Corrected".into();
+        party
+            .reader
+            .sheets
+            .insert(a.source.character_id.clone(), StoredSheet::live(a.clone()));
+        party.take_read(corrected);
+        for sheet in [a, b] {
+            tx.send(Event::Sheet(
+                sheet.source.character_id.clone(),
+                Box::new(Ok(sheet)),
+            ))
+            .unwrap();
+        }
+        party.reader.poll();
+        assert_eq!(
+            [HEROES[0].id, HEROES[1].id].map(|id| party
+                .sheet(id)
+                .unwrap()
+                .definition
+                .splat_name
+                .as_str()),
+            ["Corrected", other.as_str()],
+            "a delayed batch updates only the other sheet"
+        );
+    }
+
+    #[test]
     fn only_the_computer_with_the_turn_saves_automatic_reads() {
         let campaign = tempfile::tempdir().unwrap();
         let mut reader = Reader::default();
         reader.scope = Some(Scope {
-            epoch: 1,
+            epoch: Some(1),
             local: Uuid::new_v4(),
             remote: "12".into(),
             path: campaign.path().into(),
-            connected: true,
         });
         let saved = |root: &std::path::Path| {
             std::fs::read_dir(root.join("Characters/D&D Beyond")).map_or(0, |files| {
@@ -1259,7 +1398,7 @@ mod tests {
     fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
         let campaign = tempfile::tempdir().unwrap();
         let record = crate::test_support::sheets::sample_sheet();
-        let gate = Arc::new(Mutex::new(true));
+        let gate = Arc::new(Mutex::new(Gate::opened()));
         let (tx, rx) = mpsc::channel();
         // No note yet: this computer claims the turn, and the claim has not settled.
         save_cached(std::slice::from_ref(&record), campaign.path(), &gate, &tx);
@@ -1275,7 +1414,7 @@ mod tests {
     fn a_closed_gate_stops_cached_saves_before_they_claim_or_write() {
         let campaign = tempfile::tempdir().unwrap();
         let record = crate::test_support::sheets::sample_sheet();
-        let gate = Arc::new(Mutex::new(false));
+        let gate = Arc::new(Mutex::new(Gate::default()));
         let (tx, rx) = mpsc::channel();
         save_cached(std::slice::from_ref(&record), campaign.path(), &gate, &tx);
         drop(tx);
@@ -1311,11 +1450,10 @@ mod tests {
         let ctx = StateContext::new();
         let session = Session::for_test(INTERVAL, SAFETY_READ);
         reader.scope = Some(Scope {
-            epoch: 1,
+            epoch: Some(1),
             local: Uuid::new_v4(),
             remote: "12".into(),
             path: "/unused".into(),
-            connected: true,
         });
         reader.on_page = true;
         reader.inventory.simulate(&["Rope"]);

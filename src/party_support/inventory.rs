@@ -252,7 +252,11 @@ enum Reply {
     Catalog(Rows<Definition>),
 }
 
-fn run(service: &mut impl Service, request: Request, gate: &Mutex<bool>) -> Result<Reply, String> {
+fn run(
+    service: &mut impl Service,
+    request: Request,
+    gate: &Mutex<crate::party_sync::Gate>,
+) -> Result<Reply, String> {
     match request {
         Request::Refresh => Ok(Reply::Items(Stock::new(service.read()?), None)),
         Request::Catalog => Ok(Reply::Catalog(Rows::new(service.catalog()?, |d| &d.name))),
@@ -268,7 +272,7 @@ fn run(service: &mut impl Service, request: Request, gate: &Mutex<bool>) -> Resu
                     )),
                 ));
             }
-            if !gate.lock().is_ok_and(|active| *active) {
+            if !gate.lock().is_ok_and(|active| active.open) {
                 return Err("The campaign or sign-in changed.".into());
             }
             // An add is not idempotent. Read again even if the reply was lost. Never replay it.
@@ -1047,7 +1051,7 @@ mod tests {
         renamed.iter_mut().find(|i| i.id == bag.id).unwrap().name = "Other".into();
         assert!(!add.allowed(&renamed), "the target changed");
 
-        let gate = Mutex::new(true);
+        let gate = Mutex::new(crate::party_sync::Gate::opened());
         shop.lose_reply = true;
         let send = Request::Send(1, add.into());
         let reply = run(shop, send.clone(), &gate);
@@ -1163,7 +1167,7 @@ mod tests {
     #[test]
     fn one_write_even_when_the_reply_is_lost() {
         let mut shop = fixture::Shop::new(&["Rope", "Rope"]);
-        let gate = Mutex::new(true);
+        let gate = Mutex::new(crate::party_sync::Gate::opened());
         let mut inv = Inventory::default();
         inv.visit(Visit::Resume);
         inv.accept(run(&mut shop, Request::Refresh, &gate));
@@ -1228,7 +1232,7 @@ mod tests {
             run(
                 &mut shop,
                 Request::Send(1, remove.into()),
-                &Mutex::new(false)
+                &Mutex::new(crate::party_sync::Gate::default())
             )
             .is_err()
         );

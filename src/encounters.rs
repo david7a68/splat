@@ -6504,14 +6504,12 @@ impl Encounters {
         &mut self,
         ctx: &StateContext,
         session: Option<crate::auth::Session>,
-        epoch: u64,
         active: Option<&Campaign>,
     ) {
         if let Some(run) = &mut self.run {
             run.tick_sync(
                 ctx,
                 session,
-                epoch,
                 active.and_then(|c| c.dndbeyond_campaign_id.as_deref()),
             );
             run.autosave();

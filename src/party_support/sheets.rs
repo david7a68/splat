@@ -92,7 +92,6 @@ pub struct Party {
     tonight: crate::design::memo::Revised<Option<Tonight>>,
     pub reader: Reader,
     linked: std::collections::BTreeMap<SheetOwner, linked::Linked>,
-    epoch: u64,
     connected: bool,
     /// The local campaign that owns the linked sheets and the pending decision.
     campaign: Option<uuid::Uuid>,
@@ -123,12 +122,10 @@ impl Party {
     pub fn sync(
         &mut self,
         ctx: &StateContext,
-        epoch: u64,
         campaign: Option<&splat_campaign::campaign::Campaign>,
         session: Option<Session>,
         visible: bool,
     ) -> bool {
-        self.epoch = epoch;
         self.connected = session.is_some();
         let local = campaign.map(|c| c.id);
         if local != self.campaign {
@@ -150,15 +147,13 @@ impl Party {
         let campaign =
             campaign.and_then(|c| Some((c.id, c.dndbeyond_campaign_id.clone()?, c.path.clone())));
         let wake = self.connected && campaign.is_some();
-        // Both sync and tick can take a roster reply.
+        // Scope changes discard old replies before the reader polls.
         let before = self.reader.revision.revision();
         let preferred = local
             .and_then(|local| self.opened.get(&local))
             .map(String::as_str);
         self.reader
-            .sync(ctx, epoch, campaign, self.connected, preferred);
-        self.reader.on_page = visible;
-        self.reader.tick(session.clone(), ctx);
+            .sync(ctx, session.clone(), campaign, preferred, visible);
         if before != self.reader.revision.revision() {
             self.refresh_sheet_names();
         }
@@ -172,14 +167,18 @@ impl Party {
     /// A sheet read outside the reader (a sync's read, the read after a rest the DM sent):
     /// the party's copy, the cache and the campaign's copy take it. It gets here on the frame's
     /// thread. With the same sheet, only its age changes, and that is not worth a write to disk.
-    pub fn take_read(&mut self, id: String, record: EntitySnapshot) {
+    pub fn take_read(&mut self, record: EntitySnapshot) {
+        let id = record.source.character_id.clone();
+        // A worker may have saved a different sheet without publishing
+        // its answer yet. In that case restore the disk copy as well.
+        let raced = self.reader.supersede(&id);
         self.reader.errors.remove(&id);
         let same = self
             .reader
             .sheets
             .get(&id)
             .is_some_and(|old| old.source.content_hash == record.source.content_hash);
-        if !same {
+        if raced || !same {
             if let Some(scope) = self.reader.local_scope() {
                 let saved = crate::hermetic::character_cache()
                     .and_then(|cache| cache.save(scope, &record))

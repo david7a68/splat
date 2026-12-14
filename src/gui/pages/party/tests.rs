@@ -275,7 +275,7 @@ fn list_and_sheet() {
             .character
             .attacks
             .push(serde_json::json!({"name": "No roll"}));
-        app.party.take_read(id, sheet);
+        app.party.take_read(sheet);
     });
     shell.click("Actions");
     shell.expect_bounds("Attacks 9", "only rollable tiles count");
@@ -586,7 +586,7 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
                 serde_json::json!({"prepared": true, "definition": {"name":"Aegis", "level":1}}),
                 serde_json::json!({"definition": {"name":"Arc", "level":1}}),
             ]);
-        app.party.take_read(id, sheet);
+        app.party.take_read(sheet);
     });
     shell.expect_unclipped("Shield · Not prepared");
     shell.expect_unclipped("Magic Missile · Always prepared");
@@ -648,7 +648,7 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         app.party.reader.members[2]
             .name
             .clone_from(&copy.definition.splat_name);
-        app.party.take_read(second.clone(), copy);
+        app.party.take_read(copy);
         [first, second].map(|id| format!("id:party-member-{id}"))
     });
     shell.click_through(&[&first, "Actions", "Dagger"]);
@@ -1444,7 +1444,7 @@ fn party_read_feedback() {
             shell.capture(&format!("party-read__stale__{dims}"));
             shell.update_app(|app| {
                 let record = app.party.sheet(&second.id).unwrap().clone();
-                app.party.take_read(second.id.clone(), record);
+                app.party.take_read(record);
             });
             assert!(!shell.has_text(|s| s.contains("The second read failed.")));
             assert_eq!(positions(shell), before);

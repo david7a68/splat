@@ -2158,7 +2158,7 @@ impl Run {
                             design::outcome::Severity::NeedsFixing
                         },
                     },
-                    at,
+                    at.and_then(|at| content.entry_file(at)),
                 )
             });
         }
@@ -2169,7 +2169,7 @@ impl Run {
             messages.outcome(match at {
                 Some(at) => message.choice(design::outcome::Choice::new(
                     design::outcome::MessageChoice::Choice("Read the new version"),
-                    ReferencePress::Read(*at),
+                    ReferencePress::Read(at.clone()),
                 )),
                 None => message,
             });
@@ -2375,10 +2375,10 @@ impl design::outcome::Fault for RunFault {
 }
 
 /// What the stat-block pane's footer can press.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReferencePress {
-    /// `Read the new version`: the entry at this place in the campaign's content.
-    Read(usize),
+    /// `Read the new version`: the file shown beside the run's copy.
+    Read(crate::lookup::EntryFile),
 }
 
 /// A row's stat block whose file is no longer the run's copy: changed, gone, or unreadable.

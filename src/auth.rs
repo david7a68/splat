@@ -1,20 +1,23 @@
 //! Session authentication for D&D Beyond's internal API.
 use reqwest::{blocking::Client, header, redirect::Policy};
 use serde::Deserialize;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 const AUTH_URL: &str = "https://auth-service.dndbeyond.com/v1/cobalt-token";
 
-#[derive(Clone)]
-pub struct Session {
+pub struct Credentials {
     cookie: Zeroizing<String>,
     token: Zeroizing<String>,
     refresh_at: Instant,
     expires_at: Instant,
 }
 
-impl Session {
+impl Credentials {
     pub fn cookie(&self) -> Zeroizing<String> {
         self.cookie.clone()
     }
@@ -39,13 +42,88 @@ impl Session {
             expires_at: Instant::now() + expires_in,
         }
     }
+}
+
+/// Settings owns one sign-in through token renewals. Dropping it revokes
+/// every outstanding handle, including those waiting on a character lock.
+pub struct Login(Session);
+
+impl Login {
+    pub fn new(epoch: u64, credentials: Credentials) -> Self {
+        Self(Session::new(epoch, credentials))
+    }
+
+    pub fn renew(&mut self, credentials: Credentials) {
+        self.0.credentials = Arc::new(credentials);
+    }
+
+    pub fn session(&self) -> Option<Session> {
+        (!self.expired()).then(|| self.0.clone())
+    }
+}
+
+impl std::ops::Deref for Login {
+    type Target = Credentials;
+    fn deref(&self) -> &Credentials {
+        &self.0.credentials
+    }
+}
+
+impl Drop for Login {
+    fn drop(&mut self) {
+        self.0.active.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Clone)]
+pub struct Session {
+    credentials: Arc<Credentials>,
+    active: Arc<AtomicBool>,
+    epoch: u64,
+}
+
+impl Session {
+    fn new(epoch: u64, credentials: Credentials) -> Self {
+        Self {
+            epoch,
+            credentials: Arc::new(credentials),
+            active: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub fn needs_refresh(&self) -> bool {
+        self.credentials.needs_refresh() || !self.active.load(Ordering::Acquire)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.active.load(Ordering::Acquire) && !self.credentials.expired() {
+            Ok(())
+        } else {
+            Err("This sign-in ended. Connect again in Settings.".into())
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(refresh_in: Duration, expires_in: Duration) -> Self {
+        Self::for_test_epoch(1, refresh_in, expires_in)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_epoch(epoch: u64, refresh_in: Duration, expires_in: Duration) -> Self {
+        Self::new(epoch, Credentials::for_test(refresh_in, expires_in))
+    }
 
     /// Builds an authorized request without exposing the token to callers.
     pub fn authorize(
         &self,
         request: reqwest::blocking::RequestBuilder,
-    ) -> reqwest::blocking::RequestBuilder {
-        request.bearer_auth(self.token.as_str())
+    ) -> Result<reqwest::blocking::RequestBuilder, String> {
+        self.check()?;
+        Ok(request.bearer_auth(self.credentials.token.as_str()))
     }
 }
 
@@ -63,7 +141,9 @@ pub fn stream_request(
     {
         return Err("Invalid campaign ID.".into());
     }
+    session.check()?;
     let payload = session
+        .credentials
         .token
         .split('.')
         .nth(1)
@@ -84,7 +164,7 @@ pub fn stream_request(
     url.query_pairs_mut()
         .append_pair("gameId", campaign)
         .append_pair("userId", user)
-        .append_pair("stt", session.token.as_str());
+        .append_pair("stt", session.credentials.token.as_str());
     let request = url
         .as_str()
         .into_client_request()
@@ -97,8 +177,8 @@ pub fn website_request(
     request: reqwest::blocking::RequestBuilder,
 ) -> Result<reqwest::blocking::RequestBuilder, String> {
     Ok(session
-        .authorize(request)
-        .header(header::COOKIE, cookie_header(&session.cookie)?))
+        .authorize(request)?
+        .header(header::COOKIE, cookie_header(&session.credentials.cookie)?))
 }
 
 #[derive(Deserialize)]
@@ -128,24 +208,24 @@ fn cookie_header(cookie: &str) -> Result<header::HeaderValue, String> {
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
-pub fn connect(cookie: Zeroizing<String>) -> Result<Session, String> {
+pub fn connect(cookie: Zeroizing<String>) -> Result<Credentials, String> {
     exchange(AUTH_URL, cookie)
 }
 
 // Every D&D Beyond request needs a Session. Test builds cannot sign in, so they
 // cannot reach the network, and the UI shows its ordinary connection failure.
 #[cfg(any(test, feature = "test-support"))]
-pub fn connect(_: Zeroizing<String>) -> Result<Session, String> {
+pub fn connect(_: Zeroizing<String>) -> Result<Credentials, String> {
     Err("Could not reach D&D Beyond. Check your connection.".into())
 }
 
 /// The live party example links the test-support version of this crate.
 #[cfg(any(test, feature = "test-support"))]
-pub fn connect_live(cookie: Zeroizing<String>) -> Result<Session, String> {
+pub fn connect_live(cookie: Zeroizing<String>) -> Result<Credentials, String> {
     exchange(AUTH_URL, cookie)
 }
 
-fn exchange(url: &str, cookie: Zeroizing<String>) -> Result<Session, String> {
+fn exchange(url: &str, cookie: Zeroizing<String>) -> Result<Credentials, String> {
     let value = cookie_header(&cookie)?;
     let client = Client::builder()
         .timeout(Duration::from_secs(20))
@@ -176,7 +256,7 @@ fn exchange(url: &str, cookie: Zeroizing<String>) -> Result<Session, String> {
     }
     // Refresh early, and cap unknown service lifetimes at five minutes.
     let refresh_in = Duration::from_secs((data.ttl.min(300) * 4 / 5).max(1));
-    Ok(Session {
+    Ok(Credentials {
         cookie,
         token,
         refresh_at: Instant::now() + refresh_in,
@@ -221,13 +301,18 @@ mod tests {
     #[test]
     fn exchanges_cookie_and_authorizes_requests() {
         let (url, server) = serve("200 OK", r#"{"token":"test-token","ttl":3600}"#);
-        let session = exchange(&url, Zeroizing::new("test-cookie".into())).unwrap();
+        let login = Login::new(
+            1,
+            exchange(&url, Zeroizing::new("test-cookie".into())).unwrap(),
+        );
+        let session = login.session().unwrap();
         let request = server.join().unwrap();
         assert!(request.starts_with("POST / HTTP/1.1"));
         assert!(request.contains("cookie: CobaltSession=test-cookie"));
         assert!(!session.needs_refresh());
         let request = session
             .authorize(Client::new().get("https://example.com"))
+            .unwrap()
             .build()
             .unwrap();
         assert_eq!(

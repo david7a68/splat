@@ -47,18 +47,18 @@ impl Results {
 
     /// Arrow keys preview a result without closing the list.
     pub fn preview(self, lookup: &mut Lookup, row: usize) -> bool {
-        if self != lookup.results() || row >= self.count {
+        if self != lookup.results() || row >= self.count || !lookup.preview_row(row) {
             return false;
         }
-        let Some(index) = lookup.index.clone() else {
-            return false;
-        };
-        lookup.preview_result(&index, lookup.hits()[row]);
         lookup.arrowed = true;
         lookup.remember_result(row);
         true
     }
 }
+
+/// The reader's Open button belongs to the campaign and file or note it showed.
+#[derive(PartialEq)]
+pub struct ReaderTarget(Option<Uuid>, ResultAddress);
 
 /// What the reader part of the panel shows now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,18 +130,22 @@ impl Lookup {
         if let Some(index) = self.index.clone()
             && matches!(self.query.state, SearchState::Idle)
         {
+            let source = super::SearchSnapshot {
+                index,
+                written: self.written.clone(),
+            };
             if !query.is_empty()
-                && index.items.len() + self.written.len() > crate::body_search::INLINE_LIMIT
+                && source.index.items.len() + source.written.len()
+                    > crate::body_search::INLINE_LIMIT
                 && let Some(ctx) = &self.search_context
             {
                 let words = query.clone();
-                let written = self.written.clone();
                 self.query.state = SearchState::Pending {
-                    generation: index.generation(),
-                    answer: ctx.background(move || written.find(&index, &words)),
+                    source: source.clone(),
+                    answer: ctx.background(move || source.find(words)),
                 };
             } else {
-                self.keep_matches(query.clone(), self.written.find(&index, &query));
+                self.keep_matches(source.find(query.clone()));
             }
         }
         query
@@ -158,13 +162,14 @@ impl Lookup {
     }
 
     pub(super) fn finish_search(&mut self) {
-        let SearchState::Pending { generation, answer } = &self.query.state else {
+        let SearchState::Pending { source, answer } = &self.query.state else {
             return;
         };
         if self
             .index
             .as_ref()
-            .is_none_or(|index| index.generation() != *generation)
+            .is_none_or(|index| index.generation() != source.index.generation())
+            || self.written.revision() != source.written.revision()
         {
             self.restart_search();
             return;
@@ -172,12 +177,17 @@ impl Lookup {
         let answer = match answer.try_recv() {
             Ok(hits) => hits,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => (Vec::new(), false),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                source
+                    .clone()
+                    .matches(self.query.trim().to_lowercase(), Vec::new(), false)
+            }
         };
-        self.keep_matches(self.query.trim().to_lowercase(), answer);
+        self.keep_matches(answer);
     }
 
-    fn keep_matches(&mut self, query: String, (hits, new_name): (Vec<Hit>, bool)) {
+    fn keep_matches(&mut self, found: Matches) {
+        let hits = &found.hits;
         let selected = self
             .selected
             .as_ref()
@@ -216,14 +226,7 @@ impl Lookup {
             || self
                 .highlight
                 .is_some_and(|row| row >= rows_shown(hits.len(), false));
-        self.query.state = SearchState::Ready(Matches {
-            made: super::next_made(),
-            query: query.clone(),
-            terms: crate::matching::search_terms(&query, false),
-            hits,
-            lines: Default::default(),
-            new_name,
-        });
+        self.query.state = SearchState::Ready(found);
         self.arrowed = false;
         self.open_requested_match();
     }
@@ -326,11 +329,11 @@ impl Lookup {
 
     /// One row of the list, by its place in it.
     pub fn result_row(&self, row: usize) -> Option<ResultRow> {
-        let index = self.index.as_ref()?;
         if row >= self.result_count() {
             return None;
         }
         let found = self.query.matches()?;
+        let index = &found.source.index;
         let hit = *found.hits.get(row)?;
         let line = found
             .lines
@@ -340,7 +343,7 @@ impl Lookup {
                 Hit::Entry(position) => index.match_line(position, &found.terms),
                 Hit::Heading(..) => None,
                 Hit::Written(at) => crate::matching::match_line(
-                    self.written[at].visible_words().lines(),
+                    found.source.written[at].visible_words().lines(),
                     &found.terms,
                 ),
             })
@@ -389,8 +392,8 @@ impl Lookup {
                 }
             }
             Hit::Written(at) => ResultRow {
-                title: self.written[at].title.clone(),
-                detail: self.written[at].detail.clone(),
+                title: found.source.written[at].title.clone(),
+                detail: found.source.written[at].detail.clone(),
                 line,
                 terms,
                 selected: self.reading_written == Some(at) && Some(row) == self.highlight,
@@ -445,8 +448,9 @@ impl Lookup {
     /// The entry row `row` hands on (a drag): its file, and a heading's file and heading
     /// (`ContentIndex::entry_file`). `None` for a note the DM wrote.
     pub fn result_file(&self, row: usize) -> Option<crate::lookup::EntryFile> {
-        let index = self.index.as_ref()?;
-        match self.hits().get(row)? {
+        let found = self.query.matches()?;
+        let index = &found.source.index;
+        match found.hits.get(row)? {
             Hit::Entry(position) if row < self.result_count() => index.entry_file(*position),
             Hit::Heading(at, n) if row < self.result_count() => Some(crate::lookup::EntryFile {
                 heading: Some(index.items[*at].headings.get(*n)?.clone()),
@@ -496,15 +500,29 @@ impl Lookup {
         }
     }
 
-    /// The open action: the page beside Lookup shows the entry.
-    pub fn press_open(&mut self) {
-        if let Some(entry) = self
-            .index
-            .as_ref()
-            .and_then(|index| self.open_target(index))
-            .map(|current| current.entry.clone())
-        {
-            self.open_in_library = Some(entry);
+    pub fn reader_target(&self) -> Option<ReaderTarget> {
+        let result = match self.showing() {
+            Showing::Written(at) => ResultAddress::Written(self.written.get(at)?.place.clone()),
+            Showing::Entry(_) => ResultAddress::Entry(self.current_file()?),
+            _ => return None,
+        };
+        Some(ReaderTarget(self.campaign.as_ref().map(|c| c.id), result))
+    }
+
+    /// A delayed press can follow a reordered note but never another card.
+    pub fn press_open(&mut self, shown: &ReaderTarget) {
+        if self.reader_target().as_ref() != Some(shown) {
+            return;
+        }
+        match &shown.1 {
+            ResultAddress::Written(place) => self.open_written = Some(place.clone()),
+            ResultAddress::Entry(_) => {
+                self.open_in_library = self
+                    .index
+                    .as_ref()
+                    .and_then(|index| self.open_target(index))
+                    .map(|current| current.entry.clone());
+            }
         }
     }
 
@@ -711,13 +729,6 @@ impl Lookup {
     /// The revision of the found notes: a new one for each reading of them.
     pub fn written_revision(&self) -> crate::design::memo::Revision {
         self.written.revision()
-    }
-
-    /// The found note's own action: it opens where it lives.
-    pub fn open_written_place(&mut self, at: usize) {
-        if let Some(written) = self.written.get(at) {
-            self.open_written = Some(written.place.clone());
-        }
     }
 
     /// The campaign Lookup reads.

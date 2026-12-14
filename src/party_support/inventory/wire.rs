@@ -48,7 +48,7 @@ impl Live {
 
     fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<Envelope<T>, String> {
         let response =
-            self.session.authorize(request).send().map_err(
+            self.session.authorize(request)?.send().map_err(
                 |_| "No reply from D&D Beyond. Check the inventory before trying again.",
             )?;
         match response.status().as_u16() {

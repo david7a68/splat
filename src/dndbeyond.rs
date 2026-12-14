@@ -263,7 +263,12 @@ impl DndBeyond {
     }
 
     /// Refresh the list without changing the saved link or its Undo.
-    fn fetch(&mut self, session: Session, ctx: &StateContext) {
+    fn fetch(&mut self, session: Session, ctx: &StateContext, link: Option<(uuid::Uuid, String)>) {
+        if self.account != (session.epoch(), true) {
+            return;
+        }
+        self.pending_link = link;
+        self.requested_visible_link = self.pending_link.clone();
         self.error = None;
         self.pending = Some(ctx.background(move || fetch(session)));
     }
@@ -370,5 +375,19 @@ mod tests {
         campaigns.poll(&StateContext::new(), 1, false, &mut Campaigns::default());
         assert!(tx.send(Ok(Vec::new())).is_err());
         assert!(campaigns.campaigns.is_empty());
+
+        let ctx = StateContext::new();
+        let mut local = Campaigns::default();
+        campaigns.poll(&ctx, 2, true, &mut local);
+        let (new, rx) = mpsc::channel();
+        campaigns.pending = Some(rx);
+        campaigns.refresh_list(
+            Session::for_test(Duration::from_secs(60), Duration::from_secs(90)),
+            &ctx,
+        );
+        assert!(
+            new.send(Ok(Vec::new())).is_ok(),
+            "a delayed refresh from A must leave B's request in place"
+        );
     }
 }

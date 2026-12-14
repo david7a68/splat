@@ -1,4 +1,4 @@
-use crate::auth::{self, Session};
+use crate::auth::{self, Credentials};
 use crate::processing::{Config, KeyService};
 
 #[path = "credentials/recording.rs"]
@@ -149,7 +149,7 @@ pub enum Action {
 }
 
 pub struct Outcome {
-    pub session: Option<Session>,
+    pub session: Option<Credentials>,
     pub warning: Option<String>,
 }
 

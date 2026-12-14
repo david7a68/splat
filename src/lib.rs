@@ -26,7 +26,7 @@ static TEST_ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc
 
 use splat_content_ui::art;
 pub mod auth {
-    pub use splat_content_ui::auth::{Session, connect};
+    pub use splat_content_ui::auth::{Login, Session, connect};
 }
 use splat_campaign_packages::campaign_content;
 use splat_content_ui::campaigns;
@@ -1372,10 +1372,12 @@ impl Splat {
             self.page = Page::Campaign;
             self.set_campaign_tab(CampaignTab::Packages);
         }
-        if let Some(position) = self
+        if let Some(file) = self
             .encounters
             .run_mut()
             .and_then(|run| run.page.lookup_request.take())
+            && let Some(index) = self.lookup.index()
+            && let Ok(position) = index.at_entry_file(&file)
         {
             self.notes_give_way();
             self.lookup.open_position(position);
@@ -1712,8 +1714,8 @@ impl Splat {
 
     /// Poll background work (sign-in, D&D Beyond, art, Lookup's index, encounters, processing,
     /// sessions, trackers) and follow the open run into the Timeline. Returns the account's
-    /// session epoch and session.
-    fn poll_background(&mut self, ctx: &StateContext) -> (u64, Option<auth::Session>) {
+    /// current session.
+    fn poll_background(&mut self, ctx: &StateContext) -> Option<auth::Session> {
         self.settings.poll(ctx);
         let (epoch, session) = self.settings.campaign_session();
         self.dndbeyond.begin_frame();
@@ -1855,18 +1857,17 @@ impl Splat {
             Some((fact.name.clone(), event.own_session()?))
         });
         self.sessions.open_run_id = self.run_fact.as_ref().map(|fact| fact.id);
-        (epoch, session)
+        session
     }
 
     /// Party sync and the run's D&D Beyond sync, for the account's session.
-    fn sync_party(&mut self, ctx: &StateContext, epoch: u64, session: Option<auth::Session>) {
+    fn sync_party(&mut self, ctx: &StateContext, session: Option<auth::Session>) {
         let active = self.campaigns.active_campaign();
         self.party
             .by_hand
             .sync(active.as_ref().map(|c| (c.id, c.path.clone())));
         let rested = self.party.sync(
             ctx,
-            epoch,
             active.as_ref(),
             session.clone(),
             self.page == Page::Party,
@@ -1878,8 +1879,7 @@ impl Splat {
             self.party.reader.refresh_failed();
         }
         self.follow_rests();
-        self.encounters
-            .tick_sync(ctx, session, epoch, active.as_ref());
+        self.encounters.tick_sync(ctx, session, active.as_ref());
     }
 
     /// What follows a change of page: a length typed on the page left is settled, notices end,

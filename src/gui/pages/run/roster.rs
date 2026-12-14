@@ -1211,10 +1211,9 @@ fn second_line(
                             // Whoever the DM asks about is the one they are about to change.
                             Act::Rule(name) => {
                                 run.select(index);
-                                let rule = run
-                                    .content
-                                    .as_deref()
-                                    .and_then(|content| content.condition_rule(&name));
+                                let rule = run.content.as_deref().and_then(|content| {
+                                    content.entry_file(content.condition_rule(&name)?)
+                                });
                                 match rule {
                                     Some(rule) => run.page.lookup_request = Some(rule),
                                     None => run.open_conditions_tab(),

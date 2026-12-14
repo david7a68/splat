@@ -123,7 +123,7 @@ impl Reader {
     }
 
     pub fn signed_in(&self) -> bool {
-        self.scope.as_ref().is_some_and(|s| s.connected)
+        self.scope.as_ref().is_some_and(|s| s.epoch.is_some())
     }
 
     pub fn stream_open(&self) -> bool {

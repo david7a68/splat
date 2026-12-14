@@ -925,9 +925,10 @@ impl crate::Splat {
                 .end_unreachable(|ask| ask.session == played && ask.asked_in.open_in(plan));
         }
         let mut answered = Vec::new();
+        let connection = self.party.reader.connection();
         self.rests
             .sending
-            .retain(|(owner, id, sending)| match sending.answer() {
+            .retain(|(owner, id, sending)| match sending.answer(connection) {
                 Some(sent) => {
                     answered.push((owner.clone(), id.clone(), sent));
                     false
@@ -942,7 +943,7 @@ impl crate::Splat {
                 continue;
             }
             if let Some(record) = record {
-                self.party.take_read(id.clone(), record);
+                self.party.take_read(record);
             }
             let mut long_rest_for_one = false;
             if let Some(held) = &self.rests.held {

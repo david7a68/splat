@@ -241,26 +241,20 @@ impl Party {
                 self.sync_stopped = false;
                 if self.stopping.is_none() && ((visible && chosen) || sync.has_work()) {
                     let id = owner.character.to_string();
-                    if sync.tick(
-                        ctx,
-                        session.clone(),
-                        self.epoch,
-                        &owner.campaign.to_string(),
-                        &id,
-                    ) {
+                    if sync.tick(ctx, session.clone(), &owner.campaign.to_string(), &id) {
                         rested.push(id.clone());
                     }
                     if std::mem::take(&mut sync.updated)
                         && let Some(record) = sync.record()
                     {
-                        reads.push((id, record.clone()));
+                        reads.push(record.clone());
                     }
                 }
             }
             chosen || sync.retain_for_party()
         });
-        for (id, record) in reads {
-            self.take_read(id, record);
+        for record in reads {
+            self.take_read(record);
         }
         for id in &rested {
             self.long_rest_taken(id);
