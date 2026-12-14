@@ -1,6 +1,7 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
 use crate::gui::kit::RowIds;
+use crate::gui::kit::list::TreeRow;
 use crate::gui::{
     SplatRoot, icons, kit,
     theme::{self, Density, L, S, Type, XS, colors},
@@ -638,7 +639,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                                 let item = &h.as_slice()[*j];
                                 (
                                     model.label(*j),
-                                    S * f32::from(item.level.saturating_sub(1)),
+                                    TreeRow::Plain.inset(usize::from(item.level.saturating_sub(1))),
                                     at == Some(*j),
                                     live == Some(*j),
                                     None,

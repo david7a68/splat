@@ -363,6 +363,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).blocked(Option<reason>).grouped()` then `.on_change(handler)`, `.on_enter_or_leave(handler)` or `.review(rejected, handler)`, then optional `.change().signed()`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).score(label).roller(Option<row>)` | Use `.score(label)` for an ability check. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
+| Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, `TreeRow::Icon`, `tree_heading(title, count, first, fold)` | Use `.inset(depth)` to indent a label inside a full-width row. Use `.show(width, depth, row)` for a separate fold button beside a row. Pass the width clear of the scrollbar. The row receives the remaining width. Keep the same column for siblings, including leaves. |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words). Tab stops once on the chosen segment, or the first when none is chosen. With the keyboard on a segment, Left and Right choose the one after or before it and wrap (`tabs::KEYS`, listed in the Keys panel); a field in the page keeps its own Left and Right. Ctrl+Tab and Ctrl+Shift+Tab (the app's keys, `tabs::step`) step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page `kit::tabs::scope(element, row_id)` (`scope_with` when the element has a key context of its own), so they work from the tab's page and not from a pane beside it. A step starts where Left and Right start: the tab with the keyboard, else the chosen one. A small exclusive choice gets no scope, so it heads nothing |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).focus_handle(&FocusHandle).mixed(bool).name(words).hint(words).blocked(..).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. Supply `focus_handle` to give a checkbox the keyboard and show its ring when jumping to a notice. `mixed` draws a dash and reports a mixed state. Use `hint` to explain the count and what a press does. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
@@ -889,8 +890,8 @@ Use the following order for Add folder, Create package and Register a copy in Ma
   heading starts with its icon and is all in the state's colour, named by its word
   (`⚠ Hit points conflict`). `Name` is a sheet's own name in `Display` type beside its picture (Party).
 - Space between two things is one step of the scale (`XS` to `XXL`). No other amount exists. A reader's
-  block quote is set in by `L` for each level. A tree's rows (the World list) are set in one step for each
-  level. A line that keeps one height while what it shows changes (the Sessions record line while its
+  block quote is set in by `L` for each level. Indent tree rows by `S` per level, up to six
+  levels. A line that keeps one height while what it shows changes (the Sessions record line while its
   recording runs) takes its height from tokens, never from its content.
 - `design::number` right-aligns digits. `design::count` writes `1 entry` and `2,108 entries`; zero gives no
   text, and empty unit words give only the number.
@@ -2812,7 +2813,8 @@ and shows a single primary **New** menu without view tabs. Use **Dismiss** for a
 error that has replaced the form. World starts in **Outline**. Its view tabs use `Segmented`.
 Tab reaches the selected view. Left and Right switch views. Keep the open note when switching views.
 Each view remembers its own search and filters. Outline and Storylines also remember their grouping.
-**Places** nests entries under their current place. Follow the tree with one **No place** group.
+**Places** nests entries under their current place. Align sibling names at every level.
+Reserve the fold column for leaves too. Omit that column in the flat **No place** group after the tree.
 Omit the **Places** heading when the tree stands alone. With other groups, count all notes in
 the tree, including those under folded places. **Types** groups entries by kind or folder.
 **Directory** shows summaries, types and immediate places in a wider list. **Only here** filters to
@@ -7112,8 +7114,8 @@ results. Add kind and rarity when space permits.
 
 Group stacks by mapping id. Use Name type for **Loose items** and the containers. Put the stack count
 beside each container name and a hairline after it. Leave S above the next group.
-Keep empty containers muted. Keep the arrow in its own column and indent item names one
-step inside the group. Put charges or a reason beside the name and the quantity alone at the right.
+Keep empty containers muted. Keep the arrow in its own column and indent item names by
+`S` from the container name. Put charges or a reason beside the name and the quantity alone at the right.
 Use Read rows (28 px) for stacks. Reserve the selection fill for
 the active row. Mark unavailable items with a warning icon and words. The arrow and
 row menu collapse or expand the contents. A search includes collapsed groups. Clearing

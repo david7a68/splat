@@ -1833,7 +1833,12 @@ impl WorldPage {
         self.list_view().map_or(0, |view| view.folds)
     }
 
-    pub fn tree_shown(&self) -> bool {
+    /// Only notes in the Places tree share a fold column. No place is a flat group.
+    pub fn in_place_tree(&self, index: &ContentIndex, position: usize) -> bool {
+        self.tree_shown() && on_tree(index, position)
+    }
+
+    fn tree_shown(&self) -> bool {
         self.layout() == Layout::Places
             && self.search.trim().is_empty()
             && self.list_view().is_none_or(|view| view.filter.is_empty())
