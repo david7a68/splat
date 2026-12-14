@@ -71,8 +71,15 @@ pub trait FileBytes: sealed::Side + Clone {
 mod sealed {
     pub trait Side {}
     impl Side for Option<Vec<u8>> {}
+    impl Side for Option<&[u8]> {}
     impl Side for Option<String> {}
     impl Side for String {}
+}
+
+impl FileBytes for Option<&[u8]> {
+    fn bytes(&self) -> Option<&[u8]> {
+        *self
+    }
 }
 
 impl FileBytes for Option<Vec<u8>> {
@@ -94,11 +101,11 @@ impl FileBytes for Option<String> {
 }
 
 impl<B: FileBytes, A: FileBytes> Change<B, A> {
-    fn inverse(&self) -> Change<A, B> {
+    fn inverse(&self) -> Change<Option<&[u8]>, Option<&[u8]>> {
         Change {
             path: self.path.clone(),
-            before: self.after.clone(),
-            after: self.before.clone(),
+            before: self.after.bytes(),
+            after: self.before.bytes(),
         }
     }
 }
@@ -1067,7 +1074,7 @@ fn holds(path: &Path, expected: Option<Seen<'_>>) -> Result<(), Refusal> {
 struct Pending<'a> {
     path: &'a Path,
     expected: Option<Seen<'a>>,
-    staged: Option<(tempfile::NamedTempFile, &'a [u8])>,
+    staged: Option<(tempfile::TempPath, &'a [u8])>,
     /// A remove's place in the Trash: the file moves there and stays.
     into: Option<&'a Path>,
 }
@@ -1089,7 +1096,7 @@ fn stage<'a>(
             temp.write_all(bytes)
                 .and_then(|()| temp.as_file().sync_all())
                 .map_err(saving)?;
-            Some((temp, bytes))
+            Some((temp.into_temp_path(), bytes))
         }
         None => None,
     };
@@ -1205,7 +1212,7 @@ enum Taken<'a> {
     /// The system refused: nothing was written.
     Failed(io::Error),
     /// No swap here (another platform, or a file system without it): the staged bytes back.
-    Unsupported(Option<(tempfile::NamedTempFile, &'a [u8])>),
+    Unsupported(Option<(tempfile::TempPath, &'a [u8])>),
 }
 
 /// The file a swap took off `path`, now under `aside`. Its only use is [`Displaced::settle`],
@@ -1232,7 +1239,7 @@ struct Displaced<'a> {
 fn compare_then_move(
     path: &Path,
     expected: Seen<'_>,
-    staged: Option<(tempfile::NamedTempFile, &[u8])>,
+    staged: Option<(tempfile::TempPath, &[u8])>,
 ) -> Committed {
     let held = match expected.found(path) {
         Ok(Found::Holds(held)) => held,
@@ -1250,7 +1257,7 @@ fn compare_then_move(
         Act::Delete
     };
     let moved = match staged {
-        Some((temp, _)) => temp.persist(path).map(drop).map_err(|e| e.error),
+        Some((temp, _)) => temp.persist(path).map_err(|e| e.error),
         None => fs::remove_file(path),
     };
     match moved {
@@ -1274,7 +1281,7 @@ mod swap {
     )]
     pub(super) fn take<'a>(
         path: &'a Path,
-        staged: Option<(tempfile::NamedTempFile, &'a [u8])>,
+        staged: Option<(tempfile::TempPath, &'a [u8])>,
         into: Option<&Path>,
     ) -> Taken<'a> {
         #[cfg(test)]
@@ -1296,9 +1303,15 @@ mod swap {
         }
         match staged {
             Some((temp, written)) => {
-                match renameat_with(CWD, temp.path(), CWD, path, RenameFlags::EXCHANGE) {
+                // Pin this inode through the swap and any restore. Other staged files
+                // need only their temporary names.
+                let ours = match fs::File::open(&temp) {
+                    Ok(file) => file,
+                    Err(error) => return Taken::Failed(error),
+                };
+                match renameat_with(CWD, &*temp, CWD, path, RenameFlags::EXCHANGE) {
                     Ok(()) => {
-                        let (ours, mut aside) = temp.into_parts();
+                        let mut aside = temp;
                         // The temporary name now holds the displaced file: it must not go on
                         // drop.
                         aside.disable_cleanup(true);
@@ -1476,7 +1489,7 @@ mod swap {
     /// No swap on this platform: the write compares, then renames (the stated limit).
     pub(super) fn take<'a>(
         _path: &'a Path,
-        staged: Option<(tempfile::NamedTempFile, &'a [u8])>,
+        staged: Option<(tempfile::TempPath, &'a [u8])>,
         into: Option<&Path>,
     ) -> Taken<'a> {
         // No Trash here (`trash::Bin::of`), so no move to one.
@@ -1575,6 +1588,27 @@ mod tests {
             Written::Done(value) => value,
             other => panic!("not done: {other:?}"),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_batch_closes_the_staged_files_before_the_first_swap() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = fs::canonicalize(dir.path()).unwrap();
+        let paths = (0..64)
+            .map(|i| folder.join(format!("{i}.md")))
+            .collect::<Vec<_>>();
+        let staged = paths
+            .iter()
+            .map(|path| stage(path, None, Some(b"after")).unwrap())
+            .collect::<Vec<_>>();
+        let open = fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(|entry| fs::read_link(entry.unwrap().path()).ok())
+            .filter(|target| target.starts_with(&folder))
+            .count();
+        assert_eq!(open, 0, "Open descriptors for staged files");
+        drop(staged);
     }
 
     #[test]
