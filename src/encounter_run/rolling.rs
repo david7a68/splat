@@ -3545,7 +3545,9 @@ mod tests {
         run.undo();
         assert_eq!(health(&run), before);
         assert!(run.fight.state.roll_results.is_empty());
-        let armed = run.armed().expect("iter-20-R-FT1: Undo arms the save again");
+        let armed = run
+            .armed()
+            .expect("iter-20-R-FT1: Undo arms the save again");
         assert_eq!(armed.damage, Some(10));
         assert_eq!(run.dock.amount, "10");
         assert_eq!(run.save_on_row(saved), Some(("DEX".to_owned(), 15)));
