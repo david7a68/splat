@@ -2391,8 +2391,8 @@ impl NoteModel {
     }
 
     /// The hold ends, its head at `head` (`None`: where it is): its range becomes the selection
-    /// in one move, and the seat derives from it. In Formatted a range that reaches past the
-    /// held seat keeps a partial link label and takes other pairs whole (`select_drawn`).
+    /// in one move, and the seat derives from it. In Formatted a range from or to the held
+    /// seat keeps a partial link label and takes other pairs whole (`select_drawn`).
     /// Source keeps the selected bytes exactly. Nothing when no hold goes on.
     pub fn end_hold(&mut self, head: Option<NoteByte>) {
         let Mode::Holding { selection, seat } = self.mode else {
@@ -2410,8 +2410,8 @@ impl NoteModel {
         self.select_drawn(self.byte(anchor), self.byte(head), seat)
     }
 
-    /// The selection from `anchor` to `head` (`head` the caret); when its range reaches past
-    /// `seat` in a formatted row, keep an endpoint inside a link label. The editor's
+    /// The selection from `anchor` to `head` (`head` the caret); when one end is in the
+    /// open block, keep a partial label at the other end. The editor's
     /// projection restores the link marks around the remaining words on a cut.
     fn select_drawn(
         &self,
@@ -2424,6 +2424,12 @@ impl NoteModel {
         }
         let (anchor, head) = (anchor.0, head.0);
         let mut range = anchor.min(head)..anchor.max(head);
+        // A drag between two drawn stops takes a link whole, even when
+        // another paragraph is open. The input owns both of its edge stops.
+        let seat = seat.filter(|seat| {
+            let stops = seat.start..=seat.end;
+            stops.contains(&anchor) || stops.contains(&head)
+        });
         if let Some(ref seat) = seat {
             if seat.start <= range.start && range.end <= seat.end {
                 return self.select(range, head < anchor);

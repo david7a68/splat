@@ -1822,26 +1822,12 @@ impl Library {
         }
         let note = &self.loaded.as_ref().unwrap().notes[i];
         let conflict = self.disk_change.is_some();
-        let mut duplicate_indices = self.loaded.as_ref().unwrap().duplicates(i);
-        if !duplicate_indices.is_empty() {
-            duplicate_indices.push(i);
-            let notes = &self.loaded.as_ref().unwrap().notes;
-            let first = crate::content_workspace::duplicate_repair_path(
-                duplicate_indices.iter().filter_map(|&at| {
-                    notes[at]
-                        .owner
-                        .root()
-                        .map(|root| root.join(&notes[at].path))
-                }),
-            );
-            duplicate_indices.sort_by_key(|&at| {
-                notes[at]
-                    .owner
-                    .root()
-                    .map(|root| root.join(&notes[at].path))
-                    != first
-            });
-        }
+        let duplicate = self
+            .loaded
+            .as_ref()
+            .unwrap()
+            .duplicate_notice(i, draft_lock.clone())
+            .map(Notice::into_plain);
         self.just_saved &= !dirty && self.source;
         // The file stopped reading under the draft: its owner line says so, as for a file that
         // never read.
@@ -2046,7 +2032,7 @@ impl Library {
         // Another page finds an entry by its id: World, Encounters and Lookup. A second file with
         // the same id (a sync conflict) makes each action that sends it there wait until the two
         // are separate entries, so no page opens the other file.
-        let one_file = (!duplicate_indices.is_empty()).then_some(OPEN_NEEDS_ONE_FILE);
+        let one_file = duplicate.is_some().then_some(OPEN_NEEDS_ONE_FILE);
         // A World note or an encounter of the open campaign has its own page, made for it: the
         // first action opens it there.
         if let (Owner::Campaign(owner), Some(entry)) = (&note.owner, &note.entry)
@@ -2446,16 +2432,6 @@ impl Library {
                 LibraryPress::FixHeading,
             )));
         }
-        let duplicate = (!duplicate_indices.is_empty()).then(|| {
-            duplicate_notice(
-                &StateContext::new(),
-                self.loaded.as_ref().unwrap(),
-                note,
-                &duplicate_indices,
-                self.draft_lock(),
-            )
-            .into_plain()
-        });
         for (id, words, (name, package)) in &dependencies {
             let choice = Choice::named(
                 crate::choice!("Copy {} to {}", name, package),

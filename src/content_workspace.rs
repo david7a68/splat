@@ -4189,7 +4189,8 @@ mod tests {
 
     #[test]
     fn reconnecting_a_related_entry_preserves_prose_and_unrelated_fields() {
-        let old = entry("Captain Varra", "creature");
+        let mut old = entry("Captain Varra", "creature");
+        old.path = "Docks/Captain.md".into();
         let original = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: rule\nsplat_name: Ash Exposure\nsplat_rule: {{}}\nsplat_reading:\n  title: Ash Exposure\n  summary: Keep these words.\n  related:\n    {}: Read Captain Varra\n", Uuid::new_v4(), old.id), "\nCaptain Varra keeps her name here.\n").expect("schema-2 fixture");
         // A property that a person typed keeps its quotes; the writer would drop them.
         let original = original.replacen("---\n\n", "custom: 'keep the quotes'\n---\n\n", 1);

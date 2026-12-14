@@ -7414,7 +7414,7 @@ mod tests {
             manifest_gone: false,
             owner: owner.clone(),
         };
-        let loaded = Loaded::fixture(vec![
+        let mut loaded = Loaded::fixture(vec![
             note("Creatures/Cinder Wolf.md", creature.clone(), &package),
             note("Encounters/Bridge.md", encounter("Bridge Ambush"), &package),
             note("Creatures/Cinder Wolf.md", creature, &campaign),
@@ -7427,14 +7427,25 @@ mod tests {
             "fixture: the creature and the encounter are each in both owners"
         );
         // The warning in the reader's typed footer, as plain lines (M-L0.4b).
+        let line = |lock| loaded.duplicate_notice(0, lock).unwrap().into_plain();
+        let first = line(None);
+        let batch = |line: &model::FooterLine<LibraryPress>| {
+            (0..line.choices.len())
+                .find_map(|at| match line.press_choice(at)?.id {
+                    LibraryPress::SeparateEntries(copies) => Some(copies),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let locked = line(Some(CHANGED_FILE_FIRST.clone()));
+        assert!(
+            locked.choices.len() == first.choices.len()
+                && (0..locked.choices.len()).all(|at| locked.press_choice(at).is_none())
+                && std::sync::Arc::ptr_eq(&batch(&first), &batch(&line(None))),
+            "a changing draft lock reuses the displayed repair batch"
+        );
         let mut messages = Messages::<LibraryPress>::new();
-        messages.outcome(duplicate_notice(
-            &StateContext::new(),
-            &loaded,
-            &loaded.notes[0],
-            &[0, 2],
-            None,
-        ));
+        messages.outcome(loaded.duplicate_notice(0, None).unwrap());
         let painted = footer_words(&messages.into_plain());
         // Issue #505 (M-L0.5): the campaign with the package's UUID is never the package: not in
         // its scope, not in what unregistering it takes away.
@@ -7459,6 +7470,27 @@ mod tests {
                 "each batch names its own owner's outside encounter: {words}\n{painted:#?}"
             );
         }
+
+        // The name changes in place, with the same number of bytes.
+        loaded.edit(3, |row| {
+            *row = note("Encounters/Bridge.md", encounter("Bridge Clash"), &campaign)
+        });
+        let updated = footer_words(&[loaded.duplicate_notice(0, None).unwrap().into_plain()]);
+        assert!(
+            updated
+                .iter()
+                .any(|text| text == "Bridge Clash keeps the files in ember/.")
+                && !updated.iter().any(|text| text.contains("Bridge Fight")),
+            "an encounter edit refreshes both repair choices"
+        );
+        let other = loaded.duplicate_notice(1, None).unwrap().into_plain();
+        assert!(
+            other
+                .choices
+                .iter()
+                .any(|choice| choice.words.contains("Bridge.md")),
+            "another reader selection has its own duplicate choices"
+        );
     }
 
     #[test]

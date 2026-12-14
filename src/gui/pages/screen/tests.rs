@@ -1349,10 +1349,13 @@ fn show_scene_adds_only_a_missing_reader_and_reuses_a_hidden_tab() {
     );
 }
 
+fn harbour_log() -> String {
+    "The ferryman saw the bell tower fall, but the road past the mill is clear. ".repeat(16)
+}
+
 fn harbour(shell: &mut Shell) {
     crate::gui::pages::sessions::tests::new_session_on_page(shell, "The harbour");
-    let log =
-        "The ferryman saw the bell tower fall, but the road past the mill is clear. ".repeat(16);
+    let log = harbour_log();
     shell.update_app(|app| {
         app.sessions.gv_note_set(&format!(
             "## At the pier\n\nThe tide is turning.\n\n## What happened\n\n{log}\n"
@@ -1482,16 +1485,11 @@ fn compact_grid_layout() {
             party.size.width,
             party.size.height,
         );
-        let prose = shell
-            .unique_text(|text, bounds| {
-                text.contains("The ferryman")
-                    && bounds.left() >= log.left()
-                    && bounds.left() < log.right()
-            })
-            .expect("the wide log has a paragraph")
-            .1;
+        // The docked Notes panel shows the same paragraph beside the tile.
+        let prose = shell.expect_text(in_table("log", harbour_log().trim_end()));
         assert!(
-            prose.size.width <= crate::gui::theme::LIST_MEASURE + px(1.),
+            (log.left()..log.right()).contains(&prose.left())
+                && prose.size.width <= crate::gui::theme::LIST_MEASURE + px(1.),
             "the wide log keeps readable prose in Play and Arrange: {prose:?}"
         );
         let lane = crate::gui::theme::SCROLL_BAR_WIDTH;
@@ -11588,14 +11586,20 @@ fn beyond_rolls_during_play() {
             shell.expect_unclipped("tab Rolls");
             shell.expect_unclipped("Next turn");
             let bounds = tile(shell, "What happened");
-            let left = |shell: &mut Shell, text: &str| {
-                shell
-                    .unique_text(|s, b| s == text && bounds.contains(&b.center()))
-                    .expect("shown in Rolls")
-                    .1
-                    .left()
-            };
-            assert!(left(shell, "10") < left(shell, "Iselle"), "the total leads");
+            // Iselle has three rolls. Compare the name on the line of her 10.
+            let total = shell.expect_text(in_table("what-happened", "10"));
+            let (_, name) = shell
+                .unique_text(|text, at| {
+                    text == "Iselle"
+                        && bounds.contains(&at.center())
+                        && at.top() < total.bottom()
+                        && total.top() < at.bottom()
+                })
+                .expect("Iselle’s roll of 10");
+            assert!(
+                bounds.contains(&total.center()) && total.left() < name.left(),
+                "the total leads"
+            );
             for id in 11..=32 {
                 beyond_packet(shell, id, "Oren Thistlewick", "Investigation", 8);
             }

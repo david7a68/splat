@@ -3452,9 +3452,14 @@ impl Run {
     pub fn tick_sync(
         &mut self,
         ctx: &StateContext,
-        session: Option<crate::auth::Session>,
+        login: Option<&crate::auth::Login>,
         linked: Option<&str>,
     ) {
+        let session = login.and_then(crate::auth::Login::session);
+        if login.is_some() && session.is_none() {
+            // A renewal can still answer. Keep the current exchange and any queued rest.
+            return;
+        }
         self.connected = session.is_some();
         if !self.connected {
             self.fight
@@ -5510,7 +5515,7 @@ mod tests {
         run.heal_in_setup(&key);
         let amount = run.heal_fields.get(&key).map(String::as_str);
         assert_eq!(
-            (amount, run.page.focus),
+            (amount, run.page.focus.as_ref()),
             (Some("2"), None),
             "refused heal keeps amount and focus"
         );
@@ -7852,7 +7857,7 @@ mod tests {
             sync.open_rest(true);
             sync.take_rest().unwrap();
             run.fight.syncs.insert(0, sync);
-            run.tick_sync(&StateContext::new(), test_session(1), Some("1"));
+            run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some("1"));
             assert!(
                 run.pending_sync(),
                 "the reply still belongs to this {phase:?} run"
@@ -7869,16 +7874,16 @@ mod tests {
                 sync.open_rest(true);
                 sync.take_rest().unwrap();
                 run.fight.syncs.insert(0, sync);
-                run.tick_sync(&StateContext::new(), test_session(1), Some("1"));
+                run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some("1"));
                 run.fight.syncs.get_mut(&0).unwrap().simulate_lost_action();
-                run.tick_sync(&StateContext::new(), test_session(1), Some("1"));
+                run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some("1"));
                 assert!(
                     run.fight.syncs.get(&0).is_some_and(|s| s.failed_action()),
                     "the ended fight keeps the failed rest"
                 );
                 assert_eq!(run.close_block(), None);
                 run.fight.syncs.get_mut(&0).unwrap().end_action_notice();
-                run.tick_sync(&StateContext::new(), test_session(1), Some("1"));
+                run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some("1"));
                 assert!(
                     !run.fight.syncs.contains_key(&0),
                     "the notice was dismissed"
@@ -7934,18 +7939,30 @@ mod tests {
             run.fight.syncs.is_empty(),
             "no connection, so nothing to start"
         );
-        run.tick_sync(&ctx, test_session(1), Some("another campaign"));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some("another campaign"));
         assert!(run.fight.syncs.is_empty(), "only this campaign's players");
 
-        run.tick_sync(&ctx, test_session(1), Some(&campaign));
+        let mut login = test_login(1);
+        run.tick_sync(&ctx, Some(&login), Some(&campaign));
         assert_eq!(run.fight.syncs[&0].state(), SyncState::FirstRead);
         assert_eq!(run.fight.syncs[&1].state(), SyncState::FirstRead);
         assert!(!run.fight.syncs.contains_key(&2), "a creature has no sheet");
 
+        login.renew(crate::auth::Credentials::for_test(
+            std::time::Duration::ZERO,
+            std::time::Duration::ZERO,
+        ));
+        run.tick_sync(&ctx, Some(&login), Some(&campaign));
+        assert!(
+            run.fight.syncs[&0].enabled && run.fight.syncs[&1].enabled,
+            "renewal keeps the linked players in sync"
+        );
+        drop(login);
+
         // A lost connection comes back. Both linked sheets start with a fresh read.
         run.tick_sync(&ctx, None, Some(&campaign));
         assert!(run.fight.syncs[&0].session_lost() && run.fight.syncs[&1].session_lost());
-        run.tick_sync(&ctx, test_session(2), Some(&campaign));
+        run.tick_sync(&ctx, Some(&test_login(2)), Some(&campaign));
         assert!(run.fight.syncs[&0].enabled && !run.fight.syncs[&0].session_lost());
         assert!(run.fight.syncs[&1].enabled && !run.fight.syncs[&1].session_lost());
 
@@ -7953,7 +7970,7 @@ mod tests {
         run.tick_sync(&ctx, None, Some(&campaign));
         run.toggle_party_sync();
         assert!(!run.keeps_party_synced());
-        run.tick_sync(&ctx, test_session(3), Some(&campaign));
+        run.tick_sync(&ctx, Some(&test_login(3)), Some(&campaign));
         assert!(!run.fight.syncs[&0].enabled && !run.fight.syncs[&1].enabled);
         run.toggle_party_sync();
         assert!(run.fight.syncs[&0].enabled && run.fight.syncs[&1].enabled);
@@ -7977,9 +7994,9 @@ mod tests {
         run.answer_stop(false);
         assert!(run.keeps_party_synced());
     }
-    fn test_session(epoch: u64) -> Option<crate::auth::Session> {
+    fn test_login(epoch: u64) -> crate::auth::Login {
         let hour = std::time::Duration::from_secs(3600);
-        Some(crate::auth::Session::for_test_epoch(epoch, hour, hour))
+        crate::auth::Login::new(epoch, crate::auth::Credentials::for_test(hour, hour))
     }
     #[test]
     fn a_saved_individual_stop_keeps_the_fight_off_until_sync_party() {
@@ -7994,7 +8011,7 @@ mod tests {
             .unwrap();
         first.keep_party_synced();
         let ctx = StateContext::new();
-        first.tick_sync(&ctx, test_session(1), Some(&remote));
+        first.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         first.save().unwrap();
 
         let path = first.path().unwrap().to_path_buf();
@@ -8002,13 +8019,13 @@ mod tests {
         old["stopped_players"] = serde_json::json!([first.fight.state.participants[1].key]);
         fs::write(&path, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
         let mut reopened = Run::open(&path, campaign).unwrap();
-        reopened.tick_sync(&ctx, test_session(1), Some(&remote));
+        reopened.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(!reopened.keeps_party_synced() && reopened.fight.syncs.is_empty());
         let mut reopened = close_and_reopen(&mut reopened, campaign);
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert!(saved.get("stopped_players").is_none());
         assert_eq!(saved["keep_party_synced"], false);
-        reopened.tick_sync(&ctx, test_session(2), Some(&remote));
+        reopened.tick_sync(&ctx, Some(&test_login(2)), Some(&remote));
         assert!(reopened.fight.syncs.is_empty());
         reopened.toggle_party_sync();
         assert_eq!(reopened.fight.syncs[&0].state(), SyncState::FirstRead);
@@ -8021,11 +8038,11 @@ mod tests {
         let (remote, _) = remote_identity(&run.fight.state.participants[0]).unwrap();
         run.keep_party_synced();
         let ctx = StateContext::new();
-        run.tick_sync(&ctx, test_session(1), Some(&remote));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(run.fight.syncs[&0].enabled);
 
         run.play(Command::End("Won".into()));
-        run.tick_sync(&ctx, test_session(1), Some(&remote));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(run.fight.syncs.is_empty(), "no read can change the result");
 
         run.undo();
@@ -8033,15 +8050,15 @@ mod tests {
             !run.ended(),
             "an ending made in this opening goes at once, as on main"
         );
-        run.tick_sync(&ctx, test_session(1), Some(&remote));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(run.fight.syncs[&0].enabled);
 
         // Continue fight is the same for sync as Undo of the ending.
         run.play(Command::End("Won".into()));
-        run.tick_sync(&ctx, test_session(1), Some(&remote));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(run.fight.syncs.is_empty());
         run.run_command(Command::Continue);
-        run.tick_sync(&ctx, test_session(1), Some(&remote));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(run.fight.syncs[&0].enabled, "sync starts again by itself");
         assert!(
             run.fight.syncs[&0].conflict_keys().is_empty() && !run.pending_sync(),
@@ -8092,7 +8109,7 @@ mod tests {
         sync.simulate_sheet(11, 20, &sheet);
         run.fight.syncs.insert(0, sync);
 
-        run.tick_sync(&StateContext::new(), test_session(1), Some(&remote));
+        run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some(&remote));
 
         assert_eq!(run.fight.syncs[&0].state(), SyncState::ReadOnly);
         assert_eq!(run.fight.state.participants[0].hp(), Some(10));

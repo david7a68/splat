@@ -780,14 +780,15 @@ fn stock_row(
                 .id(ElementId::Name(format!("stock-controls-{id}").into()))
                 .flex_none()
                 .child(stepper)
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |root, _, _, _| {
-                        // This pointer target is already visible. A keyboard reveal could move it
-                        // between the press and release when the top row is partly scrolled out.
-                        keys.track_active(root, at);
-                    }),
-                )
+                // The well owns the press. Mark this stack active before it stops
+                // propagation so the first key can end hover without hiding the well.
+                .capture_any_mouse_down(cx.listener(
+                    move |root, event: &gpui::MouseDownEvent, _, _| {
+                        if event.button == gpui::MouseButton::Left {
+                            keys.track_active(root, at);
+                        }
+                    },
+                ))
                 .on_click(|_, _, cx| cx.stop_propagation()),
         );
     } else {

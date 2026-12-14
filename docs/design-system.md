@@ -5202,10 +5202,11 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
   loses the keyboard, or the window is no longer the active one. At the release the head is the character
   under the pointer on that frame. In Source, select exactly the Markdown between the two ends.
   In Formatted, take both marks of a pair or neither (a link, a wikilink, an image, emphasis,
-  strong, strikethrough, a code span). When a paragraph is open for editing, a drag across its edge
-  can stop inside a link label. Cut only the selected words and keep the target with the rest of the
-  label. Take an HTML block, a comment or a managed block whole,
-  and a table's rows whole at the ends. List and heading marks are no pairs. Then, in one move, it
+  strong, strikethrough, a code span). A drag between two drawn rows takes a link whole even
+  when another paragraph is open. A drag from or to the open paragraph can stop inside a link label.
+  Cut only the selected words and keep the target with the rest of the label.
+  Take an HTML block, a comment or a managed block whole, and a table's rows whole at the ends.
+  List and heading marks are no pairs. Then, in one move, it
   is the selection and the blocks it touches open; the column scrolls only when the head's line is out of
   view. Any keystroke in the window during a press or a hold ends it the same way first, before the key
   acts (also a key bound to another action, as Ctrl+J, and also while the editor is hidden), so a key of

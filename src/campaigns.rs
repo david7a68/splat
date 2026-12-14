@@ -2269,7 +2269,9 @@ mod tests {
                         || line.undo.as_ref().is_some_and(|undo| undo.label == words)
                 })
             };
-        dndbeyond.poll(&ctx, 0, true, &mut campaigns);
+        let minute = std::time::Duration::from_secs(60);
+        let login = crate::auth::Login::new(0, crate::auth::Credentials::for_test(minute, minute));
+        dndbeyond.poll(&ctx, 0, Some(&login), &mut campaigns);
         // A (the second campaign) unlinks: its result. B (the first, unlinked) opens: A's
         // result ends with the change, and it does not come back with A.
         dndbeyond.choose_link(&mut campaigns, None);
@@ -2284,13 +2286,13 @@ mod tests {
             !shows(&campaigns, &dndbeyond, SAVED),
             "A's link result showed in the frame B opened"
         );
-        dndbeyond.poll(&ctx, 0, true, &mut campaigns);
+        dndbeyond.poll(&ctx, 0, Some(&login), &mut campaigns);
         assert!(
             !shows(&campaigns, &dndbeyond, SAVED),
             "A's link result followed into B"
         );
         campaigns.select(Some(second));
-        dndbeyond.poll(&ctx, 0, true, &mut campaigns);
+        dndbeyond.poll(&ctx, 0, Some(&login), &mut campaigns);
         assert!(
             !shows(&campaigns, &dndbeyond, SAVED),
             "A's ended link result came back"
@@ -2369,7 +2371,7 @@ mod tests {
         // B opens and its Edit details opens B's form. A's draft is not B's: no Undo of it
         // shows there, and B's form keeps B's details.
         campaigns.select(Some(first));
-        dndbeyond.poll(&ctx, 0, true, &mut campaigns);
+        dndbeyond.poll(&ctx, 0, Some(&login), &mut campaigns);
         campaigns.start_edit(&campaigns.active_campaign().unwrap(), true);
         assert!(
             !shows(&campaigns, &dndbeyond, UNDO) && campaigns.name == "Campaign",
@@ -2378,7 +2380,7 @@ mod tests {
         );
         // Back in A: the draft ended with the change; A's form shows A's saved details.
         campaigns.select(Some(second));
-        dndbeyond.poll(&ctx, 0, true, &mut campaigns);
+        dndbeyond.poll(&ctx, 0, Some(&login), &mut campaigns);
         campaigns.start_edit(&campaigns.active_campaign().unwrap(), true);
         assert!(!shows(&campaigns, &dndbeyond, UNDO));
         assert_eq!(campaigns.name, "Campaign");

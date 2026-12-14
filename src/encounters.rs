@@ -6503,13 +6503,13 @@ impl Encounters {
     pub fn tick_sync(
         &mut self,
         ctx: &StateContext,
-        session: Option<crate::auth::Session>,
+        login: Option<&crate::auth::Login>,
         active: Option<&Campaign>,
     ) {
         if let Some(run) = &mut self.run {
             run.tick_sync(
                 ctx,
-                session,
+                login,
                 active.and_then(|c| c.dndbeyond_campaign_id.as_deref()),
             );
             run.autosave();

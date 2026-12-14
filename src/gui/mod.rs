@@ -512,9 +512,9 @@ impl SplatRoot {
                 .and_then(|drafts| drafts.campaign())
         });
         app.campaigns.set_selection_draft(selection_draft);
-        let session = app.poll_background(ctx);
+        app.poll_background(ctx);
         let modal = app.window_dialog_open();
-        app.sync_party(ctx, session);
+        app.sync_party(ctx);
         app.sessions.on_page = app.page == Page::Sessions;
         app.sessions.modal = modal;
         // The pages' own polls (their GPUI state follows the app's).

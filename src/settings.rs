@@ -222,6 +222,10 @@ impl Settings {
         self.request != Request::Idle
     }
 
+    pub(crate) fn account_epoch(&self) -> u64 {
+        self.account_epoch
+    }
+
     pub(crate) fn login(&self) -> Option<&Login> {
         self.session.as_ref()
     }

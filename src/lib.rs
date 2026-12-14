@@ -1713,14 +1713,16 @@ impl Splat {
     }
 
     /// Poll background work (sign-in, D&D Beyond, art, Lookup's index, encounters, processing,
-    /// sessions, trackers) and follow the open run into the Timeline. Returns the account's
-    /// current session.
-    fn poll_background(&mut self, ctx: &StateContext) -> Option<auth::Session> {
+    /// sessions, trackers) and follow the open run into the Timeline.
+    fn poll_background(&mut self, ctx: &StateContext) {
         self.settings.poll(ctx);
-        let (epoch, session) = self.settings.campaign_session();
         self.dndbeyond.begin_frame();
-        self.dndbeyond
-            .poll(ctx, epoch, session.is_some(), &mut self.campaigns);
+        self.dndbeyond.poll(
+            ctx,
+            self.settings.account_epoch(),
+            self.settings.login(),
+            &mut self.campaigns,
+        );
         self.art.poll(ctx, self.campaigns.modules());
         if ctx.take(requests::ENCOUNTER_IDENTITY_CHANGED).is_some() {
             self.lookup.refresh();
@@ -1857,11 +1859,10 @@ impl Splat {
             Some((fact.name.clone(), event.own_session()?))
         });
         self.sessions.open_run_id = self.run_fact.as_ref().map(|fact| fact.id);
-        session
     }
 
     /// Party sync and the run's D&D Beyond sync, for the account's session.
-    fn sync_party(&mut self, ctx: &StateContext, session: Option<auth::Session>) {
+    fn sync_party(&mut self, ctx: &StateContext) {
         let active = self.campaigns.active_campaign();
         self.party
             .by_hand
@@ -1879,7 +1880,8 @@ impl Splat {
             self.party.reader.refresh_failed();
         }
         self.follow_rests();
-        self.encounters.tick_sync(ctx, session, active.as_ref());
+        self.encounters
+            .tick_sync(ctx, self.settings.login(), active.as_ref());
     }
 
     /// What follows a change of page: a length typed on the page left is settled, notices end,

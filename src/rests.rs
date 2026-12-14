@@ -618,7 +618,8 @@ impl crate::Splat {
     /// One player's rest always needs their sheet. A party with no linked sheets
     /// or no connection can record a rest on the Timeline alone.
     pub(crate) fn rest_on_sheets(&self, who: &Who) -> bool {
-        *who != Who::Party || (self.party.connected() && !self.party.reader.members.is_empty())
+        *who != Who::Party
+            || (self.settings.login().is_some() && !self.party.reader.members.is_empty())
     }
 
     /// The tile and its press check the same destination.
@@ -915,7 +916,7 @@ impl crate::Splat {
     /// Each frame: D&D Beyond's answers, the Timeline the result rests on, and the plan's ask,
     /// which ends when the plan no longer shows the session being played.
     pub(crate) fn follow_rests(&mut self) {
-        if !self.party.connected() {
+        if self.settings.login().is_none() {
             self.rests.end_asks(|_| true);
         } else if !self.rests.asks.is_empty() {
             let played = self.sessions.gv_played();

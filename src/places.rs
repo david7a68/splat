@@ -222,7 +222,7 @@ impl Place {
                 Item::Page(page) => *page != Page::Run || app.encounters.has_run(),
                 Item::Tab(_) | Item::Ledger(_) => true,
                 Item::Inventory => {
-                    app.settings.campaign_session().1.is_some()
+                    app.settings.login().is_some()
                         && app
                             .campaigns
                             .active_campaign()
