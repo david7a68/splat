@@ -2143,6 +2143,14 @@ fn world_text_is_written_where_it_is_read() {
     let message = "Splat could not save before opening Obsidian.\nNot saved. Disk is full. Free some space on the disk, then try again.";
     let warned = shell.shows_text(message);
     shell.capture("world-text__05-obsidian-disk-full__1200x800");
+    let tried = attempts();
+    shell.click("Show file");
+    shell.settle();
+    assert_eq!(
+        (shell.shows_text(message), attempts()),
+        (true, tried),
+        "Show file keeps the draft warning without another save attempt"
+    );
     let unchanged = std::fs::read_to_string(&path).unwrap() == saved;
     texts.fail_writes(campaign, iselle, None);
     shell.wait(std::time::Duration::from_secs(2));
@@ -2166,7 +2174,11 @@ fn world_text_is_written_where_it_is_read() {
             true,
             (before + 1, true),
             before + 2,
-            vec![url.clone(), url],
+            vec![
+                url.clone(),
+                crate::design::outcome::file_url(&path).unwrap(),
+                url
+            ],
             false,
             format!("{saved} At sea."),
         ),

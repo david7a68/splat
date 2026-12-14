@@ -28,11 +28,9 @@ impl SplatRoot {
                     }
                     OpenFile::Show(_) => None,
                 };
-                if self
-                    .file_warning
-                    .as_ref()
-                    .is_some_and(|w| w.file.path() == file.path())
-                {
+                if self.file_warning.as_ref().is_some_and(|w| {
+                    matches!(w.issue, Issue::Link { .. }) && w.file.path() == file.path()
+                }) {
                     self.file_warning = None;
                 }
                 #[cfg(not(test))]
