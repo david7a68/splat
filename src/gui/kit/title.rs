@@ -133,21 +133,16 @@ pub fn page_header_for(heading: Div, actions: Vec<Action>, last_column: Option<P
     if let Some(first) = actions.first() {
         let gap = L - first.inset;
         row = row.gap_x(gap).child(
-            wrapping_row()
-                .flex_none()
-                .max_w_full()
-                .when_some(last_column, |group, width| {
-                    // Grow into the last column only after the title takes
-                    // its natural width. In a narrow column align the end
-                    // of the group instead of wrapping the controls early.
-                    group
-                        .ml_auto()
-                        .when(width >= PANEL_MIN_WIDTH * 2., |group| {
-                            group.flex_grow(1.).max_w(width - gap)
-                        })
-                })
-                .gap(px(design::ACTION_GAP))
-                .children(actions.into_iter().map(|action| action.element)),
+            action_group(actions).when_some(last_column, |group, width| {
+                // Grow into the last column only after the title takes
+                // its natural width. In a narrow column align the end
+                // of the group instead of wrapping the controls early.
+                group
+                    .ml_auto()
+                    .when(width >= PANEL_MIN_WIDTH * 2., |group| {
+                        group.flex_grow(1.).max_w(width - gap)
+                    })
+            }),
         );
     }
     v_flex()
@@ -156,6 +151,15 @@ pub fn page_header_for(heading: Div, actions: Vec<Action>, last_column: Option<P
         .child(row)
         .child(kit::rule().mt(LINE_GAP))
         .child(kit::gap(L))
+}
+
+/// A group that shares the title line when another group needs its own line.
+pub fn action_group(actions: Vec<Action>) -> Div {
+    wrapping_row()
+        .flex_none()
+        .max_w_full()
+        .gap(px(design::ACTION_GAP))
+        .children(actions.into_iter().map(|action| action.element))
 }
 
 #[cfg(test)]

@@ -90,6 +90,34 @@ pub fn scroll_room_start(inset: Pixels) -> impl IntoElement {
     room_start(inset + crate::gui::theme::SCROLL_BAR_WIDTH)
 }
 
+/// A header that spans several columns can move a menu button between them.
+/// Use the column under the button after wrapping, clear of the gutters.
+pub fn column_menu<const N: usize>(
+    menu: super::MenuButton,
+    columns: [std::ops::Range<Pixels>; N],
+) -> Div {
+    gpui::div()
+        .relative()
+        .child(super::on_prepaint(move |trigger, window, _| {
+            ROOMS.with(|rooms| {
+                let mut rooms = rooms.borrow_mut();
+                let mut room = rooms.last().copied().unwrap_or_else(|| window_room(window));
+                let x = trigger.center().x - room.left();
+                if let Some(column) = columns
+                    .into_iter()
+                    .filter(|column| !column.is_empty())
+                    .min_by_key(|column| (x - x.clamp(column.start, column.end)).abs())
+                {
+                    room.origin.x += column.start;
+                    room.size.width = column.end - column.start;
+                }
+                rooms.push(room);
+            });
+        }))
+        .child(menu)
+        .child(room_end())
+}
+
 /// Starts an owner's room: an invisible first child as large as the owner (which must be
 /// `relative`), less `right` at its right edge (a scroll bar's lane).
 pub fn room_start(right: Pixels) -> impl IntoElement {

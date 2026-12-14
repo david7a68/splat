@@ -146,8 +146,8 @@ pub(super) fn render(
         .child(super::form::metadata(root, date, cx));
     let top = kit::v_flex().flex_none().w(start + edge).child(toolbar);
     let content_width = if stacked { edge } else { left_width - S };
-    // The pickers start above the first column. Recording and the actions
-    // for this draft use its editor, even with a plan or reference beside it.
+    // The pickers start above the first column. Recording consent uses
+    // the draft even with a plan or reference beside it.
     let columns = super::Columns {
         first: if offset > px(0.) {
             content_width

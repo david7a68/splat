@@ -110,12 +110,14 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
 pub(super) fn render(
     root: &mut SplatRoot,
     width: Pixels,
-    draft: Option<Pixels>,
+    columns: &super::Columns,
+    page: Pixels,
     folder_missing: bool,
     window: &mut gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let sessions = &mut root.app.sessions;
+    let live = sessions.recording();
     let templates = sessions.gv_templates_shown();
     let form = sessions.gv_form_heading();
     let editing = !templates && sessions.gv_editing_details();
@@ -177,7 +179,7 @@ pub(super) fn render(
                 .into(),
         );
     }
-    let record = if sessions.recording() || (browsing && id.is_some()) {
+    let record = if live || (browsing && id.is_some()) {
         Some(kit::title::Action::from(session::record_control(
             root, window, cx,
         )))
@@ -198,10 +200,19 @@ pub(super) fn render(
                 .into(),
         );
     }
+    // Leave the second line for the clock, the microphone, Stop and More.
+    // Otherwise a session name beside the microphone can force a third line.
+    let beside_title =
+        (split && live).then(|| kit::title::action_group(std::mem::take(&mut actions)));
     actions.extend(record);
     let editable = id.filter(|_| browsing);
     if let Some(id) = editable {
-        actions.push(action_menu(root, id, cx).into());
+        let menu = action_menu(root, id, cx);
+        actions.push(if live {
+            kit::layer::column_menu(menu, columns.menu_columns(page)).into()
+        } else {
+            menu.into()
+        });
     }
 
     let title = if title_edit {
@@ -234,11 +245,14 @@ pub(super) fn render(
                 .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_details()))
         }))
         .children(new)
+        .children(beside_title)
         .when(split, |line| line.w_full())
         .when(title_edit, |line| {
             line.flex_1()
                 .min_w(crate::gui::theme::PANEL_MIN_WIDTH.min(width))
         })
-        .max_w(width);
+        .max_w_full();
+    let draft = (!live && columns.draft.start > gpui::px(0.))
+        .then_some(columns.draft.end - columns.draft.start);
     kit::title::page_header_for(heading, actions, draft).into_any_element()
 }

@@ -1495,14 +1495,38 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
         );
         note.size.height
     }
-    fn check_compare(shell: &mut Shell, view: &str) {
-        shell.expect_unclipped("Comparison session");
+    fn check_recording(shell: &mut Shell, view: &str) {
+        if view != "narrow-draft" {
+            shell.expect_unclipped("Comparison session");
+        }
         shell.click("Record");
         let size = shell.size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         shell.capture(&format!("record-other-session__{view}__{w}x{h}"));
         check_consent(shell);
-        shell.click("Not now");
+        let top = shell.expect_unclipped("Note text").top();
+        shell.click("Record active session");
+        assert_eq!(
+            shell.expect_unclipped("Note text").top(),
+            top,
+            "starting in {view}"
+        );
+        let more = "More actions for this session";
+        let button = shell.expect_unclipped(more);
+        shell.click(more);
+        shell.capture(&format!("record-other-session__{view}-live__{w}x{h}"));
+        let menu = crate::gui::kit::probe::layout::menu_bounds().expect("live session actions");
+        assert!(
+            menu.left() <= button.center().x && button.center().x <= menu.right(),
+            "in {view}, the session menu {menu:?} opens under More {button:?}"
+        );
+        shell.press("escape");
+        shell.click("id:session-stop-recording");
+        assert_eq!(
+            shell.expect_unclipped("Note text").top(),
+            top,
+            "stopping in {view}"
+        );
     }
     let views =
         crate::gui::harness::layout("record-other-session", Seed::Campaign, prepare, |shell| {
@@ -1513,15 +1537,15 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
                 .count();
             assert!(lines > 0);
             shell.click_through(&["Not now", "Left panel view", "Compare"]);
-            check_compare(shell, "compare");
+            check_recording(shell, "compare");
             if shell.size().width == px(1200.) {
                 let split = shell.expect_unclipped("Resize sessions column").center();
                 shell.drag(split, gpui::point(split.x + px(220.), split.y));
                 assert!(shell.expect_unclipped("Resize sessions column").center().x > split.x);
-                check_compare(shell, "wider-panel");
+                check_recording(shell, "wider-panel");
                 shell.press("ctrl-k");
                 shell.expect_unclipped("Resize Lookup column");
-                check_compare(shell, "lookup");
+                check_recording(shell, "lookup");
                 shell.click_through(&["Close Lookup", "Hide left panel"]);
                 let edge = shell.expect_unclipped("Resize note column").center();
                 shell.drag(edge, gpui::point(edge.x - px(600.), edge.y));
@@ -1529,9 +1553,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
                     shell.expect_unclipped("Note text").size.width
                         <= crate::gui::theme::PANEL_MIN_WIDTH
                 );
-                shell.click("Record");
-                shell.capture("record-other-session__narrow-draft__1200x800");
-                check_consent(shell);
+                check_recording(shell, "narrow-draft");
             }
             (height, lines)
         });

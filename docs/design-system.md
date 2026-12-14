@@ -442,10 +442,12 @@ window's state does not go in one.
 - Plan menus can use the draft below the scroll view. With two editors, keep
   Add menus over the left editor and row actions over the right editor
   (`kit::layer::body_height_start`). Stay clear of both scroll bars and the splitter.
-- On Session, keep the title picker and the view selector over the first column. With a panel beside
-  the draft, align the actions to the draft even on a second line. A wide group can extend to the left
-  so Record and the session menu stay over the draft. During recording the clock and Stop stay in
-  place as panels open and close. The comparison picker stays in its reader.
+- On Session, keep the title picker and the view selector over the first column. Align Record and
+  its consent with the draft, even on a second line. The comparison picker stays in its reader.
+  During recording, the clock and Stop use the page header. Keep its line break when recording
+  starts and stops. With two lines, put Templates, Show party and Play beside the title to leave
+  the second line for the recording and More. Open More over the column under its button. If the
+  button is above a gutter or a strip too narrow for the menu, use the nearest usable column.
 - A menu is never wider than its room. A menu that opens at a place rather than a control (the note
   editor's link picker at `[[` or `/`) keeps the same room, side, width, keys and close rules. Its owner
   opens and closes it, and it opens above the place when there is no room below.

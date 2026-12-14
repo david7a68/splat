@@ -332,6 +332,32 @@ impl Columns {
             draft: px(0.)..width,
         }
     }
+
+    /// Reserve the clock's line before recording starts, including when
+    /// the DM drags a single draft narrower than its usual reading width.
+    fn header_width(&self, page: Pixels) -> Pixels {
+        if self.draft.start > px(0.) || self.draft.end < theme::PANEL_MIN_WIDTH * 2. {
+            self.draft.end
+        } else {
+            page
+        }
+    }
+
+    fn menu_columns(&self, width: Pixels) -> [Range<Pixels>; 4] {
+        let lane = plan::menu_lane();
+        let draft = &self.draft;
+        // A sliver left beside a resized editor cannot hold a list of choices.
+        let mut after = draft.end + note::splitter_gutter() + theme::L..width - lane;
+        if after.end - after.start < LIST_MIN {
+            after.end = after.start;
+        }
+        [
+            px(0.)..self.first.min(draft.start) - lane,
+            self.first + theme::S + theme::L..draft.start - theme::L - lane,
+            draft.start..draft.end - lane,
+            after,
+        ]
+    }
 }
 
 /// The page.
@@ -361,27 +387,19 @@ pub(crate) fn render(
     } else {
         notes_view(root, width, window, cx)
     };
-    // Record opens a menu over the draft. The live clock and Stop belong
-    // to the page and stay put when the Recordings panel opens.
-    let recording = root.app.sessions.recording();
-    let draft = &columns.draft;
-    let right = if !recording && (draft.start > px(0.) || draft.end < theme::PANEL_MIN_WIDTH * 2.) {
-        width - columns.draft.end
-    } else {
-        inset
-    };
-    let header = header::render(
-        root,
-        width - right,
-        (!recording && draft.start > px(0.)).then_some(draft.end - draft.start),
-        folder_missing,
-        window,
-        cx,
-    );
+    // Keep the live clock and Stop in the page header, independent of the
+    // panel below. The line break always comes from the same draft width.
+    let page = width - inset;
+    let wrap = columns.header_width(page);
+    let live = root.app.sessions.recording();
+    let right = if live { inset } else { width - wrap };
+    let header = header::render(root, wrap, &columns, page, folder_missing, window, cx);
     let column = if kit::menu::is_open(&header::PICKER.into(), window, cx)
         || kit::menu::is_open(&selector::MENU.into(), window, cx)
     {
         px(0.)..columns.first
+    } else if live {
+        px(0.)..page
     } else {
         columns.draft
     };
