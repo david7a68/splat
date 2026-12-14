@@ -268,18 +268,21 @@ impl Splat {
 }
 
 /// A request to open a draft is always separate from the safe default.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum Keep {
     Stay(&'static str),
     Review(&'static str),
     Edit(&'static str),
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum Save {
     Copy,
     Edits,
     None,
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct ClosePlan {
     pub title: String,
     pub first: CloseWork,
@@ -582,5 +585,41 @@ mod tests {
             !shown.current(&app),
             "a change in the warnings ends the decision"
         );
+
+        // A run warning adds a line to each decision. Compare the whole plan,
+        // including the first editor, its actions and any recovery advice.
+        let mut cases = vec![
+            world_repair(),
+            world_npc(),
+            lookup_npc(),
+            character(),
+            inventory(),
+            sheet_action(),
+            review_sheet(),
+            timeline_file(),
+            encounter(),
+            session(Session::NewTemplate),
+            CloseWork::stay(Effect::Job),
+            CloseWork::stay(Effect::Warning),
+            CloseWork::page(Page::Run, Decision).effect(Effect::Sync { loses: true }),
+            CloseWork::page(Page::Run, Decision).effect(Effect::Sync { loses: false }),
+            CloseWork::page(Page::Run, Decision).effect(Effect::Copy),
+        ];
+        cases.extend(world_readers().map(|reader| reader.destination(Uuid::nil())));
+        let mut editable = library();
+        editable.write.as_mut().unwrap().offered = Rc::new(|_| true);
+        cases.push(editable);
+        for work in cases {
+            shown.items = vec![("Other work.".into(), work)];
+            shown.run_warning = None;
+            let mut expected = shown.plan(&app).unwrap();
+            expected.lines.push("Folder unconfirmed.".into());
+            shown.run_warning = Some("Folder unconfirmed.".into());
+            assert_eq!(
+                shown.plan(&app).unwrap(),
+                expected,
+                "a fight warning keeps the other choices"
+            );
+        }
     }
 }
