@@ -1918,6 +1918,19 @@ fn world_text_conflict_layout() {
             let copy = shell.expect_unclipped("Copy my draft");
             let reload = shell.expect_unclipped("Reload and lose my draft");
             shell.expect_unclipped("Overwrite with my draft");
+            shell.click("Edit in Obsidian");
+            shell.settle();
+            assert!(
+                shell.shows_text("Splat still has your edits, but the file in Obsidian does not (the file changed outside Splat)."),
+                "Edit reports a conflict without overwriting it"
+            );
+            shell.expect_unclipped("Dismiss file warning");
+            let size = shell.size();
+            shell.capture(&format!(
+                "world-text-conflict__obsidian__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
             reload.bottom() - copy.top()
         },
     );
@@ -2089,6 +2102,78 @@ fn world_text_is_written_where_it_is_read() {
             .contains("Owes Wren."),
         "3: Edit in Obsidian saves the text first"
     );
+    // The same path can be pressed outside the reader. A duplicate ID in a
+    // different file and Show file must both leave the draft alone.
+    let texts = shell.read_app(|app| app.world_notes.texts().clone());
+    let attempts = || texts.save_attempts(campaign, iselle);
+    let before = attempts();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let duplicate = path.with_file_name("Same ID.md");
+    std::fs::write(&duplicate, &saved).unwrap();
+    let edit = |shell: &mut Shell, path: &std::path::Path| {
+        shell.update(|root, _, cx| {
+            root.open_file(&crate::gui::kit::OpenFile::Edit(path.into()), cx)
+        });
+        shell.settle();
+    };
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" At sea.");
+    shell.click("Show file");
+    edit(&mut shell, &duplicate);
+    let unrelated = attempts();
+    std::fs::remove_file(&duplicate).unwrap();
+    texts.fail_writes(campaign, iselle, Some(28));
+    let opened = shell.read(|root| root.opened_files.len());
+    shell.click("Edit in Obsidian");
+    shell.settle();
+    let message = "Splat still has your edits, but the file in Obsidian does not (Disk is full).";
+    let warned = shell.shows_text(message);
+    let unchanged = std::fs::read_to_string(&path).unwrap() == saved;
+    texts.fail_writes(campaign, iselle, None);
+    shell.wait(std::time::Duration::from_secs(2));
+    let waiting = (attempts(), shell.shows_text(message));
+    edit(&mut shell, &path);
+    let url = crate::design::outcome::obsidian_url(&path);
+    assert_eq!(
+        (
+            unrelated,
+            warned,
+            unchanged,
+            waiting,
+            attempts(),
+            shell.read(|root| root.opened_files[opened..].to_vec()),
+            shell.shows_text(message),
+            std::fs::read_to_string(&path).unwrap(),
+        ),
+        (
+            before,
+            true,
+            true,
+            (before + 1, true),
+            before + 2,
+            vec![url.clone(), url],
+            false,
+            format!("{saved} At sea."),
+        ),
+        "only Edit on the exact file saves once per press and opens it even on failure"
+    );
+    // A folder sync warning after replacement is not a missing edit.
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Aboard.");
+    splat_campaign::file_batch::fail_folder_sync(true);
+    edit(&mut shell, &path);
+    splat_campaign::file_batch::fail_folder_sync(false);
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .ends_with(" Aboard.")
+            && !shell.has_target("Dismiss file warning")
+            && unsaved(&mut shell),
+        "a folder sync warning does not tell the DM the file lacks the written edits"
+    );
+    edit(&mut shell, &path);
     // 3. Leaving the note saves its words.
     shell.click("Text");
     shell.press("ctrl-end");

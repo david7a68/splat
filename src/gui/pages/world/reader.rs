@@ -667,21 +667,6 @@ fn entry_text(
     .into_any_element()
 }
 
-/// `Edit in Obsidian` for note `id`: the unsaved words of its text are saved first, so
-/// Obsidian opens them, then the editor opens.
-pub(super) fn edit_in_obsidian(
-    cx: &mut Context<SplatRoot>,
-    campaign: Uuid,
-    id: Uuid,
-    path: std::path::PathBuf,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    let action = kit::OpenFile::Edit(path);
-    cx.listener(move |root: &mut SplatRoot, _: &gpui::ClickEvent, _, cx| {
-        root.app.world_notes.texts().save_now(campaign, id);
-        root.open_file(&action, cx);
-    })
-}
-
 /// Resolve each link from the note it belongs to, including links inside embeds.
 fn follow_destination(
     host: Host,
@@ -1156,7 +1141,6 @@ fn faults(
     let mut column = kit::v_flex().gap(theme::S).max_w(theme::READER_MEASURE);
     if let Some(line) = &facts.file_line {
         let path = campaign.path.join(&line.path);
-        let whole = path.display().to_string();
         column = column.child(
             kit::wrapping_row()
                 .gap_x(theme::S)
@@ -1166,11 +1150,7 @@ fn faults(
                         .when(!line.shared_name, |words| words.truncate()),
                 )
                 .when(line.editor, |links| {
-                    links.child(
-                        kit::Link::new(host.id("world-file-edit"), "Edit in Obsidian")
-                            .hint(whole.clone())
-                            .on_click(edit_in_obsidian(cx, campaign.id, id, path.clone())),
-                    )
+                    links.child(kit::OpenFile::Edit(path.clone()).link(host.id("world-file-edit")))
                 })
                 .child(kit::OpenFile::Show(path).link(host.id("world-file-show"))),
         );
@@ -1182,7 +1162,9 @@ fn faults(
             message = message.action(
                 kit::Button::secondary(host.id("world-unread-edit"), "Edit in Obsidian")
                     .density(theme::Density::Read)
-                    .on_click(edit_in_obsidian(cx, campaign.id, id, path)),
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        root.open_file(&kit::OpenFile::Edit(path.clone()), cx);
+                    })),
             );
         }
         column = column.child(with_hint(host.id("world-unread"), message, whole));

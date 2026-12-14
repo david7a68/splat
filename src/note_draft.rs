@@ -872,7 +872,7 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// An unconfirmed folder sync leaves a warning, but the written bytes are
     /// already on disk. Undo is safe only while the draft still holds those words.
-    fn unsaved_for_undo(&self) -> bool {
+    pub(crate) fn has_unwritten_changes(&self) -> bool {
         self.unsaved()
             && !(matches!(self.state, DraftState::Failed(_))
                 && self
@@ -885,7 +885,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// remains based on what Overwrite wrote, so the restored file is a conflict even
     /// after a restart. A failed write leaves the draft and its history untouched.
     pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<Option<String>, Refusal> {
-        if self.unsaved_for_undo() || self.file_text() != Some(undo.written()) {
+        if self.has_unwritten_changes() || self.file_text() != Some(undo.written()) {
             return Err(Refusal::Disk(crate::file_batch::Refusal::Changed));
         }
         let Read::Own(disk) = Self::check(
@@ -1037,7 +1037,7 @@ impl<F: NoteFile> FileDraft<F> {
         if current.0 != undo.written() {
             return Err(UndoRefused::Changed);
         }
-        if self.unsaved_for_undo() {
+        if self.has_unwritten_changes() {
             return Err(UndoRefused::Unsaved);
         }
         let (prefix, words) = self.file.split(undo.replaced()).map_or_else(

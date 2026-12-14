@@ -338,6 +338,26 @@ impl Store {
     }
 }
 
+/// The draft that could not send its edits to Obsidian. A later save, discard or
+/// move ends the notice. Checking the notice never tries another write.
+pub struct ExternalEdit {
+    campaign: Uuid,
+    id: Uuid,
+    pub words: String,
+}
+
+impl ExternalEdit {
+    pub fn waiting(&self, texts: &Texts, path: &Path) -> bool {
+        texts.store.borrow().texts.iter().any(|text| {
+            text.campaign == self.campaign
+                && text.id == self.id
+                && text.draft.path == path
+                && text.draft.needs_attention()
+                && text.draft.has_unwritten_changes()
+        })
+    }
+}
+
 /// One window's World drafts and file renames, kept across campaign changes.
 pub struct WorldNotes {
     texts: Texts,
@@ -626,7 +646,45 @@ impl Texts {
         self.store.borrow_mut().draw += 1;
     }
 
-    /// Save the note's words now (Ctrl+S, `Edit in Obsidian`, leaving the note).
+    /// A file link names a path, not a note. A duplicate can share the ID, and a
+    /// different note can take over the path. Only inspect the linked file.
+    pub fn prepare_external_edit(&self, path: &Path) -> Option<ExternalEdit> {
+        let mut store = self.store.borrow_mut();
+        let file = std::cell::LazyCell::new(|| std::fs::read_to_string(path).ok());
+        let text = store.texts.iter_mut().find(|text| {
+            text.draft.path == path
+                && text.draft.unsaved()
+                && file
+                    .as_deref()
+                    .and_then(|words| file_id(&text.relative, words))
+                    .is_none_or(|id| id == text.id)
+        })?;
+        if text.save() {
+            store.writes += 1;
+            return None;
+        }
+        let reason = match &text.draft.state {
+            DraftState::Conflict { .. } => "the file changed outside Splat",
+            DraftState::Missing { .. } => "Splat could not find the note",
+            DraftState::Failed(_) if !text.draft.has_unwritten_changes() => return None,
+            DraftState::Failed(words) => {
+                let reason = words.strip_prefix("Not saved. ").unwrap_or(words);
+                reason
+                    .split_once(". ")
+                    .map_or(reason.trim_end_matches('.'), |(cause, _)| cause)
+            }
+            _ => return None,
+        };
+        Some(ExternalEdit {
+            campaign: text.campaign,
+            id: text.id,
+            words: format!(
+                "Splat still has your edits, but the file in Obsidian does not ({reason})."
+            ),
+        })
+    }
+
+    /// Save the note's words now (Ctrl+S, leaving the note).
     pub fn save_now(&self, campaign: Uuid, id: Uuid) {
         let mut store = self.store.borrow_mut();
         if let Some(text) = store.find(campaign, id)
