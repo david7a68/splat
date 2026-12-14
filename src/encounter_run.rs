@@ -13940,9 +13940,12 @@ mod tests {
         splat_campaign::file_batch::fail_folder_sync(true);
         run.add_group_from_panel(id);
         splat_campaign::file_batch::fail_folder_sync(false);
-        let warning = run.error.as_deref().unwrap_or_default();
+        let frame = crate::design::outcome::PaneFrame::new();
+        let footer = run.run_messages(&frame, false).into_plain();
         assert!(
-            warning.contains("was saved, but the system did not confirm it"),
+            footer.iter().any(|line| line
+                .words
+                .contains("was saved, but the system did not confirm it")),
             "show the folder warning"
         );
         assert!(run.page.return_focus, "return focus after the write");
