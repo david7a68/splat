@@ -6,7 +6,7 @@
 )]
 use crate::Page;
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
+use crate::gui::harness::{Query, Shell};
 use crate::gui::theme::TypeFace;
 use gpui::{point, px, size};
 use splat_encounters_ui::encounters::model::Roster;
@@ -304,7 +304,7 @@ fn encounter_list() {
         shell.press("pageup");
     }
     shell.expect_bounds(
-        "More actions for Bridge Ambush",
+        Query::under("encounters-ledger", "More actions for Bridge Ambush"),
         "Escape clears the search and every row comes back",
     );
     for _ in 0..=runs / 10 {
@@ -563,7 +563,11 @@ fn encounter_list() {
                 .expect_unclipped("Search encounters, groups and fights by name")
                 .right();
             let ac = shell
-                .text_bounds(|text| text.replace('\u{200a}', "") == "AC")
+                .texts()
+                .into_iter()
+                .filter(|(text, _)| text.replace('\u{200a}', "") == "AC")
+                .map(|(_, bounds)| bounds)
+                .max_by(|a, b| f32::from(a.right()).total_cmp(&f32::from(b.right())))
                 .expect("the last stat heading in the details");
             assert!(
                 ac.right() < right - crate::gui::theme::SCROLL_BAR_WIDTH,
@@ -598,7 +602,7 @@ fn ledger_menu_fits(shell: &mut Shell) {
     let search = shell.expect_unclipped("Search encounters, groups and fights by name");
     let right = search.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
     for action in ["Edit encounter", "Duplicate", "Delete encounter"] {
-        let item = shell.expect_unclipped(action);
+        let item = shell.expect_unclipped(Query::menu(action));
         assert!(
             item.left() >= search.left() && item.right() <= right,
             "{action} crosses the ledger's scroll lane or splitter: {item:?}, right edge {right:?}"
@@ -773,7 +777,10 @@ fn history_opens_a_run_in_place() {
     narrow.click("Show log and rewards");
     assert_eq!(actions(&mut narrow, "Hide log and rewards"), menu);
     narrow.click("Hide log and rewards");
-    narrow.click("More actions for Goblin Crossing");
+    narrow.click(Query::under(
+        "encounter-details",
+        "More actions for Goblin Crossing",
+    ));
     let keep = narrow.expect_unclipped("Keep in Ready");
     let delete = narrow.expect_unclipped("Delete the saved fight");
     assert!(keep.top() < delete.top(), "deletion follows reuse");
@@ -790,15 +797,21 @@ fn history_opens_a_run_in_place() {
         before,
         "Undo restores the exact note"
     );
-    narrow.click("More actions for Goblin Crossing");
+    narrow.click(Query::under(
+        "encounter-details",
+        "More actions for Goblin Crossing",
+    ));
     narrow.click("Keep in Ready");
     reads_done(&mut narrow);
     narrow.click("Ready to run 2");
     narrow.expect_unclipped("Edit Goblin Crossing");
     narrow.click_starting("History ");
-    narrow.click("More actions for Goblin Crossing");
+    narrow.click(Query::under(
+        "encounter-details",
+        "More actions for Goblin Crossing",
+    ));
     narrow.expect_no_target("Keep in Ready", "already in Ready");
-    narrow.expect_unclipped("Edit encounter");
+    narrow.expect_unclipped(Query::menu("Edit encounter"));
     narrow.press("escape");
     let edited = std::fs::read_to_string(&note).unwrap() + "\n";
     std::fs::write(&note, edited).unwrap();
@@ -854,11 +867,23 @@ fn shown(shell: &mut Shell, words: &str) -> bool {
 /// Choose `Other…` in the side choice whose id starts with `id`, and type `words` one key at a
 /// time (each key draws a frame), then Enter.
 fn other_side(shell: &mut Shell, id: &str, words: &str) {
-    let choice = shell.target_starting(id);
+    let choice = crate::gui::kit::probe::unique_name(|name| {
+        name.starts_with(id) && !name.ends_with(":hostile")
+    })
+    .expect("the side selector");
     shell.click(&choice);
     shell.click("Other…");
     shell.type_text(words);
     shell.press("enter");
+}
+
+fn first_add(shell: &mut Shell) -> String {
+    shell.target_starting(Query::child("encounter-results", "row-0", "id:add:"))
+}
+
+fn open_first_roster_menu(shell: &mut Shell) {
+    let key = shell.read_app(|app| app.encounters.roster_slots()[0].0.clone());
+    shell.click(&format!("id:roster-menu:{key}-button"));
 }
 
 /// The roster's length in the open draft.
@@ -981,7 +1006,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     shell.click("Name");
     shell.type_in("Find a creature or party member", "wolf");
     let before = roster_len(&mut shell);
-    let add = shell.target_starting("id:add:");
+    let add = first_add(&mut shell);
     shell.click(&add);
     assert_eq!(
         roster_len(&mut shell),
@@ -990,7 +1015,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     shell.click("id:encounter-search-clear");
     shell.click("Recent");
-    assert_eq!(shell.target_starting("id:add:"), add);
+    assert_eq!(first_add(&mut shell), add);
     shell.capture("encounter-build__03b-recent__1200x800");
     shell.click("Name");
     shell.type_in("Find a creature or party member", "wolf");
@@ -1125,7 +1150,8 @@ fn a_new_encounter_is_built_saved_and_removed() {
     }
     // The search has the keyboard again with its words selected: typing replaces them.
     shell.type_text("cultist");
-    shell.click_starting("id:add:");
+    let add = first_add(&mut shell);
+    shell.click(&add);
     let names = shell.read_app(|app| app.encounters.roster_names().unwrap_or_default());
     assert_eq!(names.len(), before + 5, "{names:?}");
     assert_eq!(
@@ -1466,7 +1492,13 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert_eq!(shell.read(|root| root.app.encounters.saved_names()), saved);
     // The editor of the encounter whose run is open says what is true, and offers the next
     // step: Back to fight, not `Pause or close the open fight first.`.
-    shell.click_starting("id:edit:");
+    let edit = shell.read_app(|app| {
+        format!(
+            "id:edit:{}",
+            app.encounters.run().unwrap().path().unwrap().display()
+        )
+    });
+    shell.click(&edit);
     assert!(shell.encounter_editor_open());
     assert!(
         !shown(&mut shell, splat_encounters_ui::encounters::BLOCKED_BY_RUN),
@@ -1543,7 +1575,8 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     shell.block_campaign_drafts();
     ready(&mut shell);
-    let edit = shell.target_starting("id:edit:");
+    let path = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    let edit = format!("id:edit:{}", path.display());
     shell.click(&edit);
     assert!(shell.read(|root| root.app.encounters.editor_open()));
     let names = shell.read_app(|app| app.encounters.roster_names().unwrap_or_default());
@@ -1612,8 +1645,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     shell.frame_cost(5);
     assert_eq!(measured(), before, "quiet frames measure no column");
     // Move the first row down.
-    let menu = shell.target_starting("id:roster-menu:");
-    shell.click(&menu);
+    open_first_roster_menu(&mut shell);
     assert!(shell.shows_text("Alt+Up") && shell.shows_text("Alt+Down"));
     shell.click("Move down");
     assert!(measured() > before, "a moved row is measured again");
@@ -1633,8 +1665,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         "the dragged roster row keeps keyboard focus"
     );
     // Characters are unique. The second enemy can still move past the copy.
-    let menu = shell.target_starting("id:roster-menu:");
-    shell.click(&menu);
+    open_first_roster_menu(&mut shell);
     shell.expect_no_target("Duplicate", "a character has only one place in the roster");
     shell.press("escape");
     let monster = names.len() - 2;
@@ -1660,8 +1691,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         shell.read_app(|app| app.encounters.roster_names()),
         Some(duplicated.clone())
     );
-    let menu = shell.target_starting("id:roster-menu:");
-    shell.click(&menu);
+    open_first_roster_menu(&mut shell);
     shell.click("Remove");
     assert_eq!(roster_len(&mut shell), names.len());
     shell.click(&format!("Undo remove {}", duplicated[0]));
@@ -1721,8 +1751,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         rows.iter().map(|(key, _)| key).collect::<Vec<_>>(),
         "both rows are back, each at its place"
     );
-    let menu = shell.target_starting("id:roster-menu:");
-    shell.click(&menu);
+    open_first_roster_menu(&mut shell);
     shell.click("Remove");
     assert_eq!(roster_len(&mut shell), names.len());
     shell.capture("encounter-build__06-roster-changed__1200x800");
@@ -1735,8 +1764,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     assert_eq!(again[0], names[0], "Undo discard brings back the draft");
     // Ctrl+S waits while a menu is open over the editor: nothing saves beneath it.
     assert!(shell.encounter_dirty());
-    let menu = shell.target_starting("id:roster-menu:");
-    shell.click(&menu);
+    open_first_roster_menu(&mut shell);
     assert!(shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)));
     shell.press("ctrl-s");
     assert!(
@@ -1794,7 +1822,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         Some(first),
         "Back twice returns to the first"
     );
-    shell.click_starting("id:roster-menu:");
+    shell.click("id:roster-menu:actor_wolf_1-button");
     shell.click("Move down");
     assert!(shell.encounter_dirty());
     shell.press("alt-right");
@@ -1812,7 +1840,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     );
     shell.press("alt-right");
     assert_eq!(open(&mut shell), Some(second));
-    shell.click_starting("id:roster-menu:");
+    shell.click("id:roster-menu:actor_cultist_1-button");
     shell.click("Remove");
     assert!(shell.encounter_dirty());
     shell.click_through(&["Timeline", "Party", "id:nav-back"]);
@@ -1907,12 +1935,11 @@ fn a_group_is_edited_and_saved() {
         members,
         "the dragged member keeps keyboard focus"
     );
-    let more = shell.target_starting("Increase How many of");
-    shell.click(&more);
+    shell.click("id:member-count-0-more");
     let more = shell.read_app(|app| app.encounters.group_members().unwrap_or_default());
     assert_eq!(more[0].1, members[0].1 + 1, "+ adds one to the count");
     // The count's well keeps the DM's words while they type: cleared, then `12`, is 12.
-    shell.click_starting("How many of ");
+    shell.click("How many of Rival Captain");
     shell.press("ctrl-a backspace");
     shell.type_text("12");
     let typed = shell.read_app(|app| app.encounters.group_members().unwrap_or_default());
@@ -1942,7 +1969,8 @@ fn a_group_is_edited_and_saved() {
         .expect("the member's index");
     shell.click(&change);
     shell.click_starting("id:changes-how:AC:");
-    shell.click_through(&["Add", "Done with changes"]);
+    shell.click(Query::menu("Add"));
+    shell.click("Done with changes");
     let target = shell.update_app(move |app| {
         app.encounters.group_frame(None).unwrap().fields.members[index].target
     });
@@ -2155,15 +2183,15 @@ fn the_editors_at_the_smallest_window() {
     assert!(shell.encounter_editor_open());
     compact_adds(&mut shell);
     shell.capture("encounter-build__09-saved-roster__960x640");
-    let first = shell.target_starting("Increase How many of");
+    let first = "id:roster-count:actor_cultist_2-more";
     let before = roster_difficulty(&mut shell);
-    shell.click(&first);
+    shell.click(first);
     assert_ne!(
         roster_difficulty(&mut shell),
         before,
         "inline count changes the XP"
     );
-    shell.click_starting("Decrease How many of");
+    shell.click("id:roster-count:actor_cultist_2-less");
     assert_eq!(roster_difficulty(&mut shell), before);
     shell.click_through(&["Filter creatures", "Habitat"]);
     shell.capture("encounter-build__09a-habitat__960x640");
@@ -2482,14 +2510,7 @@ fn the_editors_at_the_smallest_window() {
     open_encounter(&mut shell, "");
     shell.type_in("Find a creature or party member", "zorp");
     let add = shell.expect_bounds("Add Zorp", "Zorp's Add");
-    let shown = shell.texts();
-    let cell = |words: &str| {
-        shown
-            .iter()
-            .find(|(text, _)| text == words)
-            .map(|(_, seen)| *seen)
-            .unwrap_or_else(|| panic!("{words} is laid out: {shown:?}"))
-    };
+    let mut cell = |words: &str| shell.expect_text(Query::under("encounter-results", words));
     let (hp, ac) = (cell("HP 999999"), cell("AC 12"));
     let facts_end = add.left() - crate::gui::theme::L + px(0.5);
     assert!(
@@ -2499,10 +2520,11 @@ fn the_editors_at_the_smallest_window() {
     // The package's name stands on the name's line, after it (the rail's Campaign is
     // elsewhere), so the stats line keeps its room for CR, XP, HP and AC.
     let name = shell.bounds("Zorp").expect("Zorp's name");
-    let source = crate::gui::kit::probe::find_all("Campaign")
-        .into_iter()
-        .find(|source| (source.center().y - name.center().y).abs() < px(4.0))
-        .expect("the package is shown, as the wide row has room for it");
+    let source = shell.expect_bounds(
+        Query::under("encounter-results", "Campaign"),
+        "the package in the wide row",
+    );
+    assert!((source.center().y - name.center().y).abs() < px(4.0));
     assert!(
         source.left() >= name.right() - px(0.5) && source.right() <= facts_end,
         "the package {source:?} follows the name {name:?} and ends before Add at {add:?}"
@@ -2680,7 +2702,7 @@ fn a_rows_changes_are_edited_in_its_form() {
     );
     // AC: Same → Add, then one more with +.
     shell.click_starting("id:changes-how:AC:");
-    shell.click("Add");
+    shell.click(Query::menu("Add"));
     let (_, _, after) = form(&mut shell).unwrap();
     let ac = after.iter().find(|(label, ..)| *label == "AC").unwrap();
     assert_eq!(
@@ -3072,7 +3094,8 @@ fn an_encounters_own_groups() {
     ]);
     let roster = roster_len(&mut shell);
     shell.type_in("Find a creature or party member", "wolf");
-    shell.click_starting("id:add:");
+    let add = first_add(&mut shell);
+    shell.click(&add);
     assert_eq!(
         roster_len(&mut shell),
         roster + 1,
@@ -3096,7 +3119,7 @@ fn an_encounters_own_groups() {
     shell.click("Add creatures to Ash Hounds");
     // The new group takes what the search adds.
     shell.replace_in("Find a creature or party member", "wolf");
-    let add = shell.target_starting("id:add:");
+    let add = first_add(&mut shell);
     let roster = roster_len(&mut shell);
     shell.click(&add);
     assert_eq!(roster_len(&mut shell), roster, "the roster did not take it");
@@ -3317,7 +3340,7 @@ fn an_encounters_own_groups() {
     // With a compact roster, show the party and one extra row to put the menu at the foot.
     shell.click_through(&[
         "id:roster-party",
-        "More actions for Ember Cultist",
+        "id:roster-menu:actor_cultist_2-button",
         "Duplicate",
     ]);
     let foot = shell.size().height - crate::gui::theme::S;
@@ -4291,23 +4314,12 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     );
     // A refused open changes no form, no focus and no text: Set CR while this form has changes
     // leaves the keyboard in its name.
-    let set_cr = |shell: &mut Shell| {
-        shell.settle();
-        crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| name.starts_with("Set the CR of Cinder Wolf"))
-    };
+    let set_cr = || Query::under("roster-set-cr:actor_wolf_2", "Set the CR of Cinder Wolf");
     shell.click_through(&["Discard creature changes", "Discard", "id:encounter-back"]);
     ready(&mut shell);
     open_encounter(&mut shell, "Bridge Ambush");
     shell.type_in("New creature", "Bone Rat");
-    let row = set_cr(&mut shell).unwrap_or_else(|| {
-        panic!(
-            "a package creature whose XP is not known offers Set CR: {:?}",
-            shell.texts()
-        )
-    });
-    shell.click(&row);
+    shell.click(set_cr());
     // Keys after it go to no field of the form: the refused open asked for no focus.
     shell.type_text("2");
     let form = shell.update_app(|app| {
@@ -4353,8 +4365,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     // leaves no copy and the row as it was.
     let notes = walk_md(&campaign).len();
     let roster = shell.read_app(|app| app.encounters.roster_names().unwrap_or_default());
-    let row = set_cr(&mut shell).unwrap();
-    shell.click(&row);
+    shell.click(set_cr());
     assert_eq!(
         shell.update(|root, _, _| root
             .app
@@ -4377,8 +4388,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     );
     // Its CR takes the keyboard; Save makes the copy, keeps the words the field does not show
     // and the values it does not check, and puts the copy in the row.
-    let row = set_cr(&mut shell).unwrap();
-    shell.click(&row);
+    shell.click(set_cr());
     shell.type_text("2");
     shell.click("Save creature");
     assert_eq!(walk_md(&campaign).len(), notes + 1, "Save makes the copy");
@@ -4404,16 +4414,15 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
         "a value the DM did not change stays as it was, unchecked: {words}"
     );
     assert_eq!(
-        set_cr(&mut shell).map(|name| name.contains("Cinder Wolf copy")),
+        crate::gui::kit::probe::unique_name(|name| name.starts_with("Set the CR of Cinder Wolf"))
+            .map(|name| name.contains("Cinder Wolf copy")),
         Some(false),
         "the row now names the copy, whose XP is known; the other wolf still offers Set CR"
     );
     // The made creature's result outlives the encounter draft: its note is still there.
     shell.click_through(&["Discard", "id:encounter-back"]);
     ready(&mut shell);
-    let older = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.contains(" older result"))
+    let older = crate::gui::kit::probe::unique_name(|name| name.contains(" older result"))
         .expect("the earlier creature result");
     shell.click(&older);
     assert!(shown(&mut shell, "Made creature “Bone Rat”."));
@@ -4514,7 +4523,7 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
         if act == "Start fight" {
             shell.click("Replace missing creature");
         } else {
-            shell.click_starting("Replace… ");
+            shell.click("id:roster-edit:actor_cultist_2");
         }
         shell.type_in("Replacement creature", "Cinder");
         shell.click("Use Cinder Wolf");
@@ -4693,9 +4702,12 @@ fn editor_layout(name: &str, roster: Roster, lookup: bool) {
             }
             if matches!(roster, Roster::Group) {
                 let side = format!("{} Rivals", crate::gui::icons::GROUP);
-                let start = shell
-                    .text_bounds(|line| line == side)
-                    .expect("the member’s effective side and icon");
+                let key = shell.update_app(|app| {
+                    app.encounters.group_frame(None).unwrap().fields.members[0]
+                        .key
+                        .clone()
+                });
+                let start = shell.expect_text(Query::under(format!("roster-drop:{key}"), &side));
                 let end = shell
                     .text_bounds(|line| line.replace('\u{a0}', " ") == "as Ember Cultist")
                     .expect("the member’s base creature");

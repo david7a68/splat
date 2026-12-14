@@ -495,6 +495,9 @@ fn library_browse() {
   They leave the rail empty and draw the other editor only when it can take part.
   After a key they use GPUI's own draw when the layout stayed still. Page tests
   and captures always use the full window and follow delayed scroll changes.
+- Use `click_first_frame(name)` to inspect the first draw after the mouse release. It fails
+  if GPUI did not draw exactly once. Read the controls, text or state of that window before
+  any other action, then call `settle()` to check the later state. A capture can draw again.
 - `settle()` runs pending tasks, draws one quiet frame and waits for the reads in
   `BACKGROUND_READS` in `src/gui/harness.rs`, including the open Packages tab. It draws
   again for their results. Use `expect_campaign_content()` to assert readiness. Add a new read
@@ -521,6 +524,13 @@ fn library_browse() {
   field draws its caret and selection in a capture. `screenshot()` gives a capture's pixels to a test.
 - `click(name)` presses only what the DM can see: a target outside its scroll view's seen part is
   scrolled into view first (a touchpad scroll), and one that no scroll brings into view fails the test.
+- A click or a measurement needs one match. Use `Query::under("reader", "Open")` with
+  the pane or row’s GPUI id, or `Query::child("results", "row-0", "Open")` for a named child.
+  Use `Query::menu("Delete")` for a menu item and `Query::link("Gate")` for a link. Combine
+  the two constraints with `Query::under("reader", "Gate").role(gpui::Role::Link)`.
+  Measure visible words with `expect_text(Query::under("row", "Ready"))`. For presence
+  anywhere use `has_target`, `shows_text` or `has_text`. Use `texts()` or `find_all()`
+  for checks over a collection. Paint order can change, so it cannot identify a control.
 - Use `expect_unclipped(name)` when the whole control must fit. It checks all four edges
   against the window and the inherited clip, without scrolling. It returns the bounds for
   further checks, such as clearance from a splitter. It cannot tell if another control covers it.

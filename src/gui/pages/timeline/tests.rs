@@ -133,13 +133,14 @@ fn session_notes_timeline_steps() {
         "the rail says Processed on the Timeline page"
     );
     shell.capture("session-notes__18-timeline-event__1200x800");
-    let time = |shell: &mut Shell, clock: &str| {
-        shell
-            .text_bounds(|words| words == clock)
-            .unwrap_or_else(|| panic!("no event starts at {clock}"))
+    let time = |shell: &mut Shell, event: usize, clock: &str| {
+        shell.expect_text(crate::gui::harness::Query::under(
+            format!("timeline-row-{}", now[event].id),
+            clock,
+        ))
     };
-    let rest_start = time(&mut shell, "00:00");
-    let travel_start = time(&mut shell, "08:00");
+    let rest_start = time(&mut shell, 1, "00:00");
+    let travel_start = time(&mut shell, 2, "08:00");
     assert!(
         rest_start.right() == travel_start.right() && rest_start.bottom() < travel_start.top(),
         "the next event starts eight hours later in the same column"
@@ -1510,7 +1511,10 @@ fn the_add_strip_shares_more_when_short() {
     wide.click("Add Fight");
     wide.click("Add Travel");
     let second = selected(&mut wide).unwrap();
-    wide.click("Travel");
+    wide.click(crate::gui::harness::Query::under(
+        "timeline-filter",
+        "Travel",
+    ));
     let before = events(&mut wide);
     wide.click(&format!("id:timeline-row-{second}"));
     wide.press("alt-up");

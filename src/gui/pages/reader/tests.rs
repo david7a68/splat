@@ -6,7 +6,7 @@
 )]
 use super::Preview;
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
+use crate::gui::harness::{Query, Shell};
 use crate::gui::kit;
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{L, READER_MEASURE, colors};
@@ -124,15 +124,9 @@ fn show_scrolled(
     scroll
 }
 
-/// Press the start of the linked paragraph whose words start with `start`.
-fn press_words(shell: &mut Shell, start: &str) {
-    let name = crate::gui::kit::probe::first_name(|name| name.starts_with(start))
-        .unwrap_or_else(|| panic!("no linked paragraph starts with {start:?}"));
-    let bounds = shell.bounds(&name).expect("the paragraph's place");
-    shell.click_at(gpui::point(
-        bounds.left() + px(8.0),
-        bounds.top() + px(10.0),
-    ));
+/// Press the link itself even when the paragraph starts with the same words.
+fn press_words(shell: &mut Shell, words: &str) {
+    shell.click(Query::link(words));
 }
 
 pub(crate) fn copy(shell: &mut Shell) -> String {
@@ -298,7 +292,7 @@ fn a_note_link_opens_its_note_in_lookup() {
         link.size.height >= crate::gui::theme::MIN_TARGET,
         "the link's target is at least 24 px high: {link:?}"
     );
-    let words = crate::gui::kit::probe::first_name(|name| name.starts_with("The road north"));
+    let words = crate::gui::kit::probe::unique_name(|name| name.starts_with("The road north"));
     assert!(
         words.is_none(),
         "an unlinked paragraph has no target of its own"
@@ -1384,7 +1378,8 @@ Read the row for your class level. A slot is spent when you cast a spell of that
         }
         // A narrow reader can also sit inside a wide window.
         let width = width.min(500.);
-        let cell = |shell: &mut Shell| shell.text_bounds(|s| s == "Memorize Spell").unwrap();
+        let cell =
+            |shell: &mut Shell| shell.expect_text(Query::under("table-cell-1-2", "Memorize Spell"));
         let (header, body) = TABLE.split_once("| 5 |").unwrap();
         let row = format!("| 5 |{}\n", body.lines().next().unwrap());
         let note = format!(
@@ -1598,7 +1593,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
     shell.settle();
     let column = scroll.bounds();
     let focused =
-        || crate::gui::kit::probe::first_name(|name| name.starts_with(kit::markdown::FOCUSED));
+        || crate::gui::kit::probe::unique_name(|name| name.starts_with(kit::markdown::FOCUSED));
     let mut reached = Vec::new();
     for key in std::iter::repeat_n("tab", 60).chain(std::iter::repeat_n("shift-tab", 6)) {
         shell.press(key);
@@ -1731,7 +1726,7 @@ fn far_tab_document() -> (Shell, gpui::ScrollHandle) {
 fn tab_reaches_links_far_from_the_view() {
     let (mut shell, scroll) = far_tab_document();
     let focused =
-        || crate::gui::kit::probe::first_name(|name| name.starts_with(kit::markdown::FOCUSED));
+        || crate::gui::kit::probe::unique_name(|name| name.starts_with(kit::markdown::FOCUSED));
     // Every placed row counted as holding a Tab stop built one (`TabRows` and the draw agree).
     let silent = || {
         crate::gui::kit::markdown::LAST_PLACED.with(|last| {
@@ -2045,7 +2040,7 @@ fn control_state_follows_its_control_through_a_change() {
     shell.expect_no_target("image", "the new art drew a figure in the link's place");
     shell.press("enter");
     let result = || {
-        crate::gui::kit::probe::first_name(|name| {
+        crate::gui::kit::probe::unique_name(|name| {
             name.starts_with(&format!("{}: ", kit::markdown::ROLL_RESULT))
         })
     };
@@ -2165,7 +2160,7 @@ fn a_roll_table_keeps_the_keyboard_and_its_words_far_from_the_view() {
         shell.scroll_into_view("Your roll for Far ford");
     };
     let result = || {
-        crate::gui::kit::probe::first_name(|name| {
+        crate::gui::kit::probe::unique_name(|name| {
             name.starts_with(&format!("{}: ", crate::gui::kit::markdown::ROLL_RESULT))
         })
     };
@@ -3030,10 +3025,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     );
     // A press through the card's box lands on the link under it, not on the card.
     // The link's own box (the paragraph's, of the same words, is wider).
-    let below = kit::probe::find_all("Below")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .expect("the link under the card");
+    let below = shell.expect_bounds(Query::link("Below"), "the link under the card");
     assert!(
         card.intersects(&below),
         "the card covers the link under it: {card:?} {below:?}"

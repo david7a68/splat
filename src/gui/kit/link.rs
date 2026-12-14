@@ -248,10 +248,10 @@ impl RenderOnce for Link {
             });
         }
         let link = match self.name.filter(|name| *name != self.words) {
-            Some(name) => target(link, name),
+            Some(name) => super::target_as(link, name, Some(gpui::Role::Link)),
             None => link,
         };
-        let link = target(link, self.words);
+        let link = super::target_as(link, self.words, Some(gpui::Role::Link));
         let link = match ring {
             Some(ring) => target(link, ring),
             None => link,

@@ -7263,6 +7263,8 @@ mod tests {
                 .filter(|kind| *kind == KeptKind::Copy)
                 .count()
         };
+        let raid = m.path.join("Raid.md");
+        let before = fs::read_to_string(&raid).unwrap();
         for (encounter, creature) in [("Ambush", "Wolf"), ("Raid", "Boar")] {
             let shown = copies(&library);
             let loaded = library.loaded.as_ref().unwrap();
@@ -7322,6 +7324,42 @@ mod tests {
                 "Reload drops the linked copy and its mark"
             );
         }
+        // A linked copy creates Boar and redirects Raid. Either file alone must veto Undo.
+        let copy = library.kept.copies().last().unwrap();
+        let ticket = library.kept.copy_ticket_for_test(copy).unwrap();
+        let boar = m.path.join("Boar.md");
+        let linked = fs::read_to_string(&raid).unwrap();
+        let copied = fs::read_to_string(&boar).unwrap();
+        let id = Entry::parse("Boar.md", &copied).unwrap().id;
+        assert!(
+            !before.contains(&id.to_string()) && linked.contains(&id.to_string()),
+            "Raid now refers to the new Boar"
+        );
+        let other = m.path.join("Ash.md");
+        fs::write(&other, "Later words").unwrap();
+        let act = copy.made.act();
+        assert_eq!(act.file_state().changed_file(), None, "Ash is unrelated");
+        for (file, saved) in [(&boar, &copied), (&raid, &linked)] {
+            fs::write(file, "Outside edit").unwrap();
+            assert_eq!(
+                act.file_state().changed_file(),
+                Some(file.as_path()),
+                "the linked copy checks each file"
+            );
+            assert!(act.undo().is_err(), "an outside edit stops Undo");
+            assert_eq!(fs::read_to_string(file).unwrap(), "Outside edit");
+            fs::write(file, saved).unwrap();
+        }
+        library.press_footer(undo(ticket), &StateContext::new(), &mut campaigns);
+        assert_eq!(
+            (
+                boar.exists(),
+                fs::read_to_string(raid).unwrap(),
+                fs::read_to_string(other).unwrap()
+            ),
+            (false, before, "Later words".into()),
+            "Undo removes Boar, restores Raid and leaves Ash alone"
+        );
         // The boundary's static rung (Astra, PR 477): no method of `LibraryKept` hands out a
         // mutable payload, so no caller can swap one result's data under another's mark.
         let leaks: Vec<&str> = include_str!("library/kept.rs")

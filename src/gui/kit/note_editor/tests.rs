@@ -6,8 +6,8 @@
 )]
 use super::{EditAnswer, NoteEditor, NoteHandle, SET_VALUES};
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
 use crate::gui::harness::pointer;
+use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::v_flex;
 use crate::gui::kit::{EditorHandle, TextEditor};
 use crate::gui::theme::Type;
@@ -8920,7 +8920,7 @@ fn tab_from_the_open_block_reaches_the_links_beside_it() {
         .collect();
     let pair = show(&mut shell, &note);
     let at = note.find("Words on line 290.").unwrap();
-    let focused = || crate::gui::kit::probe::first_name(|name| name.starts_with(FOCUSED));
+    let focused = || crate::gui::kit::probe::unique_name(|name| name.starts_with(FOCUSED));
     for (key, link) in [("tab", "Ford 380"), ("shift-tab", "Ford 200")] {
         pair.reset_note_at(&mut shell, &note, at);
         let (visible, view) = LAST_PLACED
@@ -9962,7 +9962,12 @@ fn a_hold_over_a_long_table(shell: &mut Shell) {
         );
         let pair = show(shell, &words);
         let from = drawn(shell, "At the ford.").center();
-        let to = drawn(shell, "Long rope").center();
+        let to = shell
+            .expect_text(Query::under(
+                "table-cell-1-0",
+                "Long rope and the other gear of the ferry",
+            ))
+            .center();
         shell.mouse(Down, from, Default::default());
         shell.mouse(Move, to, Default::default());
         assert!(shell.inspect(|cx| pair.note.model(cx, |m| m.holding())));
@@ -11815,7 +11820,7 @@ fn note_link_and_selection_menus() {
         };
         // The entire paragraph and its only link have the same accessible
         // name. Aim at the first word, away from the empty end of the line.
-        let row = shell.expect_unclipped("Verori");
+        let row = shell.expect_unclipped(Query::link("Verori"));
         let open = gpui::point(row.left() + px(6.), row.center().y);
         hover(&mut shell, open);
         shell.capture(&format!("note-actions__01-preview__{width}x1080"));

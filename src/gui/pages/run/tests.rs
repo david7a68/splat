@@ -5,7 +5,7 @@ use super::test_open::{open_saved, start};
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase};
 use crate::fixtures::{GROUP_GOBLINS, RUN, Seed};
-use crate::gui::harness::Shell;
+use crate::gui::harness::{Query, Shell};
 use crate::gui::theme::{Type, TypeFace as _};
 use gpui::px;
 
@@ -919,8 +919,8 @@ fn encounter_run_setup() {
     shell.settle();
     shell.click(&format!("Heal {b} by"));
     shell.type_text("3");
-    shell.click(&format!("More actions for {a}"));
-    shell.type_in("Heal", "5");
+    shell.choose_menu(&format!("More actions for {a}"), "Heal");
+    shell.type_text("5");
     shell.capture("encounter-run__12c-setup-heal__1200x800");
     shell.press("enter");
     let b_key = participant(&mut shell, &b).key;
@@ -2221,7 +2221,7 @@ fn signed_in_run(shell: &mut Shell) {
 /// The roster row's accessible name (`row_name`: its name, HP, state words and sync state).
 fn row_words(shell: &mut Shell, name: &str) -> String {
     shell.settle();
-    crate::gui::kit::probe::first_name(|words| words.starts_with(&format!("{name}, ")))
+    crate::gui::kit::probe::unique_name(|words| words.starts_with(&format!("{name}, ")))
         .unwrap_or_else(|| panic!("no row {name}"))
 }
 
@@ -2235,7 +2235,7 @@ const REMINDERS: [&str; 3] = [
 /// The header's reminders for `current`, where they are laid out, and the words they show:
 /// none when they gave way.
 fn reminders_shown(current: &str) -> Option<(gpui::Bounds<gpui::Pixels>, String)> {
-    let name = crate::gui::kit::probe::first_name(|name| {
+    let name = crate::gui::kit::probe::unique_name(|name| {
         name.starts_with(&format!("Reminders for {current}"))
     })?;
     let bounds = crate::gui::kit::probe::find(&name)?;
@@ -2481,7 +2481,7 @@ fn run_sync_conflict() {
     shell.press("ctrl-k");
     shell.type_text("hold person");
     let conflict =
-        crate::gui::kit::probe::first_name(|name| name.starts_with("Sync conflict: Oren"))
+        crate::gui::kit::probe::unique_name(|name| name.starts_with("Sync conflict: Oren"))
             .and_then(|name| shell.bounds(&name))
             .expect("the conflict on the header’s line");
     let undo = shell.expect_bounds("id:run-undo", "Undo");
@@ -2527,7 +2527,7 @@ fn run_sync_conflict() {
     });
     assert_eq!(words, "3", "the count, as the whole reminders do not fit");
     let conflict =
-        crate::gui::kit::probe::first_name(|name| name.starts_with("Sync conflict: Oren"))
+        crate::gui::kit::probe::unique_name(|name| name.starts_with("Sync conflict: Oren"))
             .and_then(|name| wide.bounds(&name))
             .expect("the conflict");
     let undo = wide.bounds("id:run-undo").expect("Undo");
@@ -2740,7 +2740,10 @@ fn run_correct_sync_editor() {
     let focused = crate::gui::kit::probe::focused().expect("Tab reaches the next roll");
     assert_eq!(
         focused.0,
-        crate::gui::kit::probe::find_all(&number)[0],
+        shell.expect_bounds(
+            Query::under("run-check-dexterity", &number),
+            "the Dexterity check"
+        ),
         "Tab moves from Strength to Dexterity"
     );
     shell.press("space");
@@ -3565,7 +3568,7 @@ fn run_effects_on_rows() {
         "a click away closes the field"
     );
     shell.right_click("Ember Cultist");
-    shell.click("Correct");
+    shell.click(Query::menu("Correct"));
     shell.press("ctrl-c");
     assert_eq!(
         shell.clipboard_text(),

@@ -414,8 +414,13 @@ pub(super) fn question_row(
     let resolved = tick
         .as_ref()
         .is_some_and(crate::world::page::Tick::reopening);
-    kit::flex_row()
-        .items_start()
+    let row = kit::flex_row();
+    #[cfg(test)]
+    let row = row.id(format!(
+        "world-question-{}-{at}",
+        index.items[line.page].entry.id
+    ));
+    row.items_start()
         .child(
             div()
                 .w(theme::XXL)

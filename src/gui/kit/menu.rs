@@ -1149,7 +1149,7 @@ impl MenuItem {
         // As for buttons, a choice can be found by its full name and its visible words.
         #[cfg(test)]
         let row = match self.accessible_name.filter(|name| *name != self.label) {
-            Some(name) => target(row, name),
+            Some(name) => super::target_as(row, name, Some(gpui::Role::MenuItem)),
             None => row,
         };
         let item = v_flex()
@@ -1161,7 +1161,7 @@ impl MenuItem {
             })
             // Its hover is its layer's (`kit::surface`), chosen as the layer draws it.
             .child(super::surface::hovered(
-                target(row, self.label.clone()),
+                super::target_as(row, self.label.clone(), Some(gpui::Role::MenuItem)),
                 enabled,
             ));
         // Tests: the checked value the mark and the accessible state are made from, by the

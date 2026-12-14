@@ -645,7 +645,7 @@ fn quick_actions_notices_and_amounts() {
     shell.type_text("Tournament");
     // The search shows its best match, the note; Enter closes the result list.
     shell.press("enter");
-    let history = crate::gui::kit::probe::first_name(|name| name.starts_with("Seals history"))
+    let history = crate::gui::kit::probe::unique_name(|name| name.starts_with("Seals history "))
         .unwrap_or_else(|| {
             panic!(
                 "the history of Seals shows: {:?}",

@@ -685,7 +685,12 @@ pub(super) fn draw(
                         );
                     }))
             })
-            .children(positions.map(|position| place(row, position, cell(row, position))))
+            .children(positions.map(|position| {
+                let cell = place(row, position, cell(row, position));
+                #[cfg(test)]
+                let cell = cell.id(format!("table-cell-{row}-{position}"));
+                cell
+            }))
     };
     let count = laid.widths.len();
     let rows = 0..table.rows.len();

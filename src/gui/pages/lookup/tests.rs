@@ -1207,7 +1207,7 @@ fn npc_in_lookup() {
         "Rook Ambry joined the run"
     );
     // The run's Undo takes him back, so the run is as it was before the link below.
-    let undo = crate::gui::kit::probe::first_name(|name| {
+    let undo = crate::gui::kit::probe::unique_name(|name| {
         name.starts_with("Undo") && name.contains("add Rook Ambry")
     })
     .expect("the run's Undo of the add");

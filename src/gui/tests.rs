@@ -5,7 +5,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::gallery::Gallery;
-use super::harness::Shell;
+use super::harness::{Query, Shell};
 use crate::fixtures::Seed;
 use crate::gui::kit::flex_row;
 use crate::gui::theme::TypeFace;
@@ -1648,7 +1648,7 @@ fn the_kit_parts_work() {
     shell.press("ctrl-z");
     assert_eq!(undone(&mut shell), "", "no scope, no press");
     // An open menu takes it from every result.
-    shell.click("Packages");
+    shell.click("id:g-menu-button");
     shell.press("ctrl-z");
     assert_eq!(
         undone(&mut shell),
@@ -1672,14 +1672,14 @@ fn the_kit_parts_work() {
     assert_eq!(shell.accessible("ComboBox", "Kind")["value"], "Spell");
     assert_eq!(shell.accessible("ComboBox", "Fight")["value"], "No fight");
     // A press on another trigger switches menus. Other actions only dismiss.
-    shell.click("Packages");
+    shell.click("id:g-menu-button");
     shell.expect_bounds("Rename", "the menu is open");
     assert_eq!(shell.accessible("Button", "Packages")["expanded"], true);
     shell.click("id:g-kind");
     shell.expect_no_target("Rename", "the menu closed");
     shell.expect_unclipped("Spell");
     assert_eq!(shell.accessible("Button", "Packages")["expanded"], false);
-    shell.click("Packages");
+    shell.click("id:g-menu-button");
     shell.expect_unclipped("Rename");
     shell.expect_no_target("Spell", "the other menu closed");
     shell.click("Remember my sign-in");
@@ -1692,7 +1692,7 @@ fn the_kit_parts_work() {
     // Nor does it give a splitter the keyboard: Right after it moves no edge.
     let rail = |shell: &mut Shell| shell.update(|root, window, cx| root.rail_width(window, cx));
     let before = rail(&mut shell);
-    shell.click_through(&["Packages", "Resize navigation column"]);
+    shell.click_through(&["id:g-menu-button", "Resize navigation column"]);
     shell.expect_no_target("Rename", "the menu closed");
     shell.press("right");
     assert_eq!(
@@ -1705,7 +1705,7 @@ fn the_kit_parts_work() {
         shell.inspect(|cx| gpui_component::Theme::global(cx).scrollbar_mode),
         gpui_component::scroll::ScrollbarMode::Always
     );
-    shell.click("Packages");
+    shell.click("id:g-menu-button");
     shell.capture("gpui-kit__02-menu__1200x800");
     shell.click("Rename");
     assert_eq!(gallery(&mut shell, |g| g.pressed.join(",")), "rename");
@@ -1742,7 +1742,7 @@ fn the_kit_parts_work() {
         ("end home enter", "rename"),
     ] {
         shell.update(|root, _, _| root.gallery.as_mut().expect("the gallery").pressed.clear());
-        shell.click("Packages");
+        shell.click("id:g-menu-button");
         shell.press(keys);
         assert_eq!(
             gallery(&mut shell, |g| g.pressed.join(",")),
@@ -1752,7 +1752,7 @@ fn the_kit_parts_work() {
         shell.expect_no_target("Rename", &format!("{keys} closed the menu"));
     }
     // Escape gives the keyboard back to the button that opened the menu: Enter opens it again.
-    shell.click("Packages");
+    shell.click("id:g-menu-button");
     shell.press("down");
     shell.capture("gpui-kit__02b-menu-keys__1200x800");
     shell.press("escape");
@@ -2455,6 +2455,87 @@ fn a_scroll_bar_paints_inside_its_lane() {
     );
 }
 
+#[test]
+fn scoped_click_and_text_follow_the_control_through_its_first_frame() {
+    use super::kit;
+    use gpui::{InteractiveElement, IntoElement, ParentElement};
+    use std::cell::Cell;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::rc::Rc;
+
+    let mut shell = Shell::new("probe-order", Seed::Empty);
+    for order in [["reader", "list"], ["list", "reader"]] {
+        let panes = |reader: bool| {
+            let clicked = Rc::new(Cell::new(None));
+            let preview: super::pages::reader::Preview = Rc::new(move |_, _, _| {
+                // Only the first frame after the click has the receipt.
+                let receipt = clicked.take();
+                flex_row()
+                    .children(order.map(|pane| {
+                        let column = kit::v_flex().id(pane);
+                        if pane == "reader" && !reader {
+                            return column;
+                        }
+                        let clicked = clicked.clone();
+                        column
+                            .child(kit::body_text(if receipt == Some(pane) {
+                                "Clicked"
+                            } else {
+                                "Ready"
+                            }))
+                            .child(kit::Button::secondary("open", "Open").on_click(
+                                move |_, window, _| {
+                                    clicked.set(Some(pane));
+                                    window.refresh();
+                                },
+                            ))
+                    }))
+                    .into_any_element()
+            });
+            preview
+        };
+        shell.show_preview(panes(true));
+        let in_reader = |name| Query::under("reader", name);
+        let rejected = |check: &mut dyn FnMut()| {
+            catch_unwind(AssertUnwindSafe(check)).is_err_and(|error| {
+                error
+                    .downcast_ref::<String>()
+                    .is_some_and(|message| message.contains("Candidates:"))
+            })
+        };
+        assert!(
+            rejected(&mut || {
+                shell.expect_unclipped("Open");
+            }) && rejected(&mut || {
+                shell.text_bounds(|s| s == "Ready");
+            }),
+            "duplicate targets and text need a scope"
+        );
+        assert!(
+            rejected(&mut || {
+                shell.expect_unclipped(in_reader("Open").role(gpui::Role::Link));
+            }),
+            "a button cannot stand in for a link"
+        );
+        shell.click_first_frame(in_reader("Open").role(gpui::Role::Button));
+        shell.expect_text(in_reader("Clicked"));
+        shell.settle();
+        shell.expect_text(in_reader("Ready"));
+        shell.show_preview(panes(false));
+        assert!(
+            shell.shows_text("Ready")
+                && shell.has_target("Open")
+                && rejected(&mut || {
+                    shell.click(in_reader("Open"));
+                })
+                && rejected(&mut || {
+                    shell.expect_text(in_reader("Ready"));
+                }),
+            "the list cannot stand in for a missing reader child"
+        );
+    }
+}
+
 /// `Shell::click` presses only what the DM can see: a button below its pane's scroll is
 /// scrolled into view first and pressed there, at the default touchpad speed (4×); one that no
 /// scroll brings into view fails.
@@ -2670,8 +2751,9 @@ fn ctrl_s_saves_only_the_page_shown() {
         shell.read_app(|app| app.encounters.loaded() && !app.encounters.busy()),
         "the page is read"
     );
-    shell.click_starting("id:edit:");
-    shell.click_starting("id:roster-menu:");
+    let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    shell.click(&format!("id:edit:{}", paused.display()));
+    shell.click("id:roster-menu:actor_wolf_1-button");
     shell.click("Move down");
     assert!(encounter_dirty(&mut shell));
     // The campaign cannot change with a draft open: the switcher shows its lock.
@@ -2724,7 +2806,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     assert_eq!(shell.page(), Page::Encounters);
     assert_eq!(was, active(&mut shell));
     // A menu over the page: Ctrl+S waits.
-    shell.click_starting("id:roster-menu:");
+    shell.click("id:roster-menu:actor_wolf_1-button");
     shell.press("ctrl-s");
     assert!(encounter_dirty(&mut shell), "no save under an open menu");
     shell.press("escape");
@@ -3543,7 +3625,7 @@ fn nav_state() {
     shell.wait_until("the party is read", |root| {
         !root.app.party.reader.members.is_empty() && !root.app.party.reader.loading()
     });
-    shell.click_starting("Iselle Marrowind");
+    shell.click("id:party-member-9100002");
     shell.click("Spells");
     let party = |root: &super::SplatRoot| {
         (

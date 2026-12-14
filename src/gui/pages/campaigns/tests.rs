@@ -6,7 +6,7 @@
 )]
 use crate::CombatFolder;
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
+use crate::gui::harness::{Query, Shell};
 use crate::gui::theme::{Type, TypeFace};
 use crate::{CampaignTab, Page};
 
@@ -75,7 +75,7 @@ fn link_and_folder() {
     assert_eq!(open(&mut shell, first), CampaignTab::Link);
     let active = shell.campaign();
     // An edit of a different campaign belongs to Settings.
-    shell.click("Settings");
+    shell.click("id:nav-settings");
     let edit_other = format!("id:campaign-edit-{other}");
     shell.click(&edit_other);
     shell.replace_in(&format!("id:campaign_name-{other}"), "Leave this draft");
@@ -334,7 +334,7 @@ fn packages_choose_and_discard() {
     // The scenario's steps: the built-in package, Needed by your entries, then Ashen Marches,
     // where one entry is left out; choosing it changes that package only.
     let row = |start: &str| {
-        crate::gui::kit::probe::first_name(|name| name.starts_with(start))
+        crate::gui::kit::probe::unique_name(|name| name.starts_with(start))
             .unwrap_or_else(|| panic!("no row starts with {start:?}"))
     };
     let builtin = row("D&D 2024 · SRD");
@@ -501,11 +501,11 @@ fn packages_choose_and_discard() {
     };
     let before = used(&mut shell);
     shell.press("shift-f10");
-    shell.click(if before {
+    shell.click(Query::menu(if before {
         "Stop using Ashen Marches"
     } else {
         "Use Ashen Marches"
-    });
+    }));
     assert_eq!(
         used(&mut shell),
         !before,
@@ -699,9 +699,15 @@ fn campaign_tab_layouts() {
             shell.click_starting("D&D 2024 · SRD");
         },
         |shell| {
-            let reload = shell.expect_unclipped("Reload from disk");
+            let reload = shell.expect_unclipped(Query::under("content-reload", "Reload from disk"));
             assert!(
-                reload.bottom() <= shell.expect_unclipped("id:campaign-tabs-Packages").top(),
+                reload.bottom()
+                    <= shell
+                        .expect_unclipped(Query::under(
+                            "campaign-tabs",
+                            "id:campaign-tabs-Packages"
+                        ))
+                        .top(),
                 "Campaign keeps Reload above the tabs and out of the save row"
             );
             let save = shell.expect_unclipped("Save selections");
@@ -2049,7 +2055,7 @@ fn data_integrity() {
     .unwrap();
     fs::write(&path, &source).unwrap();
     shell.click("id:nav-Encounters");
-    let edit = crate::gui::kit::probe::first_name(|name| {
+    let edit = crate::gui::kit::probe::unique_name(|name| {
         name.starts_with("id:edit:") && name.contains("Shrine of Cinders")
     })
     .unwrap_or_else(|| panic!("Shrine of Cinders' Edit"));

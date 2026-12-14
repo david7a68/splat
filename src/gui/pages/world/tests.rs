@@ -5,7 +5,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
+use crate::gui::harness::{Query, Shell};
 use crate::gui::theme::TypeFace;
 use crate::{Page, world::page::View};
 use gpui::{px, size};
@@ -156,9 +156,7 @@ fn a_saved_note_costs_the_page_the_same_at_any_size() {
 /// heading leave the list where it is. A control with the keyboard is whole in the window; the
 /// list's own stop draws its active row, not a ring, so it shows as no control.
 fn tab_leaves_the_long_list(shell: &mut Shell) {
-    let first = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Crate 0 · "))
+    let first = crate::gui::kit::probe::unique_name(|name| name.starts_with("Crate 0 · "))
         .expect("Crate 0's row");
     let row = shell.bounds(&first).expect("the row");
     let height = shell.size().height;
@@ -563,16 +561,13 @@ fn list_tools(mut shell: Shell, size: &str) {
         "the types without a place stay together"
     );
     shell.click("Types");
-    let npcs = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("NPCs "))
-        .expect("the NPCs heading");
+    let npcs = shell.target_starting(Query::from("NPCs ").role(gpui::Role::Button));
     assert!(row_shown(&mut shell, "Mill Keeper") && row_shown(&mut shell, "Old Mill"));
     // A fold makes no row and copies nothing on the next quiet frame; an open makes its own
     // group's rows only.
     let made = || super::list::ROWS_MADE.with(std::cell::Cell::get);
     let before = made();
-    shell.click(&npcs);
+    shell.click(Query::from(&npcs).role(gpui::Role::Button));
     assert!(
         !row_shown(&mut shell, "Mill Keeper"),
         "a press folds the group"
@@ -605,8 +600,10 @@ fn list_tools(mut shell: Shell, size: &str) {
     let grouping = shell.expect_unclipped("Places").center();
     let checks = shell.target_starting("Things to check · ");
     let first_top = shell.expect_unclipped(&checks).top();
-    shell.click_through(&["Filter notes", "Status"]);
-    let status = shell.expect_bounds("Status", "the open filter");
+    shell.click("Filter notes");
+    let filter = || Query::child("world-filter", "fact:Status", "Status");
+    shell.click(filter());
+    let status = shell.expect_bounds(filter(), "the open filter");
     let search = shell.expect_bounds("Search the world", "the World list");
     assert!(
         status.right() <= search.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
@@ -2644,7 +2641,7 @@ fn world_text_is_written_where_it_is_read() {
         "13: the call-out is one muted line"
     );
     shell.capture("world-text__03-sections-written__1200x800");
-    shell.click_starting("Ferry notes");
+    shell.click_starting("Ferry notes · ");
     shell.capture("world-text__04-sections-in-a-plain-note__1200x800");
     let ferry = crate::world::note_id("Ferry notes.md");
     assert_eq!(
@@ -3239,17 +3236,12 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
     let folder = shell.campaign().path;
     let fill = "Down the bank.\n\n".repeat(70);
     let body = |link: &str| format!("\n[[#Ford|{link}]]\n\n{fill}### Ford\n\nThe ford.\n\n{fill}");
-    // The search excerpt and the reader can show the same link text.
-    let press = |shell: &mut Shell, link: &str, reader: gpui::Bounds<gpui::Pixels>| {
-        let seen = shell
-            .texts()
-            .into_iter()
-            .find(|(words, bounds)| {
-                words.contains(link) && !words.contains("[[") && reader.contains(&bounds.center())
-            })
-            .unwrap_or_else(|| panic!("{link} is drawn in the reader at {reader:?}"))
-            .1;
-        shell.click_at(gpui::point(seen.left() + px(5.0), seen.center().y));
+    // A result excerpt and the link's paragraph can both repeat the link label.
+    let press = |shell: &mut Shell, pane: &'static str, id: Uuid, link: &str| {
+        let reader = (pane, id.as_u128() as u64);
+        shell.expect_text(Query::under(reader, link));
+        let seen = shell.expect_unclipped(Query::under(reader, link).role(gpui::Role::Link));
+        shell.click_at(seen.center());
     };
     // Lookup: a creature and its sync copy, which has another name.
     let guard = crate::library::note_text("Ford Guard", "creature", None);
@@ -3281,12 +3273,14 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
         ("Ford Guard Copy", "Copy ford"),
     ] {
         look_up(&mut shell, name);
-        let reader = shell.update(move |root, _, _| {
-            let scroll = root.pages.lookup.jump.scroll(id);
-            scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-            scroll.bounds()
+        shell.update(move |root, _, _| {
+            root.pages
+                .lookup
+                .jump
+                .scroll(id)
+                .set_offset(gpui::point(px(0.0), px(0.0)));
         });
-        press(&mut shell, link, reader);
+        press(&mut shell, "lookup-entry", id, link);
         let down = shell.update(move |root, _, _| root.pages.lookup.jump.scroll(id).offset().y);
         assert_eq!(
             (shell.lookup_entry_name().as_deref(), down < px(-500.0)),
@@ -3348,8 +3342,7 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
             })
         };
         assert_eq!(path(&mut shell), Some(format!("Places/{file}")));
-        let reader = shell.update(move |root, _, _| root.pages.world.jump.scroll(shown).bounds());
-        press(&mut shell, link, reader);
+        press(&mut shell, "world-reader", shown, link);
         let down = shell.update(move |root, _, _| root.pages.world.jump.scroll(shown).offset().y);
         assert_eq!(
             (
@@ -3621,12 +3614,7 @@ fn links_to_a_heading(level: &str) {
         );
     }
     // The dice number rolls for this NPC.
-    let paragraph = |start: &str| {
-        crate::gui::kit::probe::first_name(|name| name.starts_with(start))
-            .unwrap_or_else(|| panic!("no linked paragraph starts with {start:?}"))
-    };
-    let dice = shell.bounds(&paragraph("+6")).expect("the dice line");
-    shell.click_at(gpui::point(dice.left() + px(8.0), dice.top() + px(10.0)));
+    shell.click(Query::link("+6"));
     assert!(
         shell
             .read(|root| {
@@ -3647,10 +3635,7 @@ fn links_to_a_heading(level: &str) {
         shell.capture("world-entry-links__01-npc-with-dice-and-link__1200x800");
     }
     // The note link opens Night Watch in World, scrolled to its heading.
-    let link = shell
-        .bounds(&paragraph("Night roster"))
-        .expect("the link line");
-    shell.click_at(gpui::point(link.left() + px(8.0), link.top() + px(10.0)));
+    shell.click(Query::link("Night roster"));
     let night = shell.read_app(|app| {
         app.lookup
             .index()
@@ -4118,7 +4103,7 @@ fn plain_sections_build_their_tab_rows() {
             // the last, one more Tab leaves the note, and Shift+Tab comes back to the last link.
             // At 180, Tab crosses one section's edge and Shift+Tab goes back across it.
             let focused = || {
-                crate::gui::kit::probe::first_name(|name| {
+                crate::gui::kit::probe::unique_name(|name| {
                     name.starts_with(crate::gui::kit::markdown::FOCUSED)
                 })
             };
@@ -4413,11 +4398,7 @@ fn headings_the_reader_draws_anywhere() {
             found.unwrap_or_else(|| panic!("the note {path}")).entry.id
         });
         shell.update_app(move |app| app.world_page.press_note(linker));
-        let link =
-            crate::gui::kit::probe::first_name(|found| found.starts_with(&format!("To {name}")))
-                .and_then(|found| shell.bounds(&found))
-                .unwrap_or_else(|| panic!("the link to {name}"));
-        shell.click_at(gpui::point(link.left() + px(8.0), link.top() + px(10.0)));
+        shell.click(Query::link(&format!("To {name}")));
         let world = shell.update(move |root, _, _| root.pages.world.jump.scroll(note).offset().y);
         assert!(
             world < px(-200.0),
@@ -4576,7 +4557,7 @@ fn world_table_rolls_with_no_marker() {
         "Copy gives the roll's words: {copied:?}"
     );
     let unlogged = std::fs::read_to_string(&keepers_path).unwrap();
-    shell.click("Add to Log");
+    shell.click(Query::under("world-add-to-log", "Add to Log"));
     shell.insert_text("Keep this account");
     shell.click("Add the roll on Gift to the Log");
     shell.settle();
@@ -4968,10 +4949,12 @@ fn world_log_and_inline_fields_in_lookup() {
     let note = editor(&mut shell, true);
     shell.settle();
     let bounds = shell.inspect(|cx| note.scroll(cx).bounds());
-    let link = crate::gui::kit::probe::find_all("Reed Ferry")
-        .into_iter()
-        .find(|link| bounds.contains(&link.center()))
-        .expect("the link in Lookup");
+    let link = shell.expect_bounds(
+        Query::under(("lookup-entry", faction.as_u128() as u64), "Reed Ferry")
+            .role(gpui::Role::Link),
+        "the link in Lookup",
+    );
+    assert!(bounds.contains(&link.center()));
     shell.click_at(link.center());
     let showing = shell.read_app(|app| match app.lookup.showing() {
         crate::lookup::panel_view::Showing::Entry(at) => app
@@ -5015,10 +4998,12 @@ fn world_log_and_inline_fields_in_lookup() {
         let note = note.clone();
         move |_, _, cx| note.scroll(cx).bounds()
     });
-    let link = crate::gui::kit::probe::find_all("Reed Ferry")
-        .into_iter()
-        .find(|bounds| column.contains(&bounds.center()))
-        .expect("the drawn link");
+    let link = shell.expect_bounds(
+        Query::under(("world-reader", faction.as_u128() as u64), "Reed Ferry")
+            .role(gpui::Role::Link),
+        "the drawn link",
+    );
+    assert!(column.contains(&link.center()));
     let gulls = shell
         .texts()
         .into_iter()
@@ -5043,10 +5028,12 @@ fn world_log_and_inline_fields_in_lookup() {
     assert!(!selected.is_empty(), "D5: it selected: {selected:?}");
     // The link's block is source while the selection is in it: a caret elsewhere draws it.
     shell.update(move |_, window, cx| note.set_caret(0, window, cx));
-    let link = crate::gui::kit::probe::find_all("Reed Ferry")
-        .into_iter()
-        .find(|bounds| column.contains(&bounds.center()))
-        .expect("the drawn link");
+    let link = shell.expect_bounds(
+        Query::under(("world-reader", faction.as_u128() as u64), "Reed Ferry")
+            .role(gpui::Role::Link),
+        "the drawn link",
+    );
+    assert!(column.contains(&link.center()));
     shell.click_at(link.center());
     assert_eq!(
         shell.selected_world_note(),
@@ -5546,16 +5533,14 @@ fn world_note_deleted() {
         "9: the footer says so: {:?}",
         crate::gui::kit::probe::names()
     );
-    // Each message keeps its own Copy button. The last matching target is
-    // Gatekeeper's, so check both by their position in the sorted footer.
-    shell.expect_unclipped("Copy draft text");
-    let mut copies = crate::gui::kit::probe::find_all("Copy draft text");
-    copies.sort_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top())));
-    assert_eq!(copies.len(), 2);
-    for (copy, (note, typed)) in copies
+    // The waiting messages are sorted by note name. Each has its own choices.
+    let choice = |at: usize, name| Query::child("world-footer", format!("line-{at}"), name);
+    assert_eq!(crate::gui::kit::probe::find_all("Copy draft text").len(), 2);
+    for (at, (note, typed)) in [(bell, " Bell words."), (gate, " Then deleted.")]
         .into_iter()
-        .zip([(bell, " Bell words."), (gate, " Then deleted.")])
+        .enumerate()
     {
+        let copy = shell.expect_unclipped(choice(at, "Copy draft text"));
         let expected = shell
             .read_app(|app| app.world_page.reader.texts().words_of(campaign, note))
             .unwrap();
@@ -5563,13 +5548,14 @@ fn world_note_deleted() {
         shell.click_at(copy.center());
         assert_eq!(shell.expect_unclipped("Copied"), copy);
         assert_eq!(shell.clipboard_text(), Some(expected));
-        shell.expect_unclipped("Copy draft text");
+        shell.expect_unclipped(choice(1 - at, "Copy draft text"));
     }
     assert_eq!(unsaved(&mut shell), 2, "Copy keeps both drafts");
     shell.capture("world-note-deleted__06-text-of-a-deleted-note-waits__1200x800");
     // X4: discard A (Bellkeeper, first by name), then B (Gatekeeper): each keeps its own Undo,
     // and the Undo of A gives A's words back and leaves B's Undo.
-    shell.click_through(&["Discard draft", "Discard draft"]);
+    shell.click(choice(0, "Discard draft"));
+    shell.click("Discard draft");
     assert_eq!(unsaved(&mut shell), 0, "9: Discard lets the words go");
     shell.click(&undo_words(
         crate::design::outcome::Verb::Discard,
@@ -5626,7 +5612,7 @@ fn world_note_deleted() {
         if shell.has_target(&undo_words(verb, "Ferrykeeper")) {
             break;
         }
-        shell.click("Discard draft");
+        shell.click(choice(0, "Discard draft"));
     }
     std::fs::write(&ferry_path, &ferry_file).unwrap();
     shell.reload_index(Some(ferry));
@@ -5649,7 +5635,7 @@ fn world_note_deleted() {
         if shell.has_target(&undo_words(verb, "Ferrykeeper")) {
             break;
         }
-        shell.click("Discard draft");
+        shell.click(choice(0, "Discard draft"));
     }
     let returned = format!("{ferry_file}The toll from the other map.\n");
     std::fs::write(&ferry_path, &returned).unwrap();
@@ -6869,8 +6855,8 @@ fn world_continuity() {
         capture(&mut shell, "16-hover-back");
         shell.right_click("id:nav-back");
         assert_eq!(shell.selected_world_note(), Some(town));
-        let nearest = shell.expect_unclipped("Esen");
-        let oldest = shell.expect_unclipped("Beacon Hall");
+        let nearest = shell.expect_unclipped(Query::menu("Esen"));
+        let oldest = shell.expect_unclipped(Query::menu("Beacon Hall"));
         assert!(nearest.top() < oldest.top(), "nearest visit first");
         let rail = shell.update(|root, window, cx| root.rail_width(window, cx));
         assert!(
@@ -6889,8 +6875,8 @@ fn world_continuity() {
         shell.pointer_batch(vec![hover(start[1].center())]);
         capture(&mut shell, "17-hover-forward");
         shell.right_click("id:nav-forward");
-        let nearest = shell.expect_unclipped("Esen");
-        let last = shell.expect_unclipped("Bellhaven");
+        let nearest = shell.expect_unclipped(Query::menu("Esen"));
+        let last = shell.expect_unclipped(Query::menu("Bellhaven"));
         assert!(nearest.top() < last.top(), "skipped visit stays first");
         capture(&mut shell, "14-forward-menu");
         shell.pointer_batch(vec![hover(last.center())]);
@@ -6907,7 +6893,7 @@ fn world_continuity() {
         capture(&mut shell, "19-jump-session");
         shell.right_click("id:nav-forward");
         capture(&mut shell, "20-session-forward-menu");
-        shell.click("Beacon Hall");
+        shell.click(Query::menu("Beacon Hall"));
         assert_eq!(shell.page(), Page::World);
         assert_eq!(shell.selected_world_note(), Some(hall));
         shell.right_click("id:nav-forward");
@@ -7202,18 +7188,17 @@ fn world_continuity() {
         shell.expect_no_target(answer, "the note does not repeat tasks in Connections");
         shell.scroll_into_view("Answer questions (1)");
         shell.click("Answer questions (1)");
-        shell.scroll_into_view(answer);
-        let tick = shell.expect_unclipped("Open: Who owns the light?");
+        let row = format!("world-question-{hall}-0");
+        shell.scroll_into_view(Query::under(row.clone(), answer));
+        let tick = shell.expect_unclipped(Query::under(row.clone(), "Open: Who owns the light?"));
+        let bounds = shell.expect_text(Query::under(row.clone(), "Who owns the light?"));
         assert!(
-            shell.texts().iter().any(|(text, bounds)| {
-                text == "Who owns the light?"
-                    && bounds.left() >= tick.right()
-                    && bounds.top() < tick.bottom()
-                    && bounds.bottom() > tick.top()
-            }),
+            bounds.left() >= tick.right()
+                && bounds.top() < tick.bottom()
+                && bounds.bottom() > tick.top(),
             "the expanded note controls name even a single question"
         );
-        shell.click(answer);
+        shell.click(Query::under(row, answer));
         shell.expect_unclipped("Back to note");
         shell.insert_text("The pilots do.");
         capture(&mut shell, "05-answer");
@@ -7261,13 +7246,16 @@ fn world_continuity() {
         shell.reload_index(Some(keeper));
         // The sailors belong to Ira's crew but have no place. They form a second group.
         // Reload keeps the first visible note in place. Scroll up to the new heading.
-        let list = shell.scroll_into_view("No place 42");
+        let list = shell.scroll_into_view(Query::from("No place 42").role(gpui::Role::Button));
         shell.scroll(
             list,
             gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(height as f32))),
             gpui::Modifiers::default(),
         );
-        shell.expect_bounds("Places 4", "the tree has its own count beside other groups");
+        shell.expect_bounds(
+            Query::from("Places 4").role(gpui::Role::Button),
+            "the tree has its own count beside other groups",
+        );
         shell.update_app(|app| app.lookup.open_id(keeper));
         shell.click("id:lookup-world-next");
         let (_, body) = crate::sessions::split_note(&saved).unwrap();

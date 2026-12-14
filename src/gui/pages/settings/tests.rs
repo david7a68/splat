@@ -19,9 +19,12 @@ fn settings(name: &str, seed: Seed) -> Shell {
 }
 
 fn add_from_switcher(shell: &mut Shell) {
-    let switcher = crate::gui::kit::probe::first_name(|name| name.starts_with("Active campaign: "))
-        .expect("the switcher");
-    shell.click_through(&[&switcher, "Add campaign"]);
+    let switcher = crate::gui::kit::probe::unique_name(|name| {
+        name.starts_with("Active campaign: ") && !name.ends_with(" value")
+    })
+    .expect("the switcher");
+    shell.click(&switcher);
+    shell.click(crate::gui::harness::Query::menu("Add campaign"));
     assert_eq!(shell.page(), Page::Settings);
     assert!(shell.read_app(|app| app.campaigns.form_open()));
     assert!(

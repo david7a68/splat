@@ -21,6 +21,7 @@ use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
     Point, ScrollDelta, ScrollEvent, Size, Window, point, px, size,
 };
+pub(crate) use kit::probe::Query;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -888,9 +889,10 @@ impl Shell {
         );
     }
 
-    pub(crate) fn target_starting(&mut self, prefix: &str) -> String {
+    pub(crate) fn target_starting<'a>(&mut self, prefix: impl Into<Query<'a>>) -> String {
+        let prefix = prefix.into();
         self.own_frame();
-        kit::probe::first_name(|name| name.starts_with(prefix)).unwrap_or_else(|| {
+        prefix.starting().unwrap_or_else(|| {
             panic!(
                 "no target starts with {prefix:?}. Targets: {:?}",
                 kit::probe::names()
@@ -907,7 +909,7 @@ impl Shell {
     pub(crate) fn attack_preview(&mut self, attack: &str) -> Option<String> {
         self.own_frame();
         let label = format!(", {attack}: to hit ");
-        kit::probe::first_name(|name| name.contains(&label))
+        kit::probe::unique_name(|name| name.contains(&label))
     }
 
     pub(crate) fn update_app<R>(&mut self, update: impl FnOnce(&mut crate::Splat) -> R) -> R {
@@ -971,6 +973,11 @@ impl Shell {
         kit::probe::text_bounds(matches)
     }
 
+    pub(crate) fn expect_text(&mut self, query: Query<'_>) -> Bounds<Pixels> {
+        self.own_frame();
+        query.text()
+    }
+
     pub(crate) fn visible_words(&mut self) -> impl Iterator<Item = String> + use<> {
         self.texts().into_iter().map(|(words, _)| words)
     }
@@ -998,7 +1005,8 @@ impl Shell {
 
     /// Whether any visible text part matches the predicate.
     pub(crate) fn has_text(&mut self, matches: impl Fn(&str) -> bool) -> bool {
-        self.text_bounds(matches).is_some()
+        self.own_frame();
+        kit::probe::has_text(matches)
     }
 
     pub(crate) fn show_preview(&mut self, preview: super::pages::reader::Preview) {
@@ -1010,7 +1018,8 @@ impl Shell {
 
     /// Whether the frame laid out a target with this name.
     pub(crate) fn has_target(&mut self, name: &str) -> bool {
-        self.bounds(name).is_some()
+        self.own_frame();
+        kit::probe::has_target(name)
     }
 
     /// Where the target `name` was last laid out (see the module's doc for names).
@@ -1029,14 +1038,13 @@ impl Shell {
     }
 
     #[track_caller]
-    pub(crate) fn expect_bounds(&mut self, name: &str, reason: &str) -> Bounds<Pixels> {
-        let Some(bounds) = self.bounds(name) else {
-            panic!(
-                "{reason}: no target named {name:?} among {:?}",
-                kit::probe::names()
-            );
-        };
-        bounds
+    pub(crate) fn expect_bounds<'a>(
+        &mut self,
+        name: impl Into<Query<'a>>,
+        reason: &str,
+    ) -> Bounds<Pixels> {
+        self.own_frame();
+        name.into().bounds(reason)
     }
 
     /// Count complete rows by their target ids. A partly visible row and rows laid out beyond
@@ -1049,10 +1057,10 @@ impl Shell {
 
     /// Require the whole control in the current view. Never scroll to make it fit.
     #[track_caller]
-    pub(crate) fn expect_unclipped(&mut self, name: &str) -> Bounds<Pixels> {
+    pub(crate) fn expect_unclipped<'a>(&mut self, name: impl Into<Query<'a>>) -> Bounds<Pixels> {
+        let name = name.into();
         self.own_frame();
-        let (bounds, mask) =
-            kit::probe::find_in_view(name).unwrap_or_else(|| panic!("missing control {name:?}"));
+        let (bounds, mask) = name.control();
         let room = mask.intersect(&Bounds::new(Default::default(), self.size()));
         assert!(
             kit::probe::layout::unclipped(bounds, room),
@@ -1074,7 +1082,7 @@ impl Shell {
     /// Press (down and up) the middle of the target `name`, then settle. A target whose middle
     /// its scroll view hides is first scrolled into view with the wheel, as the DM would; one
     /// that no scroll brings into view fails the test, so no test presses what the DM cannot see.
-    pub(crate) fn click(&mut self, name: &str) {
+    pub(crate) fn click<'a>(&mut self, name: impl Into<Query<'a>>) {
         let at = self.scroll_into_view(name);
         self.click_at(at);
     }
@@ -1086,6 +1094,11 @@ impl Shell {
         }
     }
 
+    pub(crate) fn choose_menu(&mut self, trigger: &str, item: &str) {
+        self.click(trigger);
+        self.click(Query::menu(item));
+    }
+
     /// Click a field, then type with the selection that the click leaves in it.
     pub(crate) fn type_in(&mut self, name: &str, words: &str) {
         self.click(name);
@@ -1093,25 +1106,18 @@ impl Shell {
     }
 
     /// Replace a field's contents through its normal keyboard path.
-    pub(crate) fn replace_in(&mut self, name: &str, words: &str) {
+    pub(crate) fn replace_in<'a>(&mut self, name: impl Into<Query<'a>>, words: &str) {
         self.click(name);
         self.press("ctrl-a");
         self.type_text(words);
     }
 
     /// The middle of the target `name`, scrolled into its view first (see `click`).
-    pub(crate) fn scroll_into_view(&mut self, name: &str) -> Point<Pixels> {
+    pub(crate) fn scroll_into_view<'a>(&mut self, name: impl Into<Query<'a>>) -> Point<Pixels> {
         self.own_frame();
-        let find = |name: &str| {
-            kit::probe::find_in_view(name).unwrap_or_else(|| {
-                panic!(
-                    "No target named {name:?}. Targets: {:?}",
-                    kit::probe::names()
-                )
-            })
-        };
+        let name = name.into();
         let window = self.size();
-        let (mut bounds, mut view) = find(name);
+        let (mut bounds, mut view) = name.control();
         'scrolls: for _ in 0..40 {
             let middle = bounds.center();
             if view.contains(&middle) {
@@ -1153,7 +1159,7 @@ impl Shell {
             for at in places {
                 let by = point((at.x - middle.x) / factor, (at.y - middle.y) / factor);
                 self.scroll(at, ScrollDelta::Pixels(by), Modifiers::default());
-                let (moved, now) = find(name);
+                let (moved, now) = name.control();
                 if moved != bounds {
                     (bounds, view) = (moved, now);
                     continue 'scrolls;
@@ -1217,6 +1223,19 @@ impl Shell {
         self.button_at(position, MouseButton::Left, modifiers);
     }
 
+    /// Stop on the frame GPUI drew in response to the release. No refresh, idle
+    /// work or fallback to the previous frame. Call `settle` for the later state.
+    #[track_caller]
+    pub(crate) fn click_first_frame<'a>(&mut self, name: impl Into<Query<'a>>) {
+        let at = self.scroll_into_view(name);
+        let sent = self.dispatch_click(at, MouseButton::Left, Modifiers::default());
+        assert_eq!(
+            (kit::probe::drawn(), FRAMES.get().drawn),
+            (Some(self.read(|root| root.probe_window)), sent + 1),
+            "expected the first frame after release"
+        );
+    }
+
     /// Press and let go `button` at a place in the window (a side button's Back), then settle.
     pub(crate) fn button_at(
         &mut self,
@@ -1224,10 +1243,20 @@ impl Shell {
         button: MouseButton,
         modifiers: Modifiers,
     ) {
+        let sent = self.dispatch_click(position, button, modifiers);
+        self.after_dispatch(sent);
+    }
+
+    fn dispatch_click(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        button: MouseButton,
+        modifiers: Modifiers,
+    ) -> u64 {
         let [down, up] = pointer::click(position, button, modifiers, 1);
         self.dispatch(down);
         self.cx.run_until_parked();
-        self.send_and_settle(up);
+        self.dispatch(up)
     }
 
     /// Files from another program dropped at `at` (`ExternalPaths`), as the platform sends a
