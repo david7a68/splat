@@ -57,22 +57,28 @@ pub(crate) struct Edit {
     pub(crate) name: String,
     pub(crate) owner: CloseWork,
 }
-struct Reader<'a> {
-    source: &'a world::Reader,
+#[derive(Debug)]
+struct Reader {
+    source: fn(&Splat) -> &world::Reader,
     name: &'static str,
     place: Place,
     key: &'static str,
     open: fn(&mut SplatRoot, uuid::Uuid),
 }
 
-impl Reader<'_> {
-    fn destination(&self, id: uuid::Uuid) -> CloseWork {
+impl PartialEq for Reader {
+    fn eq(&self, other: &Self) -> bool {
+        self.place == other.place
+    }
+}
+impl Eq for Reader {}
+
+impl Reader {
+    fn destination(&'static self, id: uuid::Uuid) -> CloseWork {
         let open = self.open;
-        CloseWork::new(
-            self.name,
-            Protection::Reader(self.key, id, self.place),
-            move |root| open(root, id),
-        )
+        CloseWork::new(self.name, Protection::Reader(self, id), move |root| {
+            open(root, id)
+        })
     }
 }
 
@@ -254,7 +260,7 @@ struct Registration {
     forms: fn(&Splat, bool, &mut Rows<Forms, Form>),
     close: fn(&Splat, &mut Rows<Close, (String, CloseWork)>),
     rail: fn(&Splat, &mut Rows<Rail, StatusLine>),
-    reader: Option<fn(&Splat) -> Reader<'_>>,
+    reader: Option<&'static Reader>,
 }
 
 #[deny(
@@ -554,8 +560,8 @@ fn register(editor: Editor) -> Registration {
         World => Registration {
             files: None,
             switch: None,
-            reader: Some(|app| Reader {
-                source: &app.world_page.reader,
+            reader: Some(&Reader {
+                source: |app| &app.world_page.reader,
                 name: "World",
                 place: Place::World,
                 key: key::WORLD_READER,
@@ -627,8 +633,8 @@ fn register(editor: Editor) -> Registration {
         Lookup => Registration {
             files: None,
             switch: None,
-            reader: Some(|app| Reader {
-                source: &app.lookup.reader,
+            reader: Some(&Reader {
+                source: |app| &app.lookup.reader,
                 name: "Lookup",
                 place: Place::Lookup,
                 key: key::LOOKUP_READER,
@@ -1069,6 +1075,10 @@ fn review_sheet() -> CloseWork {
     CloseWork::new(Page::Party.name(), Decision, pages::party::review_changes).effect(Effect::Sheet)
 }
 
+fn world_readers() -> impl Iterator<Item = &'static Reader> {
+    registrations().filter_map(|editor| editor.reader)
+}
+
 fn registrations() -> impl Iterator<Item = Registration> {
     Editor::ALL.iter().copied().map(register)
 }
@@ -1147,8 +1157,8 @@ impl Splat {
             ));
         }
         let mut first = None;
-        let many = self.world_readers().any(|reader| {
-            reader.source.any_edit_in_reader(reader.place, |id, _| {
+        let many = world_readers().any(|reader| {
+            (reader.source)(self).any_edit_in_reader(reader.place, |id, _| {
                 let work = reader.destination(id);
                 *first.get_or_insert_with(|| work.clone()) != work
             })
@@ -1166,18 +1176,14 @@ impl Splat {
         rail.finish()
     }
 
-    fn world_readers(&self) -> impl Iterator<Item = Reader<'_>> {
-        registrations().filter_map(|editor| editor.reader.map(|read| read(self)))
-    }
-
     /// Resolve names only for an explicit request, never to paint a closed rail link.
     pub(crate) fn world_edits(&self) -> Vec<Edit> {
         let mut edits = Vec::new();
-        for reader in self.world_readers() {
+        for reader in world_readers() {
             // A field and the prose can remember different names after a rename.
             // A reader has only one destination for the two edits.
             let mut seen = std::collections::HashSet::new();
-            for (id, name) in reader.source.unsaved_edits_in(reader.place) {
+            for (id, name) in (reader.source)(self).unsaved_edits_in(reader.place) {
                 if seen.insert(id) {
                     edits.push(Edit {
                         reader: reader.name,
@@ -1195,8 +1201,7 @@ impl Splat {
     /// for its list row's mark and the reader's title (`world::Reader::unsaved`); the leave
     /// question (`unsaved_items`) names the same sources.
     pub(crate) fn world_note_unsaved(&self, id: uuid::Uuid) -> bool {
-        self.world_readers()
-            .any(|reader| reader.source.unsaved_in(id, reader.place))
+        world_readers().any(|reader| (reader.source)(self).unsaved_in(id, reader.place))
     }
 
     pub(crate) fn file_links(&self) -> impl Iterator<Item = FileLink> {

@@ -103,7 +103,8 @@ pub(crate) struct CloseWork {
     pub(crate) link: Link,
 }
 
-// A review compares destinations and risks, never the allocation of a callback.
+// Equality identifies a close decision or a reader link. The two Library creation
+// forms share a place and protection, but only the rail uses their distinct callbacks.
 impl PartialEq for CloseWork {
     fn eq(&self, other: &Self) -> bool {
         (self.place, self.protection, self.effect, self.link)
@@ -192,7 +193,7 @@ pub(super) enum Protection {
     Credential,
     Draft(&'static str),
     Backup(&'static str),
-    Reader(&'static str, uuid::Uuid, Place),
+    Reader(&'static Reader, uuid::Uuid),
     Decision,
 }
 
@@ -203,16 +204,15 @@ pub(super) fn matches_key(name: &str, key: &str) -> bool {
 impl Protection {
     fn owns(&self, key: &str) -> bool {
         match self {
-            Self::Draft(name) | Self::Reader(name, ..) => matches_key(name, key),
+            Self::Draft(name) => matches_key(name, key),
+            Self::Reader(reader, _) => matches_key(reader.key, key),
             Self::Backup(_) | Self::Decision | Self::Credential => false,
         }
     }
 
     fn direct(&self, app: &Splat) -> bool {
         match self {
-            Self::Reader(_, id, place) => app.world_readers().any(|reader| {
-                reader.place == *place && reader.source.texts().unsaved_at(*id, reader.place)
-            }),
+            Self::Reader(reader, id) => (reader.source)(app).texts().unsaved_at(*id, reader.place),
             Self::Decision | Self::Draft(_) | Self::Backup(_) | Self::Credential => false,
         }
     }

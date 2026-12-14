@@ -386,7 +386,6 @@ impl Recovery {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
