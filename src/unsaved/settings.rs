@@ -23,7 +23,6 @@ forms! {
     CampaignDetails, Recording,
 }
 
-#[deny(clippy::wildcard_enum_match_arm)]
 impl SettingsForm {
     pub(crate) fn for_key(key: &str) -> Option<Self> {
         Self::all().find(|form| super::close::matches_key(form.key(), key))

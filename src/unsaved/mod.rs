@@ -1,5 +1,10 @@
 //! Each editor provides its checkpoint and the decisions that depend on its work.
 //! Keep and restore share one call because they share the editor's baseline.
+#![deny(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants
+)]
+
 mod close;
 mod settings;
 
@@ -263,10 +268,6 @@ struct Registration {
     reader: Option<&'static Reader>,
 }
 
-#[deny(
-    clippy::wildcard_enum_match_arm,
-    clippy::match_wildcard_for_single_variants
-)]
 fn register(editor: Editor) -> Registration {
     use Editor::*;
     use RailAction::{Encounter, Resume, SyncConflict, SyncStopped};

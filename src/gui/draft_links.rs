@@ -1,4 +1,9 @@
 //! GPUI controls for the registry's actions. Menu choices resolve names only when open.
+#![deny(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants
+)]
+
 use super::{SplatRoot, pages};
 use crate::gui::{kit, rail::rail_status, theme};
 use crate::{Page, Splat, design::icons, unsaved::*};

@@ -23,7 +23,6 @@ fn local(key: &'static str) -> Case {
     }
 }
 
-#[deny(clippy::wildcard_enum_match_arm)]
 fn edit(editor: Editor, shell: &mut Shell) -> Case {
     use Editor::*;
     let campaign = shell.campaign();
