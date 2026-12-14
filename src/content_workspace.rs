@@ -296,12 +296,12 @@ impl PackageCopy {
                 name: name.trim().into(),
                 path: root,
             },
-            edits: ContentEdits::write(files)?,
+            edits: ContentEdits::write_batch(files, false)?,
         })
     }
 
     pub fn undo(&self) -> Result<(), String> {
-        self.edits.undo()
+        self.edits.undo_batch(false)
     }
 
     pub fn on_disk(&self) -> bool {
@@ -438,12 +438,21 @@ impl ContentEdits {
         Self::write(files)
     }
     pub fn write(files: Vec<(PathBuf, String, String, String)>) -> Result<Self, String> {
+        Self::write_batch(files, true)
+    }
+
+    fn write_batch(
+        files: Vec<(PathBuf, String, String, String)>,
+        check_writable: bool,
+    ) -> Result<Self, String> {
         let mut names = Vec::with_capacity(files.len());
         let mut changes = Vec::with_capacity(files.len());
         for (root, path, before, after) in files {
             Entry::parse(&path, &after)?;
             let file = note_path(&root, &path)?;
-            writable(Some(&root), &file).map_err(|e| e.note_words(&path))?;
+            if check_writable {
+                writable(Some(&root), &file).map_err(|e| e.note_words(&path))?;
+            }
             changes.push(Change {
                 path: file,
                 before,
@@ -456,8 +465,15 @@ impl ContentEdits {
     }
 
     pub fn undo(&self) -> Result<(), String> {
+        self.undo_batch(true)
+    }
+
+    fn undo_batch(&self, check_writable: bool) -> Result<(), String> {
         for (root, path) in &self.files {
-            writable(Some(root), &note_path(root, path)?).map_err(|e| e.note_words(path))?;
+            let file = note_path(root, path)?;
+            if check_writable {
+                writable(Some(root), &file).map_err(|e| e.note_words(path))?;
+            }
         }
         self.act
             .undo_with(|i, error, _| edit_fault(&self.files[i].1, error))
@@ -3429,14 +3445,16 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let manifest = note_text("Original", "package", Some("original"));
         fs::write(temp.path().join("Package.md"), &manifest).unwrap();
-        fs::write(temp.path().join("Broken.md"), "---\nsplat_id: [\n---\n").unwrap();
+        let folder = temp.path().join("Rules");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("Broken.md");
+        fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
         assert!(PackageCopy::write(temp.path(), "Copy").is_err());
-        let path = temp.path().join("Broken.md");
         let broken = fs::read_to_string(&path).unwrap();
         let fixed = note_text("Fixed", "rule", None);
         let repair = ContentEdits::write(vec![(
             temp.path().into(),
-            "Broken.md".into(),
+            "Rules/Broken.md".into(),
             broken.clone(),
             fixed,
         )])
@@ -3445,11 +3463,17 @@ mod tests {
         let mut locked = writable.clone();
         locked.set_readonly(true);
         fs::set_permissions(&path, locked).unwrap();
+        let permissions = fs::metadata(&folder).unwrap().permissions();
+        let mut locked = permissions.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&folder, locked).unwrap();
         let copy = PackageCopy::write(temp.path(), "Copy");
+        fs::set_permissions(&folder, permissions).unwrap();
         fs::set_permissions(&path, writable).unwrap();
         assert!(
-            copy.err().is_some_and(|why| why.contains("read only")),
-            "Do not rewrite a read-only package member"
+            copy.err()
+                .is_some_and(|why| why.contains("Rules/Broken.md")),
+            "Name the package member whose folder refused the write"
         );
         repair.undo().unwrap();
         assert_eq!(
