@@ -1499,6 +1499,21 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
         if matches!(view, "compare" | "wider-panel" | "lookup") {
             shell.expect_unclipped("Comparison session");
         }
+        let check_number = |shell: &mut Shell| {
+            let title = shell.expect_unclipped("Session picker value");
+            let number = shell.in_window(|window, _| {
+                crate::gui::kit::measure::width(
+                    window,
+                    crate::gui::theme::Type::Title,
+                    "Session 2…",
+                )
+            });
+            assert!(
+                title.size.width >= number,
+                "keep the draft number in {view}"
+            );
+        };
+        check_number(shell);
         shell.click("Record");
         let size = shell.size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
@@ -1511,14 +1526,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             top,
             "starting in {view}"
         );
-        let title = shell.expect_unclipped("Session picker value");
-        let number = shell.in_window(|window, _| {
-            crate::gui::kit::measure::width(window, crate::gui::theme::Type::Title, "Session 2…")
-        });
-        assert!(
-            title.size.width >= number,
-            "keep the draft number in {view}"
-        );
+        check_number(shell);
         let more = "More actions for this session";
         let button = shell.expect_unclipped(more);
         shell.click(more);
@@ -1577,6 +1585,9 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
                 check_recording(shell, "lookup");
                 shell.click_through(&["Close Lookup", "Hide left panel"]);
                 check_recording(shell, "default");
+                shell.click("Hide the party");
+                check_recording(shell, "default-hidden-party");
+                shell.click("Show party");
                 let edge = shell.expect_unclipped("Resize note column").center();
                 shell.drag(edge, gpui::point(edge.x - px(600.), edge.y));
                 assert!(

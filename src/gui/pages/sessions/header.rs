@@ -133,8 +133,6 @@ pub(super) fn render(
         .map(|note| (note.id, label(note)));
     let id = selected.as_ref().map(|(id, _)| *id);
     let can_play = browsing && sessions.gv_has_draft();
-    // Reserve the recording line before the clock and Stop appear.
-    let split = browsing && id.is_some() && width < crate::gui::theme::PANEL_MIN_WIDTH * 3.;
     // Keep the action menu with Record when Lookup narrows the header.
     let compact = width < crate::gui::theme::PANEL_MIN_WIDTH * 2.;
     let narrow_page = page < crate::gui::theme::PANEL_MIN_WIDTH * 2.;
@@ -171,17 +169,22 @@ pub(super) fn render(
                 .into(),
         );
     }
+    // Reserve the recording line before the clock and Stop appear. Show party
+    // stays on the live header only if the DM explicitly hid the party bar.
+    let mut single_line = crate::gui::theme::PANEL_MIN_WIDTH * 3.;
     if sessions.party_hidden {
-        actions.push(
-            kit::Button::quiet("session-show-party", "Show party")
-                .when(compact, |button| button.compact())
-                .when(!words_only, |button| button.icon(icons::PARTY))
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.party_bar = Some(true);
-                }))
-                .into(),
-        );
+        let show = kit::Button::quiet("session-show-party", "Show party")
+            .when(compact, |button| button.compact())
+            .when(!words_only, |button| button.icon(icons::PARTY))
+            .on_click(kit::clicked(cx, |root| {
+                root.app.sessions.party_bar = Some(true);
+            }));
+        if sessions.party_bar == Some(false) {
+            single_line += show.width(window) + gpui::px(crate::design::ACTION_GAP);
+        }
+        actions.push(show.into());
     }
+    let split = browsing && id.is_some() && width < single_line;
     let record = if live || (browsing && id.is_some()) {
         Some(kit::title::Action::from(session::record_control(
             root,

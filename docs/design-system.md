@@ -444,12 +444,15 @@ window's state does not go in one.
   (`kit::layer::body_height_start`). Stay clear of both scroll bars and the splitter.
 - On Session, keep the title picker and the view selector over the first column. Align Record and
   its consent with the draft, even on a second line. The comparison picker stays in its reader.
-  During recording, the clock and Stop use the page header. Reserve their line before recording.
+  During recording, the clock and Stop use the page header. Reserve a second line before
+  recording when the header has less than three minimum panel widths available. If the DM
+  hid the party bar, first set aside the width of Show party and its gap. Otherwise, starting
+  play can remove that button. Longer titles, elapsed times and warnings can still wrap.
   With two lines, put Templates, Show party and Play beside the title to leave the second line
   for recording controls and More. Give the title editor a full line. On a page narrower than
   two panels, keep the actions below the picker until recording starts. Then drop their leading
   icons beside the title and shorten Return to play and Stop recording to Return and Stop.
-  Keep their full names for hover and keyboard focus. Let long names and warnings wrap. Open the
+  Keep their full names for hover and keyboard focus. Open the
   live More menu over the column under its button (`kit::layer::column_menu`). Over a gutter or a
   strip narrower than the session list minimum, use the nearest column clear of its scrollbar.
   In a wider strip, let the menu text wrap.
