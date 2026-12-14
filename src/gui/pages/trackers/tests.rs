@@ -93,6 +93,8 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
             "## Plan for tonight\n\n- [[Shrine of Cinders]]\n",
         );
         root.app.sessions.gv_note_set(&words);
+        let id = root.app.sessions.selected().unwrap();
+        assert!(root.app.sessions.gv_start_play(id));
         root.app.sessions.flush();
     });
 }
@@ -172,18 +174,34 @@ fn no_note_in_play_routes_to_the_rules() {
     shell.click("id:nav-trackers");
     shell.click("id:nav-trackers");
     assert!(!shell.trackers_open());
-    // With Trackers in the panel and the keyboard outside it, Ctrl+K moves the keyboard into
-    // the panel; from inside, Ctrl+K closes it, as with Lookup's own view.
-    shell.press("ctrl-t ctrl-k");
+    // Opening Trackers gives it the keyboard. A closed panel always opens
+    // on Lookup with Ctrl+K, even when it last showed Trackers.
+    shell.press("ctrl-t");
+    assert!(shell.update(|root, window, cx| super::super::lookup::has_keyboard(root, window, cx)));
+    shell.press("escape ctrl-k");
     assert!(
-        shell.read_app(|app| app.lookup.open && app.lookup.on_trackers()),
-        "Ctrl+K first moves into the panel over Trackers"
+        shell.lookup_open() && !shell.trackers_open(),
+        "Ctrl+K opens Lookup after Trackers"
     );
+    shell.type_text("goblin");
+    assert_eq!(shell.lookup_query(), "goblin");
+    let entry = shell
+        .lookup_entry_name()
+        .expect("Lookup opened a reference");
+    shell.press("ctrl-t");
+    assert!(shell.trackers_open());
     shell.press("ctrl-k");
-    assert!(
-        !shell.lookup_open(),
-        "Ctrl+K inside Trackers closes the panel"
+    assert!(shell.lookup_open() && !shell.trackers_open());
+    assert_eq!(shell.lookup_entry_name(), Some(entry));
+    shell.type_text("wolf");
+    assert_eq!(
+        shell.lookup_query(),
+        "wolf",
+        "Lookup selected the previous search"
     );
+    shell.click("Clear");
+    shell.press("escape");
+    assert!(!shell.lookup_open());
     shell.press("ctrl-t");
     assert!(shell.read(|root| root.app.lookup.on_trackers()));
     // A campaign with no house rule note: the next step is to make one (#1102), and Rules and
@@ -455,9 +473,10 @@ fn quick_actions_notices_and_amounts() {
         rival.bottom() <= wander.top(),
         "each result follows its own roll"
     );
-    // The DM presses Ctrl+T twice, and the view opens at its top with the three notices.
+    // The jump put the view at its top. A second visit keeps the same control.
     shell.press("ctrl-t ctrl-t");
     assert!(shell.trackers_open());
+    expect_focus(&mut shell, "Roll Wandering, 0:40 to 1:19");
     assert_eq!(
         shell.read(|root| root.pages.trackers.scroll.offset().y),
         px(0.0),
@@ -759,6 +778,17 @@ fn trackers_at_the_smallest_window() {
     shell.press("enter");
     assert!(shell.has_text(|words| words.starts_with("Old Guard: ")));
     shell.capture("trackers__04-rolled__960x640");
+    // The control and its place also survive a switch well below the first notice.
+    press_in_view(&mut shell, "Crowd loves it");
+    expect_focus(&mut shell, "Crowd loves it");
+    let y = shell.read(|root| root.pages.trackers.scroll.offset().y);
+    assert!(y < px(0.0), "the list scrolled to the action");
+    shell.press("ctrl-t");
+    assert!(!shell.lookup_open(), "the return destination stayed closed");
+    shell.press("ctrl-t");
+    expect_focus(&mut shell, "Crowd loves it");
+    assert_eq!(shell.read(|root| root.pages.trackers.scroll.offset().y), y);
+    shell.click("Undo: Crowd loves it");
     // A typed value has its own link while another line has the newest act.
     press_in_view(&mut shell, "Set value: Party");
     shell.type_text("1");

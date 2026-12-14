@@ -565,6 +565,7 @@ impl Splat {
             .cloned()
             .unwrap_or_default();
         self.sessions.party_bar = saved.party_bar;
+        self.party.sync_off.clone_from(&saved.party_sync_off);
         self.sessions.restore_list(saved.session_list_open);
         self.screen_kept = saved.dm_screen.clone();
         // With no page kept (a first launch), the app opens on Encounters, which with no
@@ -577,8 +578,7 @@ impl Splat {
         if let (Some(open), Some(active)) = (&saved.open_run, &active)
             && open.campaign == active.id
         {
-            self.encounters
-                .restore_run(&open.path, active, &open.synced);
+            self.encounters.restore_run(&open.path, active);
             if let Some(run) = self.encounters.run() {
                 self.sessions.restore_run(run.id(), open.owner);
             }
@@ -596,6 +596,7 @@ impl Splat {
             column_widths,
             touchpad_speed: self.touchpad_speed,
             party_bar: self.sessions.party_bar,
+            party_sync_off: self.party.sync_off.clone(),
             session_list_open: self.sessions.list_open(),
             dm_screen: self.screen_kept.clone(),
             // Each window's place is its root's (`SplatRoot::follow_window`).
@@ -616,7 +617,6 @@ impl Splat {
                 Some(ui_state::OpenRun {
                     campaign: active.as_ref()?.id,
                     path: run.path()?.to_path_buf(),
-                    synced: run.synced_keys(),
                     owner: Some((run.id(), self.sessions.run_destination())),
                 })
             }),
@@ -707,6 +707,11 @@ impl Splat {
         if self.carry_key.as_ref() == Some(&key) {
             return;
         }
+        let switched = self
+            .carry_key
+            .as_ref()
+            .is_some_and(|last| last.0 != session)
+            && (session.is_some() || self.sessions.live_place().is_none());
         self.carry_key = Some(key);
         if session.is_some() {
             // One walk of the events (`party_state`), counted: a test sees that a word edit
@@ -742,7 +747,7 @@ impl Splat {
                         Err(_) => carry.missing.push(name),
                     }
                 }
-                // A long rest a sheet took from the DM screen replaces its fight value.
+                // A long rest a sheet took from Party or the DM screen replaces its fight value.
                 self.party.drop_rested(&mut carry, from);
                 carry
             });
@@ -750,10 +755,13 @@ impl Splat {
             tonight.clone_from(&carry);
             design::memo::Changed::Yes
         });
-        if let Some(run) = self.encounters.run_mut()
-            && let Some(carry) = &carry
-        {
-            run.remember_rest(carry.rest_order);
+        if let Some(run) = self.encounters.run_mut() {
+            if switched {
+                run.switch_setup_session(carry.as_ref());
+            }
+            if let Some(carry) = &carry {
+                run.remember_rest(carry.rest_order);
+            }
         }
         self.encounters.carry = carry;
     }
@@ -951,6 +959,16 @@ impl Splat {
                     saved.join(", ")
                 ));
             }
+            let actions = run.sync_names(|sync| sync.awaiting_action());
+            if !actions.is_empty() {
+                if !words.is_empty() {
+                    words.push(' ');
+                }
+                words.push_str(&format!(
+                    "D&D Beyond has not confirmed the sheet action for {}. If you close now, check the sheet before trying again.",
+                    actions.join(", ")
+                ));
+            }
             items.push((words, CloseWork::Sync { loses }));
         }
         if self.party.by_hand.dirty() {
@@ -1098,14 +1116,11 @@ impl Splat {
     /// What the World page, Lookup and the roll tables in them need from the rest of the app.
     fn follow_world(&mut self, ctx: &StateContext) {
         let sides = self.encounters.run().map(|run| run.side_names());
-        let live = self.encounters.run().is_some_and(|run| run.strip().running);
         let in_run = self
             .encounters
             .run()
             .map(|run| run.arrivals_in_run())
             .unwrap_or_default();
-        self.lookup.run_open = self.encounters.has_run();
-        self.world_page.run_open = self.encounters.has_run();
         if let Some(words) = self.world_page.ask_lookup.take() {
             self.notes_give_way();
             self.lookup.search_for(&words);
@@ -1233,7 +1248,6 @@ impl Splat {
             reader.day = day;
             reader.sides = sides.clone();
             reader.run_owner = run_owner;
-            reader.live = live;
             reader.in_run = in_run.clone();
             if let Some(index) = reader.select_run.take()
                 && let Some(run) = self.encounters.run_mut()
@@ -1945,8 +1959,6 @@ impl Splat {
             self.lookup.open_destination(&to);
         }
         if std::mem::take(&mut self.encounters.go_to_run) {
-            // A run opened above, after the poll. Keep a queued Timeline pick from moving it.
-            self.sessions.run_open = self.encounters.has_run();
             if std::mem::take(&mut self.encounters.run_from_session) {
                 self.run_origin = Page::Sessions;
             } else if self.page != Page::Run {
@@ -2019,9 +2031,6 @@ impl Splat {
         }
         if std::mem::take(&mut self.timeline_page.play_current) {
             self.sessions.play_current();
-        }
-        if let Some(session) = self.timeline_page.new_events_to.take() {
-            self.sessions.set_current(session);
         }
         if let Some(session) = self.timeline_page.open_session.take() {
             self.sessions.open(session);
@@ -2148,13 +2157,19 @@ impl Splat {
         ctx.put(requests::LINK_INDEX, self.lookup.index());
         self.encounters.poll(ctx, &self.campaigns);
         self.lookup.library_draft = self.library.dirty();
-        self.sessions.run_open = self.encounters.has_run();
-        self.library.run_open = self.encounters.has_run();
+        let running = self
+            .encounters
+            .run()
+            .is_some_and(|run| run.state.phase == encounter_run::Phase::Running);
+        // The final step belongs to the outgoing fight. The session poll can
+        // release its interrupted or unassigned destination before we write it.
+        let closing_owner =
+            (self.sessions.run_open && !running).then(|| self.sessions.run_destination());
+        self.sessions.run_open = running;
         // Remove's Undo in the Library belongs to the campaign that was open: a switch ends it at
         // once, on whichever page.
         self.library
             .note_campaign(self.campaigns.active_campaign().map(|campaign| campaign.id));
-        self.campaign_content.run_open = self.encounters.has_run();
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         let open = self.campaigns.active_campaign();
@@ -2190,7 +2205,7 @@ impl Splat {
                     self.timeline.record_change(
                         self.run_fact.as_ref(),
                         fact,
-                        self.sessions.current(),
+                        closing_owner.unwrap_or_else(|| self.sessions.run_destination()),
                         road.as_ref().map(|(_, within)| within),
                     );
                     if let Some((mark, _)) = &road {
@@ -2225,13 +2240,16 @@ impl Splat {
         self.party
             .by_hand
             .sync(active.as_ref().map(|c| (c.id, c.path.clone())));
-        self.party.sync(
+        let rested = self.party.sync(
             ctx,
             epoch,
             active.as_ref(),
             session.clone(),
             self.page == Page::Party,
         );
+        if rested {
+            self.carry_key = None;
+        }
         self.follow_rests();
         self.encounters
             .tick_sync(ctx, session, epoch, active.as_ref());
@@ -2252,6 +2270,15 @@ impl Splat {
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();
             let left = self.shown_page;
+            // Leaving a stop question without answering cancels the question.
+            // Never leave another page's sync paused behind a hidden dialog.
+            if left == Page::Party {
+                self.party.answer_stop(false);
+            } else if left == Page::Run
+                && let Some(run) = self.encounters.run_mut()
+            {
+                run.answer_stop(false);
+            }
             if left == Page::Library {
                 self.library.cancel_lookup();
             }

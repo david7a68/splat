@@ -15,6 +15,7 @@ use crate::lookup::{ContentIndex, card::Destination};
 use crate::timeline::EventNames;
 use crate::world::WorldType;
 use gpui::{App, Context, WeakEntity};
+use kit::note_editor::{NpcAction, NpcCard};
 use kit::{Made, NewNote, NoteKey, NoteLink};
 use splat_content_ui::note_editor::LinkContext;
 use splat_content_ui::note_editor::history::BodyRevision;
@@ -37,7 +38,10 @@ pub(crate) enum Host {
     Template(Rc<std::path::Path>),
 }
 
-type Card = Rc<RefCell<Generated>>;
+enum Card {
+    Held(NpcCard),
+    Discarded(Rc<Generated>),
+}
 type Cards = Rc<RefCell<BTreeMap<Host, Card>>>;
 
 #[derive(Default)]
@@ -50,15 +54,21 @@ impl NpcDrafts {
         };
         let mut cards = self.0.entry(campaign).or_default().borrow_mut();
         const KEY: &str = "slash-npcs";
-        if let Some(saved) = drafts.restore::<Vec<(Host, Card)>>(KEY) {
+        if let Some(saved) = drafts.restore::<Vec<(Host, NpcCard)>>(KEY) {
             for (host, card) in saved {
-                cards.entry(host).or_insert(card);
+                cards.entry(host).or_insert(Card::Held(card));
             }
         }
-        drafts.keep(
-            KEY,
-            (!cards.is_empty()).then(|| cards.iter().collect::<Vec<_>>()),
-        );
+        // Only unfinished cards survive a restart. Discard Undo lasts for
+        // this session and never puts a discarded card into recovery.
+        let held: Vec<_> = cards
+            .iter()
+            .filter_map(|(host, card)| match card {
+                Card::Held(npc) => Some((host, npc)),
+                Card::Discarded(_) => None,
+            })
+            .collect();
+        drafts.keep(KEY, (!held.is_empty()).then_some(held));
     }
 }
 
@@ -736,22 +746,46 @@ impl kit::LinkSource for CampaignLinks {
         })
     }
 
-    fn held_npc(&self) -> Option<Card> {
+    fn held_npc(&self) -> Option<NpcCard> {
         let (host, cards) = self.owner.as_ref()?;
-        cards.borrow().get(host).cloned()
+        match cards.borrow().get(host)? {
+            Card::Held(card) => Some(card.clone()),
+            Card::Discarded(_) => None,
+        }
     }
 
-    fn keep_npc(&self, card: Option<Card>) {
-        if let Some((host, cards)) = &self.owner {
-            match card {
-                Some(card) => {
-                    cards.borrow_mut().insert(host.clone(), card);
-                }
-                None => {
-                    cards.borrow_mut().remove(host);
-                }
-            }
+    fn discarded_npc(&self) -> Option<Rc<Generated>> {
+        let (host, cards) = self.owner.as_ref()?;
+        match cards.borrow().get(host)? {
+            Card::Held(_) => None,
+            Card::Discarded(card) => Some(card.clone()),
         }
+    }
+
+    fn npc_action(&self, action: NpcAction) -> Option<NpcCard> {
+        let (host, cards) = self.owner.as_ref()?;
+        let mut cards = cards.borrow_mut();
+        match (cards.get(host), action) {
+            (None | Some(Card::Discarded(_)), NpcAction::Rolled(card)) => {
+                cards.insert(host.clone(), Card::Held(card));
+            }
+            (Some(Card::Held(_)), NpcAction::Saved) => {
+                cards.remove(host);
+            }
+            (Some(Card::Held(current)), NpcAction::Discard(card)) if Rc::ptr_eq(current, &card) => {
+                let snapshot = Rc::new(card.borrow().clone());
+                cards.insert(host.clone(), Card::Discarded(snapshot));
+            }
+            (Some(Card::Discarded(current)), NpcAction::UndoDiscard(snapshot))
+                if Rc::ptr_eq(current, &snapshot) =>
+            {
+                let card = Rc::new(RefCell::new((*snapshot).clone()));
+                cards.insert(host.clone(), Card::Held(card.clone()));
+                return Some(card);
+            }
+            _ => {}
+        }
+        None
     }
 
     fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {

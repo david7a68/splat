@@ -145,7 +145,7 @@ fn session_folder(
                 .with_tooltip(now),
         );
     }
-    let owns_key = campaign_list::campaign_save(root) == campaign_list::CampaignSave::SessionFolder;
+    let owns_key = campaign_list::campaign_save(root) == Some(crate::SettingsForm::SessionFolder);
     // The page's lock is said once, at the tab's top.
     let block = ValueBlock::new(HeadingRow::new("Session folder"), true)
         .field(field)
@@ -179,6 +179,9 @@ fn session_folder(
         }),
     );
     kit::v_flex()
+        .key_context(super::super::save::scope(
+            crate::SettingsForm::SessionFolder.id(),
+        ))
         .gap(S)
         .child(block.end())
         .children(messages)
@@ -236,8 +239,7 @@ fn combat_folder(
     .on_change(kit::on_edit(cx, move |root, words: &str| {
         root.app.encounters.set_folder(kind, words);
     }));
-    let owns_key =
-        campaign_list::campaign_save(root) == campaign_list::CampaignSave::CombatFolder(kind);
+    let owns_key = campaign_list::campaign_save(root) == Some(form);
     let save_active = active.clone();
     let block = block
         .field(kit::v_flex().gap(XS).child(field).child(kit::help(help)))
@@ -274,6 +276,7 @@ fn combat_folder(
         }),
     );
     kit::v_flex()
+        .key_context(super::super::save::scope(form.id()))
         .gap(S)
         .child(block.end())
         .children(messages)

@@ -123,8 +123,6 @@ thread_local! {
     pub(super) static SAVED_RUNS_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(crate) use note::toggle_note_source;
-
 /// Once, when the root is built.
 pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     note::init(root, cx);
@@ -136,7 +134,6 @@ pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 pub(crate) enum SessionKey {
     List,
     Panel,
-    Source,
     Draft,
     Compare,
     Older,
@@ -175,11 +172,6 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
         &[kit::Chord::Alt("pagedown")],
         "Compare a newer session",
     ),
-    kit::KeyRow {
-        action: SessionKey::Source,
-        chords: &[kit::Chord::Ctrl("e")],
-        words: "Show or hide the session note’s Markdown source",
-    },
 ];
 
 /// GPUI's bindings of the page's keys (`gui::keys::bind`). The action acts only on this page
@@ -198,10 +190,6 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
             )],
             SessionKey::List => vec![(
                 Box::new(crate::gui::ToggleSessionList) as Box<dyn gpui::Action>,
-                None,
-            )],
-            SessionKey::Source => vec![(
-                Box::new(crate::gui::ToggleNoteSource) as Box<dyn gpui::Action>,
                 None,
             )],
         },
@@ -321,7 +309,7 @@ pub(crate) fn render(
 ) -> AnyElement {
     root.pages.sessions.note.page_visible = false;
     root.app.sessions.gv_follow_context();
-    // Only an editor drawn in this frame can own Ctrl+S.
+    // The page can show two views of the same note.
     root.app.sessions.gv_note_has_focus(false);
     let width = root.page_width(window, cx);
     let sessions = &root.app.sessions;
@@ -371,15 +359,11 @@ fn notes_view(
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
     if sessions.gv_notes().is_empty() && !sessions.gv_form_open() && !holding {
-        let open_run = sessions.gv_open_run();
-        let button = if open_run {
-            kit::Button::secondary("session-empty-new", "New session")
-        } else {
-            kit::Button::primary("session-empty-new", "New session")
-        }
-        .on_click(kit::clicked(cx, |root| {
-            root.app.sessions.gv_open_form();
-        }));
+        let button = kit::Button::primary("session-empty-new", "New session").on_click(
+            kit::clicked(cx, |root| {
+                root.app.sessions.gv_open_form();
+            }),
+        );
         // The last session's delete keeps its result and Undo here: its place needs no other
         // session.
         // Ctrl+Z on the empty page (its New session, or an Undo) presses the newest Undo.
@@ -416,19 +400,27 @@ fn notes_view(
     session::render(root, width, window, cx)
 }
 
-/// Ctrl+S on the Session page (`pages::save_key`): the shown template's draft; a group open in
-/// the plan while the note does not have the keyboard (`Encounters::group_open_in_plan`); else
-/// the note, which saves at once.
+/// A details field saves the entire header through its button's check. The note
+/// and the open plan group stay independent. Ctrl+S never creates a new session.
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    if form::owns_save(root) {
+        root.app.sessions.gv_form_create();
+        return;
+    }
     let sessions = &mut root.app.sessions;
+    if sessions.folder_missing() {
+        return;
+    }
     if sessions.gv_templates_shown() {
-        sessions.gv_save_template();
-    } else if sessions.gv_editing_group_here(root.app.encounters.group_open_in_plan())
-        && !sessions.gv_note_had_focus()
-    {
-        super::encounters::save_key(root, cx);
-    } else {
-        root.app.sessions.gv_save_note();
+        if !sessions.gv_new_template_open() {
+            sessions.gv_save_template();
+        }
+    } else if !sessions.gv_form_open() || root.pages.save.form() == Some(super::encounters::GROUP) {
+        if sessions.gv_editing_group_here(root.app.encounters.group_open_in_plan()) {
+            super::encounters::save_key(root, cx);
+        } else {
+            sessions.gv_save_note();
+        }
     }
 }
 

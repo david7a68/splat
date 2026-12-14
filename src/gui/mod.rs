@@ -71,8 +71,6 @@ actions!(
         /// Ctrl+\: the Session page's list.
         ToggleSessionList,
         ToggleSessionPanel,
-        /// Ctrl+E: show or hide the Markdown source of a note.
-        ToggleNoteSource,
         /// Escape: close the open layer, then the notes panel or Lookup.
         Dismiss,
         /// Ctrl+S: save the draft the DM is working on (`SplatRoot::save`).
@@ -210,6 +208,8 @@ pub struct SplatRoot {
     /// The `Report a problem` button this window last pressed (`keys::report_section`): its
     /// result shows beside that button until Keys opens again or the page changes.
     pub(crate) reported: Option<&'static str>,
+    /// The focused editor when the Keys panel opened, before the panel took focus.
+    keys_for_note: bool,
     file_warning: Option<file::Warning>,
     #[cfg(test)]
     opened_files: Vec<String>,
@@ -242,6 +242,7 @@ impl SplatRoot {
             windows: saved.windows.clone(),
             title: String::new(),
             reported: None,
+            keys_for_note: false,
             file_warning: None,
             #[cfg(test)]
             opened_files: Vec::new(),
@@ -714,13 +715,7 @@ impl SplatRoot {
             return;
         }
         self.place_lookup(window, cx);
-        // In its tile Lookup is always shown, so the Notes panel need not give way.
-        if self.app.lookup.place() == crate::lookup::Place::Closed
-            || self.app.lookup.place() == crate::lookup::Place::Panel
-        {
-            self.app.notes_give_way();
-        }
-        self.app.lookup.toggle_trackers();
+        pages::trackers::toggle(self);
         cx.notify();
     }
 
@@ -754,40 +749,24 @@ impl SplatRoot {
         }
     }
 
-    /// Outside a focused editor, Ctrl+E acts on the session note on screen.
-    fn toggle_note_source(
-        &mut self,
-        _: &ToggleNoteSource,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.modal_open(window, cx) || self.app.page != Page::Sessions {
-            return;
-        }
-        pages::sessions::toggle_note_source(self, window, cx);
-        cx.notify();
-    }
-
     /// Ctrl+S, with one owner for the whole window, side panels before the page: nothing
     /// under a modal (the close prompt, the copy dialog, a kit dialog or menu); the Notes panel's
-    /// note when it had the keyboard; a DM screen tile's note when it has the keyboard
+    /// note when it has the keyboard; a DM screen tile's note when it has the keyboard
     /// (`screen::save_key`); a world entry's text when it has the keyboard
-    /// (`world::reader::text_save_key`); Lookup's edit form when its fields have the keyboard
-    /// (`world::reader::lookup_save_key`); else the page shown (`pages::save_key`). No page binds
-    /// Ctrl+S itself, so the key saves the same thing wherever the keyboard is.
+    /// (`world::reader::text_save_key`); Lookup's own fields (`world::reader::lookup_save_key`).
+    /// Only outside the panels can the page save (`pages::save_key`). A form's
+    /// keyboard context decides both the hint and the target.
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal_open(window, cx) {
             return;
         }
-        let app = &mut self.app;
-        let notes_panel = app.sessions.notes_open
-            && app.page != Page::Sessions
-            && app.lookup.place() != crate::lookup::Place::Panel;
-        if notes_panel && app.sessions.gv_note_had_focus() {
-            app.sessions.gv_save_note();
+        self.pages.save = pages::save::Focus::read(self, window, cx);
+        if matches!(self.pages.save, pages::save::Focus::SessionNote) {
+            self.app.sessions.gv_save_note();
         } else if !pages::screen::save_key(self, window, cx)
             && !pages::world::reader::text_save_key(self, window, cx)
             && !pages::world::reader::lookup_save_key(self, window, cx)
+            && self.pages.save.on_page()
         {
             pages::save_key(self, cx);
         }
@@ -833,11 +812,8 @@ impl SplatRoot {
             cx.notify();
             return true;
         }
-        // The focused header field cancels its own edit before Lookup closes.
-        if app.page == Page::Sessions
-            && app.sessions.gv_editing_details()
-            && pages::sessions::editing_field(window)
-        {
+        // Leave the focused session form before closing Lookup.
+        if app.page == Page::Sessions && pages::sessions::editing_field(window) {
             return false;
         }
         let view_takes_escape = if app.lookup.on_trackers() {
@@ -1166,6 +1142,7 @@ impl Render for SplatRoot {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
+        self.pages.save = pages::save::Focus::read(self, window, cx);
         let page = self.page_area(window, cx);
         let main =
             v_flex()
@@ -1268,7 +1245,6 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::toggle_trackers))
             .on_action(cx.listener(Self::toggle_session_list))
             .on_action(cx.listener(Self::toggle_session_panel))
-            .on_action(cx.listener(Self::toggle_note_source))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(keys::toggle_keys))

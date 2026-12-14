@@ -214,8 +214,28 @@ impl Grid {
         &self.tiles
     }
 
-    /// Its tiles in reading order: by row, then by column. The keys (F6, Alt+1 to Alt+9) and the
-    /// stacked form follow it.
+    /// On Undo's private copy, remove the affected tiles before replacing any of them.
+    /// A swap thus frees both places at once. Add checks space and the one Lookup rule.
+    pub(super) fn restore(
+        &mut self,
+        tiles: &[(TileId, Option<Tile>)],
+        order: &std::collections::HashMap<TileId, usize>,
+    ) -> Result<(), Refused> {
+        for (id, _) in tiles {
+            if self.tile(id).is_some() {
+                self.apply(Change::Remove(id.clone()))?;
+            }
+        }
+        for (_, tile) in tiles {
+            if let Some(tile) = tile {
+                self.apply(Change::Add(tile.clone()))?;
+            }
+        }
+        self.tiles.sort_by_key(|tile| order[&tile.id]);
+        Ok(())
+    }
+
+    /// Its tiles in reading order: by row, then by column. The keys (F6, Alt+1 to Alt+9) follow it.
     pub fn reading_order(&self) -> Vec<&Tile> {
         let mut tiles: Vec<&Tile> = self.tiles.iter().collect();
         tiles.sort_by_key(|tile| (tile.place.row(), tile.place.col()));

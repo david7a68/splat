@@ -6,8 +6,8 @@ ones were and why they changed.
 The DM rolls a creature's or a character's attacks, saves, checks and damage
 without leaving the run, as in a tactics game. A stat block's or a sheet's
 actions are **tiles**. In a run a tile arms its action: each row shows the
-chance to hit it, and a click on a row rolls against it and puts the damage in
-Amount, which Enter applies. Players roll their own dice: a party member's
+chance to hit it, and a click on a row rolls against it. Enter applies the
+damage in Amount. Players roll their own dice: a party member's
 attack only targets the row, and the DM types what the player says. Outside a
 run a tile previews. The numbers in tables (an ability, a save, a skill) still
 roll.
@@ -22,7 +22,7 @@ The glossary names the two kinds of roll:
 ## Principles
 
 1. **Act on the rows.** An armed action targets roster rows, and its results show
-   on them: the chance to hit, `11 vs AC 13 · 10 damage`, or a save in the AC
+   on them: the chance to hit, `11 vs AC 13 · 10 damage if it hits`, or a save in the AC
    cell (ux-intent principle 4). Damage goes into the dock's Amount, and the dock
    applies it as it applies any typed amount.
 2. **Nothing floats.** No card or popover covers text. The armed action's status
@@ -32,10 +32,9 @@ The glossary names the two kinds of roll:
    of its hit, `Dexterity Saving Throw: DC 14`. Structured data is not consistent
    enough (114 of the 336 built-in creatures have no `attack_bonus:` line). A
    run's attack and damage changes are added.
-4. **Record, do not rule.** A roll never changes HP; Enter does. There is no hit
-   or miss verdict; the chance to hit is arithmetic. A rolled attack puts its
-   total beside the target's AC, `17 vs AC 13 · 10 damage`, and Amount gets the
-   damage either way, so the DM rules on cover, a Shield spell and the like.
+4. **The DM decides.** The roll shows its total beside the target's AC.
+   The DM rules on cover, a Shield spell and other effects before applying damage.
+   A roll alone never changes HP.
 5. **Players roll their own dice.** For a party member, a tile targets but does
    not roll; `Roll for them` rolls if the player wants. A save's character
    targets roll at the table, and the DM uses their half mark.
@@ -72,9 +71,10 @@ character has it.
    and `84% to hit · advantage`.
 2. Click the target's row (Shift or Ctrl for advantage or disadvantage). The
    attack and its damage roll; a natural 20 rolls critical damage. The row says
-   `17 vs AC 13 · 10 damage` (or `11 vs AC 13 · 10 damage`), the row
-   becomes the dock's target, and Amount has 10. Enter applies it, as one named
-   step of Undo.
+   `17 vs AC 13 · 10 damage` and Amount has 10. Below AC or on a natural 1,
+   the row says `11 vs AC 13 · 10 damage if it hits` and Amount stays empty.
+   Click `10 damage if it hits` or press I to fill Amount. Enter applies the
+   amount in one step that the DM can undo.
 3. The tile stays armed: click the next target for a Multiattack. Escape, `Stop`
    or Next turn disarms it.
 
@@ -164,29 +164,24 @@ in the panel that still waits to be sent is spent with it.
 
 ### A save
 
-1. Click `Ember Burst`. Click each target's row: a creature rolls its save at
-   once, shown where its AC is, `DEX 14`. A click on a target takes it away
-   again, with its save; the last target stays. The row's right-click menu rolls
-   that target's save again, with advantage or disadvantage, and never takes a
-   target away.
-2. `Half for those at or above DC` marks them to take half, and takes the mark
-   from a target whose save is now under the DC. `Roll damage` rolls the damage
-   once, for every target, into Amount; each target's row then says what Enter
-   gives it, `Saved · 1 damage (half)` or `Failed · 3 damage`. Enter applies it,
-   halving where marked, and each row keeps its own result.
-3. The armed action keeps that rolled damage until the step that applies it, or
-   until the action ends; another step, such as a note, leaves it. When a
-   target is added or taken away, a save is rolled again, or the marks change,
-   Amount is made again from it: Enter applies Amount as it is to one target, so
-   one target that made its save has half in Amount. A save rolled again loses
-   the half mark of the save before it. An Amount that the DM edited since the
-   roll stays, the same digits typed again too; a new roll of the damage takes
-   its place. Damage that a condition settled for the targets before is not
-   kept for new targets: Amount is cleared, and `Roll damage` rolls it again. A
-   selection made outside the targeting, such as by the arrow keys, ends the
-   rolled damage; coming back to the same targets does not bring it back.
-4. Enter finishes the save: its tile disarms, and the rows show their AC
-   again beside their results. The panel and the dock go back to the caster.
+1. Click `Ember Burst`. Click each target or move to it with Ctrl+Up or
+   Ctrl+Down and press Space. The caster stays out of the targets. A creature
+   rolls its save at once. The result replaces its AC, for example `DEX 14`.
+   Click or press Space again to remove that target and its save. The last
+   target stays. The row menu can reroll its save with advantage or disadvantage.
+2. If this effect says a successful save halves the damage, mark every roll
+   at or above the DC for half. Leave unclear rules and player rolls to the DM.
+   A new save changes only that row's mark. `Half for those at or above DC`
+   restores the marks for all rolled saves.
+3. `Roll damage` makes one roll for all targets. Each row shows its share,
+   such as `Saved · 1 damage (half)` or `Failed · 3 damage`. Click a mark or
+   press H to change it. For one target, Amount shows the exact share. For
+   several, Amount gives the full damage before halving. The DM can type a
+   replacement. A damage reroll replaces Amount and keeps the marks.
+   If damage depended on a condition, changing the targets clears that roll.
+   Selecting another row outside the action also clears the roll.
+4. Apply or Enter finishes the save. The tile disarms and the rows show their
+   AC again beside their results. The panel and the dock go back to the caster.
    Undo of the damage arms the save again as it was, with each save, the
    damage in Amount and each row's result.
 
@@ -244,16 +239,16 @@ save's lines in the app.
 | Event | Armed action | Results on rows | Saves in AC cells | Amount and targets |
 | --- | --- | --- | --- | --- |
 | Arm (tile, Ctrl+number, menu) | This action; the panel stays on the actor | The last action's go; each row shows its chance | Go | The actor is selected |
-| Roll against a row (attack) | Stays armed | That row: `17 vs AC 13 · 10 damage`; others keep theirs | — | The row is the target; Amount has the damage |
-| Click a save's target | Stays armed | — | Its save; a second click takes it away (the last target stays) | The row joins or leaves the targets |
+| Roll against a row (attack) | Stays armed | That row shows the result. Others keep theirs | — | The row is the target. Amount stays empty below AC or on a natural 1 |
+| Click or press Space on a save's target | Stays armed | Shows its share when Amount has damage | Its save until removed | The row joins or leaves the targets. The last target stays |
 | `Roll damage` (save) | Stays armed | Each target: what Enter gives it | Stay | Amount has the damage |
 | Enter, attack | Stays armed, for the next target | Stay | — | Cleared; one Undo step |
-| Enter, save | Disarms | Each target keeps its result | Go; AC shows | Cleared; the caster is selected; one Undo step |
+| Apply or Enter, save | Disarms | Each target keeps its result | AC returns | Cleared. The caster is selected. One Undo step |
 | Undo of a save's damage | The save again | What Enter gives each target again | Back | Targets, halves and Amount as they were (beside Lookup or Notes, Amount stays empty, as after every step) |
 | Undo of another step | Unchanged | Unchanged (rolls are history) | Unchanged | — |
 | The next target or attack | Stays armed | The new row gets its own; others keep theirs | — | The new row |
 | The next action | That action | The last action's go | Go | The actor is selected |
-| `Stop` or Escape | Disarms | Stay until the next action or turn | Go with the action | Unchanged |
+| `Stop` or Escape | Disarms | Save previews clear. Attack results stay until the next action or turn | Go with the action | A save clears its targets and Amount and selects the caster |
 | Next turn | Disarms | Go | Go | Cleared |
 | Undo of Next turn | Stays disarmed | A save's applied results come back with their step | — | — |
 | A row moved (tie order, an arrival moved before) | Unchanged | Stay with their participant | Stay | Unchanged |

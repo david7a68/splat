@@ -1031,7 +1031,8 @@ pub struct SavedRun<C = ()> {
     /// Saves from before this choice load with it off. The DM can start sync from the run.
     #[serde(default)]
     pub keep_party_synced: bool,
-    #[serde(default)]
+    /// A stop on any older sheet becomes one stop for the fight when it opens.
+    #[serde(default, skip_serializing)]
     pub stopped_players: Vec<String>,
     /// Participants whose spent inspiration their sheet does not show yet.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -1047,6 +1048,12 @@ impl<C> SavedRun<C> {
     /// checked with no campaign open. Every reader of a run file comes through here.
     fn parse(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
         let mut saved: Self = serde_json::from_slice(bytes).map_err(|e| invalid_run(bytes, &e))?;
+        // An individual stop used to override the fight default. Respect it
+        // even when another operation copies this run before the DM opens it.
+        if !saved.stopped_players.is_empty() {
+            saved.keep_party_synced = false;
+            saved.stopped_players.clear();
+        }
         saved.state.keep_sides();
         if campaign.is_none() && saved.version != 1 {
             return Err("Unsupported run version.".into());

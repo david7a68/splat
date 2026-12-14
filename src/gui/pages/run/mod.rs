@@ -227,7 +227,20 @@ pub(crate) fn render(
         Phase::Running => live::render(root, window, cx),
         Phase::Ended { .. } => ended::render(root, window, cx),
     };
-    let dialog = footer::close_dialog(root, window, cx);
+    let dialog = footer::close_dialog(root, window, cx).or_else(|| {
+        let pending = root.app.encounters.run()?.stopping.as_ref()?;
+        Some(super::party::sync_editor::stop_dialog(
+            pending,
+            "Stop sync for this fight?",
+            |root, stop| {
+                if let Some(run) = root.app.encounters.run_mut() {
+                    run.answer_stop(stop);
+                }
+            },
+            window,
+            cx,
+        ))
+    });
     // Each focus request is for the frame that drew its field.
     if let Some(run) = root.app.encounters.run_mut() {
         run.focus_amount = false;
@@ -236,7 +249,6 @@ pub(crate) fn render(
         run.focus_other_effect = false;
         run.focus_heal = false;
         run.focus_tag = false;
-        run.ad_hoc.focus_hp = false;
         for field in run.effect_fields.values_mut() {
             field.focus = false;
         }
@@ -352,6 +364,22 @@ type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// A click handler that runs one command (`run_command`).
 fn on_command(cx: &mut Context<SplatRoot>, command: Command) -> OnClick {
     on_run(cx, move |run| run.run_command(command.clone()))
+}
+
+/// Use the normal Pause path, including its draft and sync checks. Return
+/// to the consent step, where the DM still has to choose Switch and record.
+pub(crate) fn pause_for_recording(
+    root: &mut SplatRoot,
+    id: uuid::Uuid,
+    cx: &mut Context<SplatRoot>,
+) {
+    if root.app.encounters.run().is_some_and(|run| {
+        run.id() == id && run.state.phase == Phase::Running && run.close_block().is_none()
+    }) {
+        root.app.run_origin = Page::Sessions;
+        root.show_page(Page::Run, cx);
+        footer::request_close(root, cx);
+    }
 }
 
 /// Pause fight and Close run must also protect inputs the run file cannot store.

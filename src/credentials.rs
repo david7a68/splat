@@ -1,6 +1,10 @@
 use crate::auth::{self, Session};
 use crate::processing::{Config, KeyService};
+
+#[path = "credentials/recording.rs"]
+mod recording;
 use crate::state_context::Waker;
+pub(crate) use recording::{Keyring, Stamp, UNBOUND};
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -109,66 +113,14 @@ impl ProcessingKey {
             .strip_prefix("splat-key-v1\n")
             .and_then(|s| s.split_once('\n'))
             && let Ok(service) = serde_json::from_str::<KeyService>(owner)
+            && let Some(service) = service.normalized()
             && service.slot == slot
             && !secret.trim().is_empty()
         {
             return Ok(Self::new(service, secret));
         }
-        Err("Splat cannot verify which service owns the saved key. Paste and save a key again, or remove it.".into())
+        Err(UNBOUND.into())
     }
-}
-
-#[cfg(not(any(test, feature = "test-support")))]
-impl KeySlot {
-    fn entry(self) -> Result<keyring::Entry, String> {
-        let name = match self {
-            Self::Speech => "speech-api-key",
-            Self::Llm => "llm-api-key",
-        };
-        keyring::Entry::new("splat", name).map_err(|_| "The desktop keyring is unavailable.".into())
-    }
-}
-
-#[cfg(not(any(test, feature = "test-support")))]
-pub(crate) fn load_key(slot: KeySlot) -> Result<Option<ProcessingKey>, String> {
-    match slot.entry()?.get_password() {
-        Ok(entry) => ProcessingKey::decode(slot, &Zeroizing::new(entry)).map(Some),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("Could not read the desktop keyring. Unlock it and try again.".into()),
-    }
-}
-
-#[cfg(not(any(test, feature = "test-support")))]
-pub(crate) fn save_key(key: &ProcessingKey) -> Result<(), String> {
-    key.service
-        .slot
-        .entry()?
-        .set_password(&key.encode())
-        .map_err(|_| "The key could not be saved in the desktop keyring.".into())
-}
-
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn forget_key(slot: KeySlot) -> Result<(), String> {
-    match slot.entry()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("The key could not be removed from the desktop keyring.".into()),
-    }
-}
-
-// Test builds have no route to the desktop keyring.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn load_key(_: KeySlot) -> Result<Option<ProcessingKey>, String> {
-    Ok(None)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn save_key(key: &ProcessingKey) -> Result<(), String> {
-    ProcessingKey::decode(key.service.slot, &key.encode()).map(|_| ())
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn forget_key(_: KeySlot) -> Result<(), String> {
-    Ok(())
 }
 
 /// Keyring calls can wait on a locked wallet, so none runs on the UI thread.

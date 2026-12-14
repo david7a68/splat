@@ -17,13 +17,12 @@ use splat_party::members::{Draft, Field, Prompt, SAVE_OR_DISCARD};
 pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let c = colors();
     let draft = root.app.party.by_hand.form.clone()?;
-    let run_open = root.app.party_page.run_open;
     let key = draft
         .of
         .as_ref()
         .map_or_else(|| "new".to_owned(), |(id, ..)| id.to_string());
     let problem = draft.form.problem();
-    let state = state(&draft, problem.as_deref(), run_open);
+    let state = state(&draft, problem.as_deref());
     let heading = kit::h_flex()
         .gap(S)
         .min_h(Density::Read.control())
@@ -45,7 +44,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         SaveWeight::Primary => kit::Button::primary("party-hand-save", "Save character"),
         SaveWeight::Secondary => kit::Button::secondary("party-hand-save", "Save character"),
     }
-    .key("Ctrl+S")
+    .key_when("Ctrl+S", root.pages.save.on_page())
     .blocked(state.save_blocked().map(str::to_owned))
     .on_click(kit::clicked(cx, |root| {
         root.app.party.by_hand.save();
@@ -236,7 +235,7 @@ fn discarded(
 }
 
 /// The form's save row, by the one rule of a save row.
-fn state<'a>(draft: &Draft, problem: Option<&'a str>, run_open: bool) -> DraftState<'a> {
+fn state<'a>(draft: &Draft, problem: Option<&'a str>) -> DraftState<'a> {
     let new = draft.of.is_none();
     let mut state = DraftState::new(
         if new {
@@ -245,11 +244,7 @@ fn state<'a>(draft: &Draft, problem: Option<&'a str>, run_open: bool) -> DraftSt
             DraftOrigin::Saved
         },
         Changed::from(draft.dirty()),
-        if run_open {
-            Primary::Elsewhere
-        } else {
-            Primary::Draft
-        },
+        Primary::Draft,
     )
     .locks_campaign();
     if let Some(problem) = problem {
@@ -278,7 +273,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         return;
     };
     let problem = draft.form.problem();
-    if state(draft, problem.as_deref(), root.app.party_page.run_open).can_save() {
+    if state(draft, problem.as_deref()).can_save() {
         party.save();
         cx.notify();
     }

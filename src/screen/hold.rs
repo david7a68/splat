@@ -561,7 +561,7 @@ impl DmScreen {
     /// The one commit of an act on `DM screen.json`. It uses up `held`, and in this one borrow
     /// checks that the file is the one that issued it and that its target is still as held;
     /// then it makes `act` on a copy and writes the whole file only while it holds the bytes
-    /// Splat read. Every write ends the older Undo and keeps its own result with Undo in the
+    /// Splat read. Each write replaces the affected tiles' results with its own Undo in the
     /// page's footer. A refusal says why, with the hold back while its target is there.
     pub fn commit<T: Target>(
         &mut self,
@@ -599,6 +599,9 @@ impl DmScreen {
             Err(Why::NoChange) => return Ok(Committed::Unchanged),
             Err(why) => return refuse(Some(Held { target, was, said }), Reason::Rule(why)),
         };
+        if next == *screen {
+            return Ok(Committed::Unchanged);
+        }
         let bytes = file::write(&next);
         let file = target.file().clone();
         match write_checked(file.path(), read.clone(), Some(bytes.clone())) {
@@ -609,7 +612,7 @@ impl DmScreen {
                     .selection
                     .take()
                     .map_or(Committed::Written, Committed::TabsChanged);
-                self.wrote(file, told, shows, read, bytes);
+                self.wrote(file, told, shows, &next, bytes);
                 Ok(committed)
             }
             Checked::ChangedSince => {

@@ -8,7 +8,6 @@ use crate::gui::theme::TypeFace;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
-use crate::world::edit::DraftValue;
 use crate::world::page::{CardAct, Pane, View};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
@@ -131,9 +130,8 @@ fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRo
     if let Some(kind) = root.app.world_page.new_kind() {
         column = column.child(new_form(root, kind, index, cx));
     }
-    let run_open = root.app.world_page.run_open();
     if let Some(card) = root.app.world_page.card(index) {
-        column = column.child(card_view(card, run_open, cx));
+        column = column.child(card_view(card, root.pages.save.on_page(), cx));
     }
     let page = &root.app.world_page;
     if let Some((words, false)) = page.error_words() {
@@ -169,19 +167,48 @@ fn new_form(
         _ => ("New note", "Create note"),
     };
     let reason = name.trim().is_empty().then_some("Type a name first.");
-    let create = kit::Button::primary_when(!page.run_open(), "world-create", label)
+    let create = kit::Button::primary("world-create", label)
+        .key_when("Ctrl+S", root.pages.save.on_page())
         .blocked(reason)
         .on_click(act(cx, |root, campaign, _, _, _| {
             root.app.world_page.create(campaign);
         }));
-    // Each field of the form: Enter creates, Escape cancels.
+    // Enter creates. Escape puts this kind's draft away until the DM opens it again.
     let enter = |cx: &mut Context<SplatRoot>| {
         on_key(cx, |root, campaign, _, _, _| {
             root.app.world_page.create(campaign)
         })
     };
     let escape = |cx: &mut Context<SplatRoot>| {
-        on_key(cx, |root, _, _, _, _| root.app.world_page.cancel_new())
+        on_key(cx, |root, _, _, _, _| root.app.world_page.leave_new())
+    };
+    let cancel = if name.is_empty() && note_type.is_empty() {
+        kit::Button::quiet("world-new-cancel", "Cancel")
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(kit::clicked(cx, |root| root.app.world_page.leave_new()))
+            .into_any_element()
+    } else {
+        let expected = (name.clone(), note_type.clone());
+        super::discard_menu(
+            "world-new-confirm",
+            kit::Button::quiet("world-new-discard", "Discard…")
+                .name("Discard new note…")
+                .density(theme::Density::Read)
+                .line_start(),
+            "Discard this new note?",
+            "Discard new note",
+            cx,
+            move |root| {
+                let page = &mut root.app.world_page;
+                if page.new_kind() == Some(kind)
+                    && page.new_fields() == (expected.0.as_str(), expected.1.as_str())
+                {
+                    page.cancel_new();
+                }
+            },
+        )
+        .into_any_element()
     };
     let focus_name = root.app.world_page.take_focus_new_name();
     let name_field = kit::TextField::new(
@@ -242,14 +269,7 @@ fn new_form(
         kit::h_flex()
             .gap(theme::L)
             .min_h(theme::Density::Read.control())
-            .child(
-                kit::Button::quiet("world-new-cancel", "Cancel")
-                    .density(theme::Density::Read)
-                    .line_start()
-                    .on_click(kit::clicked(cx, |root| {
-                        root.app.world_page.cancel_new();
-                    })),
-            )
+            .child(cancel)
             .when_some(detail, |line, detail| {
                 line.child(kit::secondary_text(detail))
             }),
@@ -262,7 +282,7 @@ fn new_form(
 /// then Save NPC, Reroll and Discard.
 fn card_view(
     card: crate::world::page::CardView,
-    run_open: bool,
+    shortcut: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let act_on = |cx: &mut Context<SplatRoot>, card_act: CardAct| {
@@ -285,7 +305,9 @@ fn card_view(
             on_words(cx, |root, words| {
                 root.app.world_page.set_generated_name(words)
             }),
-            None,
+            Some(on_key(cx, |root, campaign, index, _, _| {
+                root.app.world_page.card_act(CardAct::Save, campaign, index);
+            })),
             |part| act_on(cx, CardAct::Reroll(part)),
         ));
     for (at, source) in card.sources.iter().enumerate() {
@@ -325,11 +347,7 @@ fn card_view(
             ),
         );
     }
-    let save = if run_open {
-        kit::Button::secondary("world-card-save", "Save NPC")
-    } else {
-        kit::Button::primary("world-card-save", "Save NPC")
-    };
+    let save = kit::Button::primary("world-card-save", "Save NPC").key_when("Ctrl+S", shortcut);
     column = column
         .when_some(card.save_path, |column, path| {
             column.child(kit::secondary_text(format!("Will save {path}")))
@@ -608,20 +626,13 @@ fn checks(
         }
         let (previous, current, next) = found.page_starts(page.question_page, ROWS);
         if previous.is_some() || next.is_some() {
-            let actions = [
-                ("world-previous", "Previous", previous),
-                ("world-next", "Next", next),
-            ]
-            .into_iter()
-            .filter_map(|(id, label, target)| {
-                let target = target?;
-                Some(
-                    kit::Button::quiet(id, label).on_click(kit::clicked(cx, move |root| {
-                        root.app.world_page.question_page = target;
-                    })),
-                )
-            });
-            column = column.child(kit::button::line(actions));
+            column = column.child(super::page_actions(
+                super::reader::Host::World,
+                previous,
+                next,
+                cx,
+                |root, target| root.app.world_page.question_page = target,
+            ));
         }
         column = by_page(column, found, current, !resolved, cx);
         return pane("world-questions", footer, column);
@@ -799,7 +810,6 @@ fn unread(
 /// or, when the file changed under the draft, the two versions and the choice.
 fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = theme::colors();
-    let run_open = root.app.world_page.run_open();
     let Some(repair) = root.app.world_page.repair_mut() else {
         return div().into_any_element();
     };
@@ -867,16 +877,11 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
         }
     });
     // One rule for the save row: a draft Save refuses is Invalid, changed or not; after Save
-    // failed on the disk it stays open to try again, but is not primary; an open run owns the
-    // primary action.
+    // failed on the disk it stays open to try again, with secondary emphasis.
     let mut state = DraftState::new(
         DraftOrigin::Saved, // a repair edits a file on disk
         Changed::from(view.dirty),
-        if run_open {
-            Primary::Elsewhere
-        } else {
-            Primary::Draft
-        },
+        Primary::Draft,
     )
     .locks_campaign();
     if let Some(problem) = &view.problem {
@@ -906,6 +911,7 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
         .child(save_row(
             &state,
             SaveFor::Repair,
+            root.pages.save.on_page(),
             save,
             cx.listener(|root: &mut SplatRoot, _, _, cx| {
                 if let Some(repair) = root.app.world_page.repair_mut() {
@@ -942,7 +948,7 @@ pub(super) fn conflict_message(
 
 enum SaveFor {
     Repair,
-    Edit(super::reader::Host),
+    Recovered(super::reader::Host),
 }
 
 /// The save row: the draft's state word, Discard (or a clean form's Cancel), the reason, and
@@ -952,18 +958,19 @@ enum SaveFor {
 fn save_row(
     state: &DraftState<'_>,
     form: SaveFor,
+    shortcut: bool,
     save: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     discard: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let (host, save_words) = match form {
         SaveFor::Repair => (super::reader::Host::World, "Save repaired note"),
-        SaveFor::Edit(host) => (host, "Save changes"),
+        SaveFor::Recovered(host) => (host, "Apply draft"),
     };
     let save = match state.save_weight() {
         SaveWeight::Primary => kit::Button::primary(host.id("world-save"), save_words),
         SaveWeight::Secondary => kit::Button::secondary(host.id("world-save"), save_words),
     }
-    .key("Ctrl+S")
+    .key_when("Ctrl+S", shortcut)
     .blocked(state.save_blocked().map(str::to_owned))
     .on_click(save);
     let mut line = kit::wrapping_row()
@@ -990,7 +997,7 @@ fn save_row(
     let reason = state
         .row_reason()
         .map(|reason| kit::secondary_text(reason.to_owned()));
-    if let SaveFor::Edit(_) = form {
+    if let SaveFor::Recovered(_) = form {
         // Either reader can be narrow. Keep the reminder's line even on a clean form
         // so the first edit moves neither Save nor the note below it.
         return kit::v_flex()
@@ -1028,14 +1035,13 @@ fn compare(mine: &str, theirs: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// The form replaces the reader's value rows. The note text stays below the save row.
-pub(super) fn edit_form(
+/// Show a field conflict or the pending values of a recovered draft. Only the DM can apply it.
+pub(super) fn review_draft(
     root: &mut SplatRoot,
     host: super::reader::Host,
     item: &Item,
     index: &ContentIndex,
     campaign: &Campaign,
-    window: &mut gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = theme::colors();
@@ -1048,8 +1054,8 @@ pub(super) fn edit_form(
         form = form.child(conflict_message(
             conflict.words.clone(),
             (
-                "world-conflict-overwrite".into(),
-                "world-conflict-reload".into(),
+                host.id("world-conflict-overwrite"),
+                host.id("world-conflict-reload"),
             ),
             cx,
             move |root, campaign, index, choice| {
@@ -1083,104 +1089,19 @@ pub(super) fn edit_form(
         }
         return form.into_any_element();
     }
-    use kit::button::EditValue;
-    let picker_key = host.reader(root).picker_view().map(|view| view.key);
-    let status_focus = host.jump(root).field(super::reader::Field::Status, cx);
-    let rows = [
-        ("creature", "Stat block", "Set stat block", view.creature),
-        ("in", "Place", "Set place", Some(view.place)),
-        ("home", "Home base", "Set home base", Some(view.home)),
-        ("part_of", "Part of", "Add to group", Some(view.groups)),
-    ];
-    for (key, label, prompt, shown) in rows {
-        let Some(shown) = shown else { continue };
-        let (value, warning) = match shown {
-            DraftValue::Set(words) => (EditValue::Set(words), None),
-            DraftValue::NotSet => (EditValue::Empty(prompt), None),
-            DraftValue::NotRead { reason, whole } => (
-                EditValue::Blocked {
-                    words: "not read",
-                    reason: reason.clone(),
-                },
-                Some((reason, whole)),
-            ),
-        };
-        form = form.child(kit::button::edit_row(
-            super::reader::change_id(host, key, true),
-            crate::world::model::ValueAct::Draft.name(label),
-            super::reader::value_label(label),
-            value,
-            kit::clicked(cx, move |root| host.reader(root).press_draft_change(key)),
-            window,
-            cx,
-        ));
-        if let Some((reason, whole)) = warning {
-            let path = campaign.path.join(&view.path);
-            form = form.child(
-                div().pb(theme::S).child(
-                    kit::Message::new(kit::Tone::Warning, reason).action(
-                        kit::Button::secondary(
-                            host.id("world-draft-unread-edit"),
-                            "Edit in Obsidian",
-                        )
-                        .density(theme::Density::Read)
-                        .hint(whole)
-                        .on_click(super::reader::edit_in_obsidian(
-                            cx,
-                            host,
-                            campaign.id,
-                            id,
-                            path,
-                        )),
-                    ),
-                ),
-            );
-        }
-        if picker_key == Some(key) {
-            form = form.child(super::reader::picker(
-                root, host, item, index, true, window, cx,
-            ));
-        }
-    }
-    let status = div()
-        .flex_basis(super::reader::VALUE_COLUMN)
-        .flex_grow(1.0)
-        .min_w_0()
-        .track_focus(&status_focus)
-        .child(
-            kit::TextField::new(
-                host.id(("world-draft-status", id.as_u128() as u64)),
-                view.status.clone(),
-            )
-            .placeholder(crate::world::edit::STATUS_HINT)
-            .name("Status")
-            .on_change(on_words(cx, move |root, words| {
-                host.reader(root).set_draft_status(id, words);
-            }))
-            // Escape leaves the field; the form stays open (and Lookup with it).
-            .on_escape(on_key(cx, |root, _, _, window, cx| {
-                window.focus(&root.focus, cx);
-            })),
-        );
-    form = form.child(
-        kit::wrapping_row()
-            .pl(theme::XS)
-            .child(super::reader::value_label("Status"))
-            .gap_y(theme::XS)
-            .mt(theme::XS)
-            .mb(theme::M)
-            .child(status),
-    );
-    // An open Log line of this note waits for the form (ruling Q-t): the row says so in its one
-    // sentence, and Save and Cancel stay open, since either ends the wait.
+    form = form
+        .track_focus(&host.jump(root).field(super::reader::Field::Review, cx))
+        .child(kit::secondary_text("Review your draft before applying it."))
+        .children(view.changes.into_iter().map(|(label, words)| {
+            kit::flex_row()
+                .items_start()
+                .child(super::reader::value_label(label))
+                .child(kit::body_text(words).min_w_0())
+        }));
     let mut state = DraftState::new(
         DraftOrigin::Saved,
         Changed::from(view.save == crate::world::edit::SaveOffer::Save),
-        if view.live {
-            Primary::Elsewhere
-        } else {
-            Primary::Draft
-        },
+        Primary::Draft,
     )
     .locks_campaign()
     .cancels(
@@ -1192,7 +1113,8 @@ pub(super) fn edit_form(
     }
     form.child(save_row(
         &state,
-        SaveFor::Edit(host),
+        SaveFor::Recovered(host),
+        false,
         act::<gpui::ClickEvent>(cx, move |root, campaign, index, _, _| {
             if let Some(at) = index.position(id)
                 && let Some(nav) = host

@@ -30,8 +30,6 @@ pub struct FormView {
     pub reason: Option<&'static str>,
     /// `File: Session 1.md`, once nothing blocks Create.
     pub preview: Option<String>,
-    /// Whether Create is the screen's primary (not while a run is open).
-    pub primary: bool,
     /// Ask for the keyboard in the title (once).
     pub focus_title: bool,
 }
@@ -354,10 +352,6 @@ impl Sessions {
             && !self.folder_missing()
     }
 
-    pub fn gv_open_run(&self) -> bool {
-        self.open_run.is_some()
-    }
-
     /// The header's `New template`.
     pub fn gv_new_template(&mut self) {
         self.templates_list_only = false;
@@ -414,7 +408,6 @@ impl Sessions {
             error: form.error.clone(),
             reason,
             preview,
-            primary: self.open_run.is_none(),
             focus_title,
         })
     }
@@ -436,10 +429,6 @@ impl Sessions {
         if let Some(form) = self.form.take() {
             self.form = self.press_create(form);
         }
-    }
-
-    pub fn gv_form_cancel(&mut self) {
-        self.form = None;
     }
 
     /// The notebook keeps its date in the draft toolbar while the number and
@@ -680,6 +669,16 @@ pub enum RecordControl {
     },
 }
 
+/// The recording choices belong to these sessions, fight and microphone.
+/// A later press cannot approve a switch it did not show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordRequest {
+    pub session: Uuid,
+    pub switch_from: Option<Uuid>,
+    pub fight: Option<Uuid>,
+    input: Option<String>,
+}
+
 /// The record line under the title.
 pub enum RecordLine {
     None,
@@ -698,7 +697,8 @@ pub enum RecordLine {
         words: String,
         tone: crate::design::Tone,
         play_this_one: bool,
-        start_primary: bool,
+        request: RecordRequest,
+        storage: String,
     },
 }
 
@@ -764,16 +764,7 @@ impl Sessions {
 
     /// The record control's state now (`record_control`).
     pub fn gv_record_control(&self, settings: &ProcessingSettings) -> RecordControl {
-        use crate::recording::Health;
-        if self.live.as_ref().is_some_and(|live| {
-            matches!(live.recorder.health(), Health::Stalled | Health::Stopped(_))
-        }) {
-            return RecordControl::None;
-        }
         if let Some(live) = &self.live {
-            if self.live_row_here(live) {
-                return RecordControl::None;
-            }
             let name = if Some(live.session) == self.selected {
                 "Stop recording".to_owned()
             } else {
@@ -805,7 +796,7 @@ impl Sessions {
     }
 
     /// The record line's state now.
-    pub fn gv_record_line(&mut self) -> RecordLine {
+    pub fn gv_record_line(&mut self, settings: &ProcessingSettings) -> RecordLine {
         use crate::recording::Health;
         if let Some(live) = self
             .live
@@ -847,48 +838,116 @@ impl Sessions {
         if self.live.is_some() || !self.confirm_record {
             return RecordLine::None;
         }
-        let note = self.gv_selected_note().cloned();
-        let label = note
-            .as_ref()
-            .map_or_else(String::new, |note| format!("“{}”", note.label()));
+        let Some(request) = self.record_request(settings) else {
+            return RecordLine::None;
+        };
         let today = self.today();
-        let dated = note
-            .as_ref()
-            .and_then(|note| self.dated_before_today(note, &today));
-        let other = if self.selected != self.current() {
-            " This is not the session being played.".to_owned()
+        let Some(note) = self.gv_selected_note() else {
+            return RecordLine::None;
+        };
+        let label = note.label();
+        let dated = self.dated_before_today(note, &today);
+        let other = if let Some(id) = request.switch_from {
+            let active = self.gv_note_of(id).map_or_else(
+                || "the missing session".to_owned(),
+                |note| format!("“{}”", note.label()),
+            );
+            if request.fight.is_some() {
+                format!(
+                    "The fight is in {active}. Record that session or pause the fight before switching to “{label}”."
+                )
+            } else {
+                format!(
+                    "You are playing {active}. Switching to “{label}” moves play and new notes there."
+                )
+            }
         } else {
-            dated
-                .as_ref()
-                .map_or_else(String::new, |words| format!(" {}", words.as_str()))
+            format!(
+                "Record “{label}”.{}",
+                dated
+                    .as_ref()
+                    .map_or_else(String::new, |words| format!(" {}", words.as_str()))
+            )
         };
         let Some(folder) = self.folder.as_ref() else {
             return RecordLine::None;
         };
-        let storage = folder.join(crate::sessions::RECORDINGS);
+        let microphone = request.input.as_deref().unwrap_or("system default");
         RecordLine::Confirm {
             words: format!(
-                "Record {label}.{other} Tell everyone at the table first. Audio goes to Recordings in the session folder ({}). Splat sends nothing until you select Process.",
-                storage.display()
+                "{other} Tell everyone first. Microphone: {microphone}. Audio stays in Recordings until you select Process."
             ),
-            tone: if other.is_empty() {
-                crate::design::Tone::Info
-            } else {
+            storage: folder
+                .join(crate::sessions::RECORDINGS)
+                .display()
+                .to_string(),
+            tone: if request.switch_from.is_some() || dated.is_some() {
                 super::NotTonight::TONE
+            } else {
+                crate::design::Tone::Info
             },
-            play_this_one: dated.is_some() && self.selected == self.current(),
-            start_primary: !self.run_open,
+            play_this_one: dated.is_some()
+                && self.selected == self.current()
+                && request.switch_from.is_none(),
+            request,
         }
     }
 
-    /// The record line's `Start recording`.
-    pub fn gv_start_recording(&mut self, settings: &ProcessingSettings) {
-        self.confirm_record = false;
-        if let Some(session) = self.selected
-            && let Err(error) = self.start_recording(settings, session)
+    pub fn record_request(&self, settings: &ProcessingSettings) -> Option<RecordRequest> {
+        if !self.confirm_record || self.live.is_some() {
+            return None;
+        }
+        let session = self.selected?;
+        let owner = if self.run_open {
+            self.run_destination()
+        } else {
+            self.explicit_play()
+        };
+        Some(RecordRequest {
+            session,
+            switch_from: owner.filter(|id| *id != session),
+            fight: self.open_run_id.filter(|_| self.run_open),
+            input: settings.input().map(str::to_owned),
+        })
+    }
+
+    /// Check the actual owner and recorder again before taking either recording choice.
+    pub fn gv_start_recording(
+        &mut self,
+        settings: &ProcessingSettings,
+        shown: &RecordRequest,
+        session: Uuid,
+    ) {
+        if self.record_request(settings).as_ref() != Some(shown)
+            || (shown.session != session && shown.switch_from != Some(session))
+            || self.gv_note_of(session).is_none()
         {
+            return;
+        }
+        self.confirm_record = false;
+        if let Some(error) = self.record_blocked(settings) {
+            self.say(crate::design::Tone::Error, error, None);
+        } else if let Err(error) = self.start_recording(settings, session) {
             self.say(crate::design::Tone::Error, error, None);
         }
+    }
+
+    /// A retry for another session must go through the same switch as Record.
+    fn record_again(&mut self, settings: &ProcessingSettings, session: Uuid) -> Result<(), String> {
+        if self.live.is_none()
+            && (self.explicit_play().is_some_and(|id| id != session)
+                || self.play_blocked(Some(session)).is_some())
+        {
+            self.select(Some(session));
+            if self.selected != Some(session) {
+                return Err("Finish editing the open note first.".into());
+            }
+            self.view = View::Notes;
+            self.wants_sessions_page = true;
+            self.gv_ask_to_record();
+            return Ok(());
+        }
+        self.start_recording(settings, session)
     }
 
     /// The record line's `Not now`.
@@ -1150,10 +1209,10 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
 
 impl Sessions {
     /// The session banner, or `None` when it has nothing to say.
-    pub fn gv_banner(&self, settings: &ProcessingSettings, run_open: bool) -> Option<Banner> {
+    pub fn gv_banner(&self, settings: &ProcessingSettings) -> Option<Banner> {
         use crate::design::Tone;
         use plain::ChoiceForm as Kind;
-        let primary_owner = self.banner_primary_owner(settings, run_open);
+        let primary_owner = self.banner_primary_owner(settings);
         let stalled = self.stalled_elsewhere();
         if stalled.is_none()
             && self.alerts.iter().all(|alert| self.alert_row_here(alert))
@@ -1189,11 +1248,13 @@ impl Sessions {
                     BannerAct::StalledOpen,
                 ));
             }
-            choices.push(choice(
-                "Stop recording",
-                Kind::Choice,
-                BannerAct::StalledStop,
-            ));
+            if !self.on_page {
+                choices.push(choice(
+                    "Stop recording",
+                    Kind::Choice,
+                    BannerAct::StalledStop,
+                ));
+            }
             messages.push(BannerMessage {
                 tone: Tone::Error,
                 words,
@@ -1459,7 +1520,7 @@ impl Sessions {
             if Some(session) != self.selected {
                 self.select(Some(session));
             }
-            if let Err(error) = self.start_recording(settings, session) {
+            if let Err(error) = self.record_again(settings, session) {
                 self.raise(super::Alert {
                     kind: AlertKind::Stopped,
                     words: format!("The recording did not start again. {error}"),
@@ -1584,6 +1645,19 @@ impl Sessions {
     /// What a view of the note follows: the draft's snapshot (its words, revision and log).
     pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
         Some(self.draft.as_ref()?.body.snapshot())
+    }
+
+    /// Reading the live heading must leave another session's editor and Undo alone.
+    pub fn gv_played_snapshot(&mut self, played: Uuid) -> Option<Snapshot> {
+        if self.gv_explicit_play() != Some(played) {
+            return None;
+        }
+        if self.use_played_draft(played) {
+            return (!self.gv_conflict())
+                .then(|| self.gv_note_snapshot())
+                .flatten();
+        }
+        self.played_plan.as_mut()?.snapshot()
     }
 
     /// A body revision names exactly one draft, whether it is a session or a template.
@@ -1759,6 +1833,7 @@ impl Sessions {
                     body.as_str(),
                     &body.headings(),
                     self.gv_selected_note()?,
+                    self.campaign_name(),
                 )
             }
         };
@@ -1822,11 +1897,6 @@ impl Sessions {
 
     pub fn gv_wants_focus(&self) -> bool {
         self.focus_notes.is_some() || self.refocus_note
-    }
-
-    /// Whether the note had the keyboard in the last frame (the Notes panel's Ctrl+S waits for it).
-    pub fn gv_note_had_focus(&self) -> bool {
-        self.note_had_focus
     }
 
     pub fn gv_note_has_focus(&mut self, focused: bool) {
@@ -1904,7 +1974,7 @@ impl Sessions {
         if self.selected.is_none() {
             return PanelState::NoSession;
         }
-        if self.current().is_none() {
+        if self.current() != self.selected {
             return PanelState::NoCurrent;
         }
         PanelState::Note {
@@ -2243,6 +2313,8 @@ pub(super) struct ComingKey {
 
 /// The plan as the view draws it.
 pub struct PlanView {
+    /// A row number is valid only in the plan that supplied the menu.
+    pub revision: Option<crate::design::memo::Revision>,
     /// `Tonight` or `This session`, and its count.
     pub heading: &'static str,
     pub count: usize,
@@ -2260,7 +2332,7 @@ pub struct PlanView {
     pub scene_link_error: Option<String>,
     /// The Scene field takes the keyboard in this frame.
     pub scene_focus: bool,
-    /// The first primary action is free (no run open, no recording step).
+    /// Recording consent takes priority over a planned fight.
     pub primary_free: bool,
     pub open_run: bool,
     /// The heading's `N scenes`, when the scenes fold or the DM opened them: the count, and
@@ -2300,6 +2372,8 @@ pub enum FightBlockView {
 pub enum PlanAct {
     /// An Add strip kind: Day, Long rest, Short rest, Travel, Event.
     Add(crate::timeline::Kind),
+    /// A reminder in this session's plan, independent of any open Scene field.
+    PlanRest(&'static str),
     /// `Scene`: the Scene field opens.
     OpenScene,
     SceneWords(String),
@@ -2319,9 +2393,9 @@ pub enum PlanAct {
     /// `Continue fight` on the fight played last: its ended run, by its file, goes on.
     ContinueFight(PathBuf),
     DeleteRun(Uuid),
-    RemoveFight(usize, String),
+    RemoveFight(usize, String, Option<crate::design::memo::Revision>),
     EditEncounter(Uuid),
-    RemoveGroup(usize, String),
+    RemoveGroup(usize, String, Option<crate::design::memo::Revision>),
     EditGroup(String),
     ReadGroup(String),
     AddToFight,
@@ -2529,6 +2603,7 @@ impl Sessions {
         }
         debug_assert_eq!(moves.len(), rows.len(), "one order for each row");
         PlanView {
+            revision: self.plan_projection.revision(),
             orders: super::plan_order::orders(&moves),
             heading: if session == self.current() {
                 "Tonight"
@@ -2552,7 +2627,7 @@ impl Sessions {
             scene_field: self.scenes.field.as_ref().map(|field| field.words.clone()),
             scene_link_error: self.scenes.link_error.clone(),
             scene_focus: std::mem::take(&mut self.scenes.focus_now),
-            primary_free: plan.open_run.is_none() && !self.confirm_record,
+            primary_free: !self.confirm_record,
             open_run: plan.open_run.is_some(),
             fold: fold_line.then_some((projection.scene_count, folded)),
             folded,
@@ -3025,14 +3100,13 @@ impl Sessions {
                 if book.unreadable().is_some() {
                     return;
                 }
-                let id = if kind == crate::timeline::Kind::LongRest {
-                    book.add_long_rest(session)
-                } else {
-                    book.add(kind, session)
-                };
+                let id = book.add(kind, session);
                 // The row after the new one comes into view.
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));
                 self.record_plan_add(&id, book);
+            }
+            PlanAct::PlanRest(words) => {
+                self.scene_act(SceneAct::Reminder(words.to_owned()), session);
             }
             PlanAct::OpenScene => self.scenes.open_field(),
             PlanAct::SceneWords(words) => {
@@ -3081,15 +3155,21 @@ impl Sessions {
                 }
             }
             PlanAct::Move(plan_move) => self.move_plan_row(book, plan_move),
-            PlanAct::RemoveFight(position, name) => {
+            PlanAct::RemoveFight(position, name, revision) => {
                 let projection = self.plan_projection(book, session, plan, index);
-                self.remove_planned_fight((position, name), book, &projection.planned);
+                if revision == self.plan_projection.revision() {
+                    self.remove_planned_fight((position, name), &projection.planned);
+                } else {
+                    self.link_fault(&name, crate::sessions::ActFault::LineChanged, false);
+                }
             }
             PlanAct::EditEncounter(id) => self.wants_edit_encounter = Some(id),
-            PlanAct::RemoveGroup(position, name) => {
+            PlanAct::RemoveGroup(position, name, revision) => {
                 let projection = self.plan_projection(book, session, plan, index);
-                if let Some(row) = projection.planned_groups.get(position) {
-                    self.remove_planned_group(name, row, &plan.targets, book);
+                if revision != self.plan_projection.revision() {
+                    self.link_fault(&name, crate::sessions::ActFault::LineChanged, false);
+                } else if let Some(row) = projection.planned_groups.get(position) {
+                    self.remove_planned_group(name, row, &plan.targets);
                 }
             }
             PlanAct::EditGroup(path) => {
@@ -3224,7 +3304,6 @@ pub struct MarkerRow {
 pub enum RecordingAct {
     ProcessAgain,
     Delete,
-    Stop,
     RecordAgain,
     ChooseInput,
     CheckInput,
@@ -3331,7 +3410,7 @@ impl Sessions {
             self.end_notice();
         }
         let c = crate::design::colors();
-        let banner_primary = self.banner_has_primary(settings, self.run_open);
+        let banner_primary = self.banner_has_primary(settings);
         let recordings = &self.recordings;
         let recovery = self.recording_recovery_row();
         let destination_at = recordings.iter().position(|recording| {
@@ -3478,7 +3557,7 @@ impl Sessions {
                     if missing_input && record_again_here {
                         actions.push(RecordingChoice {
                             words: "Choose an input",
-                            kind: if primary && !self.run_open {
+                            kind: if primary {
                                 Kind::Primary
                             } else {
                                 Kind::Choice
@@ -3492,7 +3571,7 @@ impl Sessions {
                         let busy = self.live.is_some() || self.job.is_some();
                         actions.push(RecordingChoice {
                             words: "Record again",
-                            kind: if primary && !self.run_open && !missing_input && !busy {
+                            kind: if primary && !missing_input && !busy {
                                 Kind::Primary
                             } else {
                                 Kind::Choice
@@ -3506,17 +3585,10 @@ impl Sessions {
                     }
                 }
                 if live {
-                    actions.push(RecordingChoice {
-                        words: "Stop recording",
-                        kind: Kind::Choice,
-                        blocked: None,
-                        hover: None,
-                        act: RecordingAct::Stop,
-                    });
                     if stalled && record_again_here {
                         actions.push(RecordingChoice {
                             words: "Record again",
-                            kind: if self.run_open || !primary {
+                            kind: if !primary {
                                 Kind::Choice
                             } else {
                                 Kind::Primary
@@ -3547,8 +3619,7 @@ impl Sessions {
                     } else {
                         "Process"
                     };
-                    let quiet = self.run_open
-                        || !primary
+                    let quiet = !primary
                         || stalled
                         || stopped_by_itself
                         || reason.is_some();
@@ -3686,7 +3757,6 @@ impl Sessions {
             RecordingAct::Delete => {
                 self.confirm_delete = Some(crate::sessions::RecordingShown::of(&recording.path));
             }
-            RecordingAct::Stop => self.gv_stop_recording(ctx),
             RecordingAct::RecordAgain => {
                 if let Some(session) = session {
                     let stalled = self.live.as_ref().is_some_and(|live| {
@@ -3700,7 +3770,7 @@ impl Sessions {
                     if stalled {
                         self.gv_stop_recording(ctx);
                     }
-                    if let Err(error) = self.start_recording(settings, session) {
+                    if let Err(error) = self.record_again(settings, session) {
                         self.say(crate::design::Tone::Error, error, None);
                     }
                 }
@@ -3999,9 +4069,14 @@ impl Sessions {
     pub fn gv_choose_template(&mut self, name: &str) {
         self.templates_list_only = false;
         self.select_template(name);
+        self.leave_template_name();
+    }
+
+    pub fn leave_template_name(&mut self) {
         if let Some(name) = self.new_template.take().filter(|name| !name.is_empty()) {
             self.other_template = Some(name);
         }
+        self.template_error = None;
     }
 
     /// The shown template, choosing the first when none is.

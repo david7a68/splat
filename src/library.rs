@@ -347,7 +347,6 @@ pub struct Library {
     error: Option<PageError>,
     form: Form,
     package: Packages,
-    pub run_open: bool,
     pub open_world_npc: Option<Uuid>,
     /// `Open in World` or `Open in Encounters`: the app opens the entry there, once.
     pub open_elsewhere: Option<model::OpenElsewhere>,

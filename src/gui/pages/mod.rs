@@ -25,6 +25,7 @@ pub mod lookup;
 pub mod party;
 pub mod reader;
 pub mod run;
+pub(super) mod save;
 pub mod screen;
 pub mod sessions;
 pub mod settings;
@@ -39,6 +40,8 @@ pub mod world;
     reason = "each page keeps its GPUI state here; some fields wait for their page"
 )]
 pub struct States {
+    /// The same keyboard owner for a form's hint and the key press.
+    pub(crate) save: save::Focus,
     pub(crate) slash_npcs: crate::gui::links::NpcDrafts,
     pub campaigns: campaigns::State,
     pub encounters: encounters::State,
@@ -101,6 +104,7 @@ pub(crate) fn render_page(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    root.pages.encounters.begin_frame();
     match root.app.page {
         Page::Screen => screen::render(root, window, cx),
         Page::Run => run::render(root, window, cx),
@@ -155,7 +159,7 @@ pub(crate) fn keys(
 }
 
 /// Ctrl+S on the page shown (the root's one owner, `SplatRoot::save`, calls it after the Notes
-/// panel and Lookup's edit form had their turn): each area's `save_key` saves exactly what its own Save would
+/// panel and Lookup had their turn): each area's `save_key` saves exactly what its own Save would
 /// (`DraftState::can_save`). A page that needs a
 /// campaign saves nothing while none is open (it shows the no-campaign state).
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {

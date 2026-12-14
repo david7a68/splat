@@ -31,7 +31,7 @@ enum Kind {
     Destructive,
 }
 
-/// One accent per window. The shell can reserve it before any button draws.
+/// One accent per window. A dialog can reserve it before any button draws.
 /// In a modal the page is inert, including the strip.
 #[derive(Default)]
 pub(super) enum Primary {
@@ -63,6 +63,7 @@ impl Primary {
 pub struct Button {
     id: ElementId,
     label: SharedString,
+    reserve_label: Option<SharedString>,
     name: Option<SharedString>,
     kind: Kind,
     icon: Option<&'static str>,
@@ -70,7 +71,7 @@ pub struct Button {
     blocked: Option<SharedString>,
     hint: Option<SharedString>,
     height: Pixels,
-    key: Option<SharedString>,
+    key: Option<(SharedString, bool)>,
     key_before: Option<(SharedString, bool)>,
     selected: bool,
     plain: bool,
@@ -92,6 +93,7 @@ impl Button {
         Self {
             id: id.into(),
             label: label.into(),
+            reserve_label: None,
             name: None,
             kind,
             icon: None,
@@ -120,7 +122,7 @@ impl Button {
 
     /// Whether it shows a key after its words (`key`).
     pub(super) fn has_key(&self) -> bool {
-        self.key.is_some()
+        matches!(self.key, Some((_, true)))
     }
 
     /// A part that takes no room, laid over the button: an absolute element that tells the
@@ -150,12 +152,6 @@ impl Button {
     /// The one main action of a view: accent fill, `Heading` words.
     pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::new(Kind::Primary, id, label)
-    }
-
-    /// Reserve the foreground action while composing the window, before layout.
-    pub(crate) fn reserve(self, window: &Window, cx: &mut App) -> Self {
-        super::layer::of(window, cx).primary = Primary::Reserved(self.id.clone());
-        self
     }
 
     /// Any other action: a field-border edge, `Strong` words.
@@ -206,6 +202,8 @@ impl Button {
     properties! {
         /// The accessible name, when it says more than the words.
         name(text),
+        /// Keep room for a longer label after a press, so adjacent buttons stay in place.
+        reserve_label(text),
         /// Disabled with a reason on hover and keyboard focus. `None` leaves it enabled.
         blocked(reason),
         /// Words on hover that say more than the label.
@@ -219,8 +217,14 @@ impl Button {
     }
 
     /// The key that also presses it, shown after the words (`Ctrl+S`).
-    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
-        self.key = Some(key.into());
+    pub fn key(self, key: impl Into<SharedString>) -> Self {
+        self.key_when(key, true)
+    }
+
+    /// A shortcut whose owner follows the keyboard. Keep the button in place
+    /// while another control owns the key, including between press and release.
+    pub fn key_when(mut self, key: impl Into<SharedString>, shown: bool) -> Self {
+        self.key = Some((key.into(), shown));
         self
     }
 
@@ -275,10 +279,15 @@ impl Button {
 
     /// Its frame's width: its padding, its icon's slot and its words, at least its height.
     pub fn width(&self, window: &gpui::Window) -> Pixels {
-        let key = self.key.as_ref().map_or(px(0.), |key| {
+        let key = self.key.as_ref().map_or(px(0.), |(key, _)| {
             Self::key_room(super::measure::width(window, Type::Small, key))
         });
-        self.measured_width(super::measure::width(window, self.font(), &self.label) + key)
+        let width = |words| super::measure::width(window, self.font(), words);
+        let mut words = width(&self.label);
+        if let Some(reserve) = &self.reserve_label {
+            words = words.max(width(reserve));
+        }
+        self.measured_width(words + key)
     }
 
     /// Its frame's width with words `words` wide in its font (measured before, and kept:
@@ -455,6 +464,10 @@ impl RenderOnce for Button {
             .aria_label(name);
         if self.full_width {
             button = button.w_full().ml(px(0.0));
+        } else if self.reserve_label.is_some() {
+            button = button
+                .w(self.width(window) + HAIRLINE_WIDTH * 2.0)
+                .justify_center();
         }
         if let Some(edge) = look.edge {
             button = button.border(HAIRLINE_WIDTH).border_color(edge);
@@ -500,7 +513,7 @@ impl RenderOnce for Button {
                     .child(SharedString::new_static(icon)),
             );
         }
-        if let Some(key) = self.key.clone() {
+        if let Some((key, visible)) = self.key.clone() {
             // On the accent fill the key takes the words' colour, a little lighter, so it reads
             // (faint on the accent did not); elsewhere it is faint.
             let key_color = if self.kind == Kind::Primary && enabled && !self.selected {
@@ -508,9 +521,13 @@ impl RenderOnce for Button {
             } else {
                 c.faint
             };
-            let shown = div().pl(S).ty(Type::Small).text_color(key_color);
+            let shown = div()
+                .pl(S)
+                .ty(Type::Small)
+                .text_color(key_color)
+                .when(!visible, |hint| hint.invisible());
             #[cfg(test)]
-            let shown = super::shown_text(shown, &key);
+            let shown = shown.when(visible, |hint| super::shown_text(hint, &key));
             button = button.child(shown.child(key));
         }
         let truncated = cut.is_some_and(|cut| *cut.read(cx));
@@ -682,7 +699,7 @@ pub struct IconButton {
     name: SharedString,
     hint: Option<SharedString>,
     on: Option<bool>,
-    disabled: bool,
+    blocked: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
@@ -698,15 +715,14 @@ impl IconButton {
             name: name.into(),
             hint: None,
             on: None,
-            disabled: false,
+            blocked: None,
             on_click: None,
         }
     }
 
     properties! {
-        /// Shown but not pressable (a stepper's − at its lowest value): drawn at the disabled
-        /// opacity, its press ignored. Its hover words stay.
-        disabled(bool),
+        /// A blocked icon explains why it cannot act, just like a button with words.
+        blocked(reason),
         /// Hover words that say more than the name (its key).
         hint(text),
     }
@@ -740,19 +756,17 @@ impl RenderOnce for IconButton {
             .when(on, |s| s.bg(c.selected))
             .role(gpui::Role::Button)
             .aria_label(self.name.clone())
-            .tooltip(tip(hint))
             .child(SharedString::new_static(self.icon));
-        let mut button = super::focus::tab_stop(button, &keyboard, Ring::Border, window, cx);
-        if self.disabled {
-            button = button.opacity(DISABLED_OPACITY);
-        } else {
-            button = button
+        let button = action(button, keyboard, self.blocked, window, cx, |button| {
+            let mut button = button
+                .tooltip(tip(hint))
                 .cursor_pointer()
                 .hover(|s| s.bg(c.hover).text_color(c.text));
             if let Some(on_click) = self.on_click {
                 button = button.on_click(move |event, window, cx| on_click(event, window, cx));
             }
-        }
+            button
+        });
         let button = target(button, self.name.clone());
         target(button, element_name(&self.id))
     }

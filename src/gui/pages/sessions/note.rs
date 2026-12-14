@@ -26,7 +26,7 @@ pub(crate) struct State {
     held_missing: Option<Uuid>,
     /// Words typed while no control has the keyboard (`keys`): the root's interceptor.
     typed_keys: Option<gpui::Subscription>,
-    /// The session note was drawn in the page. Ctrl+E outside an editor acts only here.
+    /// The session note was drawn on the page. Only then can its Source button act.
     pub(super) page_visible: bool,
     previews: Memo<Revision, PreviewRows>,
     /// Open once for each outside version. Typing closes the comparison so we
@@ -280,7 +280,7 @@ pub(super) fn handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle
         .cloned()
 }
 
-/// The page's editor of the open note, if it was drawn (the outline's caret, Ctrl+E).
+/// The page's editor of the open note (the outline's caret and the Source button).
 pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
     handle(root, NoteView::Page)
 }
@@ -504,7 +504,7 @@ fn drawn_editor(
                     window,
                     cx,
                 ),
-                NoteView::Page | NoteView::Left => kit::NoteHandle::whole_source(window, cx),
+                NoteView::Page | NoteView::Left => kit::NoteHandle::new("", window, cx),
             }
         })
         .clone();
@@ -535,8 +535,8 @@ fn drawn_editor(
     if let Some(caret) = root.app.sessions.gv_take_caret_to_show(&view) {
         handle.set_caret(caret, window, cx);
     }
-    // The page resets this before drawing both editors. Either one can own
-    // Ctrl+S. On other pages the Notes panel is the only editor of this note.
+    // When an action temporarily takes the keyboard, the page can return it
+    // to the note. On other pages only the Notes panel draws this editor.
     let focused = handle.focused(window, cx);
     if focused || in_panel {
         root.app.sessions.gv_note_has_focus(focused);
@@ -675,8 +675,8 @@ pub(crate) fn follow_link(
     })
 }
 
-/// Ctrl+E on the page, or Source below the draft. No change to the draft.
-pub(crate) fn toggle_note_source(root: &mut SplatRoot, window: &mut Window, cx: &mut App) {
+/// Source below the draft. No change to the draft.
+pub(super) fn toggle_note_source(root: &mut SplatRoot, window: &mut Window, cx: &mut App) {
     if root.pages.sessions.note.page_visible
         && let Some(editor) = page_editor(root)
     {

@@ -1,7 +1,7 @@
 //! The run's keys: one table ([`KEYS`]) that both the dispatch here and the Keys panel read, so
 //! a key cannot exist without its row.
 //!
-//! Single letters work wherever no text field has the keyboard, beside Lookup or Notes too, and
+//! Single letters work inside the run when no text field has the keyboard, and
 //! in Amount, which takes only an amount's characters. Beside Notes, words typed with nothing
 //! focused, and letters in Amount, are the note's. Enter and Shift+Enter in Amount are the
 //! dock's (`dock::amount_keys`), from the same table. Every run key listener passes one gate
@@ -47,10 +47,10 @@ kit::key_table::actions! {
     }
 }
 
-/// The run's keys as the Keys panel shows them (`gui::keys`), with the app's keys above them.
+/// The run's keys as the Keys panel shows them (`gui::keys`), before the app's keys.
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {
     vec![kit::key_table::Section::new("On the run", KEYS).note(
-        "Letters work while no field but the amount has the keyboard, beside Lookup too. With Notes open, words typed with nothing focused go to Notes.",
+        "Use letters in the roster or Amount. When Notes is open, typing in the page goes to Notes.",
     )]
 }
 
@@ -63,7 +63,7 @@ struct Place {
     in_amount: bool,
     /// The page area has it: nothing is focused.
     at_page: bool,
-    /// Outside the run's page area (beside it, in Lookup): only letters and Ctrl keys.
+    /// Outside the run's page area (beside it, in Lookup): only explicit Ctrl shortcuts.
     beside: bool,
 }
 
@@ -91,7 +91,7 @@ pub(crate) enum KeySource {
     Beside,
 }
 
-/// The page hears its own keys. The root hears keys from beside it (such as N in Lookup),
+/// The page hears its own keys. The root hears keys from beside it (such as Ctrl+G in Lookup),
 /// but only while the Run is shown and the keyboard is outside the page area.
 pub(crate) fn key_listener(
     cx: &mut Context<SplatRoot>,
@@ -177,8 +177,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     // Ctrl keys a text field does not use: the run's wherever the keyboard is.
     match action {
         RunKey::AddToFight if !ended => {
-            run.panel = Panel::Groups;
-            run.close_lookup = true;
+            run.show_arrivals();
             return Took::Yes;
         }
         RunKey::RollNpcs if setup => {
@@ -190,20 +189,12 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     // Another field's keys are its own. Beside Notes, words typed with nothing focused and
     // letters in Amount are the note's.
     let note_takes = run.notes_open && (place.at_page || place.in_amount);
-    if place.typing {
+    // A focused control outside the fight must never forward ordinary typing,
+    // navigation or its own Undo command to the roster.
+    if place.typing || place.beside {
         return Took::No;
     }
-    // Ctrl+Z is the run's only on its page, which claims it while the run runs (`page_keys`).
-    // Beside it (Lookup), the key is the Undo of the scope the keyboard is in (`kit::undo_key`).
-    if place.beside && matches!(action, RunKey::Undo | RunKey::Redo) && key == "z" {
-        return Took::No;
-    }
-    // Outside the page area only letters and Ctrl keys: arrows, Enter, Space, Escape and digits
-    // are the panel's own there.
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
-    if place.beside && !letter {
-        return Took::No;
-    }
     if letter && note_takes {
         return Took::No;
     }

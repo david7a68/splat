@@ -21,7 +21,9 @@
 //! the list was drawn for (`history::Exact`), and a note is made only after the draft took the
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
-use super::super::link_source::{BEST, Made, MadeFile, NewImage, NoteKey, NoteLink, NoteLinks};
+use super::super::link_source::{
+    BEST, Made, MadeFile, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction,
+};
 use super::{Key, NoteState, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::kit::tooltip;
@@ -431,8 +433,12 @@ enum MadeStage {
 }
 
 impl Links {
-    pub(super) fn has_results(&self) -> bool {
-        !self.made.is_empty() || self.refused.is_some()
+    fn discarded_npc(&self, cx: &App) -> Option<Rc<Generated>> {
+        self.view.as_ref()?.read(cx).links.as_ref()?.discarded_npc()
+    }
+
+    pub(super) fn has_results(&self, cx: &App) -> bool {
+        !self.made.is_empty() || self.refused.is_some() || self.discarded_npc(cx).is_some()
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -696,10 +702,8 @@ impl NoteState {
                 .view
                 .as_ref()
                 .and_then(|view| view.read(cx).held_npc())
-                .and_then(|current| {
-                    *card = current;
-                    model.read(&open.range).cloned()
-                }),
+                .filter(|current| Rc::ptr_eq(current, card))
+                .and_then(|_| model.read(&open.range).cloned()),
             Stage::Storyline | Stage::Npc(Err(_)) => model.read(&open.range).cloned(),
             Stage::Link | Stage::Command(_) => model.typed_range(&open.range).filter(|range| {
                 model.selection().is_some_and(|selection| {
@@ -785,7 +789,7 @@ impl NoteState {
                         Some(card) => Ok(card),
                         None => links.roll_npc().map(|npc| {
                             let card = Rc::new(RefCell::new(npc));
-                            links.keep_npc(Some(card.clone()));
+                            links.npc_action(NpcAction::Rolled(card.clone()));
                             card
                         }),
                     };
@@ -878,7 +882,7 @@ impl NoteState {
         match links.make(&new, cx) {
             Ok(made) => {
                 if matches!(new.made, Made::Npc(_)) {
-                    links.keep_npc(None);
+                    links.npc_action(NpcAction::Saved);
                 }
                 // The result keeps its one edit: where the link went, and the words it replaced.
                 let model = self.note.read();
@@ -999,37 +1003,46 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.insert_with(window, cx, |links, shown, context| {
-            links.link(key, shown, context)
+        self.dm(window, cx, |_, _, _| ());
+        let model = self.note.read();
+        let (place, shown) = if let Some(Chosen { range, shown, .. }) = chosen(model) {
+            (
+                InsertPlace {
+                    range,
+                    before: "",
+                    then: "",
+                },
+                Some(shown),
+            )
+        } else {
+            (model.insert_place(), None)
+        };
+        self.insert_with(place, window, cx, |links, context| {
+            links.link(key, shown.as_deref(), context)
         })
     }
 
-    /// `insert_link`, with the link `write` gives for the words shown and the place.
+    /// Insert the link `write` gives for the place the DM chose.
     fn insert_with(
         &mut self,
+        place: InsertPlace,
         window: &mut Window,
         cx: &mut Context<Self>,
-        write: impl FnOnce(&NoteLinks, Option<&str>, LinkContext) -> Result<NoteLink, String>,
+        write: impl FnOnce(&NoteLinks, LinkContext) -> Result<NoteLink, String>,
     ) -> Result<(), String> {
         let links = self
             .links_source(cx)
             .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
-        // The model takes the text area before the place is read.
-        self.dm(window, cx, |_, _, _| ());
         let model = self.note.read();
-        // One place for every drop and insert (`insert_place`); selected words on one line are
-        // also the link's words, and the link takes their place exactly (`chosen`).
-        let (range, shown, (before, then)) = match chosen(model) {
-            Some(Chosen { range, shown, .. }) => (range, Some(shown), ("", "")),
-            None => {
-                let place = model.insert_place();
-                (place.range, None, (place.before, place.then))
-            }
-        };
+        let InsertPlace {
+            range,
+            before,
+            then,
+        } = place;
         let context = model.link_context_for(&range).ok_or_else(|| {
             "No link can go here: it is code, a comment or the front matter.".to_owned()
         })?;
-        let link = write(&links, shown.as_deref(), context)?;
+        let link = write(&links, context)?;
         let written = format!("{before}{}{then}", link.text());
         if self.write_exact(range, &written, LinkEdit::Insert, window, cx) {
             Ok(())
@@ -1039,19 +1052,20 @@ impl NoteState {
     }
 
     /// An entry dragged from a list (Library, Lookup) and dropped on the note
-    /// (`kit::drag::Entry`): the link to that file (`LinkSource::entry_link`), placed as
-    /// `insert_link` places one, as one step that Ctrl+Z takes back; the note takes the
+    /// (`kit::drag::Entry`): the link to that file (`LinkSource::entry_link`), placed
+    /// at the pointer, as one step that Ctrl+Z takes back; the note takes the
     /// keyboard, so the next key is the note's. Why no link went in goes on the notice line
     /// (`refused`).
     pub(super) fn drop_entry(
         &mut self,
         entry: &crate::lookup::EntryFile,
+        place: InsertPlace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.links_state.refused = None;
-        let written = self.insert_with(window, cx, |links, shown, context| {
-            links.entry_link(entry, shown, context)
+        let written = self.insert_with(place, window, cx, |links, context| {
+            links.entry_link(entry, None, context)
         });
         match written {
             Ok(()) => self.keyboard_to_note(window, cx),
@@ -1148,7 +1162,7 @@ impl NoteState {
         cx.notify();
     }
 
-    /// Images the DM pasted or dropped: each saved for this note (`LinkSource::attach`), then
+    /// Images the DM pasted: each saved for this note (`LinkSource::attach`), then
     /// all embedded over the selected words, else at the caret, else at the end of what this
     /// view shows (`NoteModel::insert_place`), parted by the block's joiner
     /// (`NoteModel::joiner`), as ONE edit of the model: one step of Ctrl+Z, and each saved
@@ -1167,7 +1181,7 @@ impl NoteState {
         self.attach_at(self.note.read().insert_place(), images, window, cx);
     }
 
-    fn attach_at(
+    pub(super) fn attach_at(
         &mut self,
         place: InsertPlace,
         images: Vec<NewImage>,
@@ -1289,6 +1303,34 @@ impl NoteState {
         if let Some(card) = self.links_card(cx) {
             self.links_make(Made::Npc(card.borrow().clone()), window, cx);
         }
+    }
+
+    /// Restore only the card this button named. A future Save uses the current
+    /// caret. Undo never writes a note or replaces a selection.
+    fn links_undo_discard(
+        &mut self,
+        snapshot: Rc<Generated>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(card) = self
+            .links_source(cx)
+            .and_then(|links| links.npc_action(NpcAction::UndoDiscard(snapshot)))
+        else {
+            return;
+        };
+        let place = self.dm(window, cx, |model, _, _| {
+            model.open();
+            let at = model.selection()?.head;
+            let context = model.link_context_for(&(at.get()..at.get()))?;
+            Some((model.stamp(at..at), context))
+        });
+        self.keyboard_to_note(window, cx);
+        if let Some((range, context)) = place {
+            self.links_open(Stage::Npc(Ok(card)), range, context, cx);
+        }
+        // The draft stays available through /gen if the caret is in code.
+        cx.notify();
     }
 
     /// `Reroll all`: a new NPC, and `Undo reroll all` for the one it replaced.
@@ -1482,12 +1524,33 @@ pub(super) fn made_lines(
             .view
             .as_ref()
             .is_some_and(|view| view.read(cx).held_npc().is_some());
-    if lines.is_empty() && links.refused.is_none() && !resume {
+    let discarded = links.discarded_npc(cx);
+    if lines.is_empty() && links.refused.is_none() && !resume && discarded.is_none() {
         return None;
     }
     let scope = kit::UndoScope::new(id.clone());
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
-    let mut column = crate::gui::kit::v_flex().gap(XS).pt(XS);
+    // A message centres its 28 px actions on the words. Give their top
+    // edges room to clear the editor and any result on the previous line.
+    let mut column = crate::gui::kit::v_flex().gap(S).pt(S);
+    if let Some(card) = discarded {
+        let name = card.name.trim();
+        let name = if name.is_empty() { "NPC" } else { name };
+        let label = UndoStep::of(Verb::Discard, name).label();
+        let state = state.clone();
+        let button = kit::Button::quiet(child("npc-undo-discard".into()), label)
+            .density(theme::Density::Read)
+            .line_start();
+        column = column.child(
+            kit::Message::new(kit::Tone::Info, format!("{name} draft discarded.")).action(
+                kit::Undo::new(&scope, None, button, move |window, cx| {
+                    state.update(cx, |state, cx| {
+                        state.links_undo_discard(card.clone(), window, cx)
+                    });
+                }),
+            ),
+        );
+    }
     if resume {
         column = column.child(kit::text(
             Type::Small,
@@ -1753,10 +1816,10 @@ pub(super) fn layer(
                                     .density(theme::Density::Read)
                                     .on_click(move |_, window, cx| {
                                         discards.update(cx, |state, cx| {
-                                            if state.links_card(cx).is_some()
+                                            if let Some(card) = state.links_card(cx)
                                                 && let Some(links) = state.links_source(cx)
                                             {
-                                                links.keep_npc(None);
+                                                links.npc_action(NpcAction::Discard(card));
                                             }
                                             state.links_dismiss(window, cx);
                                         });

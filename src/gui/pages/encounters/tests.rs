@@ -598,6 +598,28 @@ fn history_opens_a_run_in_place() {
     ready(&mut narrow);
     let other = unread_run(&mut narrow);
     missing_run(&mut narrow, &other, "Show file", "960x640");
+    let note = narrow.campaign().path.join("Encounters/Goblin Crossing.md");
+    let before = std::fs::read(&note).unwrap();
+    narrow.click_starting("History ");
+    narrow.click("More actions for Goblin Crossing");
+    narrow.expect_unclipped("Keep in Ready…");
+    narrow.capture("encounter-history__05-keep-ready__960x640");
+    narrow.click("Keep in Ready…");
+    assert_eq!(
+        narrow
+            .read_app(|app| app.encounters.draft_name())
+            .as_deref(),
+        Some("Goblin Crossing")
+    );
+    assert!(narrow.encounter_dirty());
+    assert_eq!(std::fs::read(&note).unwrap(), before, "review before Save");
+    narrow.click_through(&["Save encounter", "id:encounter-back"]);
+    narrow.click("Ready to run 2");
+    narrow.expect_unclipped("Open Goblin Crossing");
+    narrow.click_starting("History ");
+    narrow.click("More actions for Goblin Crossing");
+    narrow.expect_no_target("Keep in Ready…", "already in Ready");
+    narrow.expect_unclipped("Edit");
 }
 
 /// A sync tool removes the file after the row is drawn. Restoration alone never opens it.
@@ -771,11 +793,39 @@ fn a_new_encounter_is_built_saved_and_removed() {
     // Enter adds the best match as typed, and the search keeps the keyboard.
     shell.click("Find a creature or party member");
     shell.press("enter");
+    let last = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let roster = root
+                .app
+                .encounters
+                .roster_view(&root.ctx, &root.app.party, false)
+                .unwrap();
+            let row = roster.rows.last().unwrap();
+            (roster.count, row.name.clone(), row.count)
+        })
+    };
+    let (participants, wolf, count) = last(&mut shell);
+    assert_eq!(
+        (participants, count, roster_len(&mut shell)),
+        (before + 2, 2, before + 1),
+        "Enter adds the best match to its last unchanged row"
+    );
+    assert!(shown(&mut shell, &format!("Added {wolf}. Count is now 2.")));
+    shell.capture("encounter-build__03c-added-again__1200x800");
+    shell.click(&format!("Undo add {wolf}"));
+    assert_eq!(last(&mut shell), (before + 1, wolf.clone(), 1));
+    shell.right_click(&add);
+    shell.expect_unclipped("Add as a separate row");
+    shell.click("Add as a separate row");
     assert_eq!(
         roster_len(&mut shell),
         before + 2,
-        "Enter adds the best match"
+        "the same creature can start a separate row"
     );
+    assert_eq!(last(&mut shell), (before + 2, wolf, 1));
+    // A right-click selects its row. Start a fresh search with no active result.
+    shell.click("id:encounter-search-clear");
+    shell.type_in("Find a creature or party member", "wolf");
     // Down from the search goes into the results (`kit::Keys`), and the active result shows its
     // mark while the search keeps the keyboard; Enter adds the active result, not the best
     // match. Shift+F10 opens the active result's menu, and a right-click on another result
@@ -1802,7 +1852,7 @@ fn the_editors_at_the_smallest_window() {
         "the opened form’s first field {field:?} is whole in the roster’s view {view:?}"
     );
     // A creature's row has a Count, as a group's member has. Its +
-    // makes the row bring two, and the title says so.
+    // makes the row bring two. Count says it once, beside the title.
     let count = |shell: &mut Shell| {
         shell.update(|root, _, _| {
             let ctx = root.ctx.clone();
@@ -1818,11 +1868,7 @@ fn the_editors_at_the_smallest_window() {
     shell.click(&format!("id:roster-count:{key}-more"));
     let (two, counted) = count(&mut shell);
     assert_eq!(two, 2, "+ counts the row twice");
-    assert_eq!(
-        counted,
-        title.replacen(". ", ". 2 × ", 1),
-        "the row's title"
-    );
+    assert_eq!(counted, title, "the title does not repeat the Count field");
     shell.capture("encounter-build__09b-roster-count__960x640");
     // The roster's scroll is its draft's: another long encounter, B, opens at its top, and
     // typing in it moves nothing. B is A saved and copied under its own id and name.
@@ -2035,6 +2081,13 @@ fn the_editors_at_the_smallest_window() {
         shell.read_app(|app| app.encounters.group_members().unwrap().last().unwrap().1),
         20
     );
+    shell.right_click("Add Adult Black Dragon");
+    shell.expect_unclipped("Add as a separate row");
+    shell.capture("encounter-groups__02b-separate-row__960x640");
+    shell.click("Add as a separate row");
+    let members = shell.read_app(|app| app.encounters.group_members().unwrap());
+    assert_eq!(members[members.len() - 2].1, 20);
+    assert_eq!(members.last().unwrap().1, 1);
 
     // In a wide editor a result's cells as drawn fit beside its Add: a large HP widens its
     // cell, and the AC after it stays inside the facts, before Add, as does the package after
@@ -3467,27 +3520,13 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
         .replace("| Armor Class | 13 |", "| Armor Class | None |");
     std::fs::write(&package, wolf).unwrap();
     ready(&mut shell);
-    open_encounter(&mut shell, "");
-    let menus: Vec<String> = {
-        shell.settle();
-        crate::gui::kit::probe::names()
-            .into_iter()
-            .filter(|name| name.starts_with("id:roster-menu:") && name.ends_with("-button"))
-            .collect()
-    };
+    open_encounter(&mut shell, "Shrine of Cinders");
     let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
     let notes = walk_md(&campaign).len();
-    let mut opened = false;
-    for menu in menus {
-        shell.click(&menu);
-        if shell.has_target("Make it yours") {
-            shell.click("Make it yours");
-            opened = true;
-            break;
-        }
-        shell.press("escape");
-    }
-    assert!(opened, "a creature row offers Make it yours");
+    let menu = "id:roster-menu:actor_cultist_2-button";
+    shell.click(menu);
+    shell.expect_unclipped("Make it yours");
+    shell.click("Make it yours");
     assert!(shell.read(|root| root.app.encounters.creature_open()));
     assert_eq!(
         walk_md(&campaign).len(),
@@ -3521,12 +3560,91 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
             .map(|view| (view.hp, view.dirty))
     });
     assert_eq!(dirty, Some(("77".to_owned(), true)));
+    // Lookup can still drop the original while the finder shows a pending copy.
+    let before = roster_len(&mut shell);
+    shell.update_and_notify(|root| {
+        let package = root
+            .app
+            .campaigns
+            .modules()
+            .iter()
+            .find(|module| module.name == crate::fixtures::MODULE)
+            .unwrap();
+        let cultist = crate::lookup::EntryFile {
+            folder: crate::lookup::Folder::Package(package.id),
+            path: "Creatures/Ember Cultist.md".to_owned(),
+            id: crate::fixtures::module_entry_id("ember_cultist"),
+            heading: None,
+        };
+        assert!(root.app.encounters.add_dropped(Roster::Encounter, &cultist));
+    });
+    assert_eq!(roster_len(&mut shell), before + 1);
+    shell.click("Undo add Ember Cultist");
+    assert_eq!(roster_len(&mut shell), before);
+    // A duplicate has identical slot keys. Only the original owns this discard.
+    let undo = "Undo discard of Ember Cultist copy";
+    shell.click("Discard creature changes");
+    shell.expect_unclipped(undo);
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    shell.click_starting("id:menu:Encounters/Shrine of Cinders.md");
+    shell.click("Duplicate");
+    let duplicate = campaign.join("Encounters/Shrine of Cinders copy.md");
+    let other = std::fs::read(&duplicate).unwrap();
+    shell.expect_no_target(undo, "the duplicate has its own roster");
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.click(undo);
+    let notes = notes + 1;
+    // Both rows hold the same source. The recovered copy follows the moved row.
+    let target = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            root.app
+                .encounters
+                .roster_view(&root.ctx, &root.app.party, false)
+                .unwrap()
+                .rows
+                .into_iter()
+                .find(|row| {
+                    row.parts
+                        .iter()
+                        .any(|(words, _, _)| words == "Copy goes here")
+                })
+                .expect("one marked copy destination")
+        })
+    };
+    let original = target(&mut shell);
+    assert_eq!(original.key, "actor_cultist_2");
+    shell.click_through(&[menu, "Move up"]);
+    let moved = target(&mut shell);
+    assert_ne!(original.index, moved.index);
+    assert_eq!(original.key, moved.key);
+    shell.click_through(&[menu, "Remove"]);
+    shell.expect_unclipped("Use a new row");
+    shell.click("Hit points");
+    shell.press("ctrl-s");
+    assert_eq!(
+        walk_md(&campaign).len(),
+        notes,
+        "no save without a destination"
+    );
+    assert!(shell.read_app(|app| app.encounters.creature_open()));
+    shell.click(&format!("Undo remove {}", original.name));
+    assert_eq!(target(&mut shell).key, original.key);
     shell.click("Save creature");
     assert!(
         !shell.read_app(|app| app.encounters.creature_open()),
         "Save creature writes it and closes the pane"
     );
     assert_eq!(walk_md(&campaign).len(), notes + 1, "Save writes the copy");
+    assert_eq!(std::fs::read(duplicate).unwrap(), other);
+    let names = shell.read_app(|app| app.encounters.roster_names().unwrap());
+    assert_eq!(names[moved.index], format!("{} copy", original.name));
+    assert_eq!(
+        names[original.index], original.name,
+        "the other row kept its creature"
+    );
     // T8: a creature in no package, made up beside the roster. Its name takes the keyboard;
     // its first Save writes it as this campaign's creature and adds it to the roster.
     let before = roster_len(&mut shell);
@@ -3586,7 +3704,11 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     shell.capture("encounter-build__15c-set-cr__1200x800");
     shell.click("Set the CR of Ash Wight");
     assert!(shell.read(|root| root.app.encounters.creature_open()));
-    expect_save_key(&mut shell, "Save encounter");
+    // A focused unchanged creature cannot hand Ctrl+S to the changed encounter.
+    expect_save_key(&mut shell, "Save creature");
+    shell.press("ctrl-s");
+    assert!(shell.encounter_dirty());
+    assert!(shell.read_app(|app| app.encounters.creature_open()));
     shell.type_text("1/2");
     expect_save_key(&mut shell, "Save creature");
     let encounter = shell.read_app(|app| campaign.join(app.encounters.draft_path().unwrap()));
@@ -3654,7 +3776,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     let form = shell.update_app(|app| {
         app.encounters
             .creature_view()
-            .map(|view| (view.name, view.cr, view.copy_of))
+            .map(|view| (view.name, view.cr, view.copy_of.map(|(from, _)| from)))
     });
     assert_eq!(
         form,
@@ -3701,7 +3823,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
             .app
             .encounters
             .creature_view()
-            .and_then(|view| view.copy_of)),
+            .and_then(|view| view.copy_of.map(|(from, _)| from))),
         Some("Cinder Wolf".to_owned())
     );
     assert!(shown(&mut shell, "Copy of Cinder Wolf"));
@@ -4022,6 +4144,66 @@ fn encounter_editor_layout_with_lookup() {
     editor_layout("encounter-editor-lookup", Roster::Encounter, true);
 }
 
+/// The pane shows which of two identical rows will get the copy. Removing the row
+/// leaves room for a choice and never silently puts the copy in the other row.
+#[test]
+fn encounter_copy_layout() {
+    use crate::gui::theme::HAIRLINE_WIDTH;
+
+    let menu = "id:roster-menu:actor_cultist_2-button";
+    let sizes = crate::gui::harness::layout(
+        "encounter-copy",
+        Seed::Campaign,
+        |shell| {
+            ready(shell);
+            open_encounter(shell, "Shrine of Cinders");
+            shell.click_through(&[
+                "id:roster-count:actor_cultist_2-more",
+                menu,
+                "Make it yours",
+            ]);
+        },
+        |shell| {
+            let pane = shell.expect_unclipped(&format!("column {}", super::editor::ADD_PANE));
+            let save = shell.expect_unclipped("Save creature");
+            let name = shell.expect_unclipped("Name");
+            // The field target is just inside its painted border.
+            assert_eq!(save.right(), name.right() + HAIRLINE_WIDTH);
+            let discard = shell.expect_unclipped("Discard creature changes");
+            assert!(discard.right() <= save.left() || discard.bottom() <= save.top());
+            shell.expect_unclipped("id:roster-count:actor_cultist_2-more");
+            assert!(shown(shell, "Copy goes here"));
+            shell.click_through(&[menu, "Remove"]);
+            shell.expect_unclipped("Use a new row");
+            let save = shell.expect_unclipped("Save creature");
+            let name = shell.expect_unclipped("Name");
+            assert_eq!(save.right(), name.right() + HAIRLINE_WIDTH);
+            let size = shell.size();
+            shell.capture(&format!(
+                "encounter-copy__missing-row__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            if size.width == px(1200.0) {
+                shell.click_through(&["Use a new row", "Save creature"]);
+                let names = shell.read_app(|app| app.encounters.roster_names().unwrap());
+                assert_eq!(
+                    &names[names.len() - 2..],
+                    ["Ember Cultist", "Ember Cultist copy"]
+                );
+            }
+            pane.size
+        },
+    );
+    assert!(sizes.desktop.width > sizes.compact.width);
+    assert!(sizes.narrow.height > sizes.minimum.height);
+    assert!(sizes.tall.height > sizes.desktop.height);
+    assert_eq!(
+        sizes.tall.width, sizes.full_4k.width,
+        "the pane stops at the reading measure"
+    );
+}
+
 #[test]
 fn group_editor_layout() {
     editor_layout("group-editor", Roster::Group, false);
@@ -4104,6 +4286,20 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
     assert!(
         !shown(&mut shell, "Ctrl+S"),
         "the roster cannot claim the creature's shortcut"
+    );
+    shell.replace_in("Encounter name", "Moonlit bridge");
+    expect_save_key(&mut shell, "Save encounter");
+    let notes = walk_md(&shell.campaign().path).len();
+    shell.press("ctrl-s");
+    assert!(
+        !shell.encounter_dirty(),
+        "Roster saves the visible encounter"
+    );
+    assert!(shell.read_app(|app| app.encounters.creature_dirty()));
+    assert_eq!(
+        walk_md(&shell.campaign().path).len(),
+        notes,
+        "the hidden creature was not created"
     );
     shell.click("This creature");
     expect_save_key(&mut shell, "Save creature");

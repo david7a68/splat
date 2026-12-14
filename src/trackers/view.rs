@@ -1009,7 +1009,7 @@ pub fn messages(
     trackers: &Trackers,
 ) -> Vec<crate::design::outcome::plain::PlainLine<TrackerPress>> {
     let mut messages = Messages::new();
-    if let Some(line) = kept(frame, trackers, Room::Whole) {
+    if let Some(line) = kept(frame, trackers) {
         messages.kept(line);
     }
     for line in set_lines(frame, trackers) {
@@ -1056,14 +1056,6 @@ pub fn set_lines<'f>(
         .collect()
 }
 
-/// Both sizes offer Undo and a link to a notice the result names while it is due.
-/// Only Trackers itself offers `Add to Timeline`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Room {
-    Whole,
-    Short,
-}
-
 /// Why the last act recorded nothing, while that is said, to view `view` when that view asked
 /// for the act, and to no other view; nothing while `Trackers.md` cannot be read. Every view's
 /// footer takes it from here, naming itself.
@@ -1087,7 +1079,6 @@ pub fn reason(trackers: &Trackers, view: &AskedIn) -> Option<TrackerFault> {
 pub fn kept<'f>(
     frame: &'f PaneFrame,
     trackers: &Trackers,
-    room: Room,
 ) -> Option<crate::design::outcome::KeptLine<'f, TrackerPress>> {
     if trackers.unreadable.is_some() {
         return None;
@@ -1131,16 +1122,12 @@ pub fn kept<'f>(
             };
             let said = Said::new(words)
                 .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoAct));
-            let said = with_notice(said, trackers, entries);
-            match room {
-                Room::Whole => said
-                    .choice(Choice::new(
-                        MessageChoice::Choice(ADD_TO_TIMELINE),
-                        TrackerPress::AddToTimeline,
-                    ))
-                    .into(),
-                Room::Short => said.into(),
-            }
+            with_notice(said, trackers, entries)
+                .choice(Choice::new(
+                    MessageChoice::Choice(ADD_TO_TIMELINE),
+                    TrackerPress::AddToTimeline,
+                ))
+                .into()
         }
     });
     Some(line)

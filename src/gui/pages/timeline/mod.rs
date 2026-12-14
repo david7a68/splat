@@ -60,7 +60,10 @@ pub struct State {
 struct Comparison {
     revision: crate::design::memo::Revision,
     stamp: Option<(u64, std::time::SystemTime)>,
-    texts: Result<(String, String), String>,
+    // A new control identity prevents a mouse-down on one version from
+    // approving a different one on mouse-up.
+    sequence: u64,
+    texts: Result<timeline::Compared, String>,
 }
 
 /// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): save the Timeline now.
@@ -74,6 +77,9 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     let on_page = root.app.page == Page::Timeline;
     let came_back = on_page && !root.pages.timeline.shown;
     root.pages.timeline.shown = on_page;
+    if !on_page || !root.app.timeline.conflict() {
+        root.pages.timeline.comparison = None;
+    }
     if !on_page || root.app.campaigns.active_campaign().is_none() {
         return;
     }
@@ -193,11 +199,14 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .flex_col()
         .size_full()
         .child(header);
+    // The buttons and the two columns must use the same read of the file.
+    let compared = (root.app.timeline.conflict() && root.app.timeline.unreadable().is_none())
+        .then(|| comparison(root));
     if let Some(problem) = problems(root, cx) {
         page = page.child(problem);
-        if root.app.timeline.conflict() && root.app.timeline.unreadable().is_none() {
+        if let Some(compared) = compared {
             return page
-                .child(div().flex_1().min_h_0().child(comparison(root)))
+                .child(div().flex_1().min_h_0().child(compared))
                 .into_any_element();
         }
     }
@@ -218,19 +227,14 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     page = page.child(kit::gap(XS));
     let book = &root.app.timeline;
     if book.events().is_empty() && book.unreadable().is_none() {
-        let open_run = root.app.timeline_page.open_run.is_some();
-        let label = "Start with day 1";
-        let start = if open_run {
-            kit::Button::secondary("timeline-start", label)
-        } else {
-            kit::Button::primary("timeline-start", label)
-        }
-        .on_click(kit::clicked(cx, |root| {
-            let current = root.app.sessions.gv_list_playing();
-            let id = root.app.timeline.add(Kind::Day, current);
-            let app = &mut root.app;
-            app.timeline_page.record_added(id, &mut app.timeline);
-        }));
+        let start = kit::Button::primary("timeline-start", "Start with day 1").on_click(
+            kit::clicked(cx, |root| {
+                let current = root.app.sessions.take_timeline_destination();
+                let id = root.app.timeline.add(Kind::Day, current);
+                let app = &mut root.app;
+                app.timeline_page.record_added(id, &mut app.timeline);
+            }),
+        );
         let body = super::page_empty(
             crate::Page::Timeline,
             icons::TIMELINE,
@@ -424,6 +428,14 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
         Reload,
     }
     let book = &root.app.timeline;
+    let comparison = root.pages.timeline.comparison.as_ref();
+    let shown = comparison
+        .and_then(|kept| kept.texts.as_ref().ok())
+        .cloned();
+    let id = comparison.map_or_else(
+        || "timeline-problem".into(),
+        |kept| ElementId::Name(format!("timeline-problem-{}", kept.sequence).into()),
+    );
     let message = if let Some(error) = book.unreadable() {
         let mut message = FaultMessage::new(&Unread(error.to_owned())).choice(Choice::new(
             MessageChoice::Choice("Read the file again"),
@@ -437,15 +449,17 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
         }
         message
     } else if book.conflict() {
-        FaultMessage::new(&Changed)
-            .choice(Choice::new(
+        let mut message = FaultMessage::new(&Changed);
+        if shown.is_some() {
+            message = message.choice(Choice::new(
                 MessageChoice::Choice("Overwrite with my timeline"),
                 Repair::Overwrite,
-            ))
-            .choice(Choice::new(
-                MessageChoice::Lose("Reload and lose my timeline"),
-                Repair::Reload,
-            ))
+            ));
+        }
+        message.choice(Choice::new(
+            MessageChoice::Lose("Reload and lose my timeline"),
+            Repair::Reload,
+        ))
     } else {
         return None;
     };
@@ -453,15 +467,22 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
         div()
             .pb(L)
             .children(kit::messages::lines(
-                "timeline-problem",
+                id,
                 &notices_scope(),
                 vec![message.into_plain()],
-                kit::messages::handler(cx, |root, press, _, cx| {
+                kit::messages::handler(cx, move |root, press, _, cx| {
                     let book = &mut root.app.timeline;
                     match press.id {
                         Repair::ReadAgain => book.reload(),
                         Repair::SaveAgain => book.save_again(),
-                        Repair::Overwrite => book.overwrite(),
+                        Repair::Overwrite => {
+                            if let Some(shown) = &shown {
+                                book.overwrite(shown);
+                                // A stale press must show a new comparison even if
+                                // the file kept its length and modification time.
+                                root.pages.timeline.comparison = None;
+                            }
+                        }
                         Repair::Reload => book.reload_keeping_undo(),
                     }
                     cx.notify();
@@ -513,18 +534,20 @@ fn comparison(root: &mut SplatRoot) -> AnyElement {
         *kept = Some(Comparison {
             revision,
             stamp,
+            sequence: kept.as_ref().map_or(1, |last| last.sequence + 1),
             texts: book.conflict_comparison(),
         });
     }
     match kept.as_ref().map(|kept| &kept.texts) {
-        Some(Ok((draft, disk))) => {
+        Some(Ok(shown)) => {
+            let (draft, disk) = shown.texts();
             let id = ElementId::Name(SharedString::from(format!(
                 "timeline-conflict-{}",
                 book.path()
                     .map(|path| path.display().to_string())
                     .unwrap_or_default()
             )));
-            kit::DraftComparison::new(id, draft.clone(), disk.clone())
+            kit::DraftComparison::new(id, draft, disk)
                 .source()
                 .into_any_element()
         }
@@ -535,13 +558,8 @@ fn comparison(root: &mut SplatRoot) -> AnyElement {
 
 /// Add an event of `kind` to the session new events go to, and open it.
 fn add_kind(root: &mut SplatRoot, kind: Kind) {
-    let current = root.app.sessions.gv_list_playing();
-    let book = &mut root.app.timeline;
-    let id = if kind == Kind::LongRest {
-        book.add_long_rest(current)
-    } else {
-        book.add(kind, current)
-    };
+    let current = root.app.sessions.take_timeline_destination();
+    let id = root.app.timeline.add(kind, current);
     let app = &mut root.app;
     app.timeline_page.record_added(id, &mut app.timeline);
 }
@@ -549,6 +567,9 @@ fn add_kind(root: &mut SplatRoot, kind: Kind) {
 /// A kind's word on the Add strip. A fight here is a Timeline event with no encounter, so its
 /// button says so; the plan's `Fight` picks an encounter.
 fn add_word(kind: Kind) -> &'static str {
+    if let Some(rest) = crate::rests::Rest::of_kind(kind) {
+        return rest.record_label();
+    }
     match kind {
         Kind::Encounter => "Fight event",
         kind => kind.word(),
@@ -558,20 +579,18 @@ fn add_word(kind: Kind) -> &'static str {
 const ADD_TO: &str = "Add to";
 const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0);
 
-/// Where new events and runs go. This belongs to Add even when the detail replaces the list.
+/// Where the next manual entry goes. This belongs to Add even when the detail replaces the list.
 fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let current = root.app.sessions.gv_list_playing();
-    let lock = root.app.sessions.play_lock();
+    let current = root.app.sessions.timeline_destination();
     let mut new_events = kit::Picker::new(
         "timeline-new-events-session",
-        "New events and runs",
+        "Next Timeline entry",
         pickers::Sessions,
         cx,
     )
     .search_name("Find a session")
     .clear("No session")
-    .width(DESTINATION_WIDTH)
-    .blocked(lock);
+    .width(DESTINATION_WIDTH);
     new_events = match current.and_then(|id| Some((id, pickers::session_words(root, id)?))) {
         Some((id, words)) => {
             new_events.chosen(timeline::page::short_session(&words).to_owned(), Some(id))
@@ -581,9 +600,9 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoEl
     kit::h_flex()
         .id("timeline-destination")
         .flex_none()
-        .with_tooltip(lock.unwrap_or(
-            "New events and runs go to this session. Changing it closes Notes for a different session.",
-        ))
+        .with_tooltip(
+            "Choose a session for the next Timeline entry. Play stays in the same session.",
+        )
         .gap(S)
         .child(kit::secondary_text(ADD_TO))
         .child(new_events.on_pick(|root, pick, _, cx| {
@@ -591,9 +610,7 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoEl
                 kit::Pick::Row(id) => Some(id),
                 kit::Pick::Clear | kit::Pick::Create(_) => None,
             };
-            if chosen != root.app.sessions.gv_list_playing() {
-                root.app.timeline_page.new_events_to = Some(chosen);
-            }
+            root.app.sessions.send_next_event_to(chosen);
             cx.notify();
             kit::Answer::Took
         }))
@@ -619,8 +636,15 @@ fn add_strip(
             SharedString::from(format!("timeline-add-{}", kind.word())),
             add_word(kind),
         )
-        .icon(kind_icon(kind))
-        .name(format!("Add {}", add_word(kind)))
+        .when(
+            page_width >= px(crate::design::tokens::READER_MEASURE),
+            |button| button.icon(kind_icon(kind)),
+        )
+        .name(if let Some(rest) = crate::rests::Rest::of_kind(kind) {
+            rest.record_label().to_owned()
+        } else {
+            format!("Add {}", add_word(kind))
+        })
         .when(kind == Kind::Encounter, |button| {
             button.hint("Adds a fight to the timeline. To plan an encounter, use a session’s plan.")
         })

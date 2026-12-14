@@ -52,6 +52,13 @@ impl RunCreature {
     }
 }
 
+/// One request consumed when the virtual list builds the creature form.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ArrivalFocus {
+    Search,
+    Hp,
+}
+
 /// Only the DM's inputs and the chosen creature go in the local draft.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct AdHoc {
@@ -68,9 +75,8 @@ pub struct AdHoc {
     /// The words for which the DM chose Show all.
     #[serde(skip)]
     pub show_all: Option<String>,
-    /// HP takes the keyboard on the next frame.
     #[serde(skip)]
-    pub focus_hp: bool,
+    pub focus: std::cell::Cell<Option<ArrivalFocus>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -317,7 +323,7 @@ impl AdHoc {
         self.picked = None;
         self.query.clear();
         self.show_all = None;
-        self.focus_hp = false;
+        self.focus.set(Some(ArrivalFocus::Search));
     }
 
     pub fn has_overrides(&self) -> bool {
@@ -438,6 +444,12 @@ impl Run {
     pub fn show_arrivals(&mut self) {
         self.panel = super::Panel::Groups;
         self.close_lookup = true;
+        self.focus_amount = false;
+        self.ad_hoc.focus.set(Some(if self.ad_hoc.picked.is_some() {
+            ArrivalFocus::Hp
+        } else {
+            ArrivalFocus::Search
+        }));
     }
 
     /// An NPC with no stat block joins as a creature made up at the table: the form, with its
@@ -445,10 +457,10 @@ impl Run {
     pub fn made_up(&mut self, name: &str) {
         self.ad_hoc = AdHoc {
             query: name.to_owned(),
-            focus_hp: true,
             ..AdHoc::default()
         };
         self.show_arrivals();
+        self.ad_hoc.focus.set(Some(ArrivalFocus::Hp));
     }
 
     /// FJ5 (iter-27-R), for Lookup's `Add to fight`: why `stat_block` cannot join this fight now,
@@ -510,7 +522,7 @@ impl Run {
     /// The name in the made-up form, while Arrivals shows it.
     #[cfg(test)]
     pub fn made_up_name(&self) -> Option<&str> {
-        (self.panel == super::Panel::Groups && self.ad_hoc.focus_hp)
+        (self.panel == super::Panel::Groups && self.ad_hoc.focus.get() == Some(ArrivalFocus::Hp))
             .then_some(self.ad_hoc.query.as_str())
     }
 

@@ -144,6 +144,13 @@ impl Encounters {
             if let Some(mut creature) = editor.creature
                 && creature.resume(snapshot, active)
             {
+                // An older draft kept only a row number. Recover its encounter
+                // for Undo, but leave the copy destination for the DM to choose.
+                if let Some(copy) = &mut creature.copy
+                    && copy.encounter.is_none()
+                {
+                    copy.encounter = self.draft.as_ref().map(|draft| draft.id);
+                }
                 self.open_creature_form(creature);
             }
         }

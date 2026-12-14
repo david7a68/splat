@@ -1,8 +1,8 @@
 //! The Due tile, `Due`: the trackers' Due list (`trackers::view::due_rows`), the notices Trackers
 //! shows, in its order. Each notice is one of the contract's rows (`tile::rows`), by its
 //! reference (`NoticeRef`): its words, up to three lines, then its proposed changes in muted
-//! `Small`. `Done` is the row's act: a quiet button in the row, Enter and a press on the row,
-//! with the changes as the DM ticked them on Trackers. `Dismiss` is the row's second act
+//! `Small`. Enter or a press on the row opens that notice in Trackers. Only its `Done` button
+//! applies the changes the DM ticked in Trackers. `Dismiss` is the row's second act
 //! (`tile::Aside`), outside the row's ring, and Delete while the row has the keyboard. Both go
 //! through the trackers' own presses (`Trackers::press_done`, `press_dismiss`), so their result
 //! and its Undo are the trackers' one kept result, in the shared footer while the newest act is
@@ -46,6 +46,7 @@ impl super::super::ViewState for Memo<Revision, Arc<DueList>> {}
 pub(crate) struct DueList {
     rows: Vec<DueRow>,
     list: RowList,
+    has_changes: bool,
     owns_newest: bool,
 }
 
@@ -57,7 +58,7 @@ fn row_key(notice: &NoticeRef) -> String {
     }
 }
 
-/// Each notice's row has `Done` as its act and `Dismiss` as its second act.
+/// Each notice opens for reading. Done and Dismiss are separate controls.
 const PARTS: RowParts = RowParts {
     act: true,
     link: true,
@@ -83,6 +84,7 @@ fn list(
             let rows = crate::trackers::view::due_rows(trackers);
             Arc::new(DueList {
                 list: RowList::new(rows.iter().map(|row| (row_key(&row.notice.id), PARTS))),
+                has_changes: rows.iter().any(|row| !row.parts.checks.is_empty()),
                 rows,
                 owns_newest: trackers.newest_on() == Some(ActOn::Notice),
             })
@@ -99,12 +101,20 @@ pub(super) fn owns_newest(
     list(root, key, cx).owns_newest
 }
 
-/// A row's height: its words' lines and its changes' line.
-fn row_height() -> Pixels {
-    Type::Body.line_px() * WORD_LINES as f32
-        + Type::Small.line_px()
-        + S
-        + crate::gui::theme::Density::Read.control()
+/// Fit as much of the message as possible above its actions. A very short
+/// tile keeps one line of text and can scroll to its last control.
+fn row_height(room: &Room, has_changes: bool) -> (Pixels, usize) {
+    let mut fixed = S + crate::gui::theme::Density::Read.control();
+    if has_changes {
+        fixed += Type::Small.line_px();
+    }
+    let available = room.body_height - fixed - room.aside_height().unwrap_or_default();
+    let line = Type::Body.line_px();
+    let lines = (1..=WORD_LINES)
+        .rev()
+        .find(|&lines| line * lines as f32 <= available)
+        .unwrap_or(1);
+    (fixed + line * lines as f32, lines)
 }
 
 /// The tile.
@@ -130,20 +140,21 @@ pub(super) fn view(
     let rows = list.list.clone();
     // Each press carries the owner the rows were drawn for (`trackers::view::Asker`).
     let from = root.app.trackers.asker(super::asked_in(&room.key));
-    let (tab, revision) = (room.key.clone(), root.app.trackers.revision());
+    let revision = root.app.trackers.revision();
+    let (height, lines) = row_height(room, list.has_changes);
     View::body(tile::rows(
         root,
         room,
         rows,
-        row_height(),
+        height,
         move |root, at, controls, _, cx| {
             row(
                 &root.app.trackers,
                 list.rows.get(at),
                 &from,
-                &tab,
                 controls,
                 revision,
+                lines,
                 cx,
             )
         },
@@ -152,15 +163,14 @@ pub(super) fn view(
     ))
 }
 
-/// One notice: its words over its proposed changes, `Done` as the row's act and `Dismiss` as its
-/// second, each pressed in this tile (`from`).
+/// The row and its link open the same notice with its rolls and checks.
 fn row(
     trackers: &crate::trackers::Trackers,
     due: Option<&DueRow>,
     from: &Asker,
-    tab: &crate::screen::TabKey,
     controls: &RowControls,
     revision: Revision,
+    lines: usize,
     cx: &mut Context<SplatRoot>,
 ) -> RowContent {
     let c = colors();
@@ -170,7 +180,7 @@ fn row(
             hover: None,
             content: div().into_any_element(),
             act: Rc::new(|_, _, _| {}),
-            act_words: None,
+            button: None,
             asides: Vec::new(),
             menu: None,
         };
@@ -179,12 +189,9 @@ fn row(
     // Ticks can change without a new ledger revision. Read them when drawing
     // the visible row, just as Done does when pressed.
     let mut selected = Vec::new();
-    let mut skipped = Vec::new();
     for (change, tick) in parts.checks.iter().zip(&parts.ticks) {
         if trackers.ticked(tick) {
             selected.push(change.as_str());
-        } else {
-            skipped.push(format!("Skipped · {change}"));
         }
     }
     let changes = if parts.checks.is_empty() {
@@ -194,23 +201,14 @@ fn row(
     } else {
         Some(format!("Done applies {}", selected.join(" · ")))
     };
-    let detail = super::super::settings::DueOpen {
-        tab: tab.clone(),
-        revision,
-        title: parts.short.clone(),
-        words: parts.words.clone(),
-        changes: changes.iter().cloned().chain(skipped).collect(),
-    };
-    let read = controls.link(
-        "Read notice",
-        None,
-        Rc::new(move |root, window, cx| {
-            if root.app.trackers.revision() == detail.revision {
-                super::super::mode(root, window, cx).open(super::super::Form::Due(detail.clone()));
-            }
-        }),
-        cx,
-    );
+    let notice = due.notice.id.clone();
+    let open: tile::RowAct = Rc::new(move |root, _, cx| {
+        if root.app.trackers.revision() == revision {
+            crate::gui::pages::trackers::show(root, Some(notice.clone()));
+            cx.notify();
+        }
+    });
+    let read = controls.link("Read notice", None, open.clone(), cx);
     let content = kit::v_flex()
         .min_w_0()
         .w_full()
@@ -218,7 +216,7 @@ fn row(
             Type::Body,
             c.text,
             parts.words.clone(),
-            WORD_LINES,
+            lines,
         ))
         .when_some(changes, |content, changes| {
             content.child(kit::text::one_line(Type::Small, c.muted, changes))
@@ -228,14 +226,18 @@ fn row(
     let dismissed = due.notice.clone();
     let (done_in, dismissed_in) = (from.clone(), from.clone());
     RowContent {
-        name: parts.done_name.clone(),
+        name: format!("Read notice: {}", parts.short),
         hover: Some(parts.words.clone()),
         content: content.into_any_element(),
-        act: Rc::new(move |root, _, cx| {
-            root.app.trackers.press_done(&done, &ticks, done_in.clone());
-            cx.notify();
+        act: open,
+        button: Some(tile::RowButton {
+            label: parts.finish.clone().into(),
+            name: parts.done_name.clone(),
+            act: Rc::new(move |root, _, cx| {
+                root.app.trackers.press_done(&done, &ticks, done_in.clone());
+                cx.notify();
+            }),
         }),
-        act_words: Some(parts.finish.clone().into()),
         menu: None,
         asides: vec![Aside {
             label: "Dismiss",

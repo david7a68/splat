@@ -152,13 +152,6 @@ pub(crate) fn render_strip(
             &crate::design::save_row::SaveWord::NotSaved.status(),
         )));
     }
-    line = line.child(
-        kit::Button::secondary("run-strip-back", back)
-            .density(Density::Read)
-            .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                root.show_page(Page::Run, cx);
-            })),
-    );
     if strip.running {
         // The run's one Undo of its newest step (`Run::undo`), as on the Run page, offered
         // only while that step is a Next turn: the strip's Undo takes back only what the strip
@@ -179,6 +172,18 @@ pub(crate) fn render_strip(
                 words,
             ));
         }
+        if let Some((_, count, full)) = reminders {
+            let words = if count == "1" {
+                "1 reminder".into()
+            } else {
+                format!("{count} reminders")
+            };
+            line = line.child(div().flex_none().child(turn_reminder(
+                "run-strip-reminders",
+                words,
+                full,
+            )));
+        }
         if run.newest_is_next_turn() {
             line = line.child(
                 // No key letter: U is the Run page's own key. Ctrl+Z presses it with the
@@ -196,21 +201,17 @@ pub(crate) fn render_strip(
                 ),
             );
         }
-        if let Some((_, count, full)) = reminders {
-            let words = if count == "1" {
-                "1 reminder".into()
-            } else {
-                format!("{count} reminders")
-            };
-            line = line.child(div().flex_none().child(turn_reminder(
-                "run-strip-reminders",
-                words,
-                full,
-            )));
-        }
+    }
+    line = line.child(
+        kit::Button::secondary("run-strip-back", back)
+            .density(Density::Read)
+            .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                root.show_page(Page::Run, cx);
+            })),
+    );
+    if strip.running {
         line = line.child(
-            kit::Button::primary("run-strip-next-turn", "Next turn")
-                .reserve(window, cx)
+            kit::Button::secondary("run-strip-next-turn", "Next turn")
                 .icon(icons::NEXT)
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, |root| {

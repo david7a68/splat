@@ -646,9 +646,10 @@ pub struct NoteState {
     /// The note's file, as the caller last gave it (`NoteEditor::file`): where a pasted or
     /// dropped image is saved beside (`links::attach`).
     file: Option<std::rc::Rc<std::path::Path>>,
-    /// Files from another program held in the window now, and where this note was at the last
-    /// move (`hold_drop`): the release drops them here only when it is inside the note
-    /// (`drop_files`). It ends with the drag.
+    /// Only the visible part of this document accepts a drop, even while its
+    /// parent page scrolls under a stationary pointer.
+    drop_area: gpui::Bounds<Pixels>,
+    /// Files or an entry held in the window now. This ends with the drag.
     held_drop: Option<HeldDrop>,
     /// The link picker (`links`): `[[`, `/` and Ctrl+K.
     links_state: links::Links,
@@ -673,11 +674,8 @@ impl NoteState {
     }
 
     pub(super) fn view(&self, formatted: impl FnOnce() -> super::Visual) -> super::View {
-        let model = self.note.read();
-        if model.is_whole_source() {
+        if self.is_source() {
             super::View::Literal
-        } else if model.is_source() {
-            super::View::Source
         } else {
             super::View::Formatted(formatted())
         }
@@ -781,6 +779,7 @@ impl NoteState {
             scroll: ScrollHandle::new(),
             managed: None,
             file: None,
+            drop_area: Default::default(),
             held_drop: None,
             links_state: links::Links::default(),
             marks: Default::default(),
@@ -943,14 +942,12 @@ impl NoteState {
         }
     }
 
-    /// Files from another program moved in the window: the note keeps them with its bounds,
-    /// so a release inside it takes them, wherever the last move was.
+    /// A release inside this note takes the drop, wherever the last move was.
     pub(super) fn hold_drop(&mut self, held: HeldDrop, cx: &mut Context<Self>) {
-        let over = held.over();
         if self.held_drop.as_ref() != Some(&held) {
             let was_over = self.holds_drop();
             self.held_drop = Some(held);
-            if was_over != over {
+            if was_over || self.holds_drop() {
                 cx.notify();
             }
         }
@@ -958,14 +955,62 @@ impl NoteState {
 
     /// Whether files from another program are held over the note now (its ring).
     pub(super) fn holds_drop(&self) -> bool {
-        self.held_drop.as_ref().is_some_and(HeldDrop::over)
+        self.held_drop
+            .as_ref()
+            .is_some_and(|held| self.drop_area.contains(&held.at))
     }
 
     /// Whether a release at `at` drops held files on this note.
     pub(super) fn drops_at(&self, at: gpui::Point<gpui::Pixels>) -> bool {
-        self.held_drop
-            .as_ref()
-            .is_some_and(|held| held.bounds.contains(&at))
+        self.held_drop.is_some() && self.drop_area.contains(&at)
+    }
+
+    /// Hover and release use the same hit test as a click. Neither uses the selection.
+    fn drop_target(
+        &self,
+        position: Point<Pixels>,
+        cx: &App,
+    ) -> Option<(NoteByte, gpui::Bounds<Pixels>)> {
+        let model = self.note.read();
+        let line = Type::Prose.line_px();
+        let mark = |origin| gpui::Bounds::new(origin, gpui::size(px(0.), line));
+        let hit = match self.pointed(position, cx) {
+            Answer::At(hit) => hit,
+            Answer::Nothing if model.window().start() == model.window().end() => {
+                return Some((model.window().start(), mark(self.place.origin)));
+            }
+            Answer::Nothing | Answer::NotYet => return None,
+        };
+        if let Some((at, caret)) = self.probe.cell_caret(position) {
+            return Some((model.byte(at), mark(caret)));
+        }
+        let at = *model.read(&hit.at)?;
+        if let Some(offset) = model.seat().and_then(|seat| seat.seat(at)) {
+            let offset = model.shown(offset);
+            let input = self.note.input().read(cx);
+            // A soft wrap has two caret positions for the same byte.
+            if hit.line_end
+                && let Some(previous) = model.display()?.text[..offset].chars().next_back()
+                && let Some(mut last) =
+                    input.range_to_bounds(&(offset - previous.len_utf8()..offset))
+            {
+                last.origin.x = last.right();
+                return Some((at, last));
+            }
+            if let Some(caret) = input.range_to_bounds(&(offset..offset)) {
+                return Some((at, caret));
+            }
+        }
+        let origin = self.probe.point(at.get()).unwrap_or_else(|| {
+            let y = self
+                .probe
+                .document_extent()
+                .map_or(self.place.origin.y, |(top, bottom)| {
+                    position.y.clamp(top, (bottom - line).max(top))
+                });
+            point(self.place.origin.x, y)
+        });
+        Some((at, mark(origin)))
     }
 
     /// The caller's snapshot, window and routing for this frame, then what the frame draws.
@@ -2073,6 +2118,13 @@ impl NoteState {
                 frame,
             })
         });
+        self.drop_area = bounds.intersect(&window.content_mask().bounds);
+        if let Some(held) = &self.held_drop
+            && self.drops_at(held.at)
+            && let Some((_, caret)) = self.drop_target(held.at, cx)
+        {
+            field::paint_caret(caret, self.drop_area, window);
+        }
         let now = cx.background_executor().now();
         note::painting(|| self.pointer(Step::Painted(now), window, cx));
     }
@@ -3327,13 +3379,10 @@ fn tab_in<A: Action>(frame: Div, state: &Entity<NoteState>, forward: bool) -> Di
     })
 }
 
-/// The files held over the note land: each embedded as an image (`links::attach`).
-/// Files from another program held in the window (`NoteState::hold_drop`), as the last move
-/// of the drag gave them: the files, and the note's bounds and the pointer's place then.
+/// What the drag carries and the pointer's position at its last move.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct HeldDrop {
     pub(super) what: Dropped,
-    pub(super) bounds: gpui::Bounds<gpui::Pixels>,
     pub(super) at: gpui::Point<gpui::Pixels>,
 }
 
@@ -3345,18 +3394,23 @@ pub(super) enum Dropped {
     Entry(crate::gui::kit::drag::Entry),
 }
 
-impl HeldDrop {
-    /// Whether the pointer was over the note at the last move.
-    fn over(&self) -> bool {
-        self.bounds.contains(&self.at)
-    }
-}
-
-pub(super) fn drop_held(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) {
+pub(super) fn drop_held(
+    state: &Entity<NoteState>,
+    position: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     state.update(cx, |state, cx| {
         let Some(held) = state.held_drop.take() else {
             return;
         };
+        state.dm(window, cx, |_, _, _| ());
+        let Some((at, _)) = state.drop_target(position, cx) else {
+            state.links_state.refused = Some("The note changed. Drop it again.".to_owned());
+            cx.notify();
+            return;
+        };
+        let place = state.note.read().drop_place(at);
         match held.what {
             Dropped::Files(paths) => {
                 let images = paths
@@ -3364,9 +3418,9 @@ pub(super) fn drop_held(state: &Entity<NoteState>, window: &mut Window, cx: &mut
                     .iter()
                     .map(|path| super::NewImage::File(path.clone()))
                     .collect();
-                state.attach(images, window, cx);
+                state.attach_at(place, images, window, cx);
             }
-            Dropped::Entry(entry) => state.drop_entry(&entry, window, cx),
+            Dropped::Entry(entry) => state.drop_entry(&entry, place, window, cx),
         }
     });
 }
@@ -3402,11 +3456,20 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     use Toward::{End, Start};
     use gpui_base::actions as base;
     let toggle = state.clone();
-    let frame = frame.capture_action(move |_: &crate::gui::ToggleNoteSource, window, cx| {
-        if toggle.read(cx).owns_keys(window, cx) {
-            toggle.update(cx, |state, cx| state.toggle_source(window, cx));
-            cx.stop_propagation();
-        }
+    let frame = frame.capture_action(move |_: &super::ToggleNoteSource, window, cx| {
+        // A heading fold belongs to its own editor too. If its control goes
+        // away in Source, keep the keyboard with the same note.
+        toggle.update(cx, |state, cx| {
+            let typing = state.owns_keys(window, cx);
+            if !typing && state.links_state.is_open() {
+                return;
+            }
+            state.toggle_source(window, cx);
+            if !typing {
+                state.keyboard_to_note(window, cx);
+            }
+        });
+        cx.stop_propagation();
     });
     let table = state.clone();
     let frame = frame.capture_key_down(move |event, window, cx| {
@@ -3537,9 +3600,9 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
 }
 
 impl NoteHandle {
-    /// Keep this editor while a file or spelling result belongs to it.
+    /// Keep this editor while a file, NPC or spelling result belongs to it.
     pub(crate) fn has_results(&self, window: &Window, cx: &App) -> bool {
-        self.0.read(cx).links_state.has_results()
+        self.0.read(cx).links_state.has_results(cx)
             || crate::gui::kit::spelling::result(self.0.entity_id(), window, cx) != (None, None)
     }
 
@@ -3547,12 +3610,6 @@ impl NoteHandle {
     pub fn new(placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Self {
         let placeholder = placeholder.into();
         Self(cx.new(|cx| NoteState::new(placeholder, NoteModel::new(""), window, cx)))
-    }
-
-    /// Source shows all Markdown in this view, even outside the active input.
-    pub fn whole_source(window: &mut Window, cx: &mut App) -> Self {
-        let model = NoteModel::new("").with_whole_source();
-        Self(cx.new(|cx| NoteState::new(SharedString::default(), model, window, cx)))
     }
 
     /// The state of an editor that shows the note's part (the Notes panel, a section tile):

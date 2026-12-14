@@ -41,12 +41,15 @@ impl Lookup {
     /// The DM typed in the search field: the matches follow, and the best one opens while the
     /// other answers stay in view (one search is one step on Back's trail).
     pub fn set_query(&mut self, words: &str) {
-        if self.trackers_shown {
+        if self.on_trackers() {
             if words.is_empty() {
                 return;
             }
             self.leave_trackers();
-            self.results_open = true;
+            if self.query.as_str() == words {
+                self.open_results();
+                return;
+            }
         }
         if self.query.as_str() == words {
             return;
@@ -56,6 +59,8 @@ impl Lookup {
         self.query.text = words.to_owned();
         if self.query.trim().is_empty() {
             self.typed_shown = false;
+            self.selected = None;
+            self.highlight = None;
         } else if self.index.is_none() {
             self.waiting_for = Some(super::super::WaitingFor::Search);
             return;
@@ -92,6 +97,7 @@ impl Lookup {
             Some(Hit::Written(top)) => self.show_typed(Landing::Written(top)),
             None => self.show_nothing_typed(),
         }
+        self.remember_result(0);
     }
 
     /// Display an explicit name without opening a search hit. The caller

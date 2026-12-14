@@ -35,8 +35,10 @@ pub(super) fn render(
         .encounters
         .run_mut()
         .is_some_and(|run| std::mem::take(&mut run.scroll_to_selected));
-    let resized = root.pages.run.roster_room != Some(height);
-    root.pages.run.roster_room = Some(height);
+    // Docking Lookup or arming a roll can shrink the roster without resizing
+    // the window. Reveal the selected row once the new bounds have landed.
+    let actual = px(root.pages.run.roster_box.get());
+    let resized = root.pages.run.roster_room.replace(actual) != Some(actual);
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };

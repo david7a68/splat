@@ -2,7 +2,11 @@
 //! The tile supplies the title rule and the inset before the first line.
 use super::{Destination, Markdown, Mode, NoteFile};
 use crate::gui::kit::{self, NoteEditor, NoteLinks};
-use gpui::{AnyElement, App, Div, ElementId, IntoElement, ScrollHandle, SharedString, Window};
+use crate::gui::theme::{Type, TypeFace, XS, colors};
+use gpui::{
+    AnyElement, App, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle,
+    SharedString, Styled, Window,
+};
 use splat_content_ui::note_editor::history::Snapshot;
 use std::ops::Range;
 
@@ -17,6 +21,29 @@ impl Markdown {
 }
 
 impl TileProse {
+    /// Show the words and headings in the space available, without the reader's
+    /// links, dice, table actions, selection or keyboard focus. Limit the input
+    /// before reading Markdown, even for a long section with a single paragraph.
+    pub(crate) fn preview(words: &str, width: Pixels, height: Pixels) -> AnyElement {
+        let rows = (f32::from(height) / f32::from(Type::Prose.line_px())).ceil() as usize;
+        let columns = (f32::from(width) / f32::from(XS)).ceil() as usize;
+        let prefix = words.chars().take(rows * columns).collect::<String>();
+        let lines = crate::world::lines::lines(&prefix, "", &Default::default());
+        let mut column = kit::v_flex().w_full().gap(XS);
+        for line in lines.into_iter().take(rows) {
+            let words = match line.label {
+                Some(label) => format!("{label} · {}", line.text),
+                None => line.text,
+            };
+            let ty = match line.kind {
+                crate::world::lines::Kind::Heading => Type::Strong,
+                _ => Type::Prose,
+            };
+            column = column.child(kit::text(ty, colors().text, words).flex_none());
+        }
+        column.into_any_element()
+    }
+
     /// Apply the tile layout last, after the host supplies its links and controls.
     pub(crate) fn show(document: Markdown) -> AnyElement {
         document.in_tile().into_any_element()

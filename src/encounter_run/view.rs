@@ -289,7 +289,7 @@ pub fn arrival_add_word(group: &super::RunGroup) -> String {
 }
 
 /// FL4: the line under a pending sync block's heading in the ended view. The heading above it
-/// names the character, and `Stop sync for …` under it is the way to close now, so the line
+/// names the character, and `Stop sync` for the fight is the way to close now, so the line
 /// says only what waits and that it needs no step (two lines at 960, not three).
 const PENDING_WORDS: &str =
     "Its changes have not reached D&D Beyond yet. Splat tries again by itself.";
@@ -299,6 +299,10 @@ const PENDING_WORDS: &str =
 /// D&D Beyond yet. Splat tries again by itself.` HP has the form of the conflict's buttons.
 /// With nothing to compare, the general words.
 pub fn pending_words(sync: &crate::combat_sync::CombatSync) -> String {
+    if sync.awaiting_action() {
+        return "D&D Beyond has not confirmed this request. Check the sheet before trying again."
+            .into();
+    }
     let max = sync.max_hp().unwrap_or(0);
     let mut changed: Vec<String> = Vec::new();
     let mut add = |words: String| {
@@ -540,6 +544,11 @@ impl Run {
     /// Space: the keyboard's row joins the targets of one amount, or leaves them.
     pub fn toggle_key_row_target(&mut self) {
         let row = self.key_row();
+        if self.save_caster().is_some() {
+            // Just like a click, the first target replaces the caster and rolls its save.
+            self.target(row, None);
+            return;
+        }
         // The selected row alone is already the one target: nothing to add or take back.
         if row == self.selected && self.also.is_empty() {
             return;
@@ -548,14 +557,30 @@ impl Run {
         self.set_key_row(row);
     }
 
-    /// H: the keyboard's row takes half or full damage again, while several rows are targets
-    /// and it is one of them.
+    /// H: the keyboard's row takes half or full damage again.
     pub fn toggle_key_row_half(&mut self) {
         let row = self.key_row();
-        if !self.also.is_empty() && (row == self.selected || self.also.contains(&row)) {
+        if self.can_toggle_half(row) {
             let key = self.state.participants[row].key.clone();
             self.toggle_half(&key);
         }
+    }
+
+    /// A single target can switch between the full roll and half of it. A group can
+    /// also split a typed amount by hand.
+    pub fn can_toggle_half(&self, row: usize) -> bool {
+        (!self.also.is_empty()
+            || self
+                .armed
+                .as_ref()
+                .is_some_and(|armed| armed.damage.is_some()))
+            && self.is_target(row)
+    }
+
+    /// With one target, typing an exact amount overrides its share of the roll.
+    pub fn takes_half(&self, row: usize) -> bool {
+        self.halved.contains(&row)
+            && (!self.also.is_empty() || self.amount_source == super::rolling::AmountSource::Action)
     }
 
     /// Enter: Amount applies by its press; with an action armed and Amount empty, the armed
@@ -567,13 +592,7 @@ impl Run {
             && self.armed.is_some()
         {
             let row = self.key_row();
-            let save = self.armed.as_ref().is_some_and(|armed| {
-                matches!(
-                    armed.link,
-                    splat::content::dice_text::RollLink::SaveDc { .. }
-                )
-            });
-            if save || !self.badges.contains_key(&row) {
+            if self.save_caster().is_some() || !self.badges.contains_key(&row) {
                 self.target(row, None);
             }
             return;
@@ -674,38 +693,50 @@ impl Run {
         let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
             return;
         };
+        if !self.can_toggle_half(index) {
+            return;
+        }
         self.move_offer(super::rolling::OfferMove::Targets);
-        if !self.halved.remove(&index) {
+        if self.takes_half(index) {
+            self.halved.remove(&index);
+        } else {
             self.halved.insert(index);
+        }
+        if self.also.is_empty() {
+            self.amount_source = super::rolling::AmountSource::Action;
+            self.refresh_save_damage();
         }
         self.focus_amount = true;
     }
 
-    /// The selected row and every other target, in turn order, as the log reads.
+    /// Before the first target is chosen the caster holds the card, but takes no damage.
+    pub fn is_target(&self, row: usize) -> bool {
+        Some(row) != self.save_caster() && (row == self.selected || self.also.contains(&row))
+    }
+
+    /// The participants the preview, the roll and Amount all act on, in turn order.
     pub fn targets(&self) -> Vec<usize> {
-        let mut targets: Vec<usize> = self
-            .also
+        self.state
+            .order
             .iter()
             .copied()
-            .filter(|index| *index != self.selected)
-            .collect();
-        targets.push(self.selected);
-        targets.sort_by_key(|index| self.state.order.iter().position(|at| at == index));
-        targets
+            .filter(|index| self.is_target(*index))
+            .collect()
     }
 
     /// The same step on the selected row and on every other target, as one step of undo. Half
     /// is for damage, and it rounds down.
     pub fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
-        if self.also.is_empty() {
-            return act.command(self, self.selected, amount);
+        let targets = self.targets();
+        if let [row] = targets.as_slice() {
+            return act.command(self, *row, amount);
         }
         let halves = act == super::dock::Act::Damage;
         Command::Several(
-            self.targets()
+            targets
                 .into_iter()
                 .map(|index| {
-                    let half = halves && self.halved.contains(&index);
+                    let half = halves && self.takes_half(index);
                     act.command(self, index, if half { amount / 2 } else { amount })
                 })
                 .collect(),
@@ -713,6 +744,10 @@ impl Run {
     }
 
     pub fn select(&mut self, index: usize) {
+        // Only Arrivals covers the live card. Log and Prep stay below the roster.
+        if self.panel == Panel::Groups {
+            self.panel = Panel::Reference;
+        }
         self.selection_left_save();
         self.clear_targets();
         if self.selected != index {
@@ -809,6 +844,16 @@ impl Run {
             messages.kept(shown.outcome(frame, |_| {
                 Said::new(crate::sentence!("Party HP set to the saved values."))
                     .undo(UndoStep::act(super::SAVED_HP_STEP).pressed_as(RunPress::UndoStep))
+                    .into()
+            }));
+        }
+        if setup
+            && self.last_step() == Some(super::SESSION_HP_STEP)
+            && let Some(shown) = self.newest_step_result()
+        {
+            messages.kept(shown.outcome(frame, |_| {
+                Said::new(crate::sentence!("Starting HP changed with the session."))
+                    .undo(UndoStep::act(super::SESSION_HP_STEP).pressed_as(RunPress::UndoStep))
                     .into()
             }));
         }
@@ -974,12 +1019,8 @@ impl Run {
             .filter(|(_, p)| super::remote_identity(p).is_some())
             .peekable();
         linked.peek().is_some()
-            && linked.all(|(index, participant)| {
-                self.sync_word(index) == Some(SyncState::Off)
-                    || (!self.syncs.contains_key(&index)
-                        && !self.keep_party_synced
-                        && !self.sync_to_restore.contains(&participant.key))
-            })
+            && !self.keep_party_synced
+            && linked.all(|(index, _)| self.syncs.get(&index).is_none_or(|sync| !sync.enabled))
     }
 
     pub fn row_sync_word(&self, index: usize) -> Option<SyncState> {
@@ -1125,9 +1166,7 @@ impl Run {
             let pending = self
                 .syncs
                 .values()
-                .filter(|sync| {
-                    sync.unconfirmed() && sync.state() != SyncState::Conflict && !sync.stranded()
-                })
+                .filter(|sync| sync.blocks_close() && sync.state() != SyncState::Conflict)
                 .count();
             let mut parts = Vec::new();
             if conflicts > 0 {
@@ -1203,6 +1242,39 @@ impl Run {
 
     pub fn toggle_party_sync(&mut self) {
         let plan = self.party_sync_plan();
+        if let PartySync::Stop(_) = plan {
+            let mut review = crate::combat_sync::StopSync::review(self.syncs.iter().filter_map(
+                |(index, sync)| Some((self.state.participants.get(*index)?.shown_name(), sync)),
+            ));
+            // Before a first read, HP and conditions may exist only on the
+            // participant. Use the same comparison as a saved run.
+            for (index, player) in self.unsent_players() {
+                if self
+                    .syncs
+                    .get(&index)
+                    .is_none_or(|sync| !sync.ready() && !sync.pending_changes())
+                {
+                    review
+                        .get_or_insert_default()
+                        .changes
+                        .push(player.shown_name());
+                }
+            }
+            self.stopping = review;
+            if self.stopping.is_some() {
+                return;
+            }
+        }
+        self.apply_party_sync(plan);
+    }
+
+    pub fn answer_stop(&mut self, stop: bool) {
+        if self.stopping.take().is_some() && stop {
+            self.apply_party_sync(PartySync::Stop(self.syncs.keys().copied().collect()));
+        }
+    }
+
+    fn apply_party_sync(&mut self, plan: PartySync) {
         self.keep_party_synced = matches!(plan, PartySync::Start(_));
         self.changed();
         match plan {
@@ -3378,7 +3450,7 @@ mod tests {
         assert_eq!(run.row_sync_word(1), None);
         // Rows that wait for the connection, or a party kept in sync, are not Sync off either.
         run.syncs.clear();
-        run.sync_to_restore = vec![run.state.participants[2].key.clone()];
+        run.keep_party_synced();
         assert_eq!(run.row_sync_word(2), None);
         assert_eq!(run.row_sync_word(3), None);
         run.keep_party_synced = true;

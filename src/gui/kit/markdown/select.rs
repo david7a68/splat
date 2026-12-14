@@ -444,6 +444,12 @@ pub(crate) fn body(id: ElementId, file: Option<crate::lookup::NoteFile>) -> impl
     })
 }
 
+/// The editor owns its words, including the prompts that appear when it loses
+/// focus. Those prompts must not cancel a press elsewhere in the entry.
+pub(crate) fn editor() -> impl IntoElement {
+    kit::on_paint(|_, window, cx| state(window, cx).stack.push(Scope::Editor))
+}
+
 pub(super) fn document(
     id: EntityId,
     file: Option<crate::lookup::NoteFile>,

@@ -39,10 +39,14 @@ pub fn uniform_column<R: IntoElement + 'static>(
     rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
 ) -> impl IntoElement {
     let id = id.into();
+    let base = handle.0.borrow().base_handle.clone();
     div()
         .id(column_id(&id))
         .size_full()
         .min_h_0()
+        .child(super::on_prepaint(move |_, window, cx| {
+            super::scroll::grid_column(&base, window, cx);
+        }))
         .child(
             uniform_list(id, count, rows)
                 .track_scroll(handle)

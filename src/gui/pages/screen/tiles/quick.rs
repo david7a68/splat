@@ -231,11 +231,11 @@ pub(super) fn view(
     if quick.is_empty() {
         return View::body(Body::Empty {
             words: NONE_CHOSEN.into(),
-            action: Some(
+            action: (!room.arranging).then(|| {
                 super::super::settings::quick_button(root, &room.key, cx)
                     .line_start()
-                    .into_any_element(),
-            ),
+                    .into_any_element()
+            }),
         });
     }
     if let Some(fault) = super::trackers_fault(&root.app.trackers) {
@@ -245,6 +245,19 @@ pub(super) fn view(
         });
     }
     let chosen = chosen(root, quick, &room.key, cx);
+    if room.arranging {
+        let labels = chosen
+            .slots
+            .iter()
+            .map(|slot| kit::text::one_line(Type::Body, colors().text, slot.words.clone()));
+        return View::body(Body::Content(
+            kit::wrapping_row()
+                .gap(S)
+                .w_full()
+                .children(labels)
+                .into_any_element(),
+        ));
+    }
     let from = super::asked_in(&room.key);
     // Each button's press carries the owner the tile was drawn for (`trackers::view::Asker`).
     let asker = root.app.trackers.asker(from.clone());

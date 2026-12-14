@@ -1028,7 +1028,7 @@ fn world_field<'a>(entry: &'a Entry, name: &str) -> Option<&'a Value> {
     entry.fields.get("splat_world")?.get(name)
 }
 
-/// Empty optional values have no row in Read mode. The editor keeps the source value.
+/// An empty optional value offers a first edit. Other changes keep its source bytes.
 fn reader_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a Value> {
     world_field(entry, key).filter(|value| !empty_optional(value))
 }
@@ -2025,33 +2025,57 @@ fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<Str
     Ok(format!("[[{path}|{shown}]]"))
 }
 
-/// A note a create row makes (`Create location “words”`, `Create faction “words”`): nothing is
-/// on disk until `make`, which the act that sets the field calls, so an edit form that is
-/// discarded makes no file.
+/// A creation the DM chose in a field or an earlier, recovered draft.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NewNote {
     pub name: String,
     pub kind: WorldType,
 }
 
+/// The link can be prepared before checking the original note. Only make the new
+/// file after the field write has accepted the original note and its draft text.
+struct PlannedNote<'a> {
+    note: &'a NewNote,
+    relative: String,
+}
+
 impl NewNote {
-    /// Make the note: the link its field keeps (`new_note_link`), worked out before the file is
-    /// made, and the file made, for Undo.
-    pub(crate) fn make(
+    fn plan(
         &self,
         campaign: &Campaign,
         index: &ContentIndex,
-    ) -> Result<(Value, Created), String> {
+    ) -> Result<(Value, PlannedNote<'_>), String> {
         let relative = planned_entry(campaign, &self.name, &self.kind)?;
         let link = new_note_link(index, &self.name, &relative)?;
-        let made = create_made(campaign, &self.name, &self.kind, "")?;
-        let (path, text) = (made.relative, made.text);
-        if path != relative {
-            return Err(format!(
-                "{path} was made in place of {relative}, so the value was not set."
+        Ok((
+            Value::String(link),
+            PlannedNote {
+                note: self,
+                relative,
+            },
+        ))
+    }
+
+    fn make(&self, campaign: &Campaign, index: &ContentIndex) -> Result<(Value, Created), String> {
+        let (value, plan) = self.plan(campaign, index)?;
+        Ok((value, plan.make(campaign)?))
+    }
+}
+
+impl PlannedNote<'_> {
+    fn make(self, campaign: &Campaign) -> Result<Created, String> {
+        let made = create_made(campaign, &self.note.name, &self.note.kind, "")?;
+        let created = Created {
+            path: made.relative,
+            text: made.text,
+        };
+        if created.path != self.relative {
+            return Err(created.cancel(
+                campaign,
+                "The destination folder changed. Choose the name again.".into(),
             ));
         }
-        Ok((Value::String(link), Created { path, text }))
+        Ok(created)
     }
 }
 
@@ -2064,6 +2088,15 @@ pub(crate) struct Created {
 }
 
 impl Created {
+    /// A failed field write cannot leave a new file behind unless it changed
+    /// or the folder refused the guarded removal.
+    fn cancel(&self, campaign: &Campaign, error: String) -> String {
+        match self.remove(campaign) {
+            Ok(()) => error,
+            Err(why) => format!("{error} {} was made and stays. {why}", self.path),
+        }
+    }
+
     /// The file, from the campaign's folder.
     pub(crate) fn path(&self) -> &str {
         &self.path
@@ -3205,8 +3238,8 @@ pub(crate) enum ReaderStatus {
 
 impl ReaderStatus {
     /// The place for this entry's status. `campaign` is the campaign whose entries the reader
-    /// may change; `editing` is true while the Status field is open.
-    pub fn of(item: &Item, index: &ContentIndex, campaign: bool, editing: bool) -> Self {
+    /// may change. An editable note always offers a Status row, even when empty.
+    pub fn of(item: &Item, index: &ContentIndex, campaign: bool) -> Self {
         let entry = &item.entry;
         let set = !status(entry).trim().is_empty();
         let row = if entry.kind != "world" || !campaign || !item.is_private() {
@@ -3215,7 +3248,7 @@ impl ReaderStatus {
             // A duplicate note's read-only values have their own Status line.
             set
         } else {
-            set || status_unread(entry) || editing || stories::is_story(item)
+            true
         };
         if row { Self::Row } else { Self::KindLine }
     }
@@ -3409,6 +3442,7 @@ pub struct Reader {
     /// What the reader holds for the DM across every reset (`Held`).
     held: Held,
     showing: Option<Uuid>,
+    focus_text: Option<Uuid>,
     status: String,
     status_editing: bool,
     /// `Change` on Status was pressed: the field takes the keyboard, its words selected, once
@@ -3420,9 +3454,9 @@ pub struct Reader {
     showing_name: String,
     /// The Status words of notes the DM left while they differed from the note's, by note.
     status_drafts: HashMap<Uuid, StatusDraft>,
-    /// Edit forms by entry. A form with changes stays while the DM reads other entries.
+    /// Pending field conflicts and recovered drafts, by note.
     edits: HashMap<Uuid, edit::EditDraft>,
-    /// A field of the reader that owns Escape (the Log field, the form's Status or Text) had
+    /// A field of the reader that owns Escape (Log, Status or Text) had
     /// the keyboard when the reader last drew (`set_fields_focused`).
     form_focused: bool,
     pub compact: bool,
@@ -3471,8 +3505,6 @@ pub struct Reader {
     pub beside_editor: bool,
     pub open_timeline: Option<String>,
     pub sides: RunSides,
-    /// A run is in live play and owns `Next turn`, the screen's primary action.
-    pub live: bool,
     pub in_run: std::collections::BTreeMap<Uuid, (usize, Option<i64>)>,
     pub select_run: Option<usize>,
     /// The session being played, as a Log line names it: `[[Session 1]]`. None when no
@@ -3723,7 +3755,7 @@ enum Slot {
     /// An edit draft that Discard let go: its campaign and note.
     Discarded(Uuid, Uuid),
     /// An edit draft that a disk conflict's Reload replaced.
-    Reloaded,
+    Reloaded(Uuid, Uuid),
     /// A recovery of a world entry's text (`recovery`): one per kind, campaign and note, so
     /// each note keeps its own Undo.
     Recovery(Recovery, Uuid, Uuid),
@@ -3734,8 +3766,10 @@ impl Slot {
     fn campaign(&self) -> Option<Uuid> {
         match self {
             Self::Note(owner) => Some(owner.campaign),
-            Self::Discarded(campaign, _) | Self::Recovery(_, campaign, _) => Some(*campaign),
-            Self::Identity | Self::Reloaded => None,
+            Self::Discarded(campaign, _)
+            | Self::Reloaded(campaign, _)
+            | Self::Recovery(_, campaign, _) => Some(*campaign),
+            Self::Identity => None,
         }
     }
 
@@ -3780,7 +3814,7 @@ enum ReaderResult {
     /// The entry and the draft let go.
     Discarded(Uuid, Box<edit::EditDraft>),
     /// The entry whose open draft Reload replaced; the draft keeps what Undo brings back.
-    Reloaded(Uuid),
+    Reloaded(Uuid, Uuid),
     /// The campaign and the entry whose text Reload replaced; the text's draft keeps what Undo
     /// brings back (`texts::Texts::undo_reload`).
     TextReloaded(Uuid, Uuid),
@@ -3802,7 +3836,7 @@ impl design::results::Kept for ReaderResult {
             }
             Self::Identity(..) => Slot::Identity,
             Self::Discarded(id, draft) => Slot::Discarded(draft.campaign, *id),
-            Self::Reloaded(_) => Slot::Reloaded,
+            Self::Reloaded(campaign, id) => Slot::Reloaded(*campaign, *id),
             Self::TextReloaded(campaign, id) => recovery(Recovery::Reload, *campaign, *id),
             Self::TextDiscarded(discarded) => {
                 recovery(Recovery::Discard, discarded.campaign(), discarded.id())
@@ -4114,7 +4148,8 @@ impl Reader {
             self.resume_status(item.entry.id);
             self.status_select = false;
             // Only a form with changes is worth keeping. It opens again where it was left.
-            self.edits.retain(|_, draft| draft.dirty());
+            self.edits
+                .retain(|_, draft| draft.dirty() || draft.was_reloaded());
             self.picker = None;
             self.place_choices_open = None;
             self.error = None;
@@ -4176,8 +4211,7 @@ impl Reader {
         self.change_making(campaign, item, index, key, value, None)
     }
 
-    /// `change`, after a create row made the note `made` for the value: its Undo removes that
-    /// note too, and a change that fails names it, since it stays.
+    /// Commit a field, with its new linked note when requested. One Undo takes back both.
     fn change_making(
         &mut self,
         campaign: &Campaign,
@@ -4185,13 +4219,8 @@ impl Reader {
         index: &ContentIndex,
         key: &str,
         value: Value,
-        made: Option<Created>,
+        plan: Option<PlannedNote<'_>>,
     ) -> Option<Go> {
-        // What stays when the change is not made: the note made for it, by its file.
-        let kept = |error: String| match &made {
-            Some(made) => format!("{error} {} was made and stays.", made.path()),
-            None => error,
-        };
         // A picker can outlive an outside edit. Re-read before deriving a replacement or Log.
         let fresh = if key == "part_of" {
             // The last value says whether the file itself could not be read.
@@ -4217,7 +4246,7 @@ impl Reader {
                 Ok(fresh) => Some(fresh),
                 Err((error, unread, unread_file)) => {
                     self.picker = None;
-                    self.error = Some(kept(error));
+                    self.error = Some(error);
                     self.group_error = true;
                     self.group_error_unread_file = unread_file;
                     // The file on disk has an unread list now. Show that state at once, and
@@ -4275,6 +4304,7 @@ impl Reader {
         let stored = edit::stored_value(index, value.clone());
         let mut prior = None;
         let mut conflict = None;
+        let mut made = None;
         let result = (|| {
             let written =
                 self.held
@@ -4310,6 +4340,15 @@ impl Reader {
                             )?);
                             return Ok(now.to_owned());
                         }
+                        if let Some(plan) = plan {
+                            if set.after.is_none() {
+                                return Err(format!(
+                                    "{} already holds that value. Nothing was made.",
+                                    item.entry.path
+                                ));
+                            }
+                            made = Some(plan.make(campaign)?);
+                        }
                         prior = Some(set.before);
                         Ok(set.after.unwrap_or_else(|| now.to_owned()))
                     })?;
@@ -4341,16 +4380,19 @@ impl Reader {
                     self.error = None;
                     return Some(Go::Reload(item.entry.id));
                 }
-                if made.is_some() {
-                    self.error = Some(kept(format!(
-                        "{} already held that value.",
-                        item.entry.path
-                    )));
+                if key == "status" && self.status_editing {
+                    // Another writer saved the same status. Finish without a second Log
+                    // entry or a new Undo, even if the index still shows the old value.
+                    self.error = None;
+                    return Some(Go::Reload(item.entry.id));
                 }
                 return None;
             }
             Ok(Some(change)) => Ok(change.with_created(made.into_iter().collect())),
-            Err(error) => Err(kept(error)),
+            Err(error) => Err(match made {
+                Some(created) => created.cancel(campaign, error),
+                None => error,
+            }),
         };
         let go = self.written(result, (item, campaign));
         if go.is_some() {
@@ -4479,6 +4521,7 @@ impl Reader {
     ) -> Option<Go> {
         match result {
             Ok(change) => {
+                self.end_field_reload(item.entry.id);
                 self.error = None;
                 self.group_error = false;
                 self.group_error_unread_file = false;
@@ -4641,15 +4684,17 @@ impl Reader {
         // (`NoteOwner::of` the item on screen): the other notes' results wait for their notes,
         // and a package's entry has none.
         let own = NoteOwner::of(item, campaign).map(Slot::Note);
-        for slot in own.into_iter().chain([Slot::Reloaded, Slot::Identity]) {
+        for slot in own
+            .into_iter()
+            .chain([Slot::Reloaded(campaign.id, id), Slot::Identity])
+        {
             let Some(shown) = self.held.results.get(&slot) else {
                 continue;
             };
             let shows = match shown.value() {
                 // Its own entry's open form, while the draft still holds what Undo restores.
-                ReaderResult::Reloaded(at) => {
+                ReaderResult::Reloaded(_, at) => {
                     *at == id
-                        && editing
                         && self
                             .edits
                             .get(at)
@@ -4681,7 +4726,7 @@ impl Reader {
                 ReaderResult::FileRename(_, rename) => Said::new(said(&rename.message()))
                     .undo(UndoStep::of(Verb::Rename, "file").pressed_as(FooterAct::Undo))
                     .into(),
-                ReaderResult::Reloaded(_) => KeptOutcome::Notice(
+                ReaderResult::Reloaded(..) => KeptOutcome::Notice(
                     Notice::new(crate::sentence!(
                         "Reloaded from disk. Your previous draft is kept until you edit or the file changes again."
                     )),
@@ -4762,7 +4807,7 @@ impl Reader {
                 .undo(&texts, campaign)
                 .map(|kept| *kept_links.borrow_mut() = kept),
             ReaderResult::Discarded(..)
-            | ReaderResult::Reloaded(_)
+            | ReaderResult::Reloaded(..)
             | ReaderResult::TextReloaded(..) => Ok(()),
             ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
             // Consumed only when it can be made: the words never drop.
@@ -4772,7 +4817,9 @@ impl Reader {
                 self.edits.insert(id, *draft);
                 None
             }
-            Ok((ReaderResult::Reloaded(id), ())) => {
+            Ok((ReaderResult::Reloaded(_, id), ())) => {
+                self.close_status(id);
+                self.picker = None;
                 if let Some(draft) = self.edits.get_mut(&id) {
                     draft.undo_reload();
                 }
@@ -5560,7 +5607,7 @@ mod tests {
             "R9-fixture: a new NPC is alive"
         );
         // A campaign NPC in a reader that may change it: the Status row shows the status.
-        let place = ReaderStatus::of(item, &index, true, false);
+        let place = ReaderStatus::of(item, &index, true);
         assert_eq!(place, ReaderStatus::Row, "R9-row");
         assert_eq!(
             place.kind_words(item, false),
@@ -5568,7 +5615,7 @@ mod tests {
             "R9-row: no status on the kind line"
         );
         // The same entry where no Status row is drawn: the kind line keeps its status.
-        let place = ReaderStatus::of(item, &index, false, false);
+        let place = ReaderStatus::of(item, &index, false);
         assert_eq!(place, ReaderStatus::KindLine, "R9-kind-line");
         assert_eq!(
             place.kind_words(item, false),
@@ -5670,30 +5717,23 @@ mod tests {
             fs::remove_file(&path).unwrap();
             drawn
         };
-        for (head, unread, wanted) in [
-            // A set place and group, and an NPC's unset stat block.
+        let wanted = [
+            "Change Home base",
+            "Change Part of",
+            "Change Place",
+            "Change Stat block",
+            "Change Status",
+        ];
+        for (head, unread) in [
             (
                 "splat_in: '[[Gate]]'\nsplat_part_of: ['[[Ash Guild]]']\n",
                 false,
-                &[
-                    "Change Part of",
-                    "Change Place",
-                    "Change Stat block",
-                    "Change Status",
-                ][..],
             ),
-            // A stat block and a place that are not found.
             (
                 "splat_in: '[[Nowhere]]'\nsplat_stat_block: '[[Nobody]]'\n",
                 false,
-                &["Change Place", "Change Stat block", "Change Status"][..],
             ),
-            // A Part of list that was not read keeps its row and its blocked Change.
-            (
-                "",
-                true,
-                &["Change Part of", "Change Stat block", "Change Status"][..],
-            ),
+            ("", true),
         ] {
             let [page, lookup] = rows(head, unread);
             assert_eq!(page, wanted, "S30-rows-fixture: World's rows for {head:?}");

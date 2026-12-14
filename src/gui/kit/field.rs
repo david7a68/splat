@@ -1368,16 +1368,25 @@ pub(super) fn caret_mark(caret: CaretAt) -> impl IntoElement {
         let Some((at, room)) = caret(window, cx) else {
             return;
         };
-        let scale = window.scale_factor();
-        let snap = |value: gpui::Pixels| gpui::px((f32::from(value) * scale).round() / scale);
-        let mark = gpui::Bounds::new(
-            gpui::point(snap(at.left()), at.top()),
-            gpui::size(CARET_WIDTH, at.size.height),
-        );
-        window.with_content_mask(Some(gpui::ContentMask { bounds: room }), |window| {
-            window.paint_quad(gpui::fill(mark, colors().focus));
-        });
+        paint_caret(at, room, window);
     })
+}
+
+/// A drop has a caret even before the editor or its window takes focus.
+pub(super) fn paint_caret(
+    at: gpui::Bounds<gpui::Pixels>,
+    room: gpui::Bounds<gpui::Pixels>,
+    window: &mut Window,
+) {
+    let scale = window.scale_factor();
+    let snap = |value: gpui::Pixels| gpui::px((f32::from(value) * scale).round() / scale);
+    let mark = gpui::Bounds::new(
+        gpui::point(snap(at.left()), at.top()),
+        gpui::size(CARET_WIDTH, at.size.height),
+    );
+    window.with_content_mask(Some(gpui::ContentMask { bounds: room }), |window| {
+        window.paint_quad(gpui::fill(mark, colors().focus));
+    });
 }
 
 #[cfg(test)]

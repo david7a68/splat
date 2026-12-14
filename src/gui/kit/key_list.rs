@@ -340,8 +340,6 @@ pub enum RowAction {
     Open,
     /// Shift+F10 or the Menu key: the row's menu, which a right-click opens too.
     Menu,
-    /// F2: the row's object takes a new name.
-    Rename,
     /// Ctrl+C: a `[[link]]` to the row's object, in the form the Reader resolves.
     CopyLink,
     /// Delete: the row's object is removed, with its Undo or its question.
@@ -351,7 +349,7 @@ pub enum RowAction {
 }
 
 /// The one table of a key list's row keys (`kit::key_table`): every list built by [`Keys`]
-/// takes them, and a Keys panel lists them from here.
+/// takes the shared keys. Each row menu lists the shortcuts for that row's commands.
 pub const ROW_KEYS: &[KeyRow<RowAction>] = &[
     KeyRow {
         action: RowAction::Move,
@@ -373,12 +371,7 @@ pub const ROW_KEYS: &[KeyRow<RowAction>] = &[
     KeyRow {
         action: RowAction::Menu,
         chords: &[Chord::Shift("f10"), Chord::Plain("menu")],
-        words: "The row’s menu (or a right-click)",
-    },
-    KeyRow {
-        action: RowAction::Rename,
-        chords: &[Chord::Plain("f2")],
-        words: "Rename",
+        words: "Show available actions and shortcuts, if any",
     },
     KeyRow {
         action: RowAction::CopyLink,
@@ -994,7 +987,7 @@ impl<V: 'static> Keys<V> {
         // The active row is its object's row now, before any key reads it.
         self.follow(view);
         // The row commands work from the list. In the search field only the menu does (on the
-        // active row): Delete, F2 and Ctrl+C are the field's.
+        // active row): Delete and Ctrl+C are the field's.
         let ctrl = keystroke.modifiers.secondary(cx);
         let found = super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl)
             .filter(|key| !matches!(key, RowAction::Move | RowAction::Open))

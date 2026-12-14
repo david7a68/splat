@@ -19,7 +19,7 @@ pub struct CreatureView {
     pub new: bool,
     /// A draft of a campaign copy of this package creature: no file yet, and its Save makes
     /// the copy and puts it in its row.
-    pub copy_of: Option<String>,
+    pub copy_of: Option<(String, CopyTarget<usize>)>,
     /// What the name does to links before Save, when another entry has it
     /// (`copy_dialog::name_taken_warning`).
     pub name_warning: Option<String>,
@@ -27,6 +27,8 @@ pub struct CreatureView {
     pub state: (String, String, crate::design::Color),
     /// Why Save waits (`Nothing to save` while unchanged).
     pub save_blocked: Option<String>,
+    /// Whether to use the primary weight when this pane owns Save.
+    pub save_primary: bool,
     /// `Discard creature changes` shows.
     pub discard: bool,
     /// The last Save failed: the save row says `Not saved` and the footer says why.
@@ -56,6 +58,8 @@ pub enum CreatureField {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreatureAct {
     Save,
+    /// The copy's original row is gone. Keep editing and add a fresh row at Save.
+    UseNewRow,
     /// `Done`, or `Discard creature changes`: the pane closes and its changes go.
     Close,
 }
@@ -116,7 +120,13 @@ impl Encounters {
     pub fn creature_view(&mut self) -> Option<CreatureView> {
         let editor = self.creature.as_mut()?;
         let focus = editor.focus.take();
-        let copy_of = editor.copy.as_ref().map(|copy| copy.from.clone());
+        let copy_of = editor.copy.as_ref().map(|copy| {
+            let target = self
+                .draft
+                .as_ref()
+                .map_or(CopyTarget::Choose, |draft| copy.destination(draft));
+            (copy.from.clone(), target)
+        });
         let new = editor.origin == design::save_row::DraftOrigin::New && copy_of.is_none();
         // Another entry by this name makes a link by it ask which one it means. The creature's
         // own saved name is its own.
@@ -134,8 +144,7 @@ impl Encounters {
             ("creature", &editor.fields.name),
         );
         let dirty = editor.dirty();
-        // M0186: the save row by its one rule. The encounter beside it owns the primary, so Save
-        // stays secondary; a failed Save says `Not saved` until the next one works.
+        // Only the form that owns the shortcut can use the primary weight.
         let mut state = design::DraftState::new(
             editor.origin,
             if dirty {
@@ -143,16 +152,20 @@ impl Encounters {
             } else {
                 design::save_row::Changed::No
             },
-            design::save_row::Primary::Elsewhere,
+            design::save_row::Primary::Draft,
         )
         .discard_named("Discard creature changes");
         if editor.error.is_some() {
             state = state.not_saved();
         }
+        if matches!(&copy_of, Some((_, CopyTarget::Choose))) {
+            state = state.waits("Choose where to put the copy first.");
+        }
         let status = state.status();
         Some(CreatureView {
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
             save_blocked: state.save_blocked().map(str::to_owned),
+            save_primary: matches!(state.save_weight(), design::save_row::SaveWeight::Primary),
             discard: state.discard_shown(),
             path: editor.path.clone(),
             name: editor.fields.name.clone(),
@@ -202,6 +215,18 @@ impl Encounters {
     pub fn creature_act(&mut self, act: CreatureAct, active: &Campaign, modules: &[Module]) {
         match act {
             CreatureAct::Save => self.save_creature(active, modules),
+            CreatureAct::UseNewRow => {
+                if let Some(copy) = self
+                    .creature
+                    .as_mut()
+                    .and_then(|editor| editor.copy.as_mut())
+                    && let Some(draft) = self.draft.as_ref()
+                    && copy.destination(draft) == CopyTarget::Choose
+                {
+                    copy.encounter = Some(draft.id);
+                    copy.target = CopyTarget::NewRow;
+                }
+            }
             CreatureAct::Close => {
                 self.after_panes(Some(CreatureStep::Close));
             }

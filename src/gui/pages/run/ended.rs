@@ -237,14 +237,17 @@ fn ended_panel(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> i
     }
     column = column
         .child(kit::Section::new("run-ended-log", "Combat log", false).child(panel::log(run, cx)));
-    kit::v_flex()
-        .w(width)
-        .flex_none()
-        .h_full()
-        .pl(theme::L)
-        .border_l(theme::HAIRLINE_WIDTH)
-        .border_color(c.hairline)
-        .child(kit::scroll_column("run-ended-panel", column))
+    kit::target(
+        kit::v_flex()
+            .w(width)
+            .flex_none()
+            .h_full()
+            .pl(theme::L)
+            .border_l(theme::HAIRLINE_WIDTH)
+            .border_color(c.hairline)
+            .child(kit::scroll_column("run-ended-panel", column)),
+        "run-ended-panel-body",
+    )
 }
 
 /// One loot line: its mark, the words (a note's name as a link), and where a roll came from.

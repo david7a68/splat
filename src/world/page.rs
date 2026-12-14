@@ -271,7 +271,6 @@ pub struct WorldPage {
     pub ask_lookup: Option<String>,
     /// The files the page wrote, for the content index to take in (`Lookup::files_written`).
     pub reload: crate::lookup::Changed,
-    pub run_open: bool,
     new_kind: Option<&'static str>,
     /// A New form that just opened asks once for the keyboard in its Name.
     focus_new_name: bool,
@@ -1816,7 +1815,13 @@ impl WorldPage {
         }
     }
 
-    /// The form's Cancel, or Escape in one of its fields.
+    /// Escape puts the form away, preserving this kind's unfinished name and type.
+    pub fn leave_new(&mut self) {
+        self.error = None;
+        self.hide_new();
+    }
+
+    /// Cancel an empty form or discard a draft after confirmation.
     pub fn cancel_new(&mut self) {
         if self.new_kind.is_some() {
             self.error = None;
@@ -1824,11 +1829,6 @@ impl WorldPage {
         self.new_kind = None;
         self.new_form = NewForm::default();
         self.focus_new_name = false;
-    }
-
-    /// Whether a run is open, so a form's commit is not the screen's primary.
-    pub fn run_open(&self) -> bool {
-        self.run_open
     }
 
     /// `Create note`, `Create NPC` or `Create location`.
@@ -1869,6 +1869,7 @@ impl WorldPage {
     ) {
         let id = self.creations.record(campaign, made, card);
         self.open_note(id);
+        self.reader.focus_new_text(id);
         self.reload.add(crate::lookup::Changed::Everything);
     }
 

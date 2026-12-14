@@ -312,6 +312,62 @@ fn condition(text: &str, before: Option<usize>, start: usize, end: usize) -> Opt
     })
 }
 
+/// Require the half to belong to an explicit success clause in this save's text.
+/// A later effect can deal half as much damage for an unrelated reason.
+pub(super) fn half_on_success(text: &str) -> bool {
+    let target_takes = |words: &str| {
+        matches!(
+            words,
+            "it takes"
+                | "a target takes"
+                | "the target takes"
+                | "a creature takes"
+                | "the creature takes"
+        )
+    };
+    let plain = text.replace(['*', '_'], "").to_ascii_lowercase();
+    plain.split(['.', ';', '\n']).any(|clause| {
+        let clause = clause.trim();
+        [
+            "half damage",
+            "half as much damage",
+            "half the initial damage",
+            "half that damage",
+        ]
+        .iter()
+        .any(|words| {
+            let Some((before, after)) = clause.split_once(words) else {
+                return false;
+            };
+            let before = before.trim_end();
+            let after = after.trim();
+            let success = [
+                "success:",
+                "successful save:",
+                "on a successful save,",
+                "on success,",
+            ]
+            .into_iter()
+            .find_map(|label| before.strip_prefix(label));
+            if let Some(who) = success {
+                if !who.is_empty() && !target_takes(who.trim_start()) {
+                    return false;
+                }
+                after.is_empty() || after == "only" || after.starts_with(", and ")
+            } else {
+                (before.is_empty() || before.ends_with(" or") || target_takes(before))
+                    && matches!(
+                        after,
+                        "on a successful save"
+                            | "on a successful one"
+                            | "on a success"
+                            | "on success"
+                    )
+            }
+        })
+    })
+}
+
 /// The damage a failed save takes at once, for the save whose DC ends at `dc`.
 ///
 /// With a `Failure:` label, it is the damage in that label's first sentence. Damage in a later
@@ -541,23 +597,7 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
     }
     // Save DCs: the 2024 `Dexterity Saving Throw: DC 14`, and the older `DC 14 Dexterity
     // saving throw`. A DC with no save, such as an escape DC, stays text.
-    let half = {
-        let lower = text.to_lowercase();
-        lower.contains("success: half damage") || lower.contains("half as much damage")
-    };
-    let mut add_dc = |range: Range<usize>, ability: &str, dc: i64| {
-        let damage = save_damage(text, &groups, range.end);
-        spans.push(Span {
-            range,
-            link: RollLink::SaveDc {
-                label: label.to_owned(),
-                ability: ability.to_owned(),
-                dc,
-                half,
-                damage,
-            },
-        });
-    };
+    let mut saves = Vec::new();
     for (index, _) in text.match_indices("Saving Throw") {
         let Some(ability) = ability(word_before(text, index)) else {
             continue;
@@ -568,7 +608,7 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
         if let Some(number) = text[start..].strip_prefix("DC ") {
             let length = digits(number);
             if let Ok(dc) = number[..length].parse() {
-                add_dc(start..start + 3 + length, ability, dc);
+                saves.push((start..start + 3 + length, ability, dc));
             }
         }
     }
@@ -582,8 +622,28 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
             && after[word.len()..].trim_start().starts_with("saving throw")
             && let Ok(dc) = number[..length].parse()
         {
-            add_dc(index..index + 3 + length, ability, dc);
+            saves.push((index..index + 3 + length, ability, dc));
         }
+    }
+    // Two saves in one action can have different failure and success clauses.
+    saves.sort_by_key(|(range, ..)| range.start);
+    // A DC with the ability on both sides matched both forms above.
+    saves.dedup_by_key(|(range, ..)| range.start);
+    for (at, (range, ability, dc)) in saves.iter().enumerate() {
+        let end = saves
+            .get(at + 1)
+            .map_or(text.len(), |(next, ..)| next.start);
+        let damage = save_damage(&text[..end], &groups, range.end);
+        spans.push(Span {
+            range: range.clone(),
+            link: RollLink::SaveDc {
+                label: label.to_owned(),
+                ability: (*ability).to_owned(),
+                dc: *dc,
+                half: !damage.is_empty() && half_on_success(&text[range.end..end]),
+                damage,
+            },
+        });
     }
     // Any other dice, such as `1d4` or `regains 2d8 + 5`.
     let bytes = text.as_bytes();
@@ -836,6 +896,34 @@ mod tests {
             &spans[0].link,
             RollLink::SaveDc { dc: 13, half: true, ability, .. } if ability == "Dexterity"
         ));
+        let both = "Dexterity Saving Throw: DC 12 Dexterity saving throw. Failure: 7 (2d6) Fire damage. Half damage on success.";
+        let spans = find(both, "Burst");
+        assert_eq!(spans.len(), 2);
+        assert!(matches!(
+            &spans[0].link,
+            RollLink::SaveDc {
+                dc: 12,
+                half: true,
+                ..
+            }
+        ));
+        let two = "Wisdom Saving Throw: DC 12. Failure: 3 (1d6) Psychic damage. On a successful save, an ally takes half as much damage. Dexterity Saving Throw: DC 14. Failure: 7 (2d6) Fire damage. Success: Half damage.";
+        let shares = find(two, "Burst")
+            .into_iter()
+            .filter_map(|span| match span.link {
+                RollLink::SaveDc {
+                    dc, half, damage, ..
+                } => Some((dc, half, damage)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            shares,
+            [
+                (12, false, vec![part("1d6", "Psychic")]),
+                (14, true, vec![part("2d6", "Fire")]),
+            ]
+        );
     }
 
     #[test]

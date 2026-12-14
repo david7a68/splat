@@ -119,6 +119,43 @@ fn library_search_layout() {
     );
 }
 
+/// A scope with no entries of its own still shows the edited package note.
+#[test]
+fn library_draft_in_empty_scope() {
+    let views = crate::gui::harness::layout(
+        "library-draft-empty-scope",
+        Seed::Campaign,
+        |shell| {
+            shell.click_through(&["id:active-campaign", "Hollow Keep"]);
+            library(shell);
+            scope(shell, "Ashen Marches");
+            shell.click("Ash Exposure · Rule");
+            reader_action(shell, "Edit Markdown");
+            shell.click("Markdown editor");
+            shell.press("ctrl-end");
+            shell.type_text(DRAFT_WORDS);
+            scope(shell, "Campaign entries");
+        },
+        |shell| {
+            assert!(shell.library_dirty());
+            assert_eq!(shell.read_app(|app| app.library.total()), 0);
+            let editor = shell.expect_unclipped("Markdown editor");
+            shell.expect_unclipped("id:library-save");
+            shell.press("ctrl-s");
+            assert!(!shell.library_dirty());
+            editor.size
+        },
+    );
+    assert!(
+        views.narrow.height > views.minimum.height
+            && views.desktop.height > views.compact.height
+            && views.tall.height > views.desktop.height
+            && views.full_4k.height >= views.tall.height
+            && views.desktop.width > views.compact.width,
+        "the saved scope keeps room for more of the draft: {views:?}"
+    );
+}
+
 #[test]
 fn library_browse() {
     let mut shell = Shell::new("library-browse", Seed::Empty);
@@ -284,6 +321,14 @@ fn library_author() {
     assert!(shell.library_dirty(), "typing makes a draft");
     shell.expect_bounds("Discard", "a draft offers Discard");
     shell.capture("library-author__03-dirty__1200x800");
+    // The other route to package management cannot put a form over the draft.
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    shell.click("id:content-add-package");
+    assert_eq!(shell.page(), Page::Campaign);
+    assert!(shell.library_dirty());
+    shell.click("Library draft");
+    shell.expect_unclipped("Markdown editor");
     // Ctrl+S saves the draft to its file.
     shell.press("ctrl-s");
     loaded(&mut shell);

@@ -28,7 +28,9 @@ mod tabs;
 mod tile;
 pub use tile::ViewState;
 mod tiles;
+mod viewport;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
+use viewport::GridState;
 
 #[cfg(test)]
 mod tests;
@@ -50,13 +52,6 @@ pub(crate) struct TabState<Kind: ViewState = tiles::Kept> {
     pub(crate) rows: UniformListScrollHandle,
     pub(crate) row_focus: tile::RowFocus,
     pub(crate) kind: Kind,
-}
-
-/// The grid owns both its reading position and any pending scroll to a tile.
-#[derive(Default)]
-struct GridState {
-    scroll: ScrollHandle,
-    reveal: Option<screen::TileId>,
 }
 
 /// A campaign switch starts fresh. A new read drops state for grids, tiles and tabs that left.
@@ -106,6 +101,7 @@ pub struct State {
     /// Lines that Lookup contributes from its tile or side panel this frame.
     embedded_results: Vec<tile::PageLine>,
     undo_widths: kit::messages::UndoWidths,
+    result_scroll: ScrollHandle,
     /// The page's mode in this window, with its open form or Arrange drag.
     /// It is read through `PageMode::at` ([`ground`]).
     pub(crate) mode: screen::PageMode<Form>,
@@ -128,14 +124,12 @@ pub(crate) enum Form {
     Settings(settings::Open),
     /// `Rename` of a grid.
     Rename(arrange::RenameOpen),
-    Due(settings::DueOpen),
 }
 
 impl screen::ScreenForm for Form {
     fn opens_in_play(&self) -> bool {
         match self {
             Self::Settings(open) => open.opens_in_play(),
-            Self::Due(_) => true,
             Self::Rename(_) => false,
         }
     }
@@ -144,7 +138,6 @@ impl screen::ScreenForm for Form {
         match self {
             Self::Settings(open) => Some(open.grid()),
             Self::Rename(open) => open.pending.target().map(screen::GridKey::grid),
-            Self::Due(open) => Some(open.tab.grid()),
         }
     }
 
@@ -152,7 +145,6 @@ impl screen::ScreenForm for Form {
         match self {
             Self::Settings(open) => open.read_again(),
             Self::Rename(open) => open.read_again(),
-            Self::Due(_) => {}
         }
     }
 }
@@ -176,6 +168,7 @@ impl State {
                     return None;
                 }
                 loaded.seen = Some(revision);
+                self.result_scroll = ScrollHandle::new();
                 if let Ok(screen) = screen.screen() {
                     let grids: std::collections::HashSet<_> =
                         screen.grids().iter().map(|grid| &grid.id).collect();
@@ -263,6 +256,11 @@ impl State {
         let Some(loaded) = self.loaded.as_mut() else {
             return;
         };
+        if *left == Left::All {
+            for grid in loaded.grids.values_mut() {
+                grid.navigated();
+            }
+        }
         for (key, tile) in &mut loaded.tiles {
             if left.holds_tile(key) {
                 tile.presented = None;
@@ -324,6 +322,16 @@ pub(crate) fn view(root: &mut SplatRoot) -> Option<View> {
     view_with(root, arranging)
 }
 
+/// A Due jump or keyboard command must also bring the active Lookup tile into view.
+pub(crate) fn reveal_lookup(root: &mut SplatRoot) {
+    if root.app.lookup.place() == crate::lookup::Place::Tile
+        && let Some(View::Grid(shown)) = view(root)
+        && let Some(key) = shown.lookup_tab()
+    {
+        root.pages.screen.grid(key.grid()).reveal = Some(key.tile().clone());
+    }
+}
+
 /// The view as it is with Arrange on (`arranging`) or as the mode is.
 fn view_with(root: &mut SplatRoot, arranging: bool) -> Option<View> {
     let played = root.app.sessions.played_session() != crate::sessions::page::Played::No;
@@ -335,36 +343,18 @@ fn view_with(root: &mut SplatRoot, arranging: bool) -> Option<View> {
 }
 
 /// The ground `Arrange` starts on: the grid, played or not.
-pub(super) fn ground_to_arrange(
-    root: &mut SplatRoot,
-    window: &Window,
-    cx: &gpui::App,
-) -> screen::Ground {
-    let view = view_with(root, true);
-    ground_of(root, view.as_ref(), window, cx)
+pub(super) fn ground_to_arrange(root: &mut SplatRoot) -> screen::Ground {
+    ground_of(view_with(root, true).as_ref())
 }
 
-/// What the page stands on now (`screen::Ground`): the grid it shows and whether its room
-/// stacks it, a file that cannot be read, or no grid. A handler passes it to `PageMode::at`
-/// before it reads the mode for an act, so the mode is the page's as it is at the event.
-pub(crate) fn ground(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> screen::Ground {
-    let view = view(root);
-    ground_of(root, view.as_ref(), window, cx)
+/// A handler checks the file and grid at the event before it reads the mode.
+pub(crate) fn ground(root: &mut SplatRoot, _window: &Window, _cx: &gpui::App) -> screen::Ground {
+    ground_of(view(root).as_ref())
 }
 
-/// The ground of `view`: its room's width is worked out now ([`room_width`]), from the panels'
-/// state at this event, by the one function the draw lays the grid out by.
-pub(super) fn ground_of(
-    root: &SplatRoot,
-    view: Option<&View>,
-    window: &Window,
-    cx: &gpui::App,
-) -> screen::Ground {
+pub(super) fn ground_of(view: Option<&View>) -> screen::Ground {
     match view {
-        Some(View::Grid(shown)) => screen::Ground::Grid {
-            grid: shown.grid.id.clone(),
-            stacked: stacked(room_width(root, window, cx)),
-        },
+        Some(View::Grid(shown)) => screen::Ground::Grid(shown.grid.id.clone()),
         Some(View::Fault(_)) => screen::Ground::Unreadable,
         Some(View::NotPlayed) | None => screen::Ground::NoGrid,
     }
@@ -431,6 +421,7 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
         return;
     }
     if *left == Left::All {
+        root.pages.sessions.planner.notes_origin = None;
         root.pages.screen.mode.left_play(&root.app.screen);
     }
     if let Left::Removed { tabs, .. } = left {
@@ -449,7 +440,7 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
     // A rest asked in a party tab that left asks no more (its owner, `Rests::end_asks`).
     root.app.rests.end_asks(|asked_in| match asked_in {
         crate::rests::AskedIn::Tile { grid, tile } => gone(grid, tile),
-        crate::rests::AskedIn::Plan => false,
+        crate::rests::AskedIn::Plan(_) => false,
     });
 }
 
@@ -458,7 +449,7 @@ fn tab_hidden(root: &mut SplatRoot, key: &TabKey) {
     root.app.trackers.tiles_hidden(&gone);
     root.app.rests.end_asks(|asked_in| match asked_in {
         crate::rests::AskedIn::Tile { grid, tile } => gone(grid, tile),
-        crate::rests::AskedIn::Plan => false,
+        crate::rests::AskedIn::Plan(_) => false,
     });
     root.app.screen.end_tab_refusal(key);
 }
@@ -560,6 +551,7 @@ fn select_tab(
             state.presented.take()
         });
     if let Some(old) = old {
+        root.pages.screen.grid(key.grid()).navigated();
         tab_hidden(root, old.key());
     }
     root.app
@@ -600,15 +592,11 @@ pub(super) fn gauge(root: &SplatRoot, window: &Window, cx: &gpui::App) -> screen
 fn gauge_of(width: Pixels, row_height: f32) -> screen::Gauge {
     let gap = f32::from(L);
     screen::Gauge {
+        viewport: f32::from(width),
         column: screen::column_width(f32::from(width), gap),
         row_height,
         gap,
     }
-}
-
-/// Whether the grid shows as one column in a room `width` wide.
-pub(crate) fn stacked(width: Pixels) -> bool {
-    f32::from(width) < screen::STACK_BELOW
 }
 
 /// The Undo a footer line's press names (the page's footer or a tile's): the bytes go back,
@@ -627,6 +615,7 @@ pub(super) fn undo(
     } else {
         None
     };
+    root.pages.screen.result_scroll = ScrollHandle::new();
     match root.app.screen.undo(ticket) {
         screen::Undone::PutBack(screen::Shows::TabAdded(_))
             if shown.is_some_and(|key| root.app.screen.tab(&key).is_some()) => {}
@@ -637,6 +626,7 @@ pub(super) fn undo(
         | screen::Undone::NothingPutBack
         | screen::Undone::NotSaved
         | screen::Undone::NotRead
+        | screen::Undone::Blocked
         | screen::Undone::Gone => {}
     }
 }
@@ -644,7 +634,7 @@ pub(super) fn undo(
 /// Escape for a tile on the grid drawn that holds the keyboard (an entry tile's open `+` search
 /// closes), before the shell's Escape closes another panel. True when a tile took it.
 pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) -> bool {
-    // A tile's own view, and so its search, is drawn only in Play.
+    // A tile's search accepts input only in Play.
     if root.app.page != crate::Page::Screen || mode(root, window, cx).arranging() {
         return false;
     }
@@ -750,10 +740,8 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let view = view(root);
-    // The mode first takes the page's ground: with no grid to arrange (no session played) or a
-    // stacked grid, Arrange ends; while the file cannot be read it waits with its form; a drag
-    // on another grid drops.
-    let ground = ground_of(root, view.as_ref(), window, cx);
+    // Arrange waits with its form while the file cannot be read. A change of grid drops a drag.
+    let ground = ground_of(view.as_ref());
     let arranging = root
         .pages
         .screen
@@ -770,7 +758,7 @@ pub(crate) fn render(
     root.app.screen.refusal_stands(ground.grid(), arranging);
     let (body, band, tiles) = match view {
         None => (div().into_any_element(), None, Vec::new()),
-        Some(View::NotPlayed) => (not_played(root, window, cx), None, Vec::new()),
+        Some(View::NotPlayed) => (not_played(root, cx), None, Vec::new()),
         Some(View::Fault(unreadable)) => (self::unreadable(root, &unreadable), None, Vec::new()),
         Some(View::Grid(shown)) => {
             let (area, band, tiles) = grid(root, shown, window, cx);
@@ -795,9 +783,8 @@ pub(crate) fn render(
     lines.extend(encounter_result(root, window, cx));
     lines.extend(asked);
     let results = footer(root, lines, window, cx);
-    let dialog = settings::dialog(root, window, cx)
-        .or_else(|| arrange::rename_dialog(root, window, cx))
-        .or_else(|| settings::due_dialog(root, window, cx));
+    let dialog =
+        settings::dialog(root, window, cx).or_else(|| arrange::rename_dialog(root, window, cx));
     page_scope()
         .surface_in(div().id("screen-page"), "DmScreen")
         .flex()
@@ -856,15 +843,9 @@ pub(super) fn resume_button(
 
 /// Without an active session, offer the current note before creating another one.
 /// The first available action takes priority: resume, play, create.
-fn not_played(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let fault = root.app.screen.screen().err().cloned();
-    let waits = if fault.is_some() {
-        Some(ARRANGE_WAITS_FOR_FILE)
-    } else if stacked(room_width(root, window, cx)) {
-        Some(arrange::stacked_reason(root, window, cx))
-    } else {
-        None
-    };
+    let waits = fault.is_some().then_some(ARRANGE_WAITS_FOR_FILE);
     let resume = resume_button(root, true, cx);
     let resumes = resume.is_some();
     let mut steps = kit::wrapping_row().gap(S).children(resume);
@@ -916,7 +897,7 @@ fn not_played(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>
                 .name("Arrange the DM screen")
                 .blocked(waits)
                 .on_click(cx.listener(|root, _, window, cx| {
-                    arrange::go(root, screen::Move::Arrange { stacked: false }, window, cx);
+                    arrange::go(root, screen::Move::Arrange, window, cx);
                 })),
         );
     kit::v_flex()
@@ -951,8 +932,8 @@ fn not_played(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>
 const ARRANGE_WAITS_FOR_FILE: &str = "Fix DM screen.json to arrange tiles.";
 
 /// When the DM screen shows a session, after the page's purpose (`Page::purpose`).
-pub(crate) const NOT_PLAYED_RULE: &str = "Choose Play on the Session page. A session also plays \
-    while a fight is open, a recording is live, or its note is dated today or later.";
+pub(crate) const NOT_PLAYED_RULE: &str =
+    "Choose Play on the Session page, begin combat, resume a fight or start recording.";
 
 /// `DM screen.json` cannot be read: in the empty state's place, what is wrong and where in plain
 /// words, the parser's words in muted `Small` (`outcome::fault_words`), the next step, and
@@ -1022,7 +1003,7 @@ fn result_elements<A: Clone + 'static>(
             None => (None, Some(line.words.clone())),
         })
         .collect();
-    let width = root.page_width(window, cx).min(theme::LIST_MEASURE);
+    let width = (root.page_width(window, cx) - theme::SCROLL_BAR_WIDTH).min(theme::LIST_MEASURE);
     let rendered = kit::messages::lines_in(
         id,
         scope,
@@ -1136,7 +1117,7 @@ fn tracker_result(
         .unwrap_or_else(|| kit::UndoScope::new("screen-hidden-tracker"));
 
     let frame = PaneFrame::new();
-    let Some(line) = view::kept(&frame, &root.app.trackers, view::Room::Short) else {
+    let Some(line) = view::kept(&frame, &root.app.trackers) else {
         return Vec::new();
     };
     let mut messages = Messages::new();
@@ -1209,7 +1190,13 @@ fn footer(
     root.app
         .screen
         .footer(&frame, &mut messages, screen::FooterAct::Undo);
-    let lines = messages.into_plain();
+    let mut lines = messages.into_plain();
+    // The source page shows only the pin just made there. Its other tickets
+    // stay in the DM screen's footer.
+    if root.app.page != crate::Page::Screen {
+        let mut kept = false;
+        lines.retain(|line| line.ticket_order().is_none() || !std::mem::replace(&mut kept, true));
+    }
     if lines.is_empty() && contributed.is_empty() {
         return None;
     }
@@ -1224,9 +1211,9 @@ fn footer(
             (Some(order), _) => shown.insert(order),
             (None, Some(words)) => said.insert(words.clone()),
             (None, None) => true,
-        })
-        .map(|line| line.element);
-    let lines = result_elements(
+        });
+    let folds = lines.len() > kit::messages::KEPT_SHOWN;
+    let mut lines = result_elements(
         root,
         window,
         cx,
@@ -1246,19 +1233,36 @@ fn footer(
             }
         }),
     );
+    lines.extend(to_page);
+    let scroll = folds || lines.len() > kit::messages::KEPT_SHOWN + 1;
+    let content = kit::v_flex()
+        .gap(S)
+        .children(lines.into_iter().map(|line| line.element));
+    let content = if scroll {
+        // Opening the older results must leave room to see and arrange the grid.
+        let row = theme::Density::Read.control() + S;
+        div()
+            .h(row * (kit::messages::KEPT_SHOWN + 1) as f32)
+            .child(kit::scroll::scroll_column_with(
+                "screen-result-scroll",
+                &root.pages.screen.result_scroll,
+                content.pt(S).pb(S),
+            ))
+            .into_any_element()
+    } else {
+        content.into_any_element()
+    };
     Some(
         kit::target(
             kit::v_flex()
                 .flex_none()
-                .gap(S)
                 .py(S)
                 .border_t(theme::HAIRLINE_WIDTH)
                 .border_color(colors().hairline)
                 .id("screen-results")
                 .role(gpui::Role::Group)
                 .aria_label("DM screen results")
-                .children(lines.into_iter().map(|line| line.element))
-                .children(to_page),
+                .child(content),
             "DM screen results",
         )
         .into_any_element(),
@@ -1272,13 +1276,7 @@ fn tile_layout<T>(
     row_height: f32,
     arranging: bool,
 ) -> (Vec<(T, screen::Rect)>, f32) {
-    let (mut laid, mut height) = screen::lay(
-        tiles,
-        f32::from(width),
-        row_height,
-        f32::from(L),
-        stacked(width),
-    );
+    let (mut laid, mut height) = screen::lay(tiles, f32::from(width), row_height, f32::from(L));
     for (_, rect) in &mut laid {
         rect.height = tile::height(rect.height, arranging);
         height = height.max(rect.y + rect.height);
@@ -1295,7 +1293,7 @@ fn grid(
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, AnyElement, Vec<tile::PageLine>) {
     let width = room_width(root, window, cx);
-    let stacked = stacked(width);
+    let grid_width = width.max(px(screen::MIN_GRID_WIDTH));
     // `render` brought the mode up to date with this grid and room.
     let arranging = root.pages.screen.mode.last().arranging();
     let row_height = screen::settings(&root.app.screen_kept).row_height.px();
@@ -1312,8 +1310,21 @@ fn grid(
         arranging,
     );
     let geometry = arrange::Geometry::new(gauge_of(width, row_height));
+    let focused = order.iter().find_map(|(key, tile)| {
+        root.pages
+            .screen
+            .tile_if(key)
+            .filter(|state| state.focus.contains_focused(window, cx))
+            .map(|_| tile.id.clone())
+    });
+    let panel_open = root.side_width(window, cx).is_some();
     let grid = root.pages.screen.grid(&shown.grid.id);
+    let remember = grid.follow_panel(panel_open, width, focused);
+    if grid.left_origin() {
+        root.pages.sessions.planner.notes_origin = None;
+    }
     let handle = grid.scroll.clone();
+    let gesture = grid.gesture.clone();
     let reveal = grid.reveal.take();
     let mut tiles = Vec::with_capacity(laid.len());
     let mut tab_results = Vec::new();
@@ -1325,11 +1336,13 @@ fn grid(
         })
     });
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
+        let reading = viewport::reading_area(rect, width, handle.offset().x);
+        let rect = if arranging { rect } else { reading };
         let drawn = tile::render(
             root,
             key,
             tile,
-            rect,
+            (rect, reading),
             (number + 1, has_lookup, swaps.as_ref()),
             window,
             cx,
@@ -1366,9 +1379,9 @@ fn grid(
         let room = f32::from(handle.bounds().size.height);
         let fill = ((room + gap) / (row_height + gap)).floor().max(0.0) as u32;
         let rows = (occupied.end() + 2).max(fill);
-        // At least the room's height (less the `XS` the scroll reaches above the grid), so the
+        // At least the room's height (less the `XS` above and below the grid), so the
         // dots of the last row that fills it are drawn.
-        let height = (rows as f32 * (row_height + gap) - gap).max(room - f32::from(XS));
+        let height = (rows as f32 * (row_height + gap) - gap).max(room - f32::from(XS * 2.0));
         let outline = arrange::outline(root, &swaps, geometry);
         let follow = arrange::follow_drag(root, cx);
         div()
@@ -1382,17 +1395,11 @@ fn grid(
             .children(follow)
             .into_any_element()
     } else if tiles.is_empty() {
-        // The next step: `Arrange`, or why it is blocked while the grid is stacked.
-        let next = if stacked {
-            kit::secondary_text(arrange::stacked_reason(root, window, cx)).into_any_element()
-        } else {
-            kit::Button::secondary("screen-empty-arrange", "Arrange")
-                .name("Arrange this grid")
-                .on_click(cx.listener(|root, _, window, cx| {
-                    arrange::go(root, screen::Move::Arrange { stacked: false }, window, cx);
-                }))
-                .into_any_element()
-        };
+        let next = kit::Button::secondary("screen-empty-arrange", "Arrange")
+            .name("Arrange this grid")
+            .on_click(cx.listener(|root, _, window, cx| {
+                arrange::go(root, screen::Move::Arrange, window, cx);
+            }));
         kit::v_flex()
             .pt(S)
             .items_start()
@@ -1412,7 +1419,7 @@ fn grid(
             .children(tiles)
             .into_any_element()
     };
-    let content = if !arranging && !stacked {
+    let content = if !arranging {
         placement::drop_area(root, &shown, content, height.max(row_height), window, cx)
     } else {
         content
@@ -1428,11 +1435,20 @@ fn grid(
                     .left(-XS)
                     .right_0()
                     .bottom_0()
-                    .child(kit::scroll::scroll_column_with(
+                    .child(kit::scroll::plane(
                         "screen-grid",
                         &handle,
-                        div().pl(XS).pt(XS).child(content),
-                    )),
+                        &gesture,
+                        grid_width > width,
+                        XS,
+                        div()
+                            .w(grid_width + XS + L)
+                            .pl(XS)
+                            .pr(L)
+                            .py(XS)
+                            .child(content),
+                    ))
+                    .children(remember),
             ),
         ),
         "screen-grid",
@@ -1440,7 +1456,7 @@ fn grid(
     .into_any_element();
     (
         area,
-        band::render(root, &shown, width, stacked, window, cx),
+        band::render(root, &shown, width, window, cx),
         tab_results,
     )
 }

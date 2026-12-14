@@ -21,8 +21,9 @@ This reference describes how Splat behaves across pages. The
   and Settings shows it under About, with **Keys** and **Report a problem**
   (it opens the project's issue page and copies the version and system to
   paste; Splat sends nothing itself).
-- **Keys** (F1, or the key icon after the app's name in the rail) lists
-  the shown page's keys and the keys of every page; Escape closes it. On every
+- Press F1 or select the keyboard beside **Settings** to open **Keys**.
+  The panel lists the current page’s shortcuts first, followed by common shortcuts.
+  Open it from a note to see editing shortcuts first. Escape closes it. On every
   page Ctrl+Q keeps drafts and quits (both close paths ask before losing work),
   Ctrl+, opens Settings and F11 switches full screen. F6 and Shift+F6 move
   the keyboard to the next and the previous pane (a column, a side panel, a
@@ -37,21 +38,28 @@ This reference describes how Splat behaves across pages. The
 - **Lookup** (Ctrl+K) opens beside any page. With words selected on one line
   in a note, Ctrl+K opens the link picker for those words. When Lookup is
   open, Ctrl+K from another pane selects the search text. From inside
-  Lookup, Ctrl+K closes it. It keeps up to five results above
+  Lookup, Ctrl+K closes the panel. From Trackers, Ctrl+K returns to Lookup.
+  Lookup keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
   Each result marks the search's words, and under its name shows the words
   around them in its text. With no words, Lookup lists the entries you opened
   last in this window; **Clear** keeps the entry it takes away among them.
   While the keyboard is in Lookup, Alt+Left and Alt+Right, or the mouse Back
-  and Forward buttons over it, go back and forward in Lookup.
+  and Forward buttons over it, go back and forward in Lookup. Returning
+  to a reference restores its search and reading position.
 - Alt+Left and Alt+Right, or the mouse Back and Forward buttons, go back and
   forward through the pages and notes you visited in this window: a World
   note, a session, an encounter or a Library entry. Unsaved work stays.
 - While a fight is open, other pages show the turn, **Next turn**, **Undo**
   and **Back to fight**.
+- Ctrl+S saves the form or document with the keyboard. If Save is blocked,
+  correct that form first. From navigation, focus a form when more than one
+  has changes. **Draft saved locally** means the computer has a copy.
+  Use **Save** to apply the form to its file.
 - Ctrl+Z, with no text field in use, presses the newest **Undo …** of the
   pane, panel, tile or form you are working in, and that Undo shows
-  **Ctrl+Z**. After a click on empty room, the place you clicked counts. It
+  **Ctrl+Z**. If you scrolled past it, press Ctrl+Z once to see it and again
+  to use it. After a click on empty room, the place you clicked counts. It
   never presses an Undo of another pane. In a text field Ctrl+Z undoes your
   typing. An open menu or dialog takes no Undo. During a fight the Run page
   keeps Ctrl+Z for the run's own Undo.
@@ -70,10 +78,12 @@ This reference describes how Splat behaves across pages. The
 
 - Edit formatted words directly in a note. Splat keeps the Markdown, including
   line breaks and link destinations. The keyboard, mouse and Undo work across
-  the whole note. On the Session page, Ctrl+E shows Markdown for the whole
-  note. In other editors, it shows Markdown for the block at the caret or
-  the selected blocks. Press it again to return with the same selection.
+  the whole note. Ctrl+E shows Markdown throughout the focused editor.
+  A section tile shows only its section. Press Ctrl+E again to return with
+  the same selection and scroll position. Other editors keep their own view.
   Typing brings the caret back into view after a scroll.
+- Drop an image or a link at the insertion caret. A drop keeps all selected
+  words, including words out of view. Paste replaces the selection.
 - Right-click selected words or press Shift+F10 to see Bold, Italic and Link.
   You can combine Bold and Italic, including on words selected in one table cell.
   With no selection in formatted text, Ctrl+B and Ctrl+I wait for you to type
@@ -136,9 +146,12 @@ This reference describes how Splat behaves across pages. The
   search has words, each row shows the words around its match.
 - A note you just made, with no words yet, raises no suggestion in **Things to
   check**.
-- A value's **Change** in World's or Lookup's reader writes the note at once,
-  with a Log line and **Undo**. In the Edit form, **Choose** sets the form's
-  value only; **Save changes** writes every value together, with one Undo.
+- In World and Lookup, select the empty field, an existing status or
+  **Change** beside a link. A choice saves that field. Press Enter or
+  Ctrl+S in Status to save its words. **Undo** reverses the change, its
+  Log line during play and any note you created for the link. Unfinished
+  Status and new note fields survive Escape and restart. The note body
+  saves independently.
 - Filters are available in the Library's Creatures, Spells and Items, in Library
   search and in encounter search. Filter creatures by habitat, type, size,
   alignment, challenge, movement, senses, languages, resistances, immunities or
@@ -208,8 +221,7 @@ This reference describes how Splat behaves across pages. The
   share one draft and Undo history. Splat saves it 2 seconds after the DM
   stops, at Ctrl+S, on `Edit in Obsidian` and when the DM leaves the note.
   World saves unsaved words before each change to the file, including a
-  value, a Log line, a tick, a rename, the edit form's Save or an Undo.
-  The edit form changes the values only.
+  value, a Log line, a tick or a rename. Undo keeps those words.
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.

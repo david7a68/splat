@@ -24,6 +24,22 @@ pub(super) struct OfSession {
 
 result_scope!(OfSession, root: Path);
 
+/// Cancel of a changed details form, or of New session for this folder.
+/// Reopening the same form or changing its source ends the result.
+pub(super) struct DiscardedForm {
+    pub owner: OfSession,
+    pub form: super::Form,
+    pub source: Option<splat_campaign::file_batch::Print>,
+}
+
+impl Kept for DiscardedForm {
+    type Owner = OfSession;
+    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
+    fn owner(&self) -> OfSession {
+        self.owner.clone()
+    }
+}
+
 /// One campaign's session folder setting: the Session folder form (Campaign's Link and folder
 /// page). It is the campaign's folder, not the session folder, because a move changes the
 /// session folder. Another campaign hides its results, and coming back shows them again.
@@ -247,6 +263,23 @@ impl Kept for MovedRow {
     }
 }
 
+/// Removing a fight or group link changes the session note. The result and its
+/// checked Undo stay with that note, including while another session is open.
+pub(super) struct RemovedLink {
+    pub session: OfSession,
+    pub name: String,
+    pub undo: crate::sessions::NoteUndo,
+    pub revision: u64,
+}
+
+impl Kept for RemovedLink {
+    type Owner = OfSession;
+    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
+    fn owner(&self) -> OfSession {
+        self.session.clone()
+    }
+}
+
 /// `Links now say “<title>”.` and `Undo link update`, or why no link changed: the page's last
 /// link update, with all of its state, which is held here only. A new update replaces it; its
 /// Undo, its expiry (`Sessions::expire_event_link_undo`) and a campaign switch end it.
@@ -343,7 +376,6 @@ impl Kept for LinkUpdate {
 pub(super) enum PlanKind {
     SceneAdded,
     SceneRemoved,
-    GroupRemoved,
     DeletedRun,
 }
 
@@ -380,12 +412,6 @@ pub(super) enum Held {
         words: String,
         undo: crate::sessions::NoteUndo,
     },
-    /// A group removed from tonight: its session, the words the removal took, and its name.
-    GroupRemoved {
-        session: Option<Uuid>,
-        act: crate::sessions::note_body::ActUndo,
-        name: String,
-    },
     /// A saved run the DM deleted from the plan, with the removal action it replaces in the
     /// plan (the book's removal of that run's own event when the deletion happened).
     DeletedRun {
@@ -399,7 +425,6 @@ impl Held {
         match self {
             Self::SceneAdded { .. } => PlanKind::SceneAdded,
             Self::SceneRemoved { .. } => PlanKind::SceneRemoved,
-            Self::GroupRemoved { .. } => PlanKind::GroupRemoved,
             Self::DeletedRun { .. } => PlanKind::DeletedRun,
         }
     }
@@ -408,7 +433,7 @@ impl Held {
     pub fn scene_undo(&self) -> Option<&crate::sessions::NoteUndo> {
         match self {
             Self::SceneAdded { undo, .. } | Self::SceneRemoved { undo, .. } => Some(undo),
-            Self::GroupRemoved { .. } | Self::DeletedRun { .. } => None,
+            Self::DeletedRun { .. } => None,
         }
     }
 }

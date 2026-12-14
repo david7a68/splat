@@ -475,7 +475,11 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         ] {
             tools = tools.child(
                 kit::IconButton::new(key, icon, name)
-                    .disabled(sibling.is_none())
+                    .blocked(sibling.is_none().then_some(if key == "outline-up" {
+                        "This is the first section at this level."
+                    } else {
+                        "This is the last section at this level."
+                    }))
                     .on_click(cx.listener(move |root, _, window, cx| {
                         if let Some(to) = sibling {
                             change(root, base, Change::Move { from: at, to }, window, cx)
@@ -688,22 +692,32 @@ pub(super) fn follow_play(root: &mut SplatRoot) {
         };
     }
     let sessions = &mut root.app.sessions;
-    let Some(id) = sessions.gv_explicit_play() else {
+    let Some(id) = sessions.live_place().map(|place| place.session) else {
         state.live = None;
         return;
     };
-    if sessions.gv_selected() != Some(id) || sessions.gv_conflict() {
+    if sessions.gv_selected() != Some(id) {
         return;
     }
-    let Some(s) = sessions.gv_note_snapshot() else {
+    let Some(s) = sessions.gv_played_snapshot(id) else {
         return;
     };
     let model = state.outline(id, &s);
+    follow_section(state, sessions, &model);
+}
+
+fn follow_section(state: &mut State, sessions: &mut sessions::page::Sessions, model: &Outline) {
+    let id = model.session;
     if state.live.as_ref().is_none_or(|live| live.session != id)
         && !model.headings.as_slice().is_empty()
     {
-        let start = model.find(state.chosen.as_ref()).unwrap_or(0);
-        state.live = Some(model.scene(start));
+        let section = sessions
+            .live_place()
+            .and_then(|place| place.section.as_ref());
+        state.live = Some(match section {
+            Some(section) => model.resumed_scene(section),
+            None => model.scene(model.find(state.chosen.as_ref()).unwrap_or(0)),
+        });
     }
     if let Some(at) = model.find(state.live.as_ref()) {
         let heading = &model.headings.as_slice()[at];
@@ -735,7 +749,7 @@ fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
     cx.notify();
 }
 
-/// The DM can return even when today's session already shows a grid.
+/// The last played session is an offer, including when a fight reopened.
 pub(crate) fn resume_prompt(
     root: &mut SplatRoot,
     cx: &mut Context<SplatRoot>,
@@ -793,18 +807,20 @@ pub(crate) fn resume_prompt(
 fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), &'static str> {
     let sessions = &mut root.app.sessions;
     let Some(id) = sessions.gv_explicit_play() else {
-        return Err(if sessions.resume_offer().is_some() {
+        return Err(if sessions.live_place().is_some() {
+            "Check the missing session note in Prep."
+        } else if sessions.resume_offer().is_some() {
             "Choose Resume to see the last scene."
         } else {
             "Choose Play on the Session page."
         });
     };
-    if sessions.gv_open_played() == Some(id)
-        && !sessions.gv_conflict()
-        && let Some(snapshot) = sessions.gv_note_snapshot()
-    {
+    if let Some(snapshot) = sessions.gv_played_snapshot(id) {
         let state = &mut root.pages.sessions.planner;
         let model = state.outline(id, &snapshot);
+        if sessions.gv_selected() != Some(id) {
+            follow_section(state, sessions, &model);
+        }
         let at = model.find(state.live.as_ref());
         return Ok((model, at));
     }
@@ -845,8 +861,11 @@ pub(crate) fn live_section(
 }
 
 pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let id = root.app.sessions.gv_played()?;
-    let label = root.app.sessions.gv_note_of(id)?.label();
+    let place = root.app.sessions.live_place()?.clone();
+    let label = root.app.sessions.gv_note_of(place.session).map_or_else(
+        || format!("{} · Note missing", place.label),
+        sessions::Note::label,
+    );
     let mut bar = kit::wrapping_row()
         .pl(L)
         .gap(S)
@@ -894,12 +913,11 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                         .checked(at == Some(i))
                         .on_click(move |_, _, cx| {
                             let _ = entity.update(cx, |root, cx| {
-                                if root.app.sessions.gv_explicit_play() == Some(scenes.session)
-                                    && root
-                                        .app
-                                        .sessions
-                                        .gv_note_snapshot()
-                                        .is_some_and(|s| s.revision == scenes.revision)
+                                if root
+                                    .app
+                                    .sessions
+                                    .gv_played_snapshot(scenes.session)
+                                    .is_some_and(|s| s.revision == scenes.revision)
                                 {
                                     root.pages.sessions.planner.live = Some(scenes.scene(i));
                                     cx.notify();
@@ -913,20 +931,18 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
             bar = bar.child(div().max_w(theme::LIST_MEASURE).child(menu));
         }
     }
-    if root.app.sessions.gv_explicit_play() == Some(id) {
-        bar = bar.child(
-            kit::Button::quiet("play-end", "End play")
-                .density(Density::Read)
-                .hint("Return to prep and let the next new session become current")
-                .blocked(root.app.sessions.play_lock())
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    if root.app.sessions.gv_end_play() {
-                        root.pages.sessions.planner.live = None;
-                        root.show_page(crate::Page::Sessions, cx);
-                    }
-                })),
-        );
-    }
+    bar = bar.child(
+        kit::Button::quiet("play-end", "End play")
+            .density(Density::Read)
+            .hint("Return to prep and clear the session in play")
+            .blocked(root.app.sessions.play_lock())
+            .on_click(cx.listener(move |root, _, _, cx| {
+                if root.app.sessions.gv_end_play() {
+                    root.pages.sessions.planner.live = None;
+                    root.show_page(crate::Page::Sessions, cx);
+                }
+            })),
+    );
     bar = bar.child(div().flex_1()).child(
         kit::Button::quiet("play-notes", "Notes")
             .key("Ctrl+J")

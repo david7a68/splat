@@ -130,7 +130,7 @@ fn trackers_footer<'f>(
     // A second tile offering that action must not move it above a refusal.
     if owns
         && !matches!(trackers.result_origin(), Some(view::AskedIn::Tile { .. }))
-        && let Some(line) = view::kept(frame, trackers, view::Room::Short)
+        && let Some(line) = view::kept(frame, trackers)
     {
         lines.kept(line.map(super::tile::TileAct::Tracker));
     }

@@ -8,8 +8,8 @@ use crate::gui::kit::{
 use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*,
+    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Styled, Window, div, prelude::*,
 };
 use uuid::Uuid;
 
@@ -370,57 +370,48 @@ fn list_lock(root: &SplatRoot) -> Option<&'static str> {
     root.app.campaigns.list_lock(root.app.blocked_switch())
 }
 
-/// Which form on screen Ctrl+S saves, among the campaign forms: the one place that decides,
-/// for the key and for the `Ctrl+S` shown on a Save button.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CampaignSave {
-    /// The open details form's Save details.
-    Details,
-    /// Link and folder's Save folder.
-    SessionFolder,
-    /// The first changed combat folder on Link and folder.
-    CombatFolder(crate::CombatFolder),
-    /// No campaign form on screen.
-    Nothing,
-}
-
-/// The owner of Ctrl+S now. On Settings, the details form while it is open on the Account tab
-/// (on another tab it is not on screen). On Link and folder, the details form while it holds
-/// changes, else the first changed folder in page order, else the session folder: an
-/// open, unchanged form does not take the key from the folder the DM edits. The add form takes
-/// Enter instead.
-pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
+/// The save rows and the shortcut use the same owner. Link and folder has several
+/// drafts. The details form on Settings is the only one there with a Save.
+pub(crate) fn campaign_save(root: &SplatRoot) -> Option<crate::SettingsForm> {
+    use crate::SettingsForm::{CampaignDetails, CombatFolder, SessionFolder};
     let campaigns = &root.app.campaigns;
+    if !root.pages.save.on_page() {
+        return None;
+    }
     match root.app.page {
         crate::Page::Settings
             if root.app.settings_tab == crate::SettingsTab::Account
+                && root
+                    .pages
+                    .save
+                    .form()
+                    .is_none_or(|id| id == CampaignDetails.id())
                 && campaigns.editing().is_some() =>
         {
-            CampaignSave::Details
+            Some(CampaignDetails)
         }
         crate::Page::Campaign if root.app.campaign_tab() == crate::CampaignTab::Link => {
-            if campaigns.editing_active() && !campaigns.form_unchanged() {
-                CampaignSave::Details
-            } else if !root.app.sessions.folder_unsaved()
-                && let Some(kind) = root.app.encounters.edited_folder()
-            {
-                CampaignSave::CombatFolder(kind)
-            } else {
-                CampaignSave::SessionFolder
-            }
+            let forms = campaigns
+                .editing_active()
+                .then_some(CampaignDetails)
+                .into_iter()
+                .chain([SessionFolder])
+                .chain(crate::CombatFolder::ALL.map(CombatFolder));
+            root.pages
+                .save
+                .owner(forms.map(|form| (form, form.unsaved(&root.app), form.id())))
         }
-        _ => CampaignSave::Nothing,
+        _ => None,
     }
 }
 
-/// Ctrl+S for the details form, while it owns the key (`campaign_save`): its Save details,
-/// exactly when its button can. `false`: it does not own the key.
-pub(crate) fn save_details_key(root: &mut SplatRoot) -> bool {
-    if campaign_save(root) != CampaignSave::Details {
-        return false;
+/// Only the details form may call this. An unchanged form has a blocked Save.
+pub(crate) fn save_details_key(root: &mut SplatRoot) {
+    if campaign_save(root) == Some(crate::SettingsForm::CampaignDetails)
+        && !root.app.campaigns.form_unchanged()
+    {
+        commit(root);
     }
-    commit(root);
-    true
 }
 
 /// Editing this campaign in place keeps its drafts. An add, another campaign or a
@@ -494,7 +485,7 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         state = state.waits(why);
     }
     let save = kit::SaveRow::new(crate::SettingsForm::CampaignDetails, "Save details", &state)
-        .shared_key(campaign_save(root) == CampaignSave::Details)
+        .shared_key(campaign_save(root) == Some(crate::SettingsForm::CampaignDetails))
         .on_save(cx.listener(|root, _, _, cx| {
             commit(root);
             cx.notify();
@@ -508,6 +499,9 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
             cx.notify();
         }));
     kit::v_flex()
+        .key_context(crate::gui::pages::save::scope(
+            crate::SettingsForm::CampaignDetails.id(),
+        ))
         .w_full()
         .max_w(FORM_WIDTH)
         .pt(XS)

@@ -1,11 +1,10 @@
 //! The Sessions page: notes, templates and recordings, one campaign at a time. The
 //! recorder and the processing job live here, and keep going while the DM uses other pages.
 use super::{
-    Apply, DEFAULT_FOLDER, Draft, DraftState, Dropped, NewNote, Note, NoteUndo, Recording,
-    Template, body_of, create_note, create_template, folder_setting, insert_in_note,
-    insert_in_plan, list_recordings, list_templates, new_recording_path, parts_of, plain_links,
-    recording_title, rename_links, rename_links_in_file, save_folder, update_details,
-    without_own_heading,
+    Apply, DEFAULT_FOLDER, Draft, DraftState, Dropped, NewNote, Note, Recording, Template, body_of,
+    create_note, create_template, folder_setting, insert_in_note, insert_in_plan, list_recordings,
+    list_templates, new_recording_path, parts_of, plain_links, recording_title, rename_links,
+    rename_links_in_file, save_folder, update_details, without_own_heading,
 };
 use crate::design::Color;
 use crate::design::save_row::SaveWord;
@@ -296,6 +295,7 @@ pub enum SessionAct {
     UndoDeleteTemplate,
     /// `Undo delete` of a deleted session.
     UndoDeleteSession,
+    UndoDiscardForm(Option<Uuid>),
     /// The notes panel's `Play it tonight` and `New session`.
     PlayTonight,
     NewSession,
@@ -774,7 +774,10 @@ impl Recorded {
 enum EventTarget {
     #[default]
     Latest,
-    WhileLive(Option<Uuid>),
+    /// A restored fight keeps its own history. Resume must precede new work.
+    Interrupted(Option<Uuid>),
+    /// Combat started with no note to take new work.
+    Unassigned,
     Chosen(Option<Uuid>),
     Playing(Uuid),
 }
@@ -785,7 +788,6 @@ struct PlayedInputs {
     notes: crate::design::memo::Revision,
     events_to: EventTarget,
     run_open: bool,
-    live: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1013,6 +1015,7 @@ pub struct Sessions {
     pub party_bar: Option<bool>,
     /// The party has members, and the bar does not show, so the header offers it.
     pub party_hidden: bool,
+    /// Only running combat locks the session. Setup and History leave it alone.
     pub run_open: bool,
     campaign: Option<Campaign>,
     folder: Option<PathBuf>,
@@ -1030,7 +1033,7 @@ pub struct Sessions {
     /// The last link update: its result and Undo, or why it changed no link, with all of its
     /// state (`kept::LinkUpdate`).
     link_updates: design::Results<kept::Page, kept::LinkUpdate>,
-    /// The plan's results (a scene act, the removed group, the deleted run), by kind, each with
+    /// The plan's results (a scene act, the deleted run), by kind, each with
     /// its data: the one owner of that data (`kept::PlanMark`).
     plan_marks: design::Results<kept::PlanOwner, kept::PlanMark>,
     folder_text: String,
@@ -1043,7 +1046,11 @@ pub struct Sessions {
     reveal_event: bool,
     open_planned: Option<String>,
     show_fight_log: bool,
-    removed_fight: Option<(Option<Uuid>, usize, String, NoteUndo)>,
+    /// One removal per note. Drawing a plan reads only that session's result.
+    removed_links: std::collections::HashMap<
+        kept::OfSession,
+        design::Results<kept::OfSession, kept::RemovedLink>,
+    >,
     /// A journey's encounter checks in the plan.
     travel: plan::Travel,
     plan_notice_state: Option<plan::PlanWitness>,
@@ -1121,7 +1128,11 @@ pub struct Sessions {
     selected: Option<Uuid>,
     today: Option<String>,
     templates_list_only: bool,
-    /// Where new events and runs go, if the DM chose. Otherwise the newest session.
+    /// Prefer today's session to a higher-numbered future plan. Computed on a folder change.
+    today_note: Option<Uuid>,
+    /// The Timeline picker can override the destination of its next manual entry only.
+    next_event: Option<Option<Uuid>>,
+    /// The session in play, or a suggestion while preparing.
     events_to: EventTarget,
     /// This window's last choices, by campaign.
     pub places: BTreeMap<Uuid, play::SessionPlace>,
@@ -1134,6 +1145,12 @@ pub struct Sessions {
     /// Changed forms hidden by navigation, keyed by the session being edited
     /// (or None for New session). Only Cancel or a successful save ends one.
     other_forms: Vec<Form>,
+    /// Each form's last Cancel. The footer looks up only the displayed
+    /// session's details and this folder's New session.
+    discarded_forms: std::collections::HashMap<
+        kept::OfSession,
+        design::Results<kept::OfSession, kept::DiscardedForm>,
+    >,
     other_template: Option<String>,
     /// The template the last session made in this run of the app used, by campaign. The New
     /// session form starts at its campaign's while the folder still has it. Not saved: a new run
@@ -2123,31 +2140,9 @@ impl Sessions {
         if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
             self.open_campaign(active);
         }
-        if matches!(self.events_to, EventTarget::WhileLive(_)) && self.play_lock().is_none() {
-            self.target(self.after_play());
-        }
         self.link_book(book);
         book.open(self.folder.as_deref());
-        if let Some(run) = self.reopened_run.take()
-            && self.run_open
-        {
-            let session = match run {
-                play::ReopenedRun::Saved(session) => Some(session),
-                play::ReopenedRun::FromEvent(id) => book
-                    .events()
-                    .iter()
-                    .find(|event| event.run == Some(id))
-                    .map(|event| event.own_session()),
-            };
-            // With no notes yet, keep Latest free to take the first one.
-            // An explicit No session is already held by the campaign's choice.
-            if let Some(session) = session
-                && (session.is_some() || !self.notes.is_empty())
-            {
-                self.target(EventTarget::WhileLive(session));
-                self.select(self.current());
-            }
-        }
+        self.follow_fight(book);
         self.end_removal_on_note_edit(book);
         self.end_dropped();
         if let Some(live) = &mut self.live {
@@ -2248,6 +2243,7 @@ impl Sessions {
         // Row 123: the note's own events end a plan line's result, and its journey's removal
         // ends a refused Undo's answer, on every page.
         self.follow_plan_line();
+        self.follow_link_removal();
         self.end_plan_answers_of_lost_journeys(book);
         book.poll(ctx);
         // After the book's last update this frame, so the Add result is checked against the
@@ -2334,8 +2330,8 @@ impl Sessions {
     }
 
     /// One enabled recovery action owns primary across the composed screen.
-    fn banner_primary_owner(&self, settings: &ProcessingSettings, run_open: bool) -> Option<usize> {
-        if run_open || self.confirm_record {
+    fn banner_primary_owner(&self, settings: &ProcessingSettings) -> Option<usize> {
+        if self.confirm_record {
             return None;
         }
         if self.stalled_elsewhere().is_some() {
@@ -2431,8 +2427,8 @@ impl Sessions {
         )
     }
 
-    fn banner_has_primary(&self, settings: &ProcessingSettings, run_open: bool) -> bool {
-        self.banner_primary_owner(settings, run_open).is_some()
+    fn banner_has_primary(&self, settings: &ProcessingSettings) -> bool {
+        self.banner_primary_owner(settings).is_some()
     }
 
     fn scan_folder(&mut self) {
@@ -2467,8 +2463,12 @@ impl Sessions {
                         }
                         self.select(Some(id));
                         if let Some((from, to)) = moved {
-                            if let Some((.., undo)) = &mut self.removed_fight {
-                                undo.moved(&from, &to);
+                            let owner = self.of_session(Some(id));
+                            if let Some(links) = self.removed_links.get_mut(&owner) {
+                                links.source_changed(|link| {
+                                    link.undo.moved(&from, &to);
+                                    true
+                                });
                             }
                             self.scene_marks_moved(&from, &to);
                             self.carries.moved(&from, &to);
@@ -2582,7 +2582,7 @@ impl Sessions {
         self.plan_notice_state = None;
         self.removed_event_in_plan = false;
         self.link_updates = design::Results::new();
-        self.removed_fight = None;
+        self.removed_links.clear();
         self.scenes = plan::Scenes::default();
         self.other_scenes.clear();
         self.other_forms.clear();
@@ -2651,7 +2651,7 @@ impl Sessions {
 
     fn destination(&self) -> Option<Option<Uuid>> {
         match self.events_to {
-            EventTarget::WhileLive(id) if self.play_lock().is_some() => Some(id),
+            EventTarget::Interrupted(_) | EventTarget::Unassigned => Some(None),
             EventTarget::Playing(id) => Some(Some(id)),
             _ => self.chosen_session(),
         }
@@ -2693,6 +2693,7 @@ impl Sessions {
                     crate::design::memo::Changed::Yes
                 });
             }
+            self.today_note = None;
             self.unreadable.clear();
             self.templates.clear();
             self.timeline_links = None;
@@ -2726,17 +2727,23 @@ impl Sessions {
     /// Take the list and the unreadable names from the folder as last read (`folder_read`),
     /// after it changed.
     fn take_folder_read(&mut self) {
-        // Details, sync and Create can all change the newest note. Keep the
-        // live owner before replacing the list. A fight with no note yet
-        // can still take its first one.
-        if self.events_to == EventTarget::Latest
-            && self.play_lock().is_some()
-            && !self.notes.is_empty()
-        {
-            self.target(EventTarget::WhileLive(self.current()));
-        }
         self.timeline_links = None;
+        let folder = self.folder.as_ref();
+        self.discarded_forms.retain(|owner, results| {
+            Some(&owner.root) != folder
+                || results.get(owner).is_some_and(|shown| {
+                    let discard = shown.value();
+                    discard.form.editing.as_ref().is_none_or(|note| {
+                        self.folder_read.note_print(&note.path) == discard.source
+                    })
+                })
+        });
         let notes = self.folder_read.notes().to_vec();
+        let today = self.today();
+        self.today_note = notes
+            .iter()
+            .find(|note| note.date == today)
+            .map(|note| note.id);
         // A new, renamed or removed note: the campaign's content holds session notes too,
         // so Lookup and the note's links find it. A new number or title too: Lookup and World
         // name a session by its label (round 28 FC8).
@@ -2761,16 +2768,12 @@ impl Sessions {
             crate::design::memo::Changed::Yes
         });
         self.unreadable = self.folder_read.unreadable().to_vec();
-        // If sync takes the live note away, keep its name and last section.
-        // Only Resume can return to it. Never transfer an open fight to a neighbour.
-        if let Some(id) = self.explicit_play()
+        // A sync gap must not hand live work to another note. The play bar
+        // keeps the session identity until the file returns or the DM ends play.
+        if let Some(Some(id)) = self.next_event
             && self.gv_note_of(id).is_none()
         {
-            self.target(if self.play_lock().is_some() {
-                EventTarget::WhileLive(Some(id))
-            } else {
-                EventTarget::Latest
-            });
+            self.next_event = Some(None);
         }
     }
 
@@ -2996,7 +2999,7 @@ impl Sessions {
                 |places| places.contains_key(&id),
             );
             // A live owner missing during sync must not hand play to another note.
-            if present || self.play_lock().is_some() {
+            if present || self.play_lock().is_some() || self.explicit_play().is_some() {
                 return present.then_some(id);
             }
         }
@@ -3004,19 +3007,11 @@ impl Sessions {
     }
 
     fn latest_destination(&self) -> Option<Uuid> {
-        let newest = self.notes.first()?;
-        // Yesterday's interrupted game is an offer, even if it is still the newest.
-        if self
-            .resume_offer()
-            .is_some_and(|place| place.session == newest.id)
-            && self
-                .today
-                .as_ref()
-                .is_some_and(|today| newest.date < *today)
-        {
-            return None;
-        }
-        Some(newest.id)
+        let id = self
+            .today_note
+            .or_else(|| self.notes.first().map(|note| note.id))?;
+        // An interrupted game is an offer, including when its date is today.
+        (!self.resume_offer().is_some_and(|place| place.session == id)).then_some(id)
     }
 
     /// A link to the note of the session being played, as a world entry's Log writes it. So
@@ -3052,12 +3047,8 @@ impl Sessions {
         }
     }
 
-    /// The session being played (W14): a fight is open, a recording is live, or the current
-    /// session is not dated before today. Every reader of "the session being played" asks this
-    /// one function.
-    /// It is worked out once for each change of what it reads (the notes' revision, the
-    /// session chosen, an open fight, a live recording), so a frame with no change searches no
-    /// note.
+    /// The live owner is shared by combat, quick notes, the party bar, World and rests.
+    /// A date suggests a note. Only Play, combat or recording starts play.
     pub fn played_session(&mut self) -> Played {
         self.played_now().0
     }
@@ -3069,7 +3060,6 @@ impl Sessions {
             notes: self.notes.revision(),
             events_to: self.events_to,
             run_open: self.run_open,
-            live: self.live.is_some(),
         };
         if let Some((seen, played, dated)) = &self.played
             && *seen == inputs
@@ -3081,15 +3071,15 @@ impl Sessions {
         let today = self.today();
         let current = self.current();
         let note = current.and_then(|current| self.notes.iter().find(|note| note.id == current));
-        let tonight = note.is_some_and(|note| note.date.as_str() >= today.as_str());
         let dated = note
             .and_then(|note| self.dated_before_today(note, &today))
             .map(|words| words.as_str().to_owned());
-        let explicit = current.is_some() && self.explicit_play() == current;
-        let played = if !(self.run_open || self.live.is_some() || tonight || explicit) {
-            Played::No
-        } else {
-            current.map_or(Played::NoNote, Played::Session)
+        let played = match self.events_to {
+            EventTarget::Playing(_) => current.map_or(Played::NoNote, Played::Session),
+            EventTarget::Unassigned | EventTarget::Interrupted(_) if self.run_open => {
+                Played::NoNote
+            }
+            _ => Played::No,
         };
         self.played = Some((inputs, played, dated.clone()));
         (played, dated)
@@ -3102,8 +3092,7 @@ impl Sessions {
             .clone()
     }
 
-    /// The party bar shows: the DM said so, or a session is being played. That is an open
-    /// fight, a live recording, or a current session that is not dated before today.
+    /// The party bar shows if the DM said so or play has started.
     pub fn party_bar_shows(&mut self) -> bool {
         if let Some(chosen) = self.party_bar {
             return chosen;
@@ -3322,16 +3311,19 @@ impl Sessions {
         }
     }
 
-    /// Recheck when applying a choice from Timeline or Play. A fight or recording
-    /// may have started since the picker opened. Playing the same session is safe.
-    pub fn set_current(&mut self, session: Option<Uuid>) -> bool {
-        if self.play_blocked(session).is_some() {
-            return false;
-        }
-        if self.explicit_play().is_none() || self.explicit_play() != session {
-            self.choose(Some(play::SessionPlace::AddTo(session)));
-        }
-        true
+    /// A historical entry changes only the Timeline picker. It cannot change play.
+    pub fn send_next_event_to(&mut self, session: Option<Uuid>) {
+        self.next_event = Some(session);
+    }
+
+    pub fn timeline_destination(&mut self) -> Option<Uuid> {
+        self.next_event.unwrap_or_else(|| self.gv_list_playing())
+    }
+
+    pub fn take_timeline_destination(&mut self) -> Option<Uuid> {
+        self.next_event
+            .take()
+            .unwrap_or_else(|| self.gv_list_playing())
     }
 
     /// Each listed note's id, file (from the session folder, so two notes of one name in two
@@ -4154,7 +4146,7 @@ impl Sessions {
         })
     }
 
-    fn leave_form(&mut self) {
+    pub fn leave_form(&mut self) {
         if let Some(form) = self.form.take()
             && form.changed()
         {
@@ -4163,6 +4155,9 @@ impl Sessions {
     }
 
     fn resume_form(&mut self, session: Option<Uuid>) -> bool {
+        if self.form.is_none() {
+            self.discarded_forms.remove(&self.of_session(session));
+        }
         if self.form.is_none()
             && let Some(at) = self
                 .other_forms
@@ -4172,6 +4167,41 @@ impl Sessions {
             self.form = Some(self.other_forms.swap_remove(at));
         }
         self.form.is_some()
+    }
+
+    /// Cancel is explicit. Escape leaves the work in `other_forms` instead.
+    pub fn gv_form_cancel(&mut self) {
+        if let Some(form) = self.form.take().filter(Form::changed) {
+            let owner = self.of_session(form.editing.as_ref().map(|note| note.id));
+            let source = form
+                .editing
+                .as_ref()
+                .and_then(|note| self.folder_read.note_print(&note.path));
+            self.discarded_forms
+                .entry(owner.clone())
+                .or_default()
+                .record(kept::DiscardedForm {
+                    owner,
+                    form,
+                    source,
+                });
+        }
+    }
+
+    fn undo_discard_form(&mut self, session: Option<Uuid>, ticket: design::results::Ticket) {
+        if self.form.is_some() || self.gv_locked() || session.is_some() && session != self.selected
+        {
+            return;
+        }
+        let owner = self.of_session(session);
+        let Some(result) = self.discarded_forms.get_mut(&owner) else {
+            return;
+        };
+        if let Ok((discarded, ())) = result.undo_by(ticket, |_| Ok::<(), ()>(())) {
+            self.discarded_forms.remove(&owner);
+            self.form = Some(discarded.form);
+            self.focus_form = Some(gpui_facade::FormField::Title);
+        }
     }
 
     fn scene_line(&self) -> Option<(Uuid, &str)> {
@@ -4612,6 +4642,9 @@ impl Sessions {
         settings: &ProcessingSettings,
         session: Uuid,
     ) -> Result<(), String> {
+        if let Some(reason) = self.play_blocked(Some(session)) {
+            return Err(reason.to_owned());
+        }
         let Some(tool) = settings.tool() else {
             return Err("No recorder is ready.".to_owned());
         };
@@ -4645,6 +4678,7 @@ impl Sessions {
             .map_or_else(|| "this session".to_owned(), Note::label);
         let path = new_recording_path(folder, session);
         let recorder = Recorder::start(tool, input, path)?;
+        self.play_for_activity(session, label.clone());
         self.processed_session = None;
         self.processed_recording = None;
         self.job_done = false;
@@ -5166,6 +5200,10 @@ impl Sessions {
         }
     }
 
+    fn campaign_name(&self) -> &str {
+        self.campaign.as_ref().map_or("", |campaign| &campaign.name)
+    }
+
     fn submit_form(&mut self, form: &Form) -> Result<Uuid, String> {
         let number: u32 = form
             .number
@@ -5188,7 +5226,7 @@ impl Sessions {
             if self.draft.as_ref().is_some_and(Draft::needs_attention) {
                 return Err("Choose what to do with the unsaved notes first.".to_owned());
             }
-            update_details(&note, &form.title, &form.date, number)?;
+            update_details(&note, &form.title, &form.date, number, self.campaign_name())?;
             // The file changed, so the draft reads it again.
             self.draft = None;
             return Ok(note.id);
@@ -5210,14 +5248,25 @@ impl Sessions {
                 template,
             },
         )?;
-        if self.explicit_play().is_none() && self.play_lock().is_none() {
+        if self.notes.is_empty()
+            && self.run_open
+            && self.run_destination().is_none()
+            && self.resume_offer().is_none()
+            && note.date == self.today()
+        {
+            // An unassigned fight may take its first note when the DM creates it for today.
+            self.play_for_activity(note.id, note.label());
+        } else if self.resume_offer().is_none()
+            && self.explicit_play().is_none()
+            && self.play_lock().is_none()
+        {
             self.choose(None);
         }
         Ok(note.id)
     }
 
     pub fn fresh_focus_in_panel(&mut self) {
-        self.focus_notes = self.notes_open.then_some(NoteLine::Play);
+        self.focus_notes = (self.notes_open && self.current().is_some()).then_some(NoteLine::Play);
     }
 
     /// A button took the keyboard. It goes back to the panel, or to the page's editor if
@@ -5279,8 +5328,8 @@ impl Sessions {
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
-    /// Open or close the note beside the current page. It opens on the session that new
-    /// events go to, because that is the one being played. The caret starts on a fresh line.
+    /// Open or close the note beside the current page. A pending Resume
+    /// offer alone never sends the keyboard into the open prep draft.
     pub fn toggle_notes(&mut self, on_this_page: bool) {
         // The DM asks for the notes: a rewards jump for the page's note gives way.
         self.gv_cancel_note_jump();
@@ -5293,12 +5342,14 @@ impl Sessions {
             self.notes_open = open;
         }
         if open {
-            let current = self.current();
-            if current.is_some() && current != self.selected {
-                self.select(current);
+            let Some(current) = self.current() else {
+                return;
+            };
+            if self.selected != Some(current) {
+                self.select(Some(current));
             }
             // Words that could not be saved came first, and they are on the page.
-            if current.is_some() && self.selected != current {
+            if self.selected != Some(current) {
                 self.notes_open = false;
                 self.wants_sessions_page = true;
                 return;
@@ -5513,7 +5564,7 @@ impl Sessions {
                         .ok()
                         .map(|text| body_of(&text).to_owned())
                 }?;
-                let body = without_own_heading(&body, note);
+                let body = without_own_heading(&body, note, self.campaign_name());
                 Some(Written {
                     title: note.label(),
                     detail: format!("Session note · {}", note.date),
@@ -5574,13 +5625,15 @@ impl Sessions {
                     _ => label,
                 };
                 let source = self.carry_source(note, plan, book);
-                let what_happened =
-                    recap_preview(without_own_heading(body, note), || match &source {
+                let what_happened = recap_preview(
+                    without_own_heading(body, note, self.campaign_name()),
+                    || match &source {
                         Some(Ok(source)) if source.id == note.id => {
                             source.processed().map(str::to_owned)
                         }
                         _ => carry::processed_recap(self.folder.as_deref()?, note.id),
-                    });
+                    },
+                );
                 LastTime {
                     body: splat_content_ui::note_editor::normalise_line_endings(body).into(),
                     print: splat_campaign::file_batch::Print::of(text.as_bytes()),
@@ -5920,6 +5973,11 @@ impl Sessions {
                     let _ = self.saved.use_press_by(ticket);
                 }
             }
+            SessionAct::UndoDiscardForm(session) => {
+                if let Some(ticket) = press.ticket {
+                    self.undo_discard_form(session, ticket);
+                }
+            }
             SessionAct::UndoDeleteSession => {
                 if let Some(ticket) = press.ticket {
                     self.undo_delete_session(ticket);
@@ -5953,6 +6011,7 @@ impl Sessions {
             | SessionAct::UndoIdentity
             | SessionAct::UndoMarker
             | SessionAct::DismissSaved
+            | SessionAct::UndoDiscardForm(_)
             | SessionAct::UndoDeleteSession => {}
             // A success's close icon uses its kept line up, by its ticket; another notice's ends
             // the page's notice.
@@ -6215,6 +6274,9 @@ impl Sessions {
             self.scenes = plan::Scenes::default();
         }
         self.refresh();
+        if self.explicit_play() == Some(id) && self.gv_note_of(id).is_none() {
+            self.gv_end_play();
+        }
         self.select(next);
         if let Some(words) = error {
             self.say(Tone::Error, words, next);
@@ -6246,10 +6308,29 @@ impl Sessions {
         }
     }
 
-    /// Each deleted session's result, newest first: one line for each, so each keeps its own
-    /// Undo. A frame visits each kept result once and reads no note.
+    /// Each deleted session's Undo, and the Undo of a cancelled form. The same
+    /// results are available with and without an open note.
     fn deleted_lines<'f>(&self, frame: &'f PaneFrame, messages: &mut Messages<'f, SessionAct>) {
         let page = self.page();
+        if self.form.is_none() && !self.gv_locked() {
+            for session in std::iter::once(None).chain(self.selected.map(Some)) {
+                let owner = self.of_session(session);
+                if let Some(shown) = self.discarded_forms.get(&owner).and_then(|r| r.get(&owner)) {
+                    messages.kept(shown.outcome(frame, |discarded| {
+                        let name = discarded.form.editing.as_ref().map_or_else(
+                            || "new session".to_owned(),
+                            |note| format!("details for {}", note.label()),
+                        );
+                        Said::new(crate::sentence!("Discarded {}.", name))
+                            .undo(
+                                UndoStep::of(Verb::Discard, name)
+                                    .pressed_as(SessionAct::UndoDiscardForm(session)),
+                            )
+                            .into()
+                    }));
+                }
+            }
+        }
         for shown in self.deleted_sessions.newest_first(&page.root) {
             messages.kept(shown.outcome(frame, |deleted| {
                 Said::new(crate::sentence!("Deleted “{}”.", deleted.label))
@@ -6271,8 +6352,12 @@ impl Sessions {
 
     /// A press in the empty page's footer.
     fn deleted_press(&mut self, press: Press<SessionAct>) {
-        if let (SessionAct::UndoDeleteSession, Some(ticket)) = (press.id, press.ticket) {
-            self.undo_delete_session(ticket);
+        match (press.id, press.ticket) {
+            (SessionAct::UndoDeleteSession, Some(ticket)) => self.undo_delete_session(ticket),
+            (SessionAct::UndoDiscardForm(session), Some(ticket)) => {
+                self.undo_discard_form(session, ticket)
+            }
+            _ => {}
         }
     }
 
@@ -6617,6 +6702,11 @@ impl Sessions {
     /// A game started on the evening before the harness's fixed date.
     pub fn simulate_today(&mut self, date: &str) {
         self.today = Some(date.to_owned());
+        self.today_note = self
+            .notes
+            .iter()
+            .find(|note| note.date == date)
+            .map(|note| note.id);
         self.played = None;
     }
 
@@ -7013,7 +7103,7 @@ mod tests {
         let mut sessions = Sessions {
             notes: crate::design::memo::Revised::new(vec![played.clone(), open.clone()]),
             selected: Some(open.id),
-            events_to: EventTarget::Chosen(Some(played.id)),
+            events_to: EventTarget::Playing(played.id),
             ..Default::default()
         };
         assert_eq!(
@@ -8001,16 +8091,19 @@ mod tests {
             path: PathBuf::from("Session 1.md"),
             also: Vec::new(),
         };
-        let preview = |text: &str| recap_preview(without_own_heading(text, &note), none);
+        let preview = |text: &str, campaign: &str| {
+            recap_preview(without_own_heading(text, &note, campaign), none)
+        };
         assert_eq!(
-            preview(template).as_deref(),
+            preview(template, "Emberfall").as_deref(),
             Some("The miller Hobb told the party about the toll.")
         );
         assert_eq!(recap_preview(recap_only, none), None);
         // Words before any section are written words too (review of PR 277, finding 4).
         assert_eq!(
             preview(
-                "# Session 1: The Road\n\n2026-01-01, Marches\n\nWe found the missing ferry.\n"
+                "# Session 1: The Road\n\n2026-01-01, Marches\n\nWe found the missing ferry.\n",
+                "Marches"
             )
             .as_deref(),
             Some("We found the missing ferry.")
@@ -8139,7 +8232,7 @@ mod tests {
         let link = Some("[[Session 3]]".to_owned());
         // (case, the current note's date, a fight open, a recording live, played)
         let cases = [
-            ("dated today", Some("2026-05-10"), false, false, true),
+            ("dated today", Some("2026-05-10"), false, false, false),
             (
                 "dated before today",
                 Some("2026-05-09"),
@@ -8147,13 +8240,12 @@ mod tests {
                 false,
                 false,
             ),
-            // The old tests disagreed here: the bar showed, and the Log stamp was "dated today".
             (
                 "prep for a later date",
                 Some("2026-05-17"),
                 false,
                 false,
-                true,
+                false,
             ),
             (
                 "a fight on an older note",
@@ -8184,18 +8276,12 @@ mod tests {
                 (true, None) => Played::NoNote,
                 (true, Some(id)) => Played::Session(id),
             };
+            sessions.follow_fight(&Book::default());
             if recording {
-                let path = dir.path().join("live.wav");
-                sessions.live = Some(Live {
-                    session: Uuid::nil(),
-                    label: "Session 3".to_owned(),
-                    recorder: crate::recording::Recorder::start(
-                        crate::recording::Tool::Simulated,
-                        None,
-                        path,
-                    )
-                    .unwrap(),
-                });
+                sessions.folder = Some(dir.path().to_owned());
+                sessions
+                    .begin_recording(current.unwrap(), crate::recording::Tool::Simulated, None)
+                    .unwrap();
             }
             assert_eq!(sessions.played_session(), expected, "{case}");
             assert_eq!(sessions.party_bar_shows(), played, "{case}: the party bar");
@@ -8216,6 +8302,16 @@ mod tests {
                 "{case}: the DM's choice"
             );
             assert_eq!(sessions.played_session(), expected, "{case}");
+            sessions.party_bar = None;
+            if current.is_some() && played {
+                sessions.run_open = false;
+                sessions.follow_fight(&Book::default());
+                sessions.gv_stop_recording(&StateContext::new());
+                assert_eq!(sessions.current_link(), link, "{case}: between activities");
+                assert!(sessions.gv_end_play());
+                assert_eq!(sessions.current_link(), None, "{case}: End play");
+                assert!(!sessions.party_bar_shows());
+            }
         }
     }
 
@@ -8414,7 +8510,14 @@ mod tests {
         let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
         sessions.recover(&mut drafts);
 
-        update_details(&second, "Changed elsewhere", &second.date, second.number).unwrap();
+        update_details(
+            &second,
+            "Changed elsewhere",
+            &second.date,
+            second.number,
+            &a.name,
+        )
+        .unwrap();
         let outside = fs::read(&second.path).unwrap();
         drafts.restart();
         let mut sessions = Sessions::default();

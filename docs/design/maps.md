@@ -131,9 +131,8 @@ The map properties are legal on every World entry. This gives two layouts, and b
 | The Location's own note has the map properties | A place with one map, whose note already holds the picture | `Undercroft.md` is a Location and a map |
 
 A plain World note cannot be a map. It has no `splat_kind: world`, and the note scan drops a plain note that
-has a `splat_` property (`role_of` in `src/world.rs`). The DM first makes the note a World entry. That action
-exists: [World and house rules](world-and-house-rules.md) calls it **Make world entry**, and in the app it is
-the section **Give this note a type** on a plain note's page, with the buttons **NPC**, **Location** and
+has a `splat_` property (`role_of` in `src/world.rs`). The DM first makes the note a [World entry](world-and-house-rules.md).
+Use **Give this note a type** on a plain note's page, with the buttons **Make NPC**, **Make location** and
 **Make {type}** (`make_entry` in `src/world.rs`). It adds `splat_schema`, `splat_id`, `splat_kind`,
 `splat_name` and `splat_type`. Then the DM adds `splat_map_scale`. So the Undercroft note becomes a map in two
 steps, not with one property. This design adds no rule for a plain note that has only `splat_map_scale`: it
@@ -1052,8 +1051,8 @@ it does not make the route unusable.
 | **Update link** | The one property that holds the link |
 | Set the scale, the subject or the width | That one property |
 
-- **The existing checks for a changed file and for Undo apply.** A map action saves as the World edit form
-  saves today (`EditDraft::save` in `src/world/edit.rs`). It reads the file again. When the file is not the
+- **The existing checks for a changed file and for Undo apply.** A map action uses the same
+  guarded write as a World field (`Texts::write` in `src/world/texts.rs`). It reads the file again. When the file is not the
   text that the action started from, it writes nothing, and the DM chooses between the two versions.
   `write_note` in `src/library.rs` also refuses to write when the file on disk is not that text. Each action
   gives one `Change`, with the text before and the text after. Its Undo (`Change::undo`) writes the text

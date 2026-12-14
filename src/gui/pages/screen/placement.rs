@@ -76,7 +76,7 @@ impl Zone {
 }
 
 /// A split fits the minimum of every existing tab and the incoming body.
-fn zones(grid: &screen::Grid, kind: &Kind) -> Vec<Zone> {
+fn zones(grid: &screen::Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
     let mut out = Vec::new();
     if kind.is_lookup() && grid.has_lookup() {
         return out;
@@ -88,7 +88,6 @@ fn zones(grid: &screen::Grid, kind: &Kind) -> Vec<Zone> {
         if cols < min.cols || rows < min.rows {
             continue;
         }
-        let least = t.tabs().least();
         let mut add = |side, place, keep| {
             out.push(Zone {
                 tile: Some(t.id.clone()),
@@ -100,6 +99,10 @@ fn zones(grid: &screen::Grid, kind: &Kind) -> Vec<Zone> {
         if tabs::too_small(t, min).is_none() {
             add(Side::Tab, p, None);
         }
+        if !arranging {
+            continue;
+        }
+        let least = t.tabs().least();
         if cols >= min.cols + least.cols {
             let take = (cols / 2).clamp(min.cols, cols - least.cols);
             let part =
@@ -184,6 +187,7 @@ fn zones(grid: &screen::Grid, kind: &Kind) -> Vec<Zone> {
 
 pub(super) struct Picker {
     revision: Revision,
+    arranging: bool,
     grid: ShownGrid,
     kind: Kind,
     zones: Vec<Zone>,
@@ -239,10 +243,13 @@ pub(crate) fn open(
     let Some(View::Grid(grid)) = view_with(root, true) else {
         return;
     };
+    let arranging =
+        root.app.page == crate::Page::Screen && super::mode(root, window, cx).arranging();
     root.pages.screen.pin_selection = None;
     root.pages.screen.placement = Some(Picker {
         revision: root.app.screen.revision(),
-        zones: zones(&grid.grid, &kind),
+        arranging,
+        zones: zones(&grid.grid, &kind, arranging),
         grid,
         kind,
         at: 0,
@@ -308,12 +315,21 @@ fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>)
 }
 
 fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let arranging =
+        root.app.page == crate::Page::Screen && super::mode(root, window, cx).arranging();
     let Some(p) = root.pages.screen.placement.as_ref() else {
         return;
     };
     let Ok(z) = p.selection(root.app.screen.revision()) else {
         return;
     };
+    // A map can outlive the frame that opened it. A split always needs Arrange at the press.
+    if z.keep.is_some() && !arranging {
+        root.pages.screen.placement.as_mut().unwrap().error =
+            Some("Open Arrange to split a tile.".into());
+        cx.notify();
+        return;
+    }
     let grid = p.grid.grid_key();
     let tile = z.tile.as_ref().and_then(|id| p.grid.tile_key(id));
     let centre = tile.clone().filter(|_| z.side == Side::Tab);
@@ -603,7 +619,7 @@ pub(crate) fn dialog(
                         && root.app.screen.revision() == p.revision
                         && let Some(grid) = root.app.screen.preview(p.grid.campaign, i)
                     {
-                        p.zones = zones(&grid.grid, &p.kind);
+                        p.zones = zones(&grid.grid, &p.kind, p.arranging);
                         p.grid = grid;
                         p.at = 0;
                         p.scroll = Default::default();
@@ -639,9 +655,11 @@ pub(crate) fn dialog(
                 colors().text,
                 p.kind.title().to_string(),
             )))
-            .child(kit::secondary_text(
-                "Click or use arrows. Page Up and Page Down visit every destination. Choose an edge to split.",
-            ))
+            .child(kit::secondary_text(if p.arranging {
+                "Click or use arrows. Page Up and Page Down visit every destination. Choose an edge to split."
+            } else {
+                "Choose a tile to add a tab or use free space. Page Up and Page Down visit every destination. To split a tile, use Arrange."
+            }))
             .child(map(root, p, &titles, cx))
             .child(kit::secondary_text(description))
             .action(
@@ -689,29 +707,12 @@ fn rect(place: Place, g: screen::Gauge) -> screen::Rect {
     screen::place_rect(place, g.column, g.row_height, g.gap)
 }
 
-/// Mouse and map use the same list of legal destinations. Only an eligible
-/// edge gets a hit area; otherwise the centre takes the whole box.
+/// A drag in Play uses the same destinations as the map. Even an edge adds a tab.
 fn hit(grid: &screen::Grid, kind: &Kind, g: screen::Gauge, x: f32, y: f32) -> Option<Zone> {
-    let all = zones(grid, kind);
-    all.into_iter()
-        .filter_map(|z| {
-            let p = z.tile(grid).map_or(z.place, |t| t.place);
-            let r = rect(p, g);
-            let (u, v) = ((x - r.x) / r.width, (y - r.y) / r.height);
-            if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
-                return None;
-            }
-            let distance = match z.side {
-                Side::Tab | Side::Free => 0.25,
-                Side::Left => u,
-                Side::Right => 1. - u,
-                Side::Top => v,
-                Side::Bottom => 1. - v,
-            };
-            (distance <= 0.25).then_some((distance, z))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, z)| z)
+    zones(grid, kind, false).into_iter().find(|z| {
+        let r = rect(z.place, g);
+        (r.x..=r.x + r.width).contains(&x) && (r.y..=r.y + r.height).contains(&y)
+    })
 }
 
 pub(super) fn drop_area(

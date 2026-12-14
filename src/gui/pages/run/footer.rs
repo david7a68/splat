@@ -41,16 +41,20 @@ pub(super) fn close_button(
 
 fn close_action(cx: &mut Context<SplatRoot>) -> super::OnClick {
     Box::new(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-        let closed = root
-            .app
-            .encounters
-            .run_mut()
-            .is_some_and(|run| run.request_close());
-        if closed {
-            super::closed(root, false, cx);
-        }
-        cx.notify();
+        request_close(root, cx);
     }))
+}
+
+pub(super) fn request_close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    let closed = root
+        .app
+        .encounters
+        .run_mut()
+        .is_some_and(|run| run.request_close());
+    if closed {
+        super::closed(root, false, cx);
+    }
+    cx.notify();
 }
 
 pub(super) fn options(
@@ -92,31 +96,35 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
         return None;
     }
     let stopping = matches!(run.party_sync_plan(), PartySync::Stop(_));
+    let label = if stopping { "Stop sync" } else { "Sync party" };
+    let button = if run.ended() {
+        kit::Button::secondary("run-sync-party", label)
+    } else {
+        kit::Button::quiet("run-sync-party", label)
+    };
     Some(
-        kit::Button::quiet(
-            "run-sync-party",
-            if stopping { "Stop sync" } else { "Sync party" },
-        )
-        .icon(icons::SYNC_ON)
-        .density(Density::Read)
-        .name(if stopping {
-            "Stop party sync"
-        } else {
-            "Sync party"
-        })
-        .hint(if stopping {
-            "Stop reading and sending every linked character’s sheet until you sync again."
-        } else {
-            "Read every linked character’s sheet. A value you changed stays, and you choose."
-        })
-        .blocked(
-            (!run.connected && !run.simulate_connection)
-                .then_some("Connect to D&D Beyond in Settings to sync."),
-        )
-        .on_click(on_run(cx, |run| {
-            run.toggle_party_sync();
-            run.return_focus = run.lookup_open;
-        })),
+        button
+            .icon(if stopping {
+                icons::SYNC_OFF
+            } else {
+                icons::SYNC_ON
+            })
+            .density(Density::Read)
+            .hint(if stopping {
+                "Stop reading and sending every linked character’s sheet until you sync again."
+            } else {
+                "Read every linked character’s sheet. A value you changed stays, and you choose."
+            })
+            .blocked(
+                (!stopping && !run.connected && !run.simulate_connection)
+                    .then_some("Connect to D&D Beyond in Settings to sync."),
+            )
+            .on_click(on_run(cx, move |run| {
+                if stopping == matches!(run.party_sync_plan(), PartySync::Stop(_)) {
+                    run.toggle_party_sync();
+                    run.return_focus = run.lookup_open;
+                }
+            })),
     )
 }
 

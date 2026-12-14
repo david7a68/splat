@@ -928,8 +928,6 @@ pub struct CampaignContent {
     notice_scope: Option<(Option<Uuid>, bool)>,
     search: String,
     entry_matches: Option<(Uuid, String, Vec<Uuid>)>,
-    /// The DM's choice of list. Until they choose, a package opens on the list it needs.
-    pub run_open: bool,
     pub open_lookup: Option<Uuid>,
     pub open_run_settings: bool,
     pub found_package: Option<Module>,
@@ -955,9 +953,6 @@ pub struct CampaignContent {
     /// The next stamp for a repair's Discard. Round 26: one result per repair, so a second
     /// repair's Discard keeps the first one's Undo.
     repair_stamp: u64,
-    /// The repair the DM edited or focused last. It owns the primary Save while it is open and
-    /// changed; other changed repairs keep their drafts with a secondary Save.
-    active_repair: Option<String>,
 }
 /// The rule: the answer is the result of the LAST act; any later act, failed or successful,
 /// replaces or ends it. A failed one is held here; a successful one ends it (its own result, if
@@ -2268,7 +2263,7 @@ impl CampaignContent {
         }
     }
 
-    /// Save the package choices: `Save selections` or Ctrl+S (`save_shortcut`), after the
+    /// Save the package choices: `Save selections` or Ctrl+S, after the
     /// package list took the frame's input (issue #513), so a box ticked in the frame of the key
     /// is in the save. Only changed choices with no repair standing are saved, as Save's own
     /// lock says; else the key does nothing.

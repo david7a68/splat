@@ -4,9 +4,12 @@
 //! name, hit points and armour class, and its text as Markdown under a quiet section. A failed
 //! Save says why in the pane's footer. While its file changed on disk, the conflict shows here.
 use super::common::with_page;
-use crate::gui::theme::{Density, S, Type, XS, colors};
+use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
+};
+use splat_encounters_ui::encounters::CopyTarget;
 use splat_encounters_ui::encounters::model::{
     CreatureAct, CreatureField, CreatureView, SaveTarget,
 };
@@ -55,7 +58,7 @@ pub(super) fn pane(
             Type::Heading,
             c.text,
             match &view.copy_of {
-                Some(from) => format!("Copy of {from}"),
+                Some((from, _)) => format!("Copy of {from}"),
                 None if view.new => "New creature".to_owned(),
                 None => "This campaign’s creature".to_owned(),
             },
@@ -74,16 +77,24 @@ pub(super) fn pane(
             view.new
                 .then(|| kit::help("Its first Save adds it where Add puts a creature.")),
         )
-        .children(view.copy_of.is_some().then(|| {
-            kit::help(
-                "Save creature makes this copy in the campaign and puts it in this row. Closing \
-                 it leaves no copy.",
-            )
+        .children(view.copy_of.as_ref().map(|(_, target)| match target {
+            CopyTarget::Row(at) => kit::help(format!(
+                "Save creature makes this copy in the campaign and puts it in row {}. Closing leaves no copy.",
+                at + 1
+            )),
+            CopyTarget::NewRow => kit::help("Save creature makes this copy in the campaign and adds it to the roster as a new enemy."),
+            CopyTarget::Choose => kit::v_flex()
+                .gap(XS)
+                .child(kit::help("The original row is unavailable. Restore it or use a new row for this copy."))
+                .child(kit::h_flex().child(
+                    kit::Button::secondary("creature-new-row", "Use a new row")
+                        .density(Density::Read)
+                        .on_click(act(cx, CreatureAct::UseNewRow)),
+                )),
         }));
     // The save row by its one rule: the word and Discard at the left, Save creature at the right.
-    // The encounter beside it owns the primary, so Save stays secondary.
     let (icon, word, color) = &view.state;
-    let mut state = kit::h_flex().gap(S).child(kit::status(&kit::Status::new(
+    let mut state = kit::h_flex().gap(XS).child(kit::status(&kit::Status::new(
         icon.clone(),
         word.clone(),
         crate::gui::theme::color(*color),
@@ -95,15 +106,16 @@ pub(super) fn pane(
                 .on_click(act(cx, CreatureAct::Close)),
         );
     }
-    let save_row = kit::h_flex()
-        .gap(S)
+    // Keep Save at the Name field's right edge, on its own line if necessary.
+    let save = super::common::save_button(root, SaveTarget::Creature, view.save_primary)
+        .blocked(view.save_blocked.clone())
+        .on_click(act(cx, CreatureAct::Save));
+    let save_row = kit::wrapping_row()
+        .pr(SCROLL_BAR_WIDTH)
+        .gap(XS)
         .min_h(Density::Read.control())
-        .child(div().flex_1().child(state))
-        .child(
-            super::common::save_button(&root.app.encounters, SaveTarget::Creature, false)
-                .blocked(view.save_blocked.clone())
-                .on_click(act(cx, CreatureAct::Save)),
-        );
+        .child(state)
+        .child(div().ml_auto().child(save));
     let key = view.path.clone();
     let fields = kit::v_flex()
         .gap(XS)
@@ -202,14 +214,12 @@ pub(super) fn pane(
         );
     let mut pane = kit::Pane::new(ElementId::Name(format!("creature-pane:{key}").into()))
         .flush()
-        .child(kit::scroll_column(
-            ElementId::Name(format!("creature-scroll:{key}").into()),
-            kit::v_flex().gap(S).child(fields),
-        ));
+        .child(fields);
     if let Some(error) = &view.error {
         pane = pane.footer(kit::Message::new(kit::Tone::Error, error.clone()));
     }
     kit::v_flex()
+        .key_context(super::super::save::scope(super::CREATURE))
         .size_full()
         .gap(XS)
         .child(heading)

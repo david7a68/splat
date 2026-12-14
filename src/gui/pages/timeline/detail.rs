@@ -365,6 +365,40 @@ fn pair(first: gpui::Div, second: gpui::Div) -> gpui::Div {
         .child(second.flex_1().min_w_0())
 }
 
+/// The same starting HP choice on the session plan and the Timeline. An event
+/// outside a session cannot supply a fight's HP, even if it once had a ruling.
+pub(crate) fn rest_ruling(
+    id: ElementId,
+    restores: bool,
+    assigned: bool,
+    on_press: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let status = crate::timeline::page::long_rest_status(assigned && restores);
+    let mut row = kit::wrapping_row()
+        .gap(L)
+        .child(kit::status(&kit::Status::of(&status)));
+    if !assigned {
+        row = row.child(kit::help(if restores {
+            "Assign a session to apply the full HP ruling."
+        } else {
+            "Assign a session to count this rest for starting HP."
+        }));
+    }
+    if assigned || restores {
+        row = row.child(
+            kit::Button::quiet(id, if restores {
+                "Ignore for starting HP"
+            } else {
+                "Count for starting HP"
+            })
+            .density(Density::Read)
+            .hint("A long rest can start everyone at full HP in this session. Sheets stay as they are.")
+            .on_click(on_press),
+        );
+    }
+    row
+}
+
 /// Where, and the locations it could be.
 fn place_field(
     owner: crate::timeline::OfEvent,
@@ -513,32 +547,18 @@ fn form(
     }
     // The rest ruling: the status now in force and the action that changes it.
     if event.kind == Kind::LongRest {
-        let status = kit::Status::of(&crate::timeline::page::long_rest_status(event.restores));
         let restores = event.restores;
         let owner = id.to_owned();
-        form = form.child(
-            kit::wrapping_row()
-                .gap(L)
-                .pb(M)
-                .child(kit::status(&status))
-                .child(
-                    kit::Button::quiet(
-                        part(id, "ruling"),
-                        if restores {
-                            "Mark not at full"
-                        } else {
-                            "Mark everyone at full"
-                        },
-                    )
-                    .density(Density::Read)
-                    .on_click(cx.listener(move |root, _, _, cx| {
-                        let action = DetailAct::Ruling(
-                            crate::timeline::page::RestRulingAction::Set(!restores),
-                        );
-                        apply(root, &owner, action, cx);
-                    })),
-                ),
-        );
+        form = form.child(div().pb(M).child(rest_ruling(
+            part(id, "ruling"),
+            restores,
+            event.own_session().is_some(),
+            cx.listener(move |root, _, _, cx| {
+                let action =
+                    DetailAct::Ruling(crate::timeline::page::RestRulingAction::Set(!restores));
+                apply(root, &owner, action, cx);
+            }),
+        )));
     }
     // A journey's encounter checks, under its own How long.
     if with_checks {

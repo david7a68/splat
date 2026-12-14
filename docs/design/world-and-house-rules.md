@@ -80,7 +80,8 @@ for another role: a session note (`session_id`), `Timeline.md`, `Trackers.md`, a
 under `Recordings`, or anything in a folder whose name starts with a dot. The test is the file's role and
 not its folder, because a session folder can be `.`. A world note is not an entry. Its path is its
 identity. World and Lookup let the DM edit the formatted text of plain notes and world entries in place.
-A world entry also has Edit for its status, stat block, place and groups.
+An editable World entry shows its fields even when empty. The DM can change the status, stat block,
+place, home base and groups in the reader. Each field change has its own Undo.
 
 Before World notes were built, the catalogue's scan skipped these notes, so Lookup could not find "Reliability"
 or "Verori". Lookup finds plain notes and their headings now (`src/lookup.rs:470-489`).
@@ -414,7 +415,7 @@ clock except through `duration`, and it never changes a tracker.
 
 ## NPCs and locations
 
-A note gets an identity when something needs to point at it. **Make world entry** adds these properties, and the body
+A note gets an identity when something needs to point at it. Choosing a type under **Give this note a type** adds these properties, and the body
 does not change.
 
 ```yaml

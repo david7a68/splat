@@ -1,6 +1,6 @@
 //! The combat sync sheet editor, drawn once for both places that show
-//! it: the Party page's sheet (`Combat sync · On`) and the run's Correct tab (`D&D Beyond combat
-//! sync`). Its switch, its state words and Check now, each conflict with its two choices, then,
+//! it: the Party page's Sync tab and the run's Correct tab (`D&D Beyond combat
+//! sync`). Its state words and Check now, each conflict with its two choices, then,
 //! after a read, every value Splat can send with − and +: HP, temporary HP, the maximum HP
 //! modifier, death saves and inspiration; rests and recovery; the sheet's conditions; spell
 //! slots and limited uses spent; the purse; the inventory; companions and summons.
@@ -49,27 +49,54 @@ impl Host {
     /// A control's id, apart from the other host's.
     fn id(self, part: impl std::fmt::Display) -> ElementId {
         ElementId::Name(SharedString::from(match self {
-            Host::Party(_) => format!("party-sync-{part}"),
+            Host::Party(owner) => {
+                format!("party-sync-{}-{}-{part}", owner.campaign, owner.character)
+            }
             Host::Run(index) => format!("run-sync-{index}-{part}"),
         }))
     }
+}
 
-    /// `Sync this sheet with D&D Beyond`, ticked or cleared.
-    fn set_enabled(self, root: &mut SplatRoot, enabled: bool) {
-        match self {
-            Host::Party(owner) => root.app.party.set_combat_sync(owner, enabled),
-            Host::Run(index) => {
-                if let Some(run) = root.app.encounters.run_mut() {
-                    // Viewing Correct is not a request to start this character's sync: a
-                    // sync is kept only when the DM turns it on.
-                    if enabled || run.syncs.contains_key(&index) {
-                        run.syncs.entry(index).or_default().set_enabled(enabled);
-                        run.dirty = true;
-                    }
-                }
-            }
-        }
+/// Both switches stop the entire group. Do not let a request already on
+/// its way read like an edit that is still safe to cancel.
+pub(crate) fn stop_dialog(
+    pending: &splat_party::combat_sync::StopSync,
+    title: &'static str,
+    answer: impl Fn(&mut SplatRoot, bool) + Copy + 'static,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let cancel = kit::on_edit(cx, move |root, _: &()| answer(root, false));
+    let mut dialog =
+        kit::Dialog::new("stop-sync", title).on_escape(move |window, cx| cancel(&(), window, cx));
+    if !pending.changes.is_empty() {
+        dialog = dialog.child(kit::body_text(format!(
+            "D&D Beyond has not confirmed changes for {}. Splat keeps the edits here. When you start sync again, Splat reads each sheet and asks about differences.",
+            pending.changes.join(", ")
+        )));
     }
+    if !pending.queued.is_empty() {
+        dialog = dialog.child(kit::body_text(format!(
+            "Splat will cancel these requests before sending them. {}.",
+            pending.queued.join(", ")
+        )));
+    }
+    if !pending.sent.is_empty() {
+        dialog = dialog.child(kit::body_text(format!(
+            "These requests may still finish. {}. Check the sheets before you try again.",
+            pending.sent.join(", ")
+        )));
+    }
+    dialog
+        .action(
+            Button::secondary("cancel-stop-sync", "Cancel")
+                .on_click(kit::clicked(cx, move |root| answer(root, false))),
+        )
+        .action(
+            Button::primary("confirm-stop-sync", "Stop sync")
+                .on_click(kit::clicked(cx, move |root| answer(root, true))),
+        )
+        .present(window, cx)
 }
 
 /// This character's sync result (`CombatSync::footer_messages`: the last sheet action, taken,
@@ -109,50 +136,32 @@ pub(crate) fn panel(
     let c = colors();
     let unstarted = CombatSync::default();
     let sync = sync.unwrap_or(&unstarted);
-    let enabled = sync.enabled;
-    let mut column = kit::v_flex()
-        .gap(XS)
-        .child(
-            Checkbox::new(
-                host.id("enabled"),
-                "Sync this sheet with D&D Beyond",
-                enabled,
-            )
-            .on_click(kit::clicked(cx, move |root| {
-                host.set_enabled(root, !enabled);
-            })),
-        )
-        .child(kit::help(
-            "During a fight, Sync party in the run turns sync on for the whole party.",
-        ));
-    if !enabled {
+    let mut column = kit::v_flex().gap(XS);
+    if !sync.enabled {
         if let Some(error) = &sync.error {
             column = column.child(kit::text(Type::Body, c.result.error, error.clone()));
         }
-        return column
-            .child(kit::help(
-                "Enable to read the live sheet. Edits made here will then update D&D Beyond.",
-            ))
-            .into_any_element();
+        return column.child(kit::help(match host {
+            Host::Party(_) => "Turn on Combat sync for the party to edit linked sheets. Each fight has its own sync setting.",
+            Host::Run(_) => "Choose Sync party to read and update all linked sheets in this fight.",
+        })).into_any_element();
     }
-    column = column.child(kit::help("Splat checks the sheet every 15 seconds."));
-    if sync.busy() {
-        column = column.child(
-            kit::h_flex()
-                .gap(S)
-                .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
-                .child(kit::body_text("Checking character…")),
-        );
+    if matches!(host, Host::Run(_)) {
+        column = column.child(kit::status(&kit::Status::of(
+            &crate::encounter_run::view::sync_status(sync.state()),
+        )));
     }
     if let Some(error) = &sync.error {
         column = column.child(kit::text(Type::Body, c.result.error, error.clone()));
     }
-    let state = if sync.dirty() {
-        Some("Local changes pending")
-    } else if sync.has_remote() {
-        Some("Values match the last read")
+    // A background read uses the existing line. Nothing above the steppers
+    // can appear or disappear just because a request is in progress.
+    let state = if sync.busy() {
+        "Checking…"
+    } else if sync.dirty() {
+        "Local changes pending"
     } else {
-        None
+        "Checks every 15 seconds"
     };
     column = column.child(
         kit::h_flex()
@@ -165,7 +174,7 @@ pub(crate) fn panel(
                         host.with(root, CombatSync::check_now);
                     })),
             )
-            .children(state.map(kit::body_text)),
+            .child(kit::secondary_text(state).whitespace_nowrap()),
     );
     column = column.child(conflicts(host, sync, None, true, cx));
     let Some(editor) = sync.editor() else {
@@ -349,7 +358,7 @@ fn stepper_and_note(
                 step.range.clone(),
             )
             .well(well)
-            .disabled(!writable)
+            .blocked((!writable).then_some("This sign-in cannot change the sheet on D&D Beyond."))
             .on_change(crate::gui::kit::on_edit(cx, move |root, value: &i64| {
                 host.with(root, |sync| sync.step(&changed, *value));
             })),
@@ -521,6 +530,7 @@ fn rests(
             reset_max_hp_bonus,
             blocker,
         } => {
+            let spends = dice.iter().any(|(_, step)| step.value > 0);
             let well = stepper::well_for(window, 2);
             let labels = label_column(
                 window,
@@ -543,7 +553,11 @@ fn rests(
                                 step.range.clone(),
                             )
                             .well(well)
-                            .disabled(!writable)
+                            .blocked(
+                                (!writable).then_some(
+                                    "This sign-in cannot change the sheet on D&D Beyond.",
+                                ),
+                            )
                             .on_change(crate::gui::kit::on_edit(cx, move |root, value: &i64| {
                                 host.with(root, |sync| sync.set_rest_dice(class, *value));
                             })),
@@ -553,11 +567,15 @@ fn rests(
             }
             block = block
                 .child(kit::heading(kit::Heading::Panel("Short rest"), true))
-                .child(kit::secondary_text("Hit dice to spend"))
+                .child(kit::secondary_text("Hit Dice to spend"))
                 .child(grid);
             (
                 "Take short rest",
-                "This marks the hit dice as spent. Add the HP that they give in Current HP.",
+                if spends {
+                    "This marks the Hit Dice as spent. Add the HP that they give in Current HP."
+                } else {
+                    "This spends no Hit Dice."
+                },
                 (reset_max_hp_bonus, blocker),
                 None,
             )
@@ -599,28 +617,47 @@ fn rests(
             })),
         );
     }
-    block.child(kit::help(note)).child(
-        kit::h_flex()
-            .gap(S)
-            .child(
-                Button::primary(host.id("take-rest"), take_label)
-                    .density(Density::Read)
-                    .blocked(blocker)
-                    .on_click(cx.listener(move |root, _, _, cx| {
-                        host.with(root, |sync| {
-                            let _ = sync.take_rest();
-                        });
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::quiet(host.id("cancel-rest"), "Cancel")
-                    .density(Density::Read)
-                    .on_click(kit::clicked(cx, move |root| {
-                        host.with(root, CombatSync::cancel_rest);
-                    })),
-            ),
-    )
+    let target = sync.record().map_or_else(
+        || "this character".to_owned(),
+        |sheet| sheet.definition.splat_name.clone(),
+    );
+    block
+        .child(kit::help(note))
+        .child(kit::help(format!(
+            "Send this rest for {target} to D&D Beyond? You cannot undo it."
+        )))
+        .child(
+            kit::wrapping_row()
+                .gap(L)
+                .child(
+                    Button::quiet(host.id("cancel-rest"), "Cancel")
+                        .line_start()
+                        .density(Density::Read)
+                        .on_click(kit::clicked(cx, move |root| {
+                            host.with(root, CombatSync::cancel_rest);
+                        })),
+                )
+                .child(
+                    Button::destructive(host.id("take-rest"), take_label)
+                        .density(Density::Read)
+                        .blocked(blocker)
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            host.with(root, |sync| {
+                                let _ = sync.take_rest();
+                            });
+                            cx.notify();
+                        })),
+                ),
+        )
+        .relative()
+        .child(kit::on_prepaint(move |bounds, window, cx| {
+            // Reveal the whole form once when it opens, then let the DM scroll freely.
+            let seen = window
+                .use_keyed_state(host.id("rest-open"), cx, |_, _| std::cell::Cell::new(false));
+            if !seen.read(cx).replace(true) {
+                kit::reveal::ask(bounds, kit::reveal::Align::Least, window, cx);
+            }
+        }))
 }
 
 /// The caret sections: conditions, slots, limited uses, purse, inventory, companions. Each keeps

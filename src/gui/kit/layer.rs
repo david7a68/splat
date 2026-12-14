@@ -39,6 +39,8 @@ thread_local! {
 /// What is raised in one window. Only [`of`] and [`get`] reach it, through the window.
 #[derive(Default)]
 pub(super) struct Layers {
+    /// During layout of a scrollable grid, collect the columns inside it.
+    pub(super) grid_columns: Option<Vec<gpui::ScrollHandle>>,
     pub(super) primary: super::button::Primary,
     pub(super) spelling: super::spelling::State,
     pub(super) selection: super::markdown::select::State,
@@ -79,6 +81,27 @@ pub fn room_start(right: Pixels) -> impl IntoElement {
         let mut room = bounds;
         room.size.width = (room.size.width - right).max(px(0.0));
         ROOMS.with(|rooms| rooms.borrow_mut().push(room));
+    })
+}
+
+/// A strip inside a short scroll view may open menus over the rest of the enclosing
+/// body. Keep both owners' horizontal limits, including the scroll bar lane. Once
+/// the strip scrolls away, use the scroll view again so its menus close.
+pub fn body_height_start() -> impl IntoElement {
+    super::on_prepaint(|strip, window, _| {
+        ROOMS.with(|rooms| {
+            let mut rooms = rooms.borrow_mut();
+            let mut room = rooms.last().copied().unwrap_or_else(|| window_room(window));
+            if let [.., body, _] = rooms.as_slice()
+                && strip.top() < room.bottom()
+                && strip.bottom() > room.top()
+            {
+                room.origin.y = body.origin.y;
+                room.size.height = body.size.height;
+                room = room.intersect(body);
+            }
+            rooms.push(room);
+        });
     })
 }
 

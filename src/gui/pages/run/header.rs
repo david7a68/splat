@@ -409,13 +409,7 @@ pub(super) fn live(
                 };
             }))
     };
-    let sync = super::footer::sync_party(run, cx).map(|button| {
-        if run.party_sync_off() {
-            button.name("Sync off for the party")
-        } else {
-            button
-        }
-    });
+    let sync = super::footer::sync_party(run, cx);
     let options = kit::Button::quiet("run-options", "Run options")
         .line_start()
         .icon_after(icons::DOWN)

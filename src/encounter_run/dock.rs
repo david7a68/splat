@@ -141,6 +141,10 @@ impl Run {
                 self.amount_refused = Some((self.amount.clone(), reason));
                 self.focus_amount = true;
             }
+            Ok(_) if self.targets().is_empty() => {
+                self.amount_refused = Some((self.amount.clone(), "Choose a target first.".into()));
+                self.focus_amount = true;
+            }
             Ok((act, amount)) => {
                 self.amount_refused = None;
                 let command = self.amount_command(amount, act);

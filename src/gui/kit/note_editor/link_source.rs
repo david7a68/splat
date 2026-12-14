@@ -138,6 +138,17 @@ pub type Check = Rc<dyn Fn(&App) -> Result<(), String>>;
 /// A made note's Undo (`MadeFile::unmake`): `Err` is why it refused, in the DM's words.
 pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), String>>;
 
+/// A generated card belongs to its note. All editors of the note see the
+/// same card and the same one-use Undo for its discard.
+pub type NpcCard = Rc<std::cell::RefCell<Generated>>;
+
+pub enum NpcAction {
+    Rolled(NpcCard),
+    Saved,
+    Discard(NpcCard),
+    UndoDiscard(Rc<Generated>),
+}
+
 /// The campaign's notes and Timeline events as the link picker reads them. Each call reads the
 /// campaign as it is now.
 pub trait LinkSource: 'static {
@@ -219,11 +230,18 @@ pub trait LinkSource: 'static {
     ) -> Result<Attached, String>;
 
     /// One card per host, shared by its editors. Closing the layer keeps the card.
-    fn held_npc(&self) -> Option<Rc<std::cell::RefCell<Generated>>> {
+    fn held_npc(&self) -> Option<NpcCard> {
         None
     }
 
-    fn keep_npc(&self, _: Option<Rc<std::cell::RefCell<Generated>>>) {}
+    fn discarded_npc(&self) -> Option<Rc<Generated>> {
+        None
+    }
+
+    /// Return the restored card only when Undo consumed this exact discard.
+    fn npc_action(&self, _: NpcAction) -> Option<NpcCard> {
+        None
+    }
 
     /// A new NPC from the campaign's tables, or why none was made.
     fn roll_npc(&self) -> Result<Generated, String>;

@@ -76,8 +76,9 @@ struct RawGrid {
 /// its default span. A built kind joins it with one line here.
 const BUILT_IN: &[fn() -> Kind] = &[
     || Kind::Party,
-    || Kind::Encounters,
+    || Kind::CurrentScene,
     || Kind::Section(super::Section::this_session(crate::sessions::WHAT_HAPPENED)),
+    || Kind::Encounters,
     || Kind::Lookup,
 ];
 

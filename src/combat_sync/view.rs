@@ -17,7 +17,7 @@ use std::ops::RangeInclusive;
 use std::time::Instant;
 
 impl CombatSync {
-    /// `Sync this sheet with D&D Beyond`: on starts reading the live sheet; off stops.
+    /// Follow the party setting and the availability of this sheet.
     pub fn set_enabled(&mut self, enabled: bool) {
         let was = self.enabled;
         self.enabled = enabled;
@@ -317,7 +317,11 @@ impl CombatSync {
     /// A rest is a form until Take rest. Neither the request queue nor the
     /// editable sheet is part of its draft. Wait for the sheet's own identity.
     pub fn recover_rest(&mut self, drafts: &mut splat_content::recovery::Drafts, owner: &str) {
-        let Some(sheet) = self.remote.as_ref().filter(|_| self.enabled) else {
+        let Some(sheet) = self
+            .remote
+            .as_ref()
+            .filter(|_| self.enabled || self.preparing_rest())
+        else {
             return;
         };
         self.keep_rest(drafts, &format!("{owner}/rest/{}", sheet.id), None);
@@ -741,6 +745,11 @@ mod tests {
         sync.set_rest_dice(6, 9);
         sync.set_rest_reset(true);
         let mut drafts = splat_content::recovery::Drafts::new(Some(uuid::Uuid::new_v4()));
+        sync.stop();
+        assert!(
+            sync.preparing_rest(),
+            "an unfinished rest stays with its sheet"
+        );
         sync.recover_rest(&mut drafts, "party");
         drafts.restart();
         sync = read(true);

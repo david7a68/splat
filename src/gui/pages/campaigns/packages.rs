@@ -161,8 +161,6 @@ pub(super) fn render(
     for line in footer {
         pane = pane.footer(line);
     }
-    // Ctrl+S saves the open repair that can save, else the package choices (`save_shortcut`):
-    // the root's one owner calls it wherever the keyboard is (`SplatRoot::save`).
     gpui::div()
         .id("campaign-content-keys")
         .key_context("CampaignPackages")
@@ -172,15 +170,19 @@ pub(super) fn render(
 }
 
 /// Add package opens Manage packages in the Library, which explains what a package is.
-fn sources(cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn sources(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
     kit::h_flex()
         .justify_between()
         .child(kit::label("Sources", 0))
         .child(
             Button::quiet("content-add-package", "Add package…")
+                .blocked(root.app.library.page_locked())
                 .density(Density::Read)
                 .hint("Opens Manage packages in the Library")
                 .on_click(cx.listener(|root, _, _, cx| {
+                    if root.app.library.page_locked().is_some() {
+                        return;
+                    }
                     if !root.app.library.forms().0 {
                         root.app.library.toggle_package_form();
                     }
@@ -196,25 +198,34 @@ enum SaveTarget {
     Nothing,
 }
 
-/// The key and its label belong to the first writable open repair, else the writable choices.
+/// Resolve the key by the visible form's identity before checking its validity.
+/// A closed repair is never a candidate. Two pending forms need focus.
 fn saves(root: &mut SplatRoot) -> (Option<SaveBar>, Vec<RepairRow>, SaveTarget) {
     let open = &root.pages.campaigns.repairs_open;
     let content = &mut root.app.campaign_content;
     let bar = content.save_bar();
     let rows = content.repair_rows(&|path| open.contains(path));
-    let target = if let Some(at) = rows
-        .iter()
-        .position(|row| row.state.as_ref().is_some_and(|state| state.can_save()))
-    {
-        SaveTarget::Repair(at)
-    } else if bar
-        .as_ref()
-        .is_some_and(|bar| !bar.reload_blocked && bar.state().can_save())
-    {
-        SaveTarget::Selections
-    } else {
-        SaveTarget::Nothing
-    };
+    let selections = bar.iter().map(|bar| {
+        let state = bar.state();
+        (
+            SaveTarget::Selections,
+            state.discard_shown() || state.can_save(),
+            crate::SettingsForm::Packages.id(),
+        )
+    });
+    let repairs = rows.iter().enumerate().filter_map(|(at, row)| {
+        let state = row.state.as_ref()?;
+        Some((
+            SaveTarget::Repair(at),
+            state.discard_shown(),
+            row.path.as_str(),
+        ))
+    });
+    let target = root
+        .pages
+        .save
+        .owner(selections.chain(repairs))
+        .unwrap_or(SaveTarget::Nothing);
     (bar, rows, target)
 }
 
@@ -223,8 +234,14 @@ pub(super) fn save_key(root: &mut SplatRoot, active: &crate::persistence::Campai
     let crate::gui::SplatRoot { app, ctx, .. } = root;
     match target {
         SaveTarget::Repair(at) => {
-            app.campaign_content
-                .save_repair(ctx, &app.campaigns, active, &rows[at].path)
+            if rows[at]
+                .state
+                .as_ref()
+                .is_some_and(|state| state.can_save())
+            {
+                app.campaign_content
+                    .save_repair(ctx, &app.campaigns, active, &rows[at].path)
+            }
         }
         SaveTarget::Selections => app.campaign_content.save_now(),
         SaveTarget::Nothing => {}
@@ -278,21 +295,19 @@ fn repairs(
         let discard = state.discard_shown();
         let lock = state.lock_reason();
         let blocked = state.save_blocked().map(str::to_owned);
-        let primary = state.save_weight() == crate::design::save_row::SaveWeight::Primary;
+        let primary = target == SaveTarget::Repair(at)
+            && state.save_weight() == crate::design::save_row::SaveWeight::Primary;
         let save = Button::primary_when(primary, ("content-repair-save", at), "Save repaired note")
             .density(Density::Read)
+            .key_when("Ctrl+S", target == SaveTarget::Repair(at))
             .blocked(blocked);
-        let save = if target == SaveTarget::Repair(at) {
-            save.key("Ctrl+S")
-        } else {
-            save
-        };
         let (edit_path, save_path, discard_path) =
             (row.path.clone(), row.path.clone(), row.path.clone());
         let (edit_active, save_active, discard_active) =
             (active.clone(), active.clone(), active.clone());
-        column =
-            column
+        let form =
+            kit::v_flex()
+                .key_context(super::super::save::scope(row.path.clone()))
                 .child(kit::group_heading("Repair", 0, true))
                 .child(
                     div().h(height).child(
@@ -341,6 +356,7 @@ fn repairs(
                             );
                         }))),
                 );
+        column = column.child(form);
     }
     if any_open {
         column = column.child(kit::gap(L));
@@ -358,7 +374,7 @@ fn save_bar(
 ) -> AnyElement {
     let state = bar.state();
     let mut row = kit::SaveRow::new(crate::SettingsForm::Packages, "Save selections", &state)
-        .key(owns_key)
+        .shared_key(owns_key)
         .on_save(kit::clicked(cx, |root| {
             root.app.campaign_content.save_now();
         }))
@@ -385,7 +401,12 @@ fn save_bar(
                 })),
         );
     }
-    row.into_any_element()
+    div()
+        .key_context(super::super::save::scope(
+            crate::SettingsForm::Packages.id(),
+        ))
+        .child(row)
+        .into_any_element()
 }
 
 /// The most rows the review shows whole; a longer one builds only the rows in view.
@@ -756,7 +777,7 @@ fn lists(
     let left = keys.column("content-packages", "Packages", root, items, window, cx);
     let left = kit::v_flex()
         .gap(XS)
-        .child(sources(cx))
+        .child(sources(root, cx))
         .when(rows.is_empty(), |column| {
             column.child(kit::help(crate::library::presentation::PACKAGE_MEANS))
         })
@@ -767,6 +788,9 @@ fn lists(
         package_column(root, active, cx)
     };
     kit::flex_row()
+        .key_context(super::super::save::scope(
+            crate::SettingsForm::Packages.id(),
+        ))
         .w_full()
         .gap(M)
         .pt(XS)

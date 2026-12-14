@@ -44,14 +44,17 @@ pub(super) fn render(
     let body: AnyElement = match root.app.sessions.gv_panel() {
         PanelState::NoSession => kit::Message::new(kit::Tone::Info, "No session yet.")
             .action(
-                kit::Button::primary("notes-panel-new", "New session").on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_start_new_session();
-                })),
+                kit::Button::primary("notes-panel-new", "New session").on_click(kit::clicked(
+                    cx,
+                    |root| {
+                        root.app.sessions.gv_start_new_session();
+                    },
+                )),
             )
             .into_any_element(),
         PanelState::NoCurrent => kit::Message::new(
             kit::Tone::Info,
-            "New events go to no session, so no note is open here. Choose a session on the Timeline page.",
+            "Choose Play on the Session page or Resume on the DM screen to open the note.",
         )
         .into_any_element(),
         PanelState::Note { .. } => {
@@ -71,7 +74,7 @@ pub(super) fn render(
         cx,
     );
     let panel = scope
-        .column()
+        .surface_in(kit::v_flex(), "NotesPanel")
         .size_full()
         .p(M)
         .bg(c.page)

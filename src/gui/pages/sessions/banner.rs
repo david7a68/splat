@@ -16,10 +16,7 @@ const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// Prepare once per frame. The note can draw in either pane, or neither.
 pub(crate) fn prepare(root: &mut SplatRoot) {
-    root.pages.sessions.banner = root
-        .app
-        .sessions
-        .gv_banner(&root.app.processing, root.app.encounters.has_run());
+    root.pages.sessions.banner = root.app.sessions.gv_banner(&root.app.processing);
 }
 
 pub(super) fn take_note_warning(

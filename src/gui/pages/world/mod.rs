@@ -110,6 +110,38 @@ pub(crate) fn on_key(
     Box::new(move |window, cx| handler(&(), window, cx))
 }
 
+/// Both directions keep their positions, including on the first and last pages.
+/// The changing count, when present, comes after the buttons.
+fn page_actions(
+    host: reader::Host,
+    previous: Option<usize>,
+    next: Option<usize>,
+    cx: &Context<SplatRoot>,
+    choose: impl Fn(&mut SplatRoot, usize) + Copy + 'static,
+) -> gpui::Div {
+    kit::button::line(
+        [
+            (
+                "world-previous",
+                "Previous",
+                previous,
+                "This is the first page.",
+            ),
+            ("world-next", "Next", next, "This is the last page."),
+        ]
+        .map(|(id, label, target, reason)| {
+            kit::Button::quiet(host.id(id), label)
+                .blocked(target.is_none().then_some(reason))
+                .on_click(kit::clicked(cx, move |root| {
+                    if let Some(target) = target {
+                        choose(root, target);
+                    }
+                }))
+        }),
+    )
+    .pl(theme::S)
+}
+
 /// Discarding a draft has no Undo. Enter keeps the draft.
 fn discard_menu(
     id: impl Into<gpui::ElementId>,
@@ -240,8 +272,8 @@ fn escape(root: &mut SplatRoot, _: &Escape, _: &mut Window, cx: &mut Context<Spl
     }
 }
 
-/// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): the open edit form's
-/// `Save changes`, the repair's `Save repaired note`, or the creation form's `Create`.
+/// The focused Status and text fields already took Ctrl+S. Route it to the visible
+/// creation or repair action only.
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let Some((campaign, index)) = world(root) else {
         return;
@@ -256,15 +288,9 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         {
             page.repair_saved(&campaign);
         }
-        crate::world::page::Pane::Creation => page.create(&campaign),
-        crate::world::page::Pane::Note(at) => {
-            let item = &index.items[at];
-            // As the form's own Save: a clean form has nothing to save, and stays.
-            if page.reader.draft_can_save(item.entry.id, &campaign)
-                && let Some(nav) = page.reader.save_draft(item, &index, &campaign)
-            {
-                page.take_nav(nav, &index);
-            }
+        crate::world::page::Pane::Creation if page.new_kind().is_some() => page.create(&campaign),
+        crate::world::page::Pane::Creation => {
+            page.card_act(crate::world::page::CardAct::Save, &campaign, &index);
         }
         _ => {}
     }

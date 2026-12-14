@@ -92,9 +92,13 @@ pub struct Event {
     /// Every later session where the DM played this fight.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     continued_in: BTreeSet<Uuid>,
-    /// When this was last played or ruled on, among the others. Zero is before any of them.
+    /// When this was last played, among the others. Zero is before any of them.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub played_order: u64,
+    /// An explicit starting HP ruling on a historical rest. It can follow a fight
+    /// without being a live action that prevents that fight from continuing.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hp_order: u64,
     /// A journey's encounter checks roll on the marked table with this key. An empty key holds
     /// the checks while no table is chosen; none means the DM never asked for checks here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -211,6 +215,7 @@ impl Event {
             restores: false,
             continued_in: BTreeSet::new(),
             played_order: 0,
+            hp_order: 0,
             checks_table: None,
             checks: Vec::new(),
             within: None,
@@ -222,6 +227,16 @@ impl Event {
     /// To ask whether the event is in a session, use [`Event::is_in`].
     pub fn own_session(&self) -> Option<Uuid> {
         self.session
+    }
+
+    /// Fights and live rests also set starting HP. A historical ruling has a
+    /// place in this order alone, independent of the order of events on the page.
+    pub fn starting_hp_order(&self) -> u64 {
+        if self.kind == Kind::LongRest && self.run.is_none() && self.played_order == 0 {
+            self.hp_order
+        } else {
+            self.played_order
+        }
     }
 
     /// Give the event its own session (a new event, or a move to another session).
@@ -353,7 +368,7 @@ impl<'a> CarryInput<'a> {
             None => Self::Other {
                 kind: event.kind,
                 restores: event.restores,
-                played_order: event.played_order,
+                played_order: event.starting_hp_order(),
             },
         }
     }
@@ -372,13 +387,13 @@ pub fn party_state(events: &[Event], session: Option<Uuid>) -> PartyState {
         .zip(days)
         .filter(|(event, _)| event.is_in(session))
         .collect();
-    played.sort_by_key(|(event, _)| event.played_order);
+    played.sort_by_key(|(event, _)| event.starting_hp_order());
     for (event, day) in played {
         if let Some(run) = event.run {
             state.fights.push((run, event.label(day)));
         } else if event.kind == Kind::LongRest && event.restores {
             state = PartyState {
-                rest_order: event.played_order,
+                rest_order: event.starting_hp_order(),
                 rested: true,
                 fights: Vec::new(),
             };
@@ -781,12 +796,15 @@ pub enum ContinueFault {
 }
 
 /// The run of the fight played last, by the order of play, or `None` when a long rest came
-/// after it (even one that restored no HP) or nothing was played: the one run that may continue.
+/// after it in play (even one that restored no HP) or nothing was played. A historical
+/// entry can set starting HP without ending the right to continue a live fight.
 pub fn last_play(events: &[Event]) -> Option<Uuid> {
     events
         .iter()
         .enumerate()
-        .filter(|(_, event)| event.run.is_some() || event.kind == Kind::LongRest)
+        .filter(|(_, event)| {
+            event.run.is_some() || (event.kind == Kind::LongRest && event.played_order > 0)
+        })
         .max_by_key(|(at, event)| (event.played_order, *at))
         .and_then(|(_, event)| event.run)
 }
@@ -808,7 +826,7 @@ pub fn can_continue(events: Option<&[Event]>, run: Uuid) -> Result<(), ContinueF
 pub fn next_order<'a>(events: impl IntoIterator<Item = &'a Event>) -> u64 {
     events
         .into_iter()
-        .map(|event| event.played_order)
+        .map(|event| event.played_order.max(event.hp_order))
         .max()
         .unwrap_or(0)
         + 1

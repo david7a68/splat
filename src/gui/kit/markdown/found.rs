@@ -4,8 +4,8 @@
 //! in its shown words (a paragraph's text, a table's cells, a section's title), so a match may
 //! cross a mark that is not drawn (`**bold** word`, a link's label next to other words), and
 //! words that are not drawn (a link's target, a hidden comment, a URL) are not found. The note
-//! editor supplies the same projection it uses for text input. In source mode the active
-//! block shows every byte, so its source is searched.
+//! editor supplies the same projection it uses for text input. In Source, Find searches
+//! the Markdown of every block this editor shows.
 //!
 //! Each match (`Match`) keeps its block and its place in what the block draws (bytes of a
 //! paragraph's shown words, a table's cell, a block drawn whole), from which its mark is drawn,

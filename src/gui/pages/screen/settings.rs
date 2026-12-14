@@ -25,7 +25,7 @@ pub(super) use recovery::{Edits, Field};
 fn shown(root: &SplatRoot) -> Option<&Open> {
     match root.pages.screen.mode.last().form()? {
         Form::Settings(open) => Some(open),
-        Form::Rename(_) | Form::Due(_) => None,
+        Form::Rename(_) => None,
     }
 }
 
@@ -739,56 +739,4 @@ fn save(
         Err(reason) => open.refused = Some(reason),
     }
     cx.notify();
-}
-
-#[derive(Clone)]
-pub(crate) struct DueOpen {
-    pub(crate) tab: crate::screen::TabKey,
-    pub(super) revision: Revision,
-    pub(super) title: String,
-    pub(super) words: String,
-    pub(super) changes: Vec<String>,
-}
-
-pub(super) fn due_dialog(
-    root: &mut SplatRoot,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    let Some(super::Form::Due(open)) = root.pages.screen.mode.last().form() else {
-        return None;
-    };
-    let open = open.clone();
-    if root.app.trackers.revision() != open.revision
-        || super::current_tab(root, open.tab.tile_key()).as_ref() != Some(&open.tab)
-    {
-        super::mode(root, window, cx).close();
-        return None;
-    }
-    let tab = open.tab.clone();
-    let entity = cx.entity().downgrade();
-    let close = move |window: &mut Window, cx: &mut gpui::App| {
-        let _ = entity.update(cx, |root, cx| {
-            if matches!(super::mode(root, window, cx).form(), Some(super::Form::Due(current))
-                if current.tab == tab && current.revision == open.revision)
-            {
-                super::mode(root, window, cx).close();
-                let focus = root.pages.screen.tile(tab.tile_key(), cx).focus.clone();
-                window.focus(&focus, cx);
-                cx.notify();
-            }
-        });
-    };
-    let escape = close.clone();
-    Some(
-        kit::Dialog::new("screen-due-detail", open.title)
-            .child(kit::body_text(open.words))
-            .children(open.changes.into_iter().map(kit::body_text))
-            .action(
-                kit::Button::secondary("screen-due-detail-close", "Close")
-                    .on_click(move |_, window, cx| close(window, cx)),
-            )
-            .on_escape(escape)
-            .present(window, cx),
-    )
 }

@@ -5,7 +5,7 @@
 //!
 //! - The band: the grids as tabs, `Add grid` and the shown grid's `⋯` (`Rename`, `Remove grid`)
 //!   at the left; `Add tile`, `Row height` and `Done` at the right.
-//! - Each tile: a stand-in in place of its content (`tile::render`), `Settings` (when its kind
+//! - Each tile: its contents without actions (`tile::render`), `Settings` (when its kind
 //!   has any) and `Remove` at its title line's end, its body that starts a move, and a 24 px
 //!   handle at its bottom right corner that starts a new span.
 //! - The grid: a faint dot at each crossing of its gaps beside a free cell, for the rows in use
@@ -27,28 +27,8 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
     Pixels, Point, SharedString, Styled, Window, canvas, div, px,
 };
-use kit::WithTooltip as _;
 use std::cell::Cell as Shared;
 use std::rc::Rc;
-
-/// `Arrange` cannot start in a stacked grid.
-pub(super) fn stacked_reason(root: &SplatRoot, window: &Window, cx: &gpui::App) -> &'static str {
-    let page_without_panel =
-        super::room_width(root, window, cx) + root.side_width(window, cx).unwrap_or_default();
-    if !super::stacked(page_without_panel) {
-        if root.app.lookup.place() == crate::lookup::Place::Panel {
-            return if root.app.lookup.on_trackers() {
-                "Close Trackers to arrange tiles."
-            } else {
-                "Close Lookup to arrange tiles."
-            };
-        }
-        if root.app.sessions.notes_open {
-            return "Close Notes to arrange tiles.";
-        }
-    }
-    "Make the window wider to arrange tiles."
-}
 
 /// The kinds `Add tile` offers: only the kinds this Splat has built.
 pub(super) const ADDABLE: &[fn() -> Kind] = &[
@@ -83,6 +63,7 @@ pub(crate) struct Geometry {
 impl Default for Geometry {
     fn default() -> Self {
         Self::new(screen::Gauge {
+            viewport: 0.0,
             column: 0.0,
             row_height: 0.0,
             gap: 0.0,
@@ -217,17 +198,12 @@ fn on_tile(
 pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Context<SplatRoot>) {
     // `Arrange` needs no session played: it starts on the grid either way.
     let ground = match to {
-        Move::Arrange { .. } => super::ground_to_arrange(root, window, cx),
+        Move::Arrange => super::ground_to_arrange(root),
         _ => super::ground(root, window, cx),
     };
-    // `Arrange` starts only on a grid that is not stacked at this event, whatever the control
-    // painted.
-    let to = match to {
-        Move::Arrange { .. } => Move::Arrange {
-            stacked: !matches!(ground, screen::Ground::Grid { stacked: false, .. }),
-        },
-        other => other,
-    };
+    if matches!(to, Move::Arrange) && ground.grid().is_none() {
+        return;
+    }
     let app = &root.app;
     let released = root
         .pages
@@ -246,16 +222,12 @@ pub(super) fn go(root: &mut SplatRoot, to: Move, window: &Window, cx: &mut Conte
     cx.notify();
 }
 
-/// The band's right end in Play: `Arrange`, blocked while the grid is stacked.
-pub(super) fn arrange_button(
-    blocked: Option<&'static str>,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+/// The band's right end in Play.
+pub(super) fn arrange_button(cx: &mut Context<SplatRoot>) -> AnyElement {
     kit::Button::quiet("screen-arrange", "Arrange")
         .density(Density::Read)
-        .blocked(blocked)
         .on_click(cx.listener(move |root, _, window, cx| {
-            go(root, Move::Arrange { stacked: false }, window, cx);
+            go(root, Move::Arrange, window, cx);
         }))
         .into_any_element()
 }
@@ -267,7 +239,7 @@ pub(super) fn band(
     grid_width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, AnyElement) {
+) -> (AnyElement, AnyElement, bool) {
     let ids: Vec<GridId> = shown.grids.iter().map(|(id, _)| id.clone()).collect();
     let campaign = shown.campaign;
     // Each tab by its grid's id: two grids of one name are two tabs.
@@ -387,13 +359,21 @@ pub(super) fn band(
         + kit::measure::width(window, Type::Small, "px")
         + S * 5.0
         + XS * 3.0;
-    let names = if tabs.width(window) <= grid_width - fixed {
+    let split = grid_width < fixed + theme::MIN_TARGET * 4.0;
+    let name_room = if split {
+        grid_width - add_grid.width(window) - theme::MIN_TARGET - S * 2.0
+    } else {
+        grid_width - fixed
+    };
+    let names = if tabs.width(window) <= name_room {
         tabs.into_any_element()
     } else {
         tabs.in_menu(window, cx);
         super::band::grid_name(shown, cx)
     };
     let left = kit::h_flex()
+        .w_full()
+        .h(Density::Read.row())
         .gap(S)
         .min_w_0()
         .child(div().min_w_0().child(names))
@@ -401,6 +381,7 @@ pub(super) fn band(
         .child(more)
         .into_any_element();
     let right = kit::h_flex()
+        .h(Density::Read.row())
         .gap(S)
         .flex_none()
         .child(add_tile)
@@ -413,7 +394,7 @@ pub(super) fn band(
         )
         .child(done)
         .into_any_element();
-    (left, right)
+    (left, right, split)
 }
 
 /// `Add tile`: a tile of `kind` at the grid's first free place, held and committed at once; it
@@ -432,9 +413,24 @@ pub(super) fn add(
         settings::choose_section(root, settings::SectionFor::NewTile(grid), window, cx);
         return;
     }
-    let Some(held) = root.app.screen.hold(grid.clone()) else {
-        return;
-    };
+    if let Some(id) = add_to_free_space(root, grid, kind)
+        && let Some(crate::screen::View::Grid(shown)) = super::view(root)
+        && let Some(key) = shown.tile_key(&id)
+        && let Some(tab) = super::current_tab(root, &key)
+        && let Some(tile) = shown.grid.tile(&id)
+    {
+        settings::open(root, &tab, tile.title().to_string(), window, cx);
+    }
+    cx.notify();
+}
+
+/// Shared by Arrange and Show scene. Neither path can move an existing tile.
+pub(super) fn add_to_free_space(
+    root: &mut SplatRoot,
+    grid: &GridKey,
+    kind: Option<Kind>,
+) -> Option<TileId> {
+    let held = root.app.screen.hold(grid.clone())?;
     let id = TileId(crate::hermetic::new_uuid().to_string());
     let span = kind
         .as_ref()
@@ -446,18 +442,13 @@ pub(super) fn add(
         || Tile::empty(id.clone(), place),
         |kind| Tile::new(id.clone(), place, kind),
     );
-    let title = tile.title().to_string();
     let written = root.app.screen.commit(held, OnGrid::AddTile(tile));
     if matches!(written, Ok(Committed::Written)) {
         root.pages.screen.grid(grid.grid()).reveal = Some(id.clone());
-        if let Some(crate::screen::View::Grid(shown)) = super::view(root)
-            && let Some(key) = shown.tile_key(&id)
-            && let Some(tab) = super::current_tab(root, &key)
-        {
-            settings::open(root, &tab, title, window, cx);
-        }
+        Some(id)
+    } else {
+        None
     }
-    cx.notify();
 }
 
 /// The grid's layer in Arrange, under the tiles: one dot at each crossing of a column gap and a
@@ -675,38 +666,30 @@ fn grab(
     })
 }
 
-/// A tile's body in Arrange: its stand-in, one muted `Small` line of its settings when they say
-/// more than its title (`Kind::summary`), which a press moves.
-pub(super) fn stand_in(
+/// The read-only body's pointer moves the tile. Leave the corner handle clear.
+pub(super) fn movable(
     key: &TileKey,
-    tile: &Tile,
     title: &screen::Title,
-    summary: Option<String>,
+    content: AnyElement,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let name = format!("{}-{}", key.grid().0, key.tile().0);
     let body = div()
         .id(ElementId::Name(format!("screen-move-{name}").into()))
-        .size_full()
+        .absolute()
+        .top_0()
+        .left_0()
+        .bottom_0()
+        .right(theme::MIN_TARGET)
+        .occlude()
         .cursor_grab()
-        .children(
-            summary
-                .or_else(|| {
-                    let tabs = tile.tabs().as_slice();
-                    (!tabs.is_empty()
-                        && tabs.iter().all(|tab| matches!(tab.kind(), Kind::Entry(_))))
-                    .then(|| crate::design::count(tabs.len(), "entry", "entries"))
-                })
-                .map(|words| {
-                    kit::text::one_line(Type::Small, colors().muted, words.clone())
-                        .id("summary")
-                        .with_tooltip(words)
-                }),
-        )
         .on_mouse_down(MouseButton::Left, grab(key, false, cx));
     div()
+        .relative()
         .size_full()
+        .overflow_hidden()
         .pr(theme::MIN_TARGET)
+        .child(content)
         .child(kit::target(body, format!("move {title}")))
         .into_any_element()
 }

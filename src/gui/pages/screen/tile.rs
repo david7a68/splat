@@ -20,9 +20,8 @@
 //!   row than the one that acts. Each row has an identity its kind gives ([`RowId`]): the
 //!   keyboard stays with the item when rows come and go, and goes back to the tile when its item
 //!   is gone. A row a kind builds by hand is a review fault.
-//! - **Arrange.** The contract draws the tile: its title line with `Settings` and `Remove`, and a
-//!   stand-in of one line from the kind's data (`Kind::summary`). The kind's view is not built,
-//!   so nothing of it can act while the tile can move.
+//! - **Arrange.** The title line holds layout controls. The body shows the same data without
+//!   the editors, actions or Tab stops. The pointer moves the box.
 //! - **Handlers.** A tile drawn in Play has one gate around all it draws ([`gate`]): in the
 //!   capture phase, before any handler under it runs (a kind's control, a row, a view the tile
 //!   hosts, such as Lookup's Trackers), a press or a key goes on only while the page plays the
@@ -234,14 +233,21 @@ pub(super) enum Body {
 /// What a kind's view knows of its tile.
 pub(super) struct Room {
     pub key: TabKey,
+    pub arranging: bool,
     /// The tile's box.
     pub width: Pixels,
     pub height: Pixels,
+    /// The space below this tile's title, controls and gap.
+    pub body_height: Pixels,
     /// The width the title line leaves for the kind's actions.
     pub actions: Pixels,
 }
 
 impl Room {
+    pub fn preview(&self, words: &str) -> AnyElement {
+        kit::TileProse::preview(words, self.content_width(), self.height)
+    }
+
     /// The width the body gives its content: the tile less its scroll bar's lane.
     pub fn content_width(&self) -> Pixels {
         self.width - theme::SCROLL_BAR_WIDTH
@@ -250,6 +256,11 @@ impl Room {
     /// Too narrow for a row's second act beside its words: it goes under them.
     pub fn narrow(&self) -> bool {
         self.content_width() < NARROW_ROW
+    }
+
+    /// An action beside a row needs its own line when the tile is narrow.
+    pub fn aside_height(&self) -> Option<Pixels> {
+        self.narrow().then_some(Density::Read.control() + XS)
     }
 }
 
@@ -292,7 +303,7 @@ impl RowId {
 }
 
 /// The parts of a row that take the keyboard besides the row itself, declared with the row
-/// before it is drawn ([`RowList`]): its act shown as words (`RowContent::act_words`), its link
+/// before it is drawn ([`RowList`]): its button ([`RowButton`]), its link
 /// ([`RowControls::link`]), its second act ([`Aside`]). The contract decides the keyboard and the
 /// rows' height from these, and draws a part only when its row declared it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -455,7 +466,7 @@ pub(super) struct RowControls {
     /// `<tile>-<row id>`: the part of every element id of the row.
     name: String,
     /// The tile's grid: the row's link acts only while the page plays it ([`gated`]).
-    presentation: tabs::Presentation,
+    presentation: Option<tabs::Presentation>,
     parts: RowParts,
     link: gpui::FocusHandle,
     /// Whether the kind made the row's link this frame; when it did not, the contract puts an
@@ -477,6 +488,7 @@ impl RowControls {
         cx: &mut Context<SplatRoot>,
     ) -> Option<AnyElement> {
         debug_assert!(self.parts.link, "a link its row did not declare");
+        let presentation = self.presentation.clone()?;
         self.parts.link.then(|| {
             self.linked.set(true);
             own_press(
@@ -488,7 +500,7 @@ impl RowControls {
                 )
                 .cut()
                 .keyboard(self.link.clone(), None, None),
-                InputOwner::Tab(self.presentation.clone()).row(act),
+                InputOwner::Tab(presentation).row(act),
                 cx,
             )
             .into_any_element()
@@ -595,7 +607,7 @@ impl Reveal {
 }
 
 impl RowFocus {
-    /// No rows now (the kind shows its empty state, or Arrange its stand-in): the rows' state goes
+    /// No rows now (the kind shows its empty state): the rows' state goes
     /// once, and returns whether a row had the keyboard, which then goes back to the tile. A
     /// later frame with no rows does nothing.
     fn clear(&mut self, window: &Window, cx: &gpui::App) -> bool {
@@ -712,12 +724,13 @@ pub(super) fn height(saved: f32, arranging: bool) -> f32 {
     saved.max(f32::from(minimum))
 }
 
-/// Draw `tile` in its box `rect`; it is tile `number` in reading order (Alt+number).
+/// Draw `tile` in its box `rect`, with text wrapped to `reading`. In Arrange the
+/// frame and its move and resize targets stay on the grid even for a wide tile.
 pub(super) fn render(
     root: &mut SplatRoot,
     key: &TileKey,
     tile: &Tile,
-    rect: Rect,
+    (rect, reading): (Rect, Rect),
     (number, has_lookup, swaps): (usize, bool, Option<&std::rc::Rc<super::Swaps>>),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -802,65 +815,63 @@ pub(super) fn render(
         (None, None)
     };
     let height = px(rect.height);
-    let mut controls = Vec::new();
-    let narrow = arranging && !has_strip && title_room < header_width;
-    let compact = match &active {
-        Some((_, Kind::QuickActions(quick))) if narrow => {
-            Some(format!("{title} · {}", quick.held().as_slice().len()))
-        }
-        _ => None,
+    let action_room = if actions_below {
+        Density::Read.control()
+    } else {
+        px(0.0)
     };
-    let title_below = compact.is_some();
-    let view = if let Some(swaps) = swaps {
-        let summary = compact.or_else(|| active.as_ref()?.1.summary());
-        View {
-            actions: super::arrange::tile_actions(swaps, revision, key, active.as_ref(), cx),
-            warning: None,
-            body: Body::Content(super::arrange::stand_in(
-                key,
-                tile,
-                &swaps.titles[&tile.id],
-                summary,
-                cx,
-            )),
+    let body_room = height - Density::Read.row() - action_room - theme::UNDERLINE_WIDTH;
+    let gap = (body_room - body_min(arranging)).clamp(px(0.0), S);
+    let mut controls = Vec::new();
+    let mut view = if let Some((tab, kind)) = &active {
+        let reserved = 1 + u32::from(entry_actions) + u32::from(!has_strip);
+        let room = Room {
+            key: tab.clone(),
+            arranging,
+            width: px(reading.width),
+            body_height: body_room - gap,
+            height: if arranging {
+                height.min(window.viewport_size().height)
+            } else {
+                height
+            },
+            actions: if actions_below {
+                let controls = settings_room
+                    + if settings_button.is_some() && has_strip {
+                        Density::Read.control() + S
+                    } else {
+                        px(0.0)
+                    };
+                (title_room - controls - S).max(px(0.0))
+            } else {
+                (title_room
+                    - title_width
+                    - (Density::Read.control() + S) * reserved as f32
+                    - settings_room
+                    - S)
+                    .max(px(0.0))
+            },
+        };
+        let view = tiles::view(root, kind, &room, window, cx);
+        if !arranging
+            && !matches!(view.body, Body::Rows(_))
+            && root.pages.screen.tab(tab, cx).row_focus.clear(window, cx)
+        {
+            window.focus(&focus, cx);
+        }
+        view
+    } else {
+        View::body(Body::Empty {
+            words: "No tabs".into(),
+            action: (!arranging).then(|| tabs::add_menu(key, tile, has_lookup, cx)),
+        })
+    };
+    if let Some(swaps) = swaps {
+        view.actions = super::arrange::tile_actions(swaps, revision, key, active.as_ref(), cx);
+        if let Body::Empty { action, .. } = &mut view.body {
+            *action = None;
         }
     } else {
-        let mut view = if let Some((tab, kind)) = &active {
-            let reserved = 1 + u32::from(entry_actions) + u32::from(!has_strip);
-            let room = Room {
-                key: tab.clone(),
-                width,
-                height,
-                actions: if actions_below {
-                    let controls = settings_room
-                        + if settings_button.is_some() && has_strip {
-                            Density::Read.control() + S
-                        } else {
-                            px(0.0)
-                        };
-                    (title_room - controls - S).max(px(0.0))
-                } else {
-                    (title_room
-                        - title_width
-                        - (Density::Read.control() + S) * reserved as f32
-                        - settings_room
-                        - S)
-                        .max(px(0.0))
-                },
-            };
-            let view = tiles::view(root, kind, &room, window, cx);
-            if !matches!(view.body, Body::Rows(_))
-                && root.pages.screen.tab(tab, cx).row_focus.clear(window, cx)
-            {
-                window.focus(&focus, cx);
-            }
-            view
-        } else {
-            View::body(Body::Empty {
-                words: "No tabs".into(),
-                action: Some(tabs::add_menu(key, tile, has_lookup, cx)),
-            })
-        };
         if let Some((tab, kind)) = &active
             && !has_strip
         {
@@ -879,8 +890,7 @@ pub(super) fn render(
             controls.push(tabs::add_menu(key, tile, has_lookup, cx));
         }
         controls.extend(settings_button);
-        view
-    };
+    }
     let name = format!("screen-tile-{}-{}", key.grid().0, key.tile().0);
     let part = |part: &str| ElementId::Name(format!("{name}-{part}").into());
     // A wrong reference's warning mark is the title line's first status, from the view's
@@ -893,13 +903,52 @@ pub(super) fn render(
     let heading = match tab_header {
         Some(header) => header,
         None => {
+            // On a two-column tile the title can shrink to a second ellipsis
+            // beside the swap menu. Keep the count above the action labels.
+            let compact = match &active {
+                Some((_, Kind::QuickActions(quick))) if arranging && title_room < header_width => {
+                    let count = quick.held().as_slice().len();
+                    let words = if count == 1 {
+                        "1 action".to_owned()
+                    } else {
+                        format!("{count} actions")
+                    };
+                    let controls = (Density::Read.control() + XS) * view.actions.len() as f32;
+                    let fits = kit::measure::width(window, Type::Label, &words.to_uppercase())
+                        + controls
+                        <= title_room;
+                    Some(crate::screen::Title::Kind(if fits {
+                        words
+                    } else {
+                        count.to_string()
+                    }))
+                }
+                _ => None,
+            };
             let caption = div()
                 .id(part("title-words"))
                 .w_full()
-                .when(!title_below, |caption| {
-                    caption.child(title_words(&title, if focused { c.text } else { c.muted }))
-                })
-                .with_tooltip(title.to_string());
+                .child(title_words(
+                    compact.as_ref().unwrap_or(&title),
+                    if focused { c.text } else { c.muted },
+                ))
+                .with_tooltip(if arranging {
+                    active
+                        .as_ref()
+                        .and_then(|(_, kind)| kind.summary())
+                        .map_or_else(
+                            || title.to_string(),
+                            |summary| {
+                                if compact.is_some() {
+                                    format!("{title} · {summary}")
+                                } else {
+                                    summary
+                                }
+                            },
+                        )
+                } else {
+                    title.to_string()
+                });
             if let Some(tab) = selected {
                 let name = tab.kind().title().to_string();
                 kit::target(
@@ -930,11 +979,6 @@ pub(super) fn render(
             actions.into_any_element()
         }
     });
-    let action_room = if actions_below {
-        Density::Read.control()
-    } else {
-        px(0.0)
-    };
     let (controls, inline, below) = if actions_below {
         let below = kit::h_flex()
             .justify_end()
@@ -980,8 +1024,6 @@ pub(super) fn render(
                 })
                 .bg(if focused { c.accent } else { c.hairline }),
         );
-    let body_room = height - Density::Read.row() - action_room - theme::UNDERLINE_WIDTH;
-    let gap = (body_room - body_min(arranging)).clamp(px(0.0), S);
     let header = kit::v_flex()
         .child(title_line)
         .children(below)
@@ -1046,7 +1088,17 @@ pub(super) fn render(
         Body::Fills(content) => (content, None),
         other => (body(other), scroll),
     };
-    let content = if let Some(active) = &presentation {
+    let content = if let Some(swaps) = swaps {
+        let preview = kit::target(
+            div()
+                .h_full()
+                .ml(px(reading.x - rect.x))
+                .w(px(reading.width) - theme::MIN_TARGET)
+                .child(content),
+            format!("preview {title}"),
+        );
+        super::arrange::movable(key, &swaps.titles[&tile.id], preview.into_any_element(), cx)
+    } else if let Some(active) = &presentation {
         gate(
             InputOwner::Tab(active.clone()),
             scroll.is_none(),
@@ -1186,20 +1238,23 @@ impl Body {
     }
 }
 
-/// One row as a kind gives it: its accessible name, its hover, its content and its act (with the
-/// act's words when the row shows it as a quiet button, `Done`), and at most one second act
-/// ([`Aside`]). The contract makes the row around it (`rows`): its focus, its chosen look, its
-/// press and Enter, the act's button, and the second act's control and key.
+/// The row's press and Enter open its content. Each action on that content has its own control.
 pub(super) struct RowContent {
     pub name: String,
     pub hover: Option<String>,
     pub content: AnyElement,
     pub act: RowAct,
-    /// The act's words, shown as a quiet button at the row's end, inside its ring.
-    pub act_words: Option<SharedString>,
+    pub button: Option<RowButton>,
     /// The acts beside the row, at most [`ASIDES`].
     pub asides: Vec<Aside>,
     pub menu: Option<RowMenu>,
+}
+
+/// A quiet button inside the row's ring. The row never runs this action on its behalf.
+pub(super) struct RowButton {
+    pub label: SharedString,
+    pub name: String,
+    pub act: RowAct,
 }
 
 /// A row's second act (a Due notice's `Dismiss`): a quiet button outside the row's focus ring
@@ -1252,6 +1307,7 @@ pub(super) type RowAct = std::rc::Rc<dyn Fn(&mut SplatRoot, &mut Window, &mut Co
 enum InputOwner {
     Tile(TileKey),
     Tab(tabs::Presentation),
+    Preview,
 }
 
 impl InputOwner {
@@ -1259,11 +1315,13 @@ impl InputOwner {
         let key = match self {
             Self::Tile(key) => key,
             Self::Tab(view) => view.key().tile_key(),
+            Self::Preview => return false,
         };
         plays_on(root, window, cx, key.grid())
             && match self {
                 Self::Tile(key) => root.app.screen.holds(key),
                 Self::Tab(view) => view.is_current(root),
+                Self::Preview => false,
             }
     }
 
@@ -1345,8 +1403,12 @@ pub(super) fn on<E: ?Sized + 'static>(
     cx: &Context<SplatRoot>,
     act: impl Fn(&mut SplatRoot, &E, &mut Window, &mut Context<SplatRoot>) + 'static,
 ) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
-    let bound = tabs::presentation(root, key).expect("rendering the selected body");
-    InputOwner::Tab(bound).on(cx, act)
+    let owner = if root.pages.screen.mode.last().arranging() {
+        InputOwner::Preview
+    } else {
+        InputOwner::Tab(tabs::presentation(root, key).expect("rendering the selected body"))
+    };
+    owner.on(cx, act)
 }
 
 pub(super) fn on_act(
@@ -1410,6 +1472,32 @@ pub(super) fn rows(
     cx: &mut Context<SplatRoot>,
 ) -> Body {
     let key = room.key.clone();
+    if room.arranging {
+        // Only the visible data. No row controls, focus changes or scroll updates.
+        let visible = (f32::from(room.height.min(window.viewport_size().height))
+            / f32::from(height))
+        .ceil() as usize;
+        let focus = root.pages.screen.tab(&key, cx).focus.clone();
+        let mut rows = kit::v_flex().w_full();
+        for (at, &parts) in list.parts.iter().take(visible).enumerate() {
+            let controls = RowControls {
+                name: String::new(),
+                presentation: None,
+                parts,
+                link: focus.clone(),
+                linked: Default::default(),
+            };
+            let content = row(root, at, &controls, window, cx).content;
+            rows = rows.child(
+                kit::v_flex()
+                    .h(height)
+                    .flex_none()
+                    .justify_center()
+                    .child(content),
+            );
+        }
+        return Body::Content(rows.into_any_element());
+    }
     let presentation = tabs::presentation(root, &key).expect("selected rows");
     let state = root.pages.screen.tab(&key, cx);
     let reveal = match state.row_focus.follow(&list, window, cx) {
@@ -1444,7 +1532,7 @@ pub(super) fn rows(
     };
     let name = key.element_name();
     // A narrow tile's second acts take a line under the words, in every row when any row has one.
-    let under = (room.narrow() && list.any_aside).then_some(Density::Read.control() + XS);
+    let under = room.aside_height().filter(|_| list.any_aside);
     let slot = height + under.unwrap_or_default();
     let count = list.len();
     Body::Rows(Rows {
@@ -1477,7 +1565,7 @@ pub(super) fn rows(
                                     // Every element id of the row is named by its item.
                                     let controls = RowControls {
                                         name: format!("{name}-{}", list.ids.get(at)?.words()),
-                                        presentation: presentation.clone(),
+                                        presentation: Some(presentation.clone()),
                                         parts: *list.parts.get(at)?,
                                         link: handles.link.clone(),
                                         linked: std::cell::Cell::new(false),
@@ -1485,6 +1573,10 @@ pub(super) fn rows(
                                     let mut given = row(root, at, &controls, window, cx);
                                     given.act =
                                         InputOwner::Tab(presentation.clone()).row(given.act);
+                                    if let Some(button) = &mut given.button {
+                                        button.act = InputOwner::Tab(presentation.clone())
+                                            .row(button.act.clone());
+                                    }
                                     for aside in &mut given.asides {
                                         aside.act = InputOwner::Tab(presentation.clone())
                                             .row(aside.act.clone());
@@ -1586,11 +1678,7 @@ fn row_element(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    debug_assert_eq!(
-        parts.act,
-        given.act_words.is_some(),
-        "act words as declared"
-    );
+    debug_assert_eq!(parts.act, given.button.is_some(), "button as declared");
     debug_assert!(
         given.asides.len() <= usize::from(parts.asides),
         "acts beside the row as declared"
@@ -1618,17 +1706,17 @@ fn row_element(
     .height(height)
     .on_click(cx.listener(move |root, _, window, cx| act(root, window, cx)))
     .child(content);
-    match given.act_words.filter(|_| parts.act) {
-        // The row's own act, as words: its press is the button's own.
-        Some(words) => {
+    match given.button.filter(|_| parts.act) {
+        Some(button) => {
             row = row.child(own_press(
                 kit::Button::quiet(
                     ElementId::Name(format!("screen-row-act-{item}").into()),
-                    words,
+                    button.label,
                 )
+                .name(button.name)
                 .focus_handle(&handles.act)
                 .density(Density::Read),
-                given.act.clone(),
+                button.act,
                 cx,
             ));
         }

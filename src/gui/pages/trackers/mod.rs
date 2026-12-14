@@ -28,7 +28,7 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -103,8 +103,9 @@ pub struct State {
     jump: Option<NoticeRef>,
     /// `More trackers` is open.
     more_open: bool,
-    /// The view's scroll, which opens at its top when Trackers comes into view.
+    /// Kept across a switch to the reader or a close. Only a notice jump starts at the top.
     scroll: ScrollHandle,
+    keyboard: TrackerKeyboard,
     /// The quick action pressed last, held under a still pointer while a Due row comes or goes
     /// above it.
     hold: Rc<Hold>,
@@ -117,6 +118,33 @@ pub struct State {
     /// The rows of each open history that its last frame found in or near the reader's view
     /// (`history::rows_in_view`): only those are built.
     pub(crate) history_shown: history::Shown,
+}
+
+/// The control survives a change of host by identity. Its GPUI handle only
+/// lives while the control is drawn. A missing target falls back to Search.
+#[derive(Default)]
+struct TrackerKeyboard {
+    last: RefCell<Option<ElementId>>,
+    resume: Cell<bool>,
+}
+
+impl TrackerKeyboard {
+    fn control(
+        &self,
+        id: &ElementId,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> gpui::FocusHandle {
+        let focus = kit::focus::own_stop(id, window, cx);
+        if self.resume.get() && self.last.borrow().as_ref() == Some(id) {
+            self.resume.set(false);
+            window.focus(&focus, cx);
+        }
+        if focus.is_focused(window) {
+            self.last.replace(Some(id.clone()));
+        }
+        focus
+    }
 }
 
 /// Every quick action moves by the same amount when notices come or go. Measure one
@@ -260,13 +288,55 @@ fn lay(state: &mut State, trackers: &Trackers, window: &Window) {
 pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     match root.app.lookup.place() {
         crate::lookup::Place::Arranged => return,
-        crate::lookup::Place::Tile => {}
+        crate::lookup::Place::Tile => super::screen::reveal_lookup(root),
         _ => root.app.notes_give_way(),
     }
     root.app.lookup.show_trackers();
     let state = &mut root.pages.trackers;
+    state.keyboard.resume.set(false);
     state.jump = notice;
     state.start_at_top();
+}
+
+/// The visible values in the Arrange preview. Never open an amount field or consume a jump.
+pub(crate) fn preview_data(root: &mut SplatRoot, window: &Window, limit: usize) -> Vec<String> {
+    let state = &mut root.pages.trackers;
+    lay(state, &root.app.trackers, window);
+    let laid = state.laid.as_ref().expect("laid out above");
+    let due = laid.due.iter().map(|row| row.parts.words.clone());
+    let values = laid
+        .trackers
+        .iter()
+        .filter(|tracker| tracker.pin || state.more_open)
+        .flat_map(|tracker| {
+            tracker.lines.iter().map(move |line| {
+                let name = if tracker.grouped {
+                    format!("{} · {}", tracker.name, line.name)
+                } else {
+                    line.name.clone()
+                };
+                format!("{name} · {}", line.number)
+            })
+        });
+    due.chain(values).take(limit).collect()
+}
+
+/// A normal toggle returns to the last control. A jump to a particular notice
+/// (`show`) takes precedence over this request.
+pub(crate) fn toggle(root: &mut SplatRoot) {
+    if root.app.lookup.place() == crate::lookup::Place::Arranged {
+        return;
+    }
+    if root.app.lookup.place() != crate::lookup::Place::Tile {
+        root.app.notes_give_way();
+    } else {
+        super::screen::reveal_lookup(root);
+    }
+    root.app.lookup.toggle_trackers();
+    let state = &mut root.pages.trackers;
+    state.jump = None;
+    state.keyboard.resume.set(root.app.lookup.on_trackers());
+    state.hold.held.take();
 }
 
 impl State {
@@ -327,18 +397,18 @@ pub(crate) fn render_view(
                 ),
             )
         });
-    // Empty, with its placeholder, so it does not read as a filter of the trackers. Ctrl+K gives
-    // it the keyboard as it gives Lookup's own field (`Lookup::take_keyboard`).
-    let focus = root.app.lookup.take_focus_search();
+    let sides = if tile.is_some() { px(0.0) } else { M };
+    let body = render_body(root, sides, window, cx);
+    // Search takes the keyboard on the first visit or when the previous control is gone.
+    let focus = root.pages.trackers.keyboard.resume.replace(false);
     let search = kit::TextField::new("trackers-search", "")
         .search()
-        .focus_selected(focus != crate::lookup::SearchFocus::Keep)
+        .focus_selected(focus)
         .placeholder("Search entries and notes…")
         .name(crate::lookup::SEARCH_NAME)
         .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.lookup.search_from_trackers(words);
         }));
-    let sides = if tile.is_some() { px(0.0) } else { M };
     kit::v_flex()
         .size_full()
         .when(tile.is_none(), |view| view.pt(M))
@@ -351,12 +421,7 @@ pub(crate) fn render_view(
                 .child(search),
         )
         .child(kit::rule())
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(render_body(root, sides, window, cx)),
-        )
+        .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
 }
 
@@ -394,9 +459,6 @@ pub(crate) fn render_body(
             .child(kit::empty_state(icons::BELL, title, words, Some(button)))
             .into_any_element()
     } else {
-        if root.app.lookup.take_trackers_from_top() {
-            root.pages.trackers.start_at_top();
-        }
         root.pages.trackers.hold.frame(&root.pages.trackers.scroll);
         body(root, window, cx)
     };
@@ -505,7 +567,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 column = column.child(kit::rule().my(XS));
             }
             let jump = jump.as_ref() == Some(&row.notice.id);
-            column = column.child(due_row(trackers, row, jump, window, cx));
+            column = column.child(due_row(trackers, row, jump, &state.keyboard, window, cx));
         }
     }
     // Only a field opened on Trackers is drawn here; one open in a tile stays the tile's.
@@ -514,6 +576,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         focus,
         asker: trackers.asker(AskedIn::Trackers),
         back: root.app.lookup.take_tracker_focus(),
+        keyboard: &state.keyboard,
     };
     let pinned: Vec<&TrackerView> = laid.trackers.iter().filter(|t| t.pin).collect();
     if !pinned.is_empty() {
@@ -535,11 +598,14 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let more: Vec<&TrackerView> = laid.trackers.iter().filter(|t| !t.pin).collect();
     if !more.is_empty() {
         let open = state.more_open;
-        column = column.child(section_heading(
-            "trackers-more",
+        let id = ElementId::from("trackers-more");
+        let focus = state.keyboard.control(&id, window, cx);
+        column = column.child(focused_heading(
+            id,
             "More trackers",
             more.len(),
             open,
+            Some(focus),
             cx.listener(|root, _, _, cx| {
                 root.pages.trackers.more_open = !root.pages.trackers.more_open;
                 cx.notify();
@@ -614,6 +680,7 @@ fn due_row(
     trackers: &Trackers,
     row: &DueRow,
     jump: bool,
+    keyboard: &TrackerKeyboard,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
@@ -631,7 +698,7 @@ fn due_row(
     // reason, but a jump skips it.
     let first = parts.rolls.iter().position(|roll| roll.blocked.is_none());
     let mut handle = |id: &ElementId, chosen: bool, cx: &mut gpui::App| {
-        let focus = kit::focus::own_handle(id, window, cx);
+        let focus = keyboard.control(id, window, cx);
         // A notice can be taller than its tile. Reveal the chosen control itself.
         let reveal = (jump && chosen).then(|| {
             window.focus(&focus, cx);
@@ -757,6 +824,7 @@ struct Controls<'a> {
     focus: bool,
     asker: Asker,
     back: Option<(uuid::Uuid, String)>,
+    keyboard: &'a TrackerKeyboard,
 }
 
 /// One name and value above each group of quick actions, also for an instance under a title.
@@ -772,7 +840,7 @@ fn tracker_lines(
     let indent = if tracker.grouped { L } else { px(0.0) };
     let (note, member) = (tracker.note, tracker.key.clone());
     let history_id = ElementId::Name(format!("trackers-history-{note}-{member}").into());
-    let handle = kit::focus::own_handle(&history_id, window, cx);
+    let handle = controls.keyboard.control(&history_id, window, cx);
     let back = controls
         .back
         .as_ref()
@@ -791,7 +859,9 @@ fn tracker_lines(
         div()
             .flex_none()
             .child(history)
-            .children(back.then(|| kit::reveal::reveal(kit::reveal::Align::Least))),
+            // On Back the result footer can regain a line after layout. Anchor
+            // the History control at the same edge as its heading in the reader.
+            .children(back.then(|| kit::reveal::reveal(kit::reveal::Align::Top))),
     );
     let mut block = kit::v_flex().pb(S);
     if tracker.grouped {
@@ -868,7 +938,9 @@ fn tracker_lines(
                 }));
             let button = kit::named_target(button, gpui::Role::Button, value_name);
             let button = kit::target(button, kit::button::element_name(&value_id));
-            kit::focus::stop(button, value_id, None, kit::focus::Ring::Edge).into_any_element()
+            let focus = controls.keyboard.control(&value_id, window, cx);
+            kit::focus::stop(button, value_id, Some(focus), kit::focus::Ring::Edge)
+                .into_any_element()
         };
         let actions = words.actions.iter().map(|(at, action)| {
             // A line that `per` names twice draws the field once, on its first line.
@@ -888,7 +960,12 @@ fn tracker_lines(
             }
             let by = asker.clone();
             let action = action.clone();
+            // Keep keyboard focus with the action if an edit reorders the buttons.
+            let focus_id =
+                ElementId::Name(format!("trackers-quick-{note}-{}-{action:?}", words.twin).into());
+            let handle = controls.keyboard.control(&focus_id, window, cx);
             let button = kit::Button::secondary(id, action.label.clone())
+                .track(&handle)
                 .plain()
                 .name(action.words(false))
                 .density(Density::Read)

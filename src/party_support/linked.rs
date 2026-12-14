@@ -2,7 +2,7 @@
 //! which sheet gets a reply. Only a selected sheet or one with work needs a sync.
 use super::Party;
 use crate::auth::Session;
-use crate::combat_sync::{CombatSync, SheetEdits, SyncState};
+use crate::combat_sync::{CombatSync, SheetEdits, StopSync, SyncState};
 use crate::state_context::StateContext;
 use splat_content::recovery::Drafts;
 use uuid::Uuid;
@@ -67,6 +67,11 @@ impl Party {
             return;
         };
         if let Some(saved) = drafts.restore::<Vec<Draft>>(KEY) {
+            // A single stop in older drafts is enough to keep the entire party off.
+            // Do this before restoring even the first edit, independent of file order.
+            if saved.iter().any(|draft| draft.stopped) {
+                self.set_combat_sync(false);
+            }
             for draft in saved {
                 let owner = SheetOwner {
                     local,
@@ -78,16 +83,13 @@ impl Party {
                     .entry(owner)
                     .or_insert_with(|| Linked::new(draft.name));
                 if !sheet.sync.pending_changes() {
-                    if draft.stopped {
-                        self.sync_turned_off.insert(owner);
-                        sheet.sync.stop();
-                    }
                     sheet.sync.restore_edits(draft.edits);
                 }
             }
             self.refresh_sheet_names();
         }
         let mut edits = Vec::new();
+        let stopped = !self.combat_sync();
         for (&owner, sheet) in &mut self.linked {
             sheet
                 .sync
@@ -97,7 +99,7 @@ impl Party {
                     campaign: owner.campaign,
                     character: owner.character,
                     name: sheet.name.clone(),
-                    stopped: self.sync_turned_off.contains(&owner),
+                    stopped,
                     edits: values,
                 });
             }
@@ -125,14 +127,50 @@ impl Party {
         Some(&mut self.linked.get_mut(&owner)?.sync)
     }
 
-    pub fn set_combat_sync(&mut self, owner: SheetOwner, enabled: bool) {
-        if let Some(sync) = self.editor_mut(owner) {
-            sync.set_enabled(enabled);
-            if enabled {
-                self.sync_turned_off.remove(&owner);
-            } else {
-                self.sync_turned_off.insert(owner);
+    pub fn combat_sync(&self) -> bool {
+        self.campaign.is_some_and(|id| !self.sync_off.contains(&id))
+    }
+
+    /// Stop every active sheet together, or wait for the DM to review outstanding work.
+    pub fn request_combat_sync(&mut self, enabled: bool) {
+        if !enabled {
+            let mut counts = std::collections::HashMap::new();
+            for sheet in self.linked.values() {
+                *counts.entry(&sheet.name).or_insert(0) += 1;
             }
+            self.stopping = StopSync::review(self.linked.iter().map(|(owner, sheet)| {
+                let name = if counts[&sheet.name] > 1 {
+                    format!("{} · Character {}", sheet.name, owner.character)
+                } else {
+                    sheet.name.clone()
+                };
+                (name, &sheet.sync)
+            }));
+            if self.stopping.is_some() {
+                return;
+            }
+        }
+        self.set_combat_sync(enabled);
+    }
+
+    pub fn answer_stop(&mut self, stop: bool) {
+        if self.stopping.take().is_some() && stop {
+            self.set_combat_sync(false);
+        }
+    }
+
+    fn set_combat_sync(&mut self, enabled: bool) {
+        let Some(local) = self.campaign else { return };
+        if enabled {
+            self.sync_off.remove(&local);
+        } else {
+            self.sync_off.insert(local);
+            self.sync_stopped = false;
+        }
+        for (&owner, sheet) in &mut self.linked {
+            sheet
+                .sync
+                .set_enabled(enabled && self.connected && owner.available(&self.reader));
         }
     }
 
@@ -141,7 +179,7 @@ impl Party {
         ctx: &StateContext,
         session: Option<Session>,
         visible: bool,
-    ) {
+    ) -> bool {
         let selected = self
             .selected_owner()
             .filter(|owner| owner.available(&self.reader));
@@ -155,27 +193,29 @@ impl Party {
             });
         }
         let mut reads = Vec::new();
+        let mut rested = Vec::new();
+        let live = self.connected && self.combat_sync();
         self.linked.retain(|&owner, sheet| {
             let sync = &mut sheet.sync;
             let chosen = Some(owner) == selected;
             if !self.connected && sync.enabled {
                 self.sync_stopped = true;
             }
-            let enabled = self.connected
-                && !self.sync_turned_off.contains(&owner)
-                && owner.available(&self.reader);
+            let enabled = live && owner.available(&self.reader);
             sync.set_enabled(enabled);
             if enabled {
                 self.sync_stopped = false;
-                if (visible && chosen) || sync.has_work() {
+                if self.stopping.is_none() && ((visible && chosen) || sync.has_work()) {
                     let id = owner.character.to_string();
-                    sync.tick(
+                    if sync.tick(
                         ctx,
                         session.clone(),
                         self.epoch,
                         &owner.campaign.to_string(),
                         &id,
-                    );
+                    ) {
+                        rested.push(id.clone());
+                    }
                     if std::mem::take(&mut sync.updated)
                         && let Some(record) = sync.record()
                     {
@@ -188,6 +228,10 @@ impl Party {
         for (id, record) in reads {
             self.take_read(id, record);
         }
+        for id in &rested {
+            self.long_rest_taken(id);
+        }
+        !rested.is_empty()
     }
 
     /// A rest consults each participant's own sync, including off-screen sheets.
@@ -262,11 +306,11 @@ impl Party {
             } else if !owner.available(&self.reader) {
                 "This sheet is unavailable. Refresh the party to check it."
             } else if !sync.enabled {
-                "Turn on sync for this sheet to compare the values."
+                "Turn on Combat sync for the party to compare the values."
             } else if sync.read_only() {
                 "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond."
             } else if sync.state() == SyncState::Conflict {
-                "Choose which values to keep in Combat sync."
+                "Choose which values to keep on the Sync tab."
             } else {
                 "Wait for D&D Beyond to confirm these changes."
             };

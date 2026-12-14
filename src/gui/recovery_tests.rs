@@ -41,6 +41,19 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.press("escape");
     assert!(!shell.read_app(|app| app.sessions.gv_form_open()));
     let mut shell = shell.reopen(NAME);
+    shell.show_page(crate::Page::Sessions);
+    shell.click("New session");
+    let form = shell.update_app(|app| app.sessions.gv_form()).unwrap();
+    assert_eq!(form.title, "Crossing the pass");
+    assert_eq!(form.date, "2026-03-");
+    shell.click("Cancel");
+    shell.click("Undo discard of new session");
+    assert_eq!(
+        shell.update_app(|app| app.sessions.gv_form().unwrap().date),
+        "2026-03-"
+    );
+    shell.click("Cancel");
+    let mut shell = shell.reopen(NAME);
     assert!(
         !shell.read_app(|app| app.sessions.gv_form_open()),
         "cancelled work stays cancelled"
@@ -50,6 +63,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     let esen = world_entry(&mut shell, "NPCs/Esen.md", "Esen", "npc", "");
     shell.show_page(crate::Page::Sessions);
     new_session(&mut shell, "The crossing");
+    shell.click("Play session");
     let file = session_file(&mut shell);
     let before = std::fs::read(&file).unwrap();
     let show = |shell: &mut Shell, id| {
@@ -66,6 +80,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.settle();
     shell.update_app(|app| app.recovery.finish_writes(true));
     let mut shell = shell.restart(NAME, Exit::Crash);
+    shell.click_through(&["DM screen", "Resume"]);
     show(&mut shell, ira);
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
@@ -80,6 +95,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
             .contains("- [ ] [[Ira]] owes a chart.")
     );
     let mut shell = shell.reopen(NAME);
+    shell.click_through(&["DM screen", "Resume"]);
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
     show(&mut shell, esen);

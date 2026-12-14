@@ -360,7 +360,11 @@ impl List {
                         icon,
                         format!("{label} {kind}"),
                     )
-                    .disabled(page.is_none())
+                    .blocked(page.is_none().then_some(if label == "Next" {
+                        "This is the last page."
+                    } else {
+                        "This is the first page."
+                    }))
                     .on_click(kit::clicked(
                         cx,
                         self.update(move |s| {

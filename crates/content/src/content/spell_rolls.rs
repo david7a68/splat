@@ -96,14 +96,11 @@ pub fn spell_roll(
                 .find(" saving throw")
                 .map_or(after.len(), |n| n + " saving throw".len());
             let after = save_at(&after[own..]).map_or(after, |(next, _)| &after[..own + next]);
-            let half = after.contains("half as much damage")
-                || after.contains("half the initial damage")
-                || after.contains("half that damage");
             Some(RollLink::SaveDc {
                 label: name.to_owned(),
                 ability: ability.to_owned(),
                 dc: caster.dc?,
-                half: half && !damage.is_empty(),
+                half: !damage.is_empty() && super::dice_text::half_on_success(after),
                 damage,
             })
         }
@@ -350,6 +347,11 @@ mod tests {
         };
         assert!(half);
         assert_eq!(damage, vec![part("20", "Radiant")]);
+        let unclear = "The target makes a Dexterity saving throw, taking 20 Radiant damage on a failed save. A nearby ally takes half as much damage.";
+        assert!(matches!(
+            spell_roll("Burst", unclear, 4, 4, &CASTER),
+            Some(RollLink::SaveDc { half: false, damage, .. }) if damage == vec![part("20", "Radiant")]
+        ));
         let glyph = "Explosive Rune. When triggered, the glyph erupts with magical energy in a 20-foot-radius Sphere centered on the glyph. Each creature in the area makes a Dexterity saving throw. A creature takes 5d8 Acid, Cold, Fire, Lightning, or Thunder damage (your choice when you create the glyph) on a failed save or half as much damage on a successful one.";
         let Some(RollLink::SaveDc { damage, .. }) =
             spell_roll("Glyph of Warding", glyph, 3, 3, &CASTER)

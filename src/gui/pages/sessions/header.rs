@@ -44,12 +44,31 @@ fn picker(
     picker.into_any_element()
 }
 
-fn action_menu(id: Uuid, cx: &mut Context<SplatRoot>) -> kit::MenuButton {
-    kit::MenuButton::icon(
+fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> kit::MenuButton {
+    let mut menu = kit::MenuButton::icon(
         gpui::ElementId::Name(format!("session-actions-{id}").into()),
         kit::IconButton::new("session-actions-button", icons::EXPAND, "Session actions"),
-    )
-    .item(
+    );
+    if root
+        .app
+        .sessions
+        .gv_played()
+        .is_some_and(|active| active != id)
+    {
+        menu = menu.item(
+            kit::MenuItem::new("Switch play to this session")
+                .icon(icons::RUN)
+                .blocked(root.app.sessions.play_blocked(Some(id)))
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    if root.app.sessions.gv_selected() == Some(id)
+                        && root.app.sessions.switch_play(id)
+                    {
+                        root.show_page(crate::Page::Screen, cx);
+                    }
+                })),
+        );
+    }
+    menu.item(
         kit::MenuItem::new("Change date")
             .icon(icons::DAY)
             .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_date())),
@@ -147,7 +166,7 @@ pub(super) fn render(
     actions.extend(record);
     let editable = id.filter(|_| browsing && !locked);
     if let Some(id) = editable {
-        actions.push(action_menu(id, cx).into_any_element());
+        actions.push(action_menu(root, id, cx).into_any_element());
     }
 
     let title = if editing {

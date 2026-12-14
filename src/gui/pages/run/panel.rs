@@ -2,10 +2,11 @@
 //! its tabs. Live play has pinned controls around a scrolling document.
 use super::{on_command, on_run};
 use crate::design::outcome::plain::PlainLine;
+use crate::encounter_run::ad_hoc::ArrivalFocus;
 use crate::encounter_run::{Command, MAX_FROM_SHEET, Panel, Participant, Phase, Run, view};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::rolls::{self, ArmedAction, Ask, Mode};
+use crate::rolls::{self, Ask, Mode};
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     Pixels, SharedString, Styled, Window, div, prelude::*, px,
@@ -150,7 +151,7 @@ pub(super) fn render(
     let inner = width - theme::L - theme::HAIRLINE_WIDTH;
     // A long name gives up whole words, keeping its copy number.
     let shown = super::measure::fit_name(window, Type::Title, &title, inner);
-    let mut top = if live {
+    let top = if live {
         let mut top = kit::v_flex().flex_none();
         if panel != Panel::Groups {
             top = top
@@ -236,14 +237,16 @@ pub(super) fn render(
             })
             .child(kit::rule())
     };
-    if run.state.phase == Phase::Setup {
-        top = top.children(sync_block(run, cx));
-    }
     let mut body = kit::v_flex().w_full().gap(theme::XS);
+    if run.state.phase == Phase::Setup {
+        body = body.children(sync_block(run, cx));
+    }
     if !fight && p.shows_death_saves() {
         body = body.child(death_saves(run, index, cx));
     }
-    if !fight
+    if live
+        && !fight
+        && panel != Panel::Record
         && let Some(sync) = run.syncs.get(&index)
         && sync.state() == SyncState::Conflict
     {
@@ -550,7 +553,7 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
     let names: Vec<(usize, String)> = run
         .syncs
         .iter()
-        .filter(|(_, sync)| sync.enabled && sync.unconfirmed())
+        .filter(|(_, sync)| sync.blocks_close())
         .filter_map(|(index, _)| Some((*index, run.state.participants.get(*index)?.name.clone())))
         .collect();
     if names.is_empty() {
@@ -564,10 +567,13 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
     let mut block = kit::v_flex()
         .gap(theme::XS)
         .child(kit::group_heading("D&D Beyond sync", 0, false))
+        .when(run.ended(), |block| {
+            block.children(super::footer::sync_party(run, cx))
+        })
         .child(kit::secondary_text(if any_conflict {
             "Splat and D&D Beyond differ. Choose which values to keep."
         } else {
-            "Splat and D&D Beyond differ."
+            "D&D Beyond has not confirmed these requests."
         }));
     for (index, name) in names {
         let Some(sync) = run.syncs.get(&index) else {
@@ -587,21 +593,6 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
                 block = block.child(kit::help(view::pending_words(sync)));
             }
         }
-        block = block.child(
-            kit::Button::quiet(
-                ElementId::Name(format!("run-stop-sync-{index}").into()),
-                format!("Stop sync for {name}"),
-            )
-            .density(Density::Read)
-            .line_start()
-            .hint("Sync stops, and changes not yet confirmed are not sent")
-            .on_click(on_run(cx, move |run| {
-                if let Some(sync) = run.syncs.get_mut(&index) {
-                    sync.stop();
-                    run.changed();
-                }
-            })),
-        );
     }
     Some(block.child(kit::rule()).into_any_element())
 }
@@ -904,39 +895,12 @@ fn tile_icon(link: &splat::content::dice_text::RollLink) -> &'static str {
 
 /// Under the armed tile: what a click on a row does now, and the armed action's choices.
 fn armed_line(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let c = colors();
-    // One line of actions: a quiet one that starts it, or a line it wraps to (`Stop` alone),
-    // keeps its words at the text edge (`kit::button::line`).
-    let actions = kit::button::line(view.actions.iter().enumerate().map(
-        |(at, (words, action))| {
-            let action: ArmedAction = *action;
-            let id = ElementId::Name(format!("run-armed-{at}").into());
-            // FI9: the step that continues the task is framed; the others stay quiet.
-            let button = if action.continues() {
-                kit::Button::secondary(id, *words)
-            } else {
-                kit::Button::quiet(id, *words)
-            };
-            button
-                .density(Density::Read)
-                .on_click(on_run(cx, move |run| run.armed_action(action)))
-        },
-    ));
-    kit::v_flex()
-        .gap(theme::XS)
-        .pl(theme::S)
-        .child(
-            kit::flex_row()
-                .w_full()
-                .gap(theme::XS)
-                .child(kit::icon(icons::ARMED, Type::Small, c.accent))
-                .child(
-                    kit::text(Type::Small, c.text, view.status.clone())
-                        .flex_1()
-                        .min_w_0(),
-                ),
-        )
-        .child(actions)
+    kit::roll_link::armed_line(
+        view,
+        |at| ElementId::Name(format!("run-armed-{at}").into()),
+        |button, action| button.on_click(on_run(cx, move |run| run.armed_action(action))),
+    )
+    .pl(theme::S)
 }
 
 /// The action tiles as one line above the dock while Lookup or Notes hide the panel
@@ -1562,7 +1526,7 @@ fn number_row(
         Some(number) => {
             let mut stepper = kit::Stepper::new(id, label, number, range)
                 .well(well)
-                .disabled(locked)
+                .blocked(locked.then_some(MAX_FROM_SHEET))
                 .on_enter_or_leave()
                 .on_change({
                     let make = make.clone();
@@ -1612,8 +1576,7 @@ fn number_row(
 }
 
 /// A sheet's sync in Correct (`CombatSync::show`): the same sync editor as the Party page's
-/// sheet (`party::sync_editor`), for this row's sync. Without a connection, the box waits for
-/// one and `Connect to sync` leads to it.
+/// sheet (`party::sync_editor`), for this row's sync. The fight owns the switch.
 fn sync_settings(
     run: &Run,
     index: usize,
@@ -1624,17 +1587,8 @@ fn sync_settings(
     let connected = run.connected || run.simulate_connection;
     let sync = run.syncs.get(&index);
     if !connected {
-        let enabled = sync.is_some_and(|sync| sync.enabled);
         return kit::v_flex()
             .gap(theme::XS)
-            .child(
-                kit::Checkbox::new(
-                    "run-sync-sheet",
-                    "Sync combat stats with D&D Beyond",
-                    enabled,
-                )
-                .blocked(Some("Connect to sync.")),
-            )
             .child(
                 kit::Link::new("run-sync-connect", "Connect to sync")
                     .on_click(on_run(cx, |run| run.wants_sign_in = true)),
@@ -1772,7 +1726,12 @@ fn arrivals_list(
         .pages
         .run
         .arrivals_list(offer.serial, 1 + offer.items().len());
-    if let Some(at) = offer.focus.get().and_then(|id| offer.item_of(id)) {
+    if run.ad_hoc.focus.get().is_some() {
+        state.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: Pixels::ZERO,
+        });
+    } else if let Some(at) = offer.focus.get().and_then(|id| offer.item_of(id)) {
         state.scroll_to_reveal_item(1 + at);
     }
     let entity = cx.entity().downgrade();
@@ -2325,6 +2284,7 @@ fn creature_form(
 ) -> AnyElement {
     let c = colors();
     let mut column = kit::v_flex().gap(theme::XS);
+    let focus = run.ad_hoc.focus.take();
     if let Some(picked) = run.ad_hoc.picked.clone() {
         column = column
             .child(
@@ -2353,6 +2313,7 @@ fn creature_form(
                             .search()
                             .placeholder("Find or name a creature…")
                             .name("Find or name a creature")
+                            .focus(focus == Some(ArrivalFocus::Search))
                             .on_change(kit::on_edit(cx, |root, words: &str| {
                                 if let Some(run) = root.app.encounters.run_mut() {
                                     run.ad_hoc.query = words.to_owned();
@@ -2436,7 +2397,6 @@ fn creature_form(
                     .on_change(kit::on_edit(cx, move |root, words: &str| {
                         if let Some(run) = root.app.encounters.run_mut() {
                             set(&mut run.ad_hoc, words.to_owned());
-                            run.ad_hoc.focus_hp = false;
                         }
                     }))
                     .on_enter(super::plain(cx, |root, _, cx| {
@@ -2472,7 +2432,7 @@ fn creature_form(
                     form.hp.clone(),
                     add.hp_hint.clone(),
                     fits(&add.hp_hint, 64.0),
-                    form.focus_hp,
+                    focus == Some(ArrivalFocus::Hp),
                     |form, words| form.hp = words,
                     cx,
                 ))

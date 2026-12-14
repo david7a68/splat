@@ -159,6 +159,9 @@ pub(super) fn view(
     let mut warning = None;
     let body = match (resolution, index.as_ref()) {
         (Some(Resolved::One(one)), Some(index)) => {
+            if room.arranging {
+                return View::body(Body::Content(preview(index, one.at(), room)));
+            }
             let scroll = root.pages.screen.tab(&room.key, cx).body.clone();
             reader(root, index, one.at(), &room.key, &scroll, cx)
         }
@@ -173,6 +176,12 @@ pub(super) fn view(
                 Resolved::One(_) => unreachable!("drawn above"),
             };
             warning = Some(SharedString::from(words.clone()));
+            if room.arranging {
+                return View::body(Body::Missing {
+                    words: words.into(),
+                    next: None,
+                });
+            }
             let key = room.key.clone();
             kit::v_flex()
                 .items_start()
@@ -195,6 +204,28 @@ pub(super) fn view(
         warning,
         body: Body::Fills(body),
     }
+}
+
+/// A pin and the entry open in Lookup use the same facts and note words.
+pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElement {
+    let item = &index.items[index.entry_of(at)];
+    let mut column = kit::v_flex().w_full().gap(XS);
+    if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.result_destination(at))
+    {
+        column = column.child(kit::text::one_line(Type::Strong, colors().text, card.name));
+        if !card.facts.is_empty() {
+            let facts = card
+                .facts
+                .iter()
+                .map(|(label, value)| format!("{label} {value}"))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            column = column.child(kit::secondary_text(facts));
+        }
+    }
+    column
+        .child(room.preview(&item.entry.body))
+        .into_any_element()
 }
 
 fn search_of<'a>(
@@ -431,7 +462,7 @@ fn results(
                     pin_entry(root, &key, entry, window, cx);
                     cx.notify();
                 }),
-                act_words: None,
+                button: None,
                 asides: Vec::new(),
                 menu: None,
             }

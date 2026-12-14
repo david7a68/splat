@@ -22,6 +22,11 @@ opens a saved fight at its current turn. **Edit** opens the prepared encounter.
    A group supplies the choice for a new side. If the encounter or fight
    already has that side, its choice applies to everyone who joins it.
 4. Adjust the counts in the roster. Check the XP and difficulty as you go.
+   In the roster or a group, adding the same creature again increases the
+   last row’s count if the creature has no changes and the side matches.
+   To prepare a different version, right-click the search result or press
+   **Shift+F10** and choose **Add as a separate row**. In a fight, each
+   creature has its own HP and conditions. The campaign sets the initiative rule.
    Expand **Party** to see individual party members.
 5. Select **Save encounter**. This writes a Markdown template in the
    [encounter folder](#combat-folders), which defaults to `Encounters/`.
@@ -31,6 +36,8 @@ Use **Ctrl+B** for bold, **Ctrl+I** for italics and `[[` to link a note.
 Each field has its own Undo history. Save the encounter or group to write the changes to its file.
 
 Use a roster row's **⋯** menu to move, duplicate or remove it. **Make it yours** copies a package creature into the campaign so you can change it; for a creature the campaign already owns, the menu says **Edit creature** and opens it in place.
+**Copy goes here** marks the row that will receive the copy when you save it.
+If you remove the row, undo the removal or choose **Use a new row** before you save.
 Open **Edit** to set a display name, stats, starting HP, temporary HP,
 conditions or a note for that participant. These changes stay with the roster
 entry. [Roster change fields](design/campaign-schema.md#overrides)
@@ -115,6 +122,13 @@ Moving the current participant takes effect after **Next turn**.
   heals 5, `-7` deals 7 and `=20` sets current HP to 20. A sum such as `3+4`
   deals its total. Splat keeps text it cannot read in **Amount** and says why. Ctrl+click adds targets. Use a row's
   half mark to round its damage down for a save.
+- For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
+  Select **Roll damage** to see each target's share. If the effect says a
+  successful save halves the damage, Splat marks each successful roll for half.
+  For a player who rolls at the table, set the mark yourself. Click a mark or
+  press H to change it. For one target, type the exact amount. For a group,
+  type the full amount before halving. Check each row, then select **Apply**
+  or press Enter. Undo restores the targets, rolls and amounts.
 - Select **Conditions** to set official conditions. Select a condition's
   name on the row to open its rule. Use **Correct** for HP and initiative
   corrections, notes or sync. At zero HP, party members can record death
@@ -155,9 +169,10 @@ Moving the current participant takes effect after **Next turn**.
 You resolve attacks, damage modifiers, condition effects, Concentration,
 death and recovery. Splat records your decisions.
 
-The **Keys** tab lists every key, from the same table the run reads. Letters
-work while no text field has the keyboard, beside Lookup too. Beside Notes,
-words typed with nothing focused go to the note.
+Press F1 to see the shortcuts for the fight. Use letters in the roster or Amount.
+They have no effect on combat while the keyboard is in Lookup. With Notes open,
+words typed with nothing focused go to the note. Enter in Dice rolls again, even
+when Amount still contains a number.
 
 | Key | Command |
 | --- | --- |
@@ -170,7 +185,7 @@ words typed with nothing focused go to the note.
 | Up or Down | Select another row |
 | Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |
 | Space or Ctrl+click | Add the row to the targets, or take it back; with an action armed, Ctrl+click rolls with disadvantage |
-| H | Half damage for that target |
+| H | Switch that target between half and full damage |
 | Shift+F10 or Menu | The row's menu |
 | Shift+click | With an action armed, roll with advantage |
 | Escape | Stop the armed action, or select the current turn |
@@ -178,7 +193,7 @@ words typed with nothing focused go to the note.
 | Shift+C | Mark or clear concentration |
 | Shift+A | Mark absent or present |
 | E | Effect |
-| I | Put the offered damage (**If it hits**) in the amount |
+| I | Put the offered damage (**10 damage if it hits**) in Amount |
 | Ctrl+1 to 9 | Arm an action. On a linked sheet, Tab to any attack and press Enter or Space. |
 | Ctrl+G | Add to fight |
 | Ctrl+R | Before combat: roll NPC initiative |
@@ -191,8 +206,9 @@ total, and after the last one to **Begin combat**.
 
 ### Add a creature or group
 
-Open **Add to fight**. Search for a creature or enter a name and HP for a
-creature that exists only in this run. For a group, choose **Add** or drag it
+Open **Add to fight** or press Ctrl+G. Type to search for a creature or enter a name and HP for a
+creature that exists only in this run. You can select a participant, then reopen
+**Add to fight** to finish the entry. For a group, choose **Add** or drag it
 onto the initiative list. Enter a total to use it for the whole group. Clear
 the field to roll using the campaign's initiative rule. A group that cannot
 join now does not drag; its hover says why, and so does Enter in its total.
@@ -217,6 +233,9 @@ Undo removes a group as one step.
   In the results, select a linked reward to open the item in Lookup.
   **Close run** closes the results. Open **History** to read an ended run,
   or follow **Whole run** from the Session plan.
+- To keep a played encounter in **Ready to run**, open its **⋯** menu
+  in **History** and choose **Keep in Ready…**, then **Save encounter**.
+  Each ended run stays in History.
 - Use **Undo: end encounter** while the ending is the latest step. Use
   **Continue fight** on the ended view or in History to return to the last
   turn and keep recorded loot. **Undo: continue fight** restores the ending.
@@ -282,8 +301,9 @@ in Splat.
 
 For a test or flashback, turn the encounter option off. The run then starts
 from local copies and starting overrides. In a run, select **Sync party**
-to start sync for linked players or **Stop sync** to stop it. Choose **More** then **Correct**
-for an individual player. An ended run can finish pending sync
+to start sync for all linked players or **Stop sync** to stop it for everyone.
+Use **Correct** to check a player's values. This leaves the fight's sync setting
+unchanged. An ended run can finish pending sync
 work. If you continue the fight, sync resumes if it was on.
 
 ### Review conflicts and unsent changes
@@ -297,7 +317,9 @@ work. If you continue the fight, sync resumes if it was on.
   The log names removed steps when an earlier action can no longer be undone.
 - If the connection ends, **Not sent** marks pending changes. Wait for sync
   before closing, or turn it off to cancel queued work. Requests already
-  sent can still finish. Unsent spell slots and limited uses can be lost
+  sent can still finish. Check the affected sheet before you repeat a rest or
+  restore a character to life. Splat never repeats those requests automatically.
+  Unsent spell slots and limited uses can be lost
   when you close the run.
 
 Live writes have yet to be verified with an authenticated character.

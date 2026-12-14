@@ -46,17 +46,15 @@ pub(in crate::gui::pages::screen) enum Value {
 pub(in crate::gui::pages::screen) type Edits = std::collections::BTreeMap<Field, (Value, Value)>;
 
 impl Form {
-    fn field(&self) -> Option<&Field> {
+    fn field(&self) -> &Field {
         match self {
-            Self::Rename(open) => Some(&open.field),
-            Self::Settings(open) => Some(&open.field),
-            Self::Due(_) => None,
+            Self::Rename(open) => &open.field,
+            Self::Settings(open) => &open.field,
         }
     }
 
     fn values(&self) -> Option<(Value, Value)> {
         Some(match self {
-            Self::Due(_) => return None,
             Self::Rename(open) => (
                 Value::Name(open.pending.was()?.name.clone()),
                 Value::Name(open.pending.draft().clone()),
@@ -108,9 +106,10 @@ impl State {
         let (Some(loaded), Some(form)) = (&mut self.loaded, self.mode.last().form()) else {
             return;
         };
-        let (Some(field), Some((before, after))) = (form.field(), form.values()) else {
+        let Some((before, after)) = form.values() else {
             return;
         };
+        let field = form.field();
         if before == after {
             loaded.edits.remove(field);
         } else {
@@ -126,17 +125,17 @@ impl State {
         screen: &crate::screen::DmScreen,
     ) {
         if let Some(form) = self.mode.at(ground, screen).close()
-            && let Some(field) = form.field()
             && let Some(loaded) = &mut self.loaded
         {
-            loaded.edits.remove(field);
+            loaded.edits.remove(form.field());
         }
     }
 
     pub(in crate::gui::pages::screen) fn resume(&mut self, form: &mut Form) {
-        let (Some(loaded), Some(field)) = (&mut self.loaded, form.field()) else {
+        let Some(loaded) = &mut self.loaded else {
             return;
         };
+        let field = form.field();
         let Some((before, after)) = loaded.edits.get(field) else {
             return;
         };

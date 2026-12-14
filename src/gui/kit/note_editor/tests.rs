@@ -1127,8 +1127,8 @@ fn formatted_words_stay_in_place_while_editing() {
     shell.press("ctrl-z");
     assert_eq!(pair.note_text(&mut shell), "");
 
-    // In explicit source mode the open block shows all its marks. Other blocks
-    // stay drawn by the Reader, and nothing opens until the first selection.
+    // Source shows all marks, also in rows outside the open block.
+    // Nothing opens until the first selection.
     let pair = show_source(&mut shell, NOTE);
     assert!(
         shell.inspect(|cx| pair.note.model(cx, |model| model.view().is_none())),
@@ -1159,6 +1159,10 @@ fn formatted_words_stay_in_place_while_editing() {
     assert!(
         drawn.iter().any(|w| w.contains("Pay the ferryman")),
         "the list is drawn"
+    );
+    assert!(
+        drawn.iter().any(|w| w == "## Tonight"),
+        "Source includes the heading"
     );
     pair.consistent(&mut shell, "the caret in a paragraph");
     // One document: the open paragraph's words start at the left edge where the Reader drew
@@ -4885,9 +4889,52 @@ fn walk_burst(
         shell.type_text("Q");
         return Ok(());
     }
+    // Exercise the same gesture in both views. In Formatted a release across
+    // blocks must keep the hidden marks paired. In Source it takes the visible
+    // bytes exactly, so that is the selection the plain editor will replay.
+    let (words, selection, reversed) = pair.state(shell, Which::Note);
+    let offset = shell.inspect(|cx| pair.note.scroll(cx).offset());
+    let width = NOTE_WIDTH.get();
+    let mut run = |source: bool| {
+        // Place the original selection in Source first on every replay.
+        // Switching to Formatted then opens the same cell even when the
+        // previous drag left the table. Selecting the bytes of a cell
+        // directly from elsewhere would open the whole table as Markdown.
+        let reset = |shell: &mut Shell| {
+            NOTE_WIDTH.with(|kept| kept.set(width));
+            if !shell.inspect(|cx| pair.note.is_source(cx)) {
+                shell.update(|_, window, cx| pair.note.toggle_source(window, cx));
+            }
+            pair.reset(shell, Which::Note, &words, selection.clone(), reversed);
+            if !source {
+                shell.update(|_, window, cx| pair.note.toggle_source(window, cx));
+            }
+            shell.update(|_, window, cx| {
+                pair.note.scroll(cx).set_offset(offset);
+                window.refresh();
+            });
+        };
+        reset(shell);
+        burst_in_view(pair, shell, pick, reset)
+    };
+    run(false)?;
+    let selected = run(true)?;
+    let mut synced = synced.borrow_mut();
+    synced.resize(n + 1, None);
+    synced[n] = Some(selected);
+    Ok(())
+}
+
+fn burst_in_view(
+    pair: &Pair,
+    shell: &mut Shell,
+    pick: u64,
+    reset: impl Fn(&mut Shell),
+) -> Result<(Range<usize>, bool), String> {
     let note = pair.note.clone();
     let line = Type::Prose.line_px() / 2.0;
-    let (words, selection, reversed) = pair.state(shell, Which::Note);
+    let words = pair.note_text(shell);
+    let source = shell.inspect(|cx| note.is_source(cx));
     let width = NOTE_WIDTH.get();
     let (frame, offset) = shell.inspect(|cx| (note.scroll(cx).bounds(), note.scroll(cx).offset()));
     let plain = shell.bounds("Plain editor").ok_or("no plain editor")?;
@@ -4978,14 +5025,19 @@ fn walk_burst(
     // Both runs from the same frame: the words (as a load: no pointer record is left), the
     // selection, the scroll and the width.
     let restore = |shell: &mut Shell| {
-        NOTE_WIDTH.with(|kept| kept.set(width));
-        pair.reset(shell, Which::Note, &words, selection.clone(), reversed);
-        shell.update(|_, window, cx| {
-            note.scroll(cx).set_offset(offset);
-            window.refresh();
-        });
-        if drawn(shell) != stops {
-            return Err("the burst's frame could not be made again".to_owned());
+        reset(shell);
+        let restored = drawn(shell);
+        if restored != stops {
+            return Err(format!(
+                "the burst's frame could not be made again (source {source}, offset {offset:?}, restored {:?}, stops {} and {}, first difference {:?})",
+                shell.inspect(|cx| note.scroll(cx).offset()),
+                stops.len(),
+                restored.len(),
+                stops
+                    .iter()
+                    .zip(&restored)
+                    .find(|(left, right)| left != right)
+            ));
         }
         Ok(())
     };
@@ -5072,7 +5124,16 @@ fn walk_burst(
         let inside = seat_before
             .as_ref()
             .is_some_and(|seat| seat.start <= state.1.start && state.1.end <= seat.end);
-        if let (false, Err(fault)) = (inside, cuts_no_pair(&words, &state.1)) {
+        if source {
+            let mut expected = words.clone();
+            expected.replace_range(state.1.clone(), "Q");
+            if typed != expected {
+                return Err(format!(
+                    "the Source burst {parts:?} replaced more or less than {:?}",
+                    state.1
+                ));
+            }
+        } else if let (false, Err(fault)) = (inside, cuts_no_pair(&words, &state.1)) {
             return Err(format!(
                 "the burst {parts:?} selected {:?}, which {fault}",
                 state.1
@@ -5092,10 +5153,7 @@ fn walk_burst(
     if now != words {
         return Err(format!("the burst {parts:?} changed the words to {now:?}"));
     }
-    let mut synced = synced.borrow_mut();
-    synced.resize(n + 1, None);
-    synced[n] = Some((selection, reversed));
-    Ok(())
+    Ok((selection, reversed))
 }
 
 /// What the note's pass of a gesture step chose and gave (`walk_gesture`): the two bytes, the
@@ -6877,37 +6935,36 @@ fn walking_the_note_changes_no_byte() {
     if at != end.0 {
         wrong.push(format!("far wrap landed at {at}, expected {}", end.0));
     }
-    // V6 from a byte that is no stop once its block is drawn again (walk seeds 8 and 14): a
-    // list item's mark and a heading's mark. Down then Up returns to the stop of the starting
-    // row nearest the run's x: the item's words' start (its mark stays drawn), the heading's
-    // first letter.
-    // The heading's case selects over the line end first (Shift+Right), so the heading closes
-    // when Shift+Up leaves it.
+    // V6 from a mark (walk seeds 8 and 14). A list item's mark stays in its own
+    // column. The heading closes when Shift+Up leaves it. Shift+Down returns to
+    // the # in Source and to the first visible letter in Formatted.
     // V6 over V3 on a row drawn anew (drag walk seed 8): a selection over a quote's two blocks
     // opens both, so a quote line's first letter is drawn after its `> `; Down from there takes
     // the next line's end, and the first block closes. Shift+Up comes back to that letter,
     // where the row's next letter is now nearer the run's x.
     let quote = "# Road\n\n> Tea at noon\n> ";
-    for (words, from, back, keys) in [
+    let heading = "Quill\n# Ash road\nThe end";
+    for (source, words, from, back, keys) in [
         (
+            true,
             "- [ ] Pay the ferryman\n- [x] Feed the horses",
             1..1,
             6,
             &["down", "up"][..],
         ),
+        (true, heading, 5..6, 6, &["shift-up", "shift-down"]),
         (
-            "Quill\n# Ash road\nThe end",
-            5..6,
-            8,
-            &["shift-up", "shift-down"],
-        ),
-        (
+            true,
             quote,
             quote.len() - 1..quote.len(),
             quote.find("Tea").unwrap(),
             &["shift-down", "shift-up", "down", "shift-up"],
         ),
+        (false, heading, 5..6, 8, &["shift-up", "shift-down"]),
     ] {
+        if shell.inspect(|cx| pair.note.is_source(cx)) != source {
+            shell.update(|_, window, cx| pair.note.toggle_source(window, cx));
+        }
         pair.reset(&mut shell, Which::Note, words, from.clone(), false);
         let mut run = None;
         for &key in keys {
@@ -7523,6 +7580,19 @@ fn a_composition_ends_where_it_is_before_a_move() {
         assert!(!marked(&mut shell), "{key}: no text is marked after it");
         assert_ne!(selection, at + 3..at + 3, "{key} acted after it");
         pair.consistent(&mut shell, key);
+    }
+    // A view change commits the marked letters once. Both views must
+    // keep the caret immediately after those bytes in the same list item.
+    compose(&mut shell, end);
+    let after = end + "か".len();
+    for source in [true, false] {
+        shell.press("ctrl-e");
+        assert_eq!(shell.inspect(|cx| pair.note.is_source(cx)), source);
+        assert!(!marked(&mut shell));
+        assert_eq!(
+            pair.state(&mut shell, Which::Note),
+            (ended(end), after..after, false)
+        );
     }
     // A press on another drawn block (the composed text stays where it was composed).
     compose(&mut shell, start);
@@ -11076,6 +11146,49 @@ fn the_link_picker() {
         "one Ctrl+Z takes the drop back"
     );
     links.created.borrow_mut().clear();
+    // A watched paragraph is off screen with a reversed selection. Files follow
+    // the visible drop caret. Undo restores the original selection as well.
+    let long = format!(
+        "Keep these words.\n\n{}Map of the ford.",
+        "A quiet night.\n\n".repeat(30)
+    );
+    pair.reset(&mut shell, Which::Note, &long, 0..4, true);
+    let scroll = shell.inspect(|cx| pair.note.scroll(cx));
+    scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y));
+    shell.settle();
+    let target = long.find("ford.").unwrap();
+    let mut point = shell.inspect(|cx| {
+        assert!(
+            pair.note
+                .caret_bounds(cx)
+                .is_none_or(|b| b.bottom() < scroll.bounds().top())
+        );
+        pair.note
+            .drawn_point(target, cx)
+            .expect("a word in the last paragraph")
+    });
+    point.y += Type::Prose.line_px() / 2.;
+    assert!(scroll.bounds().contains(&point));
+    let before = shell.screenshot();
+    shell.hold_files(point, &["/elsewhere/Oak.png"]);
+    assert_eq!(
+        pair.note_selection(&mut shell),
+        0..4,
+        "hover leaves the selection alone"
+    );
+    let showing = shell.screenshot();
+    let x = f32::from(point.x).round() as u32;
+    let y = f32::from(point.y) as u32;
+    assert_ne!(
+        before.get_pixel(x, y),
+        showing.get_pixel(x, y),
+        "the drop caret is drawn"
+    );
+    shell.release_files(point);
+    assert_eq!(words(&pair), long.replace("ford.", "![[Oak.png]]ford."));
+    shell.press("ctrl-z");
+    assert_eq!(pair.state(&mut shell, Which::Note), (long, 0..4, true));
+    links.created.borrow_mut().clear();
     pair.reset(&mut shell, Which::Note, "Seen", 4..4, false);
     // Files held over the note and taken out of the window again: the hold ends with the
     // drag, so the ring goes and no later drag drops them; nothing went in.
@@ -11326,6 +11439,14 @@ fn table_cells_in_a_note_with_the_mouse() {
         );
         assert_eq!(active(&mut shell), Some((1, 1)));
         assert_eq!(&words[pair.note_selection(&mut shell)], "N");
+        // The same bytes stay selected when the input grows to the whole
+        // table and when the editor goes back to this one cell.
+        let selected = pair.state(&mut shell, Which::Note);
+        for cell in [None, Some((1, 1))] {
+            shell.press("ctrl-e");
+            assert_eq!(active(&mut shell), cell);
+            assert_eq!(pair.state(&mut shell, Which::Note), selected);
+        }
         shell.press("end shift-left shift-left shift-left shift-left ctrl-b");
         let bold = words.replace("North gate", "North **gate**");
         assert_eq!(
@@ -11595,7 +11716,7 @@ fn note_link_and_selection_menus() {
         shell.press("ctrl-z shift-f10");
         shell.click("Link");
         assert!(shell.in_window(|_, cx| pair.note.link_rows(cx).is_some()));
-        shell.press("escape f1 end");
+        shell.press("escape f1");
         for command in [
             "Toggle bold",
             "Toggle italic",

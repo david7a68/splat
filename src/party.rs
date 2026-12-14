@@ -7,7 +7,6 @@ use splat_party::party::{Party as PartyState, SyncStopped, record_age, spell_dc,
 pub struct PartyPage {
     pub wants_link_page: bool,
     pub wants_settings: bool,
-    pub run_open: bool,
 }
 
 impl PartyPage {
