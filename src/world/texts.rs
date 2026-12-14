@@ -235,7 +235,7 @@ impl Text {
     /// Save now, when there is something to save. A save that wrote marks the note for the
     /// index. True when it wrote the file.
     fn save(&mut self) -> bool {
-        if self.draft.autosaves() || matches!(self.draft.state, DraftState::Failed(_)) {
+        if self.draft.can_save() {
             self.draft.save();
             if self.draft.state == DraftState::Saved {
                 self.stale = true;
@@ -339,7 +339,7 @@ pub struct WorldNotes {
 impl Default for WorldNotes {
     fn default() -> Self {
         Self {
-            texts: Texts::new(),
+            texts: Texts::for_window(),
             renames: Default::default(),
         }
     }
@@ -442,7 +442,12 @@ impl Texts {
         );
     }
 
+    #[cfg(test)]
     pub(super) fn new() -> Self {
+        Self::for_window()
+    }
+
+    fn for_window() -> Self {
         #[cfg(any(test, feature = "test-support"))]
         STORES_MADE.set(STORES_MADE.get() + 1);
         Self {

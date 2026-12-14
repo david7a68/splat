@@ -778,7 +778,7 @@ impl WorldPage {
             campaign,
             index,
         );
-        self.reader.texts().recover(drafts, campaign);
+        self.reader.recover_texts(drafts, campaign);
         if let Some(held) = drafts.restore::<Held>(splat_content::recovery::key::WORLD_NPC)
             && !self.has_generated()
         {
@@ -1363,13 +1363,7 @@ impl WorldPage {
                 "Check the copies of {name} first. Nothing was written."
             ));
         }
-        reader
-            .texts()
-            .write(campaign, &item.entry.path, Some(item.entry.id), |before| {
-                decide_file(before, tick.at, &tick.line, &tick.answer, done)
-                    .ok_or_else(|| format!("This question changed in {name}. Nothing was written."))
-            })
-            .map(|_| ())
+        reader.write_question(campaign, item, tick.at, &tick.line, &tick.answer, done)
     }
 
     /// Open questions' footer: each tick's result with its Undo, newest first (`Done` with
@@ -1952,7 +1946,7 @@ impl WorldPage {
 
     pub fn has_name_draft(&self, id: Uuid) -> bool {
         self.campaign
-            .is_some_and(|campaign| self.reader.texts().has_name_draft(campaign, id))
+            .is_some_and(|campaign| self.reader.has_name_draft(campaign, id))
     }
 
     /// The two rows of checks above the notes (Open questions, Things to check): each view,

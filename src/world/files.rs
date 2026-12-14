@@ -569,7 +569,7 @@ impl Files {
         self.state = State::Idle;
         let campaign = active?;
         if let Some(form) = rename.filter(|form| form.note.belongs(campaign)) {
-            self.state = State::Editing(form, world.texts().clone());
+            self.state = State::Editing(form, world.held.texts.clone());
         }
         let Ok((action, plan)) = answer else {
             self.error = Some((
@@ -600,7 +600,7 @@ impl Files {
                 return Err(super::rename_file::BUSY.to_owned());
             }
             if matches!(action, Action::Delete(_)) {
-                world.texts().guard_rename(campaign.id, note.id)?;
+                world.held.texts.guard_rename(campaign.id, note.id)?;
             }
             if super::creation::protected(target, campaign.id, readers, index, other_draft) {
                 return Err(format!(
@@ -648,7 +648,11 @@ impl Files {
                 }
                 (Action::Rename(form), Plan::Rename(plan, _)) => {
                     let note = form.note;
-                    if world.texts().writing_files(campaign.id, plan.edits.paths()) {
+                    if world
+                        .held
+                        .texts
+                        .writing_files(campaign.id, plan.edits.paths())
+                    {
                         return Err(
                             "Save or discard the unsaved text in the linked notes first.".into(),
                         );
@@ -665,9 +669,9 @@ impl Files {
                         .ok_or_else(|| note.changed())?
                         .moved_to(&plan.to);
                     owner.id = new_id;
-                    let rename = FileRename::write(world.texts(), campaign, plan)?;
+                    let rename = FileRename::write(&world.held.texts, campaign, plan)?;
                     world.keep(Some(owner), |owner| ReaderResult::FileRename(owner, rename));
-                    world.texts().set_rename(campaign.id, note.id, None);
+                    world.held.texts.set_rename(campaign.id, note.id, None);
                     Ok(Change::Renamed {
                         from: note.id,
                         to: new_id,

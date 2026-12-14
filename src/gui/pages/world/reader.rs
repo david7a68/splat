@@ -362,7 +362,7 @@ pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::Ap
             Host::World => root.app.page == crate::Page::World,
         };
         if visible && let Some((campaign, id)) = host.jump(root).writing(window, cx) {
-            host.reader(root).texts().save_now(campaign, id);
+            root.app.world_notes.texts().save_now(campaign, id);
             return true;
         }
     }
@@ -671,14 +671,13 @@ fn entry_text(
 /// Obsidian opens them, then the editor opens.
 pub(super) fn edit_in_obsidian(
     cx: &mut Context<SplatRoot>,
-    host: Host,
     campaign: Uuid,
     id: Uuid,
     path: std::path::PathBuf,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     let action = kit::OpenFile::Edit(path);
     cx.listener(move |root: &mut SplatRoot, _: &gpui::ClickEvent, _, cx| {
-        host.reader(root).texts().save_now(campaign, id);
+        root.app.world_notes.texts().save_now(campaign, id);
         root.open_file(&action, cx);
     })
 }
@@ -716,7 +715,7 @@ fn text_editor(
     let id = item.entry.id;
     let campaign_id = campaign.id;
     let place = host.place();
-    let texts = host.reader(root).texts().clone();
+    let texts = root.app.world_notes.texts().clone();
     let view = match texts.view(campaign, item, place) {
         Ok(view) => view,
         Err(error) => {
@@ -756,7 +755,8 @@ fn text_editor(
 
     // One note, one history: World's editor and Lookup's report the DM's edits and steps to
     // the note's one draft (`world::texts`), and each follows the draft's logged changes.
-    let snapshot = move |root: &mut SplatRoot| host.reader(root).texts().snapshot(campaign_id, id);
+    let snapshot =
+        move |root: &mut SplatRoot| root.app.world_notes.texts().snapshot(campaign_id, id);
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let editor = kit::NoteEditor::new(
         host.id(("world-text", id.as_u128() as u64)),
@@ -784,8 +784,9 @@ fn text_editor(
     .on_edit(move |edit, base, _, cx| {
         on_edit
             .update(cx, |root, cx| {
-                let applied = host
-                    .reader(root)
+                let applied = root
+                    .app
+                    .world_notes
                     .texts()
                     .edit(campaign_id, id, place, base, edit);
                 cx.notify();
@@ -800,7 +801,10 @@ fn text_editor(
     .on_step(move |back, _, cx| {
         on_step
             .update(cx, |root, cx| {
-                host.reader(root).texts().step(campaign_id, id, place, back);
+                root.app
+                    .world_notes
+                    .texts()
+                    .step(campaign_id, id, place, back);
                 cx.notify();
                 snapshot(root)
             })
@@ -872,18 +876,20 @@ fn text_conflict(
             draft.clone(),
             cx,
             move |root, campaign, _, choice| {
-                let reader = host.reader(root);
+                let texts = root.app.world_notes.texts();
                 match choice {
                     crate::design::DiskConflictChoice::Overwrite => {
-                        match reader.texts().overwrite(campaign, id) {
-                            Ok(change) => reader.text_overwritten(campaign.id, id, change),
-                            Err(error) => reader.text_refused(error),
+                        match texts.overwrite(campaign, id) {
+                            Ok(change) => {
+                                host.reader(root).text_overwritten(campaign.id, id, change)
+                            }
+                            Err(error) => host.reader(root).text_refused(error),
                         }
                     }
                     crate::design::DiskConflictChoice::Reload => {
-                        match reader.texts().reload(campaign.id, id) {
-                            Ok(()) => reader.text_reloaded(campaign.id, id),
-                            Err(error) => reader.text_refused(error),
+                        match texts.reload(campaign.id, id) {
+                            Ok(()) => host.reader(root).text_reloaded(campaign.id, id),
+                            Err(error) => host.reader(root).text_refused(error),
                         }
                     }
                 }
@@ -1163,7 +1169,7 @@ fn faults(
                     links.child(
                         kit::Link::new(host.id("world-file-edit"), "Edit in Obsidian")
                             .hint(whole.clone())
-                            .on_click(edit_in_obsidian(cx, host, campaign.id, id, path.clone())),
+                            .on_click(edit_in_obsidian(cx, campaign.id, id, path.clone())),
                     )
                 })
                 .child(kit::OpenFile::Show(path).link(host.id("world-file-show"))),
@@ -1176,7 +1182,7 @@ fn faults(
             message = message.action(
                 kit::Button::secondary(host.id("world-unread-edit"), "Edit in Obsidian")
                     .density(theme::Density::Read)
-                    .on_click(edit_in_obsidian(cx, host, campaign.id, id, path)),
+                    .on_click(edit_in_obsidian(cx, campaign.id, id, path)),
             );
         }
         column = column.child(with_hint(host.id("world-unread"), message, whole));
