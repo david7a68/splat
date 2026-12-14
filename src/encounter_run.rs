@@ -8208,11 +8208,7 @@ mod tests {
         (run, name, max)
     }
     fn connected_tick(run: &mut Run) {
-        let session = crate::auth::Session::for_test(
-            std::time::Duration::from_secs(3600),
-            std::time::Duration::from_secs(7200),
-        );
-        run.tick_sync(&StateContext::new(), Some(session), Some("1"));
+        run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some("1"));
     }
     fn offline_tick(run: &mut Run) {
         run.tick_sync(&StateContext::new(), None, Some("1"));
