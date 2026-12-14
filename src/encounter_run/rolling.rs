@@ -2634,6 +2634,21 @@ mod tests {
                     );
                     check("prune none", Move::Prune(3), before.clone());
                     check("prune shown", Move::Prune(2), no_roll.clone());
+                    // The roller left, but the row the roll is shown on stays.
+                    let mut gone = Dock::seeded(DockState {
+                        reroll: Some(Reroll {
+                            actor: 2,
+                            shown: 1,
+                            ..before.reroll.clone().unwrap()
+                        }),
+                        ..before.clone()
+                    });
+                    gone.step(Move::Prune(2));
+                    assert_eq!(
+                        &*gone,
+                        &no_roll,
+                        "dock drops a roll whose roller left, from {start:?}, {source:?}, save roll {save_roll}"
+                    );
                     check(
                         "prune all",
                         Move::Prune(1),
