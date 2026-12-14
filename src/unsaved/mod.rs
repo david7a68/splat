@@ -344,14 +344,14 @@ fn register(editor: Editor) -> Registration {
                 if let Some((name, owner)) = app.library.draft_place() {
                     rows.at(Close::Source).push((
                         format!("\u{201c}{name}\u{201d} in {owner} has unsaved changes."),
-                        library(app),
+                        library(),
                     ));
                 }
             },
             rail: |app, rail| {
                 if app.library.dirty() {
                     rail.at(Rail::Source)
-                        .push(draft(LIBRARY_DRAFT, Resume(library(app))));
+                        .push(draft(LIBRARY_DRAFT, Resume(library())));
                 }
             },
         },
@@ -380,7 +380,7 @@ fn register(editor: Editor) -> Registration {
                         },
                         status: Status { word, ..status },
                         hint: format!("{hint}. Open it in Session."),
-                        action: FileAction::Resume(session(app, owner)),
+                        action: FileAction::Resume(session(owner)),
                     })
                     .collect()
             }),
@@ -395,7 +395,7 @@ fn register(editor: Editor) -> Registration {
                             "Notes"
                         };
                         let file = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-                        (format!("{kind} · {file}"), session(app, owner))
+                        (format!("{kind} · {file}"), session(owner))
                     })
                     .collect()
             }),
@@ -444,7 +444,7 @@ fn register(editor: Editor) -> Registration {
                                 "Finish the new scene before changing campaigns.",
                             ),
                         };
-                        (session(app, target), word, reason)
+                        (session(target), word, reason)
                     }));
             },
             close: |app, rows| {
@@ -452,7 +452,7 @@ fn register(editor: Editor) -> Registration {
                     app.sessions
                         .close_items()
                         .into_iter()
-                        .map(|(line, work)| (line, session(app, work))),
+                        .map(|(line, work)| (line, session(work))),
                 );
                 if app.sessions.recording() {
                     rows.at(Close::Jobs).push((
@@ -946,12 +946,13 @@ fn add_campaign() -> CloseWork {
     )
 }
 
-fn library(app: &Splat) -> CloseWork {
+fn library() -> CloseWork {
     let mut work = CloseWork::new("Library", Draft(key::LIBRARY_SOURCE), |root| {
         root.app.page = Page::Library;
         root.app.library.refocus_draft();
     });
-    work.write = app.library.can_save_and_close().then_some(Write {
+    work.write = Some(Write {
+        offered: std::rc::Rc::new(|app| app.library.can_save_and_close()),
         editor: Editor::Library,
         details: false,
         save: |app, _, _| app.library.save_for_close(),
@@ -959,7 +960,7 @@ fn library(app: &Splat) -> CloseWork {
     work
 }
 
-fn session(app: &Splat, item: Session) -> CloseWork {
+fn session(item: Session) -> CloseWork {
     let protection = match item {
         Session::Form => Draft(key::SESSION_FORM),
         Session::NewTemplate => Draft(key::SESSION_TEMPLATE),
@@ -972,7 +973,8 @@ fn session(app: &Splat, item: Session) -> CloseWork {
         root.app.sessions.keep_editing(item);
         root.pages.sessions.focus_template = root.app.sessions.gv_templates_shown();
     });
-    work.write = app.sessions.can_save_on_close(item).then_some(Write {
+    work.write = Some(Write {
+        offered: std::rc::Rc::new(move |app| app.sessions.can_save_on_close(item)),
         editor: Editor::Sessions,
         details: matches!(item, Session::Form),
         save: |app, details, receipts| {

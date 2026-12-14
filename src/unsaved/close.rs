@@ -84,8 +84,9 @@ pub(super) enum Effect {
     Warning,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Write {
+    pub offered: Rc<dyn Fn(&Splat) -> bool>,
     pub editor: Editor,
     pub details: bool,
     pub save: fn(&mut Splat, bool, &mut Vec<String>) -> bool,
@@ -156,6 +157,12 @@ impl CloseWork {
     pub(super) fn effect(mut self, effect: Effect) -> Self {
         self.effect = effect;
         self
+    }
+
+    // Checking a write can parse the entire note. Only the close prompt and its Save
+    // action need this answer.
+    fn offered_write(&self, app: &Splat) -> Option<&Write> {
+        self.write.as_ref().filter(|write| (write.offered)(app))
     }
 
     fn loses_on_close(&self, saved_party: bool) -> bool {
@@ -284,7 +291,9 @@ impl CloseReview {
         let loses = items
             .iter()
             .any(|(_, work)| work.loses_on_close(saved_party));
-        let can_save = items.iter().all(|(_, work)| work.write.is_some());
+        let can_save = items
+            .iter()
+            .all(|(_, work)| work.offered_write(app).is_some());
         let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
         let signed_out = app.settings.signed_out();
         let (title, keep, discard_label, advice) = if background {
@@ -445,13 +454,13 @@ impl Splat {
     pub(crate) fn save_for_close(&mut self, receipts: &mut Vec<String>) -> bool {
         let mut writes: Vec<Write> = Vec::new();
         for (_, work) in self.unsaved_items() {
-            let Some(write) = work.write else {
+            let Some(write) = work.offered_write(self) else {
                 return false;
             };
             if let Some(batch) = writes.iter_mut().find(|batch| batch.editor == write.editor) {
                 batch.details |= write.details;
             } else {
-                writes.push(write);
+                writes.push(write.clone());
             }
         }
         !writes.is_empty()

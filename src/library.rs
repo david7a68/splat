@@ -132,6 +132,7 @@ struct RepairLink {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
+    pub static CLOSE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static REPAIR_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1767,6 +1768,8 @@ impl Library {
     /// The close dialog's Save is offered only when Save would accept the draft: its own check
     /// before the write, not only a parse.
     pub fn can_save_and_close(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        CLOSE_CHECKS.set(CLOSE_CHECKS.get() + 1);
         self.dirty()
             && self.disk_change.is_none()
             && self
