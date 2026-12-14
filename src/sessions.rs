@@ -98,7 +98,7 @@ pub use splat_content_ui::session_notes::*;
     clippy::disallowed_methods,
     reason = "assign a fresh identity to this session copy"
 )]
-fn new_identity(folder: &Path, path: &Path) -> Result<(Uuid, WriteUndo), String> {
+fn new_identity(folder: &Path, path: &Path, expected: Uuid) -> Result<(Uuid, WriteUndo), String> {
     // A banner can outlive the folder it came from. A subfolder can also become a link.
     let resolve = |path: &Path| path.canonicalize().map_err(|error| not_read(&error));
     if folder.as_os_str().is_empty()
@@ -108,6 +108,9 @@ fn new_identity(folder: &Path, path: &Path) -> Result<(Uuid, WriteUndo), String>
         return Err("This copy is outside the current session folder.".into());
     }
     let before = fs::read_to_string(path).map_err(|error| not_read(&error))?;
+    if note_identity(path, &before) != Some(expected) {
+        return Err("This file no longer belongs to that session. Nothing was changed.".into());
+    }
     let id = crate::hermetic::new_uuid();
     let after = patch_fields(&before, &[("session_id", Some(id.to_string().into()))])?;
     splat_content_ui::file_act::replace_session(path, &before, &after).map(|undo| (id, undo))
@@ -3864,7 +3867,7 @@ mod tests {
         let copy = dir.path().join("Session 4.md");
         fs::copy(&note.path, &copy).unwrap();
         let before = fs::read(&copy).unwrap();
-        let (_, undo) = new_identity(dir.path(), &copy).unwrap();
+        let (_, undo) = new_identity(dir.path(), &copy, note.id).unwrap();
         assert_eq!(list_notes(dir.path()).len(), 2);
         assert!(fs::read_to_string(&copy).unwrap().contains("DM's words"));
         use splat_content_ui::file_act::Restore;
