@@ -3,7 +3,8 @@
 use super::{SplatRoot, icons, kit, pages::settings::Reveal, theme};
 use crate::gui::kit::{WithTooltip as _, h_flex, v_flex};
 use crate::gui::theme::TypeFace;
-use crate::{CloseWork, Page, RailAction, SettingsTab, settings::Account};
+use super::unsaved::{RailAction, CloseWork};
+use crate::{Page, SettingsTab, settings::Account};
 use gpui::{Context, Div, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use theme::{RAIL_ITEM_GAP, S, Type, XS, colors};
 
@@ -296,7 +297,7 @@ fn campaign_repair_item(path: &str, cx: &Context<SplatRoot>) -> kit::MenuItem {
     let path = path.to_owned();
     kit::MenuItem::keyed(format!("campaign-repair-{path}"), path.clone())
         .on_click(kit::clicked(cx, move |root| {
-            super::close::resume_campaign_repair(root, &path)
+            super::unsaved::resume_campaign_repair(root, &path)
         }))
 }
 
@@ -304,7 +305,7 @@ fn repair_item(path: &str, cx: &Context<SplatRoot>) -> kit::MenuItem {
     let path = path.to_owned();
     kit::MenuItem::keyed(format!("repair-{path}"), path.clone())
         .on_click(kit::clicked(cx, move |root| {
-            super::close::resume_repair(root, &path)
+            super::unsaved::resume_repair(root, &path)
         }))
 }
 
@@ -411,7 +412,7 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
             kit::status_link(word, status)
                 .hint(format!("Resume editing. {word}"))
                 .on_click(kit::clicked(cx, move |root| {
-                    super::close::resume(root, owner);
+                    super::unsaved::resume(root, owner);
                 })),
         );
     }
@@ -460,7 +461,7 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
                             kit::status_link(id, status)
                                 .hint(format!("Resume repair of {path}"))
                                 .on_click(kit::clicked(cx, move |root| {
-                                    super::close::resume_campaign_repair(root, &path)
+                                    super::unsaved::resume_campaign_repair(root, &path)
                                 })),
                         );
                     }
@@ -493,7 +494,7 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
                         ] {
                             menu = menu.item(
                                 kit::MenuItem::keyed(place, format!("{name} · {place}")).on_click(
-                                    kit::clicked(cx, move |root| super::close::resume(root, work)),
+                                    kit::clicked(cx, move |root| super::unsaved::resume(root, work)),
                                 ),
                             );
                         }
@@ -529,7 +530,7 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
             )
             .hint(format!("{hint}. Open it in Session."))
             .on_click(kit::clicked(cx, move |root| {
-                super::close::resume(root, CloseWork::Session(owner));
+                super::unsaved::resume(root, CloseWork::Session(owner));
             })),
         );
     }
@@ -589,14 +590,14 @@ fn world_drafts(
         })
     });
     let work = first?;
-    let status = kit::Status::new(icons::DRAFT, crate::WORLD_DRAFT, colors().document.unsaved);
+    let status = kit::Status::new(icons::DRAFT, super::unsaved::WORLD_DRAFT, colors().document.unsaved);
     if !many {
         let place = work.place()?;
         return Some(
             kit::status_link("rail-world", status)
                 .hint(format!("Resume editing the note in {place}."))
                 .on_click(kit::clicked(cx, move |root| {
-                    super::close::resume(root, work)
+                    super::unsaved::resume(root, work)
                 }))
                 .into_any_element(),
         );
@@ -617,7 +618,7 @@ fn world_item(name: String, owner: CloseWork, cx: &Context<SplatRoot>) -> kit::M
         _ => unreachable!("only note edits are listed"),
     };
     kit::MenuItem::keyed(format!("{reader}-{id}"), format!("{name} · {reader}")).on_click(
-        kit::clicked(cx, move |root| super::close::resume(root, owner)),
+        kit::clicked(cx, move |root| super::unsaved::resume(root, owner)),
     )
 }
 
@@ -757,7 +758,7 @@ fn follow_status(root: &mut SplatRoot, action: RailAction, cx: &mut Context<Spla
     use RailAction::{Encounter, Resume, SyncConflict, SyncStopped};
     let app = &mut root.app;
     match action {
-        Resume(work) => super::close::resume(root, work),
+        Resume(work) => super::unsaved::resume(root, work),
         Encounter if app.encounters.group_open_in_plan() => {
             app.page = Page::Sessions;
             app.sessions.show_group_plan();

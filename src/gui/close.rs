@@ -1,6 +1,7 @@
 //! The close prompt (`Splat::close_prompt`): what closing would lose, by name, and the ways on.
 //! Its words and choices: the title and actions depend on whether only a
 //! recording or processing runs, only the run could not be saved, or only sync has not finished.
+use super::unsaved::resume;
 use super::{SplatRoot, kit, theme};
 use crate::gui::kit::flex_row;
 use crate::{CloseState, CloseWork, Page, SettingsTab};
@@ -421,110 +422,4 @@ pub fn prompt(
             dialog.action(kit::Button::secondary("close-discard", discard_label).on_click(close));
     }
     dialog.present(window, cx)
-}
-
-/// The rail and Keep editing lead to the same reader, note or form.
-pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
-    let app = &mut root.app;
-    match work {
-        CloseWork::AddCampaign => {
-            app.campaigns.focus_add();
-            app.settings_tab = SettingsTab::Account;
-            app.page = Page::Settings;
-        }
-        CloseWork::Entry => {
-            app.page = Page::Library;
-            app.library.open_new_entry();
-        }
-        CloseWork::Packages => {
-            app.page = Page::Library;
-            if !app.library.forms().0 {
-                app.library.toggle_package_form();
-            }
-        }
-        CloseWork::Library => {
-            app.page = Page::Library;
-            app.library.refocus_draft();
-        }
-        CloseWork::Settings(crate::SettingsForm::Recording) | CloseWork::RecordingKey => {
-            app.open_tab(crate::SettingsForm::Recording.place());
-            if app.processing.key_close_warning().is_some() {
-                app.processing.clear_focus();
-                root.pages.settings.recording.resume_key();
-            }
-        }
-        CloseWork::Settings(form) => {
-            app.open_tab(form.place());
-        }
-        CloseWork::Session(item) => {
-            app.page = Page::Sessions;
-            app.sessions.keep_editing(item);
-            root.pages.sessions.focus_template = app.sessions.gv_templates_shown();
-        }
-        CloseWork::WorldNpc => {
-            app.page = Page::World;
-            app.world_page.open_held();
-        }
-        CloseWork::World(id) => {
-            app.page = Page::World;
-            app.world_page.press_note(id);
-        }
-        CloseWork::LookupNpc => {
-            app.notes_give_way();
-            app.lookup.show_generated();
-        }
-        CloseWork::Lookup(id) => app.open_in_lookup(id),
-        CloseWork::CampaignRepair => {
-            let path = app
-                .campaign_content
-                .dirty_repairs()
-                .next()
-                .map(str::to_owned);
-            if let Some(path) = path {
-                resume_campaign_repair(root, &path);
-            }
-        }
-        CloseWork::WorldRepair => {
-            let path = app.world_page.dirty_repairs().next().map(str::to_owned);
-            if let Some(path) = path {
-                resume_repair(root, &path);
-            }
-        }
-        CloseWork::EncounterDraft => {
-            app.page = Page::Encounters;
-            app.encounters.refocus_draft();
-        }
-        CloseWork::Timeline => app.page = Page::Timeline,
-        CloseWork::SessionFiles => app.page = Page::Sessions,
-        CloseWork::Run | CloseWork::Sync { .. } => app.page = Page::Run,
-        CloseWork::Character | CloseWork::PartyInventory | CloseWork::PartyAction => {
-            app.page = Page::Party
-        }
-        CloseWork::PartySync => super::pages::party::review_changes(root),
-        CloseWork::Background | CloseWork::Recovery => {}
-    }
-}
-
-pub(super) fn resume_campaign_repair(root: &mut SplatRoot, path: &str) {
-    if root
-        .app
-        .campaign_content
-        .dirty_repairs()
-        .any(|held| held == path)
-    {
-        root.app.page = Page::Campaign;
-        root.app.set_campaign_tab(crate::CampaignTab::Packages);
-        root.pages.campaigns.repairs_open.insert(path.to_owned());
-        root.pages.campaigns.focus_repair = Some(path.to_owned());
-    }
-}
-
-pub(super) fn resume_repair(root: &mut SplatRoot, path: &str) {
-    let app = &mut root.app;
-    if let Some(campaign) = app.campaigns.active_campaign()
-        && app.world_page.dirty_repairs().any(|held| held == path)
-    {
-        app.page = Page::World;
-        app.world_page.press_repair(&campaign, path);
-    }
 }

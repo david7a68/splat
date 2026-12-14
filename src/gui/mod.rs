@@ -48,6 +48,7 @@ mod tests;
 )]
 pub mod theme;
 mod touchpad;
+pub(crate) mod unsaved;
 
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::state_context::StateContext;

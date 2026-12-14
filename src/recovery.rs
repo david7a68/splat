@@ -377,7 +377,7 @@ impl Recovery {
     }
 }
 
-use crate::{CloseState, CloseWork, SettingsForm, Splat, sessions::page::CloseWork as Session};
+use crate::{CloseState, CloseWork, SettingsForm, Splat};
 
 /// Only a decision on the current prompt can retire fallback copies. No
 /// approval follows a campaign switch or a change of warnings during Apply.
@@ -451,68 +451,6 @@ impl CloseReview {
         }
         app.recovery.discard_failed_writes(&self.items);
         true
-    }
-}
-
-impl CloseWork {
-    pub(crate) fn loses_on_close(self, saved_party: bool) -> bool {
-        match self {
-            Self::Background | Self::PartyInventory | Self::PartyAction => false,
-            Self::PartySync => !saved_party,
-            Self::Sync { loses } => loses,
-            _ => true,
-        }
-    }
-
-    fn fallback(self) -> Option<&'static str> {
-        match self {
-            Self::Session(Session::Note) => Some(key::SESSION_NOTE),
-            Self::Session(Session::Template) => Some(key::TEMPLATE_BODY),
-            Self::Timeline => Some(key::TIMELINE_FAILED),
-            Self::World(_) | Self::Lookup(_) => Some(key::WORLD_TEXT),
-            _ => None,
-        }
-    }
-
-    /// A failed direct write, a running operation or unconfirmed sync still needs a decision.
-    fn owns(self, key: &str) -> bool {
-        match self {
-            Self::AddCampaign => key == key::CAMPAIGN_ADD,
-            Self::Library => key.starts_with(key::LIBRARY_SOURCE),
-            Self::Settings(form) => match form {
-                SettingsForm::CampaignDetails => key.starts_with(key::CAMPAIGN_DETAILS),
-                SettingsForm::Recording => key == key::RECORDING,
-                SettingsForm::Packages => key == key::PACKAGE_CHOICES,
-                SettingsForm::RunSettings | SettingsForm::CombatFolder(_) => {
-                    key == key::RUN_SETTINGS
-                }
-                SettingsForm::SessionFolder => key == key::SESSION_FOLDER,
-            },
-            Self::Session(Session::Form) => key == key::SESSION_FORM,
-            Self::Session(Session::NewTemplate) => key == key::SESSION_TEMPLATE,
-            Self::Session(Session::Scene) => key == key::SESSION_SCENES,
-            Self::WorldNpc => key == key::WORLD_NPC,
-            Self::LookupNpc => key == key::LOOKUP_NPC,
-            Self::World(_) => key == key::WORLD_READER,
-            Self::Lookup(_) => key == key::LOOKUP_READER,
-            Self::Character => key == key::PARTY_CHARACTER,
-            Self::WorldRepair => key == key::WORLD_REPAIRS,
-            Self::CampaignRepair => key == key::PACKAGE_REPAIRS,
-            Self::EncounterDraft => key == key::ENCOUNTERS,
-            Self::Session(Session::Note | Session::Template)
-            | Self::SessionFiles
-            | Self::Entry
-            | Self::Packages
-            | Self::RecordingKey
-            | Self::Run
-            | Self::Sync { .. }
-            | Self::Timeline
-            | Self::PartyAction
-            | Self::PartyInventory
-            | Self::PartySync
-            | Self::Recovery
-            | Self::Background => false,
-        }
     }
 }
 
