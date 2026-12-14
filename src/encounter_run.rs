@@ -629,6 +629,9 @@ struct Fight {
     /// Its revision keys Arrivals' kept lines (`arrival_lines`). Never saved.
     revision: crate::design::memo::Revised<u64>,
     syncs: BTreeMap<usize, crate::combat_sync::CombatSync>,
+    /// Participants, by key, whose inspiration the run spent and whose sheet does not show it
+    /// yet. Saved with the run.
+    spent_inspiration: BTreeSet<String>,
     sync_shadows: BTreeMap<usize, SheetShadow>,
     /// A value reached the run with no step of its own, so Undo stops there.
     undo_stopped: bool,
@@ -733,9 +736,6 @@ pub struct Run {
     dock: rolling::Dock,
     // The page remembers an applied cast only while its step can be undone or redone.
     casts: BTreeMap<u64, rolling::Cast>,
-    /// Participants, by key, whose inspiration the run spent and whose sheet does not show it
-    /// yet. Saved with the run.
-    spent_inspiration: BTreeSet<String>,
     /// What the last read of each row's sheet says about their inspiration.
     sheet_inspiration: BTreeMap<usize, bool>,
     pub recovery: Recovery,
@@ -1471,7 +1471,6 @@ impl Run {
             inspiration: None,
             dock: rolling::Dock::default(),
             casts: BTreeMap::new(),
-            spent_inspiration: BTreeSet::new(),
             sheet_inspiration: BTreeMap::new(),
             recovery: Recovery::default(),
             draft_owner: id,
@@ -4406,7 +4405,7 @@ impl Run {
             setup_details: self.setup_details.clone(),
             keep_party_synced: self.keep_party_synced,
             stopped_players: Vec::new(),
-            spent_inspiration: self.spent_inspiration.clone(),
+            spent_inspiration: self.fight.spent_inspiration.clone(),
             undo: Some(undo::save(steps, state, UNDO_FILE_BYTES)?),
         })
     }
@@ -4670,7 +4669,8 @@ impl Run {
         run.recovery = saved.recovery;
         run.fight.initiative = saved.initiative;
         run.inspiration = saved.inspiration;
-        run.spent_inspiration = saved.spent_inspiration;
+        run.fight
+            .inspiration_step(fight::InspirationMove::Open(saved.spent_inspiration));
         run.page.selected = match run.fight.state.phase {
             Phase::Running => run.fight.state.order[run.fight.state.cursor],
             _ => 0,
@@ -8533,7 +8533,8 @@ mod tests {
         assert!(run.close_block().is_none());
         run.spend_inspiration(0);
         assert!(
-            run.spent_inspiration
+            run.fight
+                .spent_inspiration
                 .contains(&run.fight.state.participants[0].key)
         );
         assert_eq!(

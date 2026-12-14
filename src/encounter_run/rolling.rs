@@ -5,7 +5,7 @@
 //! party member's attack only targets the row and the DM types what the player says. A save
 //! adds each clicked row as a target and rolls its save, shown where the row's AC is. A roll
 //! changes no participant by itself: it goes to the Log, and Undo keeps it.
-use super::{Command, Phase, Run};
+use super::{Command, Phase, Run, fight::InspirationMove};
 use crate::rolls::{
     self, ArmedAction, ArmedView, Ask, Chip, Mode, Outcome, Rolled, SpellOccurrence,
 };
@@ -611,10 +611,7 @@ impl Run {
     }
 
     pub(super) fn settle_spent_inspiration(&mut self) {
-        if self
-            .fight
-            .settle_spent_inspiration(&mut self.spent_inspiration)
-        {
+        if self.fight.settle_spent_inspiration() {
             self.changed();
         }
     }
@@ -624,6 +621,7 @@ impl Run {
         if self.inspiration.is_none()
             || !self.player(row)
             || self
+                .fight
                 .spent_inspiration
                 .contains(&self.fight.state.participants[row].key)
         {
@@ -644,11 +642,7 @@ impl Run {
     /// none has caught up with what the run spent.
     pub(super) fn note_sheet_inspiration(&mut self, row: usize, has: bool) {
         self.sheet_inspiration.insert(row, has);
-        if !has
-            && self
-                .spent_inspiration
-                .remove(&self.fight.state.participants[row].key)
-        {
+        if !has && self.fight.inspiration_step(InspirationMove::Confirmed(row)) {
             self.changed();
         }
     }
@@ -662,8 +656,7 @@ impl Run {
     /// The character expends inspiration. The run remembers it until their sheet shows none:
     /// a synced sheet is sent it now, or when its sync next can take it.
     pub(super) fn spend_inspiration(&mut self, row: usize) {
-        self.spent_inspiration
-            .insert(self.fight.state.participants[row].key.clone());
+        self.fight.inspiration_step(InspirationMove::Spend(row));
         self.changed();
         self.settle_spent_inspiration();
     }
@@ -2688,13 +2681,26 @@ mod tests {
         run.spend_inspiration(0);
         assert!(!run.has_inspiration(0));
         let key = run.fight.state.participants[0].key.clone();
-        assert!(run.spent_inspiration.contains(&key), "saved with the run");
+        assert!(
+            run.fight.spent_inspiration.contains(&key),
+            "saved with the run"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = uuid::Uuid::new_v4();
+        run.configure_storage(campaign, dir.path(), Default::default())
+            .unwrap();
+        run.save().unwrap();
+        let reopened = Run::open(run.path().unwrap(), campaign).unwrap();
+        assert!(
+            reopened.fight.spent_inspiration.contains(&key),
+            "reopening keeps the pending spend"
+        );
         // A read that still says they have it is older than the spend.
         run.note_sheet_inspiration(0, true);
         assert!(!run.has_inspiration(0));
         // The sheet caught up; a later grant counts again.
         run.note_sheet_inspiration(0, false);
-        assert!(run.spent_inspiration.is_empty());
+        assert!(run.fight.spent_inspiration.is_empty());
         run.note_sheet_inspiration(0, true);
         assert!(run.has_inspiration(0));
     }
@@ -2720,7 +2726,7 @@ mod tests {
         // must still know the spend, or the old sheet would give the inspiration back.
         run.settle_spent_inspiration();
         run.settle_spent_inspiration();
-        assert_eq!(run.spent_inspiration.len(), 1, "kept until confirmed");
+        assert_eq!(run.fight.spent_inspiration.len(), 1, "kept until confirmed");
         assert!(!run.has_inspiration(0));
         // D&D Beyond confirms that the sheet shows none.
         run.fight.syncs.get_mut(&0).unwrap().simulate_sheet(
@@ -2729,7 +2735,10 @@ mod tests {
             &serde_json::json!({"id":7,"canEdit":true,"removedHitPoints":0,"temporaryHitPoints":0,"deathSaves":{"successCount":0,"failCount":0},"conditions":[],"inspiration":false}),
         );
         run.settle_spent_inspiration();
-        assert!(run.spent_inspiration.is_empty(), "the sheet has it now");
+        assert!(
+            run.fight.spent_inspiration.is_empty(),
+            "the sheet has it now"
+        );
     }
 
     fn log_has(run: &Run, words: &str) -> bool {

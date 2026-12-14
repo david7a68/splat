@@ -69,6 +69,7 @@ impl Fight {
             dm_steps: 0,
             revision: crate::design::memo::Revised::new(0),
             syncs: BTreeMap::new(),
+            spent_inspiration: BTreeSet::new(),
             sync_shadows: BTreeMap::new(),
             undo_refused: None,
             undo_stopped: false,
@@ -1410,20 +1411,53 @@ impl Fight {
         }
         self.dm_steps += 1;
     }
+}
+
+pub(super) enum InspirationMove {
+    Open(BTreeSet<String>),
+    Spend(usize),
+    Confirmed(usize),
+}
+
+impl Fight {
+    pub(super) fn inspiration_step(&mut self, change: InspirationMove) -> bool {
+        Self::update_spent_inspiration(&mut self.spent_inspiration, &self.state, change)
+    }
+
+    /// Borrow only the set and roster so a sync can confirm a spend during its pass.
+    /// A sheet read and a sync reply clear the same key. Opening is not an edit.
+    fn update_spent_inspiration(
+        spent_inspiration: &mut BTreeSet<String>,
+        state: &State,
+        change: InspirationMove,
+    ) -> bool {
+        match change {
+            InspirationMove::Open(saved) => {
+                *spent_inspiration = saved;
+                false
+            }
+            InspirationMove::Spend(row) => {
+                spent_inspiration.insert(state.participants[row].key.clone())
+            }
+            InspirationMove::Confirmed(row) => {
+                spent_inspiration.remove(&state.participants[row].key)
+            }
+        }
+    }
 
     /// Send what the run spent to each synced sheet that can take it now. The run remembers
     /// a spend, and saves it with the run, until D&D Beyond confirms that the sheet shows
     /// none: a value that waits to be sent, or cannot be sent, is not a confirmation.
-    pub(super) fn settle_spent_inspiration(&mut self, pending: &mut BTreeSet<String>) -> bool {
-        if pending.is_empty() {
+    pub(super) fn settle_spent_inspiration(&mut self) -> bool {
+        if self.spent_inspiration.is_empty() {
             return false;
         }
-        let mut spent = false;
-        for (row, sync) in &mut self.syncs {
-            let Some(p) = self.state.participants.get(*row) else {
+        let mut changed = false;
+        for (&row, sync) in &mut self.syncs {
+            let Some(p) = self.state.participants.get(row) else {
                 continue;
             };
-            if !pending.contains(&p.key) {
+            if !self.spent_inspiration.contains(&p.key) {
                 continue;
             }
             let has = |groups: &BTreeMap<String, serde_json::Value>| {
@@ -1437,11 +1471,14 @@ impl Fight {
                 sync.set_group("inspiration", serde_json::json!({"inspiration": false}));
             }
             if sync.confirmed().and_then(has) == Some(false) && has(sync.values()) != Some(true) {
-                pending.remove(&p.key);
-                spent = true;
+                changed |= Self::update_spent_inspiration(
+                    &mut self.spent_inspiration,
+                    &self.state,
+                    InspirationMove::Confirmed(row),
+                );
             }
         }
-        spent
+        changed
     }
 
     pub(super) fn apply_party_sync(&mut self, plan: PartySync, simulated: bool) {
