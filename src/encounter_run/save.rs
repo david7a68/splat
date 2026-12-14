@@ -4,7 +4,12 @@ use crate::design::results::{Cause, FailedAct, File, Folder, Recovery, Refusal, 
 use splat_campaign::file_batch::{self, Written};
 
 #[derive(Clone)]
-pub(super) struct Saving(Save);
+pub(super) struct Saving {
+    state: Save,
+    // The file beside this run still needs comparison, even during a replacement.
+    // Keep its name until this destination is written or the run takes a new file.
+    displaced: Option<Arc<DisplacedFile>>,
+}
 
 /// A refused step may have started from clean memory. A later edit still needs a save
 /// even while an outside change blocks polling.
@@ -12,18 +17,9 @@ pub(super) struct Saving(Save);
 enum Save {
     Saved,
     Dirty,
-    Unconfirmed {
-        pending: bool,
-        warning: String,
-    },
-    Failed(Refusal),
-    Conflict {
-        pending: bool,
-    },
-    RestoreFailed {
-        pending: bool,
-        displaced: Arc<DisplacedFile>,
-    },
+    Unconfirmed { pending: bool, warning: String },
+    Failed(WriteFault),
+    Conflict { pending: bool, fault: WriteFault },
 }
 
 pub(super) enum SaveMove {
@@ -73,14 +69,11 @@ pub(super) enum WriteFault {
 
 impl WriteFault {
     /// One diagnosis for the file, with the act that the DM tried on each surface.
-    fn refusal(&self, act: FailedAct) -> Refusal {
+    fn refusal(&self, act: FailedAct, displaced: Option<&DisplacedFile>) -> Refusal {
         let (cause, step, detail) = match self {
-            Self::Changed => (Cause::Changed(File::RunFile), Step::KeepRun, None),
-            Self::NotRestored(file) => (
-                Cause::Changed(File::RunFile),
-                Step::KeepRun,
-                Some(file.words()),
-            ),
+            Self::Changed | Self::NotRestored(_) => {
+                (Cause::Changed(File::RunFile), Step::KeepRun, None)
+            }
             Self::FolderGone(root) => (
                 Cause::FolderGone(Folder::Runs),
                 Step::PutFolderBack(Folder::Runs),
@@ -95,44 +88,46 @@ impl WriteFault {
                 Some(words.clone()),
             ),
         };
-        let refusal = Refusal::new(act, cause, Recovery::First(step));
-        match detail.and_then(view::outside_words) {
-            Some(words) => refusal.with_file_detail(words),
-            None => refusal,
+        let mut refusal = Refusal::new(act, cause, Recovery::First(step));
+        if let Some(words) = detail.and_then(view::outside_words) {
+            refusal = refusal.with_file_detail(words);
         }
+        if let Some(file) = displaced.and_then(|file| view::outside_words(file.words())) {
+            refusal = refusal.with_file_detail(file);
+        }
+        refusal
     }
 }
 
 impl Saving {
     pub(super) fn new() -> Self {
-        Self(Save::Dirty)
+        Self {
+            state: Save::Dirty,
+            displaced: None,
+        }
     }
 
     pub(super) fn pending(&self) -> bool {
-        match &self.0 {
+        match &self.state {
             Save::Saved => false,
             Save::Dirty | Save::Failed(_) => true,
-            Save::Unconfirmed { pending, .. }
-            | Save::Conflict { pending }
-            | Save::RestoreFailed { pending, .. } => *pending,
+            Save::Unconfirmed { pending, .. } | Save::Conflict { pending, .. } => *pending,
         }
     }
 
     pub(super) fn blocked(&self) -> bool {
-        matches!(self.0, Save::Conflict { .. } | Save::RestoreFailed { .. })
+        matches!(self.state, Save::Conflict { .. })
     }
 
     pub(super) fn not_saved(&self) -> bool {
-        self.blocked() || matches!(self.0, Save::Failed(_))
+        self.blocked() || matches!(self.state, Save::Failed(_))
     }
 
     pub(super) fn problem(&self) -> Option<Refusal> {
-        match &self.0 {
-            Save::Conflict { .. } => Some(WriteFault::Changed.refusal(FailedAct::SaveRun)),
-            Save::RestoreFailed { displaced, .. } => {
-                Some(WriteFault::NotRestored(displaced.clone()).refusal(FailedAct::SaveRun))
+        match &self.state {
+            Save::Conflict { fault, .. } | Save::Failed(fault) => {
+                Some(fault.refusal(FailedAct::SaveRun, self.displaced.as_deref()))
             }
-            Save::Failed(reason) => Some(reason.clone()),
             _ => None,
         }
     }
@@ -153,14 +148,15 @@ impl Fight {
                 );
             }
         };
-        self.saving.0 = match change {
+        self.saving.state = match change {
             SaveMove::Open(storage) => {
                 let saved = storage.baseline().is_some();
                 self.storage = Some(storage);
+                self.saving.displaced = None;
                 self.plan_join = None;
                 if saved { Saved } else { Dirty }
             }
-            SaveMove::Dismiss => match self.saving.0 {
+            SaveMove::Dismiss => match self.saving.state {
                 Unconfirmed { .. } | Failed(_) => {
                     if pending {
                         Dirty
@@ -170,11 +166,9 @@ impl Fight {
                 }
                 _ => return,
             },
-            SaveMove::Edit => match &mut self.saving.0 {
+            SaveMove::Edit => match &mut self.saving.state {
                 Saved => Dirty,
-                Unconfirmed { pending, .. }
-                | Conflict { pending }
-                | RestoreFailed { pending, .. } => {
+                Unconfirmed { pending, .. } | Conflict { pending, .. } => {
                     *pending = true;
                     return;
                 }
@@ -182,21 +176,18 @@ impl Fight {
             },
             SaveMove::Replace(bytes) => {
                 baseline(bytes);
-                if let RestoreFailed { pending, .. } = &mut self.saving.0 {
-                    *pending = true;
-                    return;
-                }
                 self.undo_refused = None;
                 Dirty
             }
             SaveMove::Copy => {
                 baseline(None);
+                self.saving.displaced = None;
                 self.undo_refused = None;
                 Dirty
             }
             SaveMove::Written { receipt, pending } => {
                 baseline(Some(receipt.bytes));
-                if self.saving.blocked() {
+                if self.saving.displaced.take().is_some() || self.saving.blocked() {
                     self.undo_refused = None;
                 }
                 match receipt.warning {
@@ -205,19 +196,34 @@ impl Fight {
                     None => Saved,
                 }
             }
-            SaveMove::Refused(fault) => match fault {
-                WriteFault::NotRestored(displaced) => RestoreFailed { pending, displaced },
-                _ if self.saving.blocked() => return,
-                WriteFault::Changed => Conflict { pending },
-                _ if pending => Failed(fault.refusal(FailedAct::SaveRun)),
-                _ => return,
-            },
+            SaveMove::Refused(fault) => {
+                // The latest refusal explains this attempt. Only the file check decides
+                // whether polling stays blocked. Replace accepts a new baseline first.
+                let fault = match fault {
+                    WriteFault::NotRestored(file) => {
+                        self.saving.displaced = Some(file);
+                        WriteFault::Changed
+                    }
+                    other => other,
+                };
+                if self.saving.blocked() || matches!(fault, WriteFault::Changed) {
+                    Conflict { pending, fault }
+                } else if pending {
+                    Failed(fault)
+                } else {
+                    return;
+                }
+            }
             SaveMove::Rollback(before, bytes) => {
                 baseline(bytes.map(Bytes::Kept));
-                before.0
+                self.saving = before;
+                return;
             }
             #[cfg(any(test, feature = "test-support"))]
-            SaveMove::Fixture(true) => Conflict { pending },
+            SaveMove::Fixture(true) => Conflict {
+                pending,
+                fault: WriteFault::Changed,
+            },
             #[cfg(any(test, feature = "test-support"))]
             SaveMove::Fixture(false) => {
                 if pending {
@@ -256,8 +262,12 @@ impl Fight {
                     WriteFault::Failed(splat_content::file_fault::on_make_folder(parent)(e))
                 })?;
                 let path = &storage.path;
-                let result =
-                    file_batch::write(path, storage.baseline().map(|bytes| &**bytes), &bytes);
+                let write =
+                    || file_batch::write(path, storage.baseline().map(|bytes| &**bytes), &bytes);
+                #[cfg(test)]
+                let result = self.next_write.take().unwrap_or_else(write);
+                #[cfg(not(test))]
+                let result = write();
                 let warning = Self::check_write(path, result)?;
                 Ok(Receipt { bytes, warning })
             })
@@ -288,20 +298,19 @@ impl Fight {
 
     pub(super) fn refuse_write(&mut self, act: FailedAct, fault: WriteFault) -> Refusal {
         self.save_step(SaveMove::Refused(fault.clone()));
-        let mut refusal = fault.refusal(act);
-        if let Save::RestoreFailed { displaced, .. } = &self.saving.0
-            && !matches!(fault, WriteFault::NotRestored(_))
-        {
-            let detail = displaced.words();
-            if let Some(words) = view::outside_words(detail) {
-                refusal = refusal.with_file_detail(words);
-            }
-        }
-        refusal
+        fault.refusal(act, self.saving.displaced.as_deref())
     }
 }
 
 impl Run {
+    #[cfg(test)]
+    pub(crate) fn fail_next_restore(&mut self) {
+        self.fight.next_write = Some(Written::NotRestored {
+            kept: self.path().unwrap().with_file_name("displaced.json"),
+            error: std::io::Error::other("restore failed"),
+        });
+    }
+
     /// The file's diagnosis, also used when the footer is behind a close dialog.
     pub fn save_problem(&self) -> Option<String> {
         self.fight
@@ -311,7 +320,7 @@ impl Run {
     }
 
     pub(super) fn folder_warning(&self) -> Option<&str> {
-        match &self.fight.saving.0 {
+        match &self.fight.saving.state {
             Save::Unconfirmed { warning, .. } => Some(warning),
             _ => None,
         }

@@ -949,7 +949,7 @@ const _: () = assert!(std::mem::size_of::<Refusal>() == std::mem::size_of::<usiz
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Parts {
-    file_detail: Option<Sentence>,
+    file_detail: Vec<Sentence>,
     act: FailedAct,
     cause: Cause,
     recovery: Recovery,
@@ -958,7 +958,7 @@ struct Parts {
 impl Refusal {
     pub fn new(act: FailedAct, cause: Cause, recovery: Recovery) -> Self {
         Self(Box::new(Parts {
-            file_detail: None,
+            file_detail: Vec::new(),
             act,
             cause,
             recovery,
@@ -967,10 +967,16 @@ impl Refusal {
 
     /// Keep the system's explanation and any recovery path with the typed refusal.
     pub fn with_file_detail(mut self, words: Sentence) -> Self {
-        self.0.file_detail = Some(match self.0.file_detail {
-            Some(detail) => detail.then(words),
-            None => words,
-        });
+        self.0.file_detail.push(words);
+        self
+    }
+
+    /// When two different attempts name the same recovery file, say where it
+    /// is once. The other attempt still has its own cause and next step.
+    pub fn without_shared_file_detail(mut self, shown: &Self) -> Self {
+        self.0
+            .file_detail
+            .retain(|part| !shown.0.file_detail.contains(part));
         self
     }
 
@@ -979,7 +985,7 @@ impl Refusal {
     /// the act. Its uses are counted (`design::results::STAGED`).
     pub fn at_limit(act: FailedAct, limit: Limit) -> Self {
         Self(Box::new(Parts {
-            file_detail: None,
+            file_detail: Vec::new(),
             act,
             cause: Cause::AtLimit(limit),
             recovery: Recovery::AtLimit(AtLimit(())),
@@ -1171,7 +1177,9 @@ impl Refusal {
         let cause = self
             .0
             .file_detail
-            .clone()
+            .iter()
+            .cloned()
+            .reduce(Sentence::then)
             .unwrap_or_else(|| self.0.cause.words());
         let next = match &self.0.recovery {
             Recovery::ResizeTile => crate::sentence!("Resize the tile in Arrange."),

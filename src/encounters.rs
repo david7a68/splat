@@ -4908,12 +4908,7 @@ impl Encounters {
             OpenFight::Going => Err(BLOCKED_BY_RUN.to_owned()),
             OpenFight::Ended => {
                 let run = self.run.as_mut().expect("an open run");
-                if !run.close_run() {
-                    return Err(run
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| BLOCKED_BY_RUN.to_owned()));
-                }
+                run.try_close_run()?;
                 self.close_shown_run(active);
                 Ok(())
             }
@@ -11527,6 +11522,32 @@ mod tests {
         let saved: serde_json::Value =
             serde_json::from_slice(&fs::read(run.path().unwrap()).unwrap()).unwrap();
         assert_eq!(saved["state"]["participants"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn opening_another_fight_reports_the_ended_fights_close_failure() {
+        let (_dir, campaign) = temp_campaign(campaign);
+        let (first, _) = paused_run(&campaign, "Ford");
+        let (next, _) = paused_run(&campaign, "Bridge");
+        let mut editor = Encounters {
+            active: Some(campaign.clone()),
+            ..Default::default()
+        };
+        editor.open_saved_run(&first, &campaign);
+        let run = editor.run_mut().unwrap();
+        run.apply(crate::encounter_run::Command::End("Won".into()))
+            .unwrap();
+        run.error = Some("Earlier command".into());
+        run.fail_next_restore();
+        editor.open_saved_run(&next, &campaign);
+        let words = editor.error_text().unwrap();
+        assert!(
+            words.contains(first.file_name().unwrap().to_str().unwrap())
+                && words.contains("displaced.json")
+                && words.contains("Compare the two files.")
+                && editor.run().unwrap().ended(),
+            "ended fight close failure: {words}"
+        );
     }
 
     #[test]

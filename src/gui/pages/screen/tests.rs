@@ -2344,17 +2344,21 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             let run = root.app.encounters.run_mut().expect("the run");
             run.apply(crate::encounter_run::Command::Initiative(0, Some(3)))
                 .expect("an initiative");
-            run.save().expect("the sync was undone");
         });
         assert!(
             !painted(&mut shell).contains(&added),
             "a later step in the run ends the add's line"
         );
         assert!(
-            !painted(&mut shell).contains(refusal),
+            !painted(&mut shell).contains(refusal)
+                && shell.read_app(|app| app.encounters.run().unwrap().undo_refused().is_none()),
             "a later step in the run ends the Undo refusal"
         );
-        shell.update_and_notify(|root| root.app.encounters.run_mut().expect("the run").undo());
+        shell.update_and_notify(|root| {
+            let run = root.app.encounters.run_mut().expect("the run");
+            run.save().expect("the sync was undone");
+            run.undo();
+        });
         assert!(
             !painted(&mut shell).contains(&added),
             "the later step's save ended the add's line for good"

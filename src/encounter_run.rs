@@ -597,6 +597,8 @@ struct Fight {
     initiative: Initiative,
     storage: Option<Storage>,
     saving: Saving,
+    #[cfg(test)]
+    next_write: Option<splat_campaign::file_batch::Written<()>>,
     state: State,
     /// The Undo steps, oldest first, each whole (`UndoStep`). A step joins or leaves only by
     /// `push_step`, `take_back` (with the step its push dropped), a sheet's update and the open.
@@ -7532,6 +7534,78 @@ mod tests {
         let path = run.path().unwrap().to_path_buf();
         (run, path, campaign)
     }
+    fn fight_with_displaced_file(dir: &Path) -> (Run, PathBuf) {
+        let (mut run, path, _) = saved_fight(dir);
+        run.fail_next_restore();
+        run.play(Command::Damage(0, 1));
+        run.save().unwrap_err();
+        (run, path)
+    }
+
+    fn footer_words(run: &Run) -> String {
+        let frame = crate::design::outcome::PaneFrame::new();
+        run.run_messages(&frame, false)
+            .into_plain()
+            .iter()
+            .map(|line| line.words.clone())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn replace_after_a_failed_restore_retries_the_new_baseline() {
+        use splat_campaign::file_batch::{Refusal, fail_read};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut run, path) = fight_with_displaced_file(dir.path());
+        fs::write(&path, b"the bytes approved for replacement").unwrap();
+        // Replace reads the file first. Only the subsequent conditional write fails.
+        fail_read(Some(&path));
+        run.press_message(view::RunPress::Replace);
+        fail_read(None);
+        let refusal = Refusal::Unreadable(std::io::ErrorKind::PermissionDenied.into()).words(&path);
+        let footer = footer_words(&run);
+        let retry = run.needs_save() && !run.has_disk_conflict();
+        run.autosave();
+        assert!(
+            retry
+                && footer.contains(&refusal)
+                && footer.matches("displaced.json").count() == 1
+                && !run.needs_save()
+                && run.save_problem().is_none()
+                && run.is_held_in(&fs::read(&path).unwrap()),
+            "replacement failure and retry: {footer}"
+        );
+    }
+
+    #[test]
+    fn undo_after_a_failed_restore_names_the_displaced_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut run, _) = fight_with_displaced_file(dir.path());
+        run.guard_campaign(&dir.path().join("missing"));
+        run.undo();
+        let footer = footer_words(&run);
+        assert!(
+            footer.contains("Nothing was undone")
+                && footer.contains("folder is gone")
+                && footer.matches("displaced.json").count() == 1
+                && footer.matches("Compare the two files.").count() == 1,
+            "one displaced file explanation: {footer}"
+        );
+
+        // The folder comes back. A later save checks different bytes while the
+        // earlier Undo answer still belongs to its step.
+        run.guard_campaign(dir.path());
+        fs::write(run.path().unwrap(), b"another change").unwrap();
+        run.save().unwrap_err();
+        let later = footer_words(&run);
+        assert!(
+            later.contains("Nothing was undone")
+                && later.contains("folder is gone")
+                && later.matches("Compare the two files.").count() == 1,
+            "different attempts share the displaced file: {later}"
+        );
+    }
+
     #[test]
     fn a_failed_restore_names_both_files_even_after_another_refusal() {
         use splat_campaign::file_batch::Written;
@@ -7555,14 +7629,7 @@ mod tests {
         let Err(JoinRefused::Typed(tile)) = run.join_from_plan(guard_group("Reserve", 1)) else {
             panic!("the outside change refuses the addition");
         };
-        let frame = crate::design::outcome::PaneFrame::new();
-        let footer = run
-            .run_messages(&frame, false)
-            .into_plain()
-            .iter()
-            .map(|line| line.words.clone())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let footer = footer_words(&run);
         let answers = [
             first.words().to_string(),
             run.save_problem().unwrap(),

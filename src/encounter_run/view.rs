@@ -1073,7 +1073,8 @@ impl Run {
         {
             messages.kept(shown.outcome(frame, |_| Said::new(words).into()));
         }
-        let problem = self.fight.saving.problem().map(|fault| fault.reason());
+        let file_fault = self.fight.saving.problem();
+        let problem = file_fault.as_ref().map(|fault| fault.reason());
         let same = self
             .undo_refused()
             .filter(|refusal| problem.as_ref() == Some(&refusal.reason()));
@@ -1159,12 +1160,17 @@ impl Run {
         // until its attempt ends. A changed file also stops saving, so it stands beside that
         // fault, whose choices are its next step.
         if !(disk && same_refusal)
-            && let Some(refusal) = self.undo_refusal_message()
+            && let Some(mut refusal) = self.undo_refused().cloned()
         {
-            messages.outcome(refusal.choice(Choice::new(
-                MessageChoice::Dismiss(Lost::Nothing),
-                RunPress::DismissRefusal,
-            )));
+            if !same_refusal && let Some(shown) = &file_fault {
+                refusal = refusal.without_shared_file_detail(shown);
+            }
+            messages.outcome(
+                FaultMessage::new(&RunFault::Refused(refusal)).choice(Choice::new(
+                    MessageChoice::Dismiss(Lost::Nothing),
+                    RunPress::DismissRefusal,
+                )),
+            );
         }
         // Said once: the Log keeps the line, and the next save leaves the steps out.
         if !disk && self.fight.undo_unread {
@@ -1485,25 +1491,27 @@ impl Run {
     }
 
     pub fn close_run(&mut self) -> bool {
+        self.try_close_run().is_ok()
+    }
+
+    /// A caller opening another fight needs this attempt's answer even while the
+    /// run still has a command error of its own.
+    pub(crate) fn try_close_run(&mut self) -> Result<(), String> {
         if let Some(reason) = self.close_block() {
             self.error = Some(reason.to_owned());
-            return false;
+            return Err(reason.to_owned());
         }
         self.mark_closed();
-        match self.save() {
-            Ok(()) => {
-                if self.closing() {
-                    self.dismiss_dialog();
-                }
-                true
+        if let Err(error) = self.save() {
+            if self.fight.storage.is_none() {
+                self.error = Some(error.clone());
             }
-            Err(error) => {
-                if self.save_problem().is_none() && self.folder_warning().is_none() {
-                    self.error = Some(error);
-                }
-                false
-            }
+            return Err(error);
         }
+        if self.closing() {
+            self.dismiss_dialog();
+        }
+        Ok(())
     }
 
     pub fn toggle_party_sync(&mut self) {
