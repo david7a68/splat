@@ -2936,7 +2936,6 @@ impl Run {
             self.page.selected = current;
         }
         self.page.scroll_to_selected = true;
-        self.dock.amount.clear();
         self.clear_targets();
         self.dock.step(rolling::Move::Turn);
     }
@@ -11908,7 +11907,12 @@ mod tests {
         assert!(!copied_lines.contains(&"Silver comb"), "{copied_lines:?}");
         assert_eq!(run.fight.state.loot[&loot::place("encounter", 1)].len(), 2);
         // The other line on the same table has no result of its own yet.
-        assert!(!run.fight.state.loot.contains_key(&loot::place("encounter", 2)));
+        assert!(
+            !run.fight
+                .state
+                .loot
+                .contains_key(&loot::place("encounter", 2))
+        );
         assert_eq!(run.unrolled(&holders).ready.len(), 1);
         assert!(
             run.loot_markdown(&holders)
@@ -12738,7 +12742,7 @@ mod tests {
         edit.handle(&mut copy, view::InitiativeEvent::Blur);
         copy.edit_correct_total(1, "18");
         copy.submit_correct_total(1);
-        assert_eq!(copy.state.participants[1].initiative, Some(18));
+        assert_eq!(copy.state().participants[1].initiative, Some(18));
         assert_eq!(
             copy.total_draft(1),
             None,

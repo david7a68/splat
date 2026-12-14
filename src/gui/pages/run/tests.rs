@@ -527,6 +527,7 @@ fn encounter_run_live() {
     );
     shell.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
+        let revision = run.revision().revision();
         let cultist = run
             .fixture_state()
             .participants
@@ -536,6 +537,11 @@ fn encounter_run_live() {
         let entry = std::sync::Arc::make_mut(&mut cultist.definition);
         entry.fields.get_mut("splat_creature").unwrap()["senses_text"] =
             "Darkvision 60 ft., Passive Perception 17".into();
+        assert_ne!(
+            run.revision().revision(),
+            revision,
+            "a changed participant invalidates the roster"
+        );
     });
     let accessible = row_words(&mut shell, "Ember Cultist · Blue");
     assert!(accessible.contains("Passive Perception 17"), "{accessible}");
@@ -786,7 +792,10 @@ fn encounter_run_small() {
 fn encounter_run_setup() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     start(&mut shell, "Encounters/Shrine of Cinders.md");
-    assert_eq!(shell.read_run(|run| run.state().phase.clone()), Phase::Setup);
+    assert_eq!(
+        shell.read_run(|run| run.state().phase.clone()),
+        Phase::Setup
+    );
     shell.expect_bounds("View encounters", "leave setup without closing it");
     shell.capture("encounter-run__12-run-setup__1200x800");
     let reason = shell.read_run(|run| run.setup_blocked());

@@ -83,7 +83,12 @@ impl Fight {
 
 impl Fight {
     /// The step joins the Undo steps (`keep_step`, and Redo's own put-back).
-    pub(super) fn push_step(&mut self, before: State, (label, target): Named, from_sheet: bool) -> u64 {
+    pub(super) fn push_step(
+        &mut self,
+        before: State,
+        (label, target): Named,
+        from_sheet: bool,
+    ) -> u64 {
         // The file holds the run from before the step only while no change waits to be saved.
         let file = match self.storage.as_ref().and_then(Storage::baseline) {
             Some(bytes) if !self.dirty => Before::Exact(bytes.clone()),

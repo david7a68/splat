@@ -399,17 +399,16 @@ impl Dock {
                 self.hit_offer = None;
             }
             Move::Finish | Move::Turn => {
-                // Results stay on the rows after Apply. Only typed words can follow a new turn.
+                // A turn spends the whole dock. Apply keeps the results on the rows.
                 self.action = Action::Idle;
                 self.saves.clear();
                 self.hit_offer = None;
+                self.amount.clear();
+                self.amount_source = AmountSource::Action;
                 if matches!(change, Move::Turn) {
                     self.reroll = None;
                     self.badges.clear();
-                }
-                if matches!(change, Move::Finish) || self.amount_source != AmountSource::Typed {
-                    self.amount.clear();
-                    self.amount_source = AmountSource::Action;
+                    self.amount_refused = None;
                 }
             }
         }
@@ -1021,7 +1020,7 @@ impl Run {
     pub fn row_menu(&self, index: usize) -> RowMenu {
         let row = self.shown_row(index);
         let bind = |(words, choice)| (words, RowAction { row, choice });
-        if let Some(asking) = self.asking.as_ref().filter(|asking| asking.row == index) {
+        if let Some(asking) = self.asking().filter(|asking| asking.row == index) {
             let choices = asking
                 .choices
                 .iter()
@@ -2416,12 +2415,6 @@ mod tests {
                 amount_source: AmountSource::Action,
                 ..idle.clone()
             };
-            let turn = Dock {
-                amount: filled.amount.clone(),
-                amount_source: AmountSource::Typed,
-                amount_refused: filled.amount_refused.clone(),
-                ..Dock::default()
-            };
             for (change, expected, result) in [
                 (Move::Arm(fresh.clone()), arm, false),
                 (
@@ -2450,7 +2443,7 @@ mod tests {
                 ),
                 (Move::Disarm, idle, false),
                 (Move::Finish, finish, false),
-                (Move::Turn, turn, false),
+                (Move::Turn, Dock::default(), false),
             ] {
                 let mut dock = Dock {
                     action: start.clone(),
@@ -3752,14 +3745,6 @@ mod tests {
         assert!(
             run.amount().is_empty(),
             "rolled damage cannot follow the new turn"
-        );
-        run.edit_amount("9".into());
-        run.dock.amount_refused = Some(("9".into(), "Refused".into()));
-        run.run_command(Command::Next);
-        assert_eq!(
-            (run.amount(), run.amount_refusal()),
-            ("9", Some("Refused")),
-            "a typed amount and its reason can follow the new turn"
         );
         assert!(run.armed().is_none());
         assert!((0..3).all(|row| run.row_badge(row).is_none()));

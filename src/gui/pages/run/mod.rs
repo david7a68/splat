@@ -207,12 +207,10 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         run.autosave();
         // A question opens its row's menu once; when that menu closes (Escape, a press outside,
         // another menu) the question is cancelled.
-        let asked = run.asking()
-            .map(|asking| asking.row)
-            .and_then(|row| {
-                let key = run.state().participants.get(row)?.key.clone();
-                Some(roster::row_menu_id(&key))
-            });
+        let asked = run.asking().map(|asking| asking.row).and_then(|row| {
+            let key = run.state().participants.get(row)?.key.clone();
+            Some(roster::row_menu_id(&key))
+        });
         if let Some(id) = asked {
             if run.take_ask_menu() {
                 kit::menu::open_popup(id, window, cx);
