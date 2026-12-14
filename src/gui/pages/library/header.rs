@@ -40,15 +40,14 @@ pub(super) fn render(
                 .into_any_element(),
         );
     }
-    actions.push(
-        kit::Button::quiet("library-reload", "Reload from disk")
-            .icon(icons::REFRESH)
-            .blocked(header.packages_blocked.clone())
-            .on_click(kit::clicked(cx, |root| {
-                let ctx = root.ctx.clone();
-                root.app.library.reload(&ctx, &root.app.campaigns);
-            }))
-            .into_any_element(),
+    let reload = kit::title::Reload::new(
+        "library-reload",
+        "Read entries and packages from disk again",
+        header.packages_blocked.clone(),
+        kit::clicked(cx, |root| {
+            let ctx = root.ctx.clone();
+            root.app.library.reload(&ctx, &root.app.campaigns);
+        }),
     );
     actions.push(
         kit::Button::quiet("library-packages", "Manage packages…")
@@ -148,7 +147,12 @@ pub(super) fn render(
             .into_any_element(),
         );
     }
-    let mut column = kit::page_header("Library", header.context.map(Into::into), actions);
+    let mut column = kit::title::with_reload(
+        "Library",
+        header.context.map(Into::into),
+        actions,
+        Some(reload),
+    );
     if let Some(action) = header.no_campaign {
         column = column.child(
             kit::wrapping_row()

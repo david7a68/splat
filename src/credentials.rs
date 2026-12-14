@@ -4,7 +4,7 @@ use crate::processing::{Config, KeyService};
 #[path = "credentials/recording.rs"]
 mod recording;
 use crate::state_context::Waker;
-pub(crate) use recording::{Keyring, Stamp, UNBOUND};
+pub(crate) use recording::{Keyring, Listing, Stamp, UNBOUND, UnboundKey};
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -83,7 +83,7 @@ pub enum KeySlot {
 /// previous secret a new owner. Keep the secret out of Debug and serde.
 #[derive(Clone)]
 pub(crate) struct ProcessingKey {
-    pub service: KeyService,
+    service: KeyService,
     secret: Zeroizing<String>,
 }
 
@@ -93,6 +93,10 @@ impl ProcessingKey {
             service,
             secret: Zeroizing::new(secret.to_owned()),
         }
+    }
+
+    pub fn service(&self) -> &KeyService {
+        &self.service
     }
 
     pub fn for_service(&self, slot: KeySlot, config: &Config) -> Option<Zeroizing<String>> {

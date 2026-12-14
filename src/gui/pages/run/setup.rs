@@ -228,14 +228,8 @@ fn header(
         .child(div().flex_1().min_w_0().child(ready));
     // Use the same fitted labels as the live header. Move both history
     // buttons to the next line when the actions leave too little room.
-    let close = super::footer::close_button(run, "run-close", false, cx).line_start();
-    let add = kit::Button::quiet("run-add-to-fight", "Add to fight")
-        .icon(icons::ADD)
-        .name("Add to fight")
-        .hint("Add an encounter group or a creature (Ctrl+G)")
-        .density(Density::Read)
-        .selected(run.panel == Panel::Groups && !run.hide_panel)
-        .on_click(on_run(cx, |run| run.show_arrivals()));
+    let close = super::footer::close_button(run, cx);
+    let add = super::header::add_to_fight(run, true, cx);
     let add = if width >= px(theme::RUN_COMPACT.max_width) {
         add.key("Ctrl+G")
     } else {

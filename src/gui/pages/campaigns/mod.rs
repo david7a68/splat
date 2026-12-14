@@ -62,8 +62,8 @@ pub struct State {
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     match root.app.campaign_tab() {
         crate::CampaignTab::Packages => {
-            if let Some(active) = root.app.campaigns.active_campaign() {
-                packages::save_key(root, &active);
+            if root.app.campaigns.active_campaign().is_some() {
+                packages::save_key(root);
             }
         }
         crate::CampaignTab::RunSettings => {
@@ -118,7 +118,7 @@ pub(crate) fn render_packages(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, Option<kit::title::Reload>) {
     packages::render(root, window, cx)
 }
 

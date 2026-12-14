@@ -434,7 +434,7 @@ impl List {
                         .child(
                             kit::IconButton::new(
                                 self.id(&format!("reroll:{at}")),
-                                icons::REFRESH,
+                                icons::DICE,
                                 format!("Reroll result {}", at + 1),
                             )
                             .on_click(kit::clicked(cx, self.draw(Some(at)))),

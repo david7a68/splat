@@ -478,11 +478,23 @@ struct Reconcile {
     campaign: Option<Uuid>,
     checked_at: Option<Instant>,
     pending: Option<PendingCheck>,
+    latest: LastCheck,
+    /// Keep unticked choices through a failed check.
+    declined: BTreeSet<String>,
+}
+
+/// A failed check cannot leave an older list or sidebar count live.
+#[derive(Default)]
+enum LastCheck {
+    #[default]
+    Empty,
+    Failed(String),
+    Changes(Changes),
+}
+
+struct Changes {
     proposals: Vec<Proposal>,
     available: usize,
-    /// Proposals that the DM unticked.
-    declined: BTreeSet<String>,
-    error: Option<String>,
     /// The review's rows as last made (`view::review`), until the proposals or the ticks
     /// change: a redraw does not word them again.
     rows: Option<std::sync::Arc<view::ReviewRows>>,
@@ -924,6 +936,20 @@ impl design::outcome::Fault for ContentFault<'_> {
     }
 }
 
+/// A recovery can replace only the registration the DM saw. Its Undo keeps
+/// the original result ticket until the settings write succeeds.
+enum PackageChange {
+    Recover {
+        module: Module,
+        previous: Option<Module>,
+    },
+    Undo {
+        ticket: design::outcome::Ticket,
+        module: Module,
+        previous: Option<Module>,
+    },
+}
+
 #[derive(Default)]
 pub struct CampaignContent {
     /// The unavailable packages whose Technical details are open, by their reference.
@@ -943,8 +969,8 @@ pub struct CampaignContent {
     search: String,
     pub open_lookup: Option<Uuid>,
     pub open_run_settings: bool,
-    pub found_package: Option<Module>,
-    pub forget_package: Option<Uuid>,
+    package_change: Option<PackageChange>,
+    checked_registrations: Option<design::memo::Revision>,
     /// Issue #509: this frame wrote the open campaign's package choices (Save selections,
     /// Remove from this campaign, Undo of a removal). Campaign.md written again from Splat's copy,
     /// and its Undo, recover the file and reload this page only, as before.
@@ -973,7 +999,7 @@ pub struct CampaignContent {
 /// the footer's one ordering rule is that it comes first, before the kept results, which are
 /// older answers. A newer act
 /// ends or replaces it: a new result (`new_result!`), the next press of a package choice, another
-/// failure (`Self::fail`), the package found again (`package_restored`). A load of the page and a
+/// failure (`Self::fail`), the package found again (`apply_package_change`). A load of the page and a
 /// change of campaign (`forget_discards_of_other_campaigns`, also while the page is hidden) end
 /// it too. It shows only while its cause stands: a refused pick while its package is missing, a
 /// repair's failure while that repair still has it.
@@ -1488,14 +1514,63 @@ fn folder_words(path: &std::path::Path) -> String {
 }
 
 impl CampaignContent {
-    pub fn package_restored(&mut self, result: Result<(), String>) {
+    /// The write and its result settle together. Return the changed folder
+    /// so the other readers can follow the same registration change.
+    pub fn apply_package_change(
+        &mut self,
+        campaigns: &mut Campaigns,
+    ) -> Option<std::path::PathBuf> {
+        use design::outcome::ByTicket;
+        let result = match self.package_change.take()? {
+            PackageChange::Recover { module, previous } => {
+                campaigns
+                    .restore_module(module.clone(), previous.as_ref())
+                    .map(|()| {
+                        let path = module.path.clone();
+                        // Recovery in one campaign also replaces the registration in the others.
+                        for campaign in campaigns.all() {
+                            self.results.owner_changed(&PageOwner {
+                                campaign: campaign.id,
+                                kind: PageResult::Recovered(module.id),
+                            });
+                        }
+                        new_result!(self, Payload::Recovered { module, previous });
+                        path
+                    })
+            }
+            PackageChange::Undo {
+                ticket,
+                module,
+                previous,
+            } => {
+                let undo = self.results.undo_by(ticket, |_| {
+                    if let Some(previous) = previous {
+                        let path = previous.path.clone();
+                        campaigns.restore_module(previous, Some(&module))?;
+                        Ok(path)
+                    } else {
+                        campaigns.unregister_module(&module)?;
+                        Ok(module.path)
+                    }
+                });
+                match undo {
+                    Ok((_, path)) => Ok(path),
+                    Err(ByTicket::Failed(error)) => Err(error),
+                    Err(ByTicket::Gone) => return None,
+                }
+            }
+        };
         match result {
-            Ok(()) => {
+            Ok(path) => {
                 self.refresh_pending = true;
                 self.error = None;
                 self.answer = None;
+                Some(path)
             }
-            Err(error) => self.fail(Cause::Failed, error),
+            Err(error) => {
+                self.fail(Cause::Failed, error);
+                None
+            }
         }
     }
 
@@ -1605,6 +1680,17 @@ impl CampaignContent {
     /// Runs on every frame, on any page, so the sidebar can say when the DM has moves to review.
     /// Returns true at completion only. Failed and partial changes must keep the window open.
     pub fn tick(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> bool {
+        // Another page can replace a registration while this page is hidden.
+        let revision = campaigns.module_positions().revision();
+        if self.checked_registrations != Some(revision) {
+            self.checked_registrations = Some(revision);
+            for campaign in campaigns.all() {
+                end_results(&mut self.results, campaign.id, |payload| {
+                    matches!(payload, Payload::Recovered { module, .. }
+                        if campaigns.registered_module(module.id) != Some(module))
+                });
+            }
+        }
         let active = campaigns.active_campaign();
         let applied = self.finish_check(active.as_ref().map(|campaign| campaign.id));
         // Round 26: a campaign change ends the Undos of the campaign that was open, at the
@@ -1624,11 +1710,8 @@ impl CampaignContent {
     /// owner changes, whether or not a check is running.
     fn set_check_owner(&mut self, owner: Option<Uuid>) {
         if self.reconcile.campaign != owner {
-            self.reconcile.proposals.clear();
-            self.reconcile.available = 0;
+            self.reconcile.latest = LastCheck::Empty;
             self.reconcile.declined.clear();
-            self.reconcile.rows = None;
-            self.reconcile.error = None;
             self.reconcile.checked_at = None;
         }
         self.reconcile.campaign = owner;
@@ -1668,7 +1751,10 @@ impl CampaignContent {
     }
     /// Words for the sidebar, when the campaign package has something to review.
     pub fn review_detail(&self) -> Option<String> {
-        let count = self.reconcile.available;
+        let LastCheck::Changes(changes) = &self.reconcile.latest else {
+            return None;
+        };
+        let count = changes.available;
         (count > 0).then(|| design::count(count, "to review", "to review"))
     }
     /// The check (and its Apply) that `start_check` started, when it completes. It belongs to the
@@ -1694,22 +1780,28 @@ impl CampaignContent {
             return false;
         }
         self.reconcile.checked_at = Some(Instant::now());
-        self.reconcile.error = None;
-        match checked.proposals {
+        self.reconcile.latest = match checked.proposals {
+            Ok(proposals) if proposals.is_empty() => {
+                self.reconcile.declined.clear();
+                LastCheck::Empty
+            }
             Ok(proposals) => {
                 if !self.reconcile.declined.is_empty() {
                     let keys: BTreeSet<_> = proposals.iter().map(|p| &p.key).collect();
                     self.reconcile.declined.retain(|key| keys.contains(key));
                 }
-                self.reconcile.available = proposals
+                let available = proposals
                     .iter()
                     .filter(|item| item.blocked.is_none())
                     .count();
-                self.reconcile.proposals = proposals;
-                self.reconcile.rows = None;
+                LastCheck::Changes(Changes {
+                    proposals,
+                    available,
+                    rows: None,
+                })
             }
-            Err(error) => self.reconcile.error = Some(error),
-        }
+            Err(error) => LastCheck::Failed(error),
+        };
         let clean = match checked.change {
             // The report stays through the reload it asks for: a kept page result.
             FinishedAct::Applied(Ok(applied)) => {
@@ -1737,7 +1829,7 @@ impl CampaignContent {
             }
             FinishedAct::Review => false,
         };
-        clean && self.reconcile.error.is_none()
+        clean && !matches!(self.reconcile.latest, LastCheck::Failed(_))
     }
 
     /// An Apply's Undo is done (`Act::Undo`). Its outcome is one kept result, in the Apply's
@@ -1851,8 +1943,21 @@ impl CampaignContent {
             .as_ref()
             .is_some_and(|campaign| campaign.path == root)
         {
-            // A draft keeps the page from loading: what the notes use is read again alone.
-            self.uses.stale = true;
+            // Settings and package choices share one file. A change to that file
+            // needs a fresh baseline, even while an editor holds a draft. For an
+            // ordinary note change only refresh what the notes use.
+            if self.snapshot.as_ref().is_some_and(|snapshot| {
+                let doc = &snapshot.document;
+                note_path(root, &doc.path)
+                    .ok()
+                    .and_then(|path| fs::read(path).ok())
+                    .as_deref()
+                    != doc.baseline.as_deref().map(str::as_bytes)
+            }) {
+                self.refresh_pending = true;
+            } else {
+                self.uses.stale = true;
+            }
         }
     }
     /// Discarded work belongs to its campaign. Undo must not save it into another: a change of
@@ -2173,7 +2278,7 @@ impl CampaignContent {
                     messages.outcome(FaultMessage::new(&ContentFault::Error(error)));
                 }
             }
-            if let Some(error) = &self.reconcile.error {
+            if let LastCheck::Failed(error) = &self.reconcile.latest {
                 messages.outcome(FaultMessage::new(&ContentFault::Error(error)));
             }
         }
@@ -2212,8 +2317,8 @@ impl CampaignContent {
                 // A failed Undo keeps its result and its Undo; its failure is the footer's answer
                 // (`Messages::answer`), first in the footer.
                 let mut results = std::mem::take(&mut self.results);
-                let _ = results.undo_by(ticket, |kept| {
-                    self.undo_result(ctx, campaigns, &kept.payload)
+                let _ = results.undo_with_ticket(ticket, |kept, ticket| {
+                    self.undo_result(ctx, campaigns, &kept.payload, ticket)
                 });
                 self.results = results;
             }
@@ -2233,6 +2338,7 @@ impl CampaignContent {
         ctx: &StateContext,
         campaigns: &Campaigns,
         payload: &Payload,
+        ticket: design::outcome::Ticket,
     ) -> Result<(), ()> {
         match payload {
             Payload::CampaignWrite(write) => match write.undo() {
@@ -2243,11 +2349,13 @@ impl CampaignContent {
                 }
             },
             Payload::Recovered { module, previous } => {
-                if let Some(previous) = previous {
-                    self.found_package = Some(previous.clone());
-                } else {
-                    self.forget_package = Some(module.id);
-                }
+                // Keep the result until the settings write succeeds.
+                self.package_change = Some(PackageChange::Undo {
+                    ticket,
+                    module: module.clone(),
+                    previous: previous.clone(),
+                });
+                return Err(());
             }
             Payload::RepairDiscard { path, text, .. } => {
                 if let Some(repair) = self.repairs.iter_mut().find(|r| &r.path == path)
@@ -2691,23 +2799,10 @@ impl CampaignContent {
         };
         match found {
             Some(Ok(module)) => {
-                // A package's registration is one for every campaign: a recovery here ends
-                // another campaign's recovery of it, whose Undo would put back a registration
-                // this one replaced.
-                for campaign in campaigns.all() {
-                    self.results.owner_changed(&PageOwner {
-                        campaign: campaign.id,
-                        kind: PageResult::Recovered(module.id),
-                    });
-                }
-                new_result!(
-                    self,
-                    Payload::Recovered {
-                        module: module.clone(),
-                        previous: registered.clone(),
-                    }
-                );
-                self.found_package = Some(module);
+                self.package_change = Some(PackageChange::Recover {
+                    module,
+                    previous: registered,
+                });
             }
             Some(Err(words)) => {
                 self.answer = answer_in(

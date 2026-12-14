@@ -9,7 +9,7 @@ use super::super::picker::PickerRow;
 use gpui::{App, SharedString};
 use splat_content_ui::note_editor::LinkContext;
 use splat_content_ui::note_editor::history::BodyRevision;
-use splat_content_ui::npc_generator::Generated;
+use splat_content_ui::npc_generator::{Generated, OpenCard, Tables};
 use std::rc::Rc;
 
 /// A row of the picker: a note by its id and its FILE (its path in the campaign or in its
@@ -146,14 +146,14 @@ pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), String>>;
 #[derive(Clone)]
 pub struct NpcCard {
     pub(crate) id: uuid::Uuid,
-    pub(crate) draft: Rc<std::cell::RefCell<Generated>>,
+    pub(crate) draft: Rc<std::cell::RefCell<OpenCard<Generated>>>,
 }
 
 impl NpcCard {
     pub(crate) fn new(npc: Generated) -> Self {
         Self {
             id: crate::hermetic::new_uuid(),
-            draft: Rc::new(std::cell::RefCell::new(npc)),
+            draft: Rc::new(std::cell::RefCell::new(OpenCard::new(npc))),
         }
     }
 }
@@ -262,16 +262,8 @@ pub trait LinkSource: 'static {
     /// The indexed destination shown on a generated NPC card. Does no file I/O.
     fn npc_destination(&self, name: &str) -> Result<String, String>;
 
-    /// A new NPC from the campaign's tables, or why none was made.
-    fn roll_npc(&self) -> Result<Generated, String>;
-
-    /// One part of `npc` rolled again from the campaign's tables, the others kept; or why not
-    /// (the part stays).
-    fn reroll_npc_part(
-        &self,
-        npc: &mut Generated,
-        part: splat_content_ui::npc_generator::Part,
-    ) -> Result<(), String>;
+    /// The same campaign tables feed the initial roll and every reroll.
+    fn npc_tables(&self) -> Result<Tables, String>;
 }
 
 /// The rows a search shows: its best. More belong in Lookup; the list says how many it found.

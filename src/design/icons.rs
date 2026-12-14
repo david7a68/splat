@@ -5,8 +5,8 @@
 //! To add a glyph, look up its code point in the font (phosphoricons.com lists each glyph's
 //! name and code point) and add a constant here with the glyph's Phosphor name in its doc line.
 
-/// Phosphor `ARROW_CLOCKWISE`.
-pub const REFRESH: &str = "\u{E036}";
+/// Phosphor `ARROWS_CLOCKWISE`: read the latest state from disk or a service.
+pub const REFRESH: &str = "\u{E094}";
 /// Phosphor `ARROW_COUNTER_CLOCKWISE`.
 pub const UNDO: &str = "\u{E038}";
 /// Phosphor `ARROW_CLOCKWISE`: Redo, the way back of Undo's arrow.
@@ -59,6 +59,8 @@ pub const DRAG: &str = "\u{EAE2}";
 pub const EXPAND: &str = "\u{E1FE}";
 /// Phosphor `EYE_SLASH`.
 pub const ABSENT: &str = "\u{E224}";
+/// Phosphor `EYE`: keep the panel visible when navigating.
+pub const KEEP_OPEN: &str = phosphor::EYE;
 /// Phosphor `FEATHER`.
 pub const DRAFT: &str = "\u{E9C0}";
 /// Phosphor `FILE_TEXT`.

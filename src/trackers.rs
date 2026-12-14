@@ -303,10 +303,8 @@ pub(crate) struct Played {
 
 crate::design::results::result_scope!(Played, root: std::path::Path);
 
-/// The newest act of the played session, kept for its footer order: its owner, and the ids of
-/// its entries, which tell one act from another. Its words are worked out with the ledger
-/// (`Trackers::result`).
-pub(crate) struct NewestAct(Played, Vec<String>);
+/// Keep the entries as shown. An outside edit can keep their ids and change what Undo takes.
+pub(crate) struct NewestAct(Played, Arc<[Entry]>);
 
 impl crate::design::results::Kept for NewestAct {
     type Owner = Played;
@@ -340,7 +338,8 @@ impl crate::design::results::Owner for SetLine {
 /// A typed value's result: its line, and the entries its Undo takes out (the `set` and what it
 /// raised). It ends at its Undo, at the next entry on its line, and when the ledger no longer
 /// holds its entries (`set_holds`).
-pub(crate) struct SetKept(SetLine, Vec<Entry>);
+#[derive(Clone)]
+pub struct SetKept(SetLine, Arc<[Entry]>);
 
 impl crate::design::results::Kept for SetKept {
     type Owner = SetLine;
@@ -603,7 +602,7 @@ pub struct Trackers {
     /// First open notice by the change that raised it, for links on kept result lines.
     first_due: HashMap<String, NoticeRef>,
     /// The entries that `Undo` takes back now: worked out when the ledger or the session changes.
-    newest: Vec<Entry>,
+    newest: Arc<[Entry]>,
     /// The newest act's label and the result line's words, worked out with `newest`.
     pub(crate) result: Option<(String, Sentence)>,
     /// The newest act as a kept result, for the footer's order: recorded when `newest` changes,
@@ -816,7 +815,7 @@ impl Trackers {
         // The newest act's owner changes with it, also on a switch of the session played: a view
         // that keeps what it worked out by the revision works it out again.
         self.count_settle();
-        self.newest = undo_target(&self.ledger, self.played);
+        self.newest = undo_target(&self.ledger, self.played).into();
         self.result = (!self.newest.is_empty()).then(|| {
             (
                 label(&self.rules, &self.ledger, &self.newest),
@@ -829,7 +828,6 @@ impl Trackers {
         };
         // Only a new act records, which issues its order. Selecting a session or a campaign again
         // finds its act kept, with the order it had.
-        let act: Vec<String> = self.newest.iter().map(|entry| entry.id.clone()).collect();
         if self.result.is_none() {
             // Only a ledger as read can say the session has no act left; before the first read
             // (a campaign switched back) the kept act stays.
@@ -839,9 +837,9 @@ impl Trackers {
         } else if self
             .results
             .get(&owner)
-            .is_none_or(|shown| shown.value().1 != act)
+            .is_none_or(|shown| shown.value().1 != self.newest)
         {
-            self.results.record(NewestAct(owner, act));
+            self.results.record(NewestAct(owner, self.newest.clone()));
         }
     }
 
@@ -879,27 +877,29 @@ impl Trackers {
 
     /// `Undo` of a line's typed value: only while the ledger holds that value as written and
     /// nothing later on its line; else it writes nothing and says why.
-    pub(crate) fn undo_set(&mut self, line: &SetLine, from: &view::Asker) {
-        let Some(shown) = self.set_results.get(line) else {
+    fn undo_set(&mut self, SetKept(line, expected): SetKept, from: &view::Asker) {
+        // A different set on the same line may have replaced the one pressed before dispatch.
+        if self
+            .set_results
+            .get(&line)
+            .is_none_or(|shown| shown.value().1 != expected)
+        {
             return;
-        };
-        let (line, expected) = (shown.value().0.clone(), shown.value().1.clone());
+        }
         let today = self.today.clone();
         let failed = crate::design::results::FailedAct::NotUndone {
             act: named(&label(&self.rules, &self.ledger, &expected)),
         };
-        if let Err(Some(reason)) = self.commit(failed, |rules, ledger| {
+        self.commit_played(from, failed, |rules, ledger, _| {
             if !set_holds(ledger, &line, &expected) {
                 return Err(Refused::LedgerChanged);
             }
-            let op = Op::Remove(expected.clone());
+            let op = Op::Remove(expected.to_vec());
             if let Some(name) = orphaned(rules, &today, ledger, &ledger.apply(&op)?) {
                 return Err(Refused::DependsOn(name));
             }
             Ok(op)
-        }) {
-            self.reason = Some((from.from.clone(), reason));
-        }
+        });
     }
 
     /// The campaign and the session being played: the owner of the newest act's result.

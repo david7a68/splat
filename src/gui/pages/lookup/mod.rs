@@ -210,8 +210,7 @@ pub(super) fn press_step(
     cx: &mut Context<SplatRoot>,
 ) {
     if !root.modal_open(window, cx) {
-        if root.app.lookup.on_trackers()
-            || !root.app.lookup.reader.link_choices().is_empty()
+        if !root.app.lookup.can_return_to_tab()
             || !matches!(step, Step::Back)
             || !super::screen::return_to_tab(root, window, cx)
         {

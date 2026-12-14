@@ -1,17 +1,20 @@
 //! Campaign → Packages' reads and acts, free of any toolkit, for the GPUI tab
 //! (`src/gui/pages/campaigns/packages.rs`).
 use super::{
-    CampaignContent, Cause, ContentFault, ContentPress, MISSING_CAMPAIGN, PageResult, Payload,
-    end_results, manifest_mark, manifest_on_disk, missing_package, needed_by, package_count,
-    removal_of,
+    CampaignContent, Cause, ContentFault, ContentPress, LastCheck, MISSING_CAMPAIGN, PageResult,
+    Payload, end_results, manifest_mark, manifest_on_disk, missing_package, needed_by,
+    package_count, removal_of,
 };
 use crate::campaigns::Campaigns;
 use crate::content_workspace::{EntryRef, PackageSelection, Selection};
+use crate::design::memo::Revised;
 use crate::design::outcome::plain::PlainLine;
 use crate::design::save_row::{DraftOrigin, DraftState, Primary};
+use crate::design::text_draft::{DraftId, DraftKey};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
 use splat::character::campaign_package::Move;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// What the page can show now.
@@ -53,6 +56,7 @@ impl SaveBar {
 
 /// An invalid note in repair (`repair_section`): its message, and its editor while open.
 pub struct RepairRow {
+    pub key: DraftKey,
     pub path: String,
     /// The message's words (`ContentFault::Unreadable`): the file and, while closed, what is
     /// wrong.
@@ -119,7 +123,7 @@ pub enum Review {
     Applying,
     /// The changes, and `Apply N changes` with its refusal.
     List {
-        rows: std::sync::Arc<ReviewRows>,
+        rows: Arc<ReviewRows>,
         /// `Apply 1 change`, `Apply 2 changes`.
         apply: String,
         /// Why Apply cannot run now.
@@ -134,8 +138,9 @@ pub struct ReviewRows {
     /// Available changes come first. Show the rest under their own heading.
     pub available: usize,
     /// The keys of the ticked changes that can apply: what Apply sends, and what its label
-    /// counts (two rows can share a key).
-    pub chosen: std::collections::BTreeSet<String>,
+    /// counts (two rows can share a key). Each check or tick makes a new revision,
+    /// even when two checks return the same keys.
+    chosen: Revised<std::collections::BTreeSet<String>>,
 }
 
 /// One change to review, in words: what it is, and what Apply does with it. A move that an
@@ -174,7 +179,7 @@ thread_local! {
 
 /// One change the check found.
 pub struct ReviewRow {
-    pub key: String,
+    key: String,
     /// `Witch Bolt (spell): move to Player's Handbook`.
     pub words: String,
     pub name: String,
@@ -226,9 +231,6 @@ impl CampaignContent {
         let Some(active) = campaigns.active_campaign() else {
             return Ready::NoCampaign;
         };
-        if self.refresh_pending && !self.dirty() {
-            self.reload(ctx, campaigns, active.clone());
-        }
         if self
             .active
             .as_ref()
@@ -238,6 +240,12 @@ impl CampaignContent {
                 return Ready::PreviousUnsaved;
             }
             self.reload(ctx, campaigns, active.clone());
+        } else if self.refresh_pending {
+            if self.dirty() {
+                self.reload_with_drafts(ctx, campaigns, active.clone());
+            } else {
+                self.reload(ctx, campaigns, active.clone());
+            }
         }
         if self.loading() {
             self.take_load(campaigns, &active);
@@ -289,7 +297,11 @@ impl CampaignContent {
                 Some((error.clone(), None))
             }
         });
-        (error, self.reconcile.error.clone())
+        let check = match &self.reconcile.latest {
+            LastCheck::Failed(words) => Some(words.clone()),
+            _ => None,
+        };
+        (error, check)
     }
 
     /// The campaign folder is missing: `Create campaign folder`.
@@ -890,6 +902,7 @@ impl CampaignContent {
                     None => crate::design::outcome::fault_words(&fault).to_string(),
                 };
                 RepairRow {
+                    key: repair.draft.key(),
                     path: repair.path.clone(),
                     words,
                     state: open.then(|| Self::repair_state(repair)),
@@ -913,109 +926,98 @@ impl CampaignContent {
         state
     }
 
-    /// The repair's draft changed in its editor: Save's check runs again, a failed Save no
-    /// longer describes it, and its Discard result ends.
-    pub fn repair_edited(&mut self, active: &Campaign, path: &str) {
-        let checks = &mut self.repair_checks;
-        if let Some(repair) = self.repairs.iter_mut().find(|repair| repair.path == path) {
-            repair.draft_changed(active, checks);
-        }
-        self.end_repair_discard(active, path);
+    fn current_repair(repairs: &mut [super::Repair], key: DraftKey) -> Option<&mut super::Repair> {
+        repairs
+            .iter_mut()
+            .find(|row| row.draft.key() == key && row.dirty())
     }
 
-    /// The repair's editor gave new words (a UI that does not edit the draft in place).
-    pub fn edit_repair(&mut self, active: &Campaign, path: &str, words: &str) {
-        let Some(repair) = self.repairs.iter_mut().find(|repair| repair.path == path) else {
+    /// Typing follows one editor through successive revisions. A reload gives a new
+    /// draft its own identity, even if the same path needs repair again.
+    pub fn edit_repair(&mut self, id: DraftId, words: &str) {
+        let Some(active) = &self.active else {
+            return;
+        };
+        let Some(repair) = self
+            .repairs
+            .iter_mut()
+            .find(|row| row.draft.key().draft() == id)
+        else {
             return;
         };
         if repair.draft.as_str() == words {
             return;
         }
         let _ = repair.draft.replace(words);
-        self.repair_edited(active, path);
-    }
-
-    /// While a repair has changes, its Discard result has ended: one discard result per
-    /// repair, ended by its next edit or Discard only.
-    pub(super) fn end_repair_discard(&mut self, active: &Campaign, path: &str) {
-        if self
-            .repairs
-            .iter()
-            .any(|repair| repair.path == path && repair.dirty())
-        {
+        repair.draft_changed(active, &mut self.repair_checks);
+        if repair.dirty() {
             end_results(
                 &mut self.results,
                 active.id,
-                |payload| matches!(payload, Payload::RepairDiscard { path: p, .. } if p == path),
+                |payload| matches!(payload, Payload::RepairDiscard { path, .. } if *path == repair.path),
             );
         }
     }
 
-    /// The repair's `Discard`: its draft goes back to the file's text, with an Undo.
-    pub fn discard_repair(&mut self, active: &Campaign, path: &str) {
+    /// Save and Discard act only on the exact words their row showed.
+    pub fn discard_repair(&mut self, key: DraftKey) {
+        let Some(active) = &self.active else {
+            return;
+        };
+        let Some(repair) = Self::current_repair(&mut self.repairs, key) else {
+            return;
+        };
+        let path = repair.path.clone();
+        let text = repair.draft.replace(repair.baseline.as_str());
+        repair.draft_changed(active, &mut self.repair_checks);
         end_results(
             &mut self.results,
             active.id,
-            |payload| matches!(payload, Payload::RepairDiscard { path: p, .. } if p == path),
+            |payload| matches!(payload, Payload::RepairDiscard { path: p, .. } if *p == path),
         );
-        let Some(text) = self
-            .repairs
-            .iter()
-            .find(|repair| repair.path == path)
-            .map(|repair| repair.draft.as_str().to_owned())
-        else {
-            return;
-        };
         let stamp = self.repair_stamp;
         self.repair_stamp += 1;
-        super::new_result_of(
-            self,
-            Payload::RepairDiscard {
-                stamp,
-                path: path.to_owned(),
-                text,
-            },
-        );
-        let checks = &mut self.repair_checks;
-        if let Some(repair) = self.repairs.iter_mut().find(|repair| repair.path == path) {
-            let _ = repair.draft.replace(repair.baseline.as_str());
-            repair.draft_changed(active, checks);
-        }
+        super::new_result_of(self, Payload::RepairDiscard { stamp, path, text });
     }
 
-    /// The repair's `Save repaired note` (or Ctrl+S): Save asks its own question again, then
-    /// writes. A write that failed is the newest answer; a saved repair ends an older failure,
-    /// and the page reads the campaign again, keeping the other drafts.
-    pub fn save_repair(
-        &mut self,
-        ctx: &StateContext,
-        campaigns: &Campaigns,
-        active: &Campaign,
-        path: &str,
-    ) {
-        let Some(repair) = self.repairs.iter_mut().find(|repair| repair.path == path) else {
+    /// Save rechecks the draft and refreshes the dependencies, keeping the other drafts.
+    pub fn save_repair(&mut self, ctx: &StateContext, campaigns: &Campaigns, key: DraftKey) {
+        let Some(active) = &self.active else {
             return;
         };
+        if campaigns
+            .original_campaign(active.id, &active.path)
+            .is_err()
+        {
+            return;
+        }
+        let Some(repair) = Self::current_repair(&mut self.repairs, key) else {
+            return;
+        };
+        let path = repair.path.clone();
         if repair.save(active) {
             // A repair saved: the last act succeeded, so an older failure is no longer its
             // answer (it stays in its own repair's message).
             self.answer = None;
             self.repairs.retain(|row| row.path != path);
-            // Refresh dependencies even when other drafts prevent a normal reload.
-            // Keep those drafts live until take_load merges the fresh catalogue.
-            self.refresh_pending = false;
-            self.reconcile.checked_at = None;
-            let campaign = active.clone();
-            let modules = campaigns.modules().to_vec();
-            self.pending = Some(ctx.background(move || super::load_snapshot(&campaign, &modules)));
+            self.reload_with_drafts(ctx, campaigns, active.clone());
         } else if let Some(failure) = repair.failure.clone() {
-            self.fail(
-                Cause::NotSaved {
-                    path: path.to_owned(),
-                },
-                failure,
-            );
+            self.fail(Cause::NotSaved { path }, failure);
         }
+    }
+
+    /// Keep the original draft baselines until take_load can compare them
+    /// with the new catalogue and report any conflicting package choices.
+    fn reload_with_drafts(
+        &mut self,
+        ctx: &StateContext,
+        campaigns: &Campaigns,
+        campaign: Campaign,
+    ) {
+        self.refresh_pending = false;
+        self.reconcile.checked_at = None;
+        let modules = campaigns.modules().to_vec();
+        self.pending = Some(ctx.background(move || super::load_snapshot(&campaign, &modules)));
     }
 
     /// The changes to review, while there are any or an Apply runs.
@@ -1023,16 +1025,16 @@ impl CampaignContent {
         if self.applying() {
             return Some(Review::Applying);
         }
-        if self.reconcile.proposals.is_empty() {
-            return None;
-        }
         let reconcile = &mut self.reconcile;
-        let rows = reconcile
+        let LastCheck::Changes(changes) = &mut reconcile.latest else {
+            return None;
+        };
+        let rows = changes
             .rows
             .get_or_insert_with(|| {
                 #[cfg(any(test, feature = "test-support"))]
                 REVIEW_WORDINGS.with(|count| count.set(count.get() + 1));
-                let mut rows = reconcile
+                let mut rows = changes
                     .proposals
                     .iter()
                     .map(|proposal| ReviewRow {
@@ -1050,10 +1052,10 @@ impl CampaignContent {
                     .filter(|row| row.chosen)
                     .map(|row| row.key.clone())
                     .collect();
-                std::sync::Arc::new(ReviewRows {
-                    available: reconcile.available,
+                Arc::new(ReviewRows {
+                    available: changes.available,
                     rows,
-                    chosen,
+                    chosen: Revised::new(chosen),
                 })
             })
             .clone();
@@ -1081,43 +1083,57 @@ impl CampaignContent {
         })
     }
 
-    /// The DM ticks or unticks a change to review.
-    pub fn choose_change(&mut self, key: &str, chosen: bool) {
-        self.reconcile.rows = None;
-        if chosen {
-            self.reconcile.declined.remove(key);
+    /// A click belongs to one check and one set of ticks, even when the next
+    /// check happens to reuse a proposal key or row number.
+    fn current_review(&mut self, shown: &ReviewRows) -> Option<&mut super::Changes> {
+        if self.applying() {
+            return None;
+        }
+        let LastCheck::Changes(changes) = &mut self.reconcile.latest else {
+            return None;
+        };
+        let current = changes.rows.as_ref()?.chosen.revision();
+        (current == shown.chosen.revision()).then_some(changes)
+    }
+
+    pub fn toggle_change(&mut self, shown: &ReviewRows, at: usize) {
+        let Some(row) = shown.rows.get(at).filter(|row| row.blocked.is_none()) else {
+            return;
+        };
+        let Some(changes) = self.current_review(shown) else {
+            return;
+        };
+        changes.rows = None;
+        if row.chosen {
+            self.reconcile.declined.insert(row.key.clone());
         } else {
-            self.reconcile.declined.insert(key.to_owned());
+            self.reconcile.declined.remove(&row.key);
         }
     }
 
-    /// `Apply N changes`: carries out the ticked changes, then checks again. It does nothing while
-    /// its refusal stands or a check runs.
-    pub fn apply_changes(&mut self, ctx: &StateContext, campaigns: &Campaigns, active: &Campaign) {
-        if !matches!(self.review(), Some(Review::List { refusal: None, .. })) {
-            return;
-        }
-        // The same set the label counts, as the proposals the DM reviewed: Apply runs each only
-        // if a fresh check gives an equal one.
-        let Some(keys) = self.reconcile.rows.as_ref().map(|rows| rows.chosen.clone()) else {
+    /// Apply the changes the DM reviewed, only while that same list can still apply.
+    pub fn apply_changes(&mut self, ctx: &StateContext, campaigns: &Campaigns, shown: &ReviewRows) {
+        let Some(active) = campaigns.active_campaign() else {
             return;
         };
-        let reviewed: Vec<_> = self
-            .reconcile
+        if self.reconcile.campaign != Some(active.id)
+            || !matches!(self.review(), Some(Review::List { refusal: None, .. }))
+        {
+            return;
+        }
+        let Some(changes) = self.current_review(shown) else {
+            return;
+        };
+        let reviewed = changes
             .proposals
             .iter()
-            .filter(|proposal| keys.contains(&proposal.key))
+            .filter(|proposal| proposal.blocked.is_none() && shown.chosen.contains(&proposal.key))
             .cloned()
             .collect();
         self.end_plain(PageResult::Applied);
         // A new act: an older failure no longer answers the last act.
         self.answer = None;
-        self.start_check(
-            ctx,
-            campaigns,
-            active.clone(),
-            Some(super::Act::Apply(reviewed)),
-        );
+        self.start_check(ctx, campaigns, active, Some(super::Act::Apply(reviewed)));
     }
 
     /// The words of the newest failed answer, for tests.

@@ -791,9 +791,20 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: Ticket,
         run: impl FnOnce(&T) -> Result<R, E>,
     ) -> Result<(T, R), ByTicket<E>> {
+        self.undo_with_ticket(ticket, |value, _| run(value))
+    }
+
+    /// A deferred Undo can keep its ticket with the work and finish through
+    /// `undo_by`. Until then, returning an error leaves the result in the store.
+    pub fn undo_with_ticket<R, E>(
+        &mut self,
+        ticket: Ticket,
+        run: impl FnOnce(&T, Ticket) -> Result<R, E>,
+    ) -> Result<(T, R), ByTicket<E>> {
         const { Self::assert_undo() };
         let at = self.position_by(ticket.order).ok_or(ByTicket::Gone)?;
-        self.undo_at(at, run).map_err(ByTicket::Failed)
+        self.undo_at(at, |value| run(value, ticket))
+            .map_err(ByTicket::Failed)
     }
 
     const fn assert_undo() {

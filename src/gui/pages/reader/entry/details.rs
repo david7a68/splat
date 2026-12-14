@@ -59,11 +59,15 @@ pub(super) fn has_wide_table(parts: &[Part]) -> bool {
     })
 }
 
-/// Prepare at most two documents once per entry version. A heading travels
-/// with its text, a table with its introduction. Keep reference definitions
-/// and any table that needs more than a prose column in one document.
-pub(super) fn library_columns(parts: &mut Vec<Part>) {
+/// Split only at top-level paragraph or section starts. A heading travels
+/// with its text and a table with its introduction. Reference definitions
+/// must remain in one document. Plan the split once per entry and layout.
+pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> super::LibraryWidth {
+    use super::LibraryWidth;
     use pulldown_cmark::{Event, Options, Tag, TagEnd};
+    if has_wide_table(parts) {
+        return LibraryWidth::Full;
+    }
     let Some((at, words)) = parts
         .iter()
         .enumerate()
@@ -73,31 +77,26 @@ pub(super) fn library_columns(parts: &mut Vec<Part>) {
             _ => None,
         })
     else {
-        return;
+        return LibraryWidth::Pair;
     };
     if words.len() < 480 || words.contains("<!-- splat:") {
-        return;
+        return LibraryWidth::Pair;
     }
     let events = splat_content::markdown_events::offset_events(words, Options::ENABLE_TABLES);
     if events.reference_definitions().iter().next().is_some() {
-        return;
+        return LibraryWidth::Pair;
     }
     let mut depth = 0;
     let mut heading = false;
-    let mut best = None;
+    let mut breaks = Vec::new();
     for (event, range) in events {
         match event {
             Event::Start(tag) => {
                 if depth == 0 && !heading && matches!(tag, Tag::Paragraph | Tag::Heading { .. }) {
                     let index = range.start;
-                    // Avoid a short orphaned column. Prefer a new section or a
-                    // printed run-in title over a break between plain paragraphs.
-                    if index >= words.len() / 4 && words.len() - index >= words.len() / 4 {
-                        let section =
-                            matches!(tag, Tag::Heading { .. }) || words[index..].starts_with("**");
-                        let score = (!section, index.abs_diff(words.len() / 2), index);
-                        best = Some(best.map_or(score, |old| score.min(old)));
-                    }
+                    let section =
+                        matches!(tag, Tag::Heading { .. }) || words[index..].starts_with("**");
+                    breaks.push((index, section));
                 }
                 depth += 1;
             }
@@ -110,15 +109,48 @@ pub(super) fn library_columns(parts: &mut Vec<Part>) {
             _ => {}
         }
     }
-    let Some((_, _, split)) = best else { return };
+    // Prefer a section heading near the ideal split. If thirds leave a
+    // nearly empty column, fall back to halves before leaving the text intact.
+    let n = words.len();
+    let near = |target: usize, margin: usize| {
+        breaks
+            .iter()
+            .copied()
+            .filter(|(at, _)| at.abs_diff(target) <= margin)
+            .min_by_key(|&(at, section)| (!section, at.abs_diff(target)))
+            .map(|(at, _)| at)
+    };
     let make: fn(SharedString) -> Part = if matches!(parts[at], Part::Sections(_)) {
         Part::Sections
     } else {
         Part::Prose
     };
-    let first = make(words[..split].trim_end().to_owned().into());
-    let second = make(words[split..].to_owned().into());
-    parts.splice(at..=at, [first, Part::NextColumn, second]);
+    let column = |text: &str| make(text.trim_end().to_owned().into());
+    if three
+        && n >= 720
+        && let Some(left) = near(n / 3, n / 6)
+        && let Some(right) = near(2 * n / 3, n / 6)
+        && right >= left + n / 6
+    {
+        let columns = [
+            column(&words[..left]),
+            Part::NextColumn,
+            column(&words[left..right]),
+            Part::NextColumn,
+            make(words[right..].to_owned().into()),
+        ];
+        parts.splice(at..=at, columns);
+        return LibraryWidth::Triple;
+    }
+    if let Some(split) = near(n / 2, n / 4) {
+        let columns = [
+            column(&words[..split]),
+            Part::NextColumn,
+            make(words[split..].to_owned().into()),
+        ];
+        parts.splice(at..=at, columns);
+    }
+    LibraryWidth::Pair
 }
 
 /// What the common layout shows of `entry`, by its `sections` (the reader's, filtered). `after_stat_head`: a stat head is drawn just above. Its gap `S` comes before the first prose,
@@ -302,10 +334,10 @@ pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_ga
         out.push(kit::gap(L));
     }
     let start = out.items.len();
-    let mut split = None;
+    let mut splits = Vec::new();
     for part in parts {
         match part {
-            Part::NextColumn => split = Some(out.items.len()),
+            Part::NextColumn => splits.push(out.items.len()),
             Part::Gap(gap) => out.push(kit::gap(*gap)),
             Part::Identity(words) => out.push(identity(words.clone())),
             Part::Facts(rows) => {
@@ -339,8 +371,8 @@ pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_ga
             Part::Rules(prose) => stat_block::draw_prose(out, prose, None, None),
         }
     }
-    if let Some(split) = split {
-        out.columns(start, split);
+    if !splits.is_empty() {
+        out.columns(start, &splits);
     }
 }
 

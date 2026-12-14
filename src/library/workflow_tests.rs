@@ -237,12 +237,80 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         after: choices.clone(),
     };
     library.kept.set_package_use(choice_undo());
+    // Reopening an exact copy under the same ID must not transfer either Undo.
+    let mut twin = campaign.clone();
+    twin.path = temp.path().join("other-campaign-folder");
+    fs::create_dir(&twin.path).unwrap();
+    let twin_file = twin.path.join(&document.path);
+    fs::write(&twin_file, &with_choices).unwrap();
+    let mut reopened = Campaigns::at(temp.path().join("other-campaign-settings.json"));
+    reopened.open_for_test(&twin);
+    // Even without a package choice, both the footer and a delayed press
+    // belong to the campaign folder that made or removed the note.
+    {
+        let mut entries = Library {
+            loaded: Some(load_all(campaigns.modules(), Some(&campaign)).unwrap()),
+            ..Library::default()
+        };
+        let [created, deleted] = ["New rule", "Old rule"].map(|name| {
+            entries.open_new_entry();
+            entries.set_new_kind("rule");
+            entries.set_new_folder("");
+            entries.set_new_name(name);
+            entries.create_entry(campaigns);
+            let path = campaign.path.join(format!("{name}.md"));
+            assert_eq!(entries.open_file().as_ref(), Some(&path));
+            let bytes = fs::read(&path).unwrap();
+            (path, bytes)
+        });
+        entries.delete_entry();
+        assert!(!deleted.0.exists());
+        entries.forget_changed_undos();
+        let twin_note = twin.path.join("New rule.md");
+        fs::write(&twin_note, &created.1).unwrap();
+        let presses = |entries: &Library, campaigns: &Campaigns| {
+            entries
+                .empty_reader_footer(campaigns)
+                .iter()
+                .filter_map(|line| line.press_undo())
+                .collect::<Vec<_>>()
+        };
+        let shown = presses(&entries, campaigns);
+        assert_eq!(shown.len(), 2, "both file actions have Undo");
+        for press in shown {
+            entries.apply_footer_press(press, &mut reopened);
+        }
+        assert!(
+            fs::read(&created.0).ok().as_ref() == Some(&created.1)
+                && !deleted.0.exists()
+                && presses(&entries, &reopened).is_empty(),
+            "a copied campaign cannot show or use the original note Undos"
+        );
+        for press in presses(&entries, campaigns) {
+            entries.apply_footer_press(press, campaigns);
+        }
+        assert!(!created.0.exists());
+        assert_eq!(fs::read(&deleted.0).unwrap(), deleted.1);
+        assert_eq!(fs::read(&twin_note).unwrap(), created.1);
+        fs::remove_file(deleted.0).unwrap();
+    }
+    library.undo_package_use(&reopened);
+    assert!(
+        library
+            .error
+            .as_ref()
+            .is_some_and(|error| error.words().contains("campaign folder changed"))
+    );
+    assert_eq!(fs::read(&campaign_file).unwrap(), with_choices);
+    assert_eq!(fs::read(&twin_file).unwrap(), with_choices);
+    assert!(library.kept.package_use().is_some());
+    library.error = None;
     let writable = fs::metadata(&campaign_file).unwrap().permissions();
     let mut read_only = writable.clone();
     read_only.set_readonly(true);
     fs::set_permissions(&campaign_file, read_only).unwrap();
     library.error = None;
-    library.undo_package_use();
+    library.undo_package_use(campaigns);
     assert!(
         library.error.is_some()
             && library.kept.package_use().is_some()
@@ -260,9 +328,12 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     fs::set_permissions(&campaign_file, unreadable).unwrap();
     // While it cannot be read, a new entry made in the package cannot be chosen for the
     // campaign: the app's own words first, checked, then the system's cause.
-    let not_chosen = library
-        .choose_new_entry(&Owner::Package(original.clone()), Uuid::new_v4(), campaigns)
-        .unwrap_err();
+    let (_, usage) = crate::content_workspace::WholePackages::default()
+        .create(OwnerKey::Package(original.id), true, campaigns, || {
+            Entry::parse("New.md", &note_text("New", "rule", None))
+        })
+        .expect("the entry was created");
+    let not_chosen = Library::entry_choice(usage).unwrap_err();
     assert!(
         matches!(&not_chosen, PageError::Because { own, .. } if *own == ENTRY_NOT_CHOSEN),
         "the app's words are checked: {not_chosen:?}"
@@ -274,7 +345,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         "{not_chosen:?}"
     );
     library.error = None;
-    library.undo_package_use();
+    library.undo_package_use(campaigns);
     assert!(
         library.error.is_some() && library.kept.package_use().is_some(),
         "a failed read keeps Undo package choice: {:?}",
@@ -291,7 +362,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         library.kept.package_use().is_some(),
         "a reload once it reads keeps it: the choices are the ones it wrote"
     );
-    library.undo_package_use();
+    library.undo_package_use(campaigns);
     assert!(
         library.kept.package_use().is_none()
             && library.kept.marks() == 0
@@ -303,7 +374,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     );
     library.error = None;
     library.kept.set_package_use(choice_undo());
-    library.undo_package_use();
+    library.undo_package_use(campaigns);
     assert!(
         library.kept.package_use().is_none()
             && library.kept.marks() == 0
@@ -362,10 +433,17 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     };
     let mut library = Library::default();
     let a = register(&mut library, campaigns, &copied, true);
+    let registered = fs::read(&campaign_file).unwrap();
+    fs::write(&twin_file, &registered).unwrap();
+    assert!(library.shown_registration(&reopened).is_none());
+    let refusal = library.undo_registration_of(&a, &mut reopened).unwrap_err();
+    assert!(refusal.contains("campaign folder changed"), "{refusal}");
+    assert_eq!(fs::read(&campaign_file).unwrap(), registered);
+    assert_eq!(fs::read(&twin_file).unwrap(), registered);
     // Round 23 AD1: the result says what the registration chose, not the campaign's use now.
     assert_eq!(
         words(&library, &a).as_deref(),
-        Some("Reaches is registered, with every entry chosen for this campaign."),
+        Some("Registered “Reaches”, with every entry chosen for this campaign."),
         "iter-23-L-AD1-chosen"
     );
     reload(&mut library, campaigns);
@@ -394,7 +472,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     assert!(!blocked(&library, &a));
     assert_eq!(
         words(&library, &a).as_deref(),
-        Some("Reaches is registered, with every entry chosen for this campaign."),
+        Some("Registered “Reaches”, with every entry chosen for this campaign."),
         "an edit that leaves the choices of the copy keeps the clause"
     );
 
@@ -418,7 +496,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     reload(&mut library, campaigns);
     assert_eq!(
         words(&library, &a).as_deref(),
-        Some("Reaches is registered."),
+        Some("Registered “Reaches”."),
         "R11-clause-ends"
     );
     assert!(!blocked(&library, &a), "R11-undo-stays");
@@ -461,7 +539,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     assert!(library.rosters.get(&a).is_none());
     assert_eq!(
         words(&library, &a).as_deref(),
-        Some("Reaches is registered.")
+        Some("Registered “Reaches”.")
     );
     // Undo of A: its words go with its data (the copy unregistered, its choices out of the
     // campaign), B stays, and the campaign file keeps its other edit.
@@ -528,7 +606,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         let d = register(&mut library, campaigns, &copied, false);
         assert_eq!(
             words(&library, &d).as_deref(),
-            Some("Reaches is registered, with no entries chosen for this campaign."),
+            Some("Registered “Reaches”, with no entries chosen for this campaign."),
             "{path}"
         );
         let module = campaigns
@@ -780,7 +858,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         if read_as_choice {
             assert_eq!(
                 words(&library, &d).as_deref(),
-                Some("Reaches is registered."),
+                Some("Registered “Reaches”."),
                 "point-2-{path}"
             );
             // Undo of the registration takes the later choice out with it, in whatever
@@ -926,7 +1004,8 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     assert_eq!(library.shown_registration(campaigns), Some(e));
     library.press_line(LibraryPress::UseCopy, &e, campaigns);
     assert!(library.rosters.get(&e).is_some());
-    campaigns.unregister_module(e.package).unwrap();
+    let registered = campaigns.registered_module(e.package).unwrap().clone();
+    campaigns.unregister_module(&registered).unwrap();
     reload(&mut library, campaigns);
     assert_eq!(words(&library, &e), None, "point-4-unregister");
     assert!(
@@ -939,7 +1018,8 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     // only the newest registration's own files.
     let f = register(&mut library, campaigns, &copied, false);
     let after_first = fs::read(&manifest).unwrap();
-    campaigns.unregister_module(f.package).unwrap();
+    let registered = campaigns.registered_module(f.package).unwrap().clone();
+    campaigns.unregister_module(&registered).unwrap();
     let g = register(&mut library, campaigns, &copied, false);
     assert_eq!(count(&library), 1, "one-result-per-folder");
     assert_eq!(words(&library, &f), None);

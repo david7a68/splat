@@ -6,7 +6,7 @@ use gpui::{
     SharedString, Styled, Window, div, prelude::*, px,
 };
 use kit::RowIds;
-use splat_party::inventory::{Bag, Change, Inventory, Item, Pane};
+use splat_party::inventory::{Bag, Change, Inventory, InventorySend, Item, Pane};
 
 pub(super) const WARNING: &str =
     "This changes the party inventory on D&D Beyond. You cannot undo it in Splat.";
@@ -25,7 +25,7 @@ pub(super) fn open(root: &mut SplatRoot) {
 }
 
 fn leave_catalog(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    root.app.party.reader.inventory.show(Pane::Items);
+    root.app.party.reader.inventory.leave_catalog();
     root.app.party_sheet_open = false;
     root.pages.party.focus_inventory = false;
     root.pages.party.inventory.focus(window, cx);
@@ -95,8 +95,9 @@ pub(super) fn footer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElemen
 }
 
 fn add_item(root: &mut SplatRoot, bag: Option<Bag>) {
-    if let Some(session) = root.app.settings.campaign_session().1 {
-        root.app.party.reader.open_catalog(session, &root.ctx, bag);
+    if let Some(session) = root.app.settings.campaign_session().1
+        && root.app.party.reader.open_catalog(session, &root.ctx, bag)
+    {
         root.pages.party.catalog.reset();
         root.pages.party.hovered_stack = None;
         root.pages.party.focus_inventory = true;
@@ -137,6 +138,7 @@ pub(super) fn pane(
         .then_some("Confirm or cancel the count first.");
     let action = if adding {
         Button::quiet("inventory-back", "Inventory")
+            .flush_start()
             .name("Back to inventory")
             .icon(icons::HISTORY_BACK)
             .on_click(cx.listener(|root, _, window, cx| {
@@ -188,7 +190,7 @@ pub(super) fn pane(
             |i| shown[i].is_some_and(|at| items[at].contents.is_none()),
         );
         let commands = index.clone();
-        keys = keys.rows(
+        keys = keys.rows_with_controls(
             move |_| index.clone(),
             move |root, id| {
                 let Some(row) = commands.row_of(id) else {
@@ -276,7 +278,9 @@ pub(super) fn pane(
     } else {
         None
     };
-    let mut header = kit::wrapping_row().gap(S).justify_between();
+    let mut header = kit::wrapping_row()
+        .gap(S)
+        .child(div().w(px(120.0)).flex_none().child(action));
     if wide || search.is_none() {
         header = header.child(div().w(px(180.0)).flex_none().child(heading));
     }
@@ -287,7 +291,7 @@ pub(super) fn pane(
         .size_full()
         .max_w(LIST_MEASURE)
         .gap(S)
-        .child(header.child(div().w(px(120.0)).flex_none().child(action)));
+        .child(header);
     if let Some(bag) = inv.catalog_bag() {
         pane = pane.child(kit::text::one_line(
             Type::Small,
@@ -299,7 +303,14 @@ pub(super) fn pane(
         pane = pane.child(kit::secondary_text(status));
     }
     if let Pane::Confirm(review) = inv.pane() {
-        let dialog = question(review, inv.bags(), inv.progress().or(blocked), window, cx);
+        let dialog = question(
+            review,
+            inv.proposal(),
+            inv.bags(),
+            inv.progress().or(blocked),
+            window,
+            cx,
+        );
         pane = pane.child(dialog.present(window, cx));
     }
     if count == 0 {
@@ -361,7 +372,7 @@ pub(super) fn pane(
         pane = pane.child(confirm_count(
             item,
             target,
-            inv.rejected_count().is_some(),
+            inv.proposal(),
             inv.progress().or(blocked),
             cx,
         ));
@@ -728,11 +739,11 @@ fn stock_row(
 fn confirm_count(
     item: &Item,
     target: u32,
-    rejected: bool,
+    shown: Option<InventorySend>,
     blocked: Option<&'static str>,
     cx: &Context<SplatRoot>,
 ) -> impl IntoElement {
-    let id = item.id;
+    let rejected = shown.is_none();
     let place = item
         .location
         .as_ref()
@@ -754,11 +765,14 @@ fn confirm_count(
     .density(Density::Read)
     .blocked(blocked.or_else(|| rejected.then_some("Correct the count first.")))
     .on_click(cx.listener(move |root, _, window, cx| {
-        if let Some((stack, count)) = root.app.party.reader.inventory.adjustment()
-            && (stack.id, count) == (id, target)
+        if let Some(shown) = &shown
             && let Some(session) = root.app.settings.campaign_session().1
+            && root
+                .app
+                .party
+                .reader
+                .send_inventory(shown, session, &root.ctx)
         {
-            root.app.party.reader.send_inventory(session, &root.ctx);
             root.pages.party.inventory.focus(window, cx);
             cx.notify();
         }
@@ -787,6 +801,7 @@ fn confirm_count(
 
 fn question(
     review: &splat_party::inventory::Review,
+    shown: Option<InventorySend>,
     bags: std::sync::Arc<[Bag]>,
     mut blocked: Option<&'static str>,
     window: &Window,
@@ -805,9 +820,15 @@ fn question(
         cx.notify();
     };
     let escape = cx.listener(move |root, _: &(), window, cx| cancel(root, window, cx));
-    let send = cx.listener(|root, _: &gpui::ClickEvent, window, cx| {
-        if let Some(session) = root.app.settings.campaign_session().1 {
-            root.app.party.reader.send_inventory(session, &root.ctx);
+    let send = cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
+        if let Some(shown) = &shown
+            && let Some(session) = root.app.settings.campaign_session().1
+            && root
+                .app
+                .party
+                .reader
+                .send_inventory(shown, session, &root.ctx)
+        {
             // Return to the initiating list. Escape can then leave the catalogue
             // without first clearing its search.
             if root.app.party.reader.inventory.adding() {

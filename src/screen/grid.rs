@@ -145,6 +145,10 @@ impl Tile {
         &self.tabs
     }
 
+    pub(super) fn reading_position(&self) -> (u32, u16) {
+        (self.place.row(), self.place.col())
+    }
+
     pub fn title(&self) -> Title {
         match self.tabs.as_slice() {
             [] => Title::Kind(Self::EMPTY_TITLE.to_owned()),
@@ -238,7 +242,7 @@ impl Grid {
     /// Its tiles in reading order: by row, then by column. The keys (F6, Alt+1 to Alt+9) follow it.
     pub fn reading_order(&self) -> Vec<&Tile> {
         let mut tiles: Vec<&Tile> = self.tiles.iter().collect();
-        tiles.sort_by_key(|tile| (tile.place.row(), tile.place.col()));
+        tiles.sort_by_key(|tile| tile.reading_position());
         tiles
     }
 

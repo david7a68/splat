@@ -162,7 +162,7 @@ pub(super) fn render(
         },
     );
     let head = head(root, &view, layout, focus_name, cx)
-        .key_context(super::super::save::scope(super::ROSTER));
+        .key_context(super::super::save::scope(SaveTarget::Encounter));
     let mut receipt = None;
     let body: AnyElement = match (roster, add, view.reading) {
         (Some(roster), Some(add), false) => {
@@ -185,7 +185,7 @@ pub(super) fn render(
             receipt = result;
             let roster_column =
                 roster_column(root, &view, &roster, owned, (layout, loot), window, cx)
-                    .key_context(super::super::save::scope(super::ROSTER));
+                    .key_context(super::super::save::scope(SaveTarget::Encounter));
             let roster_pane = kit::Pane::new(("encounter-roster", view.draft.as_u128() as u64))
                 .flush()
                 .scroll(&roster_scroll)
@@ -328,13 +328,13 @@ impl Layout {
         if content < NARROW {
             return Self::Tabs(content);
         }
-        let room = content - search - S - SCROLL_BAR_WIDTH;
+        let room = content.min(super::common::editor_limit(search)) - search - S - SCROLL_BAR_WIDTH;
         let columns = room - XXL;
         if columns >= READER_MEASURE + PANEL_MIN_WIDTH {
             let writing = (columns * 0.45)
                 .min(columns - READER_MEASURE)
                 .min(FORM_WIDTH);
-            // Keep roughly a quarter of the window available for notes on tall screens.
+            // A long note can use a quarter of the window. Short notes start smaller.
             let rows = (window.viewport_size().height / Type::Prose.line_px() / 4.0) as usize;
             Self::Beside(Writing {
                 width: writing,
@@ -363,29 +363,22 @@ impl Layout {
             Self::Beside(_) => READER_MEASURE,
             Self::Stacked(width) | Self::Tabs(width) => width,
         };
-        let title = kit::wrapping_row()
-            .gap_x(L)
+        let name = div().min_w_0().child(name);
+        let save = super::common::pinned_save_row(state, actions);
+        let toolbar = kit::wrapping_row()
+            .items_center()
+            .gap_x(S)
             .gap_y(XS)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(crate::design::save_row::NAME_LEAST))
-                    .max_w(width)
-                    .child(name),
-            )
-            .child(state);
-        let head = kit::v_flex().gap(XS).pb(S);
-        let toolbar = kit::wrapping_row().gap_y(XS).child(back);
+            .child(back);
+        let head = kit::v_flex().gap(XS);
         if matches!(self, Self::Beside(_)) {
-            head.child(
-                toolbar
-                    .gap_x(L)
-                    .child(title.flex_1().min_w_0())
-                    .child(actions),
-            )
+            head.pb(S)
+                .child(toolbar.child(name.w(width)).child(save.flex_1().min_w_0()))
         } else {
-            head.child(toolbar.justify_between().gap_x(S).child(actions))
-                .child(title)
+            // A second line for the name already separates the toolbar from the body.
+            head.pb(XS)
+                .child(toolbar.child(save.flex_1().min_w_0()))
+                .child(name.max_w(width.max(PANEL_MIN_WIDTH)))
         }
     }
 }
@@ -432,13 +425,29 @@ pub(super) fn notes_field(
     label: &'static str,
     editor: kit::NoteEditor,
     writing: Option<Writing>,
+    words: &str,
 ) -> Div {
+    let section = kit::v_flex().child(section_title(label));
     if let Some(writing) = writing {
-        kit::v_flex()
-            .child(section_title(label))
-            .child(editor.rows(writing.rows))
+        // Bound the estimate by the space we can use, even on a long pasted note.
+        let minimum = 7 + writing.rows / 10;
+        let columns = (writing.width / (Type::Prose.line_px() / 2.0)) as usize;
+        let needed = words
+            .chars()
+            .take(writing.rows * columns)
+            .fold((1, 0), |(rows, column), c| {
+                if c == '\n' {
+                    (rows + 1, 0)
+                } else if column >= columns {
+                    (rows + 1, 1)
+                } else {
+                    (rows, column + 1)
+                }
+            })
+            .0;
+        section.child(editor.rows(needed.clamp(minimum, writing.rows)))
     } else {
-        kit::field(label, None, None, editor).mt(M)
+        section.mt(S).child(editor)
     }
 }
 
@@ -472,50 +481,30 @@ fn head(
             page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Back);
         }),
     );
-    let save = super::common::save_button(root, SaveTarget::Encounter, view.save_primary)
+    let mut save = super::common::save_button(root, SaveTarget::Encounter, view.save_primary)
         .blocked(view.save_blocked.clone())
         .on_click(on_page(cx, |page, ctx, active, campaigns| {
             page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
         }));
-    let start = kit::Button::primary_when(
-        view.start_primary && super::save_target(root) != Some(SaveTarget::Creature),
-        "encounter-start",
-        view.start_word,
-    )
-    .icon(icons::RUN)
-    .reserve_label(view.start_reserve)
-    .blocked(view.start_blocked.clone())
-    .hint(view.start_hint)
-    .on_click(on_page(cx, |page, ctx, active, campaigns| {
-        let save = page.encounter_dirty();
-        page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Start { save });
-    }));
+    if let Some(words) = view.save_hint {
+        save = save.hint(words);
+    }
+    let start = kit::Button::secondary("encounter-start", view.start_word)
+        .icon(icons::RUN)
+        .reserve_label(view.start_reserve)
+        .blocked(view.start_blocked.clone())
+        .hint(view.start_hint)
+        .on_click(on_page(cx, |page, ctx, active, campaigns| {
+            let save = page.encounter_dirty();
+            page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Start { save });
+        }));
     let mut actions = kit::wrapping_row().items_center().gap(S).child(save);
-    if view.run_open {
-        actions = actions.child(
-            reason(splat_encounters_ui::encounters::BLOCKED_BY_RUN)
-                .whitespace_nowrap()
-                .mr(S),
-        );
-    }
-    if let Some(key) = view.replace_missing.clone() {
-        actions = actions.child(
-            kit::Button::secondary("encounter-replace-missing", "Replace missing creature")
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.encounters.show_narrow_pane(
-                        splat_encounters_ui::encounters::model::NarrowPane::Roster,
-                    );
-                    root.app.encounters.close_form();
-                    super::common::toggle_row(root, &key);
-                })),
-        );
-    }
     actions = actions.child(start);
     if let Some(blocked) = view.start_another.clone() {
         let label = if root.app.encounters.encounter_dirty() {
             "Save and start another fight"
         } else {
-            "Start another fight"
+            crate::encounters::START_ANOTHER_FIGHT
         };
         actions = actions.child(
             kit::Button::quiet("encounter-start-another", label)
@@ -568,9 +557,7 @@ fn head(
                 c.muted,
             )));
     }
-    layout
-        .header(back, name, row, actions)
-        .children(view.unfinished_note.map(reason))
+    layout.header(back, name, row, actions)
 }
 
 pub(super) const PARTY_OPEN: Slot<bool> = Slot::new("encounter_party_open");
@@ -703,12 +690,19 @@ fn roster_column(
         {
             continue;
         }
-        column = column.child(roster_row(root, view, row, action, window, cx));
+        column = column.child(roster_row(
+            root,
+            view,
+            row,
+            (action, roster.notes.owner),
+            window,
+            cx,
+        ));
     }
     if let Some(heading) = heading {
         column = column
             .child(heading)
-            .child(reason("Add a creature or a saved group to the roster.").py(S));
+            .child(super::common::empty_roster(true).py(S));
     }
     for fault in &roster.faults_after {
         column = column.child(kit::Message::new(kit::Tone::Warning, fault.clone()).small());
@@ -717,27 +711,36 @@ fn roster_column(
         root,
         &roster.notes,
         "Read-aloud and notes",
-        "What you read to the table, then your tactics. The run shows this before the first turn.",
+        "What you read to the table, then your tactics. The fight shows this before the first turn.",
         window,
         cx,
     )
     .rows(3);
-    let notes = notes_field("Read-aloud and notes", notes, layout.writing());
+    let notes = notes_field(
+        "Read-aloud and notes",
+        notes,
+        layout.writing(),
+        &roster.notes.snapshot.words,
+    );
     let mut options = kit::v_flex().child(kit::group_heading("Fight options", 0, false));
     if let Some(sync) = &roster.sync {
         options = options.child(
-            kit::Checkbox::new("encounter-sync", "Sync party with D&D Beyond", sync.on)
-                .hint(sync.help)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.encounters.edit_draft(|draft| draft.toggle_sync());
-                })),
+            kit::Checkbox::new(
+                "encounter-sync",
+                splat_party::combat_sync::COMBAT_SYNC,
+                sync.on,
+            )
+            .hint(sync.help)
+            .on_click(kit::clicked(cx, |root| {
+                root.app.encounters.edit_draft(|draft| draft.toggle_sync());
+            })),
         );
         if let Some(line) = &sync.line {
-            let mut line_row = kit::flex_row()
-                .flex_wrap()
-                .items_baseline()
-                .gap(S)
-                .child(kit::text(Type::Small, c.text, line.clone()));
+            let mut line_row = kit::flex_row().items_baseline().gap(S).child(
+                kit::text(Type::Small, c.text, line.clone())
+                    .min_w_0()
+                    .flex_1(),
+            );
             if sync.connect {
                 line_row = line_row.child(
                     kit::Link::new("encounter-connect", "Open Settings")
@@ -1051,7 +1054,7 @@ fn roster_row(
     root: &mut SplatRoot,
     view: &EditorView,
     row: &RosterRow,
-    action_slot: Pixels,
+    (action_slot, owner): (Pixels, uuid::Uuid),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -1061,46 +1064,15 @@ fn roster_row(
     for fault in &row.faults_before {
         block = block.child(kit::Message::new(kit::Tone::Warning, fault.clone()).small());
     }
-    let mut line = kit::flex_row()
-        .flex_wrap()
-        .items_baseline()
-        .min_w_0()
-        .ty(Type::Small)
-        .text_color(c.muted);
-    let fault_at = row
-        .missing
-        .as_ref()
-        .map(|_| row.parts.len().saturating_sub(1));
-    for (at, (words, color, bloodied)) in row.parts.iter().enumerate() {
-        let mut part_line = kit::flex_row().items_baseline().min_w_0();
-        // A missing creature's fault: its mark before its words (`⚠ Not found. …`).
-        if let (Some(fault), Some((icon, fault_color, _))) = (fault_at, &row.missing)
-            && fault == at
-        {
-            part_line =
-                part_line.child(small_icon(icon, crate::gui::theme::color(*fault_color)).mr(XS));
-        }
-        if *bloodied {
-            part_line = part_line.child(kit::status(&kit::Status::new(
-                icons::BLOODIED,
-                words.clone(),
-                c.hp.bloodied,
-            )));
-        } else {
-            let part = div().text_color(crate::gui::theme::color(*color));
-            #[cfg(test)]
-            let part = kit::shown_text(part, words);
-            part_line = part_line.child(part.child(words.clone()));
-        }
-        if at + 1 < row.parts.len() || row.set_cr.is_some() || row.changed.is_some() {
-            part_line = part_line.child(div().child(" · ").flex_none());
-        }
-        line = line.child(part_line);
-    }
+    let mut line = super::common::facts_line(
+        &row.parts,
+        row.missing.as_ref(),
+        row.set_cr.is_some() || row.changed.is_some(),
+    );
     if let Some(hint) = &row.set_cr {
         // "XP not known" with the control that fixes it, in its place on the row: one part, so
         // a wrap never parts the mark from its words.
-        let index = row.index;
+        let target = key.clone();
         line = line.child(
             kit::flex_row()
                 .items_baseline()
@@ -1117,31 +1089,20 @@ fn roster_row(
                     .name(format!("Set the CR of {}", row.name))
                     .hint(hint.clone())
                     .on_click(on_page(cx, move |page, _, active, _| {
-                        page.set_cr(index, active)
+                        page.set_cr(&target, active)
                     })),
                 ),
         );
     }
-    if let Some(word) = &row.changed {
-        let open = key.clone();
-        line = line
-            .child(small_icon(icons::CHANGED, c.muted).mr(XS))
-            .child(
-                kit::Link::new(
-                    ElementId::Name(format!("roster-change:{key}").into()),
-                    word.clone(),
-                )
-                .small()
-                .on_click(kit::clicked(cx, move |root| {
-                    super::common::toggle_row(root, &open);
-                })),
-            );
-    }
-    let description = kit::v_flex()
-        .flex_1()
-        .min_w_0()
-        .child(kit::text::one_line(Type::Strong, c.text, row.title()))
-        .child(line);
+    let this = ChangesOf::Row(key.clone());
+    let order = super::common::RowOrder::new(owner, row.index, this.clone(), row.open);
+    let description = order.description(
+        &row.title(),
+        line,
+        row.changed.as_deref(),
+        ElementId::Name(format!("roster-change:{key}").into()),
+        cx,
+    );
     let facts = kit::h_flex()
         .flex_1()
         .min_w_0()
@@ -1152,6 +1113,7 @@ fn roster_row(
                 ElementId::Name(format!("roster-count:{key}").into()),
                 &row.name,
                 row.count,
+                row.max_count(),
                 cx,
                 move |root, number| {
                     root.app
@@ -1161,36 +1123,32 @@ fn roster_row(
             ))
         })
         .child(description);
-    let index = row.index;
-    let mut items = vec![
-        kit::MenuItem::new("Edit").on_click({
-            let key = key.clone();
-            cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                super::common::toggle_row(root, &key);
-                cx.notify();
-            })
-        }),
-        kit::key_list::move_at_edge(true, row.first).on_click(roster_act(cx, RosterAct::Up(index))),
-        kit::key_list::move_at_edge(false, row.last)
-            .on_click(roster_act(cx, RosterAct::Down(index))),
-    ];
+    let mut items = order.menu(
+        row.repair.is_none().then_some(row.edit_word),
+        row.first,
+        row.last,
+        cx,
+    );
     if row.can_repeat {
-        items.push(
-            kit::MenuItem::new("Duplicate").on_click(roster_act(cx, RosterAct::Duplicate(index))),
-        );
+        items.push(kit::MenuItem::new("Duplicate").on_click(roster_act(
+            cx,
+            key.clone(),
+            RosterAct::Duplicate,
+        )));
     }
     if let Some(label) = row.make_yours {
+        let target = key.clone();
         items.push(
             kit::MenuItem::new(label).on_click(on_page(cx, move |page, _, active, _| {
-                page.make_yours(index, active)
+                page.make_yours(&target, active)
             })),
         );
     }
-    items.push(
-        kit::MenuItem::new("Remove")
-            .removal()
-            .on_click(roster_act(cx, RosterAct::Remove(index))),
-    );
+    items.push(kit::MenuItem::new("Remove").removal().on_click(roster_act(
+        cx,
+        key.clone(),
+        RosterAct::Remove,
+    )));
     let action: AnyElement = match &row.repair {
         Some((label, path)) => {
             let repair = crate::requests::LibraryRepair::file(path.clone());
@@ -1205,31 +1163,16 @@ fn roster_row(
             }))
             .into_any_element()
         }
-        None => {
-            let toggle = key.clone();
-            super::common::edit_button(
+        None => order
+            .edit_button(
                 root,
                 ElementId::Name(format!("roster-edit:{key}").into()),
                 &key,
-                row.edit_word,
-                row.open,
+                (row.edit_word, format!("{} {}", row.edit_word, row.name)),
                 window,
                 cx,
             )
-            .name(format!(
-                "{} {}",
-                if row.open {
-                    "Done editing"
-                } else {
-                    row.edit_word
-                },
-                row.name
-            ))
-            .on_click(kit::clicked(cx, move |root| {
-                super::common::toggle_row(root, &toggle);
-            }))
-            .into_any_element()
-        }
+            .into_any_element(),
     };
     block = block.child(
         kit::h_flex()
@@ -1258,7 +1201,6 @@ fn roster_row(
                     )),
             ),
     );
-    let this = ChangesOf::Row(key.clone());
     if let Some(form) = &row.form {
         let mut fields = kit::v_flex().child(row_form(root, view, row, form, cx));
         if let Some(changes) = root.app.encounters.changes_form(&this) {
@@ -1287,15 +1229,7 @@ fn roster_row(
         );
         block = block.child(super::common::revealed_form(root, &this, picker));
     }
-    let block = super::common::row_block(
-        root,
-        block.child(kit::rule()),
-        &key,
-        this.clone(),
-        index,
-        row.open,
-        cx,
-    );
+    let block = super::common::row_block(root, block.child(kit::rule()), &key, order, cx);
     if row.form.is_some() {
         super::common::revealed_form(root, &this, block)
     } else {
@@ -1424,10 +1358,11 @@ pub(super) fn on_key(
 
 fn roster_act(
     cx: &mut Context<SplatRoot>,
+    key: String,
     act: RosterAct,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-        root.app.encounters.roster_act(act);
+        root.app.encounters.roster_act(&key, act.clone());
         cx.notify();
     })
 }
@@ -1900,7 +1835,7 @@ fn result_keys(add: &AddView) -> kit::Keys<SplatRoot> {
             }
         },
     )
-    .rows(
+    .rows_with_controls(
         move |root: &mut SplatRoot| results_index(root, roster),
         move |root: &mut SplatRoot, id| result_commands(root, roster, id),
     )

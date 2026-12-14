@@ -229,6 +229,13 @@ fn world_list_and_new_npc() {
     let name = shell.expect_unclipped("Name");
     let cancel = shell.expect_unclipped("Discard new note");
     let create = shell.expect_unclipped("Create NPC");
+    let path = shell
+        .text_bounds(|line| line == "Will create NPCs/Watchkeeper.md")
+        .expect("the new NPC names its file before Create");
+    assert!(
+        path.bottom() <= cancel.top(),
+        "the destination comes before Discard and Create"
+    );
     assert!(name.bottom() < cancel.top() && cancel.right() < create.left());
     assert_eq!(
         cancel.center().y,
@@ -906,13 +913,18 @@ fn world_paging_keeps_next_in_place() {
                         shell,
                         &format!("NPCs/Keeper {number:02}.md"),
                         &format!("Keeper {number:02}"),
-                        "splat_type: npc\nsplat_in: '[[Bell Hill]]'",
+                        if number == 1 {
+                            "splat_type: npc\nsplat_in: '[[Bell Hill]]'\nsplat_home: '[[Bell Hill]]'"
+                        } else {
+                            "splat_type: npc\nsplat_in: '[[Bell Hill]]'"
+                        },
                         &format!("- [ ] Where is chart {number:02}?\n"),
                     );
                 }
                 shell.show_page(Page::World);
                 shell.reload_index(Some(id));
                 shell.update_app(|app| app.world_page.press_note(id));
+                shell.expect_no_target("Places 83", "a single tree needs no duplicate heading");
                 if questions {
                     shell.click_starting("Questions ·");
                 }
@@ -951,7 +963,9 @@ fn world_paging_keeps_next_in_place() {
                 if questions {
                     assert!(second > 0);
                 } else {
-                    let start = shell.read_app(|app| app.world_page.connection_start);
+                    let start = shell.read_app(|app| {
+                        app.world_page.connection_start[crate::world::page::Connection::Here]
+                    });
                     assert!(start >= 24);
                     assert!(shell.shows_text(&format!(
                         "{}–{} of 82",
@@ -966,9 +980,17 @@ fn world_paging_keeps_next_in_place() {
                             .find(|(words, bounds)| words == &name && bounds.left() >= left)
                             .expect("a member on page two");
                         shell.click_at(member.1.center());
-                        assert_eq!(shell.read_app(|app| app.world_page.connection_start), 0);
+                        assert_eq!(
+                            shell.read_app(|app| app.world_page.connection_start
+                                [crate::world::page::Connection::Here]),
+                            0
+                        );
                         shell.press("alt-left");
-                        assert_eq!(shell.read_app(|app| app.world_page.connection_start), start);
+                        assert_eq!(
+                            shell.read_app(|app| app.world_page.connection_start
+                                [crate::world::page::Connection::Here]),
+                            start
+                        );
                         shell.scroll_into_view("Next");
                     }
                 }
@@ -979,10 +1001,20 @@ fn world_paging_keeps_next_in_place() {
                     shell.click("Next");
                     assert_eq!(page(shell), third, "The last page has no next page");
                 } else {
-                    let start = shell.read_app(|app| app.world_page.connection_start);
+                    let start = shell.read_app(|app| {
+                        app.world_page.connection_start[crate::world::page::Connection::Here]
+                    });
                     assert!(
                         start >= 48,
                         "two presses move forward or stop at the last page"
+                    );
+                    let resident = shell.read_app(|app| {
+                        let index = app.lookup.index().unwrap();
+                        index.residents(app.world_page.selected().unwrap())[0]
+                    });
+                    shell.expect_bounds(
+                        &format!("id:world-resident-{resident}"),
+                        "paging Here keeps the resident visible",
                     );
                     let prefix = format!("{}–", start + 1);
                     assert!(
@@ -1132,6 +1164,10 @@ fn world_generated_npc_layout() {
             shell.expect_unclipped("NPC manner");
             shell.expect_unclipped("NPC want");
             let save = shell.expect_unclipped("Save NPC");
+            assert!(
+                shell.shows_text(crate::lookup::BUILT_IN_NAMES),
+                "the card names its built-in source"
+            );
             let discard = shell.expect_unclipped("Discard");
             let width = shell.expect_unclipped("Search the world").size.width;
             shell.click("Reroll all");
@@ -3288,10 +3324,7 @@ fn links_to_a_heading(level: &str) {
     assert!(
         shell
             .read(|root| {
-                assert_eq!(
-                    root.app.number_preview.as_ref().unwrap().1.entry,
-                    "Gate Warden"
-                );
+                assert_eq!(root.app.number_preview().unwrap().entry, "Gate Warden");
                 let source = crate::rolls::RollSource::file(
                     "Gate Warden",
                     crate::lookup::Folder::Campaign,
@@ -4350,6 +4383,11 @@ fn the_world_draft_link_opens_its_reader() {
         look_up(&mut shell, "Garrow Watch");
         shell.type_in("id:lookup-world-change-status", "Waiting");
         shell.capture(&format!("world-rail__02-lookup-edit__{width}x{height}"));
+        shell.screen_reader();
+        assert_eq!(
+            shell.accessible("Link", "World draft")["description"],
+            "Resume editing the note in Lookup."
+        );
         let change = shell.expect_unclipped("id:lookup-world-change-home");
         let value = shell
             .text_bounds(|text| text.contains(home))
@@ -4366,7 +4404,13 @@ fn the_world_draft_link_opens_its_reader() {
         shell.click_through(&["Close Lookup", "Change Status"]);
         shell.type_text("Docked");
         shell.capture(&format!("world-rail__03-world-edit__{width}x{height}"));
+        assert_eq!(
+            shell.accessible("Button", "World draft")["expanded"],
+            false,
+            "two readers offer a choice"
+        );
         shell.click_through(&["Library", "World draft"]);
+        assert_eq!(shell.accessible("Button", "World draft")["expanded"], true);
         shell.expect_unclipped("Reed Ferry · World");
         shell.expect_unclipped("Garrow Watch · Lookup");
         shell.capture(&format!("world-rail__01-choose__{width}x{height}"));
@@ -6137,6 +6181,12 @@ fn world_unfinished_answers_and_threads_after_play() {
         shell.click_starting("Questions ·");
         shell.click("Answer Who sent Ira?");
         show(&mut shell, esen);
+        shell.expect_no_target(
+            "Answer Has Esen arrived?",
+            "a new note starts with its questions closed",
+        );
+        shell.scroll_into_view("Answer questions (1)");
+        shell.click("Answer questions (1)");
         shell.scroll_into_view("Answer Has Esen arrived?");
         shell.click("Answer Has Esen arrived?");
         shell.expect_unclipped("Back to note");
@@ -6179,9 +6229,10 @@ fn world_unfinished_answers_and_threads_after_play() {
         shell.expect_unclipped(&undo_answer);
         shell.capture(&format!("{NAME}__05-answer-discard__{width}x{height}"));
         shell.click(&undo_answer);
-        assert!(shell.read_app(
-            |app| app.world_page.answer() == Some(("Ira", "Who sent Ira?", "  The ferryman"))
-        ));
+        assert!(
+            shell.read_app(|app| app.world_page.answer().map(|draft| draft.words())
+                == Some(("Ira", "Who sent Ira?", "  The ferryman")))
+        );
         shell.click("Save answer");
         shell.reload_index(None);
         assert!(
@@ -6574,10 +6625,22 @@ fn world_continuity() {
         );
         shell.click_through(&["id:nav-back", "id:nav-back"]);
         assert_eq!(shell.selected_world_note(), Some(hall));
-        shell.expect_bounds("Places 4", "the branch counts people and places");
+        let check_tree_count = |shell: &mut Shell| {
+            let groups = shell.update_app(|app| {
+                let index = app.lookup.index().unwrap();
+                app.world_page.list_groups(&index)
+            });
+            let tree = groups.iter().find(|group| group.title == "Places").unwrap();
+            assert_eq!(
+                tree.count, 4,
+                "the branch counts people and places even when folded"
+            );
+            shell.expect_no_target("Places 4", "the sole tree does not repeat the tab");
+        };
+        check_tree_count(&mut shell);
         shell.click("Collapse Bellhaven");
         assert!(!row_shown(&mut shell, "Esen"), "the branch folds");
-        shell.expect_bounds("Places 4", "the fold keeps the count");
+        check_tree_count(&mut shell);
         shell.click("Expand Bellhaven");
         assert!(row_shown(&mut shell, "Esen"), "the branch opens again");
         shell.click("Types");
@@ -6785,11 +6848,19 @@ fn world_continuity() {
         assert_eq!(std::fs::read(&third).unwrap(), original);
         show(&mut shell, hall);
         let answer = "Answer Who owns the light?";
+        shell.expect_no_target(answer, "the note does not repeat tasks in Connections");
+        shell.scroll_into_view("Answer questions (1)");
+        shell.click("Answer questions (1)");
         shell.scroll_into_view(answer);
-        shell.expect_unclipped("Open: Who owns the light?");
+        let tick = shell.expect_unclipped("Open: Who owns the light?");
         assert!(
-            shell.shows_text("Who owns the light?"),
-            "the side pane names even a single question"
+            shell.texts().iter().any(|(text, bounds)| {
+                text == "Who owns the light?"
+                    && bounds.left() >= tick.right()
+                    && bounds.top() < tick.bottom()
+                    && bounds.bottom() > tick.top()
+            }),
+            "the expanded note controls name even a single question"
         );
         shell.click(answer);
         shell.expect_unclipped("Back to note");
@@ -6837,6 +6908,15 @@ fn world_continuity() {
             );
         }
         shell.reload_index(Some(keeper));
+        // The sailors belong to Ira's crew but have no place. They form a second group.
+        // Reload keeps the first visible note in place. Scroll up to the new heading.
+        let list = shell.scroll_into_view("No place 42");
+        shell.scroll(
+            list,
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(height as f32))),
+            gpui::Modifiers::default(),
+        );
+        shell.expect_bounds("Places 4", "the tree has its own count beside other groups");
         shell.update_app(|app| app.lookup.open_id(keeper));
         shell.click("id:lookup-world-next");
         let (_, body) = crate::sessions::split_note(&saved).unwrap();
@@ -7002,6 +7082,10 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
                 })
             })
         });
+        assert!(
+            shell.shows_text(crate::world::stories::SECTION_HELP),
+            "empty story sections explain what to write"
+        );
         shell.capture(&format!("storylines__06-new-lead__{width}x{height}"));
         let previous = shell.selected_world_note();
         shell.click("By place");

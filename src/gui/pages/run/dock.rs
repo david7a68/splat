@@ -234,8 +234,8 @@ pub(super) fn amount_feedback(
         .map(|hint| kit::secondary_text(hint).into_any_element())
 }
 
-/// Enter and Shift+Enter in Amount: damage and heal (Shift first, so a heal is never damage).
 /// Beside Notes, a letter in Amount goes on to the note with the digits before it.
+/// Enter and Shift+Enter bubble to the same key table as the roster.
 fn amount_keys(
     root: &mut SplatRoot,
     event: &KeyDownEvent,
@@ -246,16 +246,6 @@ fn amount_keys(
         return;
     };
     let keys = &event.keystroke;
-    if keys.key == "enter" && !keys.modifiers.control && !keys.modifiers.alt {
-        run.enter(if keys.modifiers.shift {
-            Press::Heal
-        } else {
-            Press::Enter
-        });
-        cx.stop_propagation();
-        cx.notify();
-        return;
-    }
     if run.notes_open
         && let Some(typed) = keys
             .key_char

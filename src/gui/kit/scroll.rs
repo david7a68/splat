@@ -572,6 +572,16 @@ fn more_below(handle: &ScrollHandle) -> bool {
     most > px(0.5) && -handle.offset().y < most - px(0.5)
 }
 
+/// A full-width divider in a vertical scroll column. Only the rule crosses
+/// the bar lane. Controls and text keep the same edge when the bar appears.
+pub(crate) fn row_rule() -> gpui::Div {
+    div()
+        .flex_none()
+        .h(HAIRLINE_WIDTH)
+        .mr(-SCROLL_BAR_WIDTH)
+        .bg(colors().hairline)
+}
+
 /// The content, one bar's lane narrower than the column.
 fn lane(content: impl IntoElement) -> impl IntoElement {
     div().w_full().pr(SCROLL_BAR_WIDTH).child(content)

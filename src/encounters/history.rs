@@ -107,8 +107,8 @@ impl Arranged<'_> {
         let closed = self.in_progress.len() - usize::from(self.open_first);
         match (closed >= 2, self.open_first) {
             (false, _) => None,
-            (true, false) => Some("last closed first"),
-            (true, true) => Some("open run first, then last closed first"),
+            (true, false) => Some("most recently closed first"),
+            (true, true) => Some("open fight, then most recently closed"),
         }
     }
     pub fn ended_count(&self) -> usize {
@@ -454,11 +454,11 @@ mod tests {
 
         // Q-o (round 30 G181, review F1): the heading's order words follow the rows as
         // arranged. Close B, then A, and open B again: B leads as the open run, so
-        // "last closed first" would be false.
+        // "most recently closed first" would be false.
         let [a, b, c] = std::array::from_fn(|_| run(&templates[0], Standing::Unfinished));
         let on_disk = [a.clone(), b.clone()];
         let page = arrange(&templates, &on_disk, None, &no_story());
-        assert_eq!(page.in_progress_order(), Some("last closed first"));
+        assert_eq!(page.in_progress_order(), Some("most recently closed first"));
         let page = arrange(&templates, &on_disk, Some(&b), &no_story());
         assert_eq!(page.in_progress[0].id, b.id, "the open run leads");
         assert_eq!(
@@ -471,7 +471,7 @@ mod tests {
         assert_eq!(page.in_progress.len(), 3);
         assert_eq!(
             page.in_progress_order(),
-            Some("open run first, then last closed first")
+            Some("open fight, then most recently closed")
         );
         let one = [a];
         let page = arrange(&templates, &one, None, &no_story());

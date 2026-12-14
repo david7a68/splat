@@ -14,8 +14,29 @@ const CHANGED: &str = "The saved key changed. Reopen Splat to check it before tr
 pub(crate) struct Stamp([u8; 32]);
 
 impl ProcessingKey {
-    pub(super) fn stamp(&self) -> Stamp {
+    fn stamp(&self) -> Stamp {
         Stamp(Sha256::digest(self.encode().as_bytes()).into())
+    }
+}
+
+/// Only reading an unbound entry grants permission to remove that exact entry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnboundKey {
+    slot: KeySlot,
+    stamp: Stamp,
+}
+
+pub(crate) enum Listing<T> {
+    Services(Vec<T>),
+    Unbound(UnboundKey),
+}
+
+impl<T> Listing<T> {
+    fn services(self) -> Result<Vec<T>, String> {
+        match self {
+            Self::Services(services) => Ok(services),
+            Self::Unbound(_) => Err(UNBOUND.into()),
+        }
     }
 }
 
@@ -110,19 +131,25 @@ impl Keyring {
         self.write(slot.directory(), &format!("{DIRECTORY}{names}"))
     }
 
-    fn directory(&self, slot: KeySlot) -> Result<Vec<KeyService>, String> {
+    fn directory(&self, slot: KeySlot) -> Result<Listing<KeyService>, String> {
         let Some(value) = self.read(slot.directory())? else {
-            return Ok(Vec::new());
+            return Ok(Listing::Services(Vec::new()));
         };
         if let Some(names) = value.strip_prefix(DIRECTORY) {
             return serde_json::from_str::<Vec<KeyService>>(names)
                 .ok()
                 .filter(|services| services.iter().all(|s| s.slot == slot))
+                .map(Listing::Services)
                 .ok_or_else(|| "Splat could not read the saved service list.".to_owned());
         }
         // Convert a single bound key once. On interruption the original entry remains the
         // source until the new copy exists. Never infer ownership from the settings file.
-        let old = ProcessingKey::decode(slot, &value)?;
+        let Ok(old) = ProcessingKey::decode(slot, &value) else {
+            return Ok(Listing::Unbound(UnboundKey {
+                slot,
+                stamp: Stamp(Sha256::digest(value.as_bytes()).into()),
+            }));
+        };
         match self.load(&old.service)? {
             None => self.write(&account(&old.service), &old.encode())?,
             Some(key) if key.stamp() == old.stamp() => {}
@@ -130,20 +157,24 @@ impl Keyring {
         }
         let names = vec![old.service];
         self.write_directory(slot, &names)?;
-        Ok(names)
+        Ok(Listing::Services(names))
     }
 
-    pub(crate) fn list(&self, slot: KeySlot) -> Result<Vec<(KeyService, Stamp)>, String> {
+    pub(crate) fn list(&self, slot: KeySlot) -> Result<Listing<(KeyService, Stamp)>, String> {
+        let names = match self.directory(slot)? {
+            Listing::Services(names) => names,
+            Listing::Unbound(key) => return Ok(Listing::Unbound(key)),
+        };
         let mut saved = Vec::new();
-        for owner in self.directory(slot)? {
+        for owner in names {
             if let Some(key) = self.load(&owner)? {
                 saved.push((owner, key.stamp()));
             }
         }
-        Ok(saved)
+        Ok(Listing::Services(saved))
     }
 
-    pub(crate) fn load(&self, owner: &KeyService) -> Result<Option<ProcessingKey>, String> {
+    fn load(&self, owner: &KeyService) -> Result<Option<ProcessingKey>, String> {
         let Some(value) = self.read(&account(owner))? else {
             return Ok(None);
         };
@@ -154,13 +185,23 @@ impl Keyring {
         Ok(Some(key))
     }
 
+    pub(crate) fn load_checked(
+        &self,
+        owner: &KeyService,
+        expected: Stamp,
+    ) -> Result<ProcessingKey, String> {
+        self.load(owner)?
+            .filter(|key| key.stamp() == expected)
+            .ok_or_else(|| CHANGED.to_owned())
+    }
+
     pub(crate) fn save(
         &self,
         key: &ProcessingKey,
         expected: Option<Stamp>,
     ) -> Result<Stamp, String> {
         let owner = &key.service;
-        let mut names = self.directory(owner.slot)?;
+        let mut names = self.directory(owner.slot)?.services()?;
         if self.load(owner)?.map(|k| k.stamp()) != expected {
             return Err(CHANGED.into());
         }
@@ -173,7 +214,7 @@ impl Keyring {
     }
 
     pub(crate) fn forget(&self, owner: &KeyService, expected: Stamp) -> Result<(), String> {
-        let mut names = self.directory(owner.slot)?;
+        let mut names = self.directory(owner.slot)?.services()?;
         if let Some(key) = self.load(owner)? {
             if key.stamp() != expected {
                 return Err(CHANGED.into());
@@ -184,12 +225,13 @@ impl Keyring {
         self.write_directory(owner.slot, &names)
     }
 
-    pub(crate) fn forget_unbound(&self, slot: KeySlot) -> Result<(), String> {
-        if let Some(entry) = self.read(slot.directory())? {
-            if entry.starts_with(DIRECTORY) || ProcessingKey::decode(slot, &entry).is_ok() {
+    pub(crate) fn forget_unbound(&self, expected: UnboundKey) -> Result<(), String> {
+        let account = expected.slot.directory();
+        if let Some(entry) = self.read(account)? {
+            if Stamp(Sha256::digest(entry.as_bytes()).into()) != expected.stamp {
                 return Err(CHANGED.into());
             }
-            self.delete(slot.directory())?;
+            self.delete(account)?;
         }
         Ok(())
     }
@@ -204,6 +246,20 @@ mod tests {
     fn convert_once_and_keep_each_address_provider_and_purpose_separate() {
         use KeySlot::{Llm, Speech};
         let vault = Keyring::default();
+        let services = |slot| vault.list(slot).unwrap().services().unwrap();
+        vault.write(Speech.directory(), "unbound").unwrap();
+        let Listing::Unbound(unbound) = vault.list(Speech).unwrap() else {
+            panic!("a legacy key has no known service");
+        };
+        vault
+            .write(Speech.directory(), "another unbound key")
+            .unwrap();
+        assert!(vault.forget_unbound(unbound).is_err());
+        let Listing::Unbound(current) = vault.list(Speech).unwrap() else {
+            panic!("the replacement must still be there");
+        };
+        vault.forget_unbound(current).unwrap();
+        assert!(services(Speech).is_empty());
         let mut config = Config {
             provider: Provider::OpenAiCompatible,
             llm_url: crate::processing::OPENAI_URL.into(),
@@ -213,7 +269,7 @@ mod tests {
         let text = config.key_service(Llm).unwrap();
         let old = ProcessingKey::new(speech.clone(), "first");
         vault.write(Speech.directory(), &old.encode()).unwrap();
-        assert_eq!(vault.list(Speech).unwrap().len(), 1);
+        assert_eq!(services(Speech).len(), 1);
         assert!(
             vault
                 .read(Speech.directory())
@@ -232,8 +288,8 @@ mod tests {
                 .save(&ProcessingKey::new(service.clone(), words), None)
                 .unwrap();
         }
-        assert_eq!(vault.list(Speech).unwrap().len(), 2);
-        assert_eq!(vault.list(Llm).unwrap().len(), 2);
+        assert_eq!(services(Speech).len(), 2);
+        assert_eq!(services(Llm).len(), 2);
         for (service, words) in [
             (&speech, "first"),
             (&other, "second"),
@@ -249,18 +305,13 @@ mod tests {
         assert!(vault.save(&old, Some(old.stamp())).is_err());
         vault.forget(&speech, replaced).unwrap();
         assert!(vault.load(&speech).unwrap().is_none());
-        assert_eq!(vault.list(Speech).unwrap().len(), 1);
-        assert_eq!(vault.list(Llm).unwrap().len(), 2);
-        assert!(vault.forget_unbound(Speech).is_err());
+        assert_eq!(services(Speech).len(), 1);
+        assert_eq!(services(Llm).len(), 2);
+        assert!(vault.forget_unbound(unbound).is_err());
         vault.write(&account(&other), &old.encode()).unwrap();
         assert!(
             vault.load(&other).is_err(),
             "verify the actual owner on read"
         );
-        let vault = Keyring::default();
-        vault.write(Speech.directory(), "unbound").unwrap();
-        assert!(vault.list(Speech).is_err());
-        vault.forget_unbound(Speech).unwrap();
-        assert!(vault.list(Speech).unwrap().is_empty());
     }
 }

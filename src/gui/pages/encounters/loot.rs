@@ -12,7 +12,7 @@ use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR, parts};
 use splat_content::recovery::Drafts;
 use splat_encounters_ui::encounters::Encounters;
 use splat_encounters_ui::encounters::model::{
-    ChangeEdit, ChangesOf, DraftChoices, KeyWatch, encounter_loot_key,
+    ChangeEdit, ChangesOf, DraftChoices, KeyWatch, PendingChoice, encounter_loot_key,
 };
 use splat_encounters_ui::loot_editor::{self, Catalogue, Mode, Search};
 use std::collections::{BTreeMap, HashMap};
@@ -276,7 +276,7 @@ pub(super) fn recover(
         {
             DraftChoices::Preview
         }
-        _ => DraftChoices::Editing,
+        _ => DraftChoices::Editing(PendingChoice::Loot),
     };
     drafts.keep(KEY, (!active.is_empty()).then_some(active));
     choices

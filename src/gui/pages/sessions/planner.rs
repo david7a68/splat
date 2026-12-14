@@ -328,6 +328,7 @@ fn change(
 /// as Ctrl+J. The first words add any missing line breaks.
 pub(super) fn jump_to_heading(
     root: &mut SplatRoot,
+    view: super::NoteView,
     base: BodyRevision,
     at: usize,
     window: &mut Window,
@@ -339,7 +340,7 @@ pub(super) fn jump_to_heading(
     if s.revision != base {
         return;
     }
-    let Some(editor) = super::note::page_editor(root) else {
+    let Some(editor) = super::note::handle(root, view) else {
         return;
     };
     root.app.sessions.gv_cancel_note_jump();
@@ -370,7 +371,7 @@ fn choose(
     if !root.pages.lookup.keep_open {
         root.app.lookup.close();
     }
-    jump_to_heading(root, model.revision, at, window, cx);
+    jump_to_heading(root, super::NoteView::Page, model.revision, at, window, cx);
 }
 
 /// The empty DM screen names a prepared session. Never follow a later change of destination.
@@ -602,7 +603,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
         },
     )
-    .rows(move |_| index.clone(), |_, _| Vec::new());
+    .indexed(move |_| index.clone());
     if keys.active(root).is_none()
         && let Some(at) = at
         && let Some(row) = model.index.row_of(&format!("heading-{at}"))

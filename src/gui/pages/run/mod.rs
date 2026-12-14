@@ -213,13 +213,13 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
             .map(|asking| asking.row)
             .and_then(|row| {
                 let key = run.state.participants.get(row)?.key.clone();
-                Some((row, roster::row_menu_id(&key)))
+                Some(roster::row_menu_id(&key))
             });
-        if let Some((row, id)) = asked {
+        if let Some(id) = asked {
             if run.take_ask_menu() {
                 kit::menu::open_popup(id, window, cx);
             } else if !kit::menu::is_open(&id, window, cx) {
-                run.row_choice(row, crate::encounter_run::rolling::RowChoice::Cancel);
+                run.cancel_question();
             }
         }
         // A key asked for the keyboard on Begin combat or on the Conditions tab.

@@ -885,26 +885,16 @@ impl Texts {
             .map(|text| text.draft.body.as_str().to_owned())
     }
 
-    /// The names of this campaign's notes whose text holds unsaved words, last written at
-    /// `place` (the guards name each once, in the reader where the DM wrote it).
-    pub fn unsaved_names(&self, campaign: Uuid, place: Place) -> Vec<(Uuid, String)> {
-        self.store
-            .borrow()
-            .texts
-            .iter()
-            .filter(|text| text.campaign == campaign && text.place == place && text.draft.unsaved())
-            .map(|text| (text.id, text.draft.file.name.clone()))
-            .collect()
-    }
-
-    /// The campaigns whose notes have text drafts.
-    pub fn campaigns(&self) -> Vec<Uuid> {
-        self.store
-            .borrow()
-            .texts
-            .iter()
-            .map(|text| text.campaign)
-            .collect()
+    /// Texts are shared by both readers. Only the one where the DM last
+    /// edited each note should offer to take them back to it.
+    pub(super) fn any_edit_in(
+        &self,
+        place: Place,
+        mut found: impl FnMut(Uuid, &str) -> bool,
+    ) -> bool {
+        self.store.borrow().texts.iter().any(|text| {
+            text.place == place && text.draft.unsaved() && found(text.id, &text.draft.file.name)
+        })
     }
 
     /// Whether note `id`'s draft in `place` holds words its file does not: over the drafts the

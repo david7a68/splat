@@ -6,10 +6,50 @@ use gpui::{App, KeyContext, SharedString, Window};
 
 const OWNER: &str = "save-form";
 
-pub(super) fn scope(id: impl Into<SharedString>) -> KeyContext {
+/// The target itself supplies the GPUI key. A candidate cannot advertise
+/// one form's name and then dispatch another form's Save.
+pub(super) trait Form {
+    fn key(&self) -> SharedString;
+}
+
+impl Form for crate::SettingsForm {
+    fn key(&self) -> SharedString {
+        self.id().into()
+    }
+}
+
+impl Form for splat_encounters_ui::encounters::model::SaveTarget {
+    fn key(&self) -> SharedString {
+        match self {
+            Self::Encounter => "encounter",
+            Self::Creature => "creature",
+            Self::Group => "group",
+        }
+        .into()
+    }
+}
+
+pub(super) enum Single {
+    Account,
+    Session,
+    NewEntry,
+}
+
+impl Form for Single {
+    fn key(&self) -> SharedString {
+        match self {
+            Self::Account => "account",
+            Self::Session => "SessionForm",
+            Self::NewEntry => "NewLibraryEntry",
+        }
+        .into()
+    }
+}
+
+pub(super) fn scope(form: impl Form) -> KeyContext {
     let mut context = KeyContext::default();
     context.add("SaveForm");
-    context.set(OWNER, id.into());
+    context.set(OWNER, form.key());
     context
 }
 
@@ -53,28 +93,22 @@ impl Focus {
         !matches!(self, Self::Panel | Self::SessionNote)
     }
 
-    pub(super) fn form(&self) -> Option<&str> {
-        match self {
-            Self::Form(name) => Some(name.as_ref()),
-            Self::Navigation | Self::Panel | Self::SessionNote => None,
-        }
+    pub(super) fn in_form(&self, form: impl Form) -> bool {
+        matches!(self, Self::Form(name) if *name == form.key())
     }
 
     /// The focused form, even when unchanged or blocked. With focus elsewhere,
     /// only a single visible pending form can own the key.
-    pub(super) fn owner<'a, T>(
-        &self,
-        forms: impl IntoIterator<Item = (T, bool, &'a str)>,
-    ) -> Option<T> {
+    pub(super) fn owner<T: Form>(&self, forms: impl IntoIterator<Item = (T, bool)>) -> Option<T> {
         match self {
             Self::Panel | Self::SessionNote => None,
             Self::Form(name) => forms
                 .into_iter()
-                .find_map(|(form, _, id)| (id == name.as_ref()).then_some(form)),
+                .find_map(|(form, _)| (form.key() == *name).then_some(form)),
             Self::Navigation => {
                 let mut pending = forms
                     .into_iter()
-                    .filter_map(|(form, changed, _)| changed.then_some(form));
+                    .filter_map(|(form, changed)| changed.then_some(form));
                 let first = pending.next()?;
                 pending.next().is_none().then_some(first)
             }

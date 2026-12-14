@@ -9,7 +9,8 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons};
 use crate::processing::settings::view::{
-    KeyRemoval, KeyReplacement, Press, Prompt, Recorder, ServiceCheck, Setting,
+    KeyRemoval, KeyReplacement, KeyRetry, Press, Prompt, Recorder, ServiceCheck, ServiceChoice,
+    Setting,
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
@@ -260,7 +261,7 @@ fn dialog(
     )
 }
 
-/// Ctrl+S and the button go through the same preflight. Repairing a missing
+/// Enter in a key field, Ctrl+S and the button share one preflight. Repairing a missing
 /// settings file can ask for this confirmation too.
 pub(super) fn save(root: &mut SplatRoot) {
     if root.pages.settings.recording.dialog.is_none() {
@@ -292,16 +293,17 @@ fn discard_dialog(cx: &mut Context<SplatRoot>) -> kit::Dialog {
             )),
         )
         .action(
-            Button::secondary("discard-keys-cancel", "Keep the changes")
+            super::Keep::Changes
+                .button("discard-keys-cancel")
                 .on_click(kit::clicked(cx, close_dialog)),
         )
 }
 
 fn replace_dialog(replacement: KeyReplacement, cx: &mut Context<SplatRoot>) -> kit::Dialog {
-    let title = if replacement.keys.len() == 1 {
-        "Replace this key?"
+    let (title, keep) = if replacement.keys.len() == 1 {
+        ("Replace this key?", super::Keep::Key)
     } else {
-        "Replace these keys?"
+        ("Replace these keys?", super::Keep::SavedKeys)
     };
     let mut dialog = kit::Dialog::new("replace-processing-keys", title)
         .child(kit::body_text("You cannot undo a replacement."));
@@ -318,7 +320,7 @@ fn replace_dialog(replacement: KeyReplacement, cx: &mut Context<SplatRoot>) -> k
                     root.app.processing.confirm_replacement(&replacement);
                 }
             })))
-        .action(Button::secondary("replace-keys-cancel", "Keep saved keys")
+        .action(keep.button("replace-keys-cancel")
             .on_click(kit::clicked(cx, close_dialog)))
 }
 
@@ -352,7 +354,7 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
                             Button::secondary(retry, "Try again")
                                 .name(format!("Try again for {name} saved keys"))
                                 .on_click(kit::clicked(cx, move |root| {
-                                    root.app.processing.retry_key(slot)
+                                    root.app.processing.retry_key(&KeyRetry::Directory(slot))
                                 })),
                         ),
                 );
@@ -377,13 +379,13 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
         }
         let mut actions = kit::wrapping_row().gap(S);
         if row.temporary {
-            let retry = row.clone();
+            let retry = KeyRetry::Save(row.clone());
             actions = actions.child(
-                Button::secondary(format!("saved-service-retry-{at}"), "Try again")
+                Button::secondary(format!("saved-service-retry-{at}"), retry.label())
                     .name(format!("Try again: {}", row.description))
                     .blocked(row.pending)
                     .on_click(kit::clicked(cx, move |root| {
-                        root.app.processing.retry_other_key(&retry);
+                        root.app.processing.retry_key(&retry);
                     })),
             );
         }
@@ -431,7 +433,7 @@ fn remove_dialog(removal: KeyRemoval, cx: &mut Context<SplatRoot>) -> kit::Dialo
                 )),
             )
             .action(
-                Button::secondary("remove-key-cancel", "Keep the key").on_click(kit::clicked(cx, close_dialog)),
+                super::Keep::Key.button("remove-key-cancel").on_click(kit::clicked(cx, close_dialog)),
             )
 }
 
@@ -471,7 +473,7 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
             if let Some(inputs) = inputs {
                 let chosen = root.app.processing.chosen_input().map(str::to_owned);
                 // `Choose input` on the session's recording asks for the keyboard here, once.
-                let focus = std::mem::take(&mut root.app.processing.focus_input);
+                let focus = root.app.processing.take_focus_input();
                 let input =
                     Dropdown::keyed("recording_input", "Recording input", inputs, Some(chosen))
                         .focus(focus)
@@ -559,14 +561,14 @@ fn service_section(
             "Transcript and summary API key",
         ),
     };
-    let (names, current) = processing.services(slot);
-    let custom = (slot == KeySlot::Speech && current == names[names.len() - 1])
+    let current = processing.selected_service(slot);
+    let custom = (slot == KeySlot::Speech && current.custom())
         .then_some("The custom service must support the OpenAI audio/transcriptions API.");
     let mismatch = processing.key_mismatch(slot);
-    let service = Dropdown::new(id, name, names, Some(current))
+    let service = Dropdown::keyed(id, name, ServiceChoice::menu(slot), Some(current))
         .focus(mismatch.is_some() && !root.pages.settings.recording.shown)
-        .on_select(kit::on_edit(cx, move |root, name: &&str| {
-            root.app.processing.choose_service(slot, name)
+        .on_select(kit::on_edit(cx, |root, choice: &ServiceChoice| {
+            root.app.processing.select_service(*choice)
         }));
     let codex = slot == KeySlot::Llm && processing.uses_codex();
     let mut column = kit::v_flex()
@@ -575,11 +577,12 @@ fn service_section(
         .child(kit::field("Service", custom.map(Into::into), None, service));
     if let Some(words) = mismatch {
         return column
-            .child(Message::new(Tone::Warning, words).action(
-                Button::secondary(format!("{id}-keep-draft"), "Edit draft service").on_click(
-                    kit::clicked(cx, |root| root.app.processing.focus_key = None),
+            .child(
+                Message::new(Tone::Warning, words).action(
+                    Button::secondary(format!("{id}-keep-draft"), "Edit draft service")
+                        .on_click(kit::clicked(cx, |root| root.app.processing.clear_focus())),
                 ),
-            ))
+            )
             .into_any_element();
     }
     if !codex {
@@ -690,15 +693,25 @@ fn key_row(
     } else {
         "Paste the key"
     };
-    let input = (gpui::ElementId::from((id, key.revision)), placeholder);
+    let input = (
+        gpui::ElementId::from((id, key.input.revision())),
+        placeholder,
+    );
     let field = TextField::new(input, key.typing)
         .placeholder(placeholder)
         .name(label)
         .masked()
         .focus(focus)
+        .on_enter(super::act(cx, move |root, _, cx| {
+            if root.app.processing.key_can_submit(key.input) {
+                save(root);
+                cx.notify();
+            }
+        }))
         .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
-            root.app.processing.edit_key(slot, key.revision, words);
-            root.pages.settings.recording.edited_key = Some(slot);
+            if root.app.processing.edit_key(key.input, words) {
+                root.pages.settings.recording.edited_key = Some(slot);
+            }
         }));
     let mut block = kit::v_flex()
         .gap(XS)
@@ -762,10 +775,10 @@ fn key_row(
         let mut message = Message::new(Tone::Error, words).small();
         if let Some(retry) = key.retry {
             message = message.action(
-                Button::secondary(format!("{id}-retry"), retry)
-                    .name(format!("{retry}: {label}"))
+                Button::secondary(format!("{id}-retry"), retry.label())
+                    .name(format!("{}: {label}", retry.label()))
                     .on_click(kit::clicked(cx, move |root| {
-                        root.app.processing.retry_key(slot);
+                        root.app.processing.retry_key(&retry);
                     })),
             );
         }

@@ -54,12 +54,11 @@ fn keys(
         },
     )
     .start_at(open)
-    .rows(
+    .row_menus(
         move |_| std::rc::Rc::clone(&index),
+        |id| id.parse::<uuid::Uuid>().ok(),
         |root, id| {
-            let Ok(id) = uuid::Uuid::parse_str(id) else {
-                return Vec::new();
-            };
+            let delete = root.app.sessions.delete_label(id);
             let sessions = &root.app.sessions;
             let revision = sessions.gv_notes_revision();
             let blocked = sessions
@@ -90,7 +89,7 @@ fn keys(
                 .blocked(blocked),
                 kit::RowCommand::keyed(
                     kit::RowAction::Delete,
-                    "Delete session",
+                    delete,
                     move |root: &mut SplatRoot, _, cx| {
                         root.app
                             .sessions
@@ -102,7 +101,6 @@ fn keys(
             ]
         },
     )
-    .row_menus(|id| uuid::Uuid::parse_str(id).is_ok())
 }
 
 /// Keep room for Clear inside the field, including while the field is empty.

@@ -2011,7 +2011,7 @@ mod tests {
         let lift = place(&mut shell, "+6");
         shell.click_at_with(lift, key);
         assert!(
-            shell.read_app(|app| app.number_preview.is_none()),
+            shell.read_app(|app| app.rail_preview.is_none()),
             "the editor rolled nothing"
         );
         assert_eq!(crate::rolls::ASKS.with(|n| n.get()), asks);

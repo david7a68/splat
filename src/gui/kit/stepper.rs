@@ -6,7 +6,7 @@
 //!
 //! The well keeps the DM's words while they type: an empty well, a lone sign or a number out of
 //! range stays as typed, and never jumps back to the old number between keys. Each whole number
-//! typed is the value at once, or with `.on_enter_or_leave()` only on Enter or when the well loses
+//! typed is the value at once, or with `.on_enter_or_leave(handler)` only on Enter or when the well loses
 //! the keyboard (one command for a running fight). A step starts at the number on screen.
 //! With a separate confirmation the review keeps rejected words too. Up and Down in
 //! the well do what + and − do, and nothing at a limit.
@@ -52,8 +52,8 @@ type OnReview = Rc<dyn Fn(&Result<i64, String>, &mut Window, &mut App)>;
 /// A live value, one command on Enter or blur, or a proposal with a
 /// separate confirmation. Only that last owner also keeps invalid input.
 enum Commit {
-    Immediate,
-    OnLeave,
+    Immediate(OnValue),
+    OnLeave(OnValue),
     Review {
         rejected: Option<String>,
         report: OnReview,
@@ -62,41 +62,81 @@ enum Commit {
 /// Step down for a negative count.
 type StepBy = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 
-/// Between draws, another key may have typed or stepped a value already.
-#[derive(Default)]
-enum Entry {
-    #[default]
-    Drawn,
+/// Between draws, a key may already have committed a different number.
+/// Keep that number even through another unfinished edit.
+struct Entry {
+    accepted: i64,
+    words: Words,
+}
+
+enum Words {
+    Formatted,
     Typed(String),
     /// Kept in the review as well, even when its row scrolls out of view.
     Rejected(String),
-    Stepped(i64),
 }
 
 impl Entry {
-    fn current(&self, value: i64, (low, high): (i64, i64)) -> Option<i64> {
-        match self {
-            Self::Drawn => Some(value),
-            Self::Typed(words) => parse(words).filter(|n| (low..=high).contains(n)),
-            Self::Rejected(_) => None,
-            Self::Stepped(next) => Some(*next),
+    fn new(accepted: i64) -> Self {
+        Self {
+            accepted,
+            words: Words::Formatted,
         }
     }
 
-    fn step(
+    fn current(&self, (low, high): (i64, i64)) -> Option<i64> {
+        match &self.words {
+            Words::Formatted => Some(self.accepted),
+            Words::Typed(words) => parse(words).filter(|n| (low..=high).contains(n)),
+            Words::Rejected(_) => None,
+        }
+    }
+
+    fn edit(
         &mut self,
-        value: i64,
-        shown: Shown,
-        step: i64,
-        by: i64,
+        words: &str,
         range: (i64, i64),
-    ) -> Option<i64> {
-        let start = self.current(value, range)?;
+        commit: &Commit,
+    ) -> Option<Result<i64, String>> {
+        self.words = Words::Typed(words.to_owned());
+        let number = self.current(range);
+        match commit {
+            Commit::OnLeave(_) => None,
+            Commit::Immediate(_) => {
+                let next = number.filter(|n| *n != self.accepted)?;
+                self.accepted = next;
+                Some(Ok(next))
+            }
+            Commit::Review { .. } => Some(match number {
+                Some(next) => {
+                    self.accepted = next;
+                    Ok(next)
+                }
+                None => {
+                    self.words = Words::Rejected(words.to_owned());
+                    Err(words.to_owned())
+                }
+            }),
+        }
+    }
+
+    fn settle(&mut self, range: (i64, i64)) -> Option<i64> {
+        if !matches!(self.words, Words::Typed(_)) {
+            return None;
+        }
+        let number = self.current(range)?;
+        let changed = self.accepted != number;
+        *self = Self::new(number);
+        changed.then_some(number)
+    }
+
+    fn step(&mut self, shown: Shown, step: i64, by: i64, range: (i64, i64)) -> Option<i64> {
+        let start = self.current(range)?;
         let to = shown.steps(start, step, by, range);
         if to == start {
             return None;
         }
-        *self = Self::Stepped(to);
+        *self = Self::new(to);
         Some(to)
     }
 }
@@ -121,7 +161,13 @@ enum Feedback {
     Beside(Option<String>),
 }
 
+/// Only a stepper bound to exactly one owner can be drawn.
 #[derive(IntoElement)]
+pub struct Bound {
+    field: Stepper,
+    commit: Commit,
+}
+
 pub struct Stepper {
     id: ElementId,
     name: SharedString,
@@ -130,8 +176,6 @@ pub struct Stepper {
     well: Pixels,
     blocked: Option<SharedString>,
     shown: Shown,
-    on_change: Option<OnValue>,
-    commit: Commit,
     feedback: Feedback,
     /// How far − and + move it; a typed number is taken as typed.
     step: i64,
@@ -153,8 +197,6 @@ impl Stepper {
             well: MIN_WELL,
             blocked: None,
             shown: Shown::Plain,
-            on_change: None,
-            commit: Commit::Immediate,
             feedback: Feedback::Below,
             step: 1,
         }
@@ -185,38 +227,33 @@ impl Stepper {
         blocked(reason),
     }
 
-    /// A change (`+3`, `−1`): its − and + step over 0, which changes nothing.
-    pub fn change(mut self) -> Self {
-        self.shown = Shown::Change;
-        self
-    }
-
-    /// A modifier (`+2`, `+0`, `−1`): typed with a true minus, a hyphen or a `+`.
-    pub fn signed(mut self) -> Self {
-        self.shown = Shown::Signed;
-        self
-    }
-
     /// A typed number becomes the value only on Enter or when the well loses the keyboard, so
     /// the words typed in between are one change (a running fight's command, its Log line and
     /// its Undo step). − and + still change it at once.
-    pub fn on_enter_or_leave(mut self) -> Self {
-        self.commit = Commit::OnLeave;
-        self
+    pub fn on_enter_or_leave(
+        self,
+        change: impl Fn(&i64, &mut Window, &mut App) + 'static,
+    ) -> Bound {
+        Bound {
+            field: self,
+            commit: Commit::OnLeave(Rc::new(change)),
+        }
     }
 
     /// A separate confirmation must see the whole input, including a rejected
     /// number. Its owner keeps the rejection until correction, Escape or Cancel.
     pub fn review(
-        mut self,
+        self,
         rejected: Option<&str>,
         report: impl Fn(&Result<i64, String>, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.commit = Commit::Review {
-            rejected: rejected.map(str::to_owned),
-            report: Rc::new(report),
-        };
-        self
+    ) -> Bound {
+        Bound {
+            field: self,
+            commit: Commit::Review {
+                rejected: rejected.map(str::to_owned),
+                report: Rc::new(report),
+            },
+        }
     }
 
     /// A count that can reach the thousands (a group's member count): `1,000`, typed with or
@@ -226,10 +263,27 @@ impl Stepper {
         self
     }
 
-    event_handler!(
-        /// The new value, after a − or + or a typed number.
-        on_change(&i64)
-    );
+    /// The new value, after a − or + or a typed number.
+    pub fn on_change(self, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Bound {
+        Bound {
+            field: self,
+            commit: Commit::Immediate(Rc::new(change)),
+        }
+    }
+}
+
+impl Bound {
+    /// A change (`+3`, `−1`): its − and + step over 0, which changes nothing.
+    pub fn change(mut self) -> Self {
+        self.field.shown = Shown::Change;
+        self
+    }
+
+    /// A modifier (`+2`, `+0`, `−1`): typed with a true minus, a hyphen or a `+`.
+    pub fn signed(mut self) -> Self {
+        self.field.shown = Shown::Signed;
+        self
+    }
 }
 
 /// What a text field takes around its words: the input's own padding (10 px a side), the
@@ -311,40 +365,33 @@ impl Shown {
     }
 }
 
-impl RenderOnce for Stepper {
+impl RenderOnce for Bound {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let value = self.value;
-        let (low, high) = self.range.into_inner();
+        let Self { field, mut commit } = self;
+        let value = field.value;
+        let (low, high) = field.range.into_inner();
         let child = |part: &'static str| {
-            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), part.into())
+            ElementId::NamedChild(std::sync::Arc::new(field.id.clone()), part.into())
         };
-        let (shown, step, range) = (self.shown, self.step, (low, high));
-        let at_once = !matches!(self.commit, Commit::OnLeave);
-        let entry = window.use_keyed_state(child("entry"), cx, |_, _| Entry::Drawn);
-        if let Commit::Review {
-            rejected: Some(words),
-            ..
-        } = &self.commit
-        {
-            if !matches!(entry.read(cx), Entry::Rejected(previous) if previous == words) {
-                entry.update(cx, |entry, _| *entry = Entry::Rejected(words.clone()));
+        let (shown, step, range) = (field.shown, field.step, (low, high));
+        let entry = window.use_keyed_state(child("entry"), cx, |_, _| Entry::new(value));
+        entry.update(cx, |entry, _| {
+            entry.accepted = value;
+            if let Commit::Review { rejected, .. } = &mut commit
+                && let Some(words) = rejected.take()
+            {
+                entry.words = Words::Rejected(words);
+            } else if matches!(entry.words, Words::Rejected(_)) {
+                entry.words = Words::Formatted;
             }
-        } else if matches!(entry.read(cx), Entry::Stepped(_) | Entry::Rejected(_)) {
-            entry.update(cx, |entry, _| *entry = Entry::Drawn);
-        }
-        let (on_change, review) = match self.commit {
-            Commit::Review { report, .. } => {
-                let accepted = report.clone();
-                let change: OnValue = Rc::new(move |n, window, cx| accepted(&Ok(*n), window, cx));
-                (Some(change), Some(report))
-            }
-            _ => (self.on_change, None),
+        });
+        let words = match &entry.read(cx).words {
+            Words::Typed(words) | Words::Rejected(words) => words.clone(),
+            Words::Formatted => shown.words(value),
         };
-        let words = match entry.read(cx) {
-            Entry::Typed(words) | Entry::Rejected(words) => words.clone(),
-            _ => shown.words(value),
-        };
-        let current = entry.read(cx).current(value, range);
+        let current = entry.read(cx).current(range);
+        let locked = field.blocked.is_some();
+        let commit = Rc::new(commit);
         let warning = current.is_none().then(|| {
             if parse(&words).is_none() {
                 return SharedString::from("Enter a whole number.");
@@ -356,15 +403,18 @@ impl RenderOnce for Stepper {
             ))
         });
         let step_by: StepBy = {
-            let (entry, on_change) = (entry.clone(), on_change.clone());
+            let (entry, commit) = (entry.clone(), commit.clone());
             Rc::new(move |by: i64, window: &mut Window, cx: &mut App| {
-                let Some(to) =
-                    entry.update(cx, |entry, _| entry.step(value, shown, step, by, range))
+                if locked {
+                    return;
+                }
+                let Some(to) = entry.update(cx, |entry, _| entry.step(shown, step, by, range))
                 else {
                     return;
                 };
-                if let Some(on_change) = &on_change {
-                    on_change(&to, window, cx);
+                match &*commit {
+                    Commit::Immediate(change) | Commit::OnLeave(change) => change(&to, window, cx),
+                    Commit::Review { report, .. } => report(&Ok(to), window, cx),
                 }
                 window.refresh();
             })
@@ -377,23 +427,16 @@ impl RenderOnce for Stepper {
         };
         // Never send a prefix or a clamped substitute for a deferred command.
         let settle = {
-            let (entry, on_change) = (entry.clone(), on_change.clone());
-            let locked = self.blocked.is_some();
+            let (entry, commit) = (entry.clone(), commit.clone());
             Rc::new(move |window: &mut Window, cx: &mut App| {
-                if !matches!(entry.read(cx), Entry::Typed(_)) {
+                if locked || !matches!(entry.read(cx).words, Words::Typed(_)) {
                     return;
                 }
-                let Some(number) = entry.read(cx).current(value, range) else {
-                    return;
-                };
-                if !at_once
-                    && !locked
-                    && number != value
-                    && let Some(change) = &on_change
+                if let Some(number) = entry.update(cx, |entry, _| entry.settle(range))
+                    && let Commit::OnLeave(change) = &*commit
                 {
                     change(&number, window, cx);
                 }
-                entry.update(cx, |entry, _| *entry = Entry::Drawn);
                 window.refresh();
             })
         };
@@ -405,7 +448,7 @@ impl RenderOnce for Stepper {
                 .flex_none()
                 .capture_any_mouse_down(move |event, window, cx| {
                     if event.button == gpui::MouseButton::Left
-                        && matches!(entry.read(cx), Entry::Typed(_))
+                        && matches!(entry.read(cx).words, Words::Typed(_))
                     {
                         window.prevent_default();
                     }
@@ -415,12 +458,10 @@ impl RenderOnce for Stepper {
         // Up and Down in the well: a step, as + and − take it. The well's text input binds them to
         // its caret moves, so the stepper takes them before it (the capture phase).
         let key_step = |by: i64| {
-            let (step_by, disabled) = (step_by.clone(), self.blocked.is_some());
+            let step_by = step_by.clone();
             move |window: &mut Window, cx: &mut App| {
                 cx.stop_propagation();
-                if !disabled {
-                    step_by(by, window, cx);
-                }
+                step_by(by, window, cx);
             }
         };
         let (up, down) = (key_step(1), key_step(-1));
@@ -437,49 +478,44 @@ impl RenderOnce for Stepper {
                 IconButton::new(
                     child("less"),
                     icons::SUBTRACT,
-                    format!("Decrease {}", self.name),
+                    format!("Decrease {}", field.name),
                 )
                 .blocked(
-                    self.blocked
+                    field
+                        .blocked
                         .clone()
                         .or_else(|| warning.clone())
                         .or_else(|| {
                             current
                                 .is_some_and(|n| n <= low)
-                                .then(|| format!("Minimum {}", self.shown.words(low)).into())
+                                .then(|| format!("Minimum {}", field.shown.words(low)).into())
                         }),
                 )
                 .on_click(press(-1)),
             ))
             .child(
                 TextField::new(child("well"), words)
-                    .name(self.name.clone())
+                    .name(field.name.clone())
                     .warning(warning.clone())
-                    .width(self.well)
-                    .disabled(self.blocked.is_some())
+                    .width(field.well)
+                    .disabled(locked)
                     .on_change({
                         let entry = entry.clone();
-                        let review = review.clone();
+                        let commit = commit.clone();
                         move |words: &str, window, cx| {
-                            let next = Entry::Typed(words.to_owned());
-                            let number = next.current(value, range);
-                            if number.is_none()
-                                && let Some(report) = &review
-                            {
-                                entry.update(cx, |entry, _| {
-                                    *entry = Entry::Rejected(words.to_owned())
-                                });
-                                report(&Err(words.to_owned()), window, cx);
-                                window.refresh();
+                            if locked {
                                 return;
                             }
-                            entry.update(cx, |entry, _| *entry = next);
-                            if at_once
-                                && let Some(number) = number
-                                && (review.is_some() || number != value)
-                                && let Some(change) = &on_change
-                            {
-                                change(&number, window, cx);
+                            let edit =
+                                entry.update(cx, |entry, _| entry.edit(words, range, &commit));
+                            match (&*commit, edit) {
+                                (Commit::Review { report, .. }, Some(result)) => {
+                                    report(&result, window, cx)
+                                }
+                                (Commit::Immediate(change), Some(Ok(number))) => {
+                                    change(&number, window, cx)
+                                }
+                                _ => {}
                             }
                             window.refresh();
                         }
@@ -492,26 +528,32 @@ impl RenderOnce for Stepper {
                     .on_escape({
                         let entry = entry.clone();
                         move |window, cx| {
-                            if matches!(entry.read(cx), Entry::Rejected(_))
-                                && let Some(report) = &review
+                            if !locked
+                                && matches!(entry.read(cx).words, Words::Rejected(_))
+                                && let Commit::Review { report, .. } = &*commit
                             {
-                                report(&Ok(value), window, cx);
+                                let accepted = entry.read(cx).accepted;
+                                report(&Ok(accepted), window, cx);
                             }
-                            entry.update(cx, |entry, _| *entry = Entry::Drawn);
+                            entry.update(cx, |entry, _| entry.words = Words::Formatted);
                             window.refresh();
                         }
                     }),
             )
             .child(button(
-                IconButton::new(child("more"), icons::ADD, format!("Increase {}", self.name))
-                    .blocked(self.blocked.or_else(|| warning.clone()).or_else(|| {
-                        current
-                            .is_some_and(|n| n >= high)
-                            .then(|| format!("Maximum {}", self.shown.words(high)).into())
-                    }))
-                    .on_click(press(1)),
+                IconButton::new(
+                    child("more"),
+                    icons::ADD,
+                    format!("Increase {}", field.name),
+                )
+                .blocked(field.blocked.or_else(|| warning.clone()).or_else(|| {
+                    current
+                        .is_some_and(|n| n >= high)
+                        .then(|| format!("Maximum {}", field.shown.words(high)).into())
+                }))
+                .on_click(press(1)),
             ));
-        if let Feedback::Beside(note) = self.feedback {
+        if let Feedback::Beside(note) = field.feedback {
             let note = match warning {
                 Some(reason) => Some(super::text(Type::Small, colors().result.warning, reason)),
                 None => note.map(super::help),
@@ -527,7 +569,7 @@ impl RenderOnce for Stepper {
         };
         super::v_flex()
             .flex_none()
-            .w(self.well + (Density::Read.control() + gap()) * 2.)
+            .w(field.well + (Density::Read.control() + gap()) * 2.)
             .child(controls)
             .child(super::text(Type::Small, colors().result.warning, reason))
             .into_any_element()
@@ -570,13 +612,40 @@ mod tests {
         assert_eq!(Shown::Plain.steps(3, 4, 2, (0, 100)), 11);
         assert_eq!(Shown::Plain.steps(7, 1, -1, (0, 4)), 6);
         assert_eq!(Shown::Plain.steps(7, 1, 1, (0, 4)), 7);
-        assert_eq!(Entry::Typed("6".into()).current(7, (0, 4)), None);
+        let delayed = Commit::OnLeave(Rc::new(|_, _, _| {}));
+        let mut entry = Entry::new(7);
+        assert_eq!(entry.edit("6", (0, 4), &delayed), None);
+        assert_eq!(entry.current((0, 4)), None);
+        assert_eq!(entry.settle((0, 4)), None);
+        assert_eq!(entry.accepted, 7);
 
         // No redraw between presses. The last drawn value stays at 6.
-        let mut entry = Entry::Typed("10".into());
-        assert_eq!(entry.step(6, Shown::Plain, 1, 1, (0, 12)), Some(11));
-        assert_eq!(entry.step(6, Shown::Plain, 1, 1, (0, 12)), Some(12));
-        assert_eq!(entry.step(6, Shown::Plain, 1, 1, (0, 12)), None);
-        assert_eq!(entry.step(6, Shown::Plain, 1, -1, (0, 12)), Some(11));
+        let mut entry = Entry::new(6);
+        let live = Commit::Immediate(Rc::new(|_, _, _| {}));
+        assert_eq!(entry.edit("10", (0, 12), &live), Some(Ok(10)));
+        assert_eq!(entry.edit("6", (0, 12), &live), Some(Ok(6)));
+
+        let mut entry = Entry::new(6);
+        assert_eq!(entry.edit("10", (0, 12), &delayed), None);
+        assert_eq!(entry.settle((0, 12)), Some(10));
+        assert_eq!(entry.settle((0, 12)), None);
+        assert_eq!(entry.step(Shown::Plain, 1, 1, (0, 12)), Some(11));
+
+        let mut entry = Entry::new(6);
+        let _ = entry.edit("10", (0, 12), &delayed);
+        assert_eq!(entry.step(Shown::Plain, 1, 1, (0, 12)), Some(11));
+        assert_eq!(entry.step(Shown::Plain, 1, 1, (0, 12)), Some(12));
+        assert_eq!(entry.step(Shown::Plain, 1, 1, (0, 12)), None);
+        assert_eq!(entry.step(Shown::Plain, 1, -1, (0, 12)), Some(11));
+
+        // The review must hear a correction even when it restores the original value.
+        let review = Commit::Review {
+            rejected: None,
+            report: Rc::new(|_, _, _| {}),
+        };
+        let mut entry = Entry::new(6);
+        assert_eq!(entry.edit("99", (0, 12), &review), Some(Err("99".into())));
+        assert_eq!(entry.step(Shown::Plain, 1, -1, (0, 12)), None);
+        assert_eq!(entry.edit("6", (0, 12), &review), Some(Ok(6)));
     }
 }

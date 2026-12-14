@@ -10,9 +10,9 @@
 use super::detail::apply;
 use crate::gui::theme::{Density, L, S, Type, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::checks::{self as logic, Act, Planned, View};
+use crate::timeline::Check;
+use crate::timeline::checks::{self as logic, Act, OnTable, Planned, Roll, View};
 use crate::timeline::page::{CheckReveal, DetailAct};
-use crate::timeline::{Check, Event};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
@@ -153,7 +153,17 @@ pub(crate) fn render_in(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    state(root, host).follow(id);
+    let Some(event) = root
+        .app
+        .timeline
+        .events()
+        .get(index)
+        .filter(|event| event.id == id)
+        .cloned()
+    else {
+        return div().into_any_element();
+    };
+    state(root, host).follow(OnTable::of(&event));
     // Only this journey may take its menu jump or a roll's request to show its result.
     let reveal = match host {
         Host::Timeline => {
@@ -164,7 +174,6 @@ pub(crate) fn render_in(
         }
         Host::Plan => None,
     };
-    let event: Event = root.app.timeline.events()[index].clone();
     let tables = tables.to_vec();
     let view = View {
         event: &event,
@@ -221,15 +230,7 @@ pub(crate) fn render_in(
     column = column.child(kit::secondary_text("Encounter checks"));
     if host == Host::Timeline {
         let visible = root.pages.timeline.checks_visible.clone();
-        table = table
-            .relative()
-            .child(kit::on_prepaint(move |bounds, window, _| {
-                let shown = bounds.intersect(&window.content_mask().bounds).size.height
-                    >= bounds.size.height;
-                if visible.replace(shown) != shown {
-                    window.refresh();
-                }
-            }));
+        table = table.relative().child(super::watch_visibility(visible));
     }
     let align = (reveal == Some(CheckReveal::Table)).then_some(kit::reveal::Align::Top);
     column = column.child(kit::reveal::revealed(table, align));
@@ -318,18 +319,19 @@ pub(crate) fn render_in(
         ));
     }
     if block.waiting.len() > 1 {
-        let (owner, waiting) = (id.to_owned(), block.waiting.clone());
+        let owner = id.to_owned();
+        let roll = Act::Roll(OnTable::of(&event), Roll::All(block.waiting.clone()));
         column = column.child(
             div().pt(XS).child(
                 kit::Button::secondary(
                     part(host, id, "roll-all"),
-                    format!("Roll all {}", waiting.len()),
+                    format!("Roll all {}", block.waiting.len()),
                 )
                 .icon(icons::DICE)
                 .density(Density::Read)
                 .blocked(block.blocked)
                 .on_click(cx.listener(move |root, _, _, cx| {
-                    act(root, host, &owner, Act::Roll(waiting.clone()), cx);
+                    act(root, host, &owner, roll.clone(), cx);
                 })),
             ),
         );
@@ -386,16 +388,19 @@ fn check_line(
         None => {
             let at = at.unwrap_or_default();
             let owner = id.to_owned();
+            let action = Act::Roll(OnTable::of(view.event), Roll::One(at, None));
             let roll = kit::Button::secondary(part(host, id, &format!("roll-{at}")), "Roll")
                 .icon(icons::DICE)
                 .name(format!("Roll for {label}"))
                 .density(Density::Read)
                 .blocked(blocked)
                 .on_click(cx.listener(move |root, _, _, cx| {
-                    act(root, host, &owner, Act::Roll(vec![at]), cx);
+                    act(root, host, &owner, action.clone(), cx);
                 }));
             let typed = state(root, host).typed(at).to_owned();
             let owner = id.to_owned();
+            let editing = OnTable::of(view.event);
+            let entering = editing.clone();
             let field = kit::TextField::new(part(host, id, &format!("enter-{at}")), typed)
                 .placeholder("Enter a roll")
                 .focus_selected(state(root, host).select_error(at))
@@ -403,16 +408,16 @@ fn check_line(
                 .width(XXL * 3.0)
                 .disabled(blocked.is_some())
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
-                    state(root, host).set_typed(at, words);
+                    state(root, host).set_typed(&editing, at, words);
                 }))
                 .on_enter({
                     let root = cx.entity().downgrade();
                     move |_, cx| {
                         let _ = root.update(cx, |root, cx| {
-                            if let Some(found) = state(root, host).enter(at) {
+                            if let Some(found) = state(root, host).enter(&entering, at) {
                                 act(root, host, &owner, found, cx);
                             }
-                            state(root, host).submitted(at);
+                            state(root, host).submitted(&entering, at);
                             cx.notify();
                         });
                     }

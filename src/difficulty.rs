@@ -505,13 +505,26 @@ impl Member {
         }
     }
 
-    /// The member as the line shows it: `1,000 × Wolf` (counts grouped, `design::count`).
+    /// Explicit counts for group composition.
     pub fn words(&self) -> String {
         format!(
             "{} × {}",
             crate::design::count(self.count, "", ""),
             self.name
         )
+    }
+
+    fn ledger_words(&self) -> String {
+        counted_name(self.count, &self.name)
+    }
+}
+
+/// Ledger rows, their hover text, and the preparation pane use the same notation.
+pub fn counted_name(count: usize, name: &str) -> String {
+    if count == 1 {
+        name.to_owned()
+    } else {
+        format!("{} × {name}", crate::design::count(count, "", ""))
     }
 }
 
@@ -548,14 +561,22 @@ pub struct Summary {
 impl Summary {
     /// The whole summary as words, in the line's order, with nothing given way:
     /// `5 party · 2 × Cinder Wolf, 1 × Ember Cultist · Changed`. For a place that shows the
-    /// summary as plain words (a row's hover, the plan); a difficulty line takes the parts.
+    /// summary as plain words with explicit counts. A difficulty line takes the parts.
     pub fn text(&self) -> String {
+        self.formatted(Member::words)
+    }
+
+    pub fn ledger_text(&self) -> String {
+        self.formatted(Member::ledger_words)
+    }
+
+    fn formatted(&self, words: fn(&Member) -> String) -> String {
         let mut parts = Vec::new();
         if self.party > 0 {
             parts.push(party_words(self.party));
         }
         if !self.members.is_empty() {
-            let members: Vec<String> = self.members.iter().map(Member::words).collect();
+            let members: Vec<String> = self.members.iter().map(words).collect();
             parts.push(members.join(", "));
         }
         parts.extend(self.facts.iter().map(|fact| fact.words().to_owned()));
@@ -721,26 +742,22 @@ impl<'a> Line<'a> {
     /// The ledger's table supplies its own count column. Keep single names as they
     /// appear in the preparation pane, without changing an actual name that starts with 1.
     pub fn ledger(difficulty: &'a Difficulty, summary: impl Into<Summary>) -> Self {
-        let mut line = Self::roster(difficulty, summary);
-        for unit in &mut line.units {
-            if let Some(member) = &unit.member
-                && member.count == 1
-            {
-                unit.words.clone_from(&member.name);
-            }
-        }
-        line
+        Self::build(difficulty, summary.into(), Member::ledger_words)
     }
 
     /// A roster's line: its summary's typed parts (which may be empty: the editor's heading says
     /// the rest), then the form.
     pub fn roster(difficulty: &'a Difficulty, summary: impl Into<Summary>) -> Self {
+        Self::build(difficulty, summary.into(), Member::words)
+    }
+
+    fn build(difficulty: &'a Difficulty, summary: Summary, words: fn(&Member) -> String) -> Self {
         count_work(1, 0);
         let Summary {
             party,
             members,
             facts,
-        } = summary.into();
+        } = summary;
         let mut units = Vec::new();
         if party > 0 {
             units.push(Unit::fact(party_words(party), PARTY_GOES));
@@ -750,7 +767,7 @@ impl<'a> Line<'a> {
         for (at, member) in members.into_iter().enumerate() {
             units.push(Unit {
                 before: if at == 0 { " · " } else { ", " },
-                words: member.words(),
+                words: words(&member),
                 rank,
                 summary: true,
                 member: Some(member),

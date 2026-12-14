@@ -59,22 +59,9 @@ pub(super) fn form(
     let heading = kit::h_flex()
         .min_h(Density::Read.control())
         .child(div().flex_1().child(kit::label(form.title.clone(), 0)));
-    let done = kit::h_flex().child(
-        kit::Button::quiet(
-            ElementId::Name(format!("changes-done:{key}").into()),
-            "Done",
-        )
-        .name("Done with changes")
-        .density(Density::Read)
-        .on_click(kit::clicked(cx, |root| {
-            root.app.encounters.close_form();
-        })),
-    );
     let mut column = kit::v_flex().gap(XS).pt(XS).pb(S).child(heading);
     if let Some(words) = form.unreadable {
-        return column
-            .child(kit::Message::new(kit::Tone::Error, words).small())
-            .child(done);
+        return column.child(kit::Message::new(kit::Tone::Error, words).small());
     }
     if let Some(words) = form.top_fault.clone() {
         column = column.child(kit::Message::new(kit::Tone::Error, words).small());
@@ -146,12 +133,12 @@ pub(super) fn form(
     let custom = match (&of, &form.side) {
         (ChangesOf::Row(_), SideView::Row { side, .. }) => Some((None, side)),
         (
-            ChangesOf::Member(at, _),
+            ChangesOf::Member(target),
             SideView::Group {
                 side,
                 changed: true,
             },
-        ) => Some((Some(*at), side)),
+        ) => Some((Some(target.group()), side)),
         _ => None,
     };
     if let Some((group, side)) = custom {
@@ -214,7 +201,7 @@ pub(super) fn form(
             .rows,
         ),
     );
-    column.child(done)
+    column
 }
 
 /// A text row: its label, then its field (`text_row`), which takes the keyboard in the frame

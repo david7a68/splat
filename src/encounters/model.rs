@@ -16,8 +16,8 @@ pub use super::forms::{
 };
 pub use super::groups::view::{
     BelongsDetail, BelongsMatches, BelongsRevision, BelongsRow, ChangeEdit, ChangeHow,
-    ChangeRowView, ChangesForm, ChangesOf, GroupAt, GroupCard, GroupFields, OwnedAct, OwnedGroups,
-    SideView, change_loot_key, encounter_loot_key,
+    ChangeRowView, ChangesForm, ChangesOf, GroupAt, GroupCard, GroupFields, MemberTarget, OwnedAct,
+    OwnedGroups, SideView, change_loot_key, encounter_loot_key,
 };
 pub use super::groups::{ANY_ENCOUNTER, GroupEdit, GroupView, MemberAct, MemberRow};
 pub use super::results_key::{KeyWatch, dead_keys};
@@ -37,7 +37,26 @@ pub enum DraftChoices {
     #[default]
     None,
     Preview,
-    Editing,
+    Editing(PendingChoice),
+}
+
+/// Only an unfinished input can hold the editor on screen. Keep its reason
+/// with the draft that owns it, including when another form is visible.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PendingChoice {
+    Loot,
+    Effect,
+    Side,
+}
+
+impl PendingChoice {
+    pub(super) fn reason(self) -> &'static str {
+        match self {
+            Self::Loot => "Finish or discard the pending loot first.",
+            Self::Effect => "Add or clear the pending effect first.",
+            Self::Side => "Finish or clear the side name first.",
+        }
+    }
 }
 
 /// The one button that shows and handles Ctrl+S.
@@ -131,7 +150,7 @@ pub struct Preview {
     pub loot: Vec<String>,
 }
 
-#[derive(Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Participant {
     pub name: String,
     pub side: String,
@@ -152,11 +171,18 @@ fn starting_hp(max: i64, initial: Option<&Mapping>) -> String {
 }
 
 impl Participant {
+    pub fn counted_name(&self, count: u64) -> String {
+        crate::difficulty::counted_name(count as usize, &self.name)
+    }
+
     fn new(entry: &Entry, side: &str, changes: &Overrides, initial: Option<&Mapping>) -> Self {
         let base = splat::content::overrides::Base::of(entry, side);
         let stats = changes.resolve(&base).ok();
         Self {
-            name: changes.name.clone().unwrap_or_else(|| entry.name.clone()),
+            name: changes
+                .name
+                .as_deref()
+                .map_or_else(|| entry.name.clone(), |name| name.trim().to_owned()),
             side: design::reader::human_label(changes.side.as_deref().unwrap_or(side)),
             cr: crate::library::presentation::challenge_text(entry)
                 .and_then(|text| text.split_whitespace().next())
@@ -172,6 +198,83 @@ impl Participant {
     }
 }
 
+/// The ledger and preparation share one partition. A change to any displayed
+/// stat splits both counts. Base name and missing XP must also survive a rename.
+pub(super) fn encounter_roster(
+    setup: &Setup,
+    catalogue: &Catalogue,
+    known: &BTreeMap<String, String>,
+    synced_sheet: impl Fn(Uuid) -> bool,
+) -> (Vec<(u64, Participant)>, crate::difficulty::Summary) {
+    let mut summary = crate::difficulty::Summary::default();
+    let mut characters = BTreeSet::new();
+    let mut grouped = BTreeMap::new();
+    let mut changed = false;
+    for slot in &setup.roster {
+        let entry = slot.definition(catalogue);
+        let count = slot.count();
+        let side = slot.side_now();
+        let overrides = Overrides::parse(&slot.overrides);
+        changed |= overrides
+            .as_ref()
+            .map_or(!slot.overrides.is_empty(), |o| o.changes_creature());
+        let member = match (entry, overrides) {
+            (Some(entry), Ok(changes)) => Participant::new(
+                entry,
+                side,
+                &changes,
+                (!setup.combat_sync || !synced_sheet(entry.id)).then_some(&slot.initial),
+            ),
+            _ => Participant {
+                name: roster_name(slot, entry, known),
+                side: design::reader::human_label(side),
+                cr: None,
+                hp: None,
+                ac: None,
+                loot: None,
+                note: None,
+            },
+        };
+        let party = row_count::is_party(side);
+        if party {
+            let amount = match entry {
+                Some(e)
+                    if e.fields.contains_key("splat_external")
+                        || e.fields.contains_key("splat_character") =>
+                {
+                    usize::from(characters.insert(e.id))
+                }
+                _ => usize::try_from(count).unwrap_or(1),
+            };
+            summary.party = summary.party.saturating_add(amount);
+        }
+        let no_xp = !party
+            && sides::encounter(&setup.sides, side) == Role::Foe
+            && entry.and_then(crate::difficulty::creature_xp).is_none();
+        let base = roster_base_name(slot, entry, known);
+        let total = grouped.entry((member, base, no_xp, party)).or_insert(0u64);
+        *total = total.saturating_add(count);
+    }
+    let mut roster = Vec::with_capacity(grouped.len());
+    for ((member, base, no_xp, party), count) in grouped {
+        if !party {
+            let n = usize::try_from(count).unwrap_or(1);
+            summary.members.push(if member.name == base {
+                crate::difficulty::Member::new(n, base, no_xp)
+            } else {
+                crate::difficulty::Member::renamed(n, &member.name, &base, no_xp)
+            });
+        }
+        roster.push((count, member));
+    }
+    // Loot alone does not change a creature.
+    if changed {
+        summary.facts.push(crate::difficulty::Fact::Changed);
+    }
+    roster.sort_by(|(_, a), (_, b)| a.side.cmp(&b.side).then_with(|| a.name.cmp(&b.name)));
+    (roster, summary)
+}
+
 impl Preview {
     pub(super) fn encounter(
         entry: &Entry,
@@ -179,47 +282,21 @@ impl Preview {
         catalogue: &Catalogue,
         known: &BTreeMap<String, String>,
         synced_sheet: impl Fn(Uuid) -> bool,
-    ) -> Self {
+    ) -> (Self, crate::difficulty::Summary) {
         let prose = splat::content::list_formats::prose(entry);
         let list::Notes {
             body: notes, loot, ..
         } = list::notes_and_loot(prose);
-        let mut roster: Vec<(u64, Participant)> = Vec::new();
-        let mut positions = std::collections::HashMap::new();
-        for slot in &setup.roster {
-            let entry = slot.definition(catalogue);
-            let count = slot.count();
-            let side = slot.side_now();
-            let member = match (entry, Overrides::parse(&slot.overrides)) {
-                (Some(entry), Ok(changes)) => Participant::new(
-                    entry,
-                    side,
-                    &changes,
-                    (!setup.combat_sync || !synced_sheet(entry.id)).then_some(&slot.initial),
-                ),
-                _ => Participant {
-                    name: roster_name(slot, entry, known),
-                    side: design::reader::human_label(side),
-                    cr: None,
-                    hp: None,
-                    ac: None,
-                    loot: None,
-                    note: None,
-                },
-            };
-            let at = *positions.entry(member.clone()).or_insert_with(|| {
-                roster.push((0, member));
-                roster.len() - 1
-            });
-            roster[at].0 = roster[at].0.saturating_add(count);
-        }
-        roster.sort_by(|(_, a), (_, b)| a.side.cmp(&b.side).then_with(|| a.name.cmp(&b.name)));
-        Self {
-            file: crate::lookup::NoteFile::of(entry),
-            roster,
-            notes: notes.trim_end().into(),
-            loot,
-        }
+        let (roster, summary) = encounter_roster(setup, catalogue, known, synced_sheet);
+        (
+            Self {
+                file: crate::lookup::NoteFile::of(entry),
+                roster,
+                notes: notes.trim_end().into(),
+                loot,
+            },
+            summary,
+        )
     }
 
     pub(super) fn group(group: &crate::encounter_run::RunGroup) -> Self {
@@ -265,8 +342,7 @@ pub struct RunRow {
 
 /// A Ready to run row.
 pub struct ReadyRow {
-    pub id: Uuid,
-    pub path: String,
+    pub note: groups::Shown,
     pub name: String,
     /// Only a duplicate has a file in its displayed name. Search still indexes the note name.
     search_name: Option<String>,
@@ -355,7 +431,7 @@ impl LedgerSearch {
         });
         let ready = ledger.ready.iter().enumerate().map(|(at, row)| {
             (
-                RowKey::Encounter(row.path.clone()),
+                RowKey::Encounter(row.note.path().to_owned()),
                 row.search_name.as_deref().unwrap_or(&row.name),
                 LedgerRow::Ready(at),
             )
@@ -363,7 +439,7 @@ impl LedgerSearch {
         let groups = ledger.groups.iter().enumerate().flat_map(|(set, group)| {
             group.rows.iter().enumerate().map(move |(at, row)| {
                 (
-                    RowKey::Group(row.path.clone()),
+                    RowKey::Group(row.note.path().to_owned()),
                     row.name.as_str(),
                     LedgerRow::Group(set, at),
                 )
@@ -420,11 +496,10 @@ impl LedgerSearch {
 }
 
 pub struct GroupRow {
-    pub id: Uuid,
+    pub note: groups::Shown,
     pub xp: Option<String>,
     pub members: String,
     pub summary: String,
-    pub path: String,
     pub name: String,
     pub detail: String,
     pub blocked: Option<&'static str>,
@@ -784,7 +859,7 @@ impl Encounters {
             .map(|fault| fault.list_words(false).to_owned());
         let ready = ready_rows(
             &page,
-            &snapshot.templates,
+            snapshot,
             &runs,
             live.as_ref(),
             (start_blocked, story.planned, names),
@@ -889,7 +964,7 @@ fn in_progress_rows(
 
 fn ready_rows(
     page: &history::Arranged<'_>,
-    templates: &Templates,
+    snapshot: &Snapshot,
     runs: &super::runs::RunsNow<'_>,
     live: Option<&SavedRunInfo>,
     (blocked, planned, names): (
@@ -898,6 +973,7 @@ fn ready_rows(
         &splat_session_records::encounters::PlanNames,
     ),
 ) -> Vec<ReadyRow> {
+    let templates = &snapshot.templates;
     page.ready
         .iter()
         .map(|row| {
@@ -930,8 +1006,7 @@ fn ready_rows(
             let difficulty = (!row.unfinished_run).then_some(&template.difficulty);
             let label = BelongsRow::saved_label(templates, template);
             ReadyRow {
-                id: template.id,
-                path: template.path.clone(),
+                note: groups::Shown::encounter(snapshot, template),
                 search_name: label.as_ref().map(|_| template.name.clone()),
                 name: label.unwrap_or_else(|| template.name.clone()),
                 detail,
@@ -961,8 +1036,7 @@ fn ready_rows(
 
 fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSet> {
     let row = |group: &crate::encounter_run::RunGroup| GroupRow {
-        id: group.id,
-        path: group.path.clone(),
+        note: groups::Shown::group(snapshot, group),
         name: group.name.clone(),
         detail: groups::row_detail(group),
         xp: group
@@ -1187,22 +1261,17 @@ pub struct EditorView {
     pub save_blocked: Option<String>,
     pub start_word: &'static str,
     pub start_reserve: &'static str,
-    pub start_primary: bool,
-    pub replace_missing: Option<String>,
     pub start_blocked: Option<String>,
     pub start_hint: &'static str,
     /// `Start another fight` beside an unfinished fight, with its reason.
     pub start_another: Option<Option<String>>,
-    /// Another encounter's open run holds Start: its reason shows before Start. This
-    /// encounter's own open run does not hold it; Start goes to it (`Back to fight`).
-    pub run_open: bool,
-    /// The save row: the state's icon, word and colour; Discard (shown, and why it waits).
-    pub state: (String, String, crate::design::Color),
+    /// The save row's state and when to offer Discard.
+    pub state: crate::design::save_row::SaveWord,
     pub discard: Option<Option<&'static str>>,
     /// The unfinished run's state, at the row's end.
     pub run_state: Option<String>,
-    /// What a Save does to an unfinished run.
-    pub unfinished_note: Option<&'static str>,
+    /// A paused fight keeps the roster it started with.
+    pub save_hint: Option<&'static str>,
     /// The campaign is still being read: the panes wait.
     pub reading: bool,
 }
@@ -1290,7 +1359,20 @@ pub struct RosterRow {
     pub form: Option<RowForm>,
 }
 
+/// A malformed count can be reduced even when the creature cannot be repeated.
+fn count_limit(count: u64, can_repeat: bool) -> u64 {
+    if can_repeat {
+        content::encounter_group::MAX_COUNT
+    } else {
+        count
+    }
+}
+
 impl RosterRow {
+    pub fn max_count(&self) -> u64 {
+        count_limit(self.count, self.can_repeat)
+    }
+
     pub fn party(&self) -> bool {
         row_count::is_party(&self.side)
     }
@@ -1386,23 +1468,64 @@ impl ResultRow {
     }
 }
 
-/// A change to the roster from a row's menu.
+/// A key or menu moves one place. A drag lands at the other row's position.
+/// Resolve both identities against the current draft before moving anything.
 #[derive(Clone, Copy, Debug)]
+pub enum RowMove<T> {
+    Up,
+    Down,
+    Onto(T),
+}
+
+impl<T> RowMove<T> {
+    pub(super) fn apply<R>(
+        self,
+        rows: &mut [R],
+        from: usize,
+        matches: impl Fn(&R, &T) -> bool,
+    ) -> Option<usize> {
+        let to = match self {
+            Self::Up => from.checked_sub(1)?,
+            Self::Down if from + 1 < rows.len() => from + 1,
+            Self::Down => return None,
+            Self::Onto(target) => rows.iter().position(|row| matches(row, &target))?,
+        };
+        if from < to {
+            rows[from..=to].rotate_left(1);
+        } else if from > to {
+            rows[to..=from].rotate_right(1);
+        } else {
+            return None;
+        }
+        Some(to)
+    }
+}
+
+/// A change to the roster from a row's menu.
+#[derive(Clone, Debug)]
 pub enum RosterAct {
-    Remove(usize),
-    Duplicate(usize),
-    Up(usize),
-    Down(usize),
+    Remove,
+    Duplicate,
+    Move(RowMove<String>),
 }
 
 impl Draft {
     /// A roster change from a row's menu (`Encounters::roster`). `name` is the name the row
     /// shows: a removal keeps it, with the row, for its Undo.
-    fn roster_act(&mut self, act: RosterAct, name: String) -> Option<String> {
+    fn roster_act(
+        &mut self,
+        i: usize,
+        act: RosterAct,
+        snapshot: Option<&Snapshot>,
+    ) -> Option<String> {
         let roster = &mut self.setup.roster;
         match act {
-            RosterAct::Remove(i) if i < roster.len() => {
+            RosterAct::Remove => {
                 let slot = roster.remove(i);
+                let name = snapshot.map_or_else(
+                    || roster_name(&slot, None, &BTreeMap::new()),
+                    |snapshot| shown_row_name(&slot, snapshot),
+                );
                 let key =
                     |at: Option<usize>| at.and_then(|at| roster.get(at)).map(|s| s.key.clone());
                 self.new_results.push(super::DraftUndo::RemovedRow {
@@ -1421,21 +1544,16 @@ impl Draft {
                 });
                 None
             }
-            RosterAct::Duplicate(i) if i < roster.len() => {
-                let mut slot = roster[i].clone();
+            RosterAct::Duplicate => {
+                let mut slot = roster.get(i)?.repeatable(snapshot)?.clone();
                 slot.key = format!("actor_{}", Uuid::new_v4().simple());
                 roster.insert(i + 1, slot);
                 Some(roster[i + 1].key.clone())
             }
-            RosterAct::Up(i) if i > 0 && i < roster.len() => {
-                roster.swap(i, i - 1);
-                Some(roster[i - 1].key.clone())
+            RosterAct::Move(movement) => {
+                let to = movement.apply(roster, i, |slot, key| slot.key == *key)?;
+                Some(roster[to].key.clone())
             }
-            RosterAct::Down(i) if i + 1 < roster.len() => {
-                roster.swap(i, i + 1);
-                Some(roster[i + 1].key.clone())
-            }
-            _ => None,
         }
     }
 
@@ -1554,20 +1672,6 @@ impl Encounters {
         let roster_reason = Entry::parse(&draft.path, &draft.source)
             .ok()
             .and_then(|entry| roster_fault_reason(&draft.path, &roster_faults(&entry, names)));
-        let replace_missing = self.current_start_refusal().and_then(|_| {
-            let snapshot = self.snapshot.as_ref()?;
-            draft
-                .setup
-                .roster
-                .iter()
-                .find(|slot| {
-                    slot.definition(&snapshot.catalogue).is_none()
-                        && slot.creature.as_ref().is_none_or(|reference| {
-                            snapshot.catalogue.unreadable_ref(reference).is_none()
-                        })
-                })
-                .map(|slot| slot.key.clone())
-        });
         let pending_move = draft.pending_move.clone();
         let empty_group = draft.empty_group_reason();
         let roster_empty = draft.setup.roster.is_empty();
@@ -1626,7 +1730,6 @@ impl Encounters {
                 .or(loading.then_some(STILL_READING))
                 .or(roster_empty.then_some(ADD_PARTICIPANTS_FIRST)));
         let start_blocked: Option<String> = start_blocked.map(str::to_owned);
-        let status = state.status();
         let run_state = unfinished.as_ref().map(|run| {
             list::run_state_word(
                 run,
@@ -1658,8 +1761,10 @@ impl Encounters {
                 .clone()
                 .or_else(|| state.save_blocked().map(str::to_owned)),
             // Its press saves a changed draft first, and its word says so.
-            start_reserve: if own_open {
+            start_reserve: if setup {
                 "Save and return to setup"
+            } else if own_open {
+                "Save and return to fight"
             } else if unfinished.is_some() {
                 "Save and resume"
             } else {
@@ -1672,19 +1777,16 @@ impl Encounters {
             } else if own_open && dirty {
                 "Save and return to fight"
             } else if own_open {
-                "Back to fight"
+                BACK_TO_FIGHT
             } else if unfinished.is_some() && dirty {
                 "Save and resume"
             } else if unfinished.is_some() {
-                "Resume"
+                RESUME_FIGHT
             } else if dirty {
                 "Save and start"
             } else {
                 START_FIGHT
             },
-            start_primary: self.current_start_refusal().is_none()
-                && (own_open || !(run_blocks || dirty)),
-            replace_missing,
             start_blocked: if pending_move.is_some() {
                 pending_move.clone()
             } else if own_open {
@@ -1708,12 +1810,11 @@ impl Encounters {
                 "Start a fight from this encounter."
             },
             start_another: unfinished.as_ref().map(|_| pending_move.or(start_blocked)),
-            run_open: run_blocks && !own_open,
-            state: (status.icon.to_owned(), status.word.to_owned(), status.color),
+            state: state.word(),
             discard: (state.discard_shown() || self.has_staged())
                 .then(|| creature_dirty.then_some(BLOCKED_BY_CREATURE)),
             run_state,
-            unfinished_note: unfinished.as_ref().map(|_| {
+            save_hint: unfinished.as_ref().map(|_| {
                 if follows {
                     "Save updates this fight’s notes. Other changes apply to the next fight."
                 } else {
@@ -1765,6 +1866,10 @@ impl Encounters {
             .and_then(|editor| editor.copy.as_ref())
             .map(|copy| copy.destination(draft));
         let mut characters = BTreeSet::new();
+        let replacing = self
+            .current_start_refusal()
+            .and_then(RefusedStart::replacement)
+            .is_some();
         let rows: Vec<_> = draft
             .setup
             .roster
@@ -1785,6 +1890,13 @@ impl Encounters {
                         .map(RosterFault::words)
                         .collect(),
                 );
+                if replacing
+                    && row.missing.is_some()
+                    && row.repair.is_none()
+                    && let Some((words, _, _)) = row.parts.last_mut()
+                {
+                    "Missing creature".clone_into(words);
+                }
                 if let Some(creature) = slot
                     .definition(&snapshot.catalogue)
                     .and_then(|entry| snapshot.creature_by_id(entry.id))
@@ -1859,9 +1971,9 @@ impl Encounters {
                 line,
                 connect: on && !party.connected(),
                 help: if on {
-                    "The party starts with the HP and conditions on their sheets. When connected, the run and D&D Beyond stay matched."
+                    "The party starts with the HP and conditions on their sheets. When connected, the fight and D&D Beyond stay matched."
                 } else {
-                    "The party starts from their saved copies and the starting values here. To sync a fight, select Sync party in the run."
+                    "The party starts from their saved copies and the starting values here. To sync a fight, select Start combat sync during the fight."
                 },
             }
         });
@@ -1895,37 +2007,17 @@ impl Encounters {
     /// its sides whole.
     pub fn edit_draft(&mut self, edit: impl FnOnce(&mut DraftEdit<'_>)) {
         if let Some(draft) = self.draft.as_mut() {
-            edit(&mut DraftEdit(draft));
+            edit(&mut DraftEdit(draft, self.snapshot.as_ref()));
             draft.keep_sides();
         }
     }
 
     /// A roster change from a row's menu.
-    pub fn roster_act(&mut self, act: RosterAct) {
-        if let RosterAct::Duplicate(at) = act {
-            let Some(snapshot) = &self.snapshot else {
-                return;
-            };
-            let creature = self
-                .draft
-                .as_ref()
-                .and_then(|draft| draft.setup.roster.get(at))
-                .and_then(|slot| slot.definition(&snapshot.catalogue))
-                .and_then(|entry| snapshot.creature_by_id(entry.id));
-            if !creature.is_some_and(Creature::can_repeat) {
-                return;
-            }
-        }
-        // Only a removal names its row.
-        let name = match act {
-            RosterAct::Remove(at) => self
-                .roster_names()
-                .and_then(|names| names.into_iter().nth(at))
-                .unwrap_or_default(),
-            _ => String::new(),
-        };
-        if let Some(draft) = self.draft.as_mut() {
-            self.row_focus = draft.roster_act(act, name);
+    pub fn roster_act(&mut self, key: &str, act: RosterAct) {
+        if let Some(draft) = self.draft.as_mut()
+            && let Some(index) = draft.slot_index(key)
+        {
+            self.row_focus = draft.roster_act(index, act, self.snapshot.as_ref());
             draft.keep_sides();
         }
     }
@@ -1940,15 +2032,15 @@ impl Encounters {
     }
 
     /// A row's `Make it yours`: a copy of its creature in this campaign.
-    pub fn make_yours(&mut self, slot: usize, active: &Campaign) {
-        self.make_it_yours(slot, forms::CreatureField::Hp, active);
+    pub fn make_yours(&mut self, key: &str, active: &Campaign) {
+        self.make_it_yours(key, forms::CreatureField::Hp, active);
     }
 
     /// A row's `Set CR` (its creature has no XP): the creature opens beside the roster, as
     /// `Make it yours` opens it (a package creature opens as a draft of a campaign copy, which its
     /// Save writes), with its CR taking the keyboard.
-    pub fn set_cr(&mut self, slot: usize, active: &Campaign) {
-        self.make_it_yours(slot, forms::CreatureField::Cr, active);
+    pub fn set_cr(&mut self, key: &str, active: &Campaign) {
+        self.make_it_yours(key, forms::CreatureField::Cr, active);
     }
 
     /// What `roster` takes now (`AddTo`); `None` when its draft is not open.
@@ -1983,7 +2075,7 @@ impl Encounters {
         let (party, adding_to, on_roster) = match roster {
             Roster::Encounter => {
                 let draft = self.draft.as_mut()?;
-                let party = draft.party_button(snapshot.run_party());
+                let party = draft.party_button(snapshot);
                 let has_groups = !draft.groups.is_empty();
                 let target = draft.target_group().map(|group| group.name());
                 let on_roster = target.is_none().then_some(&*draft);
@@ -2009,7 +2101,7 @@ impl Encounters {
         if self.search_ranked.as_ref().is_none_or(|kept| {
             kept.key != key
                 || on_roster.is_some_and(|draft| {
-                    !draft.roster_entries().eq(kept
+                    !draft.roster_entries(&snapshot.catalogue).eq(kept
                         .on_roster
                         .iter()
                         .map(|(id, name)| (*id, name.as_deref())))
@@ -2125,7 +2217,7 @@ impl Encounters {
             .run_party()
             .iter()
             .map(|c| c.entry.id)
-            .filter(|id| !draft.roster_ids().any(|present| present == *id))
+            .filter(|id| draft.roster_position(*id, &snapshot.catalogue).is_none())
             .collect();
         draft.add_rows(super::Addition::Party, |draft| {
             for id in missing {
@@ -2334,15 +2426,28 @@ impl AddTo<'_> {
         if let Some(why) = &creature.unavailable {
             return Err(why);
         }
-        if self.roster.is_some_and(|draft| creature.on_roster(draft)) {
+        if self
+            .roster
+            .is_some_and(|draft| creature.on_roster(draft, &self.snapshot.catalogue))
+        {
             return Err("Already in the roster.");
         }
         Ok(())
     }
 }
 
+impl Slot {
+    /// Recheck the participant at the point of either edit. A menu can outlive a
+    /// change of creature, and a change of side does not make a character repeatable.
+    fn repeatable(&self, snapshot: Option<&Snapshot>) -> Option<&Self> {
+        let snapshot = snapshot?;
+        let creature = snapshot.creature_by_id(self.definition(&snapshot.catalogue)?.id)?;
+        creature.can_repeat().then_some(self)
+    }
+}
+
 /// The edits a view makes to the open encounter draft, by name.
-pub struct DraftEdit<'a>(&'a mut Draft);
+pub struct DraftEdit<'a>(&'a mut Draft, Option<&'a Snapshot>);
 
 impl DraftEdit<'_> {
     pub fn name(&mut self, words: &str) {
@@ -2358,7 +2463,8 @@ impl DraftEdit<'_> {
         self.0.loot = lines;
     }
     fn slot(&mut self, key: &str) -> Option<&mut Slot> {
-        self.0.setup.roster.iter_mut().find(|slot| slot.key == key)
+        let index = self.0.slot_index(key)?;
+        self.0.setup.roster.get_mut(index)
     }
     /// A row's side.
     pub fn side(&mut self, key: &str, side: &str) {
@@ -2370,7 +2476,10 @@ impl DraftEdit<'_> {
     }
     /// How many of a row's creature come to the fight, from 1 to a group member's most.
     pub fn count(&mut self, key: &str, count: u64) {
-        if let Some(slot) = self.slot(key) {
+        let snapshot = self.1;
+        if let Some(slot) = self.slot(key)
+            && count <= count_limit(slot.count(), slot.repeatable(snapshot).is_some())
+        {
             slot.count = RowCount::new(count);
         }
     }
@@ -2397,6 +2506,34 @@ impl DraftEdit<'_> {
             }
         }
     }
+}
+
+/// The same side, stat order and warning colours for a group and a roster.
+pub(super) fn participant_facts(
+    side_now: &str,
+    detail: &str,
+    hp_missing: bool,
+) -> Vec<(String, crate::design::Color, bool)> {
+    let side_now = side_now.trim();
+    let side_icon = if row_count::is_party(side_now) {
+        icons::PARTY
+    } else if side_now == "enemies" {
+        icons::ENCOUNTERS
+    } else {
+        icons::GROUP
+    };
+    let side = design::reader::human_label(side_now);
+    let mut parts = vec![(format!("{side_icon} {side}"), colors().muted, false)];
+    if !detail.is_empty() {
+        for part in detail_parts(detail, hp_missing) {
+            parts.push((
+                stat_line(part.words),
+                part.color(),
+                part.words == "Bloodied",
+            ));
+        }
+    }
+    parts
 }
 
 /// One roster row (`Encounters::roster`), as data.
@@ -2467,13 +2604,6 @@ fn roster_row(
         None => detail,
     };
     let side_now = slot.side_now().trim();
-    let side_icon = if row_count::is_party(side_now) {
-        icons::PARTY
-    } else if side_now == "enemies" {
-        icons::ENCOUNTERS
-    } else {
-        icons::GROUP
-    };
     let identity = definition
         .filter(|_| slot.overrides.contains_key("name"))
         .map(|entry| format!(" · as {}", entry.name))
@@ -2482,7 +2612,6 @@ fn roster_row(
         !(slot.overrides.is_empty()
             || slot.overrides.len() == 1 && snapshot.npc_name_for(entry, &slot.overrides).is_some())
     });
-    let side = design::reader::human_label(side_now);
     let muted = colors().muted;
     let (fault_icon, fault_color) = missing_creature_mark(unreadable);
     let fault_words = unreadable.map_or(MISSING_CREATURE, |note| {
@@ -2494,23 +2623,10 @@ fn roster_row(
             crate::library::SAME_ENTRY
         }
     });
-    let lead = format!("{side_icon} {side}");
-    let mut parts: Vec<(String, crate::design::Color, bool)> = Vec::new();
+    let mut parts = participant_facts(side_now, &format!("{detail}{identity}"), hp_missing);
     if missing {
-        parts.push((lead, muted, false));
+        parts.truncate(1);
         parts.push((fault_words.to_owned(), muted, false));
-    } else if detail.is_empty() {
-        parts.push((format!("{lead}{identity}"), muted, false));
-    } else {
-        parts.push((lead, muted, false));
-        let whole = format!("{detail}{identity}");
-        for part in detail_parts(&whole, hp_missing) {
-            parts.push((
-                stat_line(part.words),
-                part.color(),
-                part.words == "Bloodied",
-            ));
-        }
     }
     let change_word = (changed && !open && !missing)
         .then(|| {
@@ -2800,7 +2916,12 @@ impl Encounters {
             .iter()
             .filter(|c| c.lower.contains(&query))
             .filter_map(|c| snapshot.creature_by_id(c.entry.id))
-            .map(|c| ResultRow::of(c, draft.roster_ids().any(|id| id == c.id)))
+            .map(|c| {
+                ResultRow::of(
+                    c,
+                    draft.roster_position(c.id, &snapshot.catalogue).is_some(),
+                )
+            })
             .collect()
     }
 
@@ -2812,15 +2933,15 @@ impl Encounters {
         let Some(member) = snapshot.creature_by_id(id).filter(|c| c.party) else {
             return;
         };
-        let position =
-            draft.setup.roster.iter().position(|slot| {
-                slot.creature.as_ref().and_then(|reference| reference.id) == Some(id)
-            });
+        let position = draft.roster_position(id, &snapshot.catalogue);
         match (include, position) {
             (true, None) => draft.add_rows(super::Addition::Named(member.name.clone()), |draft| {
                 draft.add(id, true)
             }),
-            (false, Some(at)) => self.roster_act(RosterAct::Remove(at)),
+            (false, Some(at)) => {
+                let key = draft.setup.roster[at].key.clone();
+                self.roster_act(&key, RosterAct::Remove);
+            }
             _ => {}
         }
     }

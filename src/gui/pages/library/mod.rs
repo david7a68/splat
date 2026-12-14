@@ -116,7 +116,7 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     );
     for menu in kit::ROW_KEYS
         .iter()
-        .filter(|row| matches!(row.action, kit::RowAction::Menu))
+        .filter(|row| matches!(row.action, kit::RowGesture::Menu))
     {
         list.push(menu);
     }
@@ -215,7 +215,7 @@ pub(crate) fn render(
                     .line_start()
                     .on_click(kit::clicked(cx, move |root| {
                         if root.app.encounters.editor_key() == Some(key) {
-                            root.app.go_to(Page::Encounters, None);
+                            root.app.page = Page::Encounters;
                             root.app.encounters.refocus_draft();
                         }
                     })),
@@ -300,9 +300,10 @@ fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> 
 
 /// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): the open draft.
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
+    let focused = forms::owns_save(root);
     let app = &mut root.app;
     match app.library.forms() {
-        (false, true) if root.pages.save.form() == Some(forms::NEW_ENTRY) => {
+        (false, true) if focused => {
             app.library.create_entry(&app.campaigns);
         }
         (false, false) => {

@@ -37,7 +37,7 @@ fn encounter_list() {
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.expect_bounds("Start fight", "a Ready row's Start fight");
-    shell.expect_bounds("Resume", "the paused run's Resume");
+    shell.expect_bounds("Resume fight", "the paused run's Resume");
     // Issue #1048: the ledger's data is kept by the revisions of what it is made from, so a
     // frame where none changed makes none: it walks no saved run, and no encounter, group or
     // Timeline event.
@@ -420,6 +420,14 @@ fn encounter_list() {
         Some("Shrine of Cinders")
     );
     assert!(!shell.read_app(|app| app.encounters.run().is_some()));
+    let mut launch = Shell::new("encounter-launch", Seed::Campaign);
+    ready(&mut launch);
+    launch.type_in("Search encounters, groups and fights by name", "Shrine");
+    launch.press("ctrl-enter");
+    assert!(
+        launch.read_app(|app| app.encounters.run().is_some()),
+        "Ctrl+Enter starts the selected Ready fight"
+    );
     let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");
@@ -572,6 +580,13 @@ fn encounter_list() {
             );
             let narrow = shell.expect_unclipped("column encounters_list_panel");
             assert!(narrow.size.width < column.size.width);
+            let saved = shell
+                .text_bounds(|words| words.contains("Saved ") && words.contains("Paused"))
+                .expect("the paused row keeps its save time");
+            assert!(
+                saved.size.height <= crate::gui::theme::Type::Small.line_px() * 2.0,
+                "the paused row uses the space below Resume for its details: {saved:?}"
+            );
             shell.click_starting("id:menu:Encounters/Shrine of Cinders");
             shell.capture("encounter-build__01h-narrow-menu__960x640");
             ledger_menu_fits(&mut shell);
@@ -622,7 +637,7 @@ fn history_opens_a_run_in_place() {
             .is_some_and(|kept| kept.read.as_ref().is_ok_and(|recap| !recap.rows.is_empty()))
     }));
     assert!(!shell.read_app(|app| app.encounters.history_open()));
-    shell.expect_unclipped("Start a new fight");
+    shell.expect_unclipped("Start another fight");
     let refusal = shell.read(|root| {
         root.pages
             .encounters
@@ -694,7 +709,7 @@ fn history_opens_a_run_in_place() {
         (0, 1, 1),
         "the full warning appears once below the fixed tabs"
     );
-    shell.expect_bounds("Resume", "the paused run stays");
+    shell.expect_bounds("Resume fight", "the paused run stays");
     let show = crate::gui::kit::button::element_name(&gpui::ElementId::NamedChild(
         std::sync::Arc::new(gpui::ElementId::Path(broken.as_path().into())),
         "show".into(),
@@ -746,7 +761,7 @@ fn history_opens_a_run_in_place() {
     narrow.click_starting("History ");
     let actions = |shell: &mut Shell, toggle: &str| {
         let log = shell.expect_unclipped(toggle);
-        let start = shell.expect_unclipped("Start a new fight");
+        let start = shell.expect_unclipped("Start another fight");
         let more = shell.target_starting("id:details-menu:");
         let menu = shell.expect_unclipped(&more);
         assert_eq!(log.center().y, start.center().y);
@@ -1126,7 +1141,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert_eq!(saved.len(), before_saved.len() + 1);
     // The paused run resumed, then back to the list: the new encounter's Ready row menu.
-    shell.click("Resume");
+    shell.click("Resume fight");
     assert!(shell.read_app(|app| app.encounters.run().is_some()));
     ready(&mut shell);
     let menu = shell.target_starting("id:menu:Encounters/Ashfall Crossing");
@@ -1359,7 +1374,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert!(shown(
         &mut shell,
-        "Shrine of Cinders copy stays. Its saved runs keep it. Delete them first."
+        "Shrine of Cinders copy stays. Its saved fights keep it. Delete them first."
     ));
     shell.update_app(|app| {
         app.encounters
@@ -1429,12 +1444,16 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "the editor of the open run's encounter offers Back to fight"
     );
     // The window strip has its own Back to fight. Check the editor's action.
-    let start = shell.expect_unclipped("id:encounter-start");
-    assert!(crate::gui::kit::probe::find_all("Back to fight").contains(&start));
+    let clean_start = shell.expect_unclipped("id:encounter-start");
+    assert!(crate::gui::kit::probe::find_all("Back to fight").contains(&clean_start));
     // Keep in Ready brings it to Ready during its run. A changed draft is saved on the way,
     // and the word says so.
     shell.click("Keep in Ready when played");
     let start = shell.expect_unclipped("id:encounter-start");
+    assert_eq!(
+        start.size.width, clean_start.size.width,
+        "Start keeps its width through the first edit"
+    );
     assert!(!crate::gui::kit::probe::find_all("Back to fight").contains(&start));
     assert_eq!(start, shell.expect_unclipped("Save and return to fight"));
     shell.click("Save and return to fight");
@@ -1442,7 +1461,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     // T6: Remove stays in the menu of an encounter that a saved run keeps, blocked: a press
     // removes nothing.
     assert!(!shell.encounter_dirty());
-    shell.click("Back to Encounters");
+    shell.click("View encounters");
     assert_eq!(shell.page(), Page::Encounters);
     assert!(
         !shell.encounter_editor_open(),
@@ -1572,6 +1591,18 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     let moved = shell.read_app(|app| app.encounters.roster_names().unwrap_or_default());
     assert_eq!(moved[1], names[0], "Move down swaps the first two rows");
     assert_eq!(moved[0], names[1]);
+    shell.drag_target("Drag row 1", "Drag row 2");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.roster_names().unwrap()),
+        names,
+        "drag moves the roster row to its target"
+    );
+    shell.press("alt-up");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.roster_names().unwrap()),
+        moved,
+        "the dragged roster row keeps keyboard focus"
+    );
     // Characters are unique. The second enemy can still move past the copy.
     let menu = shell.target_starting("id:roster-menu:");
     shell.click(&menu);
@@ -1831,6 +1862,22 @@ fn a_group_is_edited_and_saved() {
         "count and Edit share the member row"
     );
     let members = shell.read_app(|app| app.encounters.group_members().unwrap_or_default());
+    assert!(
+        shell.shows_text(&format!("{} Rivals", crate::gui::icons::GROUP)),
+        "member facts show the side and its icon"
+    );
+    shell.drag_target("Drag row 1", "Drag row 2");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.group_members().unwrap())[1],
+        members[0],
+        "drag moves the group member to its target"
+    );
+    shell.press("alt-up");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.group_members().unwrap()),
+        members,
+        "the dragged member keeps keyboard focus"
+    );
     let more = shell.target_starting("Increase How many of");
     shell.click(&more);
     let more = shell.read_app(|app| app.encounters.group_members().unwrap_or_default());
@@ -1867,11 +1914,14 @@ fn a_group_is_edited_and_saved() {
     shell.click(&change);
     shell.click_starting("id:changes-how:AC:");
     shell.click_through(&["Add", "Done with changes"]);
+    let target = shell.update_app(move |app| {
+        app.encounters.group_frame(None).unwrap().fields.members[index].target
+    });
     let member_ac = move |shell: &mut Shell| {
         shell.read_app(move |app| {
-            use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt};
+            use splat_encounters_ui::encounters::model::ChangesOf;
             app.encounters
-                .changes_form(&ChangesOf::Member(GroupAt::Open, index))
+                .changes_form(&ChangesOf::Member(target))
                 .and_then(|form| {
                     form.rows
                         .iter()
@@ -1899,6 +1949,10 @@ fn a_group_is_edited_and_saved() {
     shell.click("Group notes");
     shell.press("ctrl-end");
     shell.type_text(" Watch the bridge.");
+    assert!(
+        shell.shows_text("Draft only"),
+        "Group notes stay in the draft until Save"
+    );
     let notes = |shell: &mut Shell| {
         shell.update_app(|app| {
             app.encounters
@@ -2090,15 +2144,16 @@ fn the_editors_at_the_smallest_window() {
     // roster's view.
     for _ in 0..6 {
         shell.update_and_notify(|root| {
-            let last = root
+            let (last, _) = root
                 .app
                 .encounters
-                .roster_names()
-                .map_or(0, |names| names.len())
-                - 1;
-            root.app
-                .encounters
-                .roster_act(splat_encounters_ui::encounters::model::RosterAct::Duplicate(last));
+                .roster_slots()
+                .pop()
+                .expect("a roster row");
+            root.app.encounters.roster_act(
+                &last,
+                splat_encounters_ui::encounters::model::RosterAct::Duplicate,
+            );
         });
     }
     shell.settle();
@@ -2524,7 +2579,17 @@ fn a_rows_changes_are_edited_in_its_form() {
     };
     let (title, _, before) = form(&mut shell).expect("the row's changes are open");
     assert!(title.starts_with("Changes for "), "{title}");
-    shell.expect_bounds("Done with changes", "the form shows its Done");
+    let done = shell.expect_bounds("Done with changes", "the form shows its Done");
+    assert_eq!(
+        crate::gui::kit::probe::find_all("Done with changes"),
+        [done],
+        "the row has one closer"
+    );
+    assert_eq!(
+        shell.bounds(&format!("id:roster-edit:{key}")),
+        Some(done),
+        "Done takes the place of Edit"
+    );
     shell.capture("run-overrides__03-slot-changes-open__1200x800");
     // A creature's unsubmitted reward belongs to this row, even in the item picker.
     let words = "one brass token";
@@ -2675,11 +2740,12 @@ fn a_members_changes_and_its_replacement() {
         .and_then(|at| at.parse().ok())
         .expect("the member's index");
     other_side(&mut shell, "id:changes-side:", "night watch");
-    let side = shell.read_app(move |app| {
-        use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt, SideView};
+    let side = shell.update_app(move |app| {
+        use splat_encounters_ui::encounters::model::{ChangesOf, SideView};
+        let target = app.encounters.group_frame(None).unwrap().fields.members[index].target;
         match app
             .encounters
-            .changes_form(&ChangesOf::Member(GroupAt::Open, index))
+            .changes_form(&ChangesOf::Member(target))
             .map(|form| form.side)
         {
             Some(SideView::Group { side, .. }) => side,
@@ -2828,6 +2894,10 @@ fn an_encounters_own_groups() {
     assert!(shown(&mut shell, "Added “Rival Team” to the roster."));
     assert_eq!(roster_difficulty(&mut shell), starting_xp);
     shell.replace_in("Read-aloud and notes", "A bell rings.");
+    assert!(
+        shell.shows_text("Draft only"),
+        "Encounter notes stay in the draft until Save"
+    );
     shell.press("ctrl-a ctrl-i");
     let notes = |shell: &mut Shell| {
         shell.update(|root, _, _| {
@@ -4340,6 +4410,10 @@ fn a_changed_file_shows_the_draft_beside_it() {
     assert!(!shell.shows_text("In the file now"));
     shell.click("Compare source text");
     assert!(shell.shows_text("This includes differences in spacing and formatting."));
+    assert!(
+        shell.shows_text("1 line differs"),
+        "only the name changed, including when the roster has package links"
+    );
     for _ in 0..8 {
         if shell.shows_text("An outside edit.") || !shell.has_target("Next difference") {
             break;
@@ -4396,7 +4470,11 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
     };
     // Replace both rows, then Undo the replacement.
     let repair_and_undo = |shell: &mut Shell, act: &str| {
-        shell.click_starting("Replace… ");
+        if act == "Start fight" {
+            shell.click("Replace missing creature");
+        } else {
+            shell.click_starting("Replace… ");
+        }
         shell.type_in("Replacement creature", "Cinder");
         shell.click("Use Cinder Wolf");
         let lines = footer(shell);
@@ -4445,6 +4523,35 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
     shell.capture("encounter-deleted-creature__00-group-save-refused__1200x800");
     std::fs::write(&cultist, &text).unwrap();
     shell.click("Discard");
+    reload(&mut shell);
+    // An unreadable creature has a Library action. Its row cannot open an edit form.
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.update_app(|app| app.encounters.hold_reads = true);
+    let broken = text.replacen("splat_name:", "splat_name: [", 1);
+    std::fs::write(&cultist, broken).unwrap();
+    shell.click("id:encounter-start");
+    shell.update_app(|app| app.encounters.hold_reads = false);
+    shell.expect_no_target(
+        "Replace missing creature",
+        "an unreadable creature needs repair",
+    );
+    shell.expect_bounds(
+        "id:roster-repair:actor_cultist_1",
+        "a broken creature offers repair",
+    );
+    let menu = "id:roster-menu:actor_cultist_1-button";
+    shell.scroll_into_view(menu);
+    let edits = crate::gui::kit::probe::find_all("Edit").len();
+    shell.click(menu);
+    shell.expect_unclipped("Remove");
+    assert_eq!(
+        crate::gui::kit::probe::find_all("Edit").len(),
+        edits,
+        "a repair-only row has no Edit command"
+    );
+    shell.press("escape");
+    std::fs::write(&cultist, &text).unwrap();
+    shell.click("id:encounter-back");
     reload(&mut shell);
     for act in ["Start fight", "Save encounter"] {
         ready(&mut shell);
@@ -4544,14 +4651,19 @@ fn editor_layout(name: &str, roster: Roster, lookup: bool) {
                 shell.expect_unclipped(crate::lookup::SEARCH_NAME);
             }
             if matches!(roster, Roster::Group) {
-                let stats = shell
-                    .text_bounds(|line| {
-                        line.starts_with("Rivals · ") && line.ends_with("as Ember Cultist")
-                    })
-                    .expect("the member's effective side and base creature");
+                let side = format!("{} Rivals", crate::gui::icons::GROUP);
+                let start = shell
+                    .text_bounds(|line| line == side)
+                    .expect("the member’s effective side and icon");
+                let end = shell
+                    .text_bounds(|line| line.replace('\u{a0}', " ") == "as Ember Cultist")
+                    .expect("the member’s base creature");
+                let stats = shell.expect_unclipped("Drag row 1");
                 let edit = shell.expect_unclipped("id:member-edit-0");
                 assert!(
-                    stats.right() <= edit.left(),
+                    [stats, start, end]
+                        .iter()
+                        .all(|part| part.right() <= edit.left()),
                     "the member's stats {stats:?} must clear Edit {edit:?}"
                 );
             }
@@ -5376,7 +5488,7 @@ fn list_formats_group() {
         assert!(shell.has_text(|s| s.contains("HP lots")));
         list_capture(shell, size, "08-group-in-arrivals");
         shell.press("escape");
-        shell.click("Back to Encounters");
+        shell.click("View encounters");
         ready(shell);
         open_group(shell, "Bridge guards");
         assert!(shell.has_text(|s| s.contains("HP lots")));

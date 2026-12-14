@@ -192,6 +192,14 @@ fn session_notes_main_states() {
     shell.capture("session-notes__02-session-form__1200x800");
     let heading = shell.text_bounds(|words| words == "New session").unwrap();
     assert!(heading.bottom() <= shell.expect_unclipped("Templates").bottom());
+    let first_field = shell
+        .text_bounds(|words| words == "Title (optional)")
+        .unwrap();
+    assert_eq!(
+        heading.left(),
+        first_field.left(),
+        "new session fields align with their heading"
+    );
     assert_eq!(
         shell
             .texts()
@@ -243,6 +251,10 @@ fn session_notes_main_states() {
     shell.press("escape");
     shell.click("id:plan-add-more-button");
     shell.expect_unclipped("Major event");
+    assert!(
+        shell.shows_text("Add to Timeline now"),
+        "the menu names the immediate Timeline change"
+    );
     shell.capture("session-notes__10-plan-more-add-actions__1200x800");
     shell.press("escape");
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
@@ -272,6 +284,15 @@ fn session_notes_main_states() {
             .gv_draft_state()
             .is_some_and(crate::sessions::DraftState::is_conflict)
     }));
+    assert!(
+        shell.has_target("Add a scene"),
+        "a conflict keeps the open plan in view"
+    );
+    let draft_area = shell.expect_unclipped("Note text");
+    assert!(
+        shell.expect_unclipped("Compare changes").top() >= draft_area.bottom(),
+        "the comparison switch stays below the draft"
+    );
     // The line above the change in both columns, the session still processed, and the party strip
     // after counting the recorded rest.
     let draft = note_words(&mut shell);
@@ -993,6 +1014,10 @@ fn plain_evening_states() {
     shell.click("Road to the ford");
     let before = shell.expect_unclipped("Note text");
     assert!(before.size.height >= crate::gui::theme::Type::Body.line_px() * 4.);
+    assert!(
+        before.size.height >= crate::gui::theme::Type::Prose.line_px() * 10.,
+        "an open journey leaves ten lines to write"
+    );
     shell.capture("plain-evening__02-session-tonight: Travel row open__1200x800");
     shell.click("More note space");
     assert!(shell.expect_unclipped("Note text").size.height > before.size.height);
@@ -1195,6 +1220,13 @@ fn plan_scenes_and_their_fold() {
         shell.expect_unclipped("Done: The miller is the informer");
         let fight = shell.target_starting("id:plan-fight-open-");
         shell.expect_unclipped(&fight);
+        let note = shell.expect_unclipped("Note text");
+        let rules = crate::gui::kit::probe::find_all("Plan row rule");
+        assert_eq!(rules.len(), 4);
+        assert!(
+            rules.iter().all(|rule| rule.right() == note.right()),
+            "plan dividers reach the note edge"
+        );
         shell.capture(&format!(
             "session-plan-scenes__01-scenes-in-the-plan__{name}"
         ));
@@ -1500,6 +1532,85 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
 }
 
 #[test]
+fn each_recording_discloses_its_upload_on_the_keyboard() {
+    let views = crate::gui::harness::layout(
+        "session-recording-disclosures",
+        Seed::Campaign,
+        |shell| {
+            new_session_on_page(shell, "Ferry");
+            shell.update_and_notify(|root| {
+                root.app.processing.simulate_input("table.mic");
+                root.app.processing.simulate_keys();
+            });
+            shell.click_through(&["Left panel view", "Recordings"]);
+            for _ in 0..2 {
+                shell.click_through(&["Record", "Start recording", "Stop recording"]);
+            }
+            let files = shell.update_app(|app| {
+                app.sessions
+                    .gv_recording_rows(&app.processing, &app.timeline)
+                    .into_iter()
+                    .map(|row| row.name)
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(files.len(), 2);
+            shell.screen_reader();
+            let mut disclosures = Vec::new();
+            for name in files {
+                let process = format!("Process: {name}");
+                assert!(
+                    (0..80).any(|_| {
+                        shell.press("tab");
+                        let Some(button) = shell.bounds(&process) else {
+                            return false;
+                        };
+                        crate::gui::kit::probe::focused()
+                            .is_some_and(|(focus, _)| focus.contains(&button.center()))
+                    }),
+                    "Tab reaches {process}"
+                );
+                let button = shell.expect_unclipped(&process);
+                let details = format!("Processing details: {name}");
+                assert!(
+                    shell.has_target(&details),
+                    "each file needs its own disclosure"
+                );
+                let help = shell.expect_unclipped(&details);
+                assert!(help.top() >= button.bottom());
+                let (words, _) = shell
+                    .texts()
+                    .into_iter()
+                    .find(|(words, bounds)| {
+                        help.contains(&bounds.center()) && words.contains("earlier transcript text")
+                    })
+                    .expect("the focused file names the earlier text sent with the audio");
+                assert_eq!(
+                    shell.accessible("Button", &process)["description"],
+                    words.as_str(),
+                    "screen readers get the full visible disclosure"
+                );
+                assert_eq!(
+                    shell
+                        .texts()
+                        .into_iter()
+                        .filter(|(text, bounds)| {
+                            text.contains("earlier transcript text") && bounds.intersects(&help)
+                        })
+                        .count(),
+                    1,
+                    "a tooltip must not cover the focused file’s disclosure"
+                );
+                disclosures.push(words);
+            }
+            assert_eq!(disclosures[0], disclosures[1]);
+        },
+        |shell| shell.expect_unclipped("Note text").size.height,
+    );
+    assert!(views.minimum < views.narrow && views.compact < views.desktop);
+    assert!(views.desktop < views.tall && views.tall <= views.full_4k);
+}
+
+#[test]
 fn session_recording_during_processing() {
     let views = crate::gui::harness::layout(
         "session-recording-during-processing",
@@ -1510,12 +1621,20 @@ fn session_recording_during_processing() {
                 root.app.processing.simulate_input("table.mic");
                 root.app.processing.simulate_keys();
             });
-            shell.click_through(&[
-                "Record",
-                "Start recording",
-                "Stop recording",
-                "Show recordings",
-            ]);
+            let top = shell.expect_unclipped("Note text").top();
+            shell.click_through(&["Record", "Start recording"]);
+            assert_eq!(
+                shell.expect_unclipped("Note text").top(),
+                top,
+                "recording keeps the note in place"
+            );
+            shell.click("Stop recording");
+            assert_eq!(
+                shell.expect_unclipped("Note text").top(),
+                top,
+                "stopping keeps the note in place"
+            );
+            shell.click("Show recordings");
             shell.update_and_notify(|root| {
                 root.app
                     .sessions
@@ -1541,6 +1660,14 @@ fn session_recording_during_processing() {
             let stop = shell.expect_unclipped("Stop recording");
             let note = shell.expect_unclipped("Note text");
             assert!(stop.bottom() < note.top());
+            assert_eq!(
+                shell
+                    .visible_words()
+                    .filter(|words| words.contains("Hearing sound"))
+                    .count(),
+                1,
+                "only the header reports microphone activity"
+            );
             shell.expect_bounds(
                 "Cancel processing",
                 "the first recording is still processing",
@@ -1634,7 +1761,7 @@ fn session_recording_states() {
     // run is closed. The paused fight is played in this session, so the Timeline has it before
     // anything the recording adds.
     shell.update_app(|app| app.sessions.simulate_recorder_health(Health::Silent));
-    shell.click_through(&["id:nav-Encounters", "Resume"]);
+    shell.click_through(&["id:nav-Encounters", "Resume fight"]);
     assert_eq!(shell.page(), crate::Page::Run);
     shell.type_in("Ember Cultist", "7");
     shell.press("enter");
@@ -2664,7 +2791,14 @@ fn close_retries_the_note_and_template() {
                 "name the disk failure beside {prefix}"
             );
         }
-        shell.expect_unclipped("Close and lose changes");
+        let stay = shell.expect_unclipped("Stay here");
+        let edit = shell.expect_unclipped("Keep editing in Session");
+        let save = shell.expect_unclipped("Save and close");
+        let lose = shell.expect_unclipped("Close and lose changes");
+        assert!(
+            stay.right() < edit.left() && edit.right() < save.left() && save.right() < lose.left(),
+            "staying, editing, saving and discarding are separate choices in order"
+        );
         shell.capture(&format!("session-close__01-retry__{w}x{h}"));
         shell.press("escape");
         shell.click("Notes not saved");
@@ -4343,6 +4477,26 @@ fn plan_scene_add_and_tick() {
         "at the narrow size too, the keyboard is on the plan's Fight: {:?}",
         crate::gui::kit::probe::names()
     );
+    narrow.press("escape");
+    // Two sessions can have identical unfinished scenes. A jump from the
+    // second to the first must retire the second text field's Undo history.
+    let first = narrow.read_app(|app| app.sessions.gv_selected().unwrap());
+    narrow.type_in("Add a scene", "The bridge");
+    new_session(&mut narrow, "The Ford");
+    if !narrow.has_target("Add a scene") {
+        narrow.click("Plan");
+    }
+    narrow.type_in("Add a scene", "The bridge");
+    narrow.update_and_notify(move |root| root.app.sessions.select(Some(first)));
+    narrow.click("id:plan-scene-field");
+    narrow.press("ctrl-z");
+    let scene = narrow.update(|root, _, _| {
+        super::with_plan(root, |sessions, _, book, plan| {
+            sessions.gv_plan(book, plan, None).scene_field.unwrap().1
+        })
+        .unwrap()
+    });
+    assert_eq!(scene, "The bridge", "each scene owns its text history");
     drop(narrow);
     // The Scene field takes the keyboard as it opens.
     shell.click("Add a scene");
@@ -4872,7 +5026,7 @@ fn session_delete_and_undo() {
         "the copy warning stays visible while renaming"
     );
     shell.click("Cancel");
-    shell.click_through(&["More actions for this session", "Delete session"]);
+    shell.click_through(&["More actions for this session", "Delete session…"]);
     for path in [&first, &second] {
         assert!(said(
             &mut shell,
@@ -4881,18 +5035,27 @@ fn session_delete_and_undo() {
         assert!(path.exists());
     }
     assert!(said(&mut shell, "2 files"));
+    shell.expect_unclipped("Delete all files");
     shell.expect_unclipped(&format!(
         "Separate copy {}",
         second.file_name().unwrap().to_string_lossy()
     ));
     shell.capture("session-delete__01-ask__1200x800");
+    let cancelled = shell.read_app(|app| app.sessions.delete_ask().unwrap().question);
     shell.click("Keep the session");
     assert!(first.exists() && second.exists());
     let changed = second.clone();
     shell.update_app(move |app| {
         app.sessions.press_delete_session(&app.timeline);
+        app.sessions
+            .confirm_delete_session(&app.timeline, cancelled);
+        let current = app
+            .sessions
+            .delete_ask()
+            .expect("a previous answer cannot delete the copies")
+            .question;
         std::fs::write(&changed, "The copy's words, changed.\n").expect("the changed copy");
-        app.sessions.confirm_delete_session(&app.timeline);
+        app.sessions.confirm_delete_session(&app.timeline, current);
     });
     assert!(
         !first.exists() && second.exists(),
@@ -4912,7 +5075,7 @@ fn session_delete_and_undo() {
     open(&mut shell, mill);
     shell.click_through(&[
         "More actions for this session",
-        "Delete session",
+        "Delete session…",
         "id:delete-session-confirm",
     ]);
     assert!(!first.exists() && !second.exists(), "both files went");
@@ -4940,7 +5103,10 @@ fn session_delete_and_undo() {
     shell.update_app(|app| app.sessions.refresh());
     // C: Gate, the newest session, with a fight's rest in it. A Timeline filter
     // by it shows every session once it is gone, without starting another game.
-    shell.update_app(move |app| app.timeline_page.session = Some(gate));
+    shell.update_app(move |app| {
+        app.timeline_page
+            .edit_filters(|filters| filters.session = Some(gate))
+    });
     open(&mut shell, gate);
     shell.click_through(&["More actions for this session", "Delete session"]);
     assert!(!gate_path.exists(), "Gate went");
@@ -4951,7 +5117,7 @@ fn session_delete_and_undo() {
     );
     shell.click("Timeline");
     assert_eq!(
-        shell.read(|root| root.app.timeline_page.session),
+        shell.read(|root| root.app.timeline_page.list_filters().session),
         None,
         "a filter by a deleted session shows every session"
     );
@@ -5117,14 +5283,43 @@ fn template_delete_and_undo() {
         file()
     );
 
+    // The selected row and editor share a draft. Let it follow a sync while
+    // the menu stays open. Delete still belongs to the earlier reading.
+    shell.right_click("id:template-row-Downtime");
+    let outside = "# Downtime\n\nUpdated market.\n";
+    std::fs::write(&path, outside).unwrap();
+    shell.update_app(|app| app.check_files());
+    assert!(
+        shell
+            .update_app(|app| app.sessions.gv_template())
+            .unwrap()
+            .file
+            .unwrap()
+            .1
+            .words
+            .contains("Updated market.")
+    );
+    shell.click("Delete");
+    assert_eq!(
+        std::fs::read_to_string(&path).as_deref().ok(),
+        Some(outside),
+        "a refresh cannot retarget an open menu"
+    );
+    assert!(
+        shell.texts().iter().any(|(text, _)| text
+            == "Not deleted. “Downtime” changed. Look at it again, then delete it.")
+    );
+    shell.click("id:template-row-Downtime");
+
     // The delete is bound to the template's last read bytes. A sync lands just before the DM's
     // Delete, with no check of the files between (one update, no frame): Delete keeps the
     // synced words and says so.
     let synced = "# Downtime\r\n\nSynced words.\n";
     let target = path.clone();
     shell.update_app(move |app| {
+        let delete = app.sessions.gv_template().unwrap().file.unwrap().3;
         std::fs::write(&target, synced).expect("the synced template");
-        app.sessions.gv_delete_template();
+        app.sessions.gv_delete_template(&delete);
     });
     assert_eq!(
         std::fs::read_to_string(&path).ok().as_deref(),
@@ -5458,6 +5653,15 @@ fn notes_panel_beside_another_page() {
         "the panel holds the note from What happened: {slice:?}"
     );
     shell.capture("session-notes__38-notes-panel__1200x800");
+    shell.expect_unclipped("Sections");
+    shell.expect_unclipped("Source");
+    shell.click("id:session-source");
+    assert!(
+        shell.has_target("Formatted"),
+        "the source button switches the panel editor"
+    );
+    shell.press("ctrl-e");
+    shell.expect_unclipped("Source");
     shell.press("ctrl-a escape");
     assert!(shell.notes_open(), "the editor gets the first Escape");
     let editor = shell.read(panel_note_handle);
@@ -7138,7 +7342,7 @@ fn link_picker_in_the_note() {
             let host = crate::gui::links::Host::Session(session);
             crate::gui::links::note_links(root, cx, host)
                 .held_npc()
-                .map(|npc| npc.draft.borrow().clone())
+                .map(|npc| npc.draft.borrow().current().clone())
         })
     };
     let a = shell.read_app(|app| app.sessions.gv_selected());
@@ -8595,7 +8799,11 @@ fn discarded_npc_layout() {
             shell.click("Discard");
         },
         |shell| {
-            let editor = shell.expect_unclipped("Note text");
+            let frame = shell.expect_unclipped("Note text");
+            // A result now lives inside the frame. Check the actual text
+            // viewport for overlap and the outer frame for movement.
+            let note = note_handle(shell);
+            let editor = shell.inspect(|cx| note.scroll(cx).bounds());
             let undo = shell.expect_unclipped("Undo discard of Nessa Grey");
             assert!(
                 undo.top() >= editor.bottom(),
@@ -8608,7 +8816,16 @@ fn discarded_npc_layout() {
             assert!(visible > 0);
             shell.click("Hide NPC reminder");
             shell.expect_no_target("Undo discard of Nessa Grey", "the receipt is hidden");
-            assert!(shell.expect_unclipped("Note text").size.height > editor.size.height);
+            assert_eq!(
+                shell.expect_unclipped("Note text"),
+                frame,
+                "hiding the receipt keeps the frame still"
+            );
+            let restored = shell.inspect(|cx| note.scroll(cx).bounds());
+            assert!(
+                restored.size.height > editor.size.height,
+                "hiding the receipt returns space to the text"
+            );
             shell.click("Note text");
             shell.press("ctrl-end enter");
             shell.type_text("/");
@@ -8618,7 +8835,7 @@ fn discarded_npc_layout() {
             shell.press("escape");
             shell.click("Hide NPC reminder");
             shell.expect_no_target("Resume NPC", "the draft is still held for /gen");
-            (editor.size.width, visible)
+            (frame.size.width, visible)
         },
     );
     assert!(views.minimum.1 < views.narrow.1);
@@ -8693,9 +8910,9 @@ fn a_template_field_keeps_its_own_text_history() {
     };
     shell.click("id:template-row-Downtime");
     let downtime = words(&mut shell);
-    let old_path = shell
+    let (old_path, _, _, delete) = shell
         .update_app(|app| app.sessions.gv_template())
-        .and_then(|view| view.file.map(|(path, ..)| path))
+        .and_then(|view| view.file)
         .unwrap();
     shell.click("Template text");
     shell.press("ctrl-end");
@@ -8735,7 +8952,7 @@ fn a_template_field_keeps_its_own_text_history() {
     // A delayed Undo from the previous editor cannot take Travel's last edit.
     shell.update_app(|app| app.sessions.gv_template_step(&old_path, true));
     assert_eq!(words(&mut shell), listed, "Downtime cannot undo Travel");
-    shell.update_app(|app| app.sessions.gv_delete_shown_template(&old_path));
+    shell.update_app(|app| app.sessions.gv_delete_template(&delete));
     assert_eq!(words(&mut shell), listed, "Downtime cannot delete Travel");
     shell.press("enter");
     assert_eq!(
@@ -9611,6 +9828,7 @@ fn the_note_editor_on_the_page() {
         .to_string_lossy()
         .into_owned();
     let (first_target, second_target) = (format!("{inside}/{first}"), format!("{inside}/{second}"));
+    let frame = shell.expect_unclipped("Note text");
     paste(&mut shell, first_bytes);
     assert_eq!(note_words(&mut shell), format!("Map:\n![[{first_target}]]"));
     assert_eq!(
@@ -9649,6 +9867,11 @@ fn the_note_editor_on_the_page() {
     shell.expect_no_target(
         &format!("Undo add “{first}”"),
         "only the latest addition shows",
+    );
+    assert_eq!(
+        frame,
+        shell.expect_unclipped("Note text"),
+        "image results keep the note frame still"
     );
     shell.capture("session-note-image__01-pasted__1200x800");
     shell.click("Earlier additions (1)");
@@ -10260,7 +10483,7 @@ fn find_in_the_note() {
     let toggle_still = |shell: &mut Shell| {
         let top = |shell: &mut Shell| shell.inspect(|cx| note.caret_bounds(cx).unwrap().top());
         shell.update_unsettled(|root, window, cx| {
-            super::note::toggle_note_source(root, window, cx);
+            super::note::toggle_note_source(root, super::NoteView::Page, window, cx);
             cx.refresh_windows();
         });
         let first = top(shell);
@@ -10971,7 +11194,18 @@ fn resume_play_follows_the_session_but_never_guesses_a_heading() {
             shell.update_app(|app| app.sessions.gv_explicit_play()),
             None
         );
+        let below = if shell.has_target("screen-grid") {
+            "screen-grid"
+        } else {
+            "Arrange the DM screen"
+        };
+        let top = shell.expect_unclipped(below).top();
         shell.click("Dismiss");
+        assert_eq!(
+            shell.expect_unclipped(below).top(),
+            top,
+            "Dismiss keeps the DM screen in place"
+        );
         let mut shell = shell.reopen(&name);
         shell.expect_no_target("Resume session", "Dismiss forgets the unavailable note");
         assert_eq!(shell.read_app(|app| app.sessions.current()), None);
@@ -11726,6 +11960,22 @@ fn notebook_layout() {
         Seed::Campaign,
         |shell| {
             new_session_on_page(shell, "Watch at the ford");
+            let size = shell.size();
+            let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
+            shell.capture(&format!("session-notebook__template__{dims}"));
+            let recap = shell
+                .text_bounds(|line| line == "Recap of last time")
+                .expect("the first heading in Formatted");
+            shell.click("id:session-source");
+            shell.capture(&format!("session-notebook__template-source__{dims}"));
+            let source = shell
+                .text_bounds(|line| line == "## Recap of last time")
+                .expect("the first heading in Source");
+            assert!(
+                (source.top() - recap.top()).abs() < px(2.),
+                "Source must start at the same session body: {recap:?} vs {source:?}"
+            );
+            shell.click("id:session-source");
             set_note(
                 shell,
                 &format!(
@@ -11802,17 +12052,40 @@ fn notebook_layout() {
             capture(shell, "reference");
             let previous = shell.expect_unclipped("Comparison session");
             shell.expect_unclipped("Open compared session");
+            shell.screen_reader();
+            assert_eq!(
+                shell.accessible("ComboBox", "Comparison session")["value"],
+                "Session 1: Watch at the ford",
+                "the comparison uses the session label"
+            );
             for arrow in ["Older session", "Newer session"] {
                 let nav = shell.expect_unclipped(arrow);
                 assert!(
                     nav.top() >= previous.bottom() || nav.left() >= previous.right(),
                     "navigation leaves room for the comparison title"
                 );
+                assert!(
+                    nav.top() < previous.bottom() && nav.bottom() > previous.top(),
+                    "arrows share the picker row"
+                );
             }
             let split = shell.expect_unclipped("Resize sessions column");
-            assert!(previous.size.width >= super::LIST_MIN - crate::gui::theme::L);
+            assert!(
+                previous.size.width >= super::LIST_MIN - crate::gui::theme::L,
+                "room for the reference picker: {previous:?}, splitter {split:?}"
+            );
             let writing = shell.expect_unclipped("Note text");
-            assert!(shell.expect_unclipped("id:last-time-link").left() >= writing.left());
+            let last = shell.expect_unclipped("id:last-time-link");
+            assert!(last.left() >= writing.left());
+            let identifier = shell.in_window(|window, _| {
+                crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, "Session 1…")
+            });
+            assert!(
+                last.size.width >= identifier,
+                "Last time keeps the session number"
+            );
+            let carry = shell.expect_unclipped("Carry over");
+            assert!(carry.left() >= last.right() || carry.top() >= last.bottom());
             assert!(previous.right() < split.left() && split.right() < writing.left());
             assert!(writing.left() - split.right() <= crate::gui::theme::L);
             assert!(writing.size.width <= crate::gui::theme::LIST_MEASURE);

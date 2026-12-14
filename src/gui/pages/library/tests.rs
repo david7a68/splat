@@ -100,6 +100,7 @@ fn library_search_layout() {
         width: gpui::Pixels,
         reader: gpui::Bounds<gpui::Pixels>,
         table: Option<gpui::Bounds<gpui::Pixels>>,
+        last_paragraph: Option<gpui::Bounds<gpui::Pixels>>,
     }
     let views = crate::gui::harness::layout(
         "library-search",
@@ -122,6 +123,7 @@ fn library_search_layout() {
                 width: shell.expect_unclipped(&first).size.width,
                 reader: shell.read(|root| root.pages.library.reader_scroll.bounds()),
                 table: shell.bounds(crate::gui::kit::markdown::TABLE),
+                last_paragraph: shell.text_bounds(|s| s.contains("telepathic call")),
             }
         },
     );
@@ -141,7 +143,19 @@ fn library_search_layout() {
             && views.full_4k.width > views.tall.width,
         "result rows grow until the column reaches its width limit: {views:?}"
     );
-    for room in [&views.desktop, &views.tall, &views.full_4k] {
+    let third = views
+        .full_4k
+        .last_paragraph
+        .expect("the orb’s call is visible");
+    assert!(
+        third.left() >= views.full_4k.reader.left() + (READER_MEASURE + XL) * 2. - px(1.),
+        "the end of the entry uses a third column at 4K"
+    );
+    for (room, columns) in [
+        (&views.desktop, 2.),
+        (&views.tall, 2.),
+        (&views.full_4k, 3.),
+    ] {
         let table = room
             .table
             .expect("the Dragon Orb's table fits in the second column");
@@ -152,7 +166,8 @@ fn library_search_layout() {
             "the spell costs stay with the second column, in full view: {room:?}"
         );
         assert!(
-            room.reader.size.width <= READER_MEASURE * 2. + XL + SCROLL_BAR_WIDTH + px(1.),
+            room.reader.size.width
+                <= READER_MEASURE * columns + XL * (columns - 1.) + SCROLL_BAR_WIDTH + px(1.),
             "the scroll bar stays alongside the last column: {room:?}"
         );
     }
@@ -182,7 +197,12 @@ fn library_form_layout() {
                 );
             },
             |shell| {
-                shell.expect_unclipped("Reload from disk");
+                let reload = shell.expect_unclipped("Reload from disk");
+                let manage = shell.expect_unclipped("Manage packages…");
+                assert!(
+                    reload.top() >= manage.bottom() || reload.left() >= manage.right(),
+                    "Library keeps Reload after Manage packages"
+                );
                 let name = shell.expect_unclipped(if packages {
                     "id:library-package-name"
                 } else {
@@ -452,6 +472,17 @@ fn library_conflict_layout() {
             shell.click_through(&["Ash Exposure · Rule", "Source", "Markdown editor"]);
             shell.press("ctrl-end");
             shell.insert_text(SECOND_WORDS);
+            assert!(
+                shell.shows_text("Draft only"),
+                "Library edits stay in the draft until Save"
+            );
+            shell.expect_unclipped("Save entry");
+            let size = shell.size();
+            shell.capture(&format!(
+                "library-conflict__draft-only__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
             let path = shell.read_app(|app| {
                 app.campaigns
                     .modules()
@@ -530,6 +561,10 @@ fn library_author() {
     shell.press("ctrl-s");
     loaded(&mut shell);
     assert!(!shell.library_dirty(), "Ctrl+S saves");
+    assert!(
+        !shell.shows_text("Draft only"),
+        "Save publishes the Library draft"
+    );
     let file = shell.read_app(|app| {
         app.campaigns
             .modules()
@@ -852,6 +887,15 @@ fn library_author_small() {
         let app = &mut root.app;
         let draft = app.library.new_entry_view(&app.campaigns).unwrap();
         assert_eq!(draft.name, "Ember cat");
+        // A queued press still names the old draft after a field changes.
+        app.library.set_new_name("Ember lynx");
+        app.library
+            .discard_new_entry(&draft.dismiss, &app.campaigns);
+        assert_eq!(
+            app.library.new_entry_view(&app.campaigns).unwrap().name,
+            "Ember lynx"
+        );
+        app.library.set_new_name("Ember cat");
     });
     shell.press("escape");
     scope(&mut shell, "Ashen Marches");
@@ -1663,12 +1707,27 @@ fn remove_package_in_use() {
     shell.frame_cost(5);
     assert_eq!(reads() - before, 1, "the dialog read the packages once");
     shell.capture("remove-package-in-use__01-package-in-use-warning__1200x800");
-    // Escape keeps the package.
+    // Escape keeps the package. Its answer cannot apply to the next opening.
+    let cancelled = shell.read_app(|app| app.library.unregister_view().unwrap().question);
     shell.press("escape");
     assert!(!shell.read_app(|app| app.library.unregister_open()));
-    shell.click_through(&[remove, "id:library-unregister-confirm"]);
+    shell.click(remove);
+    shell.update_app(|app| {
+        app.library
+            .confirm_unregister(cancelled, &mut app.campaigns);
+        assert!(
+            app.library.unregister_open(),
+            "the current unregister decision stays open"
+        );
+        assert_eq!(app.campaigns.modules().len(), 1);
+    });
+    shell.click("id:library-unregister-confirm");
     loaded(&mut shell);
     assert!(shell.read_app(|app| app.campaigns.modules().is_empty()));
+    assert!(
+        shell.has_text(|text| text.starts_with("Unregistered “Ashen Marches”. Its files stay in ")),
+        "the package result names what was unregistered and where its files stay"
+    );
     shell.capture("remove-package-in-use__02-package-unregistered-with-undo__1200x800");
     shell.click("Undo unregister Ashen Marches");
     loaded(&mut shell);
@@ -4149,7 +4208,7 @@ fn package_file_changed() {
     // cannot be read now.
     let wolf_panel = |shell: &mut Shell| {
         open_paused_encounter(shell);
-        shell.click("Resume");
+        shell.click("Resume fight");
         let row = names_starting("Cinder Wolf")
             .into_iter()
             .next()
@@ -4797,6 +4856,7 @@ fn copy_retries() {
     open_row(&mut shell, "Aboleth · ");
     shell.click("Copy to…");
     wait_for_copy_plan(&mut shell);
+    let previous = shell.read_app(|app| app.copy_dialog.as_ref().unwrap().approval().unwrap());
     shell.click_through(&["Destination", "Package · Ashen Marches"]);
     shell.replace_in("Copy name", "River Watch");
     wait_for_copy_plan(&mut shell);
@@ -4804,6 +4864,23 @@ fn copy_retries() {
     let campaign = std::fs::read(&manifest).unwrap();
     let file = package_folder(&mut shell).join("River Watch.md");
     let before = shell.read_app(|app| app.library.total());
+    // Delayed actions cannot create a different copy or change its campaign choice.
+    let submit = |shell: &mut Shell, approval| {
+        shell.update_app(|app| {
+            app.copy_dialog
+                .as_mut()
+                .unwrap()
+                .create(approval, &app.campaigns);
+        });
+        assert!(!file.exists());
+        assert_eq!(std::fs::read(&manifest).unwrap(), campaign);
+        assert!(shell.read_app(|app| app.copy_dialog.as_ref().unwrap().plan().is_some()));
+    };
+    submit(&mut shell, &previous);
+    let chosen = shell.read_app(|app| app.copy_dialog.as_ref().unwrap().approval().unwrap());
+    shell.click("Choose for this campaign");
+    submit(&mut shell, &chosen);
+    shell.click("Choose for this campaign");
     std::fs::write(&manifest, "Campaign note under repair.").unwrap();
     shell.click("Copy");
     let written = std::fs::read(&file).expect("the package copy was saved");
@@ -5050,10 +5127,10 @@ fn package_folder_copied() {
     shell.replace_in("New package name", "Ashen Reaches");
     shell.click("Register");
     loaded(&mut shell);
-    let registered = "Ashen Reaches is registered, with no entries chosen for this campaign.";
+    let registered = "Registered “Ashen Reaches”, with no entries chosen for this campaign.";
     assert!(
         shown(&mut shell, registered) && shell.has_target("Undo package registration"),
-        "{:?}",
+        "the registered copy names its campaign choice: {:?}",
         names_starting("Undo")
     );
     assert_eq!(modules(&mut shell), 2);
@@ -5137,7 +5214,7 @@ fn package_folder_copied() {
     assert!(
         reason_at_result(
             &mut shell,
-            "Ashen Reaches is registered, with no entries chosen for this campaign."
+            "Registered “Ashen Reaches”, with no entries chosen for this campaign."
         ),
         "the blocked Undo's reason is laid out at the result's words"
     );
@@ -5189,7 +5266,7 @@ fn package_folder_copied() {
     assert!(
         shown(&mut shell, crate::library::USE_COPY_RESULT.as_str())
             && shell.has_target("Undo source change")
-            && shown(&mut shell, "Ashen Reaches is registered.")
+            && shown(&mut shell, "Registered “Ashen Reaches”.")
             && shell.has_target("Undo package registration"),
         "{:?}",
         names_starting("Undo")
@@ -6181,6 +6258,8 @@ fn reader_more_follows_the_open_file() {
         open(&mut shell, "Cinder Wolf", "cinder_wolf");
         open(&mut shell, "Ember Cultist", "ember_cultist");
         let sections = shell.bounds("column library_sections");
+        let section_picker = shell.expect_unclipped("Section");
+        let scope_picker = shell.expect_unclipped("What the Library shows");
         shell.expect_unclipped("Start a fight with Ember Cultist");
         let challenge = shell
             .text_bounds(|s| s == "Challenge")
@@ -6254,7 +6333,16 @@ fn reader_more_follows_the_open_file() {
                 "column library_sections",
                 "the reader keeps its width beside Lookup",
             );
-            shell.expect_unclipped("Section");
+            assert_eq!(
+                section_picker.top(),
+                shell.expect_unclipped("Section").top(),
+                "opening Lookup keeps the section picker in place"
+            );
+            assert_eq!(
+                scope_picker.top(),
+                shell.expect_unclipped("What the Library shows").top(),
+                "opening Lookup keeps the scope picker in place"
+            );
             shell.expect_unclipped("Start a fight with Cinder Wolf");
             assert_eq!(
                 shell.update(|root, window, cx| root.side_width(window, cx)),

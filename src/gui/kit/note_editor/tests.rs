@@ -284,15 +284,7 @@ impl super::LinkSource for TestLinks {
         Err("No tables in a test.".to_owned())
     }
 
-    fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
-        Err("No tables in a test.".to_owned())
-    }
-
-    fn reroll_npc_part(
-        &self,
-        _: &mut splat_content_ui::npc_generator::Generated,
-        _: splat_content_ui::npc_generator::Part,
-    ) -> Result<(), String> {
+    fn npc_tables(&self) -> Result<splat_content_ui::npc_generator::Tables, String> {
         Err("No tables in a test.".to_owned())
     }
 }
@@ -10735,6 +10727,16 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
             assert_eq!(shell.clipboard_text().as_deref(), Some("gate"));
         }
     }
+    // A switch to Source can leave the same bytes selected. Commands from
+    // the earlier presentation must not follow the selection across the switch.
+    pair.reset(&mut shell, Which::Note, words, 4..8, false);
+    let point = place(&mut shell, 6);
+    shell.pointer_batch(vec![Down.event(point, none, Right)]);
+    shell.update(|_, window, cx| note.toggle_source(window, cx));
+    shell.pointer_batch(vec![Up.event(point, none, Right)]);
+    assert_eq!(pair.note_selection(&mut shell), 4..8);
+    shell.expect_no_target("Paste", "the menu belonged to Formatted");
+    shell.update(|_, window, cx| note.toggle_source(window, cx));
     // (state.rs:3077) A drag that comes back to its press: an empty selection, not reversed.
     pair.reset_note_at(&mut shell, words, 17);
     let (from, back) = (place(&mut shell, 8), place(&mut shell, 4));
@@ -11343,6 +11345,23 @@ fn the_link_picker() {
         "Ctrl+K on a selection is the note's"
     );
     assert_eq!(rows(&mut shell, &pair), Some(2), "Cinder Wolf and Create");
+    // The first pick is queued until the end of the event. A replacement
+    // picker can hold the very same selection, revision and search words.
+    shell.update(|_, window, cx| {
+        pair.note.link_press_active(window, cx);
+        assert!(pair.note.pick_link(window, cx));
+    });
+    shell.settle();
+    assert_eq!(
+        words(&pair),
+        "We saw the wolf .",
+        "the earlier pick expired"
+    );
+    assert_eq!(
+        rows(&mut shell, &pair),
+        Some(2),
+        "the new picker stays open"
+    );
     shell.press("enter");
     assert_eq!(words(&pair), "We saw the [[Creatures/Cinder Wolf|wolf]] .");
     // The two sources can return a partial match before the exact name.

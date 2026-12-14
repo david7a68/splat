@@ -21,6 +21,7 @@ use crate::{
     timeline::{self, Book},
 };
 use std::{collections::HashSet, ops::Range, rc::Rc};
+use uuid::Uuid;
 
 /// A plan row that can move, as the view lists it: an event by its id, or a note's plan item by
 /// its line's number and the whole line, as the note held them when the plan was read.
@@ -78,6 +79,7 @@ impl Part {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanMove {
     pub name: String,
+    session: Uuid,
     part: Part,
     from: usize,
     to: usize,
@@ -104,6 +106,7 @@ impl PlanMove {
 pub struct RowOrder {
     pub row: RowId,
     pub name: String,
+    session: Uuid,
     part: Part,
     index: usize,
 }
@@ -127,7 +130,7 @@ impl RowOrder {
 
     /// Whether a drop of this row on `target` moves it: a row of the same part, as read.
     pub fn lands_on(&self, target: &RowOrder) -> bool {
-        self.part == target.part && self.index != target.index
+        self.session == target.session && self.index != target.index && self.part == target.part
     }
 
     /// Whether a drop on `target` puts the row after it (it comes from above).
@@ -138,6 +141,7 @@ impl RowOrder {
     fn to(&self, to: usize) -> PlanMove {
         PlanMove {
             name: self.name.clone(),
+            session: self.session,
             part: self.part.clone(),
             from: self.index,
             to,
@@ -148,7 +152,10 @@ impl RowOrder {
 /// Each row's order in the plan view: the rows in the view's order, each with its `Mover`
 /// (`None`: a row that does not move), as `RowOrder`s. Rows of one item (an item that plans two
 /// fights) move as that item, together.
-pub(super) fn orders(rows: &[Option<(Mover, String)>]) -> Vec<Option<RowOrder>> {
+pub(super) fn orders(
+    session: Option<Uuid>,
+    rows: &[Option<(Mover, String)>],
+) -> Vec<Option<RowOrder>> {
     let mut events: Vec<String> = Vec::new();
     let mut items: Vec<(usize, String)> = Vec::new();
     for (row, _) in rows.iter().flatten() {
@@ -168,6 +175,7 @@ pub(super) fn orders(rows: &[Option<(Mover, String)>]) -> Vec<Option<RowOrder>> 
     let (mut event_at, mut item_at) = (0, None::<(usize, usize)>);
     rows.iter()
         .map(|row| {
+            let session = session?;
             let (row, name) = row.as_ref()?;
             let (part, index) = match row {
                 Mover::Event(_) => {
@@ -185,6 +193,7 @@ pub(super) fn orders(rows: &[Option<(Mover, String)>]) -> Vec<Option<RowOrder>> 
                 }
             };
             Some(RowOrder {
+                session,
                 row: part.id(&as_read, index),
                 name: name.clone(),
                 part: part.clone(),
@@ -270,9 +279,10 @@ impl Sessions {
     /// All plan moves (keys, menu, drop) keep the keyboard on the moved row. Event moves go
     /// through the same act as Place after. Only a note move keeps a write in this page.
     pub(super) fn move_plan_row(&mut self, book: &mut Book, plan_move: PlanMove) {
-        let Some(session) = self.selected else {
+        let session = plan_move.session;
+        if self.selected != Some(session) {
             return;
-        };
+        }
         let moved = plan_move.part.id(
             &(0..plan_move.part.len()).collect::<Vec<_>>(),
             plan_move.from,
@@ -539,7 +549,8 @@ mod tests {
             None,
             item(4, "- [ ] Rest", "Rest"),
         ];
-        let orders = orders(&rows);
+        let other = orders(Some(Uuid::new_v4()), &rows);
+        let orders = orders(Some(Uuid::new_v4()), &rows);
         let order = |at: usize| orders[at].as_ref().unwrap();
         assert!(order(0).up().is_none(), "the first event has no row above");
         assert!(
@@ -579,6 +590,10 @@ mod tests {
         // A drop on the other part, or on itself, is no move.
         assert!(order(0).onto(order(2)).is_none());
         assert!(order(3).onto(order(4)).is_none());
+        assert!(
+            order(2).onto(other[6].as_ref().unwrap()).is_none(),
+            "identical plans in different sessions cannot exchange rows"
+        );
         assert!(!order(1).lands_after(order(0)) && order(0).lands_after(order(1)));
     }
 }

@@ -700,7 +700,10 @@ fn escape_in_the_field_closes() {
     // Choose beyond the first page, then reopen on the same words. Enter
     // must read that reference even when the list reuses the same matches.
     let chosen = 12;
-    shell.update_and_notify(|root| root.app.lookup.choose_result(chosen, false));
+    shell.update_and_notify(|root| {
+        let lookup = &mut root.app.lookup;
+        lookup.results().open(lookup, chosen);
+    });
     let reference = shell.read_app(|app| app.lookup.result_id(chosen).expect("a match"));
     shell.press("escape ctrl-k");
     let selected = |shell: &mut Shell| {
@@ -1173,6 +1176,13 @@ fn npc_in_lookup() {
         shell.expect_bounds(name, &format!("{name} shows"));
     }
     shell.capture("npc-in-lookup__01-npc-with-stat-block-and-place__1200x800");
+    // The run behind Lookup has a separate Add to fight… button.
+    let add = shell.expect_unclipped("Add Rook Ambry to the fight");
+    assert!(
+        crate::gui::kit::probe::find_all("Add to fight").contains(&add)
+            && !crate::gui::kit::probe::find_all("Add to fight…").contains(&add),
+        "a known stat block adds immediately from Lookup"
+    );
     // Add to fight: one press, and Rook joins the run under his own name.
     shell.click("Add Rook Ambry to the fight");
     assert!(
@@ -1332,6 +1342,11 @@ fn npc_joins_from_world() {
     open_run(&mut shell);
     shell.show_page(crate::Page::World);
     shell.update_app(|app| app.world_page.press_note(npc));
+    let add = shell.expect_unclipped("Add Mill Warden to the fight");
+    assert!(
+        crate::gui::kit::probe::find_all("Add to fight…").contains(&add),
+        "an NPC without a stat block opens a form"
+    );
     shell.click("Add Mill Warden to the fight");
     shell.click("Stat block");
     shell.type_text("zzzzzz");

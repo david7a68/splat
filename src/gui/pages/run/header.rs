@@ -1,9 +1,8 @@
 //! The live run's header: the round and whose
 //! turn it is, `Add to fight` and `Next turn`; under them the notice line (what sync needs, the
 //! next turn, the turn's reminders, a sheet's changes) and Undo.
-use super::measure;
-use super::{on_command, on_run};
-use crate::encounter_run::{Command, NOBODY_PRESENT, Panel, Run};
+use super::{measure, on_run};
+use crate::encounter_run::{NOBODY_PRESENT, Panel, Run};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -390,9 +389,7 @@ pub(super) fn path(
     reader: Option<&splat_party::party_sync::Reader>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    let back = kit::Button::quiet("run-back-encounters", "Encounters")
-        .icon(icons::HISTORY_BACK)
-        .name("Back to Encounters")
+    let back = kit::Button::quiet("run-view-encounters", "View encounters")
         .line_start()
         .density(Density::Scan)
         .hint("View encounters and keep this fight open")
@@ -424,6 +421,21 @@ pub(super) fn path(
         )
         .child(super::save_status(run))
         .child(super::panel::fight_tabs(run, cx))
+}
+
+/// Setup and the live header open the same form, even when only its short label fits.
+pub(super) fn add_to_fight(run: &Run, add_words: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
+    kit::Button::quiet(
+        "run-add-to-fight",
+        if add_words { "Add to fight" } else { "Add" },
+    )
+    .opens_form()
+    .icon(icons::ADD)
+    .name("Add to fight")
+    .hint("Add an encounter group or a creature (Ctrl+G)")
+    .density(Density::Read)
+    .selected(run.panel == Panel::Groups && !run.hide_panel)
+    .on_click(on_run(cx, |run| run.show_arrivals()))
 }
 
 /// The header of the live view.
@@ -469,22 +481,13 @@ pub(super) fn live(
         // Tests read the words as drawn: `Turn heading: Guard 2 · Green`.
         kit::target(heading, format!("Turn heading: {}", fitted.name)).with_tooltip(whole)
     });
-    let add = kit::Button::quiet(
-        "run-add-to-fight",
-        if add_words { "Add to fight" } else { "Add" },
-    )
-    .icon(icons::ADD)
-    .name("Add to fight")
-    .hint("Add an encounter group or a creature (Ctrl+G)")
-    .density(Density::Read)
-    .selected(run.panel == Panel::Groups && !run.hide_panel)
-    .on_click(on_run(cx, |run| run.show_arrivals()));
+    let add = add_to_fight(run, add_words, cx);
     let add = if add_words { add.key("Ctrl+G") } else { add };
     let next = kit::Button::primary("run-next-turn", "Next turn")
         .icon(icons::NEXT)
         .density(Density::Glance)
         .blocked(nobody_present.then_some(NOBODY_PRESENT))
-        .on_click(on_command(cx, Command::Next));
+        .on_click(on_run(cx, Run::next_turn));
     let next = if letter { next.key("N") } else { next };
     let first = kit::h_flex()
         .gap(GAP)
@@ -499,7 +502,7 @@ pub(super) fn live(
     let actions = kit::h_flex()
         .gap(theme::XS)
         .flex_wrap()
-        .child(super::footer::pause(cx))
+        .child(super::footer::close_button(run, cx))
         .child(super::footer::end_fight(cx))
         .child(add)
         .children(sync);
@@ -546,7 +549,8 @@ fn notice_line(
             + measure::width(window, Type::Strong, words)
     };
     let (notice, state) = notice_width(run, line, window);
-    // `Next: …` gives way to the reminders (the roster marks NEXT on its row).
+    // Only a state notice takes priority over the turn reminders.
+    let next_width = notice;
     let notice = if state { notice } else { px(0.0) };
     // The line's `XS` gaps stand each side of the `S` spacer before the reminders.
     let available = line - notice - theme::L - theme::S - theme::XS * 2.0;
@@ -606,15 +610,6 @@ fn notice_line(
         );
     } else if let Some(alert) = &alert {
         left = left.child(sync_status(run, alert, cx));
-    } else if run.recording_notice.is_none()
-        && reminder.is_none()
-        && let Some(next) = &strip.next
-    {
-        left = left.child(kit::text::one_line(
-            Type::Small,
-            c.turn.next,
-            format!("Next: {next}"),
-        ));
     }
     // A sheet's changes: a warning with `Log` and its close, on this line in the first of its
     // forms that fits; with no room, under the roster (`live::live_notice`).
@@ -624,10 +619,21 @@ fn notice_line(
             .child(kit::gap(px(0.0)).w(theme::S))
             .child(sheet_notice(form, detail, cx));
     }
+    let show_next = !state
+        && reminder
+            .as_ref()
+            .is_none_or(|(words, _)| reminder_width(words) + theme::XS + next_width <= room);
     if let Some((words, full)) = reminder {
         left = left
             .child(kit::gap(px(0.0)).w(theme::S))
             .child(super::turn_reminder("run-turn-reminders", words, full));
+    }
+    if show_next && let Some(next) = &strip.next {
+        left = left.child(kit::text::one_line(
+            Type::Small,
+            c.turn.next,
+            format!("Next: {next}"),
+        ));
     }
     kit::h_flex()
         .gap(theme::L)

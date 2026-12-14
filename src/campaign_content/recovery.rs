@@ -77,7 +77,9 @@ impl CampaignContent {
             if let Some(declined) = drafts.restore::<BTreeSet<String>>(REVIEW) {
                 self.set_check_owner(Some(id));
                 self.reconcile.declined = declined;
-                self.reconcile.rows = None;
+                if let super::LastCheck::Changes(changes) = &mut self.reconcile.latest {
+                    changes.rows = None;
+                }
             }
             let declined = &self.reconcile.declined;
             drafts.keep(REVIEW, (!declined.is_empty()).then_some(declined));

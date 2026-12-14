@@ -6,6 +6,43 @@ use super::{BlockKind, NoteModel, SeatByte, Taken, View, ViewSelection};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
+const NOTE_CLIPBOARD: &str = "splat:markdown\n";
+
+/// The two representations travel together. Only note metadata can turn a
+/// plain clipboard string into a formatted paste.
+pub struct CopiedNote<'a> {
+    text: Option<&'a str>,
+    markdown: &'a str,
+}
+
+pub enum NotePaste<'a> {
+    Link(super::history::Edit),
+    Words(&'a str),
+}
+
+impl<'a> CopiedNote<'a> {
+    pub fn read(text: Option<&'a str>, metadata: &'a str) -> Option<Self> {
+        Some(Self {
+            text,
+            markdown: metadata.strip_prefix(NOTE_CLIPBOARD)?,
+        })
+    }
+
+    /// Test the whole link before considering the display text. Identical
+    /// Markdown can use the input's ordinary same-text edit to preserve spans.
+    pub fn paste(self, model: &mut NoteModel) -> NotePaste<'a> {
+        if let Some(edit) = model.paste_copied_link(self.markdown) {
+            return NotePaste::Link(edit);
+        }
+        match (self.text, model.copied(std::iter::empty())) {
+            (Some(text), Some((old, markdown))) if old == text && markdown == self.markdown => {
+                NotePaste::Words(text)
+            }
+            _ => NotePaste::Words(self.markdown),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) enum PendingStyle {
     #[default]
@@ -182,9 +219,23 @@ impl NoteModel {
         })
     }
 
-    /// Copy the selection as plain text and Markdown. Skip sections hidden
-    /// during the drag in both copies. Leave ordinary text to the native input.
-    pub fn copied(&self, hidden: impl Iterator<Item = Range<usize>>) -> Option<(String, String)> {
+    /// Copy skips sections hidden during the drag in both representations.
+    pub fn copy_with_metadata(
+        &self,
+        hidden: impl Iterator<Item = Range<usize>>,
+    ) -> Option<(String, String)> {
+        let (text, markdown) = self.copied(hidden)?;
+        Some((text, format!("{NOTE_CLIPBOARD}{markdown}")))
+    }
+
+    /// Cut must keep everything it removes, even through a text-only clipboard.
+    pub fn cut_markdown(&self) -> Option<String> {
+        self.copied(std::iter::empty())
+            .map(|(_, markdown)| markdown)
+    }
+
+    /// Leave ordinary text to the native input.
+    fn copied(&self, hidden: impl Iterator<Item = Range<usize>>) -> Option<(String, String)> {
         let view = self.view()?;
         let range = view.selection.range();
         let start = self.seat()?.start().get();

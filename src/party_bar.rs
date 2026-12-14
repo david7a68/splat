@@ -73,9 +73,9 @@ pub fn height() -> f32 {
 
 const PORTRAIT: f32 = 24.0;
 
-/// A number, or `?` when the sheet does not say.
+/// Roster, bar and hover share one mark for a missing number.
 pub fn known(n: Option<i64>) -> String {
-    n.map_or_else(|| "?".to_owned(), |n| n.to_string())
+    n.map_or_else(|| "—".to_owned(), |n| n.to_string())
 }
 
 impl Glance {

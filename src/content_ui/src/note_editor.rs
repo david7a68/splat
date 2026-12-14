@@ -44,6 +44,7 @@ use std::ops::Range;
 pub mod callout;
 pub mod comments;
 mod display;
+pub use display::{CopiedNote, NotePaste};
 pub mod folds;
 pub mod history;
 pub mod markdown_keys;

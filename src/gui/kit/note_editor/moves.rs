@@ -27,12 +27,10 @@ use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::table::{Cell as TableCell, Insert, Move as CellMove};
 use splat_content_ui::note_editor::{
-    BlockKind, Follow, FreshLine, NoteByte, NoteModel, PartRule, Seat, SeatByte, Selection,
-    Stamped, Toward, Window as NoteWindow, floor_boundary, slice,
+    BlockKind, CopiedNote, Follow, FreshLine, NoteByte, NoteModel, NotePaste, PartRule, Seat,
+    SeatByte, Selection, Stamped, Toward, Window as NoteWindow, floor_boundary, slice,
 };
 use std::ops::Range;
-
-const NOTE_CLIPBOARD: &str = "splat:markdown\n";
 
 #[path = "note_owner.rs"]
 mod note;
@@ -2358,28 +2356,24 @@ impl NoteState {
             Key::Copy { cut } => {
                 self.dm(window, cx, |_, _, _| ());
                 let model = self.note.read();
-                // Copy takes what was visible during the drag. Cut must keep
-                // everything it removes, including the sections now open.
+                if cut {
+                    let Some(markdown) = model.cut_markdown() else {
+                        return false;
+                    };
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
+                    return self.note.paste("", window, cx);
+                }
                 let hidden = self
                     .drag_folds()
-                    .filter(|_| !cut)
                     .into_iter()
                     .flat_map(|sections| sections.iter().map(|(_, body)| body.clone()));
-                let Some((text, markdown)) = model.copied(hidden) else {
+                let Some((text, metadata)) = model.copy_with_metadata(hidden) else {
                     return false;
                 };
-                if cut {
-                    // The transferable text must survive clipboard managers
-                    // that keep only the plain string.
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
-                    self.note.paste("", window, cx)
-                } else {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(
-                        text,
-                        format!("{NOTE_CLIPBOARD}{markdown}"),
-                    ));
-                    true
-                }
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(
+                    text, metadata,
+                ));
+                true
             }
             Key::Paste { plain } => self.paste(&mut cx.read_from_clipboard(), plain, window, cx),
             // Enter where no rule applies is the text area's line break; Ctrl+B, Ctrl+I,
@@ -2423,23 +2417,21 @@ impl NoteState {
     ) -> bool {
         let text = clipboard.as_ref().and_then(|item| item.text());
         if !plain {
-            if let Some(words) = clipboard
+            if let Some(copied) = clipboard
                 .as_ref()
                 .and_then(|item| item.metadata())
-                .and_then(|data| data.strip_prefix(NOTE_CLIPBOARD))
+                .and_then(|data| CopiedNote::read(text.as_deref(), data))
             {
-                if let Some(edit) =
-                    self.dm(window, cx, |model, _, _| model.paste_copied_link(words))
-                {
-                    self.note.edited(edit);
-                    return true;
-                }
-                let words = match (text.as_deref(), self.note.read().copied(std::iter::empty())) {
-                    (Some(text), Some((old, markdown))) if old == text && markdown == words => text,
-                    _ => words,
+                return match self.dm(window, cx, |model, _, _| copied.paste(model)) {
+                    NotePaste::Link(edit) => {
+                        self.note.edited(edit);
+                        true
+                    }
+                    NotePaste::Words(words) => {
+                        self.offer_table_source(words, window, cx)
+                            || self.note.paste(words, window, cx)
+                    }
                 };
-                return self.offer_table_source(words, window, cx)
-                    || self.note.paste(words, window, cx);
             }
             if let Some(images) = rich_paste::images(clipboard, text.as_deref()) {
                 self.attach(images, window, cx);

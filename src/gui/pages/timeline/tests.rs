@@ -83,12 +83,15 @@ fn session_notes_timeline_steps() {
     shell.type_in("Show one session", "ash");
     shell.press("enter");
     assert_eq!(
-        shell.read(|root| root.app.timeline_page.session),
+        shell.read(|root| root.app.timeline_page.list_filters().session),
         session,
         "the list shows that session"
     );
     shell.click_through(&["Show one session", "All sessions"]);
-    assert_eq!(shell.read(|root| root.app.timeline_page.session), None);
+    assert_eq!(
+        shell.read(|root| root.app.timeline_page.list_filters().session),
+        None
+    );
     let rest = events(&mut shell)
         .into_iter()
         .find(|event| event.kind == Kind::LongRest)
@@ -288,7 +291,10 @@ fn add_to_keeps_the_live_session() {
         }
         shell.type_in("Show one session", "harbor");
         shell.press("enter");
-        assert_eq!(shell.read_app(|app| app.timeline_page.session), Some(other));
+        assert_eq!(
+            shell.read_app(|app| app.timeline_page.list_filters().session),
+            Some(other)
+        );
         assert_eq!(shell.read_app(|app| app.sessions.current()), Some(playing));
         shell.click_through(&["Show one session", "All sessions"]);
         shell.update_and_notify(|root| root.app.sessions.gv_stop_recording(&root.ctx));
@@ -640,7 +646,7 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
                 .timeline
                 .comparison
                 .as_ref()
-                .and_then(|kept| kept.texts.as_ref().ok())
+                .and_then(|kept| kept.review.shown().ok())
                 .map(|shown| {
                     let (draft, disk) = shown.texts();
                     (draft.to_string(), disk.to_string())
@@ -705,7 +711,10 @@ fn add_name_rule_remove_and_save() {
     let day = events(&mut shell)[0].id.clone();
     shell.right_click(&format!("id:timeline-row-{day}"));
     shell.click("Copy link · Splat only");
-    assert!(shell.shows_text("Link copied · Splat only"));
+    assert!(
+        shell.shows_text("Copied · Splat only"),
+        "the Day receipt keeps its link scope"
+    );
     shell.click_through(&["Session for new events", "No session"]);
     shell.click("Add long rest to Timeline");
     let now = events(&mut shell);
@@ -852,7 +861,10 @@ fn add_name_rule_remove_and_save() {
         "Copy link had the keyboard"
     );
     shell.expect_no_target("Delete event", "the choice closed the menu");
-    assert!(shell.shows_text("Link copied"));
+    assert!(
+        shell.shows_text("Copied"),
+        "the event shows the common copy receipt"
+    );
     shell.update(|root, window, cx| {
         let list = root.pages.timeline.list.focus_handle(cx, true);
         window.focus(&list, cx);
@@ -1011,6 +1023,10 @@ fn recording_a_rest_leaves_room_to_read_its_session() {
             shell.expect_unclipped("Count for starting HP");
             let rest_id = selected(shell).expect("the recorded rest is open");
             shell.expect_unclipped(&format!("id:timeline-row-{rest_id}"));
+            assert!(
+                shell.has_text(|text| text.starts_with("At top · Session ")),
+                "the first session label scrolled away, so the header must carry it"
+            );
             let title = shell.expect_unclipped("Title");
             let rows = shell.whole_rows("timeline-row-t-");
             assert!(rows > 0);
@@ -1038,6 +1054,7 @@ fn timeline_note_room() {
                 let app = &mut root.app;
                 let id = app.timeline_page.selected.clone().unwrap();
                 app.timeline.edit_event(&id, |event| {
+                    event.title = "Night watch".into();
                     event.notes = "- A watch by the [[Well of gravel|well]].\n".repeat(100);
                 });
             });
@@ -1052,6 +1069,11 @@ fn timeline_note_room() {
             );
             let form = shell.expect_bounds("Notes on this event", "the note editor");
             shell.expect_unclipped("Close details");
+            shell.expect_unclipped("Title");
+            assert!(
+                !shell.shows_text("Long rest · Night watch"),
+                "the heading repeats the visible title"
+            );
             let rows = shell.whole_rows("timeline-row-t-");
             let ledger = shell.expect_unclipped(&row);
             let preview = shell.texts().iter().any(|(words, bounds)| {
@@ -1468,12 +1490,17 @@ fn the_add_strip_shares_more_when_short() {
     wide.click("Days");
     wide.type_in("Search the timeline", "Day");
     wide.click("Add Day");
-    assert_eq!(wide.read_app(|app| app.timeline_page.search.clone()), "Day");
+    assert_eq!(
+        wide.read_app(|app| app.timeline_page.list_filters().search.clone()),
+        "Day"
+    );
     wide.expect_no_target("Restore filters", "the day matches");
     wide.click("Add Travel");
     wide.click("Restore filters");
-    assert!(wide.read_app(|app| app.timeline_page.search == "Day"
-        && app.timeline_page.filter == crate::timeline::page::Filter::Days));
+    assert!(
+        wide.read_app(|app| app.timeline_page.list_filters().search == "Day"
+            && app.timeline_page.list_filters().kind == crate::timeline::page::Filter::Days)
+    );
     wide.click("Close details");
     assert_eq!(selected(&mut wide), None);
     // A single step cannot reorder two events that the filter hides from each other.
@@ -1512,6 +1539,18 @@ fn the_add_strip_shares_more_when_short() {
     wide.press("escape");
     let mut shell = Shell::small("timeline-add-strip", Seed::Campaign);
     shell.click("Timeline");
+    shell.press("ctrl-k");
+    assert!(shell.lookup_open(), "Lookup beside the first event");
+    shell.expect_unclipped("Start with day 1");
+    shell.expect_unclipped("Other events");
+    shell.click("Other events");
+    shell.capture("timeline-add-strip__00-first-kinds__960x640");
+    for kind in ["Fight", "Long rest", "Short rest", "Travel", "Major event"] {
+        shell.expect_unclipped(kind);
+    }
+    shell.press("escape");
+    shell.click("Close Lookup");
+    first_day(&mut shell);
     shell.expect_unclipped("Add short rest to Timeline");
     shell.expect_unclipped("Add long rest to Timeline");
     shell.expect_unclipped("New session");
@@ -1522,7 +1561,7 @@ fn the_add_strip_shares_more_when_short() {
     shell.click_through(&["Create session", "id:nav-Timeline"]);
     shell.press("ctrl-k");
     assert!(shell.lookup_open(), "Lookup beside the page");
-    for kept in ["Start with day 1", "Add long rest to Timeline"] {
+    for kept in ["Add Day", "Add long rest to Timeline"] {
         shell.expect_bounds(kept, &format!("{kept} stays on the line"));
     }
     shell.expect_no_target("Add Fight", "a manual fight goes to More");
@@ -1555,7 +1594,12 @@ fn the_add_strip_shares_more_when_short() {
 #[test]
 fn a_journey_can_start_the_clock_before_existing_events() {
     let mut shell = Shell::new("timeline-start-clock", Seed::Campaign);
-    shell.click_through(&["Timeline", "Add Travel"]);
+    shell.click_through(&["Timeline", "Other events", "Travel"]);
+    assert_eq!(
+        events(&mut shell)[0].kind,
+        Kind::Travel,
+        "Travel can come first"
+    );
     shell.type_in("How long", "3 days");
     shell.press("enter");
     let journey = selected(&mut shell).unwrap();
@@ -1621,10 +1665,11 @@ fn a_rolled_checks_result_comes_into_view() {
         label.and_then(|label| shell.bounds(&format!("id:timeline-checks-{journey}-clear-{label}")))
     };
     shell.update(|root, _, cx| {
+        use crate::timeline::checks::{Act, OnTable, Roll};
+        let book = &root.app.timeline;
+        let owner = OnTable::of(&book.events()[book.position(&journey).unwrap()]);
         let action =
-            crate::timeline::page::DetailAct::Checks(crate::timeline::checks::Act::Roll(vec![
-                last,
-            ]));
+            crate::timeline::page::DetailAct::Checks(Act::Roll(owner, Roll::One(last, None)));
         super::detail::apply(root, &journey, action, cx);
     });
     let clear = clear_of(&mut shell).expect("the result's Clear is drawn");
@@ -1760,6 +1805,24 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     let form = |shell: &mut Shell| shell.read(|root| root.pages.timeline.form.offset().y);
     open(&mut shell, 57);
     long_form(&mut shell);
+    shell.expect_unclipped("Title");
+    assert!(!shell.shows_text("Major event · Stop 57"));
+    shell.update_and_notify(|root| {
+        root.pages
+            .timeline
+            .form
+            .set_offset(point(px(0.), px(-200.)));
+    });
+    assert!(
+        shell.shows_text("Major event · Stop 57"),
+        "the heading lost the scrolled title"
+    );
+    shell.update_and_notify(|root| root.pages.timeline.form.set_offset(point(px(0.), px(0.))));
+    shell.expect_unclipped("Title");
+    assert!(
+        !shell.shows_text("Major event · Stop 57"),
+        "the field has taken the title back"
+    );
     shell.update_and_notify(|root| {
         root.pages
             .timeline
@@ -1845,14 +1908,14 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         field
     );
     shell.press("escape");
-    assert!(shell.read_app(|app| app.timeline_page.search.is_empty()));
+    assert!(shell.read_app(|app| app.timeline_page.list_filters().search.is_empty()));
     assert_eq!(shell.bounds("Kind of event"), Some(kind));
     shell.type_text("Stop 1");
     shell.click("Clear timeline search");
-    assert!(shell.read_app(|app| app.timeline_page.search.is_empty()));
+    assert!(shell.read_app(|app| app.timeline_page.list_filters().search.is_empty()));
     shell.type_text("Stop 1");
     assert_eq!(
-        shell.read_app(|app| app.timeline_page.search.clone()),
+        shell.read_app(|app| app.timeline_page.list_filters().search.clone()),
         "Stop 1"
     );
     assert!(
@@ -2023,7 +2086,9 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
                 }));
                 book.touch();
                 // The list's search starts empty: its own step below sets one.
-                root.app.timeline_page.search.clear();
+                root.app
+                    .timeline_page
+                    .edit_filters(|filters| filters.search.clear());
                 cx.notify();
             });
             open(&mut shell, &ids[57], false);
@@ -2039,17 +2104,29 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
             shell.press("escape");
             shell.expect_no_target("Find an event", "the next Escape closes the empty picker");
             // The list's search in force: the next letter in the notes re-tests the one event.
-            shell.update_and_notify(|root| root.app.timeline_page.search = "stop".to_owned());
+            shell.update_and_notify(|root| {
+                root.app
+                    .timeline_page
+                    .edit_filters(|filters| filters.search = "stop".to_owned())
+            });
             shell.click("Notes on this event");
             let searching = cost(&mut shell, &|shell| shell.type_text("s"));
             let quiet = cost(&mut shell, &|shell| {
                 shell.frame_cost(2);
             });
             // A search that holds every added event (their kind's word).
-            shell.update_and_notify(|root| root.app.timeline_page.search = "event".to_owned());
+            shell.update_and_notify(|root| {
+                root.app
+                    .timeline_page
+                    .edit_filters(|filters| filters.search = "event".to_owned())
+            });
             shell.click("Notes on this event");
             let broad = cost(&mut shell, &|shell| shell.type_text("s"));
-            shell.update_and_notify(|root| root.app.timeline_page.search.clear());
+            shell.update_and_notify(|root| {
+                root.app
+                    .timeline_page
+                    .edit_filters(|filters| filters.search.clear())
+            });
             // A letter in the journey's title.
             open(&mut shell, &road, true);
             let journey = cost(&mut shell, &|shell| shell.type_text("s"));
@@ -2384,9 +2461,10 @@ fn an_open_fights_result_links_back_to_its_run() {
     assert_eq!(
         shell
             .visible_words()
-            .filter(|text| *text == "Link copied")
+            .filter(|text| *text == "Copied")
             .count(),
-        1
+        1,
+        "one receipt for the fight in the list and form"
     );
     shell.click(&row);
     shell.press("tab enter");

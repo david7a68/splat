@@ -12,6 +12,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
     Window, div, prelude::*,
 };
+use splat_content_ui::npc_generator::Reroll;
 
 /// A result row's height (`RESULT_ROW`): its title line and its quiet match line.
 const RESULT_ROW: gpui::Pixels = gpui::px(40.0);
@@ -131,7 +132,7 @@ pub(crate) fn view(
         .children(open)
         .children(session.then(|| {
             let keep = root.pages.lookup.keep_open;
-            IconButton::new("lookup-keep", icons::READ_ONLY, "Keep Lookup open")
+            IconButton::new("lookup-keep", icons::KEEP_OPEN, "Keep Lookup open")
                 .toggled(keep)
                 .hint(if keep {
                     "Close Lookup when you change sections"
@@ -728,7 +729,7 @@ fn recent(
             }
         },
     )
-    .rows(move |_| std::rc::Rc::clone(&index), |_, _| Vec::new());
+    .indexed(move |_| std::rc::Rc::clone(&index));
     let mut rows = Vec::new();
     for (at, row) in recent.into_iter().enumerate() {
         // Two rows of one title each say what tells them apart.
@@ -791,8 +792,8 @@ fn result_keys(
     focus: crate::lookup::SearchFocus,
 ) -> kit::Keys<SplatRoot> {
     let lookup = &root.app.lookup;
-    let made = lookup.results_made();
-    let count = made.1;
+    let made = lookup.results();
+    let count = made.count;
     let (index, new) = root.pages.lookup.result_index.made(made, || {
         (0..count)
             .map(|row| lookup.result_id(row).map(SharedString::from))
@@ -803,28 +804,29 @@ fn result_keys(
         count,
         page,
         |root: &mut SplatRoot| &mut root.pages.lookup.result_keys,
-        |root: &mut SplatRoot, row, window, cx| {
-            root.app.lookup.choose_result(row, false);
-            super::focus_reader(root, window, cx);
-            cx.notify();
+        move |root: &mut SplatRoot, row, window, cx| {
+            if made.open(&mut root.app.lookup, row) {
+                super::focus_reader(root, window, cx);
+                cx.notify();
+            }
         },
     )
-    .opens_as_it_moves(|root: &mut SplatRoot, row, _, cx| {
-        root.app.lookup.arrow_to(row);
-        cx.notify();
+    .opens_as_it_moves(move |root: &mut SplatRoot, row, _, cx| {
+        if made.preview(&mut root.app.lookup, row) {
+            cx.notify();
+        }
     })
     .rows(
         move |_| std::rc::Rc::clone(&index),
         move |root, id| {
             use kit::RowIds as _;
-            if root.app.lookup.results_made() != made {
+            if root.app.lookup.results() != made {
                 return Vec::new();
             }
             rows.row_of(id)
                 .map_or_else(Vec::new, |row| result_commands(root, id, row))
         },
-    )
-    .row_menus(|_| true);
+    );
     // Reopening can reuse the same matches. Restore the selected row then, and
     // let a context menu on another row keep its keyboard position between frames.
     if new || focus == crate::lookup::SearchFocus::Selected {
@@ -1024,64 +1026,26 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
             },
             |part| {
                 Box::new(kit::clicked(cx, move |root| {
-                    root.app.lookup.reroll_generated(part);
+                    root.app.lookup.reroll_generated(Reroll::Part(part));
                 }))
             },
         ));
-    if sources.is_empty() && problems.is_empty() {
-        column = column.child(
-            kit::wrapping_row()
-                .gap(S)
-                .child(kit::secondary_text(crate::lookup::BUILT_IN_NAMES))
-                .child(
-                    Link::new("lookup-own-names", crate::lookup::USE_OWN_NAMES)
-                        .small()
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app.lookup.generated_to_world();
-                        })),
-                ),
-        );
-    }
-    for (at, source) in sources.iter().enumerate() {
-        let (kind, path) = source.split_once(": ").unwrap_or(("npc-name", source));
-        let label = if kind == "npc-name" {
-            "Names".to_owned()
-        } else {
-            crate::design::reader::human_label(kind)
-        };
-        let path = path.to_owned();
-        column = column.child(
-            kit::wrapping_row()
-                .gap(XS)
-                .child(kit::secondary_text(format!("{label} from")))
-                .child(
-                    Link::new(("lookup-card-source", at), path.clone())
-                        .wrap()
-                        .on_click(kit::clicked(cx, move |root| {
-                            crate::gui::pages::world::panes::open_note(root, &path);
-                        })),
-                ),
-        );
-    }
-    // Each problem's table file opens from its message; the hover says the line to fix.
-    for (at, problem) in problems.iter().enumerate() {
-        let path = problem.path.clone();
-        column = column.child(
-            div().max_w(crate::gui::theme::READER_MEASURE).child(
-                Message::new(Tone::Warning, problem.message.clone()).action(
-                    Button::secondary(
-                        ("lookup-card-problem", at),
-                        format!("Open {}", problem.path),
-                    )
-                    .density(Density::Read)
-                    .hint(problem.marker.clone())
-                    .on_click(kit::clicked(cx, move |root| {
-                        crate::gui::pages::world::panes::open_note(root, &path);
-                    })),
-                ),
-            ),
-        );
-    }
+    let sources = kit::npc_card::sources(
+        ("lookup-card-source", "lookup-card-problem"),
+        sources,
+        problems,
+        cx,
+        crate::gui::pages::world::panes::open_note,
+    );
+    let names = sources.is_empty().then(|| {
+        Link::new("lookup-own-names", crate::lookup::USE_OWN_NAMES)
+            .small()
+            .on_click(kit::clicked(cx, |root| {
+                root.app.lookup.generated_to_world();
+            }))
+            .into_any_element()
+    });
+    column = column.children(sources);
     let destination = match lookup
         .create_error()
         .filter(|error| crate::world::entry_name_error(error))
@@ -1104,7 +1068,7 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
                 .lookup
                 .save_generated(&mut root.app.world_page.creations)
         }),
-        kit::clicked(cx, |root| root.app.lookup.generate()),
+        kit::clicked(cx, |root| root.app.lookup.reroll_generated(Reroll::All)),
         kit::clicked(cx, |root| root.app.lookup.discard_generated()),
         lookup
             .can_undo_reroll()
@@ -1119,8 +1083,11 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
             "lookup-generated-details",
             column.pr(S),
         )))
-        .child(kit::npc_card::destination(&destination))
-        .child(actions.min_h(Density::Read.control() * 2.0 + S))
+        .child(kit::npc_card::controls(
+            &destination,
+            actions.min_h(Density::Read.control() * 2.0 + S),
+            names,
+        ))
         .into_any_element()
 }
 

@@ -11,15 +11,84 @@ use serde_json::Value;
 use splat::character::EntitySnapshot;
 use splat::content::dice_text::{D20, DamagePart, RollLink};
 use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
+use std::collections::BTreeMap;
 use std::time::Duration;
+use uuid::Uuid;
 #[path = "linked.rs"]
 mod linked;
 pub use linked::{DiscardedSheet, PendingSheet, SheetOwner, SheetStep};
 
+/// Each new fight replaces the values and their source together, for its participants only.
+#[derive(Clone, PartialEq, Eq)]
+struct FightHp {
+    run: Uuid,
+    name: String,
+    values: (i64, i64),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Tonight {
+    rest_order: u64,
+    pub full: bool,
+    pub missing: Vec<String>,
+    fights: BTreeMap<Uuid, FightHp>,
+}
+
+impl Tonight {
+    pub fn new(rest_order: u64, full: bool) -> Self {
+        Self {
+            rest_order,
+            full,
+            missing: Vec::new(),
+            fights: BTreeMap::new(),
+        }
+    }
+
+    pub fn after_fight(&mut self, run: Uuid, name: &str, values: BTreeMap<Uuid, (i64, i64)>) {
+        for (id, values) in values {
+            self.fights.insert(
+                id,
+                FightHp {
+                    run,
+                    name: name.to_owned(),
+                    values,
+                },
+            );
+        }
+    }
+
+    pub fn has_fights(&self) -> bool {
+        !self.fights.is_empty()
+    }
+
+    /// The next encounter needs the surviving values and one summary of their sources.
+    fn carry(&self) -> Carry {
+        let mut fights = self.fights.values();
+        let from = match fights.next() {
+            None => "the long rest".to_owned(),
+            Some(first) if fights.any(|other| other.run != first.run) => {
+                "several fights".to_owned()
+            }
+            Some(first) => first.name.clone(),
+        };
+        Carry {
+            rest_order: self.rest_order,
+            from,
+            full: self.full,
+            values: self
+                .fights
+                .iter()
+                .map(|(id, fight)| (*id, fight.values))
+                .collect(),
+            missing: self.missing.clone(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Party {
     /// HP from the current session's fights and restoring long rest.
-    pub tonight: crate::design::memo::Revised<Option<Carry>>,
+    tonight: crate::design::memo::Revised<Option<Tonight>>,
     pub reader: Reader,
     linked: std::collections::BTreeMap<SheetOwner, linked::Linked>,
     epoch: u64,
@@ -38,9 +107,6 @@ pub struct Party {
     pub wants_combat_sync: bool,
     /// The members the DM made on the Party page (`members::ByHand`).
     pub by_hand: crate::members::ByHand,
-    /// The fight (its run) that gave each member's value in tonight's values, as the app last
-    /// built them (`drop_rested`).
-    tonight_from: std::collections::BTreeMap<uuid::Uuid, (uuid::Uuid, String)>,
     /// Members whose sheet took a long rest, with the fight whose value
     /// the rest replaced (`long_rest_taken`).
     rested: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
@@ -130,15 +196,15 @@ impl Party {
     /// D&D Beyond took a long rest for one member, from Party or the DM screen. Tonight's fights
     /// no longer give that member's HP: the sheet does, until a later fight gives them a value.
     /// The mark names the fight whose value the rest replaced; the app takes that value out of
-    /// tonight's values where it builds them (`drop_rested`), so the Party page, the DM screen
+    /// tonight's values where it builds them (`set_tonight`), so the Party page, the DM screen
     /// and the next fight's start read one answer. It lives for the session of the app.
     pub fn long_rest_taken(&mut self, id: &str) {
         let Some(record) = self.reader.sheets.get(id) else {
             return;
         };
         let splat_id = record.definition.splat_id;
-        if let Some((run, _)) = self.tonight_from.get(&splat_id) {
-            self.rested.insert(splat_id, *run);
+        if let Some(fight) = self.tonight.as_ref().and_then(|t| t.fights.get(&splat_id)) {
+            self.rested.insert(splat_id, fight.run);
         }
     }
 
@@ -148,39 +214,27 @@ impl Party {
         self.rested.get(&member).copied()
     }
 
-    /// Tonight's values, built from fights where `from` names the fight (its run) that gave
-    /// each member's value, without those a long rest on the sheet replaced
-    /// (`long_rest_taken`): a member's value goes while the fight that gave it is the one the
-    /// rest replaced.
-    pub fn drop_rested(
-        &mut self,
-        carry: &mut Carry,
-        from: std::collections::BTreeMap<uuid::Uuid, (uuid::Uuid, String)>,
-    ) {
-        carry.values.retain(|id, _| {
-            from.get(id)
-                .is_none_or(|(run, _)| self.rested.get(id) != Some(run))
-        });
-        let mut fights = carry.values.keys().filter_map(|id| from.get(id));
-        if let Some((run, name)) = fights.next() {
-            carry.from = if fights.any(|(other, _)| other != run) {
-                "several fights".to_owned()
-            } else {
-                name.clone()
-            };
+    /// Publish one set of values to the party and the next encounter. A rest on a
+    /// character's sheet replaces only that character's value from that particular run.
+    pub fn set_tonight(&mut self, mut tonight: Option<Tonight>) -> Option<Carry> {
+        if let Some(session) = &mut tonight {
+            session
+                .fights
+                .retain(|id, fight| self.rested.get(id) != Some(&fight.run));
         }
-        self.tonight_from = from;
+        self.tonight.set(tonight);
+        self.tonight().map(Tonight::carry)
+    }
+
+    pub fn tonight(&self) -> Option<&Tonight> {
+        self.tonight.as_ref()
     }
 
     /// A sheet may have missed the latest fight, or taken a rest since it.
     pub fn hp_source(&self, id: uuid::Uuid, max_hp: Option<i64>) -> Option<&str> {
         let carry = self.tonight.as_ref()?;
         match self.session_hp(id, max_hp)?.2 {
-            HpFrom::Tonight => Some(
-                self.tonight_from
-                    .get(&id)
-                    .map_or(&carry.from, |(_, name)| name),
-            ),
+            HpFrom::Tonight => Some(&carry.fights.get(&id)?.name),
             HpFrom::LongRest => Some("the long rest"),
             _ => None,
         }
@@ -198,7 +252,8 @@ impl Party {
     /// A fight after the long rest supplies HP only for the members who took part.
     fn session_hp(&self, id: uuid::Uuid, max_hp: Option<i64>) -> Option<(i64, i64, HpFrom)> {
         let carry = self.tonight.as_ref()?;
-        if let Some(&(hp, temp)) = carry.values.get(&id) {
+        if let Some(fight) = carry.fights.get(&id) {
+            let (hp, temp) = fight.values;
             return Some((hp, temp, HpFrom::Tonight));
         }
         carry.full.then_some((max_hp?, 0, HpFrom::LongRest))
@@ -212,7 +267,7 @@ impl Party {
 
     /// The last fight's HP for a manual member, in both the roster and the form heading.
     pub fn manual_fight_hp(&self, id: uuid::Uuid) -> Option<(i64, i64)> {
-        self.tonight.as_ref()?.values.get(&id).copied()
+        Some(self.tonight()?.fights.get(&id)?.values)
     }
 
     /// The members' identities in a run, in the party bar's order: the linked members, then
@@ -400,17 +455,14 @@ impl Party {
             };
         }
         if strongest == Some(HpFrom::Tonight)
-            && let Some(carry) = self.tonight.as_ref()
+            && let Some(name) = first
         {
             return crate::party_bar::Source {
                 icon: icons::ENCOUNTERS,
                 word: if mixed {
-                    format!(
-                        "After {}, else as each sheet says",
-                        first.unwrap_or(&carry.from)
-                    )
+                    format!("After {name}, else as each sheet says")
                 } else {
-                    format!("After {}", first.unwrap_or(&carry.from))
+                    format!("After {name}")
                 },
                 short: if mixed {
                     "Fights and sheets"
@@ -1276,47 +1328,27 @@ mod tests {
     /// replaced. A later fight that gives the member a value counts again, whatever the value.
     #[test]
     fn a_rest_on_one_sheet_replaces_its_fight_value_until_a_later_fight() {
-        use std::collections::BTreeMap;
-        use uuid::Uuid;
         let (mira, ash) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let (bridge, shrine) = (Uuid::from_u128(10), Uuid::from_u128(20));
-        let tonight = |values: BTreeMap<Uuid, (i64, i64)>| Carry {
-            rest_order: 0,
-            from: "Bridge".into(),
-            full: false,
-            values,
-            missing: Vec::new(),
-        };
+        let mut tonight = Tonight::new(0, false);
+        tonight.after_fight(
+            bridge,
+            "Bridge",
+            BTreeMap::from([(mira, (5, 0)), (ash, (9, 0))]),
+        );
         let mut party = Party::default();
         // Mira took a long rest on her sheet after the bridge fight.
         party.rested.insert(mira, bridge);
-        let mut carry = tonight(BTreeMap::from([(mira, (5, 0)), (ash, (9, 0))]));
-        party.drop_rested(
-            &mut carry,
-            BTreeMap::from([
-                (mira, (bridge, "Bridge".to_owned())),
-                (ash, (bridge, "Bridge".to_owned())),
-            ]),
-        );
+        let carry = party.set_tonight(Some(tonight.clone())).unwrap();
         assert_eq!(
             carry.values,
             BTreeMap::from([(ash, (9, 0))]),
             "the sheet gives Mira's HP"
         );
         // The shrine fight gives her a value, the same one by chance: it counts.
-        let mut carry = tonight(BTreeMap::from([(mira, (5, 0)), (ash, (9, 0))]));
-        party.drop_rested(
-            &mut carry,
-            BTreeMap::from([
-                (mira, (shrine, "Shrine".to_owned())),
-                (ash, (bridge, "Bridge".to_owned())),
-            ]),
-        );
+        tonight.after_fight(shrine, "Shrine", BTreeMap::from([(mira, (5, 0))]));
+        let carry = party.set_tonight(Some(tonight)).unwrap();
         assert_eq!(carry.from, "several fights");
-        party.tonight.revise(|tonight| {
-            *tonight = Some(carry.clone());
-            crate::design::memo::Changed::Yes
-        });
         assert_eq!(party.hp_source(mira, None), Some("Shrine"));
         assert_eq!(party.hp_source(ash, None), Some("Bridge"));
         assert_eq!(party.hp_source(Uuid::from_u128(3), Some(8)), None);

@@ -196,8 +196,7 @@ pub struct ListView {
     pub groups: Vec<SectionGroup>,
     /// Choosing a section ends the search.
     pub searching: bool,
-    /// The section drop-down of a compact page: each section with a count, its full and short
-    /// label, and the chosen one.
+    /// Sections with entries, shared by the full and compact index pickers.
     pub section_choices: Vec<(Section, &'static str)>,
     pub chosen_section: Option<Section>,
     pub heading: Option<ListHeading>,
@@ -330,7 +329,7 @@ pub struct FileLine {
 
 /// The save row.
 pub struct SaveRowView {
-    pub word: (String, String, crate::design::Color),
+    pub word: design::save_row::SaveWord,
     pub discard: bool,
     /// A fault in the current words belongs on the same line as Invalid.
     pub problem: Option<String>,
@@ -1172,17 +1171,36 @@ impl Library {
             return;
         };
         if self.dirty() {
-            let note = &self.loaded.as_ref().unwrap().notes[i];
-            self.peek = entry_file(note).map(Peek::File);
-            if self.peek.is_none() {
-                self.error = Some(PageError::Own(crate::sentence!(
-                    "Save or discard the open draft to inspect {}. Lookup cannot read this file.",
-                    note.path
-                )));
-            }
+            self.peek_file(i);
         } else {
             self.select(i);
         }
+    }
+
+    /// A Library preview always carries the exact file. Only a link whose
+    /// entry is outside this catalogue may ask Lookup to resolve a bare ID.
+    pub(super) fn peek_file(&mut self, index: usize) {
+        let note = self
+            .loaded
+            .as_ref()
+            .and_then(|loaded| loaded.notes.get(index));
+        self.peek = note.and_then(entry_file).map(Peek::File);
+        if self.peek.is_none()
+            && let Some(note) = note
+        {
+            self.error = Some(PageError::Own(crate::sentence!(
+                "Save or discard the open draft to inspect {}. Lookup cannot read this file.",
+                note.path
+            )));
+        }
+    }
+
+    pub fn peek_id(&self) -> Option<Uuid> {
+        self.peek.as_ref().map(Peek::id)
+    }
+
+    pub fn take_peek(&mut self) -> Option<Peek> {
+        self.peek.take()
     }
 
     /// The scope drop-down's choices: each scope and its words, the chosen one, and where the
@@ -1410,8 +1428,8 @@ impl Library {
         ReaderResults {
             package_use: self.kept.package_use().is_some_and(|undo| {
                 campaigns
-                    .active_campaign()
-                    .is_some_and(|c| c.id == undo.campaign.id)
+                    .original_campaign(undo.campaign.id, &undo.campaign.path)
+                    .is_ok()
             }),
             manifest: self.kept.manifest().is_some(),
             locked: if self.disk_change.is_some() {
@@ -2140,17 +2158,14 @@ impl Library {
             mode_blocked: fault.as_ref().map(|_| UNREAD_EDIT.as_str().to_owned()),
             actions,
         };
-        let save_row = save_row.then(|| {
-            let status = draft_state.status();
-            SaveRowView {
-                word: (status.icon.to_owned(), status.word.to_owned(), status.color),
-                discard: draft_state.discard_shown(),
-                problem: repair_problem
-                    .as_ref()
-                    .map(|problem| fault_line(&LibraryFault::Repair(problem, Tone::Error)).1),
-                save_blocked: draft_state.save_blocked().map(str::to_owned),
-                primary: draft_state.save_weight() == design::save_row::SaveWeight::Primary,
-            }
+        let save_row = save_row.then(|| SaveRowView {
+            word: draft_state.word(),
+            discard: draft_state.discard_shown(),
+            problem: repair_problem
+                .as_ref()
+                .map(|problem| fault_line(&LibraryFault::Repair(problem, Tone::Error)).1),
+            save_blocked: draft_state.save_blocked().map(str::to_owned),
+            primary: draft_state.save_weight() == design::save_row::SaveWeight::Primary,
         });
         // The owner and file line.
         let read_only = self
@@ -2709,7 +2724,11 @@ impl Library {
                 }
             }
             ReaderAct::Delete => self.delete_entry(),
-            ReaderAct::Compare => self.peek = entry_file(note).map(Peek::File),
+            ReaderAct::Compare => {
+                if let Some(index) = self.selected() {
+                    self.peek_file(index);
+                }
+            }
             ReaderAct::Choose => {
                 if let Owner::Package(module) = &note.owner {
                     if note.entry.as_ref().is_some_and(|e| e.kind == "package") {
@@ -2893,12 +2912,7 @@ impl Library {
     pub fn open_link(&mut self, index: usize) -> bool {
         self.link_choices.clear();
         if self.dirty() {
-            self.peek = self
-                .loaded
-                .as_ref()
-                .and_then(|l| l.notes.get(index))
-                .and_then(entry_file)
-                .map(Peek::File);
+            self.peek_file(index);
             self.peek.is_some()
         } else {
             self.open_entry(index);
@@ -2921,8 +2935,28 @@ impl Library {
 // ---------------------------------------------------------------------------------------------
 // The forms.
 
+/// The cancel button owns the draft that supplied its words. A delayed
+/// press must not discard a replacement draft or one from another campaign.
+pub struct DismissEntry {
+    campaign: Option<Uuid>,
+    draft: NewEntry,
+}
+
+impl DismissEntry {
+    pub fn label(&self) -> String {
+        if !self.draft.changed() {
+            "Cancel".to_owned()
+        } else if self.draft.name.trim().is_empty() {
+            "Discard new entry".to_owned()
+        } else {
+            format!("Discard “{}”", self.draft.name.trim())
+        }
+    }
+}
+
 /// The New entry form this frame.
 pub struct NewEntryView {
+    pub dismiss: DismissEntry,
     pub name: String,
     pub kind: String,
     pub kinds: Vec<(String, String)>,
@@ -2950,7 +2984,7 @@ pub struct PackageFormView {
     pub creation: design::layout::Creation<String>,
     pub clear: bool,
     pub chosen: Option<bool>,
-    pub registered: Vec<(Uuid, String, String)>,
+    pub registered: Vec<Module>,
     pub unregister_blocked: Option<String>,
 }
 
@@ -2966,11 +3000,18 @@ pub struct CopyView {
     pub register_blocked: Option<String>,
 }
 
+/// Count the affected entries at the same press that checks their users.
+pub(super) struct UnregisterReason {
+    count: usize,
+    words: String,
+}
+
 /// The unregister confirmation.
 pub struct UnregisterView {
+    pub question: design::removal::Question,
     pub title: String,
     pub words: String,
-    pub users: Option<String>,
+    pub reason: String,
     pub folder: String,
 }
 
@@ -3014,12 +3055,18 @@ impl Library {
         })
     }
 
-    pub fn discard_new_entry(&mut self, campaigns: &Campaigns) {
+    pub fn discard_new_entry(&mut self, shown: &DismissEntry, campaigns: &Campaigns) {
+        if self.form != Form::Entry
+            || shown.campaign != campaigns.active_id()
+            || shown.draft != self.new_entry
+        {
+            return;
+        }
         if self.entry_draft() {
             self.kept
                 .set_new_draft((campaigns.active_id(), std::mem::take(&mut self.new_entry)));
         }
-        self.close_new_entry();
+        self.finish_new_entry();
     }
 
     /// The New entry form, or None when it has nothing to offer.
@@ -3056,6 +3103,10 @@ impl Library {
         let relative = self.new_relative();
         let root = owner.and_then(Owner::root).map(Path::to_owned);
         Some(NewEntryView {
+            dismiss: DismissEntry {
+                campaign: campaigns.active_id(),
+                draft: self.new_entry.clone(),
+            },
             name: self.new_entry.name.clone(),
             kind: self.new_entry.kind.clone(),
             kinds,
@@ -3087,14 +3138,10 @@ impl Library {
     }
 
     fn new_choice_block(&self, owner: &Owner, campaigns: &Campaigns) -> Option<&'static str> {
-        if matches!(owner, Owner::Package(_))
-            && !self.whole_package(owner)
-            && !self.new_entry.not_used
-        {
-            campaigns.selection_block()
-        } else {
-            None
-        }
+        self.loaded
+            .as_ref()?
+            .whole
+            .blocked(owner.key(), !self.new_entry.not_used, campaigns)
     }
 
     fn new_relative(&self) -> String {
@@ -3166,15 +3213,23 @@ impl Library {
         self.new_error = None;
     }
 
-    /// Cancel and successful creation finish this draft.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn close_new_entry(&mut self) {
+        self.finish_new_entry();
+    }
+
+    /// Cancel and successful creation finish this draft.
+    fn finish_new_entry(&mut self) {
         self.new_entry = NewEntry::default();
         self.hide_new_entry();
     }
 
     /// Create entry (`new_entry`'s create).
     pub fn create_entry(&mut self, campaigns: &Campaigns) {
-        if self.dirty() || self.new_entry.name.trim().is_empty() || self.loaded.is_none() {
+        let Some(loaded) = &self.loaded else {
+            return;
+        };
+        if self.dirty() || self.new_entry.name.trim().is_empty() {
             return;
         }
         let Some(owner) = self.new_place_now(campaigns) else {
@@ -3183,15 +3238,6 @@ impl Library {
         if self.new_choice_block(&owner, campaigns).is_some() {
             return;
         }
-        if let Owner::Package(module) = &owner
-            && let Some(loaded) = &self.loaded
-            && let Err(error) = loaded.whole.check(module.id, campaigns.active_campaign())
-        {
-            self.new_error = Some(error.into());
-            self.stale = true;
-            return;
-        }
-        let whole = self.whole_package(&owner);
         let relative = self.new_relative();
         let name = self.new_entry.name.trim();
         if name.contains(['/', '\\', '\n', '\r']) || name == "." || name == ".." {
@@ -3205,13 +3251,21 @@ impl Library {
             clippy::disallowed_methods,
             reason = "a Library note, not a world note"
         )]
-        let result = write_note(&root, &path, None, &text);
+        let result = loaded
+            .whole
+            .create(owner.key(), !self.new_entry.not_used, campaigns, || {
+                write_note(&root, &path, None, &text)
+            });
         match result {
-            Ok(entry) => {
-                let used = self.choose_new_entry(&owner, entry.id, campaigns);
+            Ok((entry, usage)) => {
+                let active = matches!(usage, crate::content_workspace::EntryUse::Active(..));
+                let used = Self::entry_choice(usage);
                 // What Create entry made, for its Undo: the note, then the choice.
                 if let Ok(file) = note_path(&root, &path) {
-                    let made = crate::content_workspace::Made::notes(vec![(file, text.clone())]);
+                    let made = crate::content_workspace::Made::notes(
+                        campaigns,
+                        vec![(file, text.clone())],
+                    );
                     self.kept.set_made((
                         match used.as_ref().ok().cloned().flatten() {
                             Some(choice) => made.with_choice(choice),
@@ -3222,14 +3276,10 @@ impl Library {
                             crate::design::outcome::Verb::Create,
                             entry.name.clone(),
                         ),
-                        campaigns.active_id(),
                     ));
                 }
                 let l = self.loaded.as_mut().unwrap();
-                if (whole || !self.new_entry.not_used)
-                    && used.is_ok()
-                    && let (Some(uses), Some(chosen)) = (&mut l.uses, &mut l.chosen)
-                {
+                if active && let (Some(uses), Some(chosen)) = (&mut l.uses, &mut l.chosen) {
                     uses.insert(entry.id);
                     chosen.insert(entry.id);
                 }
@@ -3256,10 +3306,13 @@ impl Library {
                 if let Some(index) = opened {
                     self.reveal_through_filters(index);
                 }
-                self.close_new_entry();
+                self.finish_new_entry();
                 self.content_changed.reload(Some(root));
             }
-            Err(e) => self.new_error = Some(e.into()),
+            Err(e) => {
+                self.stale |= self.whole_package(&owner);
+                self.new_error = Some(e.into());
+            }
         }
     }
 
@@ -3353,17 +3406,7 @@ impl Library {
             creation,
             clear: self.package.new_package_changed(),
             chosen: campaign.then_some(!self.package.not_used),
-            registered: campaigns
-                .modules()
-                .iter()
-                .map(|module| {
-                    (
-                        module.id,
-                        module.name.clone(),
-                        module.path.display().to_string(),
-                    )
-                })
-                .collect(),
+            registered: campaigns.modules().to_vec(),
             unregister_blocked: self.page_locked().map(str::to_owned),
         }
     }
@@ -3538,46 +3581,25 @@ impl Library {
         if package_path_problem(&root, &self.package.name, &namespace).is_some() {
             return;
         }
-        if let Err(error) = campaigns
-            .check_package(&root, Some(&namespace))
-            .and_then(|()| {
-                if self.package.not_used {
-                    Ok(())
-                } else {
-                    campaigns.check_choice()
+        match campaigns.create_package(
+            &root,
+            &self.package.name,
+            &namespace,
+            !self.package.not_used,
+        ) {
+            Ok(CreatedPackage {
+                module,
+                choice_failure,
+            }) => {
+                if let Some((campaign, reason)) = choice_failure {
+                    let words = crate::sentence!(
+                        "Created and registered “{}” in {}. Choose it in Campaign → Packages.",
+                        module.name,
+                        root.display()
+                    );
+                    self.package_choice_failure =
+                        Some((campaign, module.id, PageError::because(&words, reason)));
                 }
-            })
-        {
-            self.error = Some(error.into());
-            return;
-        }
-        let parent = root.parent().unwrap_or(Path::new(""));
-        let created = fs::create_dir_all(parent)
-            .map_err(splat_content::file_fault::on_make_folder(parent))
-            .and_then(|()| create_module(&root, &self.package.name, &namespace))
-            .and_then(|module| {
-                campaigns.register_module(module.clone()).map_err(|reason| format!(
-                    "Created {} but could not register it. Add this folder after fixing the problem. {reason}",
-                    root.display()
-                ))?;
-                if !self.package.not_used
-                    && let Some(campaign) = campaigns.active_campaign()
-                    && let Err(reason) = crate::content_workspace::use_in_campaign(
-                        &campaign,
-                        module.id,
-                        &module.name,
-                        None,
-                    ) {
-                        let words = crate::sentence!(
-                            "Created and registered {}. Choose it in Campaign → Packages.",
-                            root.display()
-                        );
-                        self.package_choice_failure = Some((campaign.id, module.id, PageError::because(&words, reason)));
-                }
-                Ok(module)
-            });
-        match created {
-            Ok(module) => {
                 self.content_changed
                     .reload(campaigns.active_campaign().map(|c| c.path));
                 self.scope = Scope::Package(module.id);
@@ -3591,54 +3613,60 @@ impl Library {
         }
     }
 
-    /// Only ask when a campaign uses these entries or the check could not finish.
-    pub fn ask_unregister(&mut self, id: Uuid, campaigns: &mut Campaigns) {
-        if self.page_locked().is_some() {
+    /// The row identifies the registration, including its folder. A stale press
+    /// must not remove a replacement that happens to have the same package ID.
+    pub fn ask_unregister(&mut self, module: &Module, campaigns: &mut Campaigns) {
+        if self.page_locked().is_some() || !campaigns.modules().contains(module) {
             return;
         }
-        self.confirm_unregister = campaigns.modules().iter().find(|m| m.id == id).cloned();
-        self.unregister_users = self
-            .confirm_unregister
-            .as_ref()
-            .and_then(|module| unregister_users(module, campaigns));
-        if self.unregister_users.is_none() {
-            self.confirm_unregister(campaigns);
+        let reason = unregister_users(module, campaigns).map(|words| UnregisterReason {
+            count: self
+                .loaded
+                .as_ref()
+                .map_or(0, |l| unregister_count(&l.notes, module.id)),
+            words,
+        });
+        if let Some(target) = self.unregister_review.request(module.clone(), reason) {
+            self.unregister(target, campaigns);
         }
     }
 
-    /// The unregister confirmation, while it is open.
     pub fn unregister_view(&self) -> Option<UnregisterView> {
-        let module = self.confirm_unregister.as_ref()?;
-        let count = self
-            .loaded
-            .as_ref()
-            .map_or(0, |l| unregister_count(&l.notes, module.id));
+        let review = self.unregister_review.review()?;
+        let module = &review.target;
+        let count = review.reason.count;
         Some(UnregisterView {
+            question: review.question,
             title: format!("Unregister {}?", module.name),
             words: format!(
-                "{} leave Splat’s lists, and any campaign that selects them can no longer use them.",
-                design::count(count, "entry", "entries")
+                "{} {} Splat’s lists. Campaigns lose access to these entries.",
+                design::count(count, "entry", "entries"),
+                if count == 1 { "leaves" } else { "leave" },
             ),
-            users: self.unregister_users.clone(),
+            reason: review.reason.words.clone(),
             folder: format!("The files stay in {}.", module.path.display()),
         })
     }
 
-    /// Keep the package: the confirmation closes.
-    pub fn keep_package(&mut self) {
-        self.confirm_unregister = None;
+    pub fn keep_package(&mut self, shown: design::removal::Question) {
+        let _ = self.unregister_review.answer(shown);
     }
 
-    /// Unregister: the package leaves Splat's lists; its files stay.
-    pub fn confirm_unregister(&mut self, campaigns: &mut Campaigns) {
-        if let Some(module) = self.confirm_unregister.take() {
+    pub fn confirm_unregister(
+        &mut self,
+        shown: design::removal::Question,
+        campaigns: &mut Campaigns,
+    ) {
+        if let Some(module) = self.unregister_review.answer(shown)
+            && self.page_locked().is_none()
+            && campaigns.modules().contains(&module)
+        {
             self.unregister(module, campaigns);
         }
     }
 
-    /// Whether a modal confirmation is open.
     pub fn unregister_open(&self) -> bool {
-        self.confirm_unregister.is_some()
+        self.unregister_review.review().is_some()
     }
 }
 
@@ -3652,12 +3680,15 @@ thread_local! {
 fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
     #[cfg(any(test, feature = "test-support"))]
     UNREGISTER_READS.with(|reads| reads.set(reads.get() + 1));
-    let users: Vec<_> = campaigns
+    let mut reasons: Vec<_> = campaigns
         .all()
         .iter()
         .filter_map(|campaign| campaign_users_of(module, campaigns, campaign))
         .collect();
-    (!users.is_empty()).then(|| users.join(" "))
+    if Library::can_restore_module(module).is_err() {
+        reasons.push("Undo needs the original package folder and a readable manifest.".into());
+    }
+    (!reasons.is_empty()).then(|| reasons.join(" "))
 }
 
 fn campaign_users_of(
@@ -3684,11 +3715,12 @@ fn campaign_users_of(
         package: crate::content_workspace::EntryRef::id(module.id),
         selection: crate::content_workspace::Selection::Selected { entries: entry_ids },
     };
-    let users = selection
-        .campaign_users(&catalogue, catalogue.campaign_files.as_deref(), None)
-        .notes;
+    let usage = selection.campaign_users(&catalogue, catalogue.campaign_files.as_deref(), None);
+    let users = usage.notes;
+    let incomplete = usage.partial || !usage.unknown.is_empty();
     if users.is_empty() {
-        return None;
+        return incomplete
+            .then(|| format!("Splat could not check every note in {}.", campaign.name));
     }
     let mut names = Vec::new();
     for id in users.iter().filter_map(|(id, _)| id.as_ref()) {
@@ -3719,12 +3751,11 @@ fn campaign_users_of(
     } else {
         name_list(&names)
     };
-    Some(format!(
-        "{} uses {}, in {}.",
-        campaign.name,
-        used,
-        name_list(&users)
-    ))
+    let mut reason = format!("{} uses {}, in {}.", campaign.name, used, name_list(&users));
+    if incomplete {
+        reason.push_str(" Splat could not check every note.");
+    }
+    Some(reason)
 }
 
 /// The entry list's rows by their notes (`Library::list_rows`): a row's id is its note's number

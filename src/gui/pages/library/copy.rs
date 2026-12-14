@@ -1,7 +1,7 @@
 //! The copy dialog (`copy_dialog::CopyDialog`): where a copy of an entry goes, its name and
 //! folder, what it also copies, then its result with the next steps.
 use super::act;
-use crate::copy_dialog::CopyDialog;
+use crate::copy_dialog::{Approval, CopyDialog};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{HAIRLINE_WIDTH, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
@@ -151,6 +151,8 @@ pub(super) fn render(
     ));
     // The dialog opens with the copy's name selected, so typing replaces it.
     let focus_name = dialog.take_focus_name();
+    let approval = dialog.approval();
+    let enter = approval.clone();
     frame = frame.child(kit::field(
         "Copy name",
         None,
@@ -163,9 +165,11 @@ pub(super) fn render(
                     dialog.set_name(words);
                 }
             }))
-            .on_enter(act(cx, |root, _, cx| {
-                create(root);
-                cx.notify();
+            .on_enter(act(cx, move |root, _, cx| {
+                if let Some(approval) = &enter {
+                    create(root, approval);
+                    cx.notify();
+                }
             })),
     ));
     if let Some(destination) = destination {
@@ -205,7 +209,7 @@ pub(super) fn render(
     if let Some(words) = crate::copy_dialog::same_name_warning(dialog) {
         frame = frame.child(kit::help(words));
     }
-    let Some(review) = dialog.review() else {
+    let Some(approval) = approval else {
         let reason = if let Some(error) = dialog.error() {
             frame = frame.child(
                 kit::Message::new(kit::Tone::Error, error.to_owned()).action(
@@ -230,6 +234,7 @@ pub(super) fn render(
             .action(kit::Button::primary("copy-create", "Copy").blocked(Some(reason.to_owned())))
             .present(window, cx);
     };
+    let review = approval.review();
     let plan = &review.plan;
     let name = destination.map_or("", |d| d.label.as_str());
     frame = frame.child(kit::rule()).child(
@@ -297,15 +302,14 @@ pub(super) fn render(
     }
     let commit = kit::Button::primary("copy-create", label)
         .blocked(choice_block)
-        .on_click(kit::clicked(cx, create));
+        .on_click(kit::clicked(cx, move |root| create(root, &approval)));
     frame.action(cancel).action(commit).present(window, cx)
 }
 
 /// Enter in the name and the button both require the current, reviewed plan.
-fn create(root: &mut SplatRoot) {
-    let destinations = CopyDialog::destinations(&root.app.campaigns);
+fn create(root: &mut SplatRoot, approval: &Approval) {
     if let Some(dialog) = &mut root.app.copy_dialog {
-        dialog.create(&destinations, &root.app.campaigns);
+        dialog.create(approval, &root.app.campaigns);
     }
     follow(root);
 }

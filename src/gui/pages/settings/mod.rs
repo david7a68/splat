@@ -17,6 +17,30 @@ use crate::gui::kit::{self, Pane};
 use crate::gui::theme::{FORM_WIDTH, L, READER_MEASURE, SCROLL_BAR_WIDTH, XL};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
+/// Every destructive Settings question names what its safe choice keeps.
+enum Keep {
+    Connection,
+    SignIn,
+    Archives,
+    Key,
+    SavedKeys,
+    Changes,
+}
+
+impl Keep {
+    fn button(self, id: &'static str) -> kit::Button {
+        let object = match self {
+            Self::Connection => "connection",
+            Self::SignIn => "sign-in",
+            Self::Archives => "archives",
+            Self::Key => "key",
+            Self::SavedKeys => "saved keys",
+            Self::Changes => "changes",
+        };
+        kit::Button::secondary(id, format!("Keep the {object}"))
+    }
+}
+
 /// This area's GPUI-only state, kept in `root.pages.settings`.
 #[derive(Default)]
 pub struct State {
@@ -35,20 +59,21 @@ pub struct State {
     /// The campaign column's scroll (wide: its pane; narrow: the tab's one pane), which a form
     /// that just opened brings into view (`reveal`).
     pub(crate) scroll: gpui::ScrollHandle,
-    /// The form that opened this frame and comes into view once: the import form (R30) or the
-    /// account's sign-in form (`Connect…`).
+    /// The target of a link or newly opened section, brought into view once.
     pub(crate) reveal: Option<Reveal>,
     /// Recording and processing's own state.
     pub(crate) recording: recording::State,
 }
 
-/// A form that comes into view when it opens.
+/// A destination within a scrolling Settings pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reveal {
     /// The import form under the D&D Beyond campaign the DM pressed Add… on.
     Import,
     /// The account form, opened for the sign-in cookie.
     Connect,
+    /// The rail's failed switch leads to the reason below the campaign list.
+    CampaignResults,
     Touchpad,
 }
 
@@ -59,7 +84,7 @@ pub(crate) fn open_connect(root: &mut SplatRoot) {
     root.pages.settings.reveal = Some(Reveal::Connect);
 }
 
-/// `element` brought into view this frame when it is the form that just opened (`reveal`).
+/// Bring the requested destination into view this frame.
 pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement) -> AnyElement {
     if root.pages.settings.reveal != Some(which) {
         return element;
@@ -79,14 +104,14 @@ pub(crate) fn save_key(root: &mut SplatRoot) {
 }
 
 /// Once per frame, before anything draws.
-pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
+pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.app.page != crate::Page::Settings
         || root.app.settings_tab != crate::SettingsTab::Recording
     {
         root.pages.settings.recording.shown = false;
-        root.app.processing.focus_key = None;
+        root.app.processing.clear_focus();
     }
-    archives::poll(root);
+    archives::poll(root, kit::menu::any_open(window, cx));
 }
 
 /// The campaign messages of a footer (`Campaigns::footer_messages`), then the account's
@@ -175,14 +200,27 @@ pub(crate) fn render_account(
     let campaigns = Pane::new("settings-campaigns")
         .flush()
         .scroll(&root.pages.settings.scroll);
+    let (scope, footer_id) = if wide {
+        ("settings-campaigns", "settings-campaign-footer")
+    } else {
+        ("settings-narrow", "settings-footer")
+    };
+    let scope = kit::UndoScope::new(scope);
+    let results = footer(
+        footer_id,
+        &scope,
+        campaign_lines(root, true, false, None, blocked),
+        cx,
+    );
+    let results = revealed(
+        root,
+        Reveal::CampaignResults,
+        kit::v_flex().w_full().children(results).into_any_element(),
+    );
+    let campaigns = campaigns.scope(&scope);
     let body = if wide {
-        let campaign_lines = campaign_lines(root, true, false, None, blocked);
         let account_lines = account_lines(root);
-        let scope = kit::UndoScope::new("settings-campaigns");
-        let mut campaigns = campaigns.scope(&scope).child(list);
-        for line in footer("settings-campaign-footer", &scope, campaign_lines, cx) {
-            campaigns = campaigns.child(line);
-        }
+        let campaigns = campaigns.child(list).child(results);
         let scope = kit::UndoScope::new("settings-account");
         let mut account_pane = Pane::new("settings-account")
             .flush()
@@ -207,17 +245,11 @@ pub(crate) fn render_account(
             .child(div().flex_1().min_w_0().h_full().child(account_pane))
             .into_any_element()
     } else {
-        let scope = kit::UndoScope::new("settings-narrow");
         let column = kit::v_flex()
             .w_full()
             .child(kit::gap(L))
             .child(list)
-            .children(footer(
-                "settings-footer",
-                &scope,
-                campaign_lines(root, true, false, None, blocked),
-                cx,
-            ))
+            .child(results)
             .child(account)
             .children(footer(
                 "settings-account-footer",
@@ -226,7 +258,7 @@ pub(crate) fn render_account(
                 cx,
             ))
             .child(about(root, cx));
-        let pane = campaigns.scope(&scope).child(column.max_w(FORM_WIDTH));
+        let pane = campaigns.child(column.max_w(FORM_WIDTH));
         pane.into_any_element()
     };
     // A reveal this frame did not draw (its form went with a resize) ends here, so it never

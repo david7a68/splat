@@ -251,22 +251,24 @@ impl Kept for Rested {
     }
 }
 
-/// A press of a rest's line: the ask's two choices, the result's Undo, and the fault line's
+/// A press of a rest's line: the ask's choices, the result's Undo, and the fault line's
 /// close icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RestPress {
     Cancel,
     Take,
+    ChooseDice,
     Undo,
     Dismiss,
 }
 
 impl RestPress {
-    const ALL: [RestPress; 4] = [
+    const ALL: [RestPress; 5] = [
         RestPress::Cancel,
         RestPress::Take,
         RestPress::Undo,
         RestPress::Dismiss,
+        RestPress::ChooseDice,
     ];
 
     /// Its code, for a view whose footer carries a number for another owner's press.
@@ -399,15 +401,22 @@ impl Rests {
                 if ask.rest == Rest::Short {
                     words.push_str(" This spends no Hit Dice.");
                 }
-                Offer::new(
+                let mut offer = Offer::new(
                     crate::timeline::page::as_sentence(&words),
                     Choice::new(MessageChoice::Choice("Cancel"), RestPress::Cancel),
-                )
-                .choice(Choice::new(
-                    MessageChoice::Lose(ask.rest.take()),
-                    RestPress::Take,
-                ))
-                .into()
+                );
+                if matches!((&ask.who, ask.rest), (Who::One(_), Rest::Short)) {
+                    offer = offer.choice(Choice::new(
+                        MessageChoice::Choice("Choose Hit Dice…"),
+                        RestPress::ChooseDice,
+                    ));
+                }
+                offer
+                    .choice(Choice::new(
+                        MessageChoice::Lose(ask.rest.take()),
+                        RestPress::Take,
+                    ))
+                    .into()
             });
             lines.kept.push(line.map(&press));
         }
@@ -747,20 +756,34 @@ impl crate::Splat {
     }
 
     /// A press of a rest's line, with the ticket of the line it was pressed on: a line that
-    /// was replaced or ended reaches nothing.
+    /// was replaced or ended reaches nothing. Only Choose Hit Dice returns a sheet to open.
     pub(crate) fn rest_press(
         &mut self,
         press: RestPress,
         ticket: Option<Ticket>,
         ctx: &StateContext,
-    ) {
+    ) -> Option<String> {
         match (press, ticket) {
             (RestPress::Cancel, Some(ticket)) => {
                 self.rests.asks.use_press_by(ticket);
             }
-            (RestPress::Take, Some(ticket)) => {
-                if let Some(ask) = self.rests.asks.use_press_by(ticket) {
+            (RestPress::Take | RestPress::ChooseDice, Some(ticket)) => {
+                let ask = self.rests.asks.use_press_by(ticket)?;
+                if self.party_of().as_ref() != Some(&ask.owner)
+                    || self.sessions.gv_played() != ask.session
+                    || !ask.asked_in.open_in(self.open_rest_plan())
+                    || self.rest_blocker(&ask.who).is_some()
+                {
+                    return None;
+                }
+                if self.rest_targets(&ask.who) != ask.targets
+                    || self.local_members(&ask.who) != ask.local
+                {
+                    self.ask_rest(ask.rest, ask.who, ask.asked_in);
+                } else if press == RestPress::Take {
                     self.take_rest(ask, ctx);
+                } else if let (Who::One(id), Rest::Short) = (ask.who, ask.rest) {
+                    return Some(id);
                 }
             }
             // The fault line is the owner's answer, with no ticket: it ends the failures of
@@ -797,24 +820,17 @@ impl crate::Splat {
                         .revise_by(&ticket, |rested| rested.event = None);
                 }
             }
-            (RestPress::Cancel | RestPress::Take | RestPress::Undo, None) => {}
+            (
+                RestPress::ChooseDice | RestPress::Cancel | RestPress::Take | RestPress::Undo,
+                None,
+            ) => {}
         }
+        None
     }
 
-    /// Take the rest the ask named: checked again, as the state may have changed since the ask
-    /// showed. A party rest adds its Timeline event first, then every sheet is sent the rest.
+    /// Take the rest after checking the question. A party rest adds its Timeline
+    /// event first, then every sheet is sent the rest.
     fn take_rest(&mut self, ask: Ask, ctx: &StateContext) {
-        if self.party_of().as_ref() != Some(&ask.owner)
-            || self.sessions.gv_played() != ask.session
-            || !ask.asked_in.open_in(self.open_rest_plan())
-            || self.rest_blocker(&ask.who).is_some()
-        {
-            return;
-        }
-        if self.rest_targets(&ask.who) != ask.targets || self.local_members(&ask.who) != ask.local {
-            self.ask_rest(ask.rest, ask.who, ask.asked_in);
-            return;
-        }
         // The sign-in first: nothing is added to the Timeline for a rest that cannot go.
         let (_, session) = self.settings.campaign_session();
         let Some(session) = session else {
@@ -879,7 +895,7 @@ impl crate::Splat {
         let played = self.sessions.gv_played()?;
         let book = &mut self.timeline;
         let id = match rest {
-            Rest::Long => book.add_long_rest(Some(played)),
+            Rest::Long => book.add_long_rest(played),
             Rest::Short => book.add(rest.kind(), Some(played)),
         };
         if let Some(event) = book.event_mut(&id) {

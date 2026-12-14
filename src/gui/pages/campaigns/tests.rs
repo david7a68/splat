@@ -665,7 +665,7 @@ fn packages_choose_and_discard() {
     shell.click(&format!("id:content-use-{row}"));
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     assert!(
-        shell.read_app(|app| app.close_state == crate::CloseState::Prompt),
+        shell.read_app(|app| app.close_state.prompting()),
         "the prompt asks first"
     );
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
@@ -699,6 +699,11 @@ fn campaign_tab_layouts() {
             shell.click_starting("D&D 2024 · SRD");
         },
         |shell| {
+            let reload = shell.expect_unclipped("Reload from disk");
+            assert!(
+                reload.bottom() <= shell.expect_unclipped("id:campaign-tabs-Packages").top(),
+                "Campaign keeps Reload above the tabs and out of the save row"
+            );
             let save = shell.expect_unclipped("Save selections");
             let list = shell.expect_unclipped("Entries in this package");
             let first = shell.update_app(|app| app.campaign_content.entry_ids()[0]);
@@ -1229,10 +1234,8 @@ fn packages_repair_an_invalid_note() {
     // A draft Save accepts: Unsaved, Save is the primary.
     let valid = crate::library::note_text("Broken", "rule", None);
     let edit = |shell: &mut Shell, words: String| {
-        shell.update_app(move |app| {
-            let active = app.campaigns.active_campaign().expect("a campaign");
-            app.campaign_content.edit_repair(&active, BROKEN, &words);
-        });
+        let id = open(shell)[0].key.draft();
+        shell.update_app(move |app| app.campaign_content.edit_repair(id, &words));
     };
     edit(&mut shell, valid.clone());
     assert_eq!(open(&mut shell)[0].draft, valid);
@@ -1386,8 +1389,13 @@ fn packages_review_and_apply() {
         checked(shell);
     };
     check(&mut shell);
-    shell.update(|root, _, _| {
+    let stale = shell.update(|root, _, _| {
         let crate::gui::SplatRoot { app, ctx, .. } = root;
+        let Some(crate::campaign_content::view::Review::List { rows, .. }) =
+            app.campaign_content.review()
+        else {
+            panic!("the first check is ready");
+        };
         app.campaign_content.check_now(ctx, &app.campaigns);
         assert!(matches!(
             app.campaign_content.review(),
@@ -1396,8 +1404,18 @@ fn packages_review_and_apply() {
                 ..
             })
         ));
+        rows
     });
     checked(&mut shell);
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content
+            .apply_changes(ctx, &app.campaigns, &stale);
+        assert!(
+            !app.campaign_content.applying(),
+            "the previous check cannot apply the replacement list"
+        );
+    });
     let review = |shell: &mut Shell| {
         shell.update_app(|app| match app.campaign_content.review() {
             Some(crate::campaign_content::view::Review::List {
@@ -1979,7 +1997,7 @@ fn packages_review_and_apply() {
     );
     shell.click("Stay open");
     assert_eq!(
-        shell.read_app(|app| app.close_state),
+        shell.read_app(|app| app.close_state.clone()),
         crate::CloseState::Open
     );
     assert!(!shell.read_app(|app| app.sessions.modal));
@@ -2199,7 +2217,7 @@ fn data_integrity() {
         "the lists say the folder cannot be found: {:?}",
         all_texts(&mut shell)
     );
-    shell.expect_no_target("Resume", "no Resume");
+    shell.expect_no_target("Resume fight", "no Resume");
     shell.capture("data-integrity__06-run-folder-gone__1200x800");
     // Edit run folder opens the run folder, with the Session folder on Link and folder.
     shell.click("Edit run folder");
@@ -2234,7 +2252,10 @@ fn data_integrity() {
         "Encounters no longer says the folder is gone: {:?}",
         all_texts(&mut shell)
     );
-    shell.expect_bounds("Resume", "the paused run's row and its Resume are back");
+    shell.expect_bounds(
+        "Resume fight",
+        "the paused run's row and its Resume are back",
+    );
     assert_eq!(run_bytes(&run_folder), bytes_before);
     // 07: the session folder moved away: the page says so, with Edit session folder, and no New
     // session.

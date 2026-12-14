@@ -216,7 +216,7 @@ fn session_folder(
     );
     kit::v_flex()
         .key_context(super::super::save::scope(
-            crate::SettingsForm::SessionFolder.id(),
+            crate::SettingsForm::SessionFolder,
         ))
         .gap(S)
         .child(block.end())
@@ -317,7 +317,7 @@ fn combat_folder(
         }),
     );
     kit::v_flex()
-        .key_context(super::super::save::scope(form.id()))
+        .key_context(super::super::save::scope(form))
         .gap(S)
         .child(block.end())
         .children(messages)

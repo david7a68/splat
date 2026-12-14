@@ -249,6 +249,7 @@ impl Recovery {
 /// table whose rows name the same things in another form says so.
 pub(super) fn differences(draft: &str, disk: &str) -> Vec<(String, String)> {
     let (mine, theirs) = (Note::of(draft), Note::of(disk));
+    let row_key = row_keys([draft, disk]);
     let mut lines = Vec::new();
     let keys: std::collections::BTreeSet<_> = mine
         .properties
@@ -398,17 +399,71 @@ fn property_label(key: &str) -> String {
     })
 }
 
-/// A table row by what it names: a cell that holds an id stands for that id, whatever the form
-/// of its link; other cells by their words.
-fn row_key(row: &str) -> Vec<String> {
-    row.trim_matches('|')
-        .split(" | ")
-        .map(|cell| {
-            cell.split(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
-                .find(|word| uuid::Uuid::parse_str(word).is_ok())
-                .map_or_else(|| cell.trim().to_owned(), str::to_owned)
+/// The source viewer keeps both spellings visible. Only complete reference cells
+/// are interchangeable. A UUID embedded in a note must never hide an edit to it.
+impl DiskView {
+    pub fn compare(text: [&str; 2]) -> design::Aligned {
+        let row_key = row_keys(text);
+        design::Aligned::by_line(text, |line| {
+            if line.starts_with('|') && line.ends_with('|') {
+                format!("|{}|", row_key(line).join(" | "))
+            } else {
+                line.to_owned()
+            }
         })
-        .collect()
+    }
+}
+
+/// The writer gives a named campaign or package link a backup id
+/// (`list_formats::write_resolved`). Only a complete link may use it.
+fn reference_id(words: &str) -> Option<Uuid> {
+    let (link, backup) = words.split_once(" %% splat id=")?;
+    if let Some(target) = link.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
+        if target.is_empty() || target.contains("]]") {
+            return None;
+        }
+    } else {
+        let (label, key) = link.strip_prefix('[')?.split_once("](splat:")?;
+        if label.contains(']') || !splat::content::resource_key(key.strip_suffix(')')?) {
+            return None;
+        }
+    }
+    Uuid::parse_str(backup.strip_suffix(" %%")?).ok()
+}
+
+/// A hand edit can retarget a readable link and leave the backup id alone.
+/// Compare alternate spellings only while both texts agree on one readable link.
+fn row_keys(text: [&str; 2]) -> impl Fn(&str) -> Vec<String> {
+    fn cells(row: &str) -> impl Iterator<Item = &str> {
+        // The inner delimiters can stand for empty cells.
+        let row = row.strip_prefix('|').unwrap_or(row);
+        row.strip_suffix('|')
+            .unwrap_or(row)
+            .split(" | ")
+            .map(str::trim)
+    }
+    let mut links = HashMap::new();
+    for words in text
+        .into_iter()
+        .flat_map(str::lines)
+        .filter(|line| line.starts_with('|') && line.ends_with('|'))
+        .flat_map(cells)
+    {
+        if let Some(id) = reference_id(words) {
+            let shown = links.entry(id).or_insert(Some(words));
+            if *shown != Some(words) {
+                *shown = None;
+            }
+        }
+    }
+    move |row| {
+        cells(row)
+            .map(|words| match reference_id(words) {
+                Some(id) if links.get(&id) == Some(&Some(words)) => format!("[[{id}]]"),
+                _ => words.to_owned(),
+            })
+            .collect()
+    }
 }
 
 /// What each side adds to the notes. A line that the other side has the start of adds only
@@ -560,6 +615,43 @@ mod tests {
                     "the file names the same row in another form.".to_owned()
                 ),
             ]
+        );
+        let same = DiskView::compare([
+            draft.lines().last().unwrap(),
+            disk.lines()
+                .find(|line| line.starts_with("| party"))
+                .unwrap(),
+        ]);
+        assert_eq!(
+            same.changed, 0,
+            "another spelling of the same reference has no mark"
+        );
+        assert!(!same.rows[0].differs && same.groups.is_empty());
+        assert_ne!(
+            same.rows[0].sides[0], same.rows[0].sides[1],
+            "both source spellings remain visible"
+        );
+        let changed = draft.replace("Characters/Brannoch", "Characters/Iselle");
+        assert_eq!(
+            DiskView::compare([&draft, &changed]).changed,
+            1,
+            "a different target with the old backup id is still a change"
+        );
+        let note = format!("| note {id} before |");
+        assert_eq!(
+            DiskView::compare([&note, &note.replace("before", "after")]).changed,
+            1
+        );
+        let table = "## Hazards\n| Trigger | Effect |\n| --- | --- |\n| Poison ||";
+        let moved = table.replace("| Poison ||", "|| Poison |");
+        assert_eq!(
+            DiskView::compare([table, &moved]).changed,
+            1,
+            "moving a value across an empty cell changes the line"
+        );
+        assert_eq!(
+            differences(table, &moved),
+            [("Hazards".to_owned(), "1 row differs.".to_owned())]
         );
         // Another creature in the row, another name: each is its own line.
         let other = disk

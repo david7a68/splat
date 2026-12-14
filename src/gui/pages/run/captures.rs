@@ -1647,8 +1647,21 @@ fn run_conditions_layout() {
 fn fight_phases_layout() {
     let check_back = |shell: &mut Shell| {
         let rail = shell.update(|root, window, cx| root.rail_width(window, cx));
-        let back = shell.expect_unclipped("Back to Encounters");
-        assert!(back.left() >= rail, "Back reaches into the rail: {back:?}");
+        let back = shell.expect_unclipped("View encounters");
+        assert!(
+            back.left() >= rail,
+            "View encounters reaches into the rail: {back:?}"
+        );
+        let exit = if phase(shell) == Phase::Running {
+            "Pause fight"
+        } else {
+            "Close fight"
+        };
+        let action = shell.expect_unclipped(exit);
+        assert!(
+            (action.left() - back.left()).abs() <= crate::gui::theme::M,
+            "fight exit starts the action line: {action:?} {back:?}"
+        );
     };
     let panels = crate::gui::harness::layout(
         "fight-phases",
@@ -1667,6 +1680,7 @@ fn fight_phases_layout() {
             for name in ["Log", "Prep", "Close fight", "Add to fight"] {
                 shell.expect_unclipped(name);
             }
+            shell.expect_unclipped("Add to fight…");
             capture(shell, "01-setup");
             open_saved(shell, RUN);
             check_back(shell);
@@ -1728,11 +1742,11 @@ fn fight_phases_layout() {
                 name.size.width >= needed + px(8.0),
                 "a wider roster lost the surname: {name:?}"
             );
-            let close = shell.expect_unclipped("Close fight");
+            let undo = shell.expect_unclipped("id:run-undo");
             let edge = shell.expect_unclipped("Prep");
             assert!(
-                (close.right() - edge.right()).abs() <= crate::gui::theme::M,
-                "Close and Prep share the right edge: {close:?} {edge:?}"
+                (undo.right() - edge.right()).abs() <= crate::gui::theme::M,
+                "Undo and Prep share the right edge: {undo:?} {edge:?}"
             );
             shell.expect_unclipped("run-ended-panel-body").size
         },
@@ -1887,36 +1901,26 @@ fn run_edge_states() {
         before + "\n",
         "the changed file is kept as it was"
     );
-    // Each word on its own file's row: the kept file is marked Changed on disk, and the copy
-    // just saved (first: the list is last closed first) shows its number. A row's band is its
-    // Resume's, which stands across its two lines.
+    // Both files left behind have changed on disk. The first recovery copy
+    // keeps its number before the warning. Check each file against its own Resume.
     let shown = shell.texts();
-    let resumes: Vec<(String, gpui::Bounds<gpui::Pixels>)> = kit::probe::names()
-        .into_iter()
-        .filter(|name| name.starts_with("id:resume:"))
-        .filter_map(|name| Some((name.clone(), shell.bounds(&name)?)))
-        .collect();
-    let file = new_path.file_name().unwrap().to_string_lossy().into_owned();
-    let kept = resumes
-        .iter()
-        .find(|(name, _)| name.ends_with(&file))
-        .map(|(_, bounds)| *bounds)
-        .expect("the kept file’s row");
+    let original = shell.expect_unclipped(&format!("id:resume:{}", path.display()));
+    let kept = shell.expect_unclipped(&format!("id:resume:{}", new_path.display()));
+    let resumes = kit::probe::find_all("Resume fight");
     let newest = resumes
-        .iter()
-        .map(|(_, bounds)| *bounds)
+        .into_iter()
         .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
         .expect("a paused run");
+    let changed = crate::design::save_row::SaveWord::ChangedOnDisk.words();
+    let preserved = format!("Copy 1\u{a0}· {changed}");
     for (words, row) in [
-        (
-            crate::design::save_row::SaveWord::ChangedOnDisk.words(),
-            kept,
-        ),
+        (changed, original),
+        (preserved.as_str(), kept),
         ("Copy 2", newest),
     ] {
         assert!(
             shown.iter().any(|(text, seen)| (text == words
-                || text.starts_with(&format!("{words} · ")))
+                || text.starts_with(&format!("{words}\u{a0}· ")))
                 && (seen.center().y - row.center().y).abs() < row.size.height),
             "{words:?} is on its row at {row:?}: {:?}",
             shown.iter().map(|(text, _)| text).collect::<Vec<_>>()
@@ -1924,13 +1928,8 @@ fn run_edge_states() {
     }
     shell.capture("run-edge-states__09-saved-new-run-and-closed__1200x800");
 
-    // 10: the first Resume (the list is last closed first) opens the recovery copy closed
-    // last, with End beside Pause fight. Three buttons say Resume: the DM presses the top one.
-    let top = kit::probe::find_all("Resume")
-        .into_iter()
-        .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
-        .expect("a Resume");
-    shell.click_at(top.center());
+    // 10: the first Resume fight opens the recovery copy closed last.
+    shell.click_at(newest.center());
     let resumed = shell.read_run(|run| run.path().map(std::path::Path::to_path_buf));
     assert!(
         resumed
@@ -2026,7 +2025,7 @@ fn run_effects() {
     effects_on_its_turn(&mut shell);
     // The sync state notice stays whole on its line, clear of the roster: beside the
     // reminders it once gave way, wrapped and ran over the first row.
-    let alert = shell.expect_unclipped("Sync party");
+    let alert = shell.expect_unclipped("Start combat sync");
     let roster_top = shell.read(|root| root.pages.run.roster_scroll.bounds().top());
     assert!(
         alert.bottom() <= roster_top,
@@ -2514,17 +2513,17 @@ fn npc_in_encounter() {
     index(&mut shell, "Rook Ambry");
     shell.capture("npc-in-encounter__03-npc-in-setup__1200x800");
 
-    // 04: Prep has no notes yet, and its Edit encounter (at its title's words, right of the
+    // 04: Prep has no notes yet, and its Open in Encounters (at its title's words, right of the
     // panel's splitter) opens the encounter, with the way back to the run.
     on_run(&mut shell, |run| run.panel = Panel::Encounter);
     let title = shell
         .text_bounds(|words| words == "No prep notes yet")
         .expect("Prep says it has no notes");
-    let action = shell.expect_bounds("Edit encounter", "Edit encounter");
+    let action = shell.expect_bounds("Open in Encounters", "Open in Encounters");
     let splitter = shell.expect_bounds("Resize fight panel column", "the panel’s splitter");
     assert!(
         action.left() >= splitter.right(),
-        "Edit encounter {action:?} starts right of the splitter {splitter:?}"
+        "Open in Encounters {action:?} starts right of the splitter {splitter:?}"
     );
     // The action's words start at the title's (its padding hangs in the gutter): the first
     // inked column of each line, read from the pixels.
@@ -2539,9 +2538,9 @@ fn npc_in_encounter() {
         title_ink
             .zip(action_ink)
             .is_some_and(|(title, action)| title.abs_diff(action) <= 1),
-        "Edit encounter’s words start at its title’s: ink at {action_ink:?} and {title_ink:?}"
+        "the Open in Encounters action aligns with the title: ink at {action_ink:?} and {title_ink:?}"
     );
-    shell.click("Edit encounter");
+    shell.click("Open in Encounters");
     assert_eq!(shell.page(), Page::Encounters);
     assert!(shell.encounter_editor_open());
     assert!(
@@ -2561,7 +2560,7 @@ fn npc_in_encounter() {
     assert!(!shell.encounter_dirty());
     shell.click("Back to setup");
     assert_eq!(shell.page(), Page::Run);
-    shell.click("Back to Encounters");
+    shell.click("View encounters");
     assert_eq!(shell.page(), Page::Encounters);
     assert!(
         !shell.encounter_editor_open(),
@@ -2580,12 +2579,39 @@ fn npc_in_encounter() {
         shell.has_target("Initiative for Rook Ambry"),
         "the fight keeps its setup"
     );
-    shell.expect_unclipped("Edit encounter");
+    shell.expect_unclipped("Open in Encounters");
     shell.capture("npc-in-encounter__05-prep-after-encounter-save__1200x800");
 }
 
 // ---------------------------------------------------------------------------------------------
 // run-large-roster
+
+/// Check the actual label in the row, not a full name in a title or tooltip.
+fn compact_name(shell: &mut Shell, name: &str, prefix: &str, suffix: &str) {
+    use crate::gui::theme;
+    let cell = shell.expect_unclipped(&format!("Name of {name}"));
+    let (label, _) = shell
+        .texts()
+        .into_iter()
+        .find(|(_, bounds)| cell.contains(&bounds.center()))
+        .expect("the roster name is drawn");
+    assert!(
+        label.starts_with(prefix) && label.ends_with(suffix),
+        "a compact name keeps its prefix and copy number: {name} became {label}"
+    );
+    let width = shell.update(|_, window, _| {
+        super::measure::width_at(
+            window,
+            theme::Type::Name,
+            Some(px(theme::RUN_COMPACT.name)),
+            &label,
+        )
+    });
+    assert!(
+        width + theme::S <= cell.size.width,
+        "the name stays clear of AC: {label}"
+    );
+}
 
 /// Scenario `run-large-roster`: rosters of 12 and 20, and the middle of a round of 20.
 #[test]
@@ -2628,6 +2654,41 @@ fn run_large_roster() {
         "only {whole} of twenty participants fit: {view:?}"
     );
     shell.capture("run-large-roster__02-roster-of-20__960x640");
+
+    let views = crate::gui::harness::layout(
+        "run-dense-rows",
+        Seed::LargeRosters,
+        |shell| {
+            open_saved(shell, RUN_20);
+            let (first, second) = shell.read_run(|run| {
+                (
+                    run.state.order[0],
+                    run.state.participants[run.state.order[1]].name.clone(),
+                )
+            });
+            let before = shell.expect_unclipped(&second);
+            on_run(shell, |run| {
+                run.run_command(Command::Condition(first, "Prone".into()))
+            });
+            assert!(shell.read_run(|run| {
+                run.state.participants[first]
+                    .conditions
+                    .iter()
+                    .any(|c| c.name() == "Prone")
+            }));
+            assert_eq!(
+                shell.expect_unclipped(&second),
+                before,
+                "a condition cannot move the next row"
+            );
+            if shell.size().width == px(960.0) {
+                compact_name(shell, "Cinder Wolf 12", "Ci", " 12");
+            }
+        },
+        |shell| shell.read(|root| root.pages.run.roster_scroll.bounds().size),
+    );
+    assert!(views.narrow.height > views.minimum.height && views.tall.height > views.desktop.height);
+    assert!(views.desktop.width > views.compact.width && views.full_4k.width >= views.tall.width);
 
     // A roster far longer than its room builds only the rows in view and a view's height each
     // side (`kit::placed_rows`), so a frame costs what a short roster's does; it still scrolls
@@ -2809,7 +2870,7 @@ fn run_absent_player() {
     shell.capture("run-absent-player__03-back-with-no-initiative__1200x800");
 
     shell.click(&format!("No initiative for {ABSENT}"));
-    assert!(shell.read_run(|run| run.live_initiative.is_some()));
+    assert!(shell.read_run(|run| run.inline_initiative(at).is_some()));
     shell.expect_unclipped(&format!("Initiative for {ABSENT}"));
     fits_total(&mut shell, &format!("Initiative for {ABSENT}"));
     // The field stays in the initiative column, clear of the side's mark.
@@ -3003,8 +3064,8 @@ fn run_roster_conflict() {
     shell.capture("run-roster-conflict__01-roster-of-12-with-conflict__1200x800");
 
     shell.update_app(|app| app.encounters.simulate_connection());
-    if shell.has_target("Sync party") {
-        shell.click("Sync party");
+    if shell.has_target("Start combat sync") {
+        shell.click("Start combat sync");
     } else {
         on_run(&mut shell, Run::toggle_party_sync);
     }
@@ -3076,7 +3137,7 @@ fn run_resume() {
     const INTERRUPTED: &str = "Cinder Wolf 2";
     let mut shell = Shell::new("run-resume", Seed::Campaign);
     crate::gui::pages::encounters::tests::ready(&mut shell);
-    shell.click("Resume");
+    shell.click("Resume fight");
     assert_eq!(shell.page(), Page::Run);
     assert_eq!(current_name(&mut shell).as_deref(), Some(INTERRUPTED));
     assert_eq!(selected(&mut shell), INTERRUPTED);
@@ -3364,6 +3425,11 @@ fn live_spellbook() {
         });
         shell.settle();
         capture(&mut shell, "01-stats");
+        if w == 960 {
+            compact_name(&mut shell, "Archmage 2", "Ar", " 2");
+            compact_name(&mut shell, "Cinder Wolf 2", "Ci", " 2");
+            compact_name(&mut shell, "Archmage", "Ar", "");
+        }
         shell.expect_unclipped("Pause fight");
         shell.click("End fight…");
         shell.expect_unclipped("Back to fight");

@@ -1,6 +1,6 @@
 //! The campaign list's and form's acts and reads, free of any toolkit, for the GPUI pages
 //! (`src/gui/pages/settings/`, `src/gui/pages/campaigns/`).
-use super::{Campaigns, FormKept, FormReason, folder_preview};
+use super::{Campaigns, CopyTicket, FormKept, FormOwner, FormReason, folder_preview};
 use crate::design::CreateReasons as _;
 use crate::persistence::Campaign;
 use uuid::Uuid;
@@ -23,24 +23,28 @@ impl Campaigns {
 
     /// The campaign whose details form is open.
     pub fn editing(&self) -> Option<Uuid> {
-        self.editing
+        match self.owner {
+            FormOwner::Details(id) => Some(id),
+            FormOwner::Local | FormOwner::Import { .. } => None,
+        }
     }
 
     /// Only the active campaign's details belong on Link and folder.
     pub fn editing_active(&self) -> bool {
-        self.editing.is_some() && self.editing == self.active_id()
+        self.editing()
+            .is_some_and(|id| Some(id) == self.active_id())
     }
 
     /// The import form is open (for any remote campaign).
     pub fn import_open(&self) -> bool {
-        self.remote.is_some()
+        matches!(self.owner, FormOwner::Import { .. })
     }
 
     /// Resume this campaign's edits over its latest saved values. On Link and folder,
     /// the name field takes the keyboard.
     pub fn start_edit(&mut self, campaign: &Campaign, focus: bool) {
         self.hold_form();
-        self.editing = Some(campaign.id);
+        self.owner = FormOwner::Details(campaign.id);
         self.end_discard();
         self.focus_name = focus;
         let (name, path) = self.held_details.remove(&campaign.id).unwrap_or_default();
@@ -90,7 +94,7 @@ impl Campaigns {
                     }));
                 }
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.list_result(Some(error)),
         }
     }
 
@@ -111,8 +115,7 @@ impl Campaigns {
 
     pub fn set_form_name(&mut self, words: &str) {
         self.name = words.to_owned();
-        if self.editing.is_none()
-            && self.remote.is_none()
+        if matches!(self.owner, FormOwner::Local)
             && self.all().is_empty()
             && (self.path.is_empty() || self.suggested_path)
         {
@@ -121,15 +124,16 @@ impl Campaigns {
     }
 
     pub fn set_form_path(&mut self, words: &str) {
-        if self.path != words {
-            self.end_copy_offer();
+        if self.path == words && self.copy_ticket().is_some() {
+            return;
         }
+        self.end_copy_offer();
         self.path = words.to_owned();
         self.inspect_folder();
     }
 
     pub fn existing_name(&self) -> Option<&str> {
-        self.existing.as_ref().map(|c| c.name.as_str())
+        self.folder.campaign().map(|c| c.name.as_str())
     }
 
     /// The name field asked for the keyboard (once).
@@ -173,7 +177,7 @@ impl Campaigns {
             .data
             .campaigns
             .iter()
-            .find(|c| Some(c.id) == self.editing)
+            .find(|c| Some(c.id) == self.editing())
         {
             self.results.record(FormKept::Discarded {
                 campaign: saved.id,
@@ -212,9 +216,11 @@ impl Campaigns {
         self.error.as_deref()
     }
 
-    /// `Add as a new campaign`, from the first campaign's form error.
-    pub fn register_copy_now(&mut self) {
-        if let Err(error) = self.register_campaign_copy() {
+    /// `Add as a new campaign`, from the inline error or footer.
+    pub fn register_copy_now(&mut self, ticket: CopyTicket) {
+        if let Err(crate::design::results::ByTicket::Failed(error)) =
+            self.register_campaign_copy(ticket)
+        {
             self.error = Some(error);
         }
     }

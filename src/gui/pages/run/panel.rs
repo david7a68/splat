@@ -68,7 +68,7 @@ pub(super) fn creature_list(
             cx.notify();
         },
     )
-    .rows(move |_| Rc::clone(&index), |_, _| Vec::new());
+    .indexed(move |_| Rc::clone(&index));
     let list = (shown > 0).then(|| {
         // The list makes each row one of its own: listed, its height, and a press that acts as
         // Enter does (`kit::Keys::list`). The row that matches the typed name is the chosen one.
@@ -1435,7 +1435,7 @@ fn record(
         } else {
             ("This row moves. The current turn stays.", c.muted)
         };
-        let text = run.total_text(index);
+        let text = run.correct_total_text(index);
         let total = crate::design::parse_signed(&text);
         let invalid = Run::invalid_total(&text);
         let reason = if invalid {
@@ -1447,7 +1447,7 @@ fn record(
         };
         let set = move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
             if let Some(run) = root.app.encounters.run_mut() {
-                run.submit_total(index);
+                run.submit_correct_total(index);
             }
             cx.notify();
         };
@@ -1464,12 +1464,12 @@ fn record(
                             )
                             .placeholder("Total")
                             .focus_selected(
-                                run.focus_field == Some(index) && run.live_initiative.is_none(),
+                                run.focus_field == Some(index) && !run.initiative_open(),
                             )
                             .name(format!("Initiative for {}", p.name))
                             .on_change(kit::on_edit(cx, move |root, words: &str| {
                                 if let Some(run) = root.app.encounters.run_mut() {
-                                    run.edit_total(index, words);
+                                    run.edit_correct_total(index, words);
                                 }
                             }))
                             .on_enter(super::plain(cx, move |root, _, cx| set(root, cx))),
@@ -1730,8 +1730,7 @@ fn number_row(
             let mut stepper = kit::Stepper::new(id, label, number, range)
                 .well(well)
                 .blocked(locked.then_some(MAX_FROM_SHEET))
-                .on_enter_or_leave()
-                .on_change({
+                .on_enter_or_leave({
                     let make = make.clone();
                     kit::on_edit(cx, move |root, to: &i64| {
                         if let Some(run) = root.app.encounters.run_mut() {
@@ -1907,7 +1906,8 @@ pub(super) fn prep(
             .when(!prep.is_empty(), |column| column.pl(theme::S))
             .items_start()
             .child(
-                kit::Button::quiet("run-edit-encounter", "Edit encounter")
+                kit::Button::quiet("run-edit-encounter", "Open in Encounters")
+                    .hint("Edit the encounter. Press Alt+Left to return to the fight.")
                     .line_start()
                     .on_click(kit::clicked(cx, move |root| {
                         root.ctx.set(crate::requests::EDIT_RUN_ENCOUNTER, id);

@@ -6,8 +6,14 @@ use super::{icons, tokens::*};
 /// Lists with static labels can keep their empty line in a borrowed row.
 #[macro_export]
 macro_rules! no_matches {
+    (heading $things:literal) => {
+        concat!("No ", $things, " match")
+    };
+    ($things:literal, $next:literal) => {
+        concat!($crate::no_matches!(heading $things), ". ", $next)
+    };
     ($things:literal) => {
-        concat!("No ", $things, " match. Try fewer words.")
+        $crate::no_matches!($things, "Try fewer words.")
     };
 }
 pub use crate::no_matches;
@@ -373,7 +379,7 @@ impl super::comparison::Aligned {
                 .iter()
                 .take(line + 1)
                 .rev()
-                .filter_map(|row| row[0].as_deref()),
+                .filter_map(|row| row.sides[0].as_deref()),
         )
     }
 }

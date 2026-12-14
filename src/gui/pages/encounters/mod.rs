@@ -166,7 +166,12 @@ impl State {
             drafts.keep(KEY, pending.then_some((side, &self.other_effects)));
             let choices = loot::recover(&mut self.loot, &mut self.rolls, page, drafts);
             if pending {
-                splat_encounters_ui::encounters::model::DraftChoices::Editing
+                use splat_encounters_ui::encounters::model::{DraftChoices, PendingChoice};
+                DraftChoices::Editing(if side.is_some() {
+                    PendingChoice::Side
+                } else {
+                    PendingChoice::Effect
+                })
             } else {
                 choices
             }
@@ -201,9 +206,9 @@ enum SaveForms {
     WithCreature,
 }
 
-const ROSTER: &str = "encounter";
-const CREATURE: &str = "creature";
-pub(super) const GROUP: &str = "group";
+pub(super) fn group_owns_save(root: &SplatRoot) -> bool {
+    root.pages.save.in_form(SaveTarget::Group)
+}
 
 /// Choose by the form on screen, including the tabbed layout. A dirty creature
 /// hidden by Roster has no Save button in the layout and cannot own the key.
@@ -217,18 +222,16 @@ fn save_target(root: &SplatRoot) -> Option<SaveTarget> {
         SaveForms::Group => {
             if root.app.page == crate::Page::Sessions
                 && root.app.sessions.gv_form_open()
-                && focus.form() != Some(GROUP)
+                && !group_owns_save(root)
             {
                 return None;
             }
             Some(SaveTarget::Group)
         }
-        SaveForms::Encounter => {
-            focus.owner([(SaveTarget::Encounter, page.encounter_dirty(), ROSTER)])
-        }
+        SaveForms::Encounter => focus.owner([(SaveTarget::Encounter, page.encounter_dirty())]),
         SaveForms::WithCreature => focus.owner([
-            (SaveTarget::Encounter, page.encounter_dirty(), ROSTER),
-            (SaveTarget::Creature, page.creature_dirty(), CREATURE),
+            (SaveTarget::Encounter, page.encounter_dirty()),
+            (SaveTarget::Creature, page.creature_dirty()),
         ]),
     }
 }
@@ -249,7 +252,7 @@ pub(crate) fn render_group_in_plan(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut context = super::save::scope(GROUP);
+    let mut context = super::save::scope(SaveTarget::Group);
     context.add("Encounters");
     div()
         .key_context(context)

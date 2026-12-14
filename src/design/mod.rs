@@ -10,6 +10,7 @@ pub mod list_place;
 pub mod memo;
 pub mod outcome;
 pub mod reader;
+pub mod removal;
 pub mod resolved;
 pub mod results;
 pub mod save_row;

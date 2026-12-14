@@ -291,12 +291,32 @@ impl Told {
     }
 }
 
+/// A selection has no match number until its own editor reports it.
+/// In particular it cannot point to match zero in the previous frame.
+#[derive(Clone, Debug, PartialEq)]
+enum Current {
+    Selection {
+        editor: gpui::EntityId,
+        range: Range<usize>,
+    },
+    Counted(Option<usize>),
+}
+
+impl Current {
+    fn index(&self) -> Option<usize> {
+        match self {
+            Self::Selection { .. } => None,
+            Self::Counted(at) => *at,
+        }
+    }
+}
+
 /// Where the DM is in the matches, while the bar is open.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Open {
     words: String,
     /// The current match, counted over every document of the text in draw order.
-    current: Option<usize>,
+    current: Current,
     /// The current match still has to come into view (the DM moved to it, or typed).
     reveal: bool,
     /// The bar's field takes the keyboard, its words selected, in the next frame.
@@ -356,7 +376,11 @@ enum Move {
     Close,
     Words(String),
     /// A selected phrase must not fall back to another occurrence while we count.
-    Selected(String),
+    Selected {
+        words: String,
+        editor: gpui::EntityId,
+        range: Range<usize>,
+    },
     Occurrence(usize),
     /// Enter (`true`) or Shift+Enter, over `total` matches.
     Step {
@@ -383,7 +407,7 @@ impl Bar {
         match (self, step) {
             (Bar::Closed { words }, Move::Open(from)) => Bar::Open(Open {
                 words,
-                current: Some(0),
+                current: Current::Counted(Some(0)),
                 reveal: true,
                 take_keyboard: true,
                 held: None,
@@ -425,22 +449,29 @@ impl Bar {
             (Bar::Open(open), Move::Close) => Bar::Closed { words: open.words },
             (Bar::Open(open), Move::Words(words)) => Bar::Open(Open {
                 words,
-                current: Some(0),
+                current: Current::Counted(Some(0)),
                 reveal: true,
                 held: None,
                 told: None,
                 ..open
             }),
-            (Bar::Open(open), Move::Selected(words)) => Bar::Open(Open {
+            (
+                Bar::Open(open),
+                Move::Selected {
+                    words,
+                    editor,
+                    range,
+                },
+            ) => Bar::Open(Open {
                 words,
-                current: None,
+                current: Current::Selection { editor, range },
                 reveal: true,
                 held: None,
                 told: None,
                 ..open
             }),
             (Bar::Open(open), Move::Occurrence(at)) => Bar::Open(Open {
-                current: Some(at),
+                current: Current::Counted(Some(at)),
                 reveal: true,
                 ..open
             }),
@@ -448,14 +479,14 @@ impl Bar {
                 Bar::Open(Open { told: None, ..open })
             }
             (Bar::Open(open), Move::Step { forward, total }) => {
-                let at = match (open.current, forward) {
+                let at = match (open.current.index(), forward) {
                     (Some(at), true) => (at + 1) % total,
                     (Some(at), false) => (at + total - 1) % total,
                     (None, true) => 0,
                     (None, false) => total - 1,
                 };
                 Bar::Open(Open {
-                    current: Some(at),
+                    current: Current::Counted(Some(at)),
                     reveal: true,
                     held: None,
                     told: None,
@@ -465,12 +496,15 @@ impl Bar {
             (Bar::Open(open), Move::Counted { total, found }) => {
                 // At the end of a replacement pass only Next or Previous may wrap.
                 let following = open.held.as_ref().is_some_and(|held| held.after_replace());
-                let current = match found.or(open.current.filter(|_| !following)) {
+                let current = match found.or(open.current.index().filter(|_| !following)) {
                     _ if total == 0 => None,
                     Some(at) => Some(at.min(total - 1)),
                     None => None,
                 };
-                Bar::Open(Open { current, ..open })
+                Bar::Open(Open {
+                    current: Current::Counted(current),
+                    ..open
+                })
             }
             (Bar::Open(open), Move::Hold(held)) => Bar::Open(Open {
                 held: held.map(Box::new),
@@ -499,8 +533,6 @@ struct State {
     bar: Bar,
     /// The open bar's words, made ready (`Needle`), made again only when they change.
     query: Option<Query>,
-    /// The selection that seeded this query, until its editor reports the new matches.
-    selected: Option<(gpui::EntityId, Range<usize>)>,
     /// The documents' matches in the last frame that drew them, in draw order.
     shown: Vec<Reported>,
     /// Each shown document's first match, counted over the documents before it, and the total:
@@ -611,9 +643,6 @@ pub(crate) fn row_mark(
 impl FindHandle {
     fn step(&self, step: Move) {
         let mut state = self.0.borrow_mut();
-        if matches!(step, Move::Words(_) | Move::Close | Move::Step { .. }) {
-            state.selected = None;
-        }
         let bar = std::mem::take(&mut state.bar);
         state.bar = bar.step(step);
         // The query follows the open bar's words: made again only when they change.
@@ -748,9 +777,12 @@ impl FindHandle {
         } else {
             Move::Open(from)
         });
-        if let Some((id, range, words)) = editor.find_selection(cx) {
-            self.step(Move::Selected(words));
-            self.0.borrow_mut().selected = Some((id, range));
+        if let Some((editor, range, words)) = editor.find_selection(cx) {
+            self.step(Move::Selected {
+                editor,
+                range,
+                words,
+            });
         }
         window.refresh();
     }
@@ -777,7 +809,12 @@ impl FindHandle {
     /// A further Replace after the last match shows the current count again.
     fn replacement(&self, window: &mut Window) -> Option<(Query, String)> {
         let query = self.query()?;
-        let with = self.open_state()?.with?;
+        let open = self.open_state()?;
+        // Replace all also needs the new query's matches, never the preceding frame's.
+        if matches!(open.current, Current::Selection { .. }) {
+            return None;
+        }
+        let with = open.with?;
         if self.total() == 0 {
             self.go(true, window);
             return None;
@@ -971,7 +1008,7 @@ impl FindHandle {
             });
         }
         let total = self.total();
-        Some(match (total, open.current) {
+        Some(match (total, open.current.index()) {
             (0, _) => "No matches".into(),
             (total, Some(at)) => format!("{} of {total}", at + 1).into(),
             (1, None) => "1 match".into(),
@@ -1038,7 +1075,7 @@ impl FindHandle {
         let (current, reveal) = {
             let mut state = self.0.borrow_mut();
             let (current, reveal) = match &state.bar {
-                Bar::Open(open) => (open.current, open.reveal),
+                Bar::Open(open) => (open.current.index(), open.reveal),
                 Bar::Closed { .. } => (None, false),
             };
             #[cfg(test)]
@@ -1087,7 +1124,6 @@ impl FindHandle {
                     && drawing.iter().zip(&state.shown).all(|(now, was)| {
                         now.id == was.id && now.found.revision() == was.found.revision()
                     });
-                let mut found = None;
                 if !same {
                     let mut total = 0;
                     state.starts.clear();
@@ -1097,26 +1133,31 @@ impl FindHandle {
                     }
                     state.total = total;
                 }
-                // A skipped replacement also advances, even when no words changed.
-                if let Bar::Open(Open {
-                    held: Some(held), ..
-                }) = &state.bar
-                    && (!same || held.after_replace())
-                {
-                    found = locate(held, &drawing, &state.starts);
-                }
-                let selected = state.selected.take();
-                if let Some((editor, range)) = &selected {
-                    found = drawing.iter().find_map(|part| {
-                        if part.replace.as_ref()?.editor != *editor {
-                            return None;
-                        }
-                        let at = part.found.iter().position(|m| range.contains(&m.start()))?;
-                        Some(state.starts.get(&part.id)? + at)
-                    });
-                }
+                let (changed, found) = match &state.bar {
+                    Bar::Open(Open {
+                        current: Current::Selection { editor, range },
+                        ..
+                    }) => {
+                        let found = drawing.iter().find_map(|part| {
+                            if part.replace.as_ref()?.editor != *editor {
+                                return None;
+                            }
+                            let at = part.found.iter().position(|m| range.contains(&m.start()))?;
+                            Some(state.starts.get(&part.id)? + at)
+                        });
+                        (true, found)
+                    }
+                    // A skipped replacement also advances, even when no words changed.
+                    Bar::Open(Open {
+                        held: Some(held), ..
+                    }) if !same || held.after_replace() => {
+                        let found = locate(held, &drawing, &state.starts);
+                        (!same || found.is_some(), found)
+                    }
+                    _ => (!same, None),
+                };
                 state.shown = drawing;
-                (!same || found.is_some() || selected.is_some(), found)
+                (changed, found)
             };
             let total = handle.total();
             handle.step(Move::Counted { total, found });
@@ -1132,7 +1173,7 @@ impl FindHandle {
     fn held(&self) -> Option<Held> {
         let state = self.0.borrow();
         let Bar::Open(Open {
-            current: Some(current),
+            current: Current::Counted(Some(current)),
             ..
         }) = &state.bar
         else {
@@ -1167,7 +1208,7 @@ impl FindHandle {
 
     #[cfg(test)]
     pub(crate) fn current(&self) -> Option<usize> {
-        self.open_state().and_then(|open| open.current)
+        self.open_state().and_then(|open| open.current.index())
     }
 }
 
@@ -1713,17 +1754,17 @@ mod tests {
     fn the_bar_moves_through_the_matches_and_wraps() {
         let bar = Bar::default().step(Move::Open(Origin::Outside(None)));
         let bar = bar.step(Move::Words("ash".into()));
-        assert!(matches!(&bar, Bar::Open(open) if open.current == Some(0) && open.reveal));
+        assert!(matches!(&bar, Bar::Open(open) if open.current.index() == Some(0) && open.reveal));
         let bar = bar.step(Move::Revealed).step(Move::Step {
             forward: false,
             total: 3,
         });
-        assert!(matches!(&bar, Bar::Open(open) if open.current == Some(2) && open.reveal));
+        assert!(matches!(&bar, Bar::Open(open) if open.current.index() == Some(2) && open.reveal));
         let bar = bar.step(Move::Step {
             forward: true,
             total: 3,
         });
-        assert!(matches!(&bar, Bar::Open(open) if open.current == Some(0)));
+        assert!(matches!(&bar, Bar::Open(open) if open.current.index() == Some(0)));
         // Fewer matches after an edit: the current one stays in the list; none leaves none.
         let bar = bar
             .step(Move::Step {
@@ -1734,12 +1775,25 @@ mod tests {
                 total: 2,
                 found: None,
             });
-        assert!(matches!(&bar, Bar::Open(open) if open.current == Some(1)));
+        assert!(matches!(&bar, Bar::Open(open) if open.current.index() == Some(1)));
         let bar = bar.step(Move::Counted {
             total: 0,
             found: None,
         });
-        assert!(matches!(&bar, Bar::Open(open) if open.current.is_none()));
+        assert!(matches!(&bar, Bar::Open(open) if open.current.index().is_none()));
+        // With the same search words there may already be a numbered
+        // match. A new selection must wait for its own source position.
+        let bar = bar.step(Move::Occurrence(0)).step(Move::Selected {
+            words: "ash".into(),
+            editor: gpui::EntityId::from(1_u64),
+            range: 9..12,
+        });
+        assert!(matches!(&bar, Bar::Open(open) if open.current.index().is_none()));
+        let bar = bar.step(Move::Counted {
+            total: 2,
+            found: None,
+        });
+        assert!(matches!(&bar, Bar::Open(open) if open.current.index().is_none()));
         // Closed, it keeps the words for the next open.
         let bar = bar.step(Move::Close);
         assert_eq!(

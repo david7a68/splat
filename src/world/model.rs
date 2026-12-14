@@ -24,7 +24,7 @@ pub struct TitleFacts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleAct {
     StartFight,
-    AddToFight,
+    AddToFight(Option<AddToFight>),
     AddToLog,
 }
 
@@ -369,16 +369,12 @@ impl Reader {
                     self.start_fight = facts.start;
                 }
             }
-            TitleAct::AddToFight => {
-                if let Some(add) = facts.add {
-                    match add.creature {
-                        Some(stat_block) => {
-                            self.add_to_fight = Some(AddToFight {
-                                entry: id,
-                                stat_block,
-                                npc: add.npc,
-                            });
-                        }
+            TitleAct::AddToFight(shown) => {
+                if let Some(add) = facts.add
+                    && add.addition(id) == shown
+                {
+                    match shown {
+                        Some(add) => self.add_to_fight = Some(add),
                         None => {
                             self.adding.insert(
                                 (self.run_owner, id),
@@ -413,7 +409,7 @@ impl Reader {
     ) -> Option<Nav> {
         let campaign = campaign.filter(|campaign| self.can_log(item, index, campaign))?;
         match act {
-            crate::roll_table::TableAct::Log(words) => {
+            crate::roll_table::TableAct::Log(roll) => {
                 if self
                     .held
                     .log_fields
@@ -427,7 +423,7 @@ impl Reader {
                         Some("Finish or discard the open Log line before adding this roll.".into());
                     return None;
                 }
-                self.open_log(campaign.id, item.entry.id, &item.entry.name, &words);
+                self.open_log(campaign.id, item.entry.id, &item.entry.name, roll.words());
                 None
             }
             crate::roll_table::TableAct::Mark(table) => {

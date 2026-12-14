@@ -7,6 +7,28 @@ use crate::{CloseState, CloseWork, Page, SettingsTab};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use theme::S;
 
+impl CloseWork {
+    pub(super) fn place(self) -> Option<&'static str> {
+        Some(match self {
+            Self::AddCampaign => "Add campaign in Settings",
+            Self::Entry | Self::Packages | Self::Library => "Library",
+            Self::Settings(form) => form.place().page().name(),
+            Self::RecordingKey => crate::SettingsForm::Recording.place().page().name(),
+            Self::Session(_) | Self::SessionFiles => Page::Sessions.name(),
+            Self::WorldNpc | Self::World(_) | Self::WorldRepair => Page::World.name(),
+            Self::LookupNpc | Self::Lookup(_) => "Lookup",
+            Self::CampaignRepair => Page::Campaign.name(),
+            Self::EncounterDraft => Page::Encounters.name(),
+            Self::Timeline => Page::Timeline.name(),
+            Self::Run | Self::Sync { .. } => Page::Run.name(),
+            Self::Character | Self::PartyInventory | Self::PartyAction | Self::PartySync => {
+                Page::Party.name()
+            }
+            Self::Background | Self::Recovery => return None,
+        })
+    }
+}
+
 /// Keep the original focus through retries and the move from Apply to the close prompt.
 /// The handle goes away with this window's prompt.
 fn cancel_close(window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::OnAct {
@@ -40,6 +62,13 @@ pub fn waiting(window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
         .present(window, cx)
 }
 
+/// A request to open a draft is always separate from the safe default.
+enum Keep {
+    Stay(&'static str),
+    Review(&'static str),
+    Edit(&'static str),
+}
+
 /// Draw the prompt, or end it when nothing is left to lose.
 pub fn prompt(
     root: &mut SplatRoot,
@@ -47,26 +76,26 @@ pub fn prompt(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let app = &mut root.app;
-    let items = app.unsaved_items();
+    let Some(shown) = crate::recovery::CloseReview::read(app).map(std::rc::Rc::new) else {
+        return div().into_any_element();
+    };
+    let items = shown.items();
     // Sync finished, or a draft was saved, while the prompt was open.
-    if items.is_empty() {
+    let Some(first) = shown.resume() else {
         app.close_state = CloseState::Open;
         // The rest of the window was drawn for an open prompt: draw it again. GPUI drops a
         // `notify` asked for while it draws; a next-frame callback it keeps.
         crate::gui::kit::refresh_next_frame(window);
         return div().into_any_element();
-    }
-    let saved_party = app.recovery.campaign_saved()
-        && items
-            .iter()
-            .any(|(_, work)| matches!(work, CloseWork::PartySync));
+    };
+    let saved_party = shown.saved_party();
     let only_party = saved_party
         && items
             .iter()
             .all(|(_, work)| matches!(work, CloseWork::PartySync));
-    let only_sync = matches!(items.as_slice(), [(_, CloseWork::Sync { .. })]);
+    let only_sync = matches!(items, [(_, CloseWork::Sync { .. })]);
     let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
-    let only_run_unsaved = matches!(items.as_slice(), [(_, CloseWork::Run)]);
+    let only_run_unsaved = matches!(items, [(_, CloseWork::Run)]);
     let sync_loss = items
         .iter()
         .any(|(_, work)| matches!(work, CloseWork::Sync { loses: true }));
@@ -79,9 +108,9 @@ pub fn prompt(
     let loses = items
         .iter()
         .any(|(_, work)| work.loses_on_close(saved_party));
-    let can_save = app.can_save_on_close(&items);
+    let can_save = app.can_save_on_close(items);
     let signed_out = app.settings.signed_out();
-    let (title, keep_label, discard_label, advice) = if background {
+    let (title, keep, discard_label, advice) = if background {
         (
             if app.sessions.recording() {
                 "Recording has not finished"
@@ -89,9 +118,9 @@ pub fn prompt(
                 "Processing has not finished"
             },
             if app.sessions.recording() {
-                "Keep recording"
+                Keep::Stay("Keep recording")
             } else {
-                "Keep processing"
+                Keep::Stay("Keep processing")
             },
             "Stop and close",
             "",
@@ -99,14 +128,14 @@ pub fn prompt(
     } else if only_party {
         (
             splat_party::combat_sync::UNSENT_SHEET_CHANGES,
-            "Review sheet changes",
+            Keep::Review("Review sheet changes"),
             "Close now",
             "Closing keeps these changes on this computer. Splat will ask before sending them when you return.",
         )
     } else if only_run_unsaved {
         (
             "This run could not be saved",
-            "Keep running",
+            Keep::Review("Keep running"),
             "Close and lose changes",
             "Closing loses changes since the last save.",
         )
@@ -119,7 +148,7 @@ pub fn prompt(
             } else {
                 "Sync has not finished"
             },
-            "Keep running",
+            Keep::Review("Keep running"),
             if sync_loss {
                 "Close and lose changes"
             } else {
@@ -151,7 +180,11 @@ pub fn prompt(
             } else {
                 "Before you close"
             },
-            if loses { "Keep editing" } else { "Stay open" },
+            if loses && let Some(place) = first.place() {
+                Keep::Edit(place)
+            } else {
+                Keep::Stay("Stay open")
+            },
             if loses {
                 "Close and lose changes"
             } else if stops {
@@ -184,6 +217,10 @@ pub fn prompt(
         title.to_owned()
     };
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
+    if can_save {
+        // Keep room for four actions even with a wider system font.
+        dialog = dialog.wide(theme::FORM_WIDTH + theme::XXL);
+    }
     if !only_sync
         || conflict.is_none()
         || sync_loss
@@ -192,7 +229,7 @@ pub fn prompt(
             .run()
             .is_some_and(|run| run.syncs.values().any(|sync| sync.awaiting_action()))
     {
-        for (item, work) in &items {
+        for (item, work) in items {
             if !matches!(work, CloseWork::Recovery) {
                 dialog = dialog.child(kit::body_text(item.clone()));
             }
@@ -258,57 +295,60 @@ pub fn prompt(
         }
         dialog = dialog.child(recovery);
     }
-    let first = items[0].1;
-    let stay_here = (!loses && !background && !only_party && !only_sync)
-        || matches!(first, CloseWork::Background | CloseWork::Recovery);
-    if loses && !only_sync && !only_run_unsaved && !stay_here {
-        let place = match first {
-            CloseWork::AddCampaign => "Add campaign in Settings",
-            CloseWork::Entry | CloseWork::Packages | CloseWork::Library => "Library",
-            CloseWork::Settings(form) => form.place().0.name(),
-            CloseWork::Session(_) => Page::Sessions.name(),
-            CloseWork::WorldNpc | CloseWork::World(_) => Page::World.name(),
-            CloseWork::LookupNpc | CloseWork::Lookup(_) => "Lookup",
-            CloseWork::Page(page) => page.name(),
-            CloseWork::Run | CloseWork::Sync { .. } => Page::Run.name(),
-            CloseWork::Character
-            | CloseWork::PartyInventory
-            | CloseWork::PartyAction
-            | CloseWork::PartySync => Page::Party.name(),
-            CloseWork::Background | CloseWork::Recovery => unreachable!(),
-        };
-        let next = if items.len() == 1 {
-            format!("Keep editing opens {place}.")
-        } else {
-            format!("Keep editing opens the first item in {place}.")
-        };
-        dialog = dialog.child(kit::secondary_text(format!(
-            "{next} Press Escape to stay here."
-        )));
-    }
     let stay = cancel_close(window, cx);
     let keep_on_escape = stay.clone();
     dialog = dialog.on_escape(move |window, cx| keep_on_escape(window, cx));
-    if loses {
-        dialog = dialog.destructive(
-            kit::Button::destructive("close-discard", discard_label)
-                .on_click(cx.listener(|root, _, window, cx| discard_and_close(root, window, cx))),
-        );
-    }
-    let keep = kit::Button::secondary("close-keep", keep_label);
-    dialog = dialog.action(if stay_here {
-        keep.on_click(move |_, window, cx| stay(window, cx))
-    } else {
-        keep.on_click(cx.listener(move |root, _, _, cx| {
-            root.app.close_state = CloseState::Open;
-            resume(root, first);
+    let discard = shown.clone();
+    let close = cx.listener(move |root, _, window, cx| {
+        if discard.discard(&mut root.app) {
+            window.remove_window();
+        } else {
+            root.ctx.request_repaint();
+            cx.notify();
+        }
+    });
+    let cancel = |label| {
+        kit::Button::secondary("close-stay", label).on_click(move |_, window, cx| stay(window, cx))
+    };
+    let resume_button = |button: kit::Button| {
+        let reviewed = shown.clone();
+        button.on_click(cx.listener(move |root, _, _, cx| {
+            if reviewed.current(&root.app) {
+                root.app.close_state = CloseState::Open;
+                resume(root, first);
+            }
             cx.notify();
         }))
-    });
+    };
+    dialog = match keep {
+        Keep::Stay(label) => dialog.action(cancel(label)),
+        Keep::Review(label) => {
+            dialog.action(resume_button(kit::Button::secondary("close-keep", label)))
+        }
+        Keep::Edit(place) => {
+            let next = if items.len() == 1 {
+                format!("Keep editing opens {place}.")
+            } else {
+                format!("Keep editing opens the first item at risk in {place}.")
+            };
+            let edit = kit::Button::secondary("close-keep", "Keep editing")
+                .name(format!("Keep editing in {place}"));
+            dialog
+                .child(kit::secondary_text(format!(
+                    "{next} Press Escape to stay here."
+                )))
+                .action(cancel("Stay here"))
+                .action(resume_button(edit))
+        }
+    };
     if only_run_unsaved {
         dialog = dialog.action(
             kit::Button::primary("close-save-new", "Save as a new file and close").on_click(
-                cx.listener(|root, _, window, cx| {
+                cx.listener(move |root, _, window, cx| {
+                    if root.app.campaign_content.applying() || !shown.current(&root.app) {
+                        cx.notify();
+                        return;
+                    }
                     let saved = root
                         .app
                         .encounters
@@ -320,8 +360,9 @@ pub fn prompt(
                             // before the window can disappear.
                             root.checkpoint();
                             root.remember(cx);
-                            if root.app.recovery.error().is_none() {
-                                discard_and_close(root, window, cx);
+                            if root.app.recovery.error().is_none() && root.should_close(window, cx)
+                            {
+                                window.remove_window();
                             } else {
                                 cx.notify();
                             }
@@ -339,7 +380,11 @@ pub fn prompt(
     } else if can_save {
         dialog = dialog.action(
             kit::Button::primary("close-save", "Save and close").on_click(cx.listener(
-                |root, _, window, cx| {
+                move |root, _, window, cx| {
+                    if root.app.campaign_content.applying() || !shown.current(&root.app) {
+                        cx.notify();
+                        return;
+                    }
                     let pending: Vec<_> = root
                         .app
                         .sessions
@@ -367,11 +412,13 @@ pub fn prompt(
                 },
             )),
         );
-    } else if !loses {
-        dialog = dialog.action(
-            kit::Button::secondary("close-discard", discard_label)
-                .on_click(cx.listener(|root, _, window, cx| discard_and_close(root, window, cx))),
-        );
+    }
+    if loses {
+        dialog = dialog
+            .destructive(kit::Button::destructive("close-discard", discard_label).on_click(close));
+    } else if !only_run_unsaved && !can_save {
+        dialog =
+            dialog.action(kit::Button::secondary("close-discard", discard_label).on_click(close));
     }
     dialog.present(window, cx)
 }
@@ -399,15 +446,15 @@ pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
             app.page = Page::Library;
             app.library.refocus_draft();
         }
-        CloseWork::Settings(form) => {
-            let (page, tab) = form.place();
-            app.go_to(page, Some(tab));
-            if form == crate::SettingsForm::Recording
-                && app.processing.key_close_warning().is_some()
-            {
-                app.processing.focus_key = None;
+        CloseWork::Settings(crate::SettingsForm::Recording) | CloseWork::RecordingKey => {
+            app.open_tab(crate::SettingsForm::Recording.place());
+            if app.processing.key_close_warning().is_some() {
+                app.processing.clear_focus();
                 root.pages.settings.recording.resume_key();
             }
+        }
+        CloseWork::Settings(form) => {
+            app.open_tab(form.place());
         }
         CloseWork::Session(item) => {
             app.page = Page::Sessions;
@@ -427,7 +474,7 @@ pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
             app.lookup.show_generated();
         }
         CloseWork::Lookup(id) => app.open_in_lookup(id),
-        CloseWork::Page(Page::Campaign) => {
+        CloseWork::CampaignRepair => {
             let path = app
                 .campaign_content
                 .dirty_repairs()
@@ -437,18 +484,18 @@ pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
                 resume_campaign_repair(root, &path);
             }
         }
-        CloseWork::Page(Page::World) => {
+        CloseWork::WorldRepair => {
             let path = app.world_page.dirty_repairs().next().map(str::to_owned);
             if let Some(path) = path {
                 resume_repair(root, &path);
             }
         }
-        CloseWork::Page(page) => {
-            app.page = page;
-            if page == Page::Encounters {
-                app.encounters.refocus_draft();
-            }
+        CloseWork::EncounterDraft => {
+            app.page = Page::Encounters;
+            app.encounters.refocus_draft();
         }
+        CloseWork::Timeline => app.page = Page::Timeline,
+        CloseWork::SessionFiles => app.page = Page::Sessions,
         CloseWork::Run | CloseWork::Sync { .. } => app.page = Page::Run,
         CloseWork::Character | CloseWork::PartyInventory | CloseWork::PartyAction => {
             app.page = Page::Party
@@ -479,12 +526,5 @@ pub(super) fn resume_repair(root: &mut SplatRoot, path: &str) {
     {
         app.page = Page::World;
         app.world_page.press_repair(&campaign, path);
-    }
-}
-
-/// Close and lose what is unsaved.
-fn discard_and_close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if root.request_close(true, window, cx) {
-        window.remove_window();
     }
 }

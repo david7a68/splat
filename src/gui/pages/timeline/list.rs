@@ -6,7 +6,7 @@
 use crate::gui::kit::{RowIds as _, list_place::Scroller as _};
 use crate::gui::theme::{HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{RowTint, RowWords, long_rest_status, short_session};
+use crate::timeline::page::{RowTint, RowWords, SessionGroup, long_rest_status, short_session};
 use crate::timeline::{Kind, kind_icon, time_of_day};
 use gpui::{
     AnyElement, Context, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
@@ -23,6 +23,18 @@ const ICON_COLUMN: gpui::Pixels = px(16.0);
 /// A short ledger ends at its last row, so its messages stay with the ledger.
 pub(super) fn height(rows: usize) -> Option<gpui::Pixels> {
     (rows != 0).then_some(kit::KeyList::height_for_rows(ROW + ROW_GAP, rows))
+}
+
+/// Keep the session in the page header when its first row has scrolled away.
+/// Never change a row's own words just because it moved through the viewport.
+pub(super) fn top_session(root: &mut SplatRoot) -> Option<String> {
+    let view = root.app.timeline_page.view(&root.app.timeline);
+    let row = root.pages.timeline.first_whole.get();
+    let SessionGroup::Same(id) = view.session_group(root.app.timeline.events(), row) else {
+        return None;
+    };
+    super::pickers::session_words(root, id)
+        .map(|label| format!("At top · {}", short_session(&label)))
 }
 
 /// Search and the list start from the same visible row.
@@ -55,7 +67,6 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     )
     .start_at(open)
     .rows(index, commands)
-    .row_menus(|_| true)
 }
 
 /// The list, or `No events match` when the filters hide every event.
@@ -113,7 +124,7 @@ pub(crate) fn render(
         }
         return kit::empty_state(
             icons::TIMELINE,
-            "No events match",
+            crate::design::no_matches!(heading "events"),
             "Clear the search and filters to see the whole timeline.",
             Some(
                 kit::Link::new("timeline-show-all", "Show all events").on_click(kit::clicked(
@@ -153,7 +164,7 @@ pub(crate) fn render(
     let clock = (width >= PANEL_MIN_WIDTH && view.now.is_some()).then(|| root.app.timeline.shape());
     let keys = keys(root);
     let row_keys = keys.clone();
-    keys.fill(
+    let list = keys.fill(
         "timeline-list",
         "Events",
         root,
@@ -170,6 +181,7 @@ pub(crate) fn render(
                         let last = root
                             .app
                             .timeline_page
+                            .list_filters()
                             .session
                             .filter(|id| Some(*id) != event.own_session() && event.is_in(Some(*id)))
                             .unwrap_or(later);
@@ -187,10 +199,11 @@ pub(crate) fn render(
                     } else {
                         session.as_deref().map(short_session).map(str::to_owned)
                     };
+                    let group = view.session_group(root.app.timeline.events(), row);
                     let words = root.app.timeline_page.row_words(
                         event,
                         view.days[index],
-                        session.as_deref(),
+                        group.label(session.as_deref()),
                         view.flagged.get(&event.id).copied(),
                         root.app.timeline_page.road(&event.id),
                     );
@@ -213,7 +226,23 @@ pub(crate) fn render(
                 .collect::<Vec<_>>()
         }),
         cx,
-    )
+    );
+    let first = root.pages.timeline.first_whole.clone();
+    let scroll = root.pages.timeline.list.scroll().clone();
+    let count = view.rows.len();
+    div()
+        .relative()
+        .size_full()
+        .child(list)
+        .child(kit::on_prepaint(move |_, window, _| {
+            let row = scroll
+                .top(Some(count))
+                .map_or(0, |(row, cut)| row + usize::from(cut > 0.));
+            if first.replace(row) != row {
+                window.refresh();
+            }
+        }))
+        .into_any_element()
 }
 
 /// Read the first line as the note reader would, without a heading or list marker.
@@ -327,8 +356,8 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     };
     let link = crate::timeline::reference(event, view.days[index]);
     let open_run = event.run.is_some() && event.run == root.app.timeline_page.open_run;
-    let copied = event.id.clone();
     let removed = root.app.timeline.of_event(id);
+    let copied = removed.clone();
     let shown = event.clone();
     let move_one = |up: bool| {
         let id = id.to_owned();
@@ -388,8 +417,8 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
             super::copy_label(event.kind),
-            move |root: &mut SplatRoot, _, cx| {
-                super::copy_link(root, &copied, &link, cx);
+            move |root: &mut SplatRoot, window, cx| {
+                super::copy_link(root, &copied, &link, window, cx);
             },
         ),
         move_one(true),

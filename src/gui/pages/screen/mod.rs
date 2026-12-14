@@ -129,6 +129,36 @@ pub(crate) enum Form {
     Rename(arrange::RenameOpen),
 }
 
+/// One opening of a form. A callback from an earlier opening cannot edit, save or
+/// discard the next draft, even if the same target was opened again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FormOwner(crate::design::memo::Revision);
+
+impl FormOwner {
+    fn new() -> Self {
+        Self(crate::design::memo::Revised::new(()).revision())
+    }
+
+    fn current(self, mode: &mut screen::Mode<Form>) -> Option<&mut Form> {
+        let form = mode.form_mut()?;
+        let owner = match form {
+            Form::Rename(open) => open.owner,
+            Form::Settings(open) => open.owner,
+        };
+        (owner == self).then_some(form)
+    }
+
+    fn close(self, root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+        if root.app.page == crate::Page::Screen {
+            let ground = ground(root, window, cx);
+            root.pages
+                .screen
+                .finish_edit(self, &ground, &root.app.screen);
+            cx.notify();
+        }
+    }
+}
+
 impl screen::ScreenForm for Form {
     fn opens_in_play(&self) -> bool {
         match self {
@@ -193,6 +223,7 @@ impl State {
             }
             loaded => {
                 let left = loaded.is_some().then_some(Left::All);
+                self.play_height = Default::default();
                 self.mode = Default::default();
                 *loaded = Some(Loaded {
                     seen: Some(revision),
@@ -663,16 +694,42 @@ fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
     root.page_width(window, cx) - theme::SCROLL_BAR_WIDTH - L
 }
 
-/// Fit the seven starter rows between the play bar and band. Allow two rows
-/// apiece for wrapping controls, plus the gutters. An explicit row height wins.
+/// Keep the DM's own setting. Otherwise fit the starter, or give a custom
+/// layout taller rows when the window has room for more than a dozen rows.
+/// A long grid that already needs scrolling keeps its usual density.
 fn row_height(root: &SplatRoot, window: &Window) -> screen::RowHeight {
     let kept = &root.app.screen_kept;
-    if root.app.screen.fits_window() && kept.row_height.is_none() {
-        let room =
-            window.viewport_size().height - theme::Density::Read.row() * 4. - L * 6. - S * 2.;
-        return screen::RowHeight::new((f32::from(room) / 7.) as i64);
+    let grid = root.app.screen.screen().ok().and_then(|screen| {
+        let campaign = root.app.campaigns.active_id()?;
+        screen.grids().get(kept.shown(campaign, screen))
+    });
+    fit_rows(root, grid, window)
+}
+
+fn fit_rows(root: &SplatRoot, grid: Option<&screen::Grid>, window: &Window) -> screen::RowHeight {
+    use screen::RowHeight;
+    let kept = &root.app.screen_kept;
+    if kept.row_height.is_some() {
+        return screen::settings(kept).row_height;
     }
-    screen::settings(kept).row_height
+    let room = window.viewport_size().height - theme::Density::Read.row() * 4. - S * 2.;
+    let starter = root.app.screen.fits_window();
+    let rows = if starter {
+        screen::STARTER_ROWS
+    } else {
+        grid.into_iter()
+            .flat_map(|g| g.tiles())
+            .map(|tile| tile.place.end_row())
+            .max()
+            .unwrap_or(0)
+            .max(12)
+    };
+    let cell = f32::from((room + L) / rows as f32 - L) as i64;
+    RowHeight::new(if starter {
+        cell
+    } else {
+        cell.max(i64::from(RowHeight::DEFAULT.get()))
+    })
 }
 
 /// The grid's measures now: the room's width and the row height as they are at this call, by
@@ -850,6 +907,7 @@ pub(crate) fn render(
     }
     // A tile's refusal ends with the grid it was said in, and in Arrange.
     root.app.screen.refusal_stands(ground.grid(), arranging);
+    let empty = matches!(view, Some(View::NotPlayed));
     let (body, band, tiles) = match view {
         None => (div().into_any_element(), None, Vec::new()),
         Some(View::NotPlayed) => (not_played(root, cx), None, Vec::new()),
@@ -887,28 +945,46 @@ pub(crate) fn render(
         .flex_col()
         .size_full()
         .children(if arranging {
-            arrange::guidance(root, window, cx)
+            arrange::guidance(root, cx)
         } else {
             let height = root.pages.screen.play_height.clone();
             let bar = super::sessions::planner::play_bar(root, cx);
-            if bar.is_none() {
-                height.set(px(0.));
-            }
-            bar.map(|bar| {
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(bar)
-                    .child(
-                        gpui::canvas(
-                            |_, _, _| (),
-                            move |bounds, (), _, _| height.set(bounds.size.height),
+            // Resume, the play controls and the idle heading share one place.
+            // Dismissing a two-line offer must not pull the next target up.
+            if let Some(bar) = bar {
+                Some(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(bar)
+                        .child(
+                            gpui::canvas(
+                                |_, _, _| (),
+                                move |bounds, (), _, _| height.set(bounds.size.height),
+                            )
+                            .absolute()
+                            .size_full(),
                         )
-                        .absolute()
-                        .size_full(),
-                    )
-                    .into_any_element()
-            })
+                        .into_any_element(),
+                )
+            } else if height.get() > px(0.) {
+                Some(
+                    kit::h_flex()
+                        .flex_none()
+                        .h(height.get())
+                        .child(kit::text(
+                            Type::Title,
+                            colors().text,
+                            crate::Page::Screen.name(),
+                        ))
+                        .into_any_element(),
+                )
+            } else {
+                empty.then(|| {
+                    kit::page_header(crate::Page::Screen.name(), None, Vec::new())
+                        .into_any_element()
+                })
+            }
         })
         .children(
             root.app
@@ -959,14 +1035,18 @@ pub(super) fn resume_button(
     }
     let path = run.path.clone();
     Some(
-        kit::Button::primary_when(primary, id, format!("Resume fight · {}", run.encounter))
-            .name("Resume fight")
-            .fit()
-            .icon(icons::RUN)
-            .hint(format!("Resume “{}”", run.encounter))
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.sessions.wants_saved_run = Some(path.clone());
-            })),
+        kit::Button::primary_when(
+            primary,
+            id,
+            format!("{} · {}", crate::encounters::RESUME_FIGHT, run.encounter),
+        )
+        .name(crate::encounters::RESUME_FIGHT)
+        .fit()
+        .icon(icons::RUN)
+        .hint(format!("Resume “{}”", run.encounter))
+        .on_click(kit::clicked(cx, move |root| {
+            root.app.sessions.wants_saved_run = Some(path.clone());
+        })),
     )
 }
 
@@ -1032,22 +1112,15 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         );
     kit::v_flex()
         .size_full()
-        .child(kit::page_header(
-            crate::Page::Screen.name(),
-            None,
-            Vec::new(),
-        ))
         .child(crate::gui::pages::page_empty(
             crate::Page::Screen,
             icons::SCREEN,
             "No session is being played",
             Some(&rule),
-            Some(
-                kit::v_flex()
-                    .gap(S)
-                    .child(steps)
-                    .children(waits.map(kit::secondary_text)),
-            ),
+            kit::v_flex()
+                .gap(S)
+                .child(steps)
+                .children(waits.map(kit::secondary_text)),
         ))
         .children(fault.map(|fault| {
             div()
@@ -1452,7 +1525,7 @@ fn grid(
     let grid_width = width.max(px(screen::MIN_GRID_WIDTH));
     // `render` brought the mode up to date with this grid and room.
     let arranging = root.pages.screen.mode.last().arranging();
-    let row_height = row_height(root, window).px();
+    let row_height = fit_rows(root, Some(&shown.grid), window).px();
     let gap = f32::from(L);
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();

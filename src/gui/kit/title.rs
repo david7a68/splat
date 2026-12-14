@@ -20,6 +20,39 @@ pub fn page_header(
     page_header_with(title, context, actions)
 }
 
+/// A manual disk read belongs at the end of the page title. Keep the button private
+/// so a form or a menu cannot put the same action somewhere else.
+pub struct Reload(super::Button);
+
+impl Reload {
+    pub fn new(
+        id: &'static str,
+        hint: &'static str,
+        blocked: Option<impl Into<SharedString>>,
+        action: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        Self(
+            super::Button::quiet(id, "Reload from disk")
+                .icon(crate::gui::icons::REFRESH)
+                .hint(hint)
+                .blocked(blocked)
+                .on_click(action),
+        )
+    }
+}
+
+pub fn with_reload(
+    title: impl Into<SharedString>,
+    context: Option<SharedString>,
+    mut actions: Vec<AnyElement>,
+    reload: Option<Reload>,
+) -> Div {
+    if let Some(Reload(button)) = reload {
+        actions.push(button.into_any_element());
+    }
+    page_header(title, context, actions)
+}
+
 /// `page_header` with a context that is an element (a `kit::status`: its icon, word and colour).
 pub fn page_header_with(
     title: impl Into<SharedString>,

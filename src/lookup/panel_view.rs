@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 #[path = "search_words.rs"]
 pub(crate) mod search_words;
+use search_words::SearchState;
 
 /// One result row as the panel lists it.
 pub struct ResultRow {
@@ -24,6 +25,39 @@ pub struct ResultRow {
     pub to: Option<super::card::Destination>,
     /// An arrow key made it the highlighted row: the keyboard is on it.
     pub active: bool,
+}
+
+/// A row number has meaning only in the list the DM saw.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Results {
+    made: u64,
+    pub count: usize,
+}
+
+impl Results {
+    /// Click or Enter moves focus only if the row still belongs to this list.
+    pub fn open(self, lookup: &mut Lookup, row: usize) -> bool {
+        if !self.preview(lookup, row) {
+            return false;
+        }
+        lookup.arrowed = false;
+        lookup.close_results();
+        true
+    }
+
+    /// Arrow keys preview a result without closing the list.
+    pub fn preview(self, lookup: &mut Lookup, row: usize) -> bool {
+        if self != lookup.results() || row >= self.count {
+            return false;
+        }
+        let Some(index) = lookup.index.clone() else {
+            return false;
+        };
+        lookup.preview_result(&index, lookup.hits()[row]);
+        lookup.arrowed = true;
+        lookup.remember_result(row);
+        true
+    }
 }
 
 /// What the reader part of the panel shows now.
@@ -94,25 +128,18 @@ impl Lookup {
     pub fn refresh_matches(&mut self) -> String {
         let query = self.query.trim().to_lowercase();
         if let Some(index) = self.index.clone()
-            && self
-                .matches
-                .as_ref()
-                .is_none_or(|found| found.query != query)
+            && matches!(self.query.state, SearchState::Idle)
         {
             if !query.is_empty()
                 && index.items.len() + self.written.len() > crate::body_search::INLINE_LIMIT
                 && let Some(ctx) = &self.search_context
             {
-                if self.query.pending.is_none() {
-                    self.matches = None;
-                    let words = query.clone();
-                    let written = self.written.clone();
-                    self.query.pending = Some(search_words::Pending {
-                        generation: index.generation(),
-                        answer: ctx.background(move || written.find(&index, &words)),
-                        open_best: false,
-                    });
-                }
+                let words = query.clone();
+                let written = self.written.clone();
+                self.query.state = SearchState::Pending {
+                    generation: index.generation(),
+                    answer: ctx.background(move || written.find(&index, &words)),
+                };
             } else {
                 self.keep_matches(query.clone(), self.written.find(&index, &query));
             }
@@ -123,40 +150,31 @@ impl Lookup {
     /// Pending hits are positions in one reading of both the index and
     /// the written notes. Preserve the user's choice when either changes.
     pub(super) fn restart_search(&mut self) {
-        let Some(previous) = self.query.pending.take() else {
-            return;
-        };
-        self.refresh_matches();
-        if let Some(job) = &mut self.query.pending {
-            job.open_best = previous.open_best;
-        } else if previous.open_best && self.matches.is_some() {
-            self.open_best();
+        let pending = self.search_pending();
+        self.query.state = SearchState::Idle;
+        if pending {
+            self.refresh_matches();
         }
     }
 
     pub(super) fn finish_search(&mut self) {
-        let Some(job) = &self.query.pending else {
+        let SearchState::Pending { generation, answer } = &self.query.state else {
             return;
         };
         if self
             .index
             .as_ref()
-            .is_none_or(|index| index.generation() != job.generation)
+            .is_none_or(|index| index.generation() != *generation)
         {
             self.restart_search();
             return;
         }
-        let answer = match job.answer.try_recv() {
+        let answer = match answer.try_recv() {
             Ok(hits) => hits,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => (Vec::new(), false),
         };
-        let open_best = job.open_best;
-        self.query.pending = None;
         self.keep_matches(self.query.trim().to_lowercase(), answer);
-        if open_best {
-            self.open_best();
-        }
     }
 
     fn keep_matches(&mut self, query: String, (hits, new_name): (Vec<Hit>, bool)) {
@@ -198,7 +216,7 @@ impl Lookup {
             || self
                 .highlight
                 .is_some_and(|row| row >= rows_shown(hits.len(), false));
-        self.matches = Some(Matches {
+        self.query.state = SearchState::Ready(Matches {
             made: super::next_made(),
             query: query.clone(),
             terms: crate::matching::search_terms(&query, false),
@@ -207,6 +225,7 @@ impl Lookup {
             new_name,
         });
         self.arrowed = false;
+        self.open_requested_match();
     }
 
     /// Save the address only once, when the DM or a new search opens a row.
@@ -233,7 +252,7 @@ impl Lookup {
     }
 
     fn hits(&self) -> &[Hit] {
-        self.matches.as_ref().map_or(&[], |found| &found.hits)
+        self.query.matches().map_or(&[], |found| &found.hits)
     }
 
     /// How many matches the words found.
@@ -243,7 +262,7 @@ impl Lookup {
 
     /// The text search has not yet returned, even if the previous result list was closed.
     pub fn search_pending(&self) -> bool {
-        self.query.pending.is_some()
+        matches!(self.query.state, SearchState::Pending { .. })
     }
 
     /// The result list shows, including a completed search with no matches.
@@ -305,7 +324,7 @@ impl Lookup {
         if row >= self.result_count() {
             return None;
         }
-        let found = self.matches.as_ref()?;
+        let found = self.query.matches()?;
         let hit = *found.hits.get(row)?;
         let line = found
             .lines
@@ -398,45 +417,17 @@ impl Lookup {
         }
     }
 
-    /// A press on a result row (`keep_open`: the field has the keyboard, as after an arrow key).
-    pub fn choose_result(&mut self, row: usize, keep_open: bool) {
-        let Some(hit) = self.hits().get(row).copied() else {
-            return;
-        };
-        let Some(index) = self.index.clone() else {
-            return;
-        };
-        self.arrowed = false;
-        // A result preview belongs to the search. Only leaving that search
-        // puts its last result on Back’s trail.
-        self.preview_result(&index, hit);
-        if !keep_open {
-            self.close_results();
-        }
-        self.remember_result(row);
-    }
-
     /// The row an arrow key or a press chose.
     pub fn highlighted(&self) -> Option<usize> {
         self.highlight
     }
 
-    /// An arrow key reached row `row` (the result list's keys, `kit::Keys`): its match opens and
-    /// the list stays open.
-    pub fn arrow_to(&mut self, row: usize) {
-        if row < self.result_count() {
-            self.choose_result(row, true);
-            self.arrowed = true;
+    /// Keys and actions belong to the same list, including its expansion state.
+    pub fn results(&self) -> Results {
+        Results {
+            made: self.query.matches().map_or(0, |found| found.made),
+            count: self.result_count(),
         }
-    }
-
-    /// What the result list was made from: the matches (new words make new ones) and how many
-    /// rows it shows. The list's keys keep their index while it is the same.
-    pub fn results_made(&self) -> (u64, usize) {
-        (
-            self.matches.as_ref().map_or(0, |found| found.made),
-            self.result_count(),
-        )
     }
 
     /// Row `row`'s match, as the list's keys know it.
@@ -457,14 +448,6 @@ impl Lookup {
             }),
             _ => None,
         }
-    }
-
-    /// Back dismisses a link choice before leaving its source.
-    pub fn can_step(&self, step: Step) -> bool {
-        if !self.reader.link_choices().is_empty() {
-            return step == Step::Back;
-        }
-        self.trail.peek(step).is_some()
     }
 
     /// Back or Forward.
@@ -523,7 +506,7 @@ impl Lookup {
     /// The answer `refresh_matches` worked out for the words now; none before it did.
     pub fn new_name(&self) -> Option<String> {
         self.campaign.as_ref()?;
-        let found = self.matches.as_ref()?;
+        let found = self.query.matches()?;
         (found.new_name && found.query == self.query.trim().to_lowercase())
             .then(|| typed_name(&self.query))
     }
@@ -533,7 +516,7 @@ impl Lookup {
         self.campaign.is_some()
             && self.index.is_some()
             && self.query.trim().is_empty()
-            && self.current.is_none()
+            && self.showing() == Showing::Nothing
             && !self.held.is_held()
     }
 
@@ -564,8 +547,11 @@ impl Lookup {
         }
     }
 
-    /// `Generate NPC`, or `Again` on its card: a new NPC from the campaign's tables.
+    /// Generate a new NPC only while the slot is still free.
     pub fn generate(&mut self) {
+        if !self.offers_generate() {
+            return;
+        }
         let (Some(index), Some(campaign)) = (&self.index, &self.campaign) else {
             return;
         };
@@ -578,11 +564,7 @@ impl Lookup {
                     sources: tables.sources,
                     problems: tables.problems,
                 };
-                if self.generated_on_screen() {
-                    self.held.reroll_all(card);
-                } else {
-                    self.held.hold(card);
-                }
+                self.held.hold(card);
                 self.show_now(Landing::Card);
                 self.create_error = None;
             }
@@ -606,10 +588,15 @@ impl Lookup {
         self.held.edit_attribute(at, words);
     }
 
-    /// One part of the held NPC rolled again from the campaign's tables; the others stay.
-    pub fn reroll_generated(&mut self, part: crate::npc_generator::Part) {
-        if let Some(index) = &self.index {
-            self.create_error = self.held.reroll(part, index.npc_tables()).err();
+    /// A reroll cannot become a new card if a search finishes between draw and click.
+    pub fn reroll_generated(&mut self, action: crate::npc_generator::Reroll) {
+        if self.generated_on_screen()
+            && let Some(index) = &self.index
+        {
+            self.create_error = self.held.reroll(action, index.npc_tables()).err();
+            if self.create_error.is_none() {
+                self.show_now(Landing::Card);
+            }
         }
     }
 
@@ -631,7 +618,7 @@ impl Lookup {
 
     /// The held NPC's card is the view.
     pub fn generated_on_screen(&self) -> bool {
-        self.held.is_held() && self.generated_shown
+        self.showing() == Showing::Generated
     }
 
     /// The tables the generator rolled from, and those it could not use.

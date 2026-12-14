@@ -589,13 +589,13 @@ fn drawn_editor(
         None => editor,
     };
     let editor = editor.search_in(&find, !in_panel);
-    let editor = if !in_panel
-        && !handle.is_source(cx)
-        && let Some(items) = previews(root)
-    {
+    let editor = if !in_panel && let Some(items) = previews(root) {
         let targets = Arc::clone(&items.targets);
         editor
-            .previews(kit::markdown::Previews::new(revision, items.rows.clone()))
+            .previews(
+                kit::markdown::Previews::new(revision, items.rows.clone())
+                    .after_header(items.body_start),
+            )
             .on_destination(kit::on_edit(
                 cx,
                 |root, to: &crate::lookup::card::Destination| {
@@ -661,9 +661,15 @@ pub(crate) fn follow_link(
 }
 
 /// Source below the draft. No change to the draft.
-pub(super) fn toggle_note_source(root: &mut SplatRoot, window: &mut Window, cx: &mut App) {
-    if root.pages.sessions.note.page_visible
-        && let Some(editor) = page_editor(root)
+pub(super) fn toggle_note_source(
+    root: &mut SplatRoot,
+    view: NoteView,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if (view == NoteView::Panel && root.app.sessions.notes_open
+        || view == NoteView::Page && root.pages.sessions.note.page_visible)
+        && let Some(editor) = handle(root, view)
     {
         root.app.sessions.gv_cancel_note_jump();
         editor.focus(window, cx);
@@ -674,6 +680,7 @@ pub(super) fn toggle_note_source(root: &mut SplatRoot, window: &mut Window, cx: 
 /// Convert the session's preview data to GPUI strings once per change. The
 /// link target belongs to the file shown at preparation time, even after a rename.
 struct PreviewRows {
+    body_start: usize,
     rows: Revised<Arc<[kit::markdown::Preview]>>,
     targets: Arc<HashMap<crate::lookup::NoteFile, EmbedFrom>>,
 }
@@ -687,32 +694,40 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     Some(kept.get_or(items.revision(), || {
         use kit::markdown::PreviewContent as Show;
         let mut targets = HashMap::new();
+        let mut body_start = 0;
         let rows = items
             .iter()
-            .map(|item| kit::markdown::Preview {
-                range: item.range.clone(),
-                content: match &item.content {
-                    PreviewContent::Hidden => Show::Hidden,
-                    PreviewContent::EmptySection => Show::EmptySection,
-                    PreviewContent::Summary(line) => Show::Summary(line.clone().into()),
-                    PreviewContent::Warning(line) => Show::Warning(line.clone().into()),
-                    PreviewContent::Embed {
-                        file,
-                        label,
-                        words,
-                        from,
-                    } => {
-                        targets.insert(file.clone(), from.clone());
-                        Show::Embed {
-                            file: file.clone(),
-                            label: label.clone().into(),
-                            words: words.clone().into(),
+            .filter_map(|item| {
+                Some(kit::markdown::Preview {
+                    range: item.range.clone(),
+                    content: match &item.content {
+                        PreviewContent::Header => {
+                            body_start = item.range.end;
+                            return None;
                         }
-                    }
-                },
+                        PreviewContent::Hidden => Show::Hidden,
+                        PreviewContent::EmptySection => Show::EmptySection,
+                        PreviewContent::Summary(line) => Show::Summary(line.clone().into()),
+                        PreviewContent::Warning(line) => Show::Warning(line.clone().into()),
+                        PreviewContent::Embed {
+                            file,
+                            label,
+                            words,
+                            from,
+                        } => {
+                            targets.insert(file.clone(), from.clone());
+                            Show::Embed {
+                                file: file.clone(),
+                                label: label.clone().into(),
+                                words: words.clone().into(),
+                            }
+                        }
+                    },
+                })
             })
             .collect();
         PreviewRows {
+            body_start,
             rows: Revised::new(rows),
             targets: Arc::new(targets),
         }
@@ -840,10 +855,10 @@ fn with_comparison(
             .child(tools)
     } else {
         column
-            .child(tools)
             .children(versions)
             .children((shown && !beside).then(kit::rule))
             .child(draft)
+            .child(tools)
     }
     .into_any_element()
 }

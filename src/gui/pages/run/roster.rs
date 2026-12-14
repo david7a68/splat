@@ -7,7 +7,7 @@ use super::measure;
 use super::on_run;
 use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::Time;
-use crate::encounter_run::rolling::RowChoice;
+use crate::encounter_run::rolling::{RowAction, RowMenu, ShownRow};
 use crate::encounter_run::view::{self, RowColumns};
 use crate::encounter_run::{Command, Condition, Participant, Phase, Run};
 use crate::gui::kit::WithTooltip;
@@ -166,15 +166,6 @@ struct Line {
     used: f32,
 }
 
-/// One row's fitted layout.
-#[derive(Clone, Debug)]
-pub(super) struct RowPlan {
-    line: Line,
-    height: f32,
-    line_y: f32,
-    beside: bool,
-}
-
 /// The whole roster's fit for one frame: its scale, columns, each row's layout (in order), and
 /// whether it is longer than its room.
 #[derive(Clone)]
@@ -182,7 +173,11 @@ pub(super) struct Plan {
     pub(super) scale: RunScale,
     columns: RowColumns,
     aiming: bool,
-    rows: Vec<RowPlan>,
+    // Geometry belongs to the whole list. Adding words to a row cannot change its height.
+    height: f32,
+    line_y: f32,
+    beside: bool,
+    rows: Vec<Line>,
     /// The list's room, as the scale was chosen for it.
     pub(super) room: f32,
     /// Too tall even at its tightest: it scrolls, with the line that says what is out of view.
@@ -192,14 +187,15 @@ pub(super) struct Plan {
 impl Plan {
     /// Each row's top and bottom in the list, with its participant.
     pub(super) fn spans(&self, order: &[usize]) -> Vec<(f32, f32, usize)> {
-        let mut top = 0.0;
         order
             .iter()
-            .zip(&self.rows)
-            .map(|(&index, row)| {
-                let span = (top, top + row.height, index);
-                top += row.height;
-                span
+            .enumerate()
+            .map(|(at, &index)| {
+                (
+                    at as f32 * self.height,
+                    (at + 1) as f32 * self.height,
+                    index,
+                )
             })
             .collect()
     }
@@ -374,7 +370,7 @@ pub(super) fn plan(
     live_plan(run, order, width, room, lent, window)
 }
 
-/// The roster and its labels share one set of edges. The width decides where all
+/// The roster and its labels share one set of edges. The available room decides where all
 /// conditions go. A change of HP, an attack or a result cannot move the next target.
 fn live_plan(
     run: &Run,
@@ -386,7 +382,10 @@ fn live_plan(
 ) -> Plan {
     let count = order.len().max(1) as f32;
     let wide = width >= 760.0;
-    let beside = width >= 560.0;
+    // A narrow roster that needs ten or more rows shares a compact state
+    // column when the two-line rows would scroll.
+    let crowded = width < 560.0 && count >= 10.0 && 52.0 * count > room + lent;
+    let beside = width >= 560.0 || crowded;
     let floor = if !beside {
         52.0
     } else if wide {
@@ -415,7 +414,9 @@ fn live_plan(
         130.0
     };
     let free = width - name_left - ac_width - temp_width - hp_width;
-    let name_width = if beside {
+    let name_width = if crowded {
+        (free - 88.0).max(72.0)
+    } else if beside {
         // Keep a condition, its duration and the remaining count visible.
         // Only an actual name or tag can borrow the last 20 px of that room.
         let need = order
@@ -470,40 +471,30 @@ fn live_plan(
         0.0
     };
     let height = ((room.min(available - reserve) - 2.0) / count).clamp(floor, pitch);
-    let rows: Vec<_> = order
+    let rows = order
         .iter()
         .map(|&index| {
-            let line = fit_line(
+            fit_line(
                 run,
                 index,
                 scale,
                 &columns,
                 window,
                 beside && height >= 52.0,
-            );
-            // On a crowded narrow roster keep the second line only on rows
-            // that use it. Shrinking names would make the copies harder to tell apart.
-            let compact = !beside
-                && floor * count > available
-                && line.parts.is_empty()
-                && row_result(run, index).is_none();
-            let height = if compact { 28.0 } else { height };
-            RowPlan {
-                line,
-                beside,
-                height,
-                line_y: if beside || compact {
-                    height / 2.0
-                } else {
-                    (height - 24.0) / 2.0
-                },
-            }
+            )
         })
         .collect();
-    let overflow = rows.iter().map(|row| row.height).sum::<f32>() > room;
+    let overflow = height * order.len() as f32 > room;
     Plan {
         scale,
         columns,
+        height,
+        line_y: if beside {
+            height / 2.0
+        } else {
+            (height - 24.0) / 2.0
+        },
+        beside,
         aiming: order.iter().any(|&index| run.row_chance(index).is_some()),
         rows,
         room,
@@ -527,7 +518,14 @@ pub(super) fn labels(plan: &Plan, count: usize) -> gpui::Div {
         .border_color(colors().hairline)
         .child(div().w(px(26.0)))
         .child(label(c.name_left - 26.0, "INIT".into()))
-        .child(label(c.name_width, format!("PARTICIPANTS · {count}")))
+        .child(label(
+            c.name_width,
+            if c.name_width < 128.0 {
+                format!("NAME · {count}")
+            } else {
+                format!("PARTICIPANTS · {count}")
+            },
+        ))
         .child(label(c.ac_width, "AC".into()))
         .child(
             label(c.temp_width, if plan.aiming { "HIT" } else { "PP" }.into())
@@ -540,7 +538,15 @@ pub(super) fn labels(plan: &Plan, count: usize) -> gpui::Div {
         )
         .child(label(c.hp_width, "HP".into()))
         .when(c.state_width > 0., |row| {
-            row.child(label(c.state_width, "CONDITIONS".into()))
+            row.child(label(
+                c.state_width,
+                if c.state_width < 100.0 {
+                    "STATES"
+                } else {
+                    "CONDITIONS"
+                }
+                .into(),
+            ))
         })
 }
 
@@ -904,7 +910,7 @@ fn line_width(window: &Window, parts: &[Part], ty: Type, size: Pixels) -> f32 {
 /// The decision and total appear while a save awaits its damage roll. The full
 /// damage or defence result takes their place once it is known.
 fn row_result(run: &Run, index: usize) -> Option<String> {
-    if run.live_initiative == Some(index) && Run::invalid_total(&run.total_text(index)) {
+    if run.inline_initiative(index).is_some() && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
     if run.row_chance(index).is_some() {
@@ -1118,6 +1124,7 @@ fn fit_line(
 /// The row's second line, drawn: each part in its colour, a press where it has one.
 fn second_line(
     p: &Participant,
+    shown: ShownRow,
     line: &Line,
     scale: RunScale,
     live: bool,
@@ -1186,8 +1193,7 @@ fn second_line(
                         let Some(run) = root.app.encounters.run_mut() else {
                             return;
                         };
-                        let Some(index) = run.state.participants.iter().position(|p| p.key == key)
-                        else {
+                        let Some(index) = shown.resolve(run) else {
                             return;
                         };
                         match act.clone() {
@@ -1386,9 +1392,9 @@ pub(super) fn row(
     } else {
         c.participant.absent
     };
-    let height = px(layout.height);
+    let height = px(plan.height);
     let name_line = px(26.0);
-    let line_top = px(layout.line_y) - name_line / 2.0;
+    let line_top = px(plan.line_y) - name_line / 2.0;
     let initiative_words = p
         .initiative
         .map_or_else(|| "—".to_owned(), |n| n.to_string());
@@ -1398,20 +1404,16 @@ pub(super) fn row(
         TurnMark::None => None,
     };
     let initiative_width = px(columns.initiative_right - 6.0) - theme::XS;
-    let editing = live && run.live_initiative == Some(index);
+    let editor = run.inline_initiative(index).filter(|_| live);
+    let editing = editor.is_some();
     // The initiative, with the turn mark under it (beside it in narrow columns), or a field
     // while the DM changes it.
-    let initiative: AnyElement = if editing {
+    let initiative: AnyElement = if let Some(editor) = editor {
+        use view::InitiativeEvent;
+
         let text = run.total_text(index);
         let name = format!("Initiative for {}", p.name);
         let focus = run.focus_field == Some(index);
-        // A rejected total stays editable across a focus change. Escape cancels it.
-        let close = move |root: &mut SplatRoot, cancel: bool, cx: &mut Context<SplatRoot>| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.leave_total(index, cancel);
-            }
-            cx.notify();
-        };
         // The field keeps the column's place, so the name after it does not move; it stays
         // inside the column, clear of the side's mark, and is tight, so a whole total shows.
         div()
@@ -1439,22 +1441,19 @@ pub(super) fn row(
                         .tight()
                         .focus_selected(focus)
                         .on_change(kit::on_edit(cx, move |root, words: &str| {
-                            if let Some(run) = root.app.encounters.run_mut()
-                                && run.live_initiative == Some(index)
-                            {
-                                run.edit_total(index, words);
+                            if let Some(run) = root.app.encounters.run_mut() {
+                                editor.handle(run, InitiativeEvent::Edit(words));
                             }
                         }))
-                        .on_enter(super::plain(cx, move |root, _, cx| {
-                            if let Some(run) = root.app.encounters.run_mut()
-                                && run.live_initiative == Some(index)
-                            {
-                                run.submit_total(index);
-                            }
-                            cx.notify();
+                        .on_enter(super::on_run_plain(cx, move |run| {
+                            editor.handle(run, InitiativeEvent::Submit)
                         }))
-                        .on_escape(super::plain(cx, move |root, _, cx| close(root, true, cx)))
-                        .on_blur(super::plain(cx, move |root, _, cx| close(root, false, cx))),
+                        .on_escape(super::on_run_plain(cx, move |run| {
+                            editor.handle(run, InitiativeEvent::Cancel)
+                        }))
+                        .on_blur(super::on_run_plain(cx, move |run| {
+                            editor.handle(run, InitiativeEvent::Blur)
+                        })),
                     ),
             )
             .into_any_element()
@@ -1527,22 +1526,24 @@ pub(super) fn row(
             column.into_any_element()
         }
     };
-    let picture = px(columns.picture.min(layout.height - 4.0).max(16.0));
+    let picture = px(columns.picture.min(plan.height - 4.0).max(16.0));
     let art = run.row_art(&root.ctx, p);
     // The name with its tag (`shown_name`), as the plan measured it.
     let shown = p.shown_name();
-    let visible = crate::design::turn_heading::whole_words_name_by(
+    let visible = measure::fit_name_at(
+        window,
+        Type::Name,
+        px(scale.name),
         &shown,
-        columns.name_width - 8.,
-        |words| {
-            f32::from(measure::width_at(
-                window,
-                Type::Name,
-                Some(px(scale.name)),
-                words,
-            ))
-        },
+        px(columns.name_width) - theme::S,
     );
+    let name_color = if live && current {
+        c.turn.current
+    } else if selected {
+        c.accent
+    } else {
+        text
+    };
     let name = div()
         .w(px(columns.name_width))
         .flex_none()
@@ -1550,20 +1551,10 @@ pub(super) fn row(
         .flex()
         .items_center()
         .child(kit::target(
-            div()
+            kit::text::one_line(Type::Name, name_color, visible)
                 .w_full()
-                .ty(Type::Name)
                 .text_size(px(scale.name))
-                .line_height(px(scale.name * 1.25))
-                .text_color(if live && current {
-                    c.turn.current
-                } else if selected {
-                    c.accent
-                } else {
-                    text
-                })
-                .truncate()
-                .child(visible),
+                .line_height(px(scale.name * 1.25)),
             format!("Name of {shown}"),
         ));
     let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
@@ -1673,47 +1664,54 @@ pub(super) fn row(
     let condition_line = px(24.0);
     let second_room = px(columns.temp_right + columns.bar_inset - columns.name_left);
     let second_top = line_top + name_line;
-    let state_top = if !layout.beside {
+    let state_top = if !plan.beside {
         second_top
-    } else if layout.line.badge_below {
+    } else if layout.badge_below {
         line_top - px(12.0)
     } else {
         line_top
     };
-    let has_line = !layout.line.parts.is_empty();
+    let has_line = !layout.parts.is_empty();
     let second = has_line.then(|| {
         div()
             .absolute()
-            .left(px(if layout.beside {
+            .left(px(if plan.beside {
                 columns.hp_right
             } else {
                 columns.name_left
             }))
             .top(state_top)
-            .w(if layout.beside {
+            .w(if plan.beside {
                 px(columns.state_width)
             } else {
                 second_room
             })
-            .child(second_line(p, &layout.line, scale, live, cx))
+            .child(second_line(
+                p,
+                run.shown_row(index),
+                layout,
+                scale,
+                live,
+                cx,
+            ))
     });
     // A result shares the column or line under the name. Keep its full words on hover.
     let detail = run
         .row_badge_detail(index)
         .filter(|_| !editing || !Run::invalid_total(&run.total_text(index)));
     let badge = row_result(run, index).map(|badge| {
-        let stack = layout.line.badge_below && has_line;
+        let stack = layout.badge_below && has_line;
         let after = if stack || !has_line {
             px(0.)
         } else {
-            px(layout.line.used) + theme::S
+            px(layout.used) + theme::S
         };
-        let start = if layout.beside {
+        let start = if plan.beside {
             px(columns.hp_right)
         } else {
             px(columns.name_left)
         };
-        let room = (if layout.beside {
+        let room = (if plan.beside {
             px(columns.state_width)
         } else {
             second_room
@@ -1752,7 +1750,7 @@ pub(super) fn row(
             .absolute()
             .top(if stack {
                 state_top + condition_line
-            } else if layout.beside {
+            } else if plan.beside {
                 line_top
             } else {
                 second_top
@@ -1844,10 +1842,6 @@ pub(super) fn row(
                 let Some(index) = run.state.participants.iter().position(|p| p.key == key) else {
                     return;
                 };
-                // A click on a row may leave focus in the field.
-                if let Some(other) = run.live_initiative.filter(|row| *row != index) {
-                    run.leave_total(other, false);
-                }
                 let modifiers = event.modifiers();
                 run.row_click(
                     index,
@@ -1869,17 +1863,11 @@ pub(super) fn row(
             },
         ));
         let menu_id = row_menu_id(&p.key);
-        let sections = run.row_menu_sections(index);
-        let asking = run
-            .asking
-            .as_ref()
-            .filter(|asking| asking.row == index)
-            .cloned();
         let opener = menu_id.clone();
         let row = row.on_mouse_down(MouseButton::Right, move |_, window, cx| {
             kit::menu::open_popup(opener.clone(), window, cx);
         });
-        let menu = row_menu(&menu_id, p, index, sections, asking, window, cx);
+        let menu = row_menu(&menu_id, run, index, window, cx);
         let row = kit::target(row.aria_selected(selected), p.name.clone());
         return kit::v_flex()
             .w_full()
@@ -1919,25 +1907,23 @@ pub(super) fn row_menu_id(key: &str) -> ElementId {
 
 fn row_menu(
     id: &ElementId,
-    p: &Participant,
+    run: &Run,
     index: usize,
-    sections: Vec<(String, Vec<(String, RowChoice)>)>,
-    asking: Option<crate::encounter_run::rolling::Asking>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     if !kit::menu::is_open(id, window, cx) {
         return None;
     }
+    let p = &run.state.participants[index];
+    let shown = run.shown_row(index);
     let key = p.key.as_str();
     // Each choice is known by the row's key and its words; the kit closes the menu as it acts.
-    let choice = |at: String, words: String, choice: RowChoice, cx: &mut Context<SplatRoot>| {
-        let spoken = matches!(
-            choice,
-            RowChoice::Spend(_) | RowChoice::Recharge(_) | RowChoice::Refill(_)
-        )
-        .then(|| format!("{} · {words}", p.shown_name()));
-        let act = on_run(cx, move |run| run.row_choice(index, choice.clone()));
+    let choice = |at: String, words: String, choice: RowAction, cx: &mut Context<SplatRoot>| {
+        let spoken = choice
+            .counter()
+            .then(|| format!("{} · {words}", p.shown_name()));
+        let act = on_run(cx, move |run| choice.press(run));
         let item = kit::MenuItem::keyed(at, words);
         let item = if let Some(name) = spoken {
             item.accessible_name(name)
@@ -1947,92 +1933,89 @@ fn row_menu(
         item.on_click(move |event, window, cx| act(event, window, cx))
     };
     let mut menu = kit::LayerMenu::new(id.clone());
-    if let Some(asking) = asking {
-        menu = menu.top(
-            div()
-                .px(theme::S)
-                .py(theme::XS)
-                .max_w(px(320.0))
-                .child(kit::body_text(asking.question.clone())),
-        );
-        for (at, (words, _)) in asking.choices.iter().enumerate() {
-            menu = menu.item(choice(
-                format!("{key}:{words}"),
-                words.clone(),
-                RowChoice::Damage(at),
-                cx,
-            ));
-        }
-        menu = menu.item(choice(
-            format!("{key}:Cancel"),
-            "Cancel".into(),
-            RowChoice::Cancel,
-            cx,
-        ));
-    } else {
-        for (heading, items) in sections {
-            for (at, (words, row_choice)) in items.into_iter().enumerate() {
-                let item = choice(format!("{key}:{heading}:{words}"), words, row_choice, cx);
-                menu = menu.item(if at == 0 {
-                    item.heading_before(heading.clone())
-                } else {
-                    item
-                });
+    match run.row_menu(index) {
+        RowMenu::Question(question, choices) => {
+            menu = menu.top(
+                div()
+                    .px(theme::S)
+                    .py(theme::XS)
+                    .max_w(px(320.0))
+                    .child(kit::body_text(question)),
+            );
+            for (words, action) in choices {
+                menu = menu.item(choice(format!("{key}:{words}"), words, action, cx));
             }
         }
-        let (presence, hint) = view::presence_action(p.present);
-        let present = p.present;
-        let for_row = |act: fn(&mut Run, usize), cx: &mut Context<SplatRoot>| {
-            let key = key.to_owned();
-            on_run(cx, move |run| {
-                if let Some(index) = run.state.participants.iter().position(|p| p.key == key) {
-                    run.select(index);
-                    run.focus_amount = false;
-                    act(run, index);
+        RowMenu::Sections(sections) => {
+            for (heading, items) in sections {
+                for (at, (words, row_choice)) in items.into_iter().enumerate() {
+                    let item = choice(format!("{key}:{heading}:{words}"), words, row_choice, cx);
+                    menu = menu.item(if at == 0 {
+                        item.heading_before(heading.clone())
+                    } else {
+                        item
+                    });
                 }
-            })
-        };
-        menu = menu
-            .item(
-                kit::MenuItem::new("Conditions")
-                    .heading_before(p.shown_name())
-                    .key("C")
-                    .on_click(for_row(|run, _| run.open_conditions_tab(), cx)),
-            )
-            .item(kit::MenuItem::new("Correct").on_click(for_row(
-                |run, index| {
-                    run.panel = crate::encounter_run::Panel::Record;
-                    run.close_lookup = true;
-                    run.focus_field = Some(index);
-                },
-                cx,
-            )))
-            .item(kit::MenuItem::new("Tag").on_click(for_row(
-                |run, _| {
-                    run.panel = crate::encounter_run::Panel::Record;
-                    run.close_lookup = true;
-                    run.focus_tag = true;
-                },
-                cx,
-            )))
-            .item(
-                kit::MenuItem::new(if p.concentrates() {
-                    "Clear concentration"
-                } else {
-                    "Mark concentration"
+            }
+            let (presence, hint) = view::presence_action(p.present);
+            let present = p.present;
+            let concentrating = p.concentrates();
+            let for_row = |act: fn(&mut Run, usize), cx: &mut Context<SplatRoot>| {
+                on_run(cx, move |run| {
+                    if let Some(index) = shown.resolve(run) {
+                        run.select(index);
+                        run.focus_amount = false;
+                        act(run, index);
+                    }
                 })
-                .key("Shift+C")
-                .on_click(super::on_command(
+            };
+            menu = menu
+                .item(
+                    kit::MenuItem::new("Conditions")
+                        .heading_before(p.shown_name())
+                        .key("C")
+                        .on_click(for_row(|run, _| run.open_conditions_tab(), cx)),
+                )
+                .item(kit::MenuItem::new("Correct").on_click(for_row(
+                    |run, index| {
+                        run.panel = crate::encounter_run::Panel::Record;
+                        run.close_lookup = true;
+                        run.focus_field = Some(index);
+                    },
                     cx,
-                    Command::Concentration(index, !p.concentrates()),
-                )),
-            )
-            .item(
-                kit::MenuItem::new(presence)
-                    .key("Shift+A")
-                    .detail(hint)
-                    .on_click(super::on_command(cx, Command::Presence(index, !present))),
-            );
+                )))
+                .item(kit::MenuItem::new("Tag").on_click(for_row(
+                    |run, _| {
+                        run.panel = crate::encounter_run::Panel::Record;
+                        run.close_lookup = true;
+                        run.focus_tag = true;
+                    },
+                    cx,
+                )))
+                .item(
+                    kit::MenuItem::new(if concentrating {
+                        "Clear concentration"
+                    } else {
+                        "Mark concentration"
+                    })
+                    .key("Shift+C")
+                    .on_click(on_run(cx, move |run| {
+                        if let Some(index) = shown.resolve(run) {
+                            run.run_command(Command::Concentration(index, !concentrating));
+                        }
+                    })),
+                )
+                .item(
+                    kit::MenuItem::new(presence)
+                        .key("Shift+A")
+                        .detail(hint)
+                        .on_click(on_run(cx, move |run| {
+                            if let Some(index) = shown.resolve(run) {
+                                run.run_command(Command::Presence(index, !present));
+                            }
+                        })),
+                );
+        }
     }
     Some(menu.into_any_element())
 }

@@ -346,7 +346,18 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     assert!(content.reconcile.pending.is_none());
 
     let mut drafts = splat_content::recovery::Drafts::new(Some(active.id));
-    content.choose_change("a", false);
+    let Some(view::Review::List { rows: current, .. }) = content.review() else {
+        panic!("the new check is ready");
+    };
+    content.toggle_change(&rows, 0);
+    content.toggle_change(&current, 1);
+    assert!(
+        content.reconcile.declined.is_empty(),
+        "only current, available rows can change"
+    );
+    content.toggle_change(&current, 0);
+    finished(&mut content, Checked::review(Err("Check failed".into())));
+    assert!(content.review().is_none() && content.review_detail().is_none());
     content.recover(&mut drafts);
     drafts.restart();
     let mut reopened = CampaignContent::default();
@@ -363,7 +374,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         panic!("the check is ready");
     };
     assert!(rows.rows[0].chosen && !rows.rows[1].chosen);
-    reopened.choose_change("a", true);
+    reopened.toggle_change(&rows, 1);
     reopened.recover(&mut drafts);
     assert!(drafts.is_empty());
 }
@@ -381,6 +392,17 @@ fn loaded_page(active: &Campaign) -> CampaignContent {
     }
 }
 
+#[cfg(test)]
+fn repair_key(content: &CampaignContent, path: &str) -> crate::design::text_draft::DraftKey {
+    content
+        .repairs
+        .iter()
+        .find(|row| row.path == path)
+        .unwrap()
+        .draft
+        .key()
+}
+
 #[test]
 fn recovered_choices_and_repairs_keep_their_own_files() {
     let (temp, active) = temp_campaign(campaign);
@@ -396,8 +418,14 @@ fn recovered_choices_and_repairs_keep_their_own_files() {
     let module = content.saved_selections[0].package.id.unwrap();
     content.toggle_package(active.id, module, false);
     let repair = crate::library::note_text("First", "rule", None);
-    content.edit_repair(&active, first, &repair);
-    content.edit_repair(&active, second, "unfinished");
+    let stale = repair_key(&content, first);
+    content.edit_repair(stale.draft(), &repair);
+    content.edit_repair(repair_key(&content, second).draft(), "unfinished");
+    content.discard_repair(stale);
+    assert!(
+        repair_discards(&content, active.id).is_empty(),
+        "an older Discard cannot drop new words"
+    );
     content.recover(&mut drafts);
     drafts.restart();
 
@@ -429,7 +457,7 @@ fn recovered_choices_and_repairs_keep_their_own_files() {
         fs::read_to_string(temp.path().join(first)).unwrap(),
         outside
     );
-    reopened.discard_repair(&active, first);
+    reopened.discard_repair(repair_key(&reopened, first));
     reopened.discard_choices();
     reopened.recover(&mut drafts);
     assert!(
@@ -443,7 +471,7 @@ fn recovered_choices_and_repairs_keep_their_own_files() {
     assert_eq!(again.repairs.len(), 1);
     assert_eq!(again.repairs[0].path, second);
     assert_eq!(again.repairs[0].draft.as_str(), "unfinished");
-    again.discard_repair(&active, second);
+    again.discard_repair(repair_key(&again, second));
     again.recover(&mut drafts);
     assert!(drafts.is_empty());
 }
@@ -456,6 +484,9 @@ fn recovered_choices_and_repairs_keep_their_own_files() {
 #[test]
 fn a_broken_note_blocks_only_what_it_requires() {
     let (temp, active) = temp_campaign(campaign);
+    // Registration fills in campaign metadata. Finish it before taking any file baseline.
+    let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+    campaigns.open_for_test(&active);
     fs::create_dir_all(temp.path().join("Notes")).unwrap();
     let page = || {
         let mut content = loaded_page(&active);
@@ -552,7 +583,6 @@ fn a_broken_note_blocks_only_what_it_requires() {
     let manifest = temp.path().join("Campaign.md");
     let before = fs::read(&manifest).unwrap();
     let mut content = page();
-    let campaigns = Campaigns::at(temp.path().join("settings.json"));
     content.snapshot.as_mut().unwrap().document.selections.push(
         crate::content_workspace::PackageSelection::all(Some("Gone".into()), Uuid::new_v4()),
     );
@@ -568,10 +598,20 @@ fn a_broken_note_blocks_only_what_it_requires() {
     // A fresh read after a successful repair must retain other pending work,
     // including the original bytes of a repair another program is editing.
     let mut pending = page();
-    pending.edit_repair(&active, "Notes/Plain.md", "draft in another editor");
+    pending.edit_repair(
+        repair_key(&pending, "Notes/Plain.md").draft(),
+        "draft in another editor",
+    );
     let corrected = crate::library::note_text("Broken", "rule", None);
-    pending.edit_repair(&active, "Notes/Broken.md", &corrected);
-    pending.save_repair(&StateContext::new(), &campaigns, &active, "Notes/Broken.md");
+    let stale = repair_key(&pending, "Notes/Broken.md");
+    pending.edit_repair(stale.draft(), &corrected);
+    pending.save_repair(&StateContext::new(), &campaigns, stale);
+    assert!(!pending.loading(), "an older Save cannot write new words");
+    pending.save_repair(
+        &StateContext::new(),
+        &campaigns,
+        repair_key(&pending, "Notes/Broken.md"),
+    );
     assert_eq!(
         fs::read_to_string(temp.path().join("Notes/Broken.md")).unwrap(),
         corrected
@@ -641,6 +681,35 @@ fn a_broken_note_blocks_only_what_it_requires() {
     );
     let (_, bar, _) = load();
     assert_eq!(bar.repair.as_deref(), Some("Fix Notes/Ledger.md first."));
+
+    // Link and folder writes the same file as Packages. The next Save keeps
+    // that folder, the pending choices and an unrelated repair.
+    fs::remove_file(temp.path().join("Notes/Ledger.md")).unwrap();
+    let folder = splat::content::formats::patch_model(
+        std::str::from_utf8(&before).unwrap(),
+        &[("splat_group_folder", Some("New groups".into()))],
+    )
+    .unwrap();
+    fs::write(&manifest, folder).unwrap();
+    pending.refresh_destination(temp.path());
+    let ctx = StateContext::new();
+    pending.prepare(&ctx, &campaigns, None);
+    pending.wait_for_packages();
+    pending.prepare(&ctx, &campaigns, None);
+    assert!(pending.selections_changed());
+    pending.save_now();
+    let saved = CampaignDocument::load(&active).unwrap();
+    assert!(saved.text.contains("New groups"));
+    assert!(
+        saved.selections.is_empty(),
+        "folder changes must not invalidate pending choices"
+    );
+    assert!(
+        pending
+            .repairs
+            .iter()
+            .any(|r| r.draft.as_str() == "draft in another editor")
+    );
 }
 
 #[test]
@@ -941,14 +1010,7 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
                 let _ = self.content.prepare(&self.ctx, &self.campaigns, None);
                 let _ = self.content.save_bar();
             }
-            if let Some(module) = self.content.found_package.take() {
-                let result = self.campaigns.restore_module(module);
-                self.content.package_restored(result);
-            }
-            if let Some(id) = self.content.forget_package.take() {
-                let result = self.campaigns.unregister_module(id);
-                self.content.package_restored(result);
-            }
+            let _ = self.content.apply_package_change(&mut self.campaigns);
             if std::mem::take(&mut self.content.choices_written) {
                 self.refreshed += 1;
             }
@@ -1310,6 +1372,29 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
         page.undo("Undo recover Watch in packages/watch-b/")
             .is_some()
     );
+    // Another page changes the folder between the press and the write.
+    page.press_undo("Undo recover Watch in packages/watch-b/");
+    let seen = page.campaigns.registered_module(watch.id).unwrap().clone();
+    let replacement = Module {
+        path: packages.join("watch-c"),
+        ..seen.clone()
+    };
+    fs::rename(&seen.path, &replacement.path).unwrap();
+    page.campaigns
+        .restore_module(replacement.clone(), Some(&seen))
+        .unwrap();
+    let _ = page.content.apply_package_change(&mut page.campaigns);
+    assert_eq!(
+        page.campaigns.registered_module(watch.id),
+        Some(&replacement),
+        "a delayed recovery Undo cannot replace the new folder"
+    );
+    page.frame();
+    assert!(
+        page.undo("Undo recover Watch in packages/watch-b/")
+            .is_none(),
+        "the old folder no longer offers Undo"
+    );
 }
 
 /// AD1: `Undo package removal` goes when the file's package choices changed after it.
@@ -1578,7 +1663,8 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     assert!(content.review_detail().is_some(), "B's proposals are B's");
     content.forget_discards_of_other_campaigns(Some(&first));
     assert!(
-        content.reconcile.proposals.is_empty() && content.review_detail().is_none(),
+        !matches!(content.reconcile.latest, LastCheck::Changes(_))
+            && content.review_detail().is_none(),
         "back in A, B's proposals show while A's own check runs"
     );
     assert!(content.check_due(first.id));
@@ -1589,7 +1675,8 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         Some(first.id),
     );
     assert!(
-        content.reconcile.proposals.is_empty() && content.review_detail().is_none(),
+        !matches!(content.reconcile.latest, LastCheck::Changes(_))
+            && content.review_detail().is_none(),
         "A shows B's proposals after its own check failed"
     );
     // R13: an Apply's report is its campaign's. It stays while A is open (its own reload keeps

@@ -1,6 +1,5 @@
 //! The Library's forms, in the reader's place: New entry (`Library::new_entry`) and Manage
 //! packages (`Library::package_form`); and the unregister confirmation (`unregister_dialog`).
-use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
@@ -59,7 +58,11 @@ pub(super) fn active(
     Some(div().pl(S).child(form).into_any_element())
 }
 
-pub(super) const NEW_ENTRY: &str = "NewLibraryEntry";
+pub(super) fn owns_save(root: &SplatRoot) -> bool {
+    root.pages
+        .save
+        .in_form(super::super::save::Single::NewEntry)
+}
 
 /// The New entry form.
 fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -71,34 +74,33 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         return div().into_any_element();
     };
     let blocker = root.app.library.edit_blocker();
-    let reason = blocker
-        .clone()
-        .or_else(|| view.creation.reason().map(str::to_owned));
+    let destination = match blocker.as_ref() {
+        Some(reason) => Err(reason.clone()),
+        None => view
+            .creation
+            .destination("Choose a destination first.")
+            .map(|(_, relative, destination)| format!("{destination}/{relative}")),
+    };
     let focus_name = root.app.library.take_focus_new_name();
     let folder = folder_field(root, &view.folder, window, cx);
     let create = kit::Button::primary("library-create-entry", "Create entry")
-        .key_when("Ctrl+S", root.pages.save.form() == Some(NEW_ENTRY))
-        .blocked(reason.clone())
+        .key_when("Ctrl+S", owns_save(root))
         .on_click(kit::clicked(cx, |root| {
             let app = &mut root.app;
             app.library.create_entry(&app.campaigns);
         }));
-    let cancel_label = if root.app.library.entry_draft() {
-        if view.name.trim().is_empty() {
-            "Discard new entry".to_owned()
-        } else {
-            format!("Discard “{}”", view.name.trim())
-        }
-    } else {
-        "Cancel".to_owned()
-    };
-    let cancel = kit::Button::quiet("library-new-cancel", cancel_label)
+    let dismiss = view.dismiss;
+    let cancel = kit::Button::quiet("library-new-cancel", dismiss.label())
         .line_start()
-        .on_click(kit::clicked(cx, |root| {
-            root.app.library.discard_new_entry(&root.app.campaigns);
+        .on_click(kit::clicked(cx, move |root| {
+            root.app
+                .library
+                .discard_new_entry(&dismiss, &root.app.campaigns);
         }));
     kit::v_flex()
-        .key_context(super::super::save::scope(NEW_ENTRY))
+        .key_context(super::super::save::scope(
+            super::super::save::Single::NewEntry,
+        ))
         .w_full()
         .max_w(FORM_WIDTH)
         .child(kit::heading(kit::Heading::Panel("New entry"), true))
@@ -169,7 +171,6 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
             )
             .pb(XS),
         )
-        .children(reason.map(kit::help))
         .when(blocker.is_some(), |form| {
             form.child(
                 kit::Button::quiet("library-return-to-editor", "Return to editor")
@@ -177,13 +178,7 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
                     .on_click(kit::clicked(cx, |root| root.app.library.refocus_draft())),
             )
         })
-        .children(view.creation.preview().map(|(_, relative, destination)| {
-            let words = format!("Will create {destination}/{relative}");
-            kit::text::path_line(Type::Small, colors().muted, words.clone())
-                .id("library-new-preview")
-                .with_tooltip(words)
-        }))
-        .child(kit::button::form_actions(cancel, create).pt(L))
+        .child(kit::button::create_actions(cancel, create, destination))
         .into_any_element()
 }
 
@@ -563,9 +558,9 @@ fn package_form(
     if view.registered.is_empty() {
         form = form.child(kit::text(Type::Body, c.muted, "None yet."));
     }
-    for (id, name, path) in &view.registered {
-        let id = *id;
-        let name: SharedString = name.clone().into();
+    for module in view.registered {
+        let id = module.id;
+        let name: SharedString = module.name.clone().into();
         form = form
             .child(
                 kit::h_flex()
@@ -576,7 +571,7 @@ fn package_form(
                             .flex_1()
                             .min_w_0()
                             .child(kit::text(Type::Strong, c.text, name.clone()))
-                            .child(kit::secondary_text(path.clone())),
+                            .child(kit::secondary_text(module.path.display().to_string())),
                     )
                     .child(
                         kit::Button::quiet(
@@ -587,7 +582,7 @@ fn package_form(
                         .blocked(view.unregister_blocked.clone())
                         .on_click(kit::clicked(cx, move |root| {
                             let app = &mut root.app;
-                            app.library.ask_unregister(id, &mut app.campaigns);
+                            app.library.ask_unregister(&module, &mut app.campaigns);
                         })),
                     ),
             )
@@ -615,28 +610,29 @@ pub(super) fn unregister_dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let view = root.app.library.unregister_view()?;
+    let question = view.question;
     Some(
         kit::Dialog::new("library-unregister", view.title)
             .child(kit::body_text(view.words))
-            .children(view.users.map(kit::body_text))
+            .child(kit::body_text(view.reason))
             .child(kit::help(view.folder))
             .destructive(
                 kit::Button::destructive("library-unregister-confirm", "Unregister").on_click(
-                    kit::clicked(cx, |root| {
+                    kit::clicked(cx, move |root| {
                         let app = &mut root.app;
-                        app.library.confirm_unregister(&mut app.campaigns);
+                        app.library.confirm_unregister(question, &mut app.campaigns);
                     }),
                 ),
             )
             .action(
                 kit::Button::secondary("library-unregister-keep", "Keep the package").on_click(
-                    kit::clicked(cx, |root| {
-                        root.app.library.keep_package();
+                    kit::clicked(cx, move |root| {
+                        root.app.library.keep_package(question);
                     }),
                 ),
             )
-            .on_escape(super::act(cx, |root, _, cx| {
-                root.app.library.keep_package();
+            .on_escape(super::act(cx, move |root, _, cx| {
+                root.app.library.keep_package(question);
                 cx.notify();
             }))
             .present(window, cx),

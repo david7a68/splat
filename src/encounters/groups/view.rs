@@ -15,11 +15,40 @@ pub enum GroupAt {
     Owned(usize),
 }
 
-/// Whose Changes a form edits: a roster row by its key, or a group's member by its place.
+/// A callback follows the member through reordering. If the group or member
+/// disappears, the row now in its place cannot receive the edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MemberTarget {
+    at: GroupAt,
+    id: Uuid,
+}
+
+impl MemberTarget {
+    fn new(at: GroupAt, member: &MemberDraft) -> Self {
+        Self {
+            at,
+            id: member.id.0,
+        }
+    }
+
+    pub fn group(self) -> GroupAt {
+        self.at
+    }
+
+    fn index(self, group: &GroupDraft) -> Option<usize> {
+        group
+            .setup
+            .members
+            .iter()
+            .position(|member| member.id.0 == self.id)
+    }
+}
+
+/// Whose Changes a form edits, independent of the row's position.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ChangesOf {
     Row(String),
-    Member(GroupAt, usize),
+    Member(MemberTarget),
 }
 
 /// How a change row's number changes, as its drop-down offers it.
@@ -359,12 +388,12 @@ pub struct GroupFields {
 
 /// One member of a group.
 pub struct MemberRow {
+    pub target: MemberTarget,
     pub index: usize,
     /// Its number among the group's rows, unread rows counted.
     pub number: usize,
     pub name: String,
-    pub detail: String,
-    pub hp_missing: bool,
+    pub parts: Vec<(String, crate::design::Color, bool)>,
     pub count: u64,
     pub missing: bool,
     pub first: bool,
@@ -625,14 +654,14 @@ impl Encounters {
                     .map(|(index, group)| (GroupAt::Owned(index), group))
             }));
         for (at, group) in groups {
-            for (i, member) in group.setup.members.iter().enumerate() {
+            for member in &group.setup.members {
                 let key = member_key(member);
                 if pending(&key) {
                     let name = entry_of(snapshot, &member.creature).map_or_else(
                         || group.name(),
                         |entry| shown_name(&member.overrides, entry.name.clone()),
                     );
-                    return Some((ChangesOf::Member(at, i), key, name));
+                    return Some((ChangesOf::Member(MemberTarget::new(at, member)), key, name));
                 }
             }
         }
@@ -680,7 +709,10 @@ impl Encounters {
     /// group's own draft, including while Undo holds a removed group.
     pub fn loot_watch(&self, changes: Option<&ChangesOf>) -> super::super::results_key::KeyWatch {
         match changes {
-            Some(ChangesOf::Member(at, _)) => self.group_at(*at).map(GroupDraft::results_watch),
+            Some(ChangesOf::Member(target)) => self
+                .group_at(target.at)
+                .filter(|group| target.index(group).is_some())
+                .map(GroupDraft::results_watch),
             Some(ChangesOf::Row(_)) | None => self.draft.as_ref().map(|d| d.results_key.watch()),
         }
         .unwrap_or_default()
@@ -714,6 +746,14 @@ impl Encounters {
 
     pub fn has_open_form(&self) -> bool {
         self.expanded.is_some()
+    }
+
+    /// A held row must not move a namesake after the editor changes drafts.
+    pub fn row_owner(&self, of: &ChangesOf) -> Option<Uuid> {
+        match of {
+            ChangesOf::Row(_) => Some(self.draft.as_ref()?.results_key.id()),
+            ChangesOf::Member(target) => Some(self.group_at(target.at)?.results_key()),
+        }
     }
 
     fn group_at(&self, at: GroupAt) -> Option<&GroupDraft> {
@@ -791,7 +831,7 @@ impl Encounters {
                     member_row(
                         draft,
                         snapshot,
-                        (index, total),
+                        (at, index, total),
                         member,
                         &side,
                         &unread,
@@ -926,8 +966,8 @@ impl Encounters {
         }
     }
 
-    /// A member's change from its row, in any group draft (`member_act` for the open one).
-    pub fn member_act_at(&mut self, at: GroupAt, act: MemberAct) {
+    /// A member's change from its row, in any group draft.
+    pub fn member_act(&mut self, target: MemberTarget, act: MemberAct) {
         let Encounters {
             snapshot,
             group_draft,
@@ -938,24 +978,26 @@ impl Encounters {
         let Some(snapshot) = snapshot.as_ref() else {
             return;
         };
-        let group = match at {
+        let group = match target.at {
             GroupAt::Open => group_draft.as_mut(),
             GroupAt::Owned(index) => draft.as_mut().and_then(|draft| draft.groups.get_mut(index)),
         };
         let Some(group) = group else {
             return;
         };
-        let total = group.setup.members.len();
+        let Some(index) = target.index(group) else {
+            return;
+        };
         match act {
-            MemberAct::Up(index) if index > 0 && index < total => {
-                group.setup.members.swap(index, index - 1);
-                self.row_focus = Some(member_key(&group.setup.members[index - 1]));
+            MemberAct::Move(movement) => {
+                let Some(to) = movement.apply(&mut group.setup.members, index, |row, onto| {
+                    MemberTarget::new(target.at, row) == *onto
+                }) else {
+                    return;
+                };
+                self.row_focus = Some(member_key(&group.setup.members[to]));
             }
-            MemberAct::Down(index) if index + 1 < total => {
-                group.setup.members.swap(index, index + 1);
-                self.row_focus = Some(member_key(&group.setup.members[index + 1]));
-            }
-            MemberAct::Duplicate(index) if index < total => {
+            MemberAct::Duplicate => {
                 let mut member = group.setup.members[index].clone();
                 let Some(entry) = entry_of(snapshot, &member.creature) else {
                     return;
@@ -976,27 +1018,26 @@ impl Encounters {
                 });
                 group.setup.members.insert(index + 1, member);
             }
-            MemberAct::Remove(index) if index < total => {
+            MemberAct::Remove => {
                 // Only the removed member's own form closes: a form is keyed by its member.
                 if expanded.as_deref() == Some(member_key(&group.setup.members[index]).as_str()) {
                     *expanded = None;
                 }
                 remove_member(group, index, snapshot);
             }
-            MemberAct::Count(index, count) if index < total => {
+            MemberAct::Count(count) => {
                 group.setup.members[index].count = count.clamp(1, MAX_COUNT);
             }
-            _ => return,
         }
         group.members_saved = None;
         group.touch();
     }
 
     /// A member's Edit (or `Replace…`): its form opens, or closes when open.
-    pub fn toggle_member(&mut self, at: GroupAt, index: usize) {
+    pub fn toggle_member(&mut self, target: MemberTarget) {
         let Some(key) = self
-            .group_at(at)
-            .and_then(|group| group.setup.members.get(index))
+            .group_at(target.at)
+            .and_then(|group| group.setup.members.get(target.index(group)?))
             .map(member_key)
         else {
             return;
@@ -1010,7 +1051,7 @@ impl Encounters {
         match of {
             ChangesOf::Row(key) => {
                 let draft = self.draft.as_ref()?;
-                let slot = draft.setup.roster.iter().find(|slot| slot.key == *key)?;
+                let slot = &draft.setup.roster[draft.slot_index(key)?];
                 let entry = entry_of(snapshot, slot.creature.as_ref()?)?;
                 let sides: Vec<String> = draft
                     .setup
@@ -1027,9 +1068,9 @@ impl Encounters {
                     Some(&sides),
                 ))
             }
-            ChangesOf::Member(at, index) => {
-                let group = self.group_at(*at)?;
-                let member = group.setup.members.get(*index)?;
+            ChangesOf::Member(target) => {
+                let group = self.group_at(target.at)?;
+                let member = &group.setup.members[target.index(group)?];
                 let entry = entry_of(snapshot, &member.creature)?;
                 Some(changes_form(
                     &member_key(member),
@@ -1058,21 +1099,21 @@ impl Encounters {
                 let Some(draft) = draft.as_mut() else {
                     return;
                 };
-                if let Some(slot) = draft.setup.roster.iter_mut().find(|slot| slot.key == *key) {
-                    apply_change(&mut slot.overrides, edit);
+                if let Some(index) = draft.slot_index(key) {
+                    apply_change(&mut draft.setup.roster[index].overrides, edit);
+                    draft.keep_sides();
                 }
-                draft.keep_sides();
             }
-            ChangesOf::Member(at, index) => {
-                let group = match at {
+            ChangesOf::Member(target) => {
+                let group = match target.at {
                     GroupAt::Open => group_draft.as_mut(),
-                    GroupAt::Owned(owned) => draft
-                        .as_mut()
-                        .and_then(|draft| draft.groups.get_mut(*owned)),
+                    GroupAt::Owned(owned) => {
+                        draft.as_mut().and_then(|draft| draft.groups.get_mut(owned))
+                    }
                 };
                 if let Some(group) = group
-                    && let Some(member) = group.setup.members.get_mut(*index)
-                    && apply_change(&mut member.overrides, edit)
+                    && let Some(index) = target.index(group)
+                    && apply_change(&mut group.setup.members[index].overrides, edit)
                 {
                     group.touch();
                 }
@@ -1087,7 +1128,7 @@ impl Encounters {
 
     /// `Use` in a missing member's replacement picker: the member takes `creature`, with a
     /// result whose Undo gives its creature back.
-    pub fn replace_member(&mut self, at: GroupAt, index: usize, creature: Uuid) {
+    pub fn replace_member(&mut self, target: MemberTarget, creature: Uuid) {
         let Encounters {
             snapshot,
             group_draft,
@@ -1098,16 +1139,17 @@ impl Encounters {
         let Some(snapshot) = snapshot.as_ref() else {
             return;
         };
-        let group = match at {
+        let group = match target.at {
             GroupAt::Open => group_draft.as_mut(),
             GroupAt::Owned(owned) => draft.as_mut().and_then(|draft| draft.groups.get_mut(owned)),
         };
         let Some(group) = group else {
             return;
         };
-        let Some(member) = group.setup.members.get_mut(index) else {
+        let Some(index) = target.index(group) else {
             return;
         };
+        let member = &mut group.setup.members[index];
         let reference = EntryRef::id(snapshot.stat_id(creature));
         let name = missing_member_name(None, member.creature.link.as_deref());
         let name = Overrides::parse(&member.overrides)
@@ -1134,7 +1176,7 @@ impl Encounters {
 fn member_row(
     draft: &GroupDraft,
     snapshot: &Snapshot,
-    (index, total): (usize, usize),
+    (at, index, total): (GroupAt, usize, usize),
     member: &MemberDraft,
     side: &str,
     unread: &[splat::content::list_formats::UnreadGroupMember],
@@ -1179,16 +1221,20 @@ fn member_row(
                     )
                 },
             );
+            detail = super::super::roster_detail(&detail);
+            if let Some(source) = &creature.source {
+                detail.push_str(&format!(" · {source}"));
+            }
             if member.overrides.contains_key("name") {
                 detail.push_str(&format!(" · as {}", entry.name));
             }
-            let role = overrides
-                .and_then(|values| values.side.as_deref())
-                .unwrap_or(side);
-            let role = crate::design::reader::human_label(role);
-            (format!("{role} · {detail}"), hp_missing)
+            (detail, hp_missing)
         })
         .unwrap_or_default();
+    let role = overrides
+        .and_then(|values| values.side.as_deref())
+        .unwrap_or(side);
+    let parts = super::super::model::participant_facts(role, &detail, hp_missing);
     let key = member_key(member);
     let open = expanded == Some(key.as_str());
     let change_word = entry
@@ -1261,11 +1307,11 @@ fn member_row(
         })
         .unwrap_or_default();
     MemberRow {
+        target: MemberTarget::new(at, member),
         index,
         number,
         name,
-        detail,
-        hp_missing,
+        parts,
         count: member.count,
         missing: entry.is_none(),
         first: index == 0,

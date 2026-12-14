@@ -32,11 +32,13 @@ pub(crate) struct Previews {
     revision: BodyRevision,
     items: Revised<Arc<[Preview]>>,
     input: Option<usize>,
+    pub(crate) body_start: usize,
 }
 
 impl PartialEq for Previews {
     fn eq(&self, other: &Self) -> bool {
         self.revision == other.revision
+            && self.body_start == other.body_start
             && self.items.revision() == other.items.revision()
             // A quiet frame compares two offsets. Moving to another block
             // changes the parse only when it opens or closes a prompt.
@@ -50,7 +52,15 @@ impl Previews {
             revision,
             items,
             input: None,
+            body_start: 0,
         }
+    }
+
+    /// The host already shows a matching template header. Keep its source
+    /// bytes addressable while both editor modes start at the body.
+    pub(crate) fn after_header(mut self, start: usize) -> Self {
+        self.body_start = start;
+        self
     }
 
     pub(super) fn with_input(mut self, start: Option<usize>, len: usize) -> Self {

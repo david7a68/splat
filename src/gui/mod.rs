@@ -400,20 +400,9 @@ impl SplatRoot {
 
     /// Whether the window may close now.
     pub fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.request_close(false, window, cx)
-    }
-
-    /// Both normal close and a confirmed discard wait for an active Apply. A second
-    /// close request while waiting leaves the first decision in place.
-    fn request_close(
-        &mut self,
-        discard: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
         if self.app.campaign_content.applying() {
-            if !matches!(self.app.close_state, CloseState::AfterApply { .. }) {
-                self.app.close_state = CloseState::AfterApply { discard };
+            if !matches!(self.app.close_state, CloseState::AfterApply(_)) {
+                self.app.close_state = CloseState::AfterApply(None);
             }
             kit::menu::close_open_popup(window, cx);
             // A stopped worker can drop its channel without requesting a frame.
@@ -422,10 +411,6 @@ impl SplatRoot {
             return false;
         }
         let app = &mut self.app;
-        if discard {
-            app.recovery.discard_failed_writes(&app.unsaved_items());
-            return true;
-        }
         app.sessions.flush();
         app.world_page.reader.texts().save_pending();
         crate::timeline::checks::settle_length(&mut app.timeline, None);
@@ -434,10 +419,11 @@ impl SplatRoot {
         self.checkpoint();
         let app = &mut self.app;
         if !app.unsaved_items().is_empty() {
-            if app.close_state != CloseState::Prompt {
+            if !app.close_state.prompting() {
                 self.close_saved.clear();
+                app.close_state =
+                    CloseState::Prompt(crate::design::memo::Revised::new(()).revision());
             }
-            app.close_state = CloseState::Prompt;
             // The prompt is the one layer: an open menu or the Keys panel (drawn above dialogs)
             // closes, so nothing covers it.
             kit::menu::close_open_popup(window, cx);
@@ -537,10 +523,7 @@ impl SplatRoot {
         app.add_tracker_act_to_timeline();
         // A pressed dice number: the run rolls it, or it is a preview.
         app.route_rolls(ctx);
-        let preview = app
-            .number_preview
-            .as_ref()
-            .map(|(_, roll)| roll.detail.as_str());
+        let preview = app.number_preview().map(|roll| roll.detail.as_str());
         let live = app
             .encounters
             .run()
@@ -554,20 +537,20 @@ impl SplatRoot {
         // After the routing above, which can change what a reader shows.
         pages::end_heading_asks(self);
         let Self { app, ctx, .. } = self;
-        if let CloseState::AfterApply { discard } = app.close_state {
+        if matches!(app.close_state, CloseState::AfterApply(_)) {
             if app.campaign_content.applying() {
                 ctx.request_repaint();
-            } else {
+            } else if !applied {
+                // Stay at the result, including partial writes and worker failures.
                 app.close_state = CloseState::Open;
-                if !applied {
-                    // Stay at the result, including partial writes and worker failures.
-                    app.page = Page::Campaign;
-                    app.set_campaign_tab(CampaignTab::Packages);
-                    cx.notify();
-                } else if self.request_close(discard, window, cx) {
-                    window.remove_window();
-                    return;
-                }
+                app.page = Page::Campaign;
+                app.set_campaign_tab(CampaignTab::Packages);
+                cx.notify();
+            } else if crate::recovery::CloseReview::finish_wait(app)
+                || self.should_close(window, cx)
+            {
+                window.remove_window();
+                return;
             }
         }
         self.poll_drafts();
@@ -1035,7 +1018,7 @@ impl SplatRoot {
                 icons::CAMPAIGN,
                 title,
                 Some(then),
-                Some(action),
+                action,
             ))
             .into_any_element()
     }
@@ -1063,14 +1046,21 @@ impl SplatRoot {
                 _ => SettingsTab::Recording,
             };
         }));
-        let body = match self.app.settings_tab {
-            // Each tab is a pane, whose body scrolls (`kit::Pane`).
-            SettingsTab::Recording => pages::settings::render_recording(self, window, cx),
-            SettingsTab::Account => pages::settings::render_account(self, window, cx),
+        let (body, reload) = match self.app.settings_tab {
+            SettingsTab::Recording => (pages::settings::render_recording(self, window, cx), None),
+            SettingsTab::Account => (
+                pages::settings::render_account(self, window, cx),
+                pages::settings::campaign_list::reload(self, cx),
+            ),
         };
         kit::tabs::scope(v_flex(), "settings-tabs")
             .size_full()
-            .child(kit::page_header("Settings", None, Vec::new()))
+            .child(kit::title::with_reload(
+                "Settings",
+                None,
+                Vec::new(),
+                reload,
+            ))
             .child(tabs)
             .child(kit::rule())
             .child(div().flex_1().min_h_0().child(body))
@@ -1152,10 +1142,13 @@ impl SplatRoot {
                 _ => CampaignTab::Link,
             });
         }));
-        let body = match self.app.campaign_tab() {
+        let (body, reload) = match self.app.campaign_tab() {
             CampaignTab::Packages => pages::campaigns::render_packages(self, window, cx),
-            CampaignTab::RunSettings => pages::campaigns::render_run_settings(self, window, cx),
-            CampaignTab::Link => pages::campaigns::render_link(self, window, cx),
+            CampaignTab::RunSettings => (
+                pages::campaigns::render_run_settings(self, window, cx),
+                None,
+            ),
+            CampaignTab::Link => (pages::campaigns::render_link(self, window, cx), None),
         };
         // Preparing Packages refreshes its counts after an edit or a load.
         let mut actions = vec![entries.into_any_element()];
@@ -1165,7 +1158,7 @@ impl SplatRoot {
         }
         kit::tabs::scope(v_flex(), "campaign-tabs")
             .size_full()
-            .child(kit::page_header("Campaign", None, actions))
+            .child(kit::title::with_reload("Campaign", None, actions, reload))
             .child(tabs)
             .child(kit::gap(theme::XS))
             .child(div().flex_1().min_h_0().child(body))
@@ -1197,8 +1190,7 @@ impl Render for SplatRoot {
         pages::screen::begin_results(self);
         let c = colors();
         let panels_inert = self.app.window_dialog_open();
-        // Bands above the page: the run strip on any other page while a run is open; the party
-        // bar on the Session page.
+        // Read the Session party bar before the header draws its Show party action.
         let strip = pages::run::strip_height(self)
             .map(|height| pages::run::render_strip(self, height, window, cx));
         let party_bar = pages::party::render_bar(self, window, cx);
@@ -1231,7 +1223,6 @@ impl Render for SplatRoot {
                 .h_full()
                 .bg(c.page)
                 .children(strip)
-                .children(party_bar)
                 .child(flex_row().flex_1().min_h_0().child(page).children(
                     side.zip(side_column).map(|(side, column)| {
                         column.render(
@@ -1246,6 +1237,8 @@ impl Render for SplatRoot {
                         )
                     }),
                 ))
+                // Starting play (including Record) must not shift the note or its controls.
+                .children(party_bar)
                 // The session banner sits at the bottom, so it never moves `Next turn` under a
                 // pointer parked on it (`Sessions::banner`).
                 .children(pages::screen::pin_footer(self, window, cx))
@@ -1261,8 +1254,8 @@ impl Render for SplatRoot {
                 .is_some()
                 .then(|| pages::library::render_copy_dialog(self, window, cx)),
             match self.app.close_state {
-                CloseState::AfterApply { .. } => Some(close::waiting(window, cx)),
-                CloseState::Prompt => Some(close::prompt(self, window, cx)),
+                CloseState::AfterApply(_) => Some(close::waiting(window, cx)),
+                CloseState::Prompt(_) => Some(close::prompt(self, window, cx)),
                 CloseState::Open => None,
             },
         ];
@@ -1372,6 +1365,14 @@ impl Render for SplatRoot {
             )
             // The DM screen's keys, wherever the keyboard is while it is shown.
             .on_key_down(cx.listener(pages::screen::key_down))
+            .when(self.app.page == Page::Screen, |root| {
+                let alt = window.modifiers().alt;
+                root.on_modifiers_changed(move |event, window, _| {
+                    if event.modifiers.alt != alt {
+                        window.refresh();
+                    }
+                })
+            })
             // A field without an Escape action can still yield focus to the page.
             // The next Escape can then close the panel.
             .on_key_down(cx.listener(|root, event, window, cx| {
@@ -1388,9 +1389,8 @@ impl Render for SplatRoot {
             }))
             // The run's letters while the keyboard is beside the run page (Lookup's entry).
             .on_key_down(pages::run::key_listener(cx, pages::run::KeySource::Beside))
-            // Ctrl+Z that no field, page or part took (`kit::undo_key`).
             .on_key_down(cx.listener(Self::undo_key))
-            .on_key_up(|event, window, cx| kit::undo_key::key_up(event, window, cx))
+            .capture_key_up(|event, window, cx| kit::undo_key::key_up(event, window, cx))
             .relative()
             .flex()
             .flex_row()

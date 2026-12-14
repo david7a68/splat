@@ -8,6 +8,7 @@ use super::{
 };
 use crate::design::Color;
 use crate::design::save_row::SaveWord;
+use crate::processing::settings::{RecordingDestination, SettingsLink};
 use crate::state_context::StateContext;
 use crate::{
     design::{
@@ -37,6 +38,35 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+
+/// The file and the read that supplied a template's Delete command.
+pub struct TemplateDelete {
+    path: PathBuf,
+    read: TemplateRead,
+    pub word: &'static str,
+}
+
+enum TemplateRead {
+    Draft(u64),
+    Listed(String),
+}
+
+impl TemplateDelete {
+    fn new(name: &str, path: &Path, read: TemplateRead) -> Self {
+        let built_in = super::BUILT_IN_TEMPLATES
+            .iter()
+            .any(|(other, _)| *other == name);
+        Self {
+            path: path.to_owned(),
+            read,
+            word: if built_in {
+                "Go back to built-in"
+            } else {
+                "Delete"
+            },
+        }
+    }
+}
 
 /// One look at the disk (`CHECK_DISK_EVERY`): its time on the frame clock and its count. A reader
 /// that kept what a look read knows a later look by its count, also at the same time (a test
@@ -107,24 +137,6 @@ crate::create_reasons! {
         Date => "Enter a valid date as YYYY-MM-DD.",
         TemplateGone => "The chosen template is gone from the folder. Choose another.",
     }
-}
-
-/// Why `form` cannot be made now, judged on its words and on the templates the page lists.
-fn form_reason(form: &Form, templates: &[Template]) -> Option<FormReason> {
-    if form.session_number().is_none() {
-        return Some(FormReason::Number);
-    }
-    // A date's order is how Splat tells an old session from tonight's.
-    if splat_content_ui::note_template::Date::parse(&form.date).is_none() {
-        return Some(FormReason::Date);
-    }
-    // A new session starts from a template the folder still holds.
-    (form.editing.is_none()
-        && !templates.is_empty()
-        && !templates
-            .iter()
-            .any(|template| template.name == form.template))
-    .then_some(FormReason::TemplateGone)
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -434,7 +446,7 @@ struct LastTime {
 
 /// Work the close prompt can take the DM back to. Only an existing note, template or
 /// session's details has a Save. Closing never creates a session, template or scene.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseWork {
     Form,
     NewTemplate,
@@ -467,9 +479,45 @@ struct Form {
     opened: [String; 4],
 }
 
+/// Preview and Save use the same checked fields, including the parsed session number.
+struct CheckedForm<'a> {
+    form: &'a Form,
+    number: u32,
+}
+
 impl Form {
-    fn session_number(&self) -> Option<u32> {
-        self.number.trim().parse().ok()
+    fn check(&self, templates: &[Template]) -> Result<CheckedForm<'_>, FormReason> {
+        let number = self.number.trim().parse().map_err(|_| FormReason::Number)?;
+        if splat_content_ui::note_template::Date::parse(&self.date).is_none() {
+            return Err(FormReason::Date);
+        }
+        if self.editing.is_none()
+            && !templates.is_empty()
+            && !templates
+                .iter()
+                .any(|template| template.name == self.template)
+        {
+            return Err(FormReason::TemplateGone);
+        }
+        Ok(CheckedForm { form: self, number })
+    }
+
+    fn creation(
+        &self,
+        templates: &[Template],
+        folder: Option<&Path>,
+    ) -> design::layout::Creation<String> {
+        use design::layout::Creation;
+        match self.check(templates) {
+            Err(reason) => Creation::Blocked(reason.words()),
+            Ok(checked) => {
+                Creation::Ready(folder.filter(|_| self.editing.is_none()).map(|folder| {
+                    let path = super::note_path(folder, checked.number, &self.title);
+                    let shown = path.strip_prefix(folder).unwrap_or(&path);
+                    shown.display().to_string()
+                }))
+            }
+        }
     }
 
     /// What the DM types or chooses in it: number, title, date and template.
@@ -725,6 +773,29 @@ struct TimedWords(design::memo::Revised<(bool, bool)>);
 impl Default for TimedWords {
     fn default() -> Self {
         Self(design::memo::Revised::new((false, false)))
+    }
+}
+
+/// A settings repair belongs to the failure that blocked processing.
+/// Neither a row nor a retry banner has to infer it from the message.
+enum ProcessBlock {
+    Recording(&'static str),
+    Settings(SettingsLink),
+}
+
+impl ProcessBlock {
+    fn words(&self) -> String {
+        match self {
+            Self::Recording(words) => (*words).to_owned(),
+            Self::Settings(link) => link.words().to_owned(),
+        }
+    }
+
+    fn settings_link(self) -> Option<SettingsLink> {
+        match self {
+            Self::Recording(_) => None,
+            Self::Settings(link) => Some(link),
+        }
     }
 }
 
@@ -1016,27 +1087,38 @@ pub struct SceneLog {
     pub session: Option<crate::world::SceneSession>,
 }
 
-/// `Delete this session?`: the session, and what points at it and stays, read at the press.
-#[derive(Clone, Debug, PartialEq)]
-pub struct DeleteAsk {
-    pub id: Uuid,
+/// A reversible deletion only needs a decision when a second file claims the same session.
+pub enum DeleteReason {
+    MultipleFiles,
+    Permanent,
+}
+
+/// The session, its files and what stays, read once at the press.
+pub struct SessionRemoval {
+    id: Uuid,
     pub label: String,
-    /// The paths and the version of each copy shown in this question.
-    pub paths: Vec<PathBuf>,
-    prints: Vec<Option<splat_campaign::file_batch::Print>>,
-    /// Its Timeline events with a fight's run (`event.run`), and its other events.
-    pub fights: usize,
-    pub events: usize,
-    pub recordings: usize,
-    /// Where the note goes, decided once at the press: the ask's words and the delete both
-    /// read it, so they cannot disagree.
+    files: Vec<(PathBuf, Option<splat_campaign::file_batch::Print>)>,
+    fights: usize,
+    events: usize,
+    recordings: usize,
     bin: splat_campaign::file_batch::trash::Bin,
 }
 
-impl DeleteAsk {
-    /// Whether the note goes to the Trash, with Undo (else it is deleted for good).
-    pub fn to_trash(&self) -> bool {
-        self.bin.is_trash()
+impl SessionRemoval {
+    /// A menu can see copies. Only a press can probe the disk for Trash support.
+    fn reason(
+        files: usize,
+        bin: Option<&splat_campaign::file_batch::trash::Bin>,
+    ) -> Option<DeleteReason> {
+        if bin.is_some_and(|bin| !bin.is_trash()) {
+            Some(DeleteReason::Permanent)
+        } else {
+            (files > 1).then_some(DeleteReason::MultipleFiles)
+        }
+    }
+
+    pub fn paths(&self) -> impl ExactSizeIterator<Item = &PathBuf> {
+        self.files.iter().map(|(path, _)| path)
     }
 
     /// What stays, in words: `Its 2 fights, 3 Timeline events and 1 recording stay.`
@@ -1127,10 +1209,9 @@ pub struct Sessions {
     /// How often the owner's note was looked for, which only a change may cause.
     #[cfg(any(test, feature = "test-support"))]
     removal_scans: usize,
-    /// The plan's scenes: the Scene field and the results of scene acts.
+    /// The plan's view and results last for one selection. Drafts follow their session.
     scenes: plan::Scenes,
-    /// Scene lines left in other sessions. Selecting one returns its words to the field.
-    other_scenes: BTreeMap<Uuid, String>,
+    scene_drafts: plan::SceneDrafts,
     /// The rewards record (F7): each `Add rewards` result by its note and fight.
     rewards: plan::Rewards,
     /// The note's plan as rows, built when the note, the content or the encounters change.
@@ -1242,7 +1323,7 @@ pub struct Sessions {
     /// The plan row that takes the keyboard in the next frame: the row a move or its Undo moved.
     plan_row_focus: Option<plan_order::RowId>,
     /// The session the delete dialog asks about, with what stays, as read at the press.
-    delete_ask: Option<DeleteAsk>,
+    deletion: design::removal::Removal<SessionRemoval, DeleteReason>,
     /// The words a draft's warning dropped, as their result (`Undo reload`, `Undo discard`).
     dropped: design::Results<kept::DraftFile, kept::Dropped>,
     /// A saved overwrite stays with its file across switches to another note or template.
@@ -1339,9 +1420,7 @@ pub struct Sessions {
     /// A modal is open over the app (the close prompt or the copy dialog, set by the frame
     /// logic). Ctrl+S waits for it, as every shortcut does.
     pub modal: bool,
-    pub wants_processing_settings: bool,
-    pub wants_processing_key: Option<crate::processing::settings::KeyTarget>,
-    pub wants_recording_input: bool,
+    pub wants_recording_settings: Option<RecordingDestination>,
     /// The DM asked to see the session this is about.
     pub wants_sessions_page: bool,
     pub wants_event: Option<String>,
@@ -1501,11 +1580,12 @@ const RECORDED_CONTEXT: &str = "the recorded session’s name, notes and events"
 
 fn recording_destination(settings: &ProcessingSettings, plan: processing::AudioPlan) -> String {
     let llm = processing_llm(settings);
+    let review = format!(
+        "{llm} receives the raw transcript, any saved clean transcript and {RECORDED_CONTEXT}."
+    );
     let audio = match plan {
         processing::AudioPlan::TranscriptOnly => {
-            return format!(
-                "The raw transcript, {RECORDED_CONTEXT} go to {llm}. The audio is not sent again."
-            );
+            return format!("{review} The audio is not sent again.");
         }
         processing::AudioPlan::Remaining { first, total } => {
             format!("The rest of the audio (parts {first} to {total})")
@@ -1522,7 +1602,7 @@ fn recording_destination(settings: &ProcessingSettings, plan: processing::AudioP
         String::new()
     };
     format!(
-        "{audio} goes to {} for a transcript.{prompt} The transcript, {RECORDED_CONTEXT} go to {llm} for cleaning and review.",
+        "{audio} goes to {} for a transcript.{prompt} {review}",
         processing::host(&config.speech_url)
     )
 }
@@ -2314,6 +2394,8 @@ impl Sessions {
         }
         if let Some(id) = self.draft.as_mut().and_then(|draft| draft.restored.take()) {
             self.refresh();
+            let missing = self.selected.filter(|old| self.gv_note_of(*old).is_none());
+            self.scene_drafts.recreated(missing, id);
             self.selected = Some(id);
             self.refresh_recordings();
         }
@@ -2656,7 +2738,7 @@ impl Sessions {
         self.link_updates = design::Results::new();
         self.note_changes.clear();
         self.scenes = plan::Scenes::default();
-        self.other_scenes.clear();
+        self.scene_drafts = plan::SceneDrafts::default();
         self.open_planned.clear();
         self.parked_forms_mut().clear();
         self.other_template = None;
@@ -3032,11 +3114,8 @@ impl Sessions {
         }
         // The plan's scene results are the session's: another session ends them.
         if self.selected != session {
-            if let Some((id, words)) = self.scene_line() {
-                self.other_scenes.insert(id, words.to_owned());
-            }
+            self.scene_drafts.select(session);
             self.scenes = plan::Scenes::default();
-            self.resume_scene(session);
             self.end_plan_mark(kept::PlanKind::SceneAdded);
             self.end_plan_mark(kept::PlanKind::SceneRemoved);
         }
@@ -3246,9 +3325,7 @@ impl Sessions {
     }
 
     pub fn agenda_open(&self) -> bool {
-        self.agenda != Agenda::Closed
-            && !self.gv_locked()
-            && (self.panel_available() || self.gv_editing_details())
+        self.agenda != Agenda::Closed && (self.panel_available() || self.gv_editing_details())
     }
 
     pub fn toggle_agenda(&mut self) {
@@ -4301,17 +4378,6 @@ impl Sessions {
         }
     }
 
-    fn scene_line(&self) -> Option<(Uuid, &str)> {
-        let words = self.scenes.field.as_ref()?.words.as_str();
-        (!words.is_empty()).then_some((self.selected?, words))
-    }
-
-    fn resume_scene(&mut self, session: Option<Uuid>) {
-        if let Some(words) = session.and_then(|id| self.other_scenes.remove(&id)) {
-            self.scenes.field.get_or_insert_default().words = words;
-        }
-    }
-
     /// Restore the form as it opened, including the details Save checks against
     /// the file. Each explicit action clears only its own entry on the next pass.
     pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
@@ -4344,8 +4410,7 @@ impl Sessions {
                     self.agenda = Agenda::Open;
                 }
             }
-            self.other_scenes = others;
-            self.resume_scene(self.selected);
+            self.scene_drafts.restore(others, self.selected);
         }
         if let Some(name) = drafts.restore::<String>(draft_key::SESSION_TEMPLATE) {
             self.new_template = Some(name);
@@ -4376,12 +4441,7 @@ impl Sessions {
                 .then_some((forms.session, &self.other_forms)),
         );
         drafts.keep(draft_key::SESSION_TEMPLATE, forms.template);
-        drafts.keep(
-            draft_key::SESSION_SCENES,
-            forms
-                .scene
-                .then_some((self.scene_line(), &self.other_scenes)),
-        );
+        drafts.keep(draft_key::SESSION_SCENES, self.scene_drafts.backup());
     }
 
     /// Files can move while the app is closed. Look up a note by its ID.
@@ -4469,7 +4529,7 @@ impl Sessions {
                 .as_deref()
                 .or(self.other_template.as_deref())
                 .filter(|name| !name.is_empty()),
-            scene: self.scene_line().is_some() || !self.other_scenes.is_empty(),
+            scene: self.scene_drafts.backup().is_some(),
         }
     }
 
@@ -4480,7 +4540,7 @@ impl Sessions {
         [
             forms.session.map(|_| CloseWork::Form),
             forms.template.map(|_| CloseWork::NewTemplate),
-            self.scene_line().map(|_| CloseWork::Scene),
+            self.scene_drafts.line().map(|_| CloseWork::Scene),
         ]
         .into_iter()
         .flatten()
@@ -4557,7 +4617,7 @@ impl Sessions {
             CloseWork::Form => {
                 self.other_forms.is_empty()
                     && self.form.as_ref().is_some_and(|form| {
-                        form.editing.is_some() && form_reason(form, &self.templates).is_none()
+                        form.editing.is_some() && form.check(&self.templates).is_ok()
                     })
             }
             CloseWork::Note => self.draft.as_ref().is_some_and(|draft| draft.can_save()),
@@ -4616,12 +4676,12 @@ impl Sessions {
                         self.form = None;
                     }
                     if matches!(item, CloseWork::Scene) {
-                        if self.scene_line().is_none()
+                        if self.scene_drafts.line().is_none()
                             && let Some(id) = self
                                 .notes
                                 .iter()
                                 .map(|note| note.id)
-                                .find(|id| self.other_scenes.contains_key(id))
+                                .find(|id| self.scene_drafts.has_parked(*id))
                         {
                             self.select(Some(id));
                         }
@@ -4828,15 +4888,19 @@ impl Sessions {
         recording: &Path,
         audio: processing::AudioPlan,
         settings: &ProcessingSettings,
-    ) -> Option<String> {
+    ) -> Option<ProcessBlock> {
         if !recording.exists() {
-            Some("Audio removed. Restore the WAV file to process it.".to_owned())
+            Some(ProcessBlock::Recording(
+                "Audio removed. Restore the WAV file to process it.",
+            ))
         } else if self.recorder_may_write(recording) {
-            Some("Stop recording first.".to_owned())
+            Some(ProcessBlock::Recording("Stop recording first."))
         } else if self.job.is_some() {
-            Some("One recording is processed at a time.".to_owned())
+            Some(ProcessBlock::Recording(
+                "One recording is processed at a time.",
+            ))
         } else {
-            settings.problem(audio).map(|(words, _)| words)
+            settings.problem(audio).map(ProcessBlock::Settings)
         }
     }
 
@@ -4845,11 +4909,11 @@ impl Sessions {
         path: &Path,
         audio: processing::AudioPlan,
         settings: &ProcessingSettings,
-    ) -> Option<String> {
+    ) -> Option<ProcessBlock> {
         self.processing_blocked(path, audio, settings).or_else(|| {
             self.live
                 .as_ref()
-                .map(|_| "Stop recording first.".to_owned())
+                .map(|_| ProcessBlock::Recording("Stop recording first."))
         })
     }
 
@@ -4874,7 +4938,7 @@ impl Sessions {
         replace: Option<processing::Replace>,
     ) {
         if let Some(reason) = self.processing_blocked(recording, approved, settings) {
-            self.say(Tone::Warning, reason, None);
+            self.say(Tone::Warning, reason.words(), None);
             return;
         }
         let note = self
@@ -5153,10 +5217,10 @@ impl Sessions {
         {
             self.templates = list_templates(folder);
         }
-        if form_reason(&form, &self.templates).is_some() {
+        let Ok(checked) = form.check(&self.templates) else {
             return Some(form);
-        }
-        match self.submit_form(&form) {
+        };
+        match self.submit_form(checked) {
             Ok(id) => {
                 self.refresh();
                 self.select(Some(id));
@@ -5322,13 +5386,10 @@ impl Sessions {
         self.campaign.as_ref().map_or("", |campaign| &campaign.name)
     }
 
-    fn submit_form(&mut self, form: &Form) -> Result<Uuid, String> {
-        let number = form
-            .session_number()
-            .ok_or_else(|| FormReason::Number.words().to_owned())?;
-        if let Some(reason) = form_reason(form, &self.templates) {
-            return Err(reason.words().to_owned());
-        }
+    fn submit_form(
+        &mut self,
+        CheckedForm { form, number }: CheckedForm<'_>,
+    ) -> Result<Uuid, String> {
         if let Some(note) = &form.editing {
             // A parked form can outlive a folder move. Follow only an unambiguous
             // id, retaining the original details for update_details to compare.
@@ -6305,6 +6366,18 @@ impl Sessions {
         }
     }
 
+    pub fn delete_label(&mut self, id: Uuid) -> &'static str {
+        if self
+            .gv_note_of(id)
+            .and_then(|note| SessionRemoval::reason(1 + note.also.len(), None))
+            .is_some()
+        {
+            "Delete session…"
+        } else {
+            "Delete session"
+        }
+    }
+
     /// The row may not be the open session. Reading its draft must not silently
     /// accept a change made since the list read its file.
     pub fn delete_row(&mut self, book: &Book, id: Uuid, revision: design::memo::Revision) {
@@ -6371,16 +6444,12 @@ impl Sessions {
                 events += 1;
             }
         }
-        let paths: Vec<_> = std::iter::once(&note.path)
+        let files = std::iter::once(&note.path)
             .chain(&note.also)
-            .cloned()
+            .map(|path| (path.clone(), self.folder_read.note_print(path)))
             .collect();
-        let ask = DeleteAsk {
-            prints: paths
-                .iter()
-                .map(|path| self.folder_read.note_print(path))
-                .collect(),
-            paths,
+        let target = SessionRemoval {
+            files,
             id,
             label: note.label(),
             fights,
@@ -6388,28 +6457,25 @@ impl Sessions {
             recordings: list_recordings(folder, id).len(),
             bin: splat_campaign::file_batch::trash::Bin::of(folder),
         };
-        if ask.paths.len() == 1 && ask.to_trash() {
-            self.delete_session(book, &ask);
-        } else {
-            self.delete_ask = Some(ask);
+        let reason = SessionRemoval::reason(target.files.len(), Some(&target.bin));
+        if let Some(now) = self.deletion.request(target, reason) {
+            self.delete_session(book, &now);
         }
     }
 
-    /// The delete dialog's question, while it waits.
-    pub fn delete_ask(&self) -> Option<&DeleteAsk> {
-        self.delete_ask.as_ref()
+    pub fn delete_ask(&self) -> Option<&design::removal::Review<SessionRemoval, DeleteReason>> {
+        self.deletion.review()
     }
 
-    /// The dialog's `Delete session` (or `Delete for good`).
-    pub fn confirm_delete_session(&mut self, book: &Book) {
-        if let Some(ask) = self.delete_ask.take() {
-            self.delete_session(book, &ask);
+    pub fn confirm_delete_session(&mut self, book: &Book, shown: design::removal::Question) {
+        if let Some(target) = self.deletion.answer(shown) {
+            self.delete_session(book, &target);
         }
     }
 
-    /// The dialog's `Keep the session`, or Escape.
-    pub fn keep_session(&mut self) {
-        self.delete_ask = None;
+    /// Only the copy choice from this dialog can proceed to Separate copy.
+    pub fn keep_session(&mut self, shown: design::removal::Question) -> bool {
+        self.deletion.answer(shown).is_some()
     }
 
     /// Why the session cannot be deleted now: a fight of it is open (one that started in it or
@@ -6440,7 +6506,7 @@ impl Sessions {
     /// saved first; a draft that cannot save, an open fight of the session, or its recording
     /// or processing stop the delete, with the reason in the footer. A file that stays (it
     /// changed, or the system refused) stops the rest; the files that went keep their Undo.
-    fn delete_session(&mut self, book: &Book, ask: &DeleteAsk) {
+    fn delete_session(&mut self, book: &Book, ask: &SessionRemoval) {
         let id = ask.id;
         if self.selected != Some(id) || self.form.is_some() {
             return;
@@ -6451,12 +6517,13 @@ impl Sessions {
         let label = note.label();
         let refuse =
             |sessions: &mut Self, words: String| sessions.say(Tone::Error, words, Some(id));
-        if std::iter::once(&note.path).chain(&note.also).ne(&ask.paths)
+        if std::iter::once(&note.path)
+            .chain(&note.also)
+            .ne(ask.paths())
             || ask
-                .paths
+                .files
                 .iter()
-                .map(|path| self.folder_read.note_print(path))
-                .ne(ask.prints.iter().copied())
+                .any(|(path, print)| self.folder_read.note_print(path) != *print)
         {
             refuse(
                 self,
@@ -6487,10 +6554,10 @@ impl Sessions {
         use splat_campaign::file_batch::{Print, Refusal, Written, trash_seen};
         let (mut trashed, mut gone) = (Vec::new(), 0);
         let mut error = None;
-        for path in std::iter::once(&note.path).chain(&note.also) {
+        for (path, print) in &ask.files {
             let seen = match (&self.draft, open && *path == note.path) {
                 (Some(draft), true) => draft.file_text().map(|text| Print::of(text.as_bytes())),
-                _ => self.folder_read.note_print(path),
+                _ => *print,
             };
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let changed = || {
@@ -6536,23 +6603,13 @@ impl Sessions {
         if open {
             self.draft = None;
         }
-        let parked = self.other_scenes.remove(&id);
-        let scene = self
-            .scene_line()
-            .map(|(_, words)| words.to_owned())
-            .or(parked);
-        if error.is_some() {
-            // A copy still owns the draft even if Undo is never used.
-            if let Some(words) = &scene {
-                self.other_scenes.insert(id, words.clone());
-            }
-        }
+        let scene = self.scene_drafts.delete(id, error.is_none());
         if !trashed.is_empty() {
             self.deleted_sessions.record(kept::DeletedSession {
                 session: self.of_session(Some(id)),
                 label,
                 stays: ask.stays(),
-                scene: scene.filter(|_| error.is_none()),
+                scene,
                 trashed,
             });
         }
@@ -6583,8 +6640,8 @@ impl Sessions {
         });
         match taken {
             Ok((deleted, ())) => {
-                if let (Some(id), Some(words)) = (deleted.session.session, deleted.scene) {
-                    self.other_scenes.entry(id).or_insert(words);
+                if let Some(scene) = deleted.scene {
+                    self.scene_drafts.undo(scene);
                 }
                 self.refresh();
                 self.select(deleted.session.session);
@@ -6696,48 +6753,53 @@ impl Sessions {
         }
     }
 
-    /// `Delete` (or `Go back to built-in`) of a campaign template, with `Undo delete` (both UIs).
-    /// The file goes only while it holds the template's last read bytes (its draft's baseline,
-    /// else the list's read), and its Undo puts back exactly those bytes. Words the draft has
-    /// not saved are saved first; a draft that cannot save stops the delete.
-    fn delete_template(&mut self, index: usize) {
-        self.delete_template_read(index, None);
-    }
-
-    /// `delete_template`, for the shown template (`row_read` none: its draft's baseline), or
-    /// for a list row's template that the editor does not show: `row_read` is the bytes the
-    /// row's own read had when the DM acted, and the shown template's draft is not touched.
-    fn delete_template_read(&mut self, index: usize, row_read: Option<String>) {
-        let Some(path) = self.templates[index].path.clone() else {
+    /// A menu can outlive the read that opened it. The draft may save its own
+    /// pending words, but a disk reload or another edit ends the command.
+    pub fn gv_delete_template(&mut self, target: &TemplateDelete) {
+        let path = &target.path;
+        let Some(template) = self
+            .templates
+            .iter()
+            .find(|t| t.path.as_ref() == Some(path))
+        else {
             return;
         };
-        let name = self.templates[index].name.clone();
-        let owns_draft = row_read.is_none();
-        if owns_draft && let Some(draft) = &mut self.template_draft {
-            draft.save();
-            if draft.unsaved() {
+        let name = template.name.clone();
+        let draft = self
+            .template_draft
+            .as_mut()
+            .filter(|draft| draft.path == *path);
+        let owns_draft = draft.is_some();
+        let read = match (&target.read, draft) {
+            (TemplateRead::Draft(revision), Some(draft)) if draft.revision() == *revision => {
+                draft.save();
+                if draft.unsaved() {
+                    self.template_error = Some(format!(
+                        "Not deleted. “{name}” has words that are not saved. Save them first."
+                    ));
+                    return;
+                }
+                let Some(read) = draft.file_text() else {
+                    return;
+                };
+                read.to_owned()
+            }
+            (TemplateRead::Draft(_), Some(_)) => {
                 self.template_error = Some(format!(
-                    "Not deleted. “{name}” has words that are not saved. Save them first."
+                    "Not deleted. “{name}” changed. Look at it again, then delete it."
                 ));
                 return;
             }
-        }
-        let read = match row_read {
-            Some(read) => Some(read),
-            None => self.template_draft.as_ref().map_or_else(
-                || Some(self.templates[index].body.as_str().to_owned()),
-                |draft| draft.file_text().map(str::to_owned),
-            ),
+            (TemplateRead::Listed(read), None) => read.clone(),
+            // The editor moved to or from this file after the command was drawn.
+            _ => return,
         };
-        let Some(read) = read else {
-            return;
-        };
-        if let Some(error) = super::failing_remove(&path) {
-            self.template_error = Some(super::not_deleted(&path, &error));
+        if let Some(error) = super::failing_remove(path) {
+            self.template_error = Some(super::not_deleted(path, &error));
             return;
         }
         use splat_campaign::file_batch::{Refusal, Written};
-        match splat_campaign::file_batch::remove_read(&path, read.as_bytes()) {
+        match splat_campaign::file_batch::remove_read(path, read.as_bytes()) {
             Written::Done(removed) | Written::Unsynced(removed, _) => {
                 if owns_draft {
                     self.template_draft = None;
@@ -6747,7 +6809,7 @@ impl Sessions {
                 self.deleted_templates.record(kept::DeletedTemplate {
                     template: kept::Template {
                         root: self.page().root,
-                        path,
+                        path: path.clone(),
                     },
                     name,
                     body,
@@ -6763,10 +6825,10 @@ impl Sessions {
                 ));
             }
             Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
-                self.template_error = Some(super::not_deleted_by(&path, &refusal));
+                self.template_error = Some(super::not_deleted_by(path, &refusal));
             }
             outcome @ Written::NotRestored { .. } => {
-                self.template_error = outcome.words(&path);
+                self.template_error = outcome.words(path);
             }
         }
     }
@@ -7146,6 +7208,13 @@ mod tests {
             text_only.contains("The audio is not sent again.")
                 && !text_only.contains("api.openai.com")
         );
+        let all = recording_destination(&settings, processing::AudioPlan::All);
+        for notice in [all, remaining, text_only] {
+            assert!(
+                notice.contains("the raw transcript, any saved clean transcript"),
+                "each plan discloses both possible transcript inputs: {notice}"
+            );
+        }
         for from_banner in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let session = Uuid::new_v4();
@@ -8814,15 +8883,15 @@ mod tests {
         let mut sessions = Sessions::default();
         sessions.poll(&ctx, Some(&a), &mut book);
         let first = sessions.gv_selected_note().unwrap().clone();
-        sessions.scenes.open_field();
-        sessions.scenes.field.as_mut().unwrap().words = "Meet the guide".into();
+        sessions.scene_drafts.open(first.id);
+        sessions.scene_drafts.set_words("Meet the guide".into());
         sessions.gv_open_form();
         sessions.gv_form_set(FormField::Title, "Second");
         sessions.gv_form_create();
         let second = sessions.gv_selected_note().unwrap().clone();
         assert_ne!(first.id, second.id);
-        sessions.scenes.open_field();
-        sessions.scenes.field.as_mut().unwrap().words = "Cross the pass".into();
+        sessions.scene_drafts.open(second.id);
+        sessions.scene_drafts.set_words("Cross the pass".into());
         sessions.gv_edit_details();
         sessions.gv_form_set(FormField::Date, "2026-");
         sessions.gv_choose(first.id);
@@ -8857,7 +8926,10 @@ mod tests {
         sessions.recover(&mut drafts);
         assert_eq!(sessions.folder_text(), "Elsewhere");
         assert_eq!(sessions.gv_new_template_name(), Some("Riddles"));
-        assert_eq!(sessions.scene_line(), Some((second.id, "Cross the pass")));
+        assert_eq!(
+            sessions.scene_drafts.line(),
+            Some((second.id, "Cross the pass"))
+        );
         assert_eq!(sessions.gv_form().unwrap().date, "2026-");
         sessions.gv_form_set(FormField::Date, "2026-12-12");
         sessions.gv_form_create();
@@ -8868,8 +8940,11 @@ mod tests {
         sessions.discard_folder();
         sessions.gv_cancel_new_template();
         sessions.select(Some(first.id));
-        assert_eq!(sessions.scene_line(), Some((first.id, "Meet the guide")));
-        sessions.scenes.field = None;
+        assert_eq!(
+            sessions.scene_drafts.line(),
+            Some((first.id, "Meet the guide"))
+        );
+        sessions.scene_drafts.set_words(String::new());
         sessions.recover(&mut drafts);
         drafts.restart();
         fs::remove_file(&second.path).unwrap();
@@ -8888,8 +8963,23 @@ mod tests {
         fs::write(&second.path, outside).unwrap();
         sessions.refresh();
         sessions.select(Some(second.id));
-        assert_eq!(sessions.scene_line(), Some((second.id, "Cross the pass")));
-        sessions.scenes.field = None;
+        assert_eq!(
+            sessions.scene_drafts.line(),
+            Some((second.id, "Cross the pass"))
+        );
+        // A copy that survives a partial delete keeps the words without an Undo.
+        let scenes = &mut sessions.scene_drafts;
+        assert!(scenes.delete(second.id, false).is_none());
+        scenes.select(Some(second.id));
+        assert_eq!(scenes.line(), Some((second.id, "Cross the pass")));
+        let removed = scenes.delete(second.id, true).expect("the last copy went");
+        assert!(scenes.backup().is_none());
+        // If the first file came back before Undo finished, words typed there win.
+        scenes.open(second.id);
+        scenes.set_words("Return by boat".into());
+        scenes.undo(removed);
+        assert_eq!(scenes.line(), Some((second.id, "Return by boat")));
+        sessions.scene_drafts.set_words(String::new());
         sessions.recover(&mut drafts);
         assert!(drafts.is_empty());
 
@@ -8916,6 +9006,37 @@ mod tests {
                 .unwrap()
                 .contains("After the move")
         );
+
+        // Save again creates a fresh ID. A parked scene follows the replacement
+        // only if the original session no longer exists anywhere in the folder.
+        for renamed in [true, false] {
+            let before = sessions.gv_selected_note().unwrap().clone();
+            sessions.scene_drafts.open(before.id);
+            sessions.scene_drafts.set_words("Find the ford".into());
+            sessions.scene_drafts.park();
+            if renamed {
+                fs::rename(&before.path, before.path.with_file_name("Still here.md")).unwrap();
+            } else {
+                fs::remove_file(&before.path).unwrap();
+            }
+            let draft = sessions.draft.as_mut().unwrap();
+            draft.body.own(|body| body.push_str("New words.\n"));
+            draft.edited();
+            draft.save();
+            assert!(draft.state.is_missing());
+            draft.save_again();
+            sessions.poll(&ctx, Some(&a), &mut book);
+            let replacement = sessions.selected.unwrap();
+            assert_ne!(before.id, replacement);
+            if renamed {
+                sessions.scene_drafts.open(replacement);
+                assert!(sessions.scene_drafts.line().is_none());
+                sessions.select(Some(before.id));
+            }
+            let owner = sessions.selected.unwrap();
+            sessions.scene_drafts.open(owner);
+            assert_eq!(sessions.scene_drafts.line(), Some((owner, "Find the ford")));
+        }
     }
 
     /// Round 28 K4a, the New session form's facts: the chosen template is read from the folder
@@ -8968,6 +9089,9 @@ mod tests {
             Some("Mine".to_owned())
         );
         fs::write(&mine, "Changed outside").unwrap();
+        sessions.gv_form_set(gpui_facade::FormField::Number, " 2 ");
+        let preview = sessions.gv_form().unwrap().creation.preview().unwrap();
+        assert_eq!(preview, "Session 2 - Unsent.md");
         sessions.gv_choose_panel(Panel::List);
         sessions.gv_form_create();
         assert!(sessions.form.is_none(), "the session is made");
@@ -8977,8 +9101,10 @@ mod tests {
             .notes
             .iter()
             .find(|note| note.title == "Unsent")
-            .map(|note| fs::read_to_string(&note.path).unwrap())
-            .unwrap_or_default();
+            .expect("created session");
+        assert_eq!(made.number, 2);
+        assert_eq!(made.path.file_name().unwrap(), "Session 2 - Unsent.md");
+        let made = fs::read_to_string(&made.path).unwrap();
         assert!(
             made.contains("Changed outside"),
             "made from the folder's template: {made:?}"
@@ -9047,10 +9173,10 @@ mod tests {
         let form = sessions.gv_form().expect("the form stays");
         assert_eq!(form.title, "Second", "the form keeps its words");
         assert!(
-            form.reason == Some(FormReason::TemplateGone.words())
+            form.creation.reason() == Some(FormReason::TemplateGone.words())
                 || form.error.as_deref() == Some(FormReason::TemplateGone.words()),
             "the form says why: {:?} {:?}",
-            form.reason,
+            form.creation.reason(),
             form.error
         );
         // Another campaign and back: the switch ends A's form; B's form offers B's templates.

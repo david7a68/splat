@@ -12,7 +12,7 @@ use gpui::{
 };
 use std::sync::Arc;
 
-pub(super) const SEARCH_HINT: &str = "Search the Library…";
+pub(super) const SEARCH_HINT: &str = "Search name or text…";
 
 /// The scope drop-down (`Library::scope_menu`): what the catalogue shows. Choosing here never
 /// changes the active campaign.
@@ -115,6 +115,46 @@ fn about_row(
         .on_click(press)
 }
 
+/// The two pickers stay available when Lookup folds the full index.
+fn browse_controls(
+    root: &SplatRoot,
+    list: &ListView,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
+    let sections = list.section_choices.iter().map(|(section, label)| {
+        let words = match section {
+            Section::All => "All",
+            Section::Characters => "Characters",
+            _ => label,
+        };
+        (*section, words.to_owned())
+    });
+    // Stack the filters before a section name breaks mid-word beside Lookup.
+    let filter = || div().flex_1().min_w(px(136.0));
+    kit::flex_row()
+        .flex_wrap()
+        .gap_x(S)
+        .gap_y(XS)
+        .pb(XS)
+        .child(filter().child(scope_menu(root, cx)))
+        .when(!list.section_choices.is_empty(), |line| {
+            line.child(
+                filter().child(
+                    kit::Dropdown::keyed(
+                        "library-section",
+                        "Section",
+                        sections,
+                        list.chosen_section,
+                    )
+                    .placeholder(if list.searching { "Browse" } else { "Section" })
+                    .on_select(kit::on_edit(cx, |root, section: &Section| {
+                        root.app.library.choose_section(*section, None);
+                    })),
+                ),
+            )
+        })
+}
+
 /// The sections column of a wide page.
 pub(super) fn sections_column(
     root: &mut SplatRoot,
@@ -126,7 +166,11 @@ pub(super) fn sections_column(
     kit::v_flex()
         .size_full()
         .gap(XS)
-        .child(div().pr(SCROLL_BAR_WIDTH).child(scope_menu(root, cx)))
+        .child(
+            div()
+                .pr(SCROLL_BAR_WIDTH)
+                .child(browse_controls(root, list, cx)),
+        )
         .child(
             div()
                 .flex_1()
@@ -205,7 +249,7 @@ fn sections_list(
         },
     )
     .start_at(open)
-    .rows(move |_| std::rc::Rc::clone(&index), |_, _| Vec::new());
+    .indexed(move |_| std::rc::Rc::clone(&index));
     let press = |at: usize| {
         let keys = keys.clone();
         cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
@@ -309,43 +353,7 @@ pub(super) fn entries_column(
     let c = colors();
     let mut column = kit::v_flex().size_full();
     if compact {
-        let sections = list.section_choices.iter().map(|(section, label)| {
-            let words = match section {
-                Section::All => "All",
-                Section::Characters => "Characters",
-                _ => label,
-            };
-            (*section, words.to_owned())
-        });
-        // Stack the filters before a section name breaks mid-word beside Lookup.
-        let filter = || div().flex_1().min_w(px(136.0));
-        column = column.child(
-            kit::flex_row()
-                .flex_wrap()
-                .gap_x(S)
-                .gap_y(XS)
-                .pb(XS)
-                .child(filter().child(scope_menu(root, cx)))
-                .when(!list.section_choices.is_empty(), |line| {
-                    line.child(
-                        filter().child(
-                            kit::Dropdown::keyed(
-                                "library-section",
-                                "Section",
-                                sections,
-                                list.chosen_section,
-                            )
-                            .placeholder(if list.searching { "Browse" } else { "Section" })
-                            .on_select(kit::on_edit(
-                                cx,
-                                |root, section: &Section| {
-                                    root.app.library.choose_section(*section, None);
-                                },
-                            )),
-                        ),
-                    )
-                }),
-        );
+        column = column.child(browse_controls(root, list, cx));
     }
     let search = root.app.library.search_text().to_owned();
     let keys = entry_keys(root, list);
@@ -368,6 +376,7 @@ pub(super) fn entries_column(
             cx.notify();
         }
     }))
+    .tight()
     .clearable("library-search-clear", "Clear");
     column = column.child(keys.field(field, cx).on_action(cx.listener(
         |root, _: &kit::find::Find, window, cx| {
@@ -616,7 +625,6 @@ fn entry_keys(root: &mut SplatRoot, list: &ListView) -> kit::Keys<SplatRoot> {
         |root: &mut SplatRoot| std::rc::Rc::new(EntryIds(root.app.library.list_rows())),
         entry_commands,
     )
-    .row_menus(|_| true)
 }
 
 /// What an entry's row does from its keys and its menu: the one list of its commands, so a new

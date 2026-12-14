@@ -20,6 +20,12 @@ fn a_failed_first_campaign_draft_leads_back_to_its_name() {
     shell.press("escape");
     assert_eq!(shell.page(), crate::Page::Library);
     shell.press("ctrl-q enter");
+    assert_eq!(
+        shell.page(),
+        crate::Page::Library,
+        "Enter stays with the Library"
+    );
+    shell.press("ctrl-q tab enter");
     assert_eq!(shell.page(), crate::Page::Settings);
     shell.expect_unclipped("Campaign name");
     shell.press("ctrl-a ctrl-c");
@@ -47,7 +53,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
         assert_eq!(form.title, "Crossing the pass");
         assert_eq!(form.date, date);
         assert!(
-            form.reason.is_some(),
+            form.creation.reason().is_some(),
             "the invalid date still needs attention"
         );
         assert!(

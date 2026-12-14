@@ -344,8 +344,8 @@ pub(crate) struct RowData {
     parts: Vec<RowParts>,
     /// Whether any row has a second act (a narrow tile's rows then all keep its line).
     any_aside: bool,
-    /// Keep a short action (or the row menu that carries it) inside the row's ring.
-    inside: bool,
+    /// Rows measured separately keep all controls inside the ring.
+    spans: Option<Vec<(f32, f32)>>,
 }
 
 impl std::ops::Deref for RowList {
@@ -359,18 +359,51 @@ impl RowList {
     /// The rows of the items `keys`, in their order, each with its parts. Equal keys get their
     /// place among their equals and their count (`RowId`).
     pub fn new<K: Into<SharedString>>(items: impl IntoIterator<Item = (K, RowParts)>) -> Self {
-        Self::build(items, false)
+        Self::build(items, None)
     }
 
     /// Each secondary action fits inside its row. A menu replaces the
     /// button in narrow rows, but its key still invokes the same act.
-    pub fn inside<K: Into<SharedString>>(items: impl IntoIterator<Item = (K, RowParts)>) -> Self {
-        Self::build(items, true)
+    pub fn inside<K: Into<SharedString>>(
+        items: impl IntoIterator<Item = (K, RowParts, Pixels)>,
+    ) -> Self {
+        let mut top = 0.;
+        let (items, spans): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .map(|(key, parts, height)| {
+                let start = top;
+                top += f32::from(height);
+                ((key, parts), (start, top))
+            })
+            .unzip();
+        Self::build(items, Some(spans))
+    }
+
+    fn height_at(&self, at: usize, uniform: Pixels) -> Pixels {
+        self.spans.as_ref().map_or(uniform, |spans| {
+            let (top, bottom) = spans[at];
+            px(bottom - top)
+        })
+    }
+
+    fn reveal(&self, scroll: &gpui::UniformListScrollHandle, at: usize) {
+        if let Some(spans) = &self.spans {
+            let (top, bottom) = spans[at];
+            let handle = scroll.0.borrow().base_handle.clone();
+            let mut offset = handle.offset();
+            offset.y = offset
+                .y
+                .max(-px(top))
+                .min(handle.bounds().size.height - px(bottom));
+            handle.set_offset(offset);
+        } else {
+            scroll.scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+        }
     }
 
     fn build<K: Into<SharedString>>(
         items: impl IntoIterator<Item = (K, RowParts)>,
-        inside: bool,
+        spans: Option<Vec<(f32, f32)>>,
     ) -> Self {
         let items: Vec<(SharedString, RowParts)> = items
             .into_iter()
@@ -397,7 +430,7 @@ impl RowList {
             .collect();
         Self(std::sync::Arc::new(crate::design::memo::Revised::new(
             RowData {
-                inside,
+                spans,
                 any_aside: items.iter().any(|(_, parts)| parts.asides > 0),
                 parts: items.iter().map(|(_, parts)| *parts).collect(),
                 ids,
@@ -800,7 +833,11 @@ pub(super) fn render(
     let (settings_button, settings_room) = active
         .as_ref()
         .filter(|(_, kind)| {
-            !arranging && !root.app.screen.temporary() && matches!(kind, Kind::Section(_))
+            !arranging
+                && !root.app.screen.temporary()
+                && matches!(kind, Kind::Section(_))
+                && (!has_strip
+                    || title_room >= tabs::minimum_width() + Density::Read.control() * 4.)
         })
         .map_or((None, px(0.0)), |(tab, _)| {
             (
@@ -815,11 +852,6 @@ pub(super) fn render(
         .then(|| tiles::entries::picker(root, key, tile.tabs(), cx))
         .flatten();
     let searching = picker.is_some();
-    let inline_controls = (Density::Read.control() + XS) * 3.;
-    let actions_below = !searching
-        && has_strip
-        && !compact_entry
-        && title_room < tabs::minimum_width() + inline_controls;
     let (tab_header, overlay) = if let Some((field, results)) = picker {
         (Some(field), results)
     } else if has_strip {
@@ -830,11 +862,7 @@ pub(super) fn render(
                 tile.tabs(),
                 selected.map(|tab| tab.id()),
                 (
-                    if actions_below {
-                        title_room
-                    } else {
-                        title_room - theme::MIN_TARGET - S - settings_room
-                    },
+                    title_room - theme::MIN_TARGET - S - settings_room,
                     arranging,
                 ),
                 window,
@@ -846,16 +874,10 @@ pub(super) fn render(
         (None, None)
     };
     let height = px(rect.height);
-    let action_room = if actions_below {
-        Density::Read.control()
-    } else {
-        px(0.0)
-    };
-    let body_room = height - Density::Read.row() - action_room - theme::UNDERLINE_WIDTH;
+    let body_room = height - Density::Read.row() - theme::UNDERLINE_WIDTH;
     let gap = (body_room - body_min(arranging)).clamp(px(0.0), S);
     let mut controls = Vec::new();
     let mut view = if let Some((tab, kind)) = &active {
-        let reserved = 2_u32;
         let room = Room {
             key: tab.clone(),
             arranging,
@@ -867,22 +889,12 @@ pub(super) fn render(
             } else {
                 height
             },
-            actions: if actions_below {
-                let controls = settings_room
-                    + if settings_button.is_some() && has_strip {
-                        Density::Read.control() + S
-                    } else {
-                        px(0.0)
-                    };
-                (title_room - controls - S).max(px(0.0))
-            } else {
-                (title_room
-                    - title_width
-                    - (Density::Read.control() + S) * reserved as f32
-                    - settings_room
-                    - S)
-                    .max(px(0.0))
-            },
+            actions: (title_room
+                - title_width
+                - (Density::Read.control() + S) * 2.
+                - settings_room
+                - S)
+                .max(px(0.0)),
         };
         let view = tiles::view(root, kind, &room, window, cx);
         if !arranging
@@ -902,7 +914,6 @@ pub(super) fn render(
     if let Some(swaps) = swaps {
         view.actions = super::arrange::tile_actions(
             swaps,
-            revision,
             (key, tile),
             active.as_ref(),
             has_lookup,
@@ -918,20 +929,38 @@ pub(super) fn render(
         view.actions.clear();
     } else if !root.app.screen.temporary() {
         if let Some((tab, kind)) = &active {
-            controls.push(tabs::tab_actions(
+            let (menu, overflow) = tabs::tab_actions(
                 root,
                 tab,
                 super::live_title(root, kind).words(),
                 tile.tabs(),
                 compact,
                 cx,
-            ));
-        }
-        if active.is_some() {
-            controls.push(tabs::add_menu(key, tile, has_lookup, false, cx));
-        }
-        if let Some(button) = settings_button {
-            view.actions.insert(0, button);
+            );
+            if let Some(button) = settings_button {
+                controls.push((button, false));
+            }
+            controls.push((menu, overflow));
+            controls.push((tabs::add_menu(key, tile, has_lookup, false, cx), false));
+        } else {
+            // An empty tile needs no mode switch to remove. A newly populated
+            // tile must never inherit the old frame's Remove action.
+            let target = key.clone();
+            let remove = kit::IconButton::new(
+                ElementId::Name(format!("screen-remove-empty-{}", key.tile().0).into()),
+                icons::REMOVE,
+                "Remove empty tile",
+            )
+            .on_click(on_tile(key, cx, move |root, _, _, cx| {
+                if root.app.screen.revision() == revision
+                    && let Some(held) = root.app.screen.hold(target.clone())
+                    && held.was().tabs().as_slice().is_empty()
+                {
+                    let _ = root.app.screen.commit(held, crate::screen::OnTile::Remove);
+                    cx.notify();
+                }
+            }));
+            controls.push((remove.into_any_element(), true));
         }
     }
     let name = format!("screen-tile-{}-{}", key.grid().0, key.tile().0);
@@ -1071,8 +1100,8 @@ pub(super) fn render(
     // everyday actions stay put as the pointer and the keyboard move between tiles.
     let controls: Vec<AnyElement> = controls
         .into_iter()
-        .map(|control| {
-            if focused || has_strip {
+        .map(|(control, always)| {
+            if focused || always {
                 return control;
             }
             div()
@@ -1083,19 +1112,6 @@ pub(super) fn render(
                 .into_any_element()
         })
         .collect();
-    let (controls, inline, below) = if actions_below {
-        let below = kit::h_flex()
-            .justify_end()
-            .gap(S)
-            .h(action_room)
-            .flex_none()
-            .pr(theme::SCROLL_BAR_WIDTH)
-            .children(actions)
-            .children(controls);
-        (Vec::new(), None, Some(below))
-    } else {
-        (controls, actions, None)
-    };
     let title_gap = if compact
         || title_room < title_width + (Density::Read.control() + S) * 3.0 + settings_room
     {
@@ -1109,14 +1125,19 @@ pub(super) fn render(
         .flex_none()
         .pr(theme::SCROLL_BAR_WIDTH)
         .children(
-            (arranging && number <= 9 && title_room >= theme::MIN_TARGET * 6.).then(|| {
-                div()
-                    .pr(XS)
-                    .child(kit::text(Type::Small, c.muted, number.to_string()))
-            }),
+            (number <= 9
+                && (window.modifiers().alt || (arranging && title_room >= theme::MIN_TARGET * 6.)))
+                .then(|| {
+                    kit::target(
+                        div()
+                            .pr(XS)
+                            .child(kit::text(Type::Small, c.muted, number.to_string())),
+                        format!("Tile number {number}"),
+                    )
+                }),
         )
         .child(div().flex_1().min_w_0().child(heading))
-        .children(inline)
+        .children(actions)
         .children(controls)
         .children(mark);
     // The rule under the title line: a hairline, or the accent while the tile holds the
@@ -1138,7 +1159,6 @@ pub(super) fn render(
         );
     let header = kit::v_flex()
         .child(title_line)
-        .children(below)
         .child(rule)
         .child(kit::gap(gap));
     let mut pane = kit::Pane::new(pane_id(&key.grid().0, &key.tile().0))
@@ -1175,13 +1195,7 @@ pub(super) fn render(
                 .child(rows)
                 .child(kit::scroll::foot_rule(&handle));
             // The foot shows while the tile keeps one row beside it.
-            // The room under the title line (and the tab strip, when it shows one).
-            let strip = if has_strip {
-                Density::Read.row()
-            } else {
-                px(0.0)
-            };
-            let room = height - Density::Read.row() - strip - theme::UNDERLINE_WIDTH - S;
+            let room = body_room - gap;
             let foot_height = Density::Read.control() + S;
             let content = match foot.filter(|_| room >= slot + foot_height) {
                 Some(foot) => kit::v_flex()
@@ -1284,7 +1298,11 @@ pub(super) fn render(
     let tile_box = if let Some(swaps) = swaps {
         // The frame lies `XS` outside the tile so its title keeps its place in both modes.
         let layer = super::arrange::tile_layer(key, &swaps.titles[&tile.id], (width, height), cx);
-        tile_box.child(pane).children(layer)
+        capture(
+            InputOwner::Arrange(swaps.shown.clone()),
+            tile_box.child(pane).children(layer),
+            cx,
+        )
     } else {
         // The children scroll first. Stop the event before it also moves the grid.
         tile_box
@@ -1444,17 +1462,11 @@ pub(super) struct MenuChoice {
 /// What a row's press and Enter do. The contract runs it only through [`gated`].
 pub(super) type RowAct = std::rc::Rc<dyn Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>)>;
 
-/// Whether a kind's control painted for grid `grid` may act at this event: the page plays (it is
-/// not in Arrange, and not waiting for its file) and `grid` is the grid shown now
-/// (`super::ground`, then `PageMode::at`). The Play twin of `arrange::acts_on`: a control keeps
-/// the handler of the frame that painted it, so a press that comes after Arrange began, or after
-/// another grid showed, and before the next frame, does nothing.
-/// The contract's gate around a tile drawn in Play (see the module's **Handlers**): a press, a
-/// release or a key under it goes on only while the page plays grid `grid` at that event. A key
-/// it stops still reaches the page's own keys (`keys::key_down`), which take the mode at their
-/// event, so Done, Escape and the grid keys work from a frame painted before the change.
+/// Arrange controls belong to the layout that placed them. Play controls
+/// belong to a tile or to the particular tab body that drew them.
 #[derive(Clone)]
 enum InputOwner {
+    Arrange(std::rc::Rc<crate::screen::ShownGrid>),
     Tile(TileKey),
     Tab(tabs::Presentation),
     Preview,
@@ -1462,17 +1474,17 @@ enum InputOwner {
 
 impl InputOwner {
     fn current(&self, root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-        let key = match self {
-            Self::Tile(key) => key,
-            Self::Tab(view) => view.key().tile_key(),
-            Self::Preview => return false,
-        };
-        plays_on(root, window, cx, key.grid())
-            && match self {
-                Self::Tile(key) => root.app.screen.holds(key),
-                Self::Tab(view) => view.is_current(root),
-                Self::Preview => false,
+        match self {
+            Self::Arrange(shown) => {
+                shown.revision() == root.app.screen.revision()
+                    && super::arrange::acts_on(root, window, cx, &shown.grid.id)
             }
+            Self::Tile(key) => plays_on(root, window, cx, key.grid()) && root.app.screen.holds(key),
+            Self::Tab(view) => {
+                plays_on(root, window, cx, view.key().grid()) && view.is_current(root)
+            }
+            Self::Preview => false,
+        }
     }
 
     fn on<E: ?Sized + 'static>(
@@ -1502,10 +1514,15 @@ fn gate(
     drawn: impl IntoElement,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let frame = div().w_full().when(fill, |el| el.h_full());
+    capture(owner, frame, cx).child(drawn).into_any_element()
+}
+
+/// An old tile must not take a press or release for a different layout.
+/// Page keys still act on the current layout, including repeated arrow keys.
+fn capture<E: InteractiveElement>(owner: InputOwner, frame: E, cx: &mut Context<SplatRoot>) -> E {
     let (down, up) = (owner.clone(), owner.clone());
-    div()
-        .w_full()
-        .when(fill, |el| el.h_full())
+    frame
         .capture_any_mouse_down(
             cx.listener(move |root, _: &gpui::MouseDownEvent, window, cx| {
                 if !down.current(root, window, cx) {
@@ -1528,8 +1545,6 @@ fn gate(
                 }
             }),
         )
-        .child(drawn)
-        .into_any_element()
 }
 
 pub(super) fn plays_on(
@@ -1593,7 +1608,7 @@ pub(super) fn on_tile_act(
 }
 
 /// The tile's rows, one for each row of `list`, each made from what `row` gives (by its place)
-/// only while it is in view. Every row has one height: `height`, and in a narrow tile where any
+/// only while it is in view. Rows use their measured spans or the common `height`. In a narrow tile where any
 /// row has a second act, that act's line under it too, so no row draws over the next. The chosen
 /// row is the row with the keyboard ([`step_rows`]); each row is a Tab stop whose press and
 /// Enter run its act. The rows' focus handles stay in the tile's state by identity
@@ -1638,6 +1653,7 @@ pub(super) fn rows(
                 linked: Default::default(),
             };
             let content = row(root, at, &controls, window, cx).content;
+            let height = list.height_at(at, height);
             rows = rows.child(
                 kit::v_flex()
                     .h(height)
@@ -1674,9 +1690,10 @@ pub(super) fn rows(
     // rows' room is known only once they are laid out.
     let revealer = {
         let scroll = scroll.clone();
+        let list = list.clone();
         kit::on_prepaint(move |bounds, _, _| {
             if let Some(at) = reveal.at(&kept_room, bounds.size.height) {
-                scroll.scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+                list.reveal(&scroll, at);
             }
         })
     };
@@ -1684,9 +1701,65 @@ pub(super) fn rows(
     // A narrow tile's second acts take a line under the words, in every row when any row has one.
     let under = room
         .aside_height()
-        .filter(|_| list.any_aside && !list.inside);
+        .filter(|_| list.any_aside && list.spans.is_none());
     let slot = height + under.unwrap_or_default();
-    let count = list.len();
+    let owner = list.clone();
+    let id = ElementId::Name(format!("screen-rows-{name}").into());
+    let draw =
+        move |root: &mut SplatRoot, at: usize, window: &mut Window, cx: &mut Context<SplatRoot>| {
+            let handles = root
+                .pages
+                .screen
+                .tab_if(&key)?
+                .row_focus
+                .handles
+                .get(at)?
+                .clone();
+            // Every element id of the row is named by its item.
+            let controls = RowControls {
+                name: format!("{name}-{}", list.ids.get(at)?.words()),
+                presentation: Some(presentation.clone()),
+                parts: *list.parts.get(at)?,
+                link: handles.link.clone(),
+                linked: std::cell::Cell::new(false),
+            };
+            let mut given = row(root, at, &controls, window, cx);
+            given.act = InputOwner::Tab(presentation.clone()).row(given.act);
+            if let Some(button) = &mut given.button {
+                button.act = InputOwner::Tab(presentation.clone()).row(button.act.clone());
+            }
+            for aside in &mut given.asides {
+                aside.act = InputOwner::Tab(presentation.clone()).row(aside.act.clone());
+            }
+            for choice in given.menu.iter_mut().flat_map(|menu| &mut menu.choices) {
+                choice.act = InputOwner::Tab(presentation.clone()).row(choice.act.clone());
+            }
+            Some(row_element(
+                &controls.name,
+                (controls.parts, controls.linked.get()),
+                given,
+                &handles,
+                (list.height_at(at, height), list.height_at(at, slot)),
+                (under.is_some(), list.spans.is_some()),
+                window,
+                cx,
+            ))
+        };
+    let column = if let Some(spans) = &owner.spans {
+        let handle = scroll.0.borrow().base_handle.clone();
+        let rows = kit::placed_rows(spans, &handle, f32::from(room.body_height), |at| {
+            draw(root, at, window, cx).expect("a declared row has its focus handles")
+        });
+        kit::scroll::scroll_column_with(id, &handle, rows).into_any_element()
+    } else {
+        kit::uniform_column(
+            id,
+            &scroll,
+            owner.len(),
+            kit::virtual_list::visible_rows(cx, draw),
+        )
+        .into_any_element()
+    };
     Body::Rows(Rows {
         rows: div()
             .relative()
@@ -1701,60 +1774,7 @@ pub(super) fn rows(
                     // Keep the whole row and its focus ring inside that lane.
                     .left(-XS)
                     .right_0()
-                    .child(kit::uniform_column(
-                        ElementId::Name(format!("screen-rows-{name}").into()),
-                        &scroll,
-                        count,
-                        cx.processor(move |root, range: std::ops::Range<usize>, window, cx| {
-                            range
-                                .filter_map(|at| {
-                                    let handles = root
-                                        .pages
-                                        .screen
-                                        .tab_if(&key)?
-                                        .row_focus
-                                        .handles
-                                        .get(at)?
-                                        .clone();
-                                    // Every element id of the row is named by its item.
-                                    let controls = RowControls {
-                                        name: format!("{name}-{}", list.ids.get(at)?.words()),
-                                        presentation: Some(presentation.clone()),
-                                        parts: *list.parts.get(at)?,
-                                        link: handles.link.clone(),
-                                        linked: std::cell::Cell::new(false),
-                                    };
-                                    let mut given = row(root, at, &controls, window, cx);
-                                    given.act =
-                                        InputOwner::Tab(presentation.clone()).row(given.act);
-                                    if let Some(button) = &mut given.button {
-                                        button.act = InputOwner::Tab(presentation.clone())
-                                            .row(button.act.clone());
-                                    }
-                                    for aside in &mut given.asides {
-                                        aside.act = InputOwner::Tab(presentation.clone())
-                                            .row(aside.act.clone());
-                                    }
-                                    for choice in
-                                        given.menu.iter_mut().flat_map(|menu| &mut menu.choices)
-                                    {
-                                        choice.act = InputOwner::Tab(presentation.clone())
-                                            .row(choice.act.clone());
-                                    }
-                                    Some(row_element(
-                                        &controls.name,
-                                        (controls.parts, controls.linked.get()),
-                                        given,
-                                        &handles,
-                                        (height, slot),
-                                        (under.is_some(), list.inside),
-                                        window,
-                                        cx,
-                                    ))
-                                })
-                                .collect::<Vec<_>>()
-                        }),
-                    )),
+                    .child(column),
             )
             .into_any_element(),
         slot,
@@ -2094,9 +2114,9 @@ pub(super) fn step_rows(
     let Some(kit::ListEffect::Select(next)) = command.effect(active.into(), count, 1) else {
         return false;
     };
-    state
-        .rows
-        .scroll_to_item(next, gpui::ScrollStrategy::Nearest);
+    if let Some(list) = &state.row_focus.list {
+        list.reveal(&state.rows, next);
+    }
     let focus = state.row_focus.handles[next].row.clone();
     window.focus(&focus, cx);
     true

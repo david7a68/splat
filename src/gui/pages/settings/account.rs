@@ -65,7 +65,9 @@ pub(super) fn render(
             },
         );
     let mut column = kit::v_flex()
-        .key_context(super::super::save::scope("account"))
+        .key_context(super::super::save::scope(
+            super::super::save::Single::Account,
+        ))
         .max_w(READER_MEASURE)
         .pl(S)
         .when(!first, |column| column.pt(L))
@@ -296,13 +298,13 @@ pub(super) fn dialog(
 ) -> Option<AnyElement> {
     root.pages.settings.disconnect.then(|| {
         let keep = if root.app.settings.campaign_session().1.is_some() {
-            "Stay connected"
+            super::Keep::Connection
         } else {
-            "Keep the sign-in"
+            super::Keep::SignIn
         };
         kit::Dialog::new("disconnect-account", "Disconnect from D&D Beyond?")
             .child(kit::body_text("Splat signs out and removes its saved sign-in from this computer. Your browser stays signed in."))
-            .action(Button::secondary("disconnect-cancel", keep)
+            .action(keep.button("disconnect-cancel")
                 .on_click(kit::clicked(cx, |root| root.pages.settings.disconnect = false)))
             .destructive(Button::destructive("disconnect-confirm", "Disconnect")
                 .on_click(kit::clicked(cx, |root| {

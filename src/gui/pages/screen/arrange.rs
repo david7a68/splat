@@ -15,7 +15,7 @@
 //!   the drag (`screen::Dragging`); a release commits the act it gives.
 //! - The keys: with a tile holding the keyboard, the arrows move it a cell, Shift with an arrow
 //!   changes its span, Delete removes it; Enter is `Done`; Escape drops a drag, else is `Done`.
-use super::{Form, settings};
+use super::{Form, FormOwner, settings};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -117,6 +117,7 @@ fn geometry_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Geometry {
 /// The rename dialog while it is open: the grid's hold with the DM's words, and why its last
 /// `Rename` was refused, while that is said.
 pub(crate) struct RenameOpen {
+    pub(super) owner: FormOwner,
     pub(crate) pending: GridRename,
     keep: Option<String>,
     pub(super) field: settings::Field,
@@ -165,11 +166,7 @@ pub(crate) fn request_trackers(
 }
 
 /// Only an explicit press of the offered action leaves Arrange.
-pub(super) fn guidance(
-    root: &SplatRoot,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+pub(super) fn guidance(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let (words, action) = match root.pages.screen.arrange.hint.as_ref() {
         Some(Hint::Layout(words)) => (words.as_str(), None),
         Some(Hint::Lookup) => (
@@ -179,10 +176,6 @@ pub(super) fn guidance(
         Some(Hint::Trackers(_)) => (
             "Finish arranging to open Trackers.",
             Some("Done and open Trackers"),
-        ),
-        None if root.app.screen.has_layout_undo() && kit::menu::any_open(window, cx) => (
-            "Close the menu to undo the last layout change with Ctrl+Z.",
-            None,
         ),
         None => (
             "Drag a tile or use the arrows. Shift+arrows resize it.",
@@ -230,7 +223,7 @@ pub(super) fn guidance(
 /// The cells the shown grid's tiles take: made again only when the file was read again or
 /// another grid shows.
 pub(super) fn occupied(root: &mut SplatRoot, shown: &ShownGrid) -> Rc<Occupied> {
-    let revision = root.app.screen.revision();
+    let revision = shown.revision();
     let state = &mut root.pages.screen.arrange;
     match &state.occupied {
         Some((seen, grid, occupied)) if *seen == revision && *grid == shown.grid.id => {
@@ -254,6 +247,9 @@ pub(super) fn acts_on(
     cx: &gpui::App,
     grid: &GridId,
 ) -> bool {
+    if root.app.page != crate::Page::Screen {
+        return false;
+    }
     let ground = super::ground(root, window, cx);
     let shown = ground.grid() == Some(grid);
     let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
@@ -457,6 +453,7 @@ pub(super) fn band(
             cx.notify();
         }));
     let grid = shown.grid_key();
+    let revision = shown.revision();
     let name = shown.label();
     let last = shown.grids.len() == 1;
     let rename_grid = grid.clone();
@@ -468,6 +465,7 @@ pub(super) fn band(
             format!("More actions for grid “{name}”"),
         ),
     )
+    .undo_in(super::page_scope())
     .item(
         kit::MenuItem::new("Rename…").on_click(cx.listener(move |root, _, window, cx| {
             open_rename(root, rename_grid.clone(), false, window, cx);
@@ -480,7 +478,8 @@ pub(super) fn band(
             .removal()
             .blocked(last.then_some("A DM screen has at least one grid."))
             .on_click(cx.listener(move |root, _, window, cx| {
-                if acts_on(root, window, cx, grid.grid())
+                if root.app.screen.revision() == revision
+                    && acts_on(root, window, cx, grid.grid())
                     && let Some(held) = root.app.screen.hold(grid.clone())
                 {
                     let _ = root.app.screen.commit(held, OnGrid::Remove);
@@ -492,7 +491,9 @@ pub(super) fn band(
         .icon(icons::ADD)
         .density(Density::Read);
     let add_width = trigger.width(window);
-    let mut add_tile = kit::MenuButton::new("screen-add-tile", trigger).match_width();
+    let mut add_tile = kit::MenuButton::new("screen-add-tile", trigger)
+        .match_width()
+        .undo_in(super::page_scope());
     add_tile = super::tabs::catalog(
         add_tile,
         super::tabs::Destination::Arrange(grid.clone()),
@@ -519,8 +520,7 @@ pub(super) fn band(
     .well(well)
     // − and + move by the row height's step; a typed height is taken whole, fitted to the step.
     .step(i64::from(screen::RowHeight::STEP))
-    .on_enter_or_leave()
-    .on_change(kit::on_edit(cx, move |root, value: &i64| {
+    .on_enter_or_leave(kit::on_edit(cx, move |root, value: &i64| {
         root.app
             .screen_kept
             .keep_row_height(screen::RowHeight::new(*value));
@@ -550,7 +550,7 @@ pub(super) fn band(
         tabs.into_any_element()
     } else {
         tabs.in_menu(window, cx);
-        super::band::grid_name(shown, cx)
+        super::band::grid_name(shown, true, cx)
     };
     let left = kit::h_flex()
         .w_full()
@@ -979,13 +979,13 @@ pub(super) fn tile_layer(
 /// Tile actions explains the minimum size without crowding out the title.
 pub(super) fn tile_actions(
     swaps: &Rc<super::Swaps>,
-    revision: crate::design::memo::Revision,
     (key, tile): (&TileKey, &Tile),
     active: Option<&(screen::TabKey, &Kind)>,
     has_lookup: bool,
     compact: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
+    let revision = swaps.shown.revision();
     let name = format!("{}-{}", key.grid().0, key.tile().0);
     let mut actions = Vec::new();
     let title = &swaps.titles[key.tile()];
@@ -1061,14 +1061,10 @@ pub(super) fn tile_actions(
         };
         let swap = if compact
             && let Some((key, kind)) = active
-            && super::settings::SettingsKind::of(kind).is_some()
+            && let Some(settings) = super::settings::SettingsKind::of(kind)
         {
             let (key, title) = (key.clone(), kind.title().to_string());
-            let name = if matches!(kind, Kind::Section(_)) {
-                "Change section…"
-            } else {
-                "Change actions…"
-            };
+            let name = settings.action();
             swap.item(
                 kit::MenuItem::new(name).on_click(cx.listener(move |root, _, window, cx| {
                     settings::open(root, &key, title.clone(), window, cx);
@@ -1078,21 +1074,20 @@ pub(super) fn tile_actions(
         } else {
             swap
         };
-        actions.push(swap.into_any_element());
+        actions.push(swap.undo_in(super::page_scope()).into_any_element());
     }
     if !compact
         && let Some((key, kind)) = active
-        && super::settings::SettingsKind::of(kind).is_some()
+        && let Some(settings) = super::settings::SettingsKind::of(kind)
     {
         let (key, title) = (key.clone(), kind.title().to_string());
         actions.push(
             kit::IconButton::new(
                 ElementId::Name(format!("screen-settings-{name}").into()),
                 icons::SETTINGS,
-                if matches!(kind, Kind::Section(_)) {
-                    format!("Change section… · {title}")
-                } else {
-                    "Change actions…".to_owned()
+                match settings {
+                    settings::SettingsKind::Section => format!("{} · {title}", settings.action()),
+                    settings::SettingsKind::QuickActions => settings.action().to_owned(),
                 },
             )
             .on_click(cx.listener(move |root, _, window, cx| {
@@ -1202,6 +1197,7 @@ pub(super) fn open_rename(
         return;
     };
     let mut form = Form::Rename(RenameOpen {
+        owner: FormOwner::new(),
         keep: added.then(|| format!("Keep {}", pending.draft())),
         pending,
         field,
@@ -1216,10 +1212,18 @@ pub(super) fn open_rename(
 /// `Rename`: the words go to the one commit; the dialog closes when they were written (or
 /// changed nothing), and stays open with why when they were refused (a blank name, a grid that
 /// changed or went). With Arrange ended there is no dialog and nothing to write.
-pub(super) fn save_rename(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+pub(super) fn save_rename(
+    root: &mut SplatRoot,
+    owner: FormOwner,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if root.app.page != crate::Page::Screen {
+        return;
+    }
     let ground = super::ground(root, window, cx);
     let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
-    let Some(Form::Rename(open)) = mode.form_mut() else {
+    let Some(Form::Rename(open)) = owner.current(mode) else {
         return;
     };
     let name = open.pending.draft().clone();
@@ -1229,17 +1233,12 @@ pub(super) fn save_rename(root: &mut SplatRoot, window: &Window, cx: &mut Contex
         .commit_pending(&mut open.pending, OnGrid::Rename(name))
     {
         Ok(_) => {
-            root.pages.screen.finish_edit(&ground, &root.app.screen);
+            root.pages
+                .screen
+                .finish_edit(owner, &ground, &root.app.screen);
         }
         Err(reason) => open.refused = Some(reason),
     }
-    cx.notify();
-}
-
-/// Close the form open (`Cancel`, Escape, `Discard`), with no write.
-pub(super) fn close(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
-    let ground = super::ground(root, window, cx);
-    root.pages.screen.finish_edit(&ground, &root.app.screen);
     cx.notify();
 }
 
@@ -1252,6 +1251,7 @@ pub(super) fn rename_dialog(
     let Some(Form::Rename(open)) = root.pages.screen.mode.last().form() else {
         return None;
     };
+    let owner = open.owner;
     let words = open.pending.draft().clone();
     let close_label = open.keep.as_deref().unwrap_or("Cancel").to_owned();
     let (refused, here) = (open.refused.clone(), open.pending.target_here());
@@ -1259,7 +1259,7 @@ pub(super) fn rename_dialog(
     let entity = cx.entity().downgrade();
     let on_enter = entity.clone();
     let enter = move |window: &mut Window, cx: &mut gpui::App| {
-        let _ = on_enter.update(cx, |root, cx| save_rename(root, window, cx));
+        let _ = on_enter.update(cx, |root, cx| save_rename(root, owner, window, cx));
     };
     let mut dialog = kit::Dialog::new("screen-rename-grid", "Rename grid").child(kit::field(
         "Name",
@@ -1268,8 +1268,10 @@ pub(super) fn rename_dialog(
         kit::TextField::new("screen-rename-name", words)
             .name("Name")
             .focus_selected(focus)
-            .on_change(cx.listener(|root, words: &str, window, cx| {
-                if let Some(Form::Rename(open)) = super::mode(root, window, cx).form_mut() {
+            .on_change(cx.listener(move |root, words: &str, window, cx| {
+                if root.app.page == crate::Page::Screen
+                    && let Some(Form::Rename(open)) = owner.current(super::mode(root, window, cx))
+                {
                     *open.pending.draft_mut() = words.to_owned();
                     open.refused = None;
                     root.pages.screen.edited();
@@ -1284,16 +1286,21 @@ pub(super) fn rename_dialog(
     Some(
         dialog
             .action(
-                kit::Button::secondary("screen-rename-cancel", close_label)
-                    .on_click(cx.listener(|root, _, window, cx| close(root, window, cx))),
+                kit::Button::secondary("screen-rename-cancel", close_label).on_click(
+                    cx.listener(move |root, _, window, cx| owner.close(root, window, cx)),
+                ),
             )
             .action(
                 kit::Button::primary("screen-rename-save", "Rename")
                     .blocked((!here).then_some("This grid is no longer in DM screen.json."))
-                    .on_click(cx.listener(|root, _, window, cx| save_rename(root, window, cx))),
+                    .on_click(
+                        cx.listener(move |root, _, window, cx| {
+                            save_rename(root, owner, window, cx)
+                        }),
+                    ),
             )
             .on_escape(move |window, cx| {
-                let _ = entity.update(cx, |root, cx| close(root, window, cx));
+                let _ = entity.update(cx, |root, cx| owner.close(root, window, cx));
             })
             .present(window, cx),
     )

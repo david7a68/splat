@@ -19,39 +19,61 @@ pub struct TableRoll {
     pub rows: Vec<RollRow>,
 }
 
+/// The same lookup supplies both the Log line and the row in the checked table.
+/// A typed number outside the table has a line but no row.
+#[derive(Clone, Debug)]
+pub struct ResolvedRoll {
+    line: String,
+    row: Option<usize>,
+}
+
+impl ResolvedRoll {
+    pub fn line(&self) -> &str {
+        &self.line
+    }
+
+    pub fn into_parts(self) -> (String, Option<usize>) {
+        (self.line, self.row)
+    }
+}
+
 impl TableRoll {
-    /// The result's line in the log and on the table.
-    pub fn line(&self, value: i64, faces: Option<&[i64]>) -> String {
-        let row = self
-            .rows
+    fn value(&self, random: &mut Random) -> Result<i64, String> {
+        match self.typed {
+            Some(value) => Ok(value),
+            None => Ok(Dice::parse(&self.dice)?.roll(random, false)?.total),
+        }
+    }
+
+    fn matching_row(&self, value: i64) -> Option<usize> {
+        self.rows
             .iter()
-            .find(|row| (row.min..=row.max).contains(&value))
-            .map_or("No row has this result.", |row| row.text.as_str());
-        let word = if faces.is_some() { "Rolled" } else { "Typed" };
-        format!("{word} {value} on {}: {row}", self.dice)
+            .position(|row| (row.min..=row.max).contains(&value))
     }
 
     /// The number and its row's words, rolled on this stream or typed.
     pub fn draw(&self, random: &mut Random) -> Result<(i64, String), String> {
-        let value = match self.typed {
-            Some(value) => value,
-            None => Dice::parse(&self.dice)?.roll(random, false)?.total,
-        };
-        let row = self
-            .rows
-            .iter()
-            .find(|row| (row.min..=row.max).contains(&value))
+        let value = self.value(random)?;
+        let at = self
+            .matching_row(value)
             .ok_or_else(|| format!("{} rolled {value}, and no row has it.", self.dice))?;
-        Ok((value, row.text.clone()))
+        Ok((value, self.rows[at].text.clone()))
     }
 
     /// Roll, or take the typed result, on this stream of dice.
-    pub fn resolve(&self, random: &mut Random) -> Result<String, String> {
-        if let Some(value) = self.typed {
-            return Ok(self.line(value, None));
-        }
-        let roll = Dice::parse(&self.dice)?.roll(random, false)?;
-        Ok(self.line(roll.total, Some(&roll.dice)))
+    pub fn resolve(&self, random: &mut Random) -> Result<ResolvedRoll, String> {
+        let value = self.value(random)?;
+        let row = self.matching_row(value);
+        let words = row.map_or("No row has this result.", |at| self.rows[at].text.as_str());
+        let word = if self.typed.is_some() {
+            "Typed"
+        } else {
+            "Rolled"
+        };
+        Ok(ResolvedRoll {
+            line: format!("{word} {value} on {}: {words}", self.dice),
+            row,
+        })
     }
 }
 

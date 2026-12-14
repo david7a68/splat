@@ -143,7 +143,7 @@ pub(crate) fn history(
                             &k.key,
                             k.modifiers,
                             k.modifiers.secondary(cx),
-                        ) == Some(kit::RowAction::Menu)
+                        ) == Some(kit::RowGesture::Menu)
                         {
                             cx.stop_propagation();
                             kit::menu::open_popup(menu, window, cx);

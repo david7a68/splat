@@ -78,7 +78,7 @@ pub fn tile_row(
                     })
                 },
             ));
-        } else {
+        } else if entry.sheet_id().is_none() {
             let links: Vec<&RollLink> = chips.iter().map(|chip| &chip.link).collect();
             if let Some(parts) = plain::preview_parts(ctx, entry, &links) {
                 // Each total in Strong with its dice (and a run change) in hover, its name the
@@ -115,10 +115,6 @@ pub fn tile_row(
                     };
                 }
                 block = block.child(line);
-            } else if entry.is_sheet() {
-                // A Party attack answers below the tiles. Keep the first
-                // description in place as the result appears and changes.
-                block = block.child(kit::gap(Type::Body.line_px()));
             }
         }
     }

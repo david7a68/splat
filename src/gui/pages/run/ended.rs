@@ -2,14 +2,13 @@
 //! with the outcome, the save state, Undo of the ending or Continue fight (or why not), Close
 //! run; the final state's rows and the loot; beside them sync, Prep and the combat log.
 use super::{on_run, panel, roster};
-use crate::encounter_run::loot::{Holder, place};
+use crate::encounter_run::loot::{Holder, LootLine};
 use crate::encounter_run::{Panel, Run, Unend};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, IntoElement, ParentElement, Styled, Window, div,
     prelude::*, px,
 };
-use splat::content::loot::Loot;
 use theme::{Density, Type, colors};
 
 #[cfg(test)]
@@ -84,31 +83,23 @@ pub(super) fn render(
             line.child(super::header::redo(run, window, cx))
         });
     let resume = continue_fight(run, continue_room, cx);
-    let close = super::footer::close_button(run, "run-close", true, cx);
-    let reason = run.close_reason().map(|words| {
-        kit::h_flex()
-            .justify_end()
-            .child(kit::secondary_text(words))
-    });
+    let reason = run.close_reason().map(kit::secondary_text);
     let summary = kit::h_flex()
         .gap(theme::M)
         .min_h(theme::L * 4.0)
         .flex_1()
         .min_w_0()
+        .child(super::footer::close_button(run, cx))
         .child(title);
     let actions = kit::h_flex().gap(theme::S).justify_end();
     let header = if stacked {
-        kit::v_flex()
-            .w(edge)
-            .child(summary.child(close))
-            .children(reason)
-            .child(
-                actions
-                    .w(edge)
-                    .min_h(theme::L * 3.0)
-                    .child(undo)
-                    .children(resume),
-            )
+        kit::v_flex().w(edge).child(summary).children(reason).child(
+            actions
+                .w(edge)
+                .min_h(theme::L * 3.0)
+                .child(undo)
+                .children(resume),
+        )
     } else {
         kit::v_flex()
             .w(edge)
@@ -116,7 +107,7 @@ pub(super) fn render(
                 kit::h_flex()
                     .gap(theme::S)
                     .child(summary)
-                    .child(actions.child(undo).children(resume).child(close)),
+                    .child(actions.child(undo).children(resume)),
             )
             .children(reason)
     };
@@ -307,18 +298,15 @@ fn loot_line(
 /// still to roll (`loot_list`).
 fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
-    let sources = run.content.as_ref().map(|index| index.loot_sources());
     let mut column = kit::v_flex().gap(theme::XS);
-    for (at, line) in holder.lines.iter().enumerate() {
+    for (at, line) in run.loot_lines(holder).enumerate() {
         // Repeated results from a table each have a distinct keyboard target.
         let id = |n: usize| ElementId::Name(format!("run-loot-{}-{at}-{n}", holder.key).into());
-        let Loot::Roll { times, key } = Loot::parse(line) else {
-            column = column.child(loot_line(id(0), "•", line, None, cx));
-            continue;
-        };
-        let plain = crate::encounter_run::loot::plain_roll_words(times, &key);
-        match run.state.loot.get(&place(&holder.key, at)) {
-            Some(found) if found.len() == 1 => {
+        match line {
+            LootLine::Text(words) => {
+                column = column.child(loot_line(id(0), "•", words, None, cx));
+            }
+            LootLine::Found { key, found, .. } if found.len() == 1 => {
                 let source = format!(
                     "{key} · {} on {}",
                     crate::encounter_run::loot::found_values(found),
@@ -332,7 +320,8 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl In
                     cx,
                 ));
             }
-            Some(found) => {
+            LootLine::Found { key, times, found } => {
+                let plain = crate::encounter_run::loot::plain_roll_words(times, &key);
                 let dice = found.first().map_or("", |one| one.dice.as_str());
                 column = column.child(kit::secondary_text(format!(
                     "{plain} · {} on {dice}",
@@ -342,14 +331,10 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl In
                     column = column.child(loot_line(id(n), icons::DICE, &one.text, None, cx));
                 }
             }
-            None => {
-                let problem = sources.as_ref().and_then(|sources| sources.problem(&key));
-                let table = sources
-                    .as_ref()
-                    .and_then(|sources| sources.table(&key))
-                    .filter(|_| problem.is_none())
-                    .map(|table| table.dice.clone());
-                let pick = (holder.clone(), at);
+            LootLine::Waiting(pick) => {
+                let problem = pick.problem();
+                let plain = pick.words();
+                let table = pick.dice().filter(|_| problem.is_none());
                 column = column.child(
                     kit::h_flex()
                         .gap(theme::XS)
@@ -591,12 +576,8 @@ fn loot_section(
     }
     let (open, standing): (Vec<Holder>, Vec<Holder>) =
         holders.into_iter().partition(|holder| holder.open);
-    let unrolled: Vec<(Holder, usize)> = run
-        .unrolled(&open)
-        .into_iter()
-        .map(|(holder, at)| (holder.clone(), at))
-        .collect();
-    let left = unrolled.len();
+    let pending = run.unrolled(&open);
+    let left = pending.ready.len();
     // The fight's rewards, as `Add rewards` writes them: one list for both.
     let markdown = run.loot_markdown(&run.reward_holders());
     let mut heading = kit::h_flex()
@@ -605,7 +586,7 @@ fn loot_section(
         .child(kit::label("Loot", 0));
     // A line can give several rolls. Count lines like Add rewards, including
     // blocked ones, even when all the other lines have already been rolled.
-    let blocked = run.rewards().not_rolled.saturating_sub(left);
+    let blocked = pending.blocked;
     let mut counts = Vec::new();
     if left > 0 {
         counts.push(format!("{left} ready to roll"));
@@ -626,7 +607,7 @@ fn loot_section(
             kit::Button::secondary("run-loot-roll-all", "Roll all")
                 .icon(icons::DICE)
                 .density(Density::Read)
-                .on_click(on_run(cx, move |run| run.roll_loot(&unrolled))),
+                .on_click(on_run(cx, move |run| run.roll_loot(&pending.ready))),
         );
     }
     heading = heading.child(

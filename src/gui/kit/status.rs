@@ -2,7 +2,7 @@
 //! alone. `status` shows it; `status_link` is one that opens where the DM can act on it.
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::kit::flex_row;
-use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors};
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, TypeFace, XS, colors};
 use gpui::{
     App, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
@@ -76,6 +76,28 @@ pub fn status(status: &Status) -> Div {
     status_line(status, false)
 }
 
+/// Reserve both lines on the row itself. Discard and review can replace the
+/// status entirely without moving the editor under the pointer.
+pub fn manual_save_row(id: &'static str, word: Option<crate::design::save_row::SaveWord>) -> Div {
+    super::h_flex()
+        .min_h(Type::Small.line_px() * 2.)
+        .children(word.map(|word| manual_save_status(id, word)))
+}
+
+/// Markdown and notes inside a form stay in the draft until the whole form
+/// passes Save.
+fn manual_save_status(id: &'static str, word: crate::design::save_row::SaveWord) -> Div {
+    let line = status(&Status::of(&word.status()));
+    super::v_flex().flex_none().child(line).when(
+        word == crate::design::save_row::SaveWord::Unsaved,
+        |column| {
+            column.child(super::secondary_text("Draft only").id(id).tooltip(tip(
+                "Splat keeps a local draft. Choose Save to update the file.".into(),
+            )))
+        },
+    )
+}
+
 /// The status, its word underlined when it is a link's (`StatusLink`). It gives way to its
 /// parent's width (`min_w_0`), so a long word wraps at the parent's edge, and is never cut there
 /// (the rail's `Session folder not found`).
@@ -103,6 +125,15 @@ fn status_line(status: &Status, underlined: bool) -> Div {
         })
 }
 
+/// A navigation link is underlined. Raised controls show what they open
+/// and expose their expanded state to the keyboard and screen reader.
+#[derive(Clone, Copy)]
+enum Destination {
+    Link,
+    Choices(bool),
+    Details(bool),
+}
+
 /// A status that opens where the DM can act on it: the status with a hover fill, a 24 px target
 /// and hover words.
 #[derive(IntoElement)]
@@ -111,7 +142,7 @@ pub struct StatusLink {
     status: Status,
     hint: Option<SharedString>,
     show_hint_on_focus: bool,
-    expanded: Option<bool>,
+    destination: Destination,
     on_click: Option<OnClick>,
 }
 
@@ -122,14 +153,19 @@ pub fn status_link(id: impl Into<ElementId>, state: Status) -> StatusLink {
         status: state,
         hint: None,
         show_hint_on_focus: false,
-        expanded: None,
+        destination: Destination::Link,
         on_click: None,
     }
 }
 
 impl StatusLink {
-    pub(super) fn expanded(mut self, open: bool) -> Self {
-        self.expanded = Some(open);
+    pub(super) fn choices(mut self, open: bool) -> Self {
+        self.destination = Destination::Choices(open);
+        self
+    }
+
+    pub(crate) fn details(mut self, open: bool) -> Self {
+        self.destination = Destination::Details(open);
         self
     }
 
@@ -162,16 +198,24 @@ impl RenderOnce for StatusLink {
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            .role(gpui::Role::Link)
-            .when_some(self.expanded, super::menu::trigger)
-            .aria_label(
-                self.hint
-                    .clone()
-                    .unwrap_or_else(|| self.status.word.clone()),
-            )
-            // Its word is underlined, as every link's is, so the DM sees that it opens
-            // something (`design::status_link`).
-            .child(status_line(&self.status, true));
+            .aria_label(self.status.word.clone());
+        link = match self.destination {
+            Destination::Link => link
+                .role(gpui::Role::Link)
+                .child(status_line(&self.status, true)),
+            Destination::Choices(open) | Destination::Details(open) => {
+                let glyph = if matches!(self.destination, Destination::Choices(_)) {
+                    crate::gui::icons::DOWN
+                } else {
+                    crate::gui::icons::INFO
+                };
+                super::menu::trigger(link, open)
+                    .role(gpui::Role::Button)
+                    .gap(XS)
+                    .child(status(&self.status))
+                    .child(super::icon(glyph, Type::Small, self.status.color))
+            }
+        };
         link = super::focus::tab_stop(link, &keyboard, super::focus::Ring::Border, window, cx);
         if let Some(hint) = self.hint {
             if self.show_hint_on_focus
@@ -182,7 +226,7 @@ impl RenderOnce for StatusLink {
                     .relative()
                     .child(super::tooltip::anchored("blocked-reason", hint.clone()));
             }
-            link = link.tooltip(tip(hint));
+            link = link.aria_description(hint.clone()).tooltip(tip(hint));
         }
         if let Some(on_click) = self.on_click {
             link = link.on_click(move |event, window, cx| on_click(event, window, cx));

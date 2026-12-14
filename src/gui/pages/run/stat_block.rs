@@ -104,21 +104,15 @@ pub(super) fn render(
     });
     let view = if run.state.phase == crate::encounter_run::Phase::Running {
         column = column.pr(theme::XS);
-        let key = p.key.clone();
-        let id = run.id();
+        let shown = run.shown_row(index);
         let change = kit::on_edit(cx, move |root, press: &entry::combat::Change| {
-            let Some(run) = root.app.encounters.run_mut().filter(|run| run.id() == id) else {
+            let Some(run) = root.app.encounters.run_mut() else {
                 return;
             };
-            let Some((row, p)) = run
-                .state
-                .participants
-                .iter()
-                .enumerate()
-                .find(|(_, p)| p.key == key)
-            else {
+            let Some(row) = shown.resolve(run) else {
                 return;
             };
+            let p = &run.state.participants[row];
             let Some(at) = p.conditions.iter().position(|c| c == &press.condition) else {
                 return;
             };

@@ -5,7 +5,7 @@
 use super::{footer, forms};
 use crate::design::results::Kept as _;
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::pages::reader::entry::{EntryText, EntryView, Source};
+use crate::gui::pages::reader::entry::{EntryText, EntryView, LibraryWidth, Source};
 use crate::gui::theme::{Density, HAIRLINE_WIDTH, L, READER_MEASURE, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::library::model::{ReaderAct, ReaderView, ToolbarOwner};
@@ -24,7 +24,7 @@ const EDITOR_MAX_WIDTH: f32 = crate::library::EDITOR_MAX_WIDTH;
 /// Two columns of prose and their scroll bar. Comparisons and wide tables
 /// can use the full reader without changing the list or its splitter.
 pub(super) fn measure() -> gpui::Pixels {
-    READER_MEASURE * 2. + theme::XL + theme::SCROLL_BAR_WIDTH
+    LibraryWidth::pair()
 }
 
 pub(super) fn pane(
@@ -147,12 +147,18 @@ fn current(root: &SplatRoot, owner: &ToolbarOwner) -> bool {
 struct FightCommand {
     owner: ToolbarOwner,
     campaign: uuid::Uuid,
-    run: Option<uuid::Uuid>,
+    intent: FightIntent,
     file: crate::lookup::EntryFile,
     displayed: crate::design::memo::Revision,
     indexed: crate::design::memo::Revision,
     name: String,
     blocked: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum FightIntent {
+    Start(crate::world::StartFight),
+    Add(uuid::Uuid, crate::world::AddToFight),
 }
 
 fn fight_command(root: &SplatRoot, view: &ReaderView) -> Option<FightCommand> {
@@ -170,12 +176,15 @@ fn fight_command(root: &SplatRoot, view: &ReaderView) -> Option<FightCommand> {
     let index = app.lookup.index()?;
     let at = index.position(entry.id)?;
     // Two copies can have the same id. Only a campaign's actual choice can join.
-    if index.entry_file(at).as_ref() != Some(&file)
-        || crate::world::start_fight(&index.items[at], &index).is_none()
-    {
+    if index.entry_file(at).as_ref() != Some(&file) {
         return None;
     }
+    let fight = crate::world::start_fight(&index.items[at], &index)?;
     let run = app.encounters.run();
+    let intent = match run {
+        Some(run) => FightIntent::Add(run.id(), fight.addition(entry.id)?),
+        None => FightIntent::Start(fight),
+    };
     let blocked = if app.library.unsaved_entry().is_some() || view.disk.is_some() {
         Some("Save or discard the creature’s changes first.".to_owned())
     } else if let Some(run) = run {
@@ -186,7 +195,7 @@ fn fight_command(root: &SplatRoot, view: &ReaderView) -> Option<FightCommand> {
     Some(FightCommand {
         owner: app.library.toolbar_owner()?,
         campaign,
-        run: run.map(|run| run.id()),
+        intent,
         file,
         displayed: view.parsed.revision(),
         indexed: index.items[at].revision(),
@@ -196,44 +205,37 @@ fn fight_command(root: &SplatRoot, view: &ReaderView) -> Option<FightCommand> {
 }
 
 impl FightCommand {
-    fn label(&self) -> &'static str {
-        if self.run.is_some() {
-            "Add to fight"
-        } else {
-            "Start fight"
-        }
-    }
-
-    fn icon(&self) -> &'static str {
-        if self.run.is_some() {
-            icons::ADD
-        } else {
-            icons::RUN
-        }
-    }
-
-    fn accessible_name(&self) -> String {
-        if self.run.is_some() {
-            format!("Add {} to the fight", self.name)
-        } else {
-            format!("Start a fight with {}", self.name)
+    fn appearance(&self) -> (&'static str, &'static str, String) {
+        match self.intent {
+            FightIntent::Start(_) => (
+                "Start fight",
+                icons::RUN,
+                format!("Start a fight with {}", self.name),
+            ),
+            FightIntent::Add(..) => (
+                "Add to fight",
+                icons::ADD,
+                format!("Add {} to the fight", self.name),
+            ),
         }
     }
 
     fn button(&self, cx: &mut Context<SplatRoot>) -> kit::Button {
         let command = self.clone();
-        kit::Button::quiet("library-fight", self.label())
-            .icon(self.icon())
-            .name(self.accessible_name())
+        let (label, icon, name) = self.appearance();
+        kit::Button::quiet("library-fight", label)
+            .icon(icon)
+            .name(name)
             .density(Density::Read)
             .blocked(self.blocked.clone())
             .on_click(kit::clicked(cx, move |root| command.press(root)))
     }
 
     fn menu_item(self, cx: &mut Context<SplatRoot>) -> kit::MenuItem {
-        kit::MenuItem::new(self.label())
-            .icon(self.icon())
-            .accessible_name(self.accessible_name())
+        let (label, icon, name) = self.appearance();
+        kit::MenuItem::new(label)
+            .icon(icon)
+            .accessible_name(name)
             .blocked(self.blocked.clone())
             .on_click(kit::clicked(cx, move |root| self.press(root)))
     }
@@ -256,29 +258,23 @@ impl FightCommand {
             return;
         }
         let app = &mut root.app;
-        if self.run.is_some() {
-            let add = crate::world::AddToFight {
-                entry: self.file.id,
-                stat_block: self.file.id,
-                npc: false,
-            };
-            if let Some(reason) = app.add_from_reader(&index, &add) {
-                app.library.report_error(reason);
-            } else if let Some(step) = app
-                .encounters
-                .run()
-                .and_then(|run| run.newest_step_result())
-            {
-                root.pages.library.fight_addition = Some(FightAddition {
-                    owner: self.owner.clone(),
-                    step: step.value().owner(),
-                    name: view.name,
-                });
+        match &self.intent {
+            FightIntent::Start(fight) => app.start_fight_with(fight),
+            FightIntent::Add(_, add) => {
+                if let Some(reason) = app.add_from_reader(&index, add) {
+                    app.library.report_error(reason);
+                } else if let Some(step) = app
+                    .encounters
+                    .run()
+                    .and_then(|run| run.newest_step_result())
+                {
+                    root.pages.library.fight_addition = Some(FightAddition {
+                        owner: self.owner.clone(),
+                        step: step.value().owner(),
+                        name: view.name,
+                    });
+                }
             }
-        } else if let Some(at) = index.position(self.file.id)
-            && let Some(fight) = crate::world::start_fight(&index.items[at], &index)
-        {
-            app.start_fight_with(&fight);
         }
     }
 }
@@ -606,7 +602,6 @@ fn save_row(
             )
             .child(if repairing { undo.fixed_width() } else { undo })
     });
-    let (icon, word, color) = &row.word;
     let save = kit::Button::primary_when(row.primary, "library-save", "Save entry")
         .density(Density::Read)
         .blocked(row.save_blocked.clone())
@@ -621,17 +616,9 @@ fn save_row(
         save.key_when("Ctrl+S", owns_key)
     };
     Some(
-        kit::h_flex()
+        kit::manual_save_row("library-draft-scope", result.is_none().then_some(row.word))
             .gap(S)
-            .min_h(Density::Scan.control())
             .max_w(px(EDITOR_MAX_WIDTH))
-            .when(result.is_none(), |line| {
-                line.child(kit::status(&kit::Status::new(
-                    SharedString::from(icon.clone()),
-                    word.clone(),
-                    theme::color(*color),
-                )))
-            })
             .children(result)
             .when(row.discard, |line| {
                 line.child(
@@ -651,7 +638,12 @@ fn save_row(
                         .flex_1()
                         .with_tooltip(reason.clone())
                         .child(
-                            kit::text(Type::Small, theme::color(*color), reason.clone()).truncate(),
+                            kit::text(
+                                Type::Small,
+                                theme::color(row.word.status().color),
+                                reason.clone(),
+                            )
+                            .truncate(),
                         ),
                     "Library correction",
                 )
@@ -758,8 +750,8 @@ fn entry(
             cx,
         ));
     }
-    let (body, wide) = if let Some(disk) = &view.disk {
-        (disk_body(&view, disk, cx), true)
+    let (body, span) = if let Some(disk) = &view.disk {
+        (disk_body(&view, disk, cx), LibraryWidth::Full)
     } else if view.toolbar.source {
         // One editor state per file, kept by the page, so a repair or a new creature can put
         // the caret where `editor_pane` puts it.
@@ -817,10 +809,10 @@ fn entry(
                 .pt(XS)
                 .child(editor)
                 .into_any_element(),
-            true,
+            LibraryWidth::Pair,
         )
     } else {
-        read_body(root, &view, index, window, cx)
+        read_body(root, &view, index, px(width), window, cx)
     };
     let editing = view.toolbar.source && view.disk.is_none();
     let comparing = view
@@ -895,7 +887,7 @@ fn entry(
     // The mode row heads the whole entry: Ctrl+Tab from the editor or the prose steps it.
     // Keep the scroll bar next to the last column, unless a wide table needs the room.
     kit::tabs::scope(div(), "library-mode")
-        .when(!wide || editing, |reader| reader.max_w(measure()))
+        .when_some(span.limit(), |reader, limit| reader.max_w(limit))
         .on_scroll(cx.listener(|root, _, _, _| root.app.library.use_reader()))
         .flex()
         .flex_col()
@@ -919,9 +911,10 @@ fn read_body(
     root: &mut SplatRoot,
     view: &ReaderView,
     index: &Option<Arc<ContentIndex>>,
+    room: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, bool) {
+) -> (AnyElement, LibraryWidth) {
     let mut head = kit::v_flex().w_full().max_w(READER_MEASURE).pt(XS).child(
         crate::gui::pages::reader::entry::title_with_art(
             &view.title,
@@ -984,9 +977,9 @@ fn read_body(
     } else {
         reader
     };
-    let (reader, wide) = match root.app.library.links() {
-        Some(links) => reader.render_with(links, window, cx),
-        None => reader.render_with(&NoLinks, window, cx),
+    let (reader, span) = match root.app.library.links() {
+        Some(links) => reader.render_with(links, room, window, cx),
+        None => reader.render_with(&NoLinks, room, window, cx),
     };
     let body = kit::v_flex()
         .w_full()
@@ -999,7 +992,7 @@ fn read_body(
         .child(reader)
         .child(kit::markdown::select::end())
         .into_any_element();
-    (body, wide)
+    (body, span)
 }
 
 /// A note link pressed in the entry (its reader, or Ctrl+click in its source): the Library opens
@@ -1065,7 +1058,7 @@ fn follow_note(
         if root.app.library.follow_link(note, link_index.as_deref())
             && let Some((id, heading)) = target
         {
-            if root.app.library.peek.as_ref().map(crate::library::Peek::id) == Some(id) {
+            if root.app.library.peek_id() == Some(id) {
                 // Lookup beside a draft shows the entry: Lookup's reader takes the jump.
                 let column = root.pages.lookup.jump.scroll(id);
                 root.pages.lookup.jump.asked.ask(id, id, heading, &column);

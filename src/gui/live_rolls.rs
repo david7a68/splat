@@ -12,6 +12,10 @@ fn id() -> ElementId {
     ElementId::Name("beyond-rolls".into())
 }
 
+pub(super) fn open(window: &Window, cx: &gpui::App) -> bool {
+    kit::menu::is_open(&id(), window, cx)
+}
+
 #[derive(Default)]
 pub(crate) struct History {
     reading: Reading,
@@ -27,7 +31,7 @@ pub(super) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context
 }
 
 fn toggle_from(root: &mut SplatRoot, rail: bool, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if kit::menu::is_open(&id(), window, cx) {
+    if open(window, cx) {
         kit::menu::close_open_popup(window, cx);
     } else if !root.modal_open(window, cx) {
         root.pages.rolls.rail = rail;
@@ -42,7 +46,7 @@ pub(super) fn layer(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    if !kit::menu::is_open(&id(), window, cx) {
+    if !open(window, cx) {
         root.pages.rolls = History::default();
         return None;
     }

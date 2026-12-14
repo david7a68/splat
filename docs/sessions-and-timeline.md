@@ -421,8 +421,12 @@ work without a key. Splat saves the raw transcript as
 
 The transcript service receives the raw transcript, session name, notes and
 events. It first cleans the text and proposes Timeline events, then checks
-that work against the raw transcript and writes the review and summary. The
-default uses the Codex CLI with your
+that work against the raw transcript and writes the review and summary.
+If review fails, continuing can also send the saved clean transcript, including
+any edits you made to it. Process again starts from the raw transcript.
+Check the service and the files listed for each recording before you start.
+
+The default uses the Codex CLI with your
 Codex sign-in. Anthropic and OpenAI-compatible services are also available.
 The raw transcript stays intact. Review the generated text before adding it
 to your notes.

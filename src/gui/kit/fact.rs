@@ -7,7 +7,7 @@
 //!   between whole characters (graphemes). So no line ends at a dot.
 //! - [`words`] and [`tile_label`]: the same form as words (`Str: 8`), from `design::fact`.
 //! - [`roll_tile`]: a score beside its modifier inside one roll link.
-use crate::gui::theme::{S, Type, colors};
+use crate::gui::theme::S;
 use gpui::{Div, IntoElement, ParentElement, Styled, px};
 use std::fmt::Display;
 
@@ -21,12 +21,24 @@ pub fn fact_line(label: &str, values: impl IntoIterator<Item = impl Display>) ->
     super::body_text(words(label, values).replace("· ", AFTER_DOT))
 }
 
-/// Give each short label room for a two-digit score, keeping the modifiers aligned.
-pub fn roll_tile(label: &str, number: impl IntoElement) -> Div {
+/// The short score column is shared by combat facts, passive values and ability rolls.
+/// A longer label may give up space so the number is always readable.
+pub fn score_line(label: &str, number: impl IntoElement, label_width: gpui::Pixels) -> Div {
     super::h_flex()
         .gap(S)
-        .child(super::text(Type::Body, colors().text, label.to_owned()).min_w(px(48.0)))
+        .min_w_0()
+        .child(
+            super::secondary_text(label.to_owned())
+                .w(label_width)
+                .min_w_0(),
+        )
         .child(number)
+}
+
+pub const SCORE_LABEL: gpui::Pixels = px(76.0);
+
+pub fn roll_tile(label: &str, number: impl IntoElement) -> Div {
+    score_line(label, number, SCORE_LABEL)
 }
 
 #[cfg(test)]

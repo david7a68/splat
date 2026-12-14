@@ -14,7 +14,7 @@
 //! **Where the keyboard is** ([`Keyboard`]):
 //! - a text field, a note editor or an open find bar: its own Ctrl+Z (its edit history), never a
 //!   result;
-//! - a menu, a dialog or another raised layer: nothing;
+//! - a menu explicitly continuing a surface: that surface; all other raised layers: nothing;
 //! - a surface that claims the key for itself ([`UndoScope::surface_claimed`]: the run's one Undo while it runs):
 //!   nothing here, so one press never acts twice;
 //! - a control inside a scope's surface: the newest Undo of that scope;
@@ -222,7 +222,7 @@ pub(super) fn layer_open(window: &Window, cx: &mut App) -> bool {
 }
 
 fn keyboard(page: &FocusHandle, window: &Window, cx: &mut App) -> Keyboard {
-    if layer_open(window, cx) {
+    if super::dialog::any_open(window, cx) {
         return Keyboard::Layer;
     }
     let stack = window.context_stack();
@@ -234,6 +234,11 @@ fn keyboard(page: &FocusHandle, window: &Window, cx: &mut App) -> Keyboard {
     }
     if stack.iter().any(|context| context.contains(CLAIM)) {
         return Keyboard::Claimed;
+    }
+    // Find also counts a painted menu as a raised layer. Resolve the
+    // menu's explicit owner before applying the general layer rule.
+    if layer_open(window, cx) {
+        return super::menu::undo_scope(window, cx).map_or(Keyboard::Layer, Keyboard::Scope);
     }
     let scope = stack.iter().rev().find_map(scope_named);
     match scope {
@@ -549,6 +554,9 @@ pub fn key_down(
         return None;
     }
     let at = chosen(page, window, cx)?;
+    if super::menu::any_open(window, cx) {
+        super::menu::close_open_popup(window, cx);
+    }
     let (press, reveal) = drawn(window, cx, |drawn| {
         let line = &drawn.lines[at];
         if line.visible {

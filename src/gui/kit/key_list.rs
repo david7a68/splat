@@ -49,11 +49,7 @@ struct Objects {
     /// active row follows its object, or goes when the object went.
     active_id: Option<SharedString>,
     copied: Option<super::Copied<SharedString>>,
-    /// The object whose row menu this list opened.
-    menu: Option<SharedString>,
-    /// The commands of the open menu, made when it opened (`Rc<Vec<RowCommand<V>>>`): the menu
-    /// acts on its object as the DM saw it then, not as a later read (a sync edit) has it.
-    menu_commands: Option<Rc<dyn std::any::Any>>,
+    menu: Option<OpenRowMenu>,
     /// The list's element id, as it last drew: its rows' menus are named from it.
     id: Option<ElementId>,
     /// The search field over the list (`Keys::field`), as its last key found it: while it has
@@ -64,6 +60,13 @@ struct Objects {
     columns: Option<Rc<Columns>>,
     /// The same object can move to another line when the columns reflow.
     selected_line: usize,
+}
+
+/// Bind actions once, when the menu opens. A reload may move the row but
+/// cannot substitute the new file's actions under the original menu.
+struct OpenRowMenu {
+    object: SharedString,
+    items: Vec<super::MenuItem>,
 }
 
 /// A section reads down the first column, then down the second. A list still has one
@@ -217,6 +220,11 @@ impl KeyList {
 
     /// Open a list on this row and bring it into view.
     pub fn select(&mut self, row: usize) {
+        self.select_object(row, None);
+    }
+
+    fn select_object(&mut self, row: usize, id: Option<SharedString>) {
+        self.objects.active_id = id;
         self.active = Some(row);
         let row = self.line_for(row);
         self.objects.selected_line = row;
@@ -340,13 +348,21 @@ type RowAct<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)>;
 /// What a key, a row's menu or a pointer gesture asks of a key list's row: the rows of
 /// [`ROW_KEYS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowAction {
+pub enum RowGesture {
     /// Up, Down, Page Up, Page Down, Home and End: the active row moves ([`KeyList::key`]).
     Move,
     /// Enter, or Space in the list: the row's own act (`Keys::new`).
     Open,
     /// Shift+F10 or the Menu key: the row's menu, which a right-click opens too.
     Menu,
+    Command(RowAction),
+}
+
+/// Page commands cannot shadow list navigation, opening a row or showing its menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowAction {
+    /// Ctrl+Enter: an explicit second action, distinct from opening the object.
+    Alternate,
     /// Ctrl+C: a `[[link]]` to the row's object, in the form the Reader resolves.
     CopyLink,
     /// F2: edit the name of the row’s object.
@@ -360,11 +376,17 @@ pub enum RowAction {
     Beside,
 }
 
+pub(crate) const ALTERNATE_KEY: KeyRow<RowGesture> = KeyRow::new(
+    RowGesture::Command(RowAction::Alternate),
+    &[Chord::Ctrl("enter")],
+    "Use the alternate action",
+);
+
 /// The one table of a key list's row keys (`kit::key_table`): every list built by [`Keys`]
 /// takes the shared keys. Each row menu lists the shortcuts for that row's commands.
-pub const ROW_KEYS: &[KeyRow<RowAction>] = &[
+pub const ROW_KEYS: &[KeyRow<RowGesture>] = &[
     KeyRow {
-        action: RowAction::Move,
+        action: RowGesture::Move,
         chords: &[
             Chord::Plain("up"),
             Chord::Plain("down"),
@@ -376,46 +398,59 @@ pub const ROW_KEYS: &[KeyRow<RowAction>] = &[
         words: "Move in the list",
     },
     KeyRow {
-        action: RowAction::Open,
+        action: RowGesture::Open,
         chords: &[Chord::Plain("enter"), Chord::Plain("space")],
         words: "Open the row",
     },
     KeyRow {
-        action: RowAction::Menu,
+        action: RowGesture::Menu,
         chords: &[Chord::Shift("f10"), Chord::Plain("menu")],
         words: "Show available actions and shortcuts, if any",
     },
+    ALTERNATE_KEY,
     KeyRow {
-        action: RowAction::CopyLink,
+        action: RowGesture::Command(RowAction::CopyLink),
         chords: &[Chord::Ctrl("c")],
         words: "Copy a link to it",
     },
-    KeyRow::new(RowAction::Rename, &[Chord::Plain("f2")], "Rename"),
+    KeyRow::new(
+        RowGesture::Command(RowAction::Rename),
+        &[Chord::Plain("f2")],
+        "Rename",
+    ),
     ORDER_KEYS[0],
     ORDER_KEYS[1],
     KeyRow {
-        action: RowAction::Delete,
+        action: RowGesture::Command(RowAction::Delete),
         chords: &[Chord::Plain("delete")],
         words: "Remove or delete it",
     },
     KeyRow {
-        action: RowAction::Beside,
+        action: RowGesture::Command(RowAction::Beside),
         chords: &[Chord::Click(Held::Ctrl)],
         words: "Open it beside, in Lookup (or a middle click)",
     },
 ];
 
 /// All ordered rows, including plans, rosters and groups, share the list's keys.
-pub const ORDER_KEYS: &[KeyRow<RowAction>] = &[
-    KeyRow::new(RowAction::Earlier, &[Chord::Alt("up")], "Move up"),
-    KeyRow::new(RowAction::Later, &[Chord::Alt("down")], "Move down"),
+pub const ORDER_KEYS: &[KeyRow<RowGesture>] = &[
+    KeyRow::new(
+        RowGesture::Command(RowAction::Earlier),
+        &[Chord::Alt("up")],
+        "Move up",
+    ),
+    KeyRow::new(
+        RowGesture::Command(RowAction::Later),
+        &[Chord::Alt("down")],
+        "Move down",
+    ),
 ];
 
 pub fn move_up(event: &KeyDownEvent, cx: &App) -> Option<bool> {
     let stroke = &event.keystroke;
     let ctrl = stroke.modifiers.secondary(cx);
     super::key_table::find(ORDER_KEYS, &stroke.key, stroke.modifiers, ctrl)
-        .map(|action| action == RowAction::Earlier)
+        .map(|action| action == RowGesture::Command(RowAction::Earlier))
 }
 
 pub fn move_blocked(up: bool, at_edge: bool) -> Option<&'static str> {
@@ -440,10 +475,10 @@ pub fn move_item(up: bool) -> super::MenuItem {
 }
 
 /// The keys of `key` as a menu item shows them (`Shift+F10 or Menu`).
-fn keys_of(key: RowAction) -> Option<String> {
+pub(crate) fn keys_of(key: RowAction) -> Option<String> {
     ROW_KEYS
         .iter()
-        .find(|row| row.action == key)
+        .find(|row| row.action == RowGesture::Command(key))
         .map(KeyRow::keys)
 }
 
@@ -474,6 +509,23 @@ impl<V: 'static> RowCommand<V> {
             destructive: false,
             act: Rc::new(act),
         }
+    }
+
+    fn into_item(self, object: &str, cx: &Context<V>) -> super::MenuItem {
+        let act = self.act;
+        let mut item = super::MenuItem::keyed(format!("{object}:{}", self.words), self.words)
+            .blocked(self.blocked)
+            .on_click(cx.listener(move |view, _, window, cx| act(view, window, cx)));
+        if let Some(keys) = self.key.and_then(keys_of) {
+            item = item.key(keys);
+        }
+        if self.key == Some(RowAction::Delete) {
+            item = item.removal();
+        }
+        if self.destructive {
+            item = item.destructive();
+        }
+        item
     }
 
     /// Some matching files cannot be named unambiguously in a link. Explain
@@ -671,14 +723,15 @@ impl KeptIndex {
 struct Rows<V> {
     index: RowIndexOf<V>,
     commands: RowCommands<V>,
+    trigger: Option<RowMenu>,
 }
 
 /// The page's current index of its rows (`Keys::rows`).
 type RowIndexOf<V> = Box<dyn Fn(&mut V) -> Rc<dyn RowIds>>;
 /// An object's commands, by its id (`Keys::rows`).
-type RowCommands<V> = Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
+type RowCommands<V> = Box<dyn Fn(&mut V, &SharedString) -> Vec<RowCommand<V>>>;
 
-type RowMenu = Rc<dyn Fn(&str) -> bool>;
+type RowMenu = Box<dyn Fn(&SharedString) -> bool>;
 
 /// Where a view keeps a key list, and what its rows do: the keys' one way in.
 pub struct Keys<V> {
@@ -687,7 +740,6 @@ pub struct Keys<V> {
     count: usize,
     page: usize,
     rows: Option<Rc<Rows<V>>>,
-    show_menu: Option<RowMenu>,
     start: Option<SharedString>,
     /// What a move does to the row it lands on (`opens_as_it_moves`).
     live: Option<RowAct<V>>,
@@ -701,7 +753,6 @@ impl<V> Clone for Keys<V> {
             count: self.count,
             page: self.page,
             rows: self.rows.clone(),
-            show_menu: self.show_menu.clone(),
             start: self.start.clone(),
             live: self.live.clone(),
         }
@@ -760,36 +811,66 @@ impl<V: 'static> Keys<V> {
             count,
             page,
             rows: None,
-            show_menu: None,
             start: None,
             live: None,
         }
     }
 
-    /// The rows are objects (a page's list of notes, events, members): `index` is the page's
-    /// current [`RowIndex`] of them (built once when its rows change), and `commands` what an
-    /// object can do, asked by its id: the page finds the object in its own data, and gives
-    /// nothing when it is gone. The active row and a row's menu belong to the object, not to the
-    /// place: when the rows change, the active row follows its object, and goes when the object
-    /// went. A command reaches its object by id, never by a row number. The commands' keys work
-    /// from the list, and the row's menu (Shift+F10, the Menu key, a right-click) lists them; a
-    /// row with no commands opens no menu.
-    pub fn rows<I: RowIds + 'static>(
-        mut self,
+    /// Follow objects by identity even when this list has no row commands.
+    pub fn indexed<I: RowIds + 'static>(self, index: impl Fn(&mut V) -> Rc<I> + 'static) -> Self {
+        self.rows_with_controls(index, |_, _| Vec::new())
+    }
+
+    /// The page already draws the controls. The same commands remain
+    /// available by key, right-click and the Menu key.
+    pub fn rows_with_controls<I: RowIds + 'static>(
+        self,
         index: impl Fn(&mut V) -> Rc<I> + 'static,
         commands: impl Fn(&mut V, &str) -> Vec<RowCommand<V>> + 'static,
     ) -> Self {
-        self.rows = Some(Rc::new(Rows {
-            index: Box::new(move |view| index(view) as Rc<dyn RowIds>),
-            commands: Box::new(commands),
-        }));
-        self
+        self.bind(index, None, move |view, id| commands(view, id))
     }
 
-    /// Reserve one control at the end of an actionable row. The predicate
-    /// checks only identity. Read files and build commands only on a press.
-    pub fn row_menus(mut self, eligible: impl Fn(&str) -> bool + 'static) -> Self {
-        self.show_menu = Some(Rc::new(eligible));
+    /// Every object has a menu. A heading has no object and no trigger.
+    pub fn rows<I: RowIds + 'static>(
+        self,
+        index: impl Fn(&mut V) -> Rc<I> + 'static,
+        commands: impl Fn(&mut V, &str) -> Vec<RowCommand<V>> + 'static,
+    ) -> Self {
+        self.bind(index, Some(Box::new(|_| true)), move |view, id| {
+            commands(view, id)
+        })
+    }
+
+    /// One identity check decides both whether to draw the trigger and
+    /// which object can receive a command. Keep it cheap. Only a press
+    /// reads files and makes the commands, including for keyboard users.
+    pub fn row_menus<I: RowIds + 'static, T: 'static>(
+        self,
+        index: impl Fn(&mut V) -> Rc<I> + 'static,
+        target: impl Fn(&SharedString) -> Option<T> + 'static,
+        commands: impl Fn(&mut V, T) -> Vec<RowCommand<V>> + 'static,
+    ) -> Self {
+        let target = Rc::new(target);
+        let visible = target.clone();
+        self.bind(
+            index,
+            Some(Box::new(move |id| visible(id).is_some())),
+            move |view, id| target(id).map_or_else(Vec::new, |target| commands(view, target)),
+        )
+    }
+
+    fn bind<I: RowIds + 'static>(
+        mut self,
+        index: impl Fn(&mut V) -> Rc<I> + 'static,
+        trigger: Option<RowMenu>,
+        commands: impl Fn(&mut V, &SharedString) -> Vec<RowCommand<V>> + 'static,
+    ) -> Self {
+        self.rows = Some(Rc::new(Rows {
+            index: Box::new(move |view| index(view) as Rc<dyn RowIds>),
+            trigger,
+            commands: Box::new(commands),
+        }));
         self
     }
 
@@ -840,9 +921,7 @@ impl<V: 'static> Keys<V> {
             .rows
             .as_ref()
             .and_then(|rows| (rows.index)(view).id(row));
-        let list = (self.owner)(view);
-        list.select(row);
-        list.objects.active_id = id;
+        (self.owner)(view).select_object(row, id);
     }
 
     /// The active row's object, now: its row in the page's current index, or no active row when
@@ -860,7 +939,7 @@ impl<V: 'static> Keys<V> {
             Some(row)
                 if list.active != Some(row) || list.objects.selected_line != list.line_for(row) =>
             {
-                list.select(row)
+                list.select_object(row, Some(id))
             }
             Some(_) => {}
             None => list.reset(),
@@ -901,7 +980,7 @@ impl<V: 'static> Keys<V> {
     fn command(
         &self,
         view: &mut V,
-        key: RowAction,
+        key: RowGesture,
         id: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<V>,
@@ -916,7 +995,7 @@ impl<V: 'static> Keys<V> {
             return false;
         };
         let mut commands = (rows.commands)(view, &id);
-        if key == RowAction::Menu {
+        if key == RowGesture::Menu {
             if commands.is_empty() {
                 return false;
             }
@@ -925,11 +1004,20 @@ impl<V: 'static> Keys<V> {
             let Some(list_id) = list.objects.id.clone() else {
                 return false;
             };
-            list.objects.menu = Some(id.clone());
-            list.objects.menu_commands = Some(Rc::new(commands) as Rc<dyn std::any::Any>);
+            let items = commands
+                .into_iter()
+                .map(|command| command.into_item(&id, cx))
+                .collect();
+            list.objects.menu = Some(OpenRowMenu {
+                object: id.clone(),
+                items,
+            });
             super::menu::open_popup(menu_id(&list_id, &id), window, cx);
             return true;
         }
+        let RowGesture::Command(key) = key else {
+            return false;
+        };
         let Some(at) = commands.iter().position(|command| command.key == Some(key)) else {
             return false;
         };
@@ -950,46 +1038,22 @@ impl<V: 'static> Keys<V> {
         window: &Window,
         cx: &mut Context<V>,
     ) -> Option<AnyElement> {
-        let rows = self.rows.clone()?;
-        let open = (self.owner)(view).objects.menu.clone()?;
-        let id = menu_id(list_id, &open);
+        let rows = self.rows.as_ref()?;
+        let object = (self.owner)(view).objects.menu.as_ref()?.object.clone();
+        let id = menu_id(list_id, &object);
         if !super::menu::is_open(&id, window, cx) {
-            let list = (self.owner)(view);
-            list.objects.menu = None;
-            list.objects.menu_commands = None;
+            (self.owner)(view).objects.menu = None;
             return None;
         }
-        if (rows.index)(view).id(row).as_deref() != Some(open.as_str()) {
+        if (rows.index)(view).id(row).as_ref() != Some(&object) {
             return None;
         }
-        // The commands made as the menu opened (`command`).
-        let kept = (self.owner)(view)
-            .objects
-            .menu_commands
-            .clone()
-            .and_then(|kept| kept.downcast::<Vec<RowCommand<V>>>().ok());
-        let commands = match kept {
-            Some(kept) => kept,
-            None => Rc::new((rows.commands)(view, &open)),
-        };
-        let mut menu = super::LayerMenu::new(id);
-        for command in commands.iter() {
-            let act = Rc::clone(&command.act);
-            let mut item =
-                super::MenuItem::keyed(format!("{open}:{}", command.words), command.words.clone())
-                    .blocked(command.blocked.clone())
-                    .on_click(cx.listener(move |view, _, window, cx| act(view, window, cx)));
-            if let Some(keys) = command.key.and_then(keys_of) {
-                item = item.key(keys);
-            }
-            if command.key == Some(RowAction::Delete) {
-                item = item.removal();
-            }
-            if command.destructive {
-                item = item.destructive();
-            }
-            menu = menu.item(item);
-        }
+        let open = (self.owner)(view).objects.menu.as_ref()?;
+        let menu = open
+            .items
+            .iter()
+            .cloned()
+            .fold(super::LayerMenu::new(id), super::LayerMenu::item);
         Some(menu.into_any_element())
     }
 
@@ -1049,12 +1113,18 @@ impl<V: 'static> Keys<V> {
     ) -> bool {
         // The active row is its object's row now, before any key reads it.
         self.follow(view);
-        // The row commands work from the list. In the search field only the menu does (on the
-        // active row): Delete and Ctrl+C are the field's.
+        // In search, preserve the field's editing commands. The active row may
+        // also offer a distinct Ctrl+Enter action alongside Enter.
         let ctrl = keystroke.modifiers.secondary(cx);
         let found = super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl)
-            .filter(|key| !matches!(key, RowAction::Move | RowAction::Open))
-            .filter(|key| !from_field || *key == RowAction::Menu);
+            .filter(|key| !matches!(key, RowGesture::Move | RowGesture::Open))
+            .filter(|key| {
+                !from_field
+                    || matches!(
+                        key,
+                        RowGesture::Menu | RowGesture::Command(RowAction::Alternate)
+                    )
+            });
         if let Some(key) = found {
             return self.command(view, key, None, window, cx);
         }
@@ -1155,7 +1225,7 @@ impl<V: 'static> Keys<V> {
                     } else {
                         row.into_any_element()
                     };
-                    let gesture = |object: &SharedString, key: RowAction| {
+                    let gesture = |object: &SharedString, key: RowGesture| {
                         let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
                         move |window: &mut Window, cx: &mut App| {
                             let _ = entity.update(cx, |view, cx| {
@@ -1168,9 +1238,14 @@ impl<V: 'static> Keys<V> {
                     const GROUP: &str = "list-actions";
                     let toggle = object
                         .as_ref()
-                        .filter(|id| keys.show_menu.as_ref().is_some_and(|show| show(id)))
+                        .filter(|id| {
+                            keys.rows
+                                .as_ref()
+                                .and_then(|rows| rows.trigger.as_ref())
+                                .is_some_and(|show| show(id))
+                        })
                         .map(|id| {
-                            let menu = gesture(id, RowAction::Menu);
+                            let menu = gesture(id, RowGesture::Menu);
                             let menu_id = menu_id(&list_id, id);
                             let expanded = super::menu::is_open(&menu_id, window, cx);
                             let button = super::IconButton::new(
@@ -1249,9 +1324,9 @@ impl<V: 'static> Keys<V> {
                     let Some(object) = object else {
                         return frame.into_any_element();
                     };
-                    let menu = gesture(&object, RowAction::Menu);
-                    let beside = gesture(&object, RowAction::Beside);
-                    let held = gesture(&object, RowAction::Beside);
+                    let menu = gesture(&object, RowGesture::Menu);
+                    let beside = gesture(&object, RowGesture::Command(RowAction::Beside));
+                    let held = gesture(&object, RowGesture::Command(RowAction::Beside));
                     frame = frame
                         .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
                             menu(window, cx);
@@ -1419,9 +1494,10 @@ impl<V: 'static> Keys<V> {
         let built = std::cell::RefCell::new(rows);
         // The rows are made now, in the view's own draw: the open menu is made here too, not
         // asked of the view while it draws.
-        let open = (self.owner)(view).objects.menu.clone();
-        let made = self.rows.clone().and_then(|rows| {
-            let row = (rows.index)(view).row_of(open.as_deref()?)?;
+        let made = self.rows.as_ref().and_then(|rows| {
+            let index = (rows.index)(view);
+            let open = (self.owner)(view).objects.menu.as_ref()?;
+            let row = index.row_of(&open.object)?;
             Some((row, self.menu(view, &id, row, window, cx)?))
         });
         let framed = self.framed(

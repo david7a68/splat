@@ -782,7 +782,7 @@ fn encounter_run_setup() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     start(&mut shell, "Encounters/Shrine of Cinders.md");
     assert_eq!(shell.read_run(|run| run.state.phase.clone()), Phase::Setup);
-    shell.expect_bounds("Back to Encounters", "leave setup without closing it");
+    shell.expect_bounds("View encounters", "leave setup without closing it");
     shell.capture("encounter-run__12-run-setup__1200x800");
     let reason = shell.read_run(|run| run.setup_blocked());
     assert!(reason.is_some_and(|reason| reason.contains("need initiative")));
@@ -1242,10 +1242,10 @@ fn encounter_run_setup() {
         wide.click_through(&["End fight…", "id:run-end-confirm"]);
         assert!(wide.shows_text("No outcome recorded"));
         wide.capture(&format!("encounter-run__12f-ended-columns__{w}x{h}"));
-        let close = wide.expect_unclipped("Close fight");
+        let undo = wide.expect_unclipped("id:run-undo");
         assert!(
-            close.right() - name.left() <= px(2080.0),
-            "the ended header stays with the roster: {close:?}"
+            undo.right() - name.left() <= px(2080.0),
+            "the ended header stays with the roster: {undo:?}"
         );
     }
     shell.click(&format!("Initiative score ({score})"));
@@ -1439,7 +1439,7 @@ fn run_end_undo_and_close() {
     ));
     assert!(shell.shows_text("Outcome: Fled"));
     shell.expect_unclipped("Add rewards");
-    shell.expect_bounds("Back to Encounters", "leave the result open");
+    shell.expect_bounds("View encounters", "leave the result open");
     shell.expect_unclipped("Copy log");
     shell.click("Close Log");
     shell.settle();
@@ -1576,6 +1576,10 @@ fn strip_and_creation_layout() {
             });
             let reminder = shell.read_run(|run| run.turn_reminders().unwrap().2);
             shell.expect_unclipped(&reminder);
+            if shell.size().width >= px(1920.0) {
+                let words = format!("Next: {next}");
+                assert!(shell.has_text(|s| s == words), "a wide reminder keeps Next");
+            }
             assert_eq!(
                 landmarks(shell),
                 before,
@@ -1671,7 +1675,7 @@ fn run_strip_on_another_page() {
     shell.press("ctrl-a backspace");
     let turn = current_name(&mut shell);
     let round = shell.read_run(|run| run.state.round);
-    for back in ["Back to Encounters", "id:nav-Encounters"] {
+    for back in ["View encounters", "id:nav-Encounters"] {
         shell.click(back);
         assert_eq!(shell.page(), Page::Encounters);
         shell.expect_no_target("id:nav-run", "Run belongs to Encounters");
@@ -1847,7 +1851,7 @@ fn run_loot() {
     // Two rolls for the encounter and one for the guard. The missing table waits.
     let unrolled = shell.read_run(|run| {
         let holders: Vec<_> = run.holders().into_iter().filter(|h| h.open).collect();
-        run.unrolled(&holders).len()
+        run.unrolled(&holders).ready.len()
     });
     assert_eq!(unrolled, 2);
     let pending = shell.read_run(|run| run.rewards().not_rolled);
@@ -2228,7 +2232,7 @@ fn run_sync_conflict() {
     let choice = conflict_choice(&mut shell, "Brannoch Vale", true);
     shell.click(&choice);
 
-    // 07: with a connection, Sync party turns sync on for the whole party, and every party row
+    // 07: with a connection, Start combat sync turns sync on for the whole party, and every party row
     // says its state.
     const PARTY: [&str; 5] = [
         "Brannoch Vale",
@@ -2238,19 +2242,20 @@ fn run_sync_conflict() {
         "Sable Harrowgate",
     ];
     shell.update_app(|app| app.encounters.simulate_connection());
-    shell.click("Sync party");
+    shell.click("Start combat sync");
     for name in PARTY {
         // The state word drawn in the row, not only its accessible name.
         let row = shell.expect_bounds(name, "the party row");
         assert!(
             shell.texts().iter().any(|(text, seen)| {
-                (text == "Reading sheet…" || text == "Synced") && row.contains(&seen.center())
+                (text == "Reading sheet…" || text == "Matched at last read")
+                    && row.contains(&seen.center())
             }),
             "{name}’s row draws its sync state"
         );
         let words = row_words(&mut shell, name);
         assert!(
-            words.ends_with(", Reading sheet…") || words.ends_with(", Synced"),
+            words.ends_with(", Reading sheet…") || words.ends_with(", Matched at last read"),
             "{name}’s row says its sync state: {words:?}"
         );
     }
@@ -2397,7 +2402,7 @@ fn run_sync_conflict() {
     let choice = conflict_choice(&mut small, "Brannoch Vale", true);
     small.click(&choice);
     small.update_app(|app| app.encounters.simulate_connection());
-    small.click("Sync party");
+    small.click("Start combat sync");
     // A slot edit survives a stop and a reconnect in memory only. Review must reach the
     // character even from Arrivals. Accepting the sheet's value ends the warning.
     let sheet = serde_json::json!({
@@ -2443,7 +2448,7 @@ fn run_sync_conflict() {
     );
     small.click_through(&["Pause fight"]);
     assert!(small.shows_text(loss));
-    small.click_through(&["Back to fight", "Sync party"]);
+    small.click_through(&["Back to fight", "Start combat sync"]);
     assert_eq!(
         sync_of(&mut small, "Brannoch Vale"),
         Some(SyncState::FirstRead)
@@ -2478,7 +2483,7 @@ fn run_correct_sync_editor() {
     let mut shell = Shell::sized("run-sync-states", Seed::Campaign, 1200.0, 1600.0);
     signed_in_run(&mut shell);
     shell.update_app(|app| app.encounters.simulate_connection());
-    shell.click("Sync party");
+    shell.click("Start combat sync");
     shell.update_app(|app| {
         app.encounters
             .simulate_sync_state("Iselle Marrowind", SyncState::Matching);
@@ -3261,8 +3266,7 @@ fn run_effects_on_rows() {
         "Escape clears Other effect's words"
     );
     // Escape in the initiative field cancels its draft. Elsewhere the draft stays.
-    let open_total =
-        |shell: &mut Shell| shell.read_run(|run| run.live_initiative.as_ref().map(|_| ()));
+    let open_total = |shell: &mut Shell| shell.read_run(|run| run.inline_initiative(at));
     shell.screen_reader();
     shell.accessible("Button", "Change initiative for Ember Cultist");
     shell.click("Change initiative for Ember Cultist");
@@ -3285,10 +3289,7 @@ fn run_effects_on_rows() {
     shell.click("Amount");
     assert_eq!(
         shell
-            .read_run(|run| run
-                .correct_totals
-                .get(&run.state.participants[at].key)
-                .cloned())
+            .read_run(|run| run.total_draft(at).map(str::to_owned))
             .as_deref(),
         Some("1 8")
     );
@@ -3309,14 +3310,16 @@ fn run_effects_on_rows() {
     );
     assert_eq!(amount(&mut shell), "");
     shell.press("escape");
-    assert_eq!(open_total(&mut shell), None, "Escape closes the field");
+    assert!(
+        !shell.read_run(|run| run.initiative_open()),
+        "Escape closes the field"
+    );
     shell.click("Change initiative for Ember Cultist");
     assert!(open_total(&mut shell).is_some());
     shell.insert_text("98");
     shell.click(&other);
-    assert_eq!(
-        open_total(&mut shell),
-        None,
+    assert!(
+        !shell.read_run(|run| run.initiative_open()),
         "a click away closes the field"
     );
     shell.right_click("Ember Cultist");
@@ -3324,8 +3327,13 @@ fn run_effects_on_rows() {
     shell.press("ctrl-c");
     assert_eq!(
         shell.clipboard_text(),
-        Some("98".to_owned()),
-        "Correct selects the unsubmitted total without playing it"
+        Some(committed.to_string()),
+        "Correct cannot inherit a dismissed roster edit"
+    );
+    assert_eq!(
+        shell.read_run(|run| run.total_text(at)),
+        "98",
+        "the roster keeps its own draft"
     );
     shell.insert_text("1.5");
     shell.press("enter");

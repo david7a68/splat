@@ -126,7 +126,6 @@ pub struct RollNumber {
     link: RollLink,
     entry: crate::rolls::RollSource,
     roller: Option<usize>,
-    rail_only: bool,
     marked: Option<SharedString>,
 }
 
@@ -146,7 +145,6 @@ impl RollNumber {
             score: None,
             entry,
             roller: None,
-            rail_only: false,
             marked: None,
         }
     }
@@ -154,8 +152,6 @@ impl RollNumber {
     properties! {
         /// An ability score beside the modifier inside the same button.
         score(text),
-        /// The rail already has the answer. Leave neighbouring controls clear.
-        rail_only(bool),
         /// A fact marked by a dot beside the number, such as proficiency.
         marked(text),
     }
@@ -171,7 +167,9 @@ impl RenderOnce for RollNumber {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let keyboard = focus::own_handle(&self.id, window, cx).tab_stop(true);
-        let answer = if self.rail_only {
+        // A Party preview has a fixed place beneath the name. A live Run roll
+        // still answers at its control, as do file-backed and plain readers.
+        let answer = if self.entry.sheet_id().is_some() && self.roller.is_none() {
             None
         } else {
             result(cx.try_global::<Host>().map(|host| &host.0), &keyboard)

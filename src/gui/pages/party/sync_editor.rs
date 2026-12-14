@@ -130,25 +130,12 @@ pub(crate) fn result(
     lines
 }
 
-/// While the DM types, a field can differ from the values last sent.
-pub(super) fn editor_status(
-    state: splat_party::combat_sync::SyncState,
-) -> crate::design::Status<'static> {
-    let mut status = crate::encounter_run::view::sync_status(state);
-    if state == splat_party::combat_sync::SyncState::Matching {
-        status.word = "Matched at last read";
-    } else if state == splat_party::combat_sync::SyncState::NotSent {
-        status.word = splat_party::combat_sync::UNSENT_SHEET_CHANGES;
-    }
-    status
-}
-
 /// The whole panel. `sync` is the host's sync, or `None` for a run row that has none yet.
 pub(crate) fn panel(
     host: Host,
     sync: Option<&CombatSync>,
     name: &str,
-    open: Option<&std::collections::HashSet<String>>,
+    party: Option<&super::State>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -156,14 +143,22 @@ pub(crate) fn panel(
     let unstarted = CombatSync::default();
     let sync = sync.unwrap_or(&unstarted);
     let mut column = kit::v_flex().gap(XS);
+    let request = party
+        .and_then(|state| state.choose_dice)
+        .map(|(_, state)| state);
+    if let Some(super::RestOpen::Blocked(reason)) = request {
+        column = column.child(kit::help(format!("Cannot open the short rest. {reason}")));
+    }
     if !sync.enabled {
         return column.child(kit::help(match host {
             Host::Party(_) => "Turn on Combat sync for the party to edit linked sheets. Each fight has its own sync setting.",
-            Host::Run(_) => "Choose Sync party to read and update all linked sheets in this fight.",
+            Host::Run(_) => "Choose Start combat sync to read and update all linked sheets in this fight.",
         })).into_any_element();
     }
     if matches!(host, Host::Run(_)) {
-        column = column.child(kit::status(&kit::Status::of(&editor_status(sync.state()))));
+        column = column.child(kit::status(&kit::Status::of(
+            &crate::encounter_run::view::sync_status(sync.state()),
+        )));
     }
     // A background read uses the existing line. Nothing above the steppers
     // can appear or disappear just because a request is in progress.
@@ -255,8 +250,22 @@ pub(crate) fn panel(
         )));
     }
     column
-        .child(rests(host, sync, name, editor.writable, window, cx))
-        .child(sections(host, &editor, open, window, cx))
+        .child(rests(
+            host,
+            sync,
+            name,
+            editor.writable,
+            request == Some(super::RestOpen::OtherForm),
+            window,
+            cx,
+        ))
+        .child(sections(
+            host,
+            &editor,
+            party.map(|state| &state.open),
+            window,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -389,9 +398,8 @@ fn stepper_and_note(
         )
         .well(well)
         .inline_note(step.note.clone())
-        .on_enter_or_leave()
         .blocked((!writable).then_some("This sign-in cannot change the sheet on D&D Beyond."))
-        .on_change(crate::gui::kit::on_edit(cx, move |root, value: &i64| {
+        .on_enter_or_leave(crate::gui::kit::on_edit(cx, move |root, value: &i64| {
             host.with(root, |sync| sync.step(&changed, *value));
         })),
     )
@@ -524,10 +532,11 @@ fn rests(
     sync: &CombatSync,
     name: &str,
     writable: bool,
+    other_form: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let mut block = kit::v_flex()
+    let block = kit::v_flex()
         .gap(XS)
         .child(block_label("Rests and recovery"));
     let target = sync
@@ -543,7 +552,9 @@ fn rests(
                     .density(Density::Read)
                     .blocked(blocker)
                     .on_click(kit::clicked(cx, move |root| {
-                        host.with(root, |sync| sync.open_rest(false));
+                        host.with(root, |sync| {
+                            sync.open_rest(false);
+                        });
                     })),
             )
             .child(
@@ -552,7 +563,9 @@ fn rests(
                     .density(Density::Read)
                     .blocked(blocker)
                     .on_click(kit::clicked(cx, move |root| {
-                        host.with(root, |sync| sync.open_rest(true));
+                        host.with(root, |sync| {
+                            sync.open_rest(true);
+                        });
                     })),
             );
         // Restore to life is for a character at 0 HP, as on the sheet.
@@ -568,58 +581,45 @@ fn rests(
         }
         buttons
     };
+    let form = sync.rest();
+    let question = if matches!(form, Rest::Restore { .. }) {
+        format!("Restore {target} to life on D&D Beyond? You cannot undo it.")
+    } else {
+        format!("Send this rest for {target} to D&D Beyond? You cannot undo it.")
+    };
+    let choices = choices(sync.action_blocker(), sync.at_zero_hp(), cx);
     let mut invalid_dice = false;
-    let (take_label, note, reset, long) = match sync.rest() {
+    let mut fields = kit::v_flex().gap(XS);
+    if other_form {
+        fields = fields.child(kit::help(
+            "Finish or cancel this form before choosing Hit Dice for a short rest.",
+        ));
+    }
+    let (title, take_label, note, blocker, reset, long) = match form {
+        Rest::Choose { .. } => return block.child(choices),
         Rest::Restore { full, blocker } => {
-            let close = kit::on_edit(cx, move |root, _: &()| {
-                host.with(root, CombatSync::cancel_rest)
-            });
-            let review = kit::Dialog::new(host.id("restore"), "Restore to life?")
-                .on_escape(move |window, cx| close(&(), window, cx))
-                .child(kit::body_text(format!(
-                    "Restore {target} to life on D&D Beyond? You cannot undo it."
-                )))
-                .child(
-                    kit::Segmented::new(
-                        host.id("restore-amount"),
-                        ["1 HP", "Full HP"],
-                        usize::from(full),
-                    )
-                    .on_select(kit::on_edit(
-                        cx,
-                        move |root, choice: &usize| {
-                            host.with(root, |sync| sync.set_restore_full(*choice == 1));
-                        },
-                    )),
+            fields = fields.child(
+                kit::Segmented::new(
+                    host.id("restore-amount"),
+                    ["1 HP", "Full HP"],
+                    usize::from(full),
                 )
-                .action(
-                    Button::secondary(host.id("cancel-restore"), "Cancel")
-                        .on_click(kit::clicked(cx, move |root| {
-                            host.with(root, CombatSync::cancel_rest)
-                        })),
-                )
-                .destructive(
-                    Button::destructive(
-                        host.id("confirm-restore"),
-                        if full {
-                            "Restore full HP"
-                        } else {
-                            "Restore 1 HP"
-                        },
-                    )
-                    .blocked(blocker)
-                    .on_click(kit::clicked(cx, move |root| {
-                        host.with(root, |sync| {
-                            let _ = sync.restore_life(full);
-                        });
-                    })),
-                );
-            return block
-                .child(choices(blocker, true, cx))
-                .child(review.present(window, cx));
-        }
-        Rest::Choose { blocker, restore } => {
-            return block.child(choices(blocker, restore, cx));
+                .on_select(kit::on_edit(cx, move |root, choice: &usize| {
+                    host.with(root, |sync| sync.set_restore_full(*choice == 1));
+                })),
+            );
+            (
+                "Restore to life?",
+                if full {
+                    "Restore full HP"
+                } else {
+                    "Restore 1 HP"
+                },
+                blocker.unwrap_or("Choose how many HP to restore."),
+                blocker,
+                None,
+                None,
+            )
         }
         Rest::Short {
             dice,
@@ -634,8 +634,8 @@ fn rests(
                 dice.iter().map(|(_, s)| s.label.clone()),
             );
             let mut grid = kit::v_flex().gap(XS);
-            // The form scrolls into view only when it opens. Leave a line for the range
-            // then, and keep the class and remaining dice level with the controls.
+            // Leave a line for the range
+            // and keep the class and remaining dice level with the controls.
             let beside = |text: Div| kit::h_flex().min_h(Density::Read.control()).child(text);
             for (hit, step) in dice {
                 let class = hit.class;
@@ -673,11 +673,12 @@ fn rests(
                     .items_start(),
                 );
             }
-            block = block
-                .child(kit::heading(kit::Heading::Panel("Short rest"), true))
+
+            fields = fields
                 .child(kit::secondary_text("Hit Dice to spend"))
                 .child(grid);
             (
+                "Short rest",
                 "Take short rest",
                 if let Some(reason) = blocker {
                     reason
@@ -686,7 +687,8 @@ fn rests(
                 } else {
                     "This spends no Hit Dice."
                 },
-                (reset_max_hp_bonus, blocker),
+                blocker,
+                Some(reset_max_hp_bonus),
                 None,
             )
         }
@@ -694,29 +696,31 @@ fn rests(
             reset_max_hp_bonus,
             reduce_exhaustion,
             blocker,
-        } => {
-            block = block.child(kit::heading(kit::Heading::Panel("Long rest"), true));
-            (
-                "Take long rest",
+        } => (
+            "Long rest",
+            "Take long rest",
+            blocker.unwrap_or(
                 "D&D Beyond restores HP, hit dice, spell slots and resources by its own rules.",
-                (reset_max_hp_bonus, blocker),
-                Some(reduce_exhaustion),
-            )
-        }
+            ),
+            blocker,
+            Some(reset_max_hp_bonus),
+            Some(reduce_exhaustion),
+        ),
     };
-    let (reset, blocker) = reset;
-    block = block.child(
-        Checkbox::new(
-            host.id("rest-reset"),
-            "Reset the maximum HP modifier to 0",
-            reset,
-        )
-        .on_click(kit::clicked(cx, move |root| {
-            host.with(root, |sync| sync.set_rest_reset(!reset));
-        })),
-    );
+    if let Some(reset) = reset {
+        fields = fields.child(
+            Checkbox::new(
+                host.id("rest-reset"),
+                "Reset the maximum HP modifier to 0",
+                reset,
+            )
+            .on_click(kit::clicked(cx, move |root| {
+                host.with(root, |sync| sync.set_rest_reset(!reset));
+            })),
+        );
+    }
     if let Some(reduce) = long {
-        block = block.child(
+        fields = fields.child(
             Checkbox::new(
                 host.id("rest-exhaustion"),
                 "Reduce Exhaustion by one level",
@@ -727,49 +731,37 @@ fn rests(
             })),
         );
     }
-    // Keep the room for the question while the user corrects the amount.
-    let question = format!("Send this rest for {target} to D&D Beyond? You cannot undo it.");
-    let note = if invalid_dice { " " } else { note };
-    block
-        .child(kit::help(note))
+    let shown = sync.review_rest();
+    let close = kit::on_edit(cx, move |root, _: &()| {
+        host.with(root, CombatSync::cancel_rest)
+    });
+    let review = kit::Dialog::new(host.id("recovery"), title)
+        .on_escape(move |window, cx| close(&(), window, cx))
+        .child(fields)
+        .child(kit::help(if invalid_dice { " " } else { note }))
         .child(if blocker.is_none() {
             kit::help(question)
         } else {
             kit::help(question).invisible()
         })
-        .child(
-            kit::wrapping_row()
-                .pl(S)
-                .gap(L)
-                .child(
-                    Button::quiet(host.id("cancel-rest"), "Cancel")
-                        .line_start()
-                        .density(Density::Read)
-                        .on_click(kit::clicked(cx, move |root| {
-                            host.with(root, CombatSync::cancel_rest);
-                        })),
-                )
-                .child(
-                    Button::destructive(host.id("take-rest"), take_label)
-                        .density(Density::Read)
-                        .blocked(blocker)
-                        .on_click(cx.listener(move |root, _, _, cx| {
-                            host.with(root, |sync| {
-                                let _ = sync.take_rest();
-                            });
-                            cx.notify();
-                        })),
-                ),
+        .action(
+            Button::secondary(host.id("cancel-rest"), "Cancel")
+                .on_click(kit::clicked(cx, move |root| {
+                    host.with(root, CombatSync::cancel_rest)
+                })),
         )
-        .relative()
-        .child(kit::on_prepaint(move |bounds, window, cx| {
-            // Reveal the whole form once when it opens, then let the DM scroll freely.
-            let seen = window
-                .use_keyed_state(host.id("rest-open"), cx, |_, _| std::cell::Cell::new(false));
-            if !seen.read(cx).replace(true) {
-                kit::reveal::ask(bounds, kit::reveal::Align::Least, window, cx);
-            }
-        }))
+        .destructive(
+            Button::destructive(host.id("take-rest"), take_label)
+                .blocked(blocker)
+                .on_click(kit::clicked(cx, move |root| {
+                    if let Ok(shown) = &shown {
+                        host.with(root, |sync| {
+                            let _ = sync.confirm_rest(shown);
+                        });
+                    }
+                })),
+        );
+    block.child(choices).child(review.present(window, cx))
 }
 
 /// On Party, a section stays open across members. Each control inside still belongs

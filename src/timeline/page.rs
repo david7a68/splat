@@ -8,7 +8,6 @@ use crate::design::{
         PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
     },
 };
-use std::time::Instant;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -191,14 +190,12 @@ impl EventWords {
     }
 }
 
-/// The filters as one value with a revision, so the list view's `Memo` can key by them.
-pub type Filters = (Filter, String, Option<Uuid>);
-pub struct FilterKey(design::memo::Revised<Filters>);
-
-impl Default for FilterKey {
-    fn default() -> Self {
-        Self(design::memo::Revised::new(Default::default()))
-    }
+/// The tab, search and session are one value for matching, history and scroll position.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Filters {
+    pub kind: Filter,
+    pub search: String,
+    pub session: Option<Uuid>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -218,7 +215,43 @@ pub struct KeptView {
     view: std::sync::Arc<ListView>,
 }
 
+/// A session label belongs to a run of consecutive rows in this filtered view.
+/// A fight played in more than one session always carries its own explanation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionGroup {
+    First,
+    Same(Uuid),
+    LeftSession,
+}
+
+impl SessionGroup {
+    pub fn label(self, words: Option<&str>) -> Option<SessionLabel<'_>> {
+        match self {
+            Self::First => words.map(SessionLabel::Shown),
+            Self::Same(_) => words.map(SessionLabel::Grouped),
+            Self::LeftSession => Some(SessionLabel::Shown("No session")),
+        }
+    }
+}
+
 impl ListView {
+    pub fn session_group(&self, events: &[Event], row: usize) -> SessionGroup {
+        let at = |row: usize| events.get(*self.rows.get(row)?);
+        let Some((previous, event)) = row.checked_sub(1).and_then(at).zip(at(row)) else {
+            return SessionGroup::First;
+        };
+        if event.sessions().nth(1).is_some() {
+            return SessionGroup::First;
+        }
+        match (previous.own_session(), event.own_session()) {
+            (Some(before), Some(now)) if before == now && previous.sessions().nth(1).is_none() => {
+                SessionGroup::Same(now)
+            }
+            (Some(_), None) => SessionGroup::LeftSession,
+            _ => SessionGroup::First,
+        }
+    }
+
     /// The event at `at` had a word edit: only its own row can come or go, and only while a
     /// search reads its words. One test of that event. When its row stays as it was, the view
     /// stays the same value (the keyboard's row index keeps it, `kit::KeptIndex`); only a row
@@ -227,7 +260,11 @@ impl ListView {
         view: &mut std::sync::Arc<Self>,
         book: &Book,
         at: usize,
-        (filter, search, session): &(Filter, String, Option<Uuid>),
+        Filters {
+            kind: filter,
+            search,
+            session,
+        }: &Filters,
     ) {
         let keep = matches(*filter, search, *session, &book.events()[at], view.days[at]);
         let place = view.rows.binary_search(&at);
@@ -249,7 +286,11 @@ impl ListView {
         book: &Book,
         made: &BookView,
         event_words: Option<&EventWords>,
-        (filter, search, session): &(Filter, String, Option<Uuid>),
+        Filters {
+            kind: filter,
+            search,
+            session,
+        }: &Filters,
     ) -> Self {
         #[cfg(any(test, feature = "test-support"))]
         VIEWS_MADE.with(|made| made.set(made.get() + 1));
@@ -367,7 +408,7 @@ pub enum CheckReveal {
 #[derive(Default)]
 pub struct TimelinePage {
     /// The filters, with a revision.
-    pub filters: FilterKey,
+    filters: design::memo::Revised<Filters>,
     /// The list view, by the book's shape and the filters' revision (`ListView`), and the
     /// book's revision it was brought up to.
     pub view: Option<KeptView>,
@@ -375,17 +416,13 @@ pub struct TimelinePage {
     pub book_view: Option<KeptBook>,
     /// The events' words for Search, made when Search first has words (`EventWords`).
     pub event_words: Option<EventWords>,
-    pub filter: Filter,
-    pub search: String,
-    pub session: Option<Uuid>,
     pub selected: Option<String>,
     /// A visible event stays in its old search until the selection or filters change.
-    pub held: Option<String>,
+    held: Option<String>,
     /// Filters relaxed by the most recent Add or event link.
-    pub previous_filters: Option<(Filter, String, Option<Uuid>)>,
+    previous_filters: Option<Filters>,
     /// Reopen only the event whose deletion closed this form.
     pub removed_open: Option<String>,
-    pub copied: Option<(String, Instant)>,
     pub focus_title: bool,
     /// A modal is open over the app (the app's one test, `modal_open`): Ctrl+S waits for it.
     pub modal: bool,
@@ -406,7 +443,7 @@ pub struct TimelinePage {
     /// The DM followed an open fight's status back to the run.
     pub wants_back_to_run: bool,
     /// Filters and the selection belong to one campaign.
-    pub campaign: Option<Uuid>,
+    campaign: Option<Uuid>,
     /// The DM asked to open this session's page.
     pub open_session: Option<Uuid>,
     /// The session new events go to looks like an old one, in words.
@@ -747,31 +784,80 @@ pub fn file_act(book: &mut Book, act: FileAct, ticket: Option<design::results::T
 }
 
 impl TimelinePage {
+    /// Called before routing links and supplying the active campaign's run and plan.
+    pub fn follow_campaign(&mut self, campaign: Uuid) -> bool {
+        let changed = self.campaign.is_some_and(|old| old != campaign);
+        if changed {
+            *self = Self::default();
+        }
+        self.campaign = Some(campaign);
+        changed
+    }
+
+    /// The active filters are read-only. The list and its scroll key use this same value.
+    pub fn list_filters(&self) -> &Filters {
+        &self.filters
+    }
+
+    /// A deliberate edit ends the restore offer, even when the DM chose the
+    /// same value. Only a reveal can create a new offer.
+    pub fn edit_filters(&mut self, edit: impl FnOnce(&mut Filters)) {
+        let _ = self.change_filters(edit);
+        self.previous_filters = None;
+    }
+
+    pub fn can_restore_filters(&self) -> bool {
+        self.previous_filters.is_some()
+    }
+
+    pub fn restore_filters(&mut self) -> bool {
+        let Some(previous) = self.previous_filters.take() else {
+            return false;
+        };
+        let _ = self.change_filters(|filters| *filters = previous);
+        true
+    }
+
+    /// A new list revision releases the row held for editing. This happens
+    /// at the change, so the view and the scroll key always use the same filters.
+    fn change_filters(&mut self, edit: impl FnOnce(&mut Filters)) -> Option<Filters> {
+        let revision = self.filters.revision();
+        let before = (*self.filters).clone();
+        self.filters.revise(|filters| {
+            edit(filters);
+            (*filters != before).into()
+        });
+        if self.filters.revision() == revision {
+            return None;
+        }
+        self.held = None;
+        Some(before)
+    }
+
     /// Opening a link and adding an event relax only filters that hide the destination.
     fn expose(&mut self, id: &str, book: &Book) {
-        self.scroll_to = None;
-        let previous = (self.filter, self.search.clone(), self.session);
-        if let Some(at) = book.position(id) {
+        self.scroll_to = book.position(id);
+        self.previous_filters = None;
+        if let Some(at) = self.scroll_to {
             let event = &book.events()[at];
-            if !self.filter.includes(event.kind) {
-                self.filter = Filter::All;
-            }
-            if self.session.is_some() && !event.is_in(self.session) {
-                self.session = None;
-            }
-            if !matches(
-                Filter::All,
-                &self.search,
-                None,
-                event,
-                book.shape().days()[at],
-            ) {
-                self.search.clear();
-            }
-            self.scroll_to = Some(at);
+            self.previous_filters = self.change_filters(|filters| {
+                if !filters.kind.includes(event.kind) {
+                    filters.kind = Filter::All;
+                }
+                if filters.session.is_some() && !event.is_in(filters.session) {
+                    filters.session = None;
+                }
+                if !matches(
+                    Filter::All,
+                    &filters.search,
+                    None,
+                    event,
+                    book.shape().days()[at],
+                ) {
+                    filters.search.clear();
+                }
+            });
         }
-        self.previous_filters =
-            (previous != (self.filter, self.search.clone(), self.session)).then_some(previous);
     }
 
     pub fn reveal(&mut self, id: &str, book: &Book) {
@@ -802,13 +888,6 @@ impl TimelinePage {
         self.selected = selected;
     }
 
-    /// The one value the list view is made from (`ListView::make`): the filter, the words and
-    /// the session. The list's place in the window is kept for each (`kit::PlaceKey::view`), so
-    /// a filter added here is in that key too. As of the last `view`.
-    pub fn list_filters(&self) -> &(Filter, String, Option<Uuid>) {
-        &self.filters.0
-    }
-
     /// Why Place after last refused to move event `id`, while it is the event's last Place
     /// after (`apply_detail`) and the event stays open.
     pub fn place_refused(&self, id: &str) -> Option<&'static str> {
@@ -819,16 +898,9 @@ impl TimelinePage {
     }
 
     /// The list view for this frame: worked out again only when the book or the filters
-    /// changed. The filters' value is compared, not copied, on a frame with no change.
+    /// changed. Each frame needs only the filters' revision.
     pub fn view(&mut self, book: &Book) -> std::sync::Arc<ListView> {
-        let (filter, search, session) = &*self.filters.0;
-        if *filter != self.filter || *search != self.search || *session != self.session {
-            self.held = None;
-            self.filters
-                .0
-                .set((self.filter, self.search.clone(), self.session));
-        }
-        let (shape, filters) = (book.shape_revision(), self.filters.0.revision());
+        let (shape, filters) = (book.shape_revision(), self.filters.revision());
         // The book's part: a new journey title changes its fights' road days only.
         if let Some(kept) = &mut self.book_view
             && kept.shape == shape
@@ -856,7 +928,7 @@ impl TimelinePage {
             });
         }
         let made = &self.book_view.as_ref().expect("just made").view;
-        let searching = !self.search.trim().is_empty();
+        let searching = !self.filters.search.trim().is_empty();
         let held = self.held.as_deref().and_then(|id| book.position(id));
         let released = self.held != self.selected;
         if released {
@@ -866,7 +938,7 @@ impl TimelinePage {
                 && kept.shape == shape
                 && kept.filters == filters
             {
-                ListView::follow(&mut kept.view, book, at, &self.filters.0);
+                ListView::follow(&mut kept.view, book, at, &self.filters);
             }
         }
         let held = held.filter(|_| !released);
@@ -882,7 +954,7 @@ impl TimelinePage {
                     if searching {
                         EventWords::follow(&mut self.event_words, book, &made.days);
                         for edit in edited.iter().filter(|edit| held != Some(edit.at)) {
-                            ListView::follow(&mut kept.view, book, edit.at, &self.filters.0);
+                            ListView::follow(&mut kept.view, book, edit.at, &self.filters);
                         }
                     }
                     kept.seen = book.revision();
@@ -906,7 +978,7 @@ impl TimelinePage {
                     book,
                     made,
                     self.event_words.as_ref(),
-                    &self.filters.0,
+                    &self.filters,
                 ));
                 if let Some(at) = held
                     && let Err(row) = view.rows.binary_search(&at)
@@ -952,14 +1024,20 @@ impl TimelinePage {
         &self,
         event: &Event,
         day: u32,
-        session: Option<&str>,
+        session: Option<SessionLabel<'_>>,
         written_as: Option<u32>,
         on_road: Option<&str>,
     ) -> RowWords {
         let title = event.label(day);
         let open = event.run.is_some() && event.run == self.open_run;
         let summary = super::played_fight_summary(event, open);
-        let mut detail = event.summary_with_result(session, &summary);
+        let mut detail = event.summary_with_result(
+            match session {
+                Some(SessionLabel::Shown(label)) => Some(label),
+                _ => None,
+            },
+            &summary,
+        );
         // Round 27 FE10: a fight on the road says its day of the journey, as its plan row does.
         if let Some(on_road) = on_road {
             if !detail.is_empty() {
@@ -1004,6 +1082,9 @@ impl TimelinePage {
         } else {
             format!("{title} · {detail}")
         };
+        if let Some(SessionLabel::Grouped(label)) = session {
+            name.push_str(&format!(" · {label}"));
+        }
         if let Some(flag) = &flag {
             name.push_str(&format!(" · {flag}"));
         }
@@ -1089,15 +1170,14 @@ impl TimelinePage {
 
     /// Whether a filter, a search or a session hides some events.
     pub fn filtered(&self) -> bool {
-        self.filter != Filter::All || !self.search.trim().is_empty() || self.session.is_some()
+        self.filters.kind != Filter::All
+            || !self.filters.search.trim().is_empty()
+            || self.filters.session.is_some()
     }
 
     /// `Show all events`: the filters, the search and the session filter clear.
     pub fn show_all(&mut self) {
-        self.previous_filters = None;
-        self.search.clear();
-        self.filter = Filter::All;
-        self.session = None;
+        self.edit_filters(|filters| *filters = Filters::default());
     }
 
     /// An event the DM just added (with the buttons or `Start with day 1`): it opens, its Title
@@ -1345,10 +1425,9 @@ impl TimelinePage {
                                     Some(CheckReveal::Length)
                                 }
                                 checks::Act::Start => Some(CheckReveal::Table),
-                                checks::Act::Roll(offsets) => {
-                                    offsets.iter().min().copied().map(CheckReveal::Result)
+                                checks::Act::Roll(_, roll) => {
+                                    roll.offsets().first().copied().map(CheckReveal::Result)
                                 }
-                                checks::Act::Enter(at, _) => Some(CheckReveal::Result(*at)),
                                 _ => None,
                             }
                             .map(|target| (id.clone(), target));
@@ -1454,6 +1533,13 @@ pub enum PlaceHelp {
     Close(Vec<String>),
 }
 
+/// A grouped row keeps its session in its accessible name.
+#[derive(Clone, Copy)]
+pub enum SessionLabel<'a> {
+    Shown(&'a str),
+    Grouped(&'a str),
+}
+
 /// A row's words (`TimelinePage::row_words`).
 pub struct RowWords {
     pub title: String,
@@ -1535,6 +1621,49 @@ mod tests {
             "a fight that went on in the later session shows in its filter"
         );
         assert!(!matches(Filter::All, "", Some(Uuid::new_v4()), fight, 0));
+        // Only the filtered predecessor matters, including when it is off screen.
+        let mut page = TimelinePage::default();
+        book.events_mut().extend([
+            Event::new("day".into(), Kind::Day, first),
+            Event::new("other".into(), Kind::Travel, later),
+            Event::new("rest".into(), Kind::LongRest, first),
+            Event::new("free".into(), Kind::Travel, None),
+        ]);
+        book.touch();
+        let all = page.view(&book);
+        assert_eq!(all.session_group(book.events(), 3), SessionGroup::First);
+        assert_eq!(
+            all.session_group(book.events(), 4),
+            SessionGroup::LeftSession
+        );
+        page.edit_filters(|filters| filters.session = first);
+        let filtered = page.view(&book);
+        assert_eq!(filtered.rows, [0, 1, 3]);
+        assert_eq!(
+            filtered.session_group(book.events(), 0),
+            SessionGroup::First
+        );
+        assert_eq!(
+            filtered.session_group(book.events(), 1),
+            SessionGroup::First,
+            "a resumed fight stands alone"
+        );
+        let group = filtered.session_group(book.events(), 2);
+        let words = page.row_words(
+            &book.events()[3],
+            1,
+            group.label(Some("Session 1")),
+            None,
+            None,
+        );
+        assert!(
+            !words.detail.contains("Session 1"),
+            "a grouped row repeats its session"
+        );
+        assert!(
+            words.name.contains("Session 1"),
+            "the row name keeps its session"
+        );
     }
 
     #[test]
@@ -1877,7 +2006,7 @@ mod tests {
             let expected = format!("{} · {expected_detail}", event.label(1));
             let mut page = TimelinePage::default();
             if filtered {
-                page.filter = Filter::Rests;
+                page.edit_filters(|filters| filters.kind = Filter::Rests);
             }
             assert_eq!(page.row_words(&event, 1, None, None, None).name, expected);
         }
@@ -1950,7 +2079,7 @@ mod tests {
             1,
             "twelve reads with an unchanged book and filters work out the list view once"
         );
-        page.filter = Filter::Events;
+        page.edit_filters(|filters| filters.kind = Filter::Events);
         for _ in 0..12 {
             let _ = page.view(&book);
         }
@@ -1966,27 +2095,41 @@ mod tests {
         let travel = book.add(Kind::Travel, session);
         book.edit_event(&travel, |event| event.duration = "2 days".into());
         let rest = book.add(Kind::LongRest, session);
-        page.search = "Day 3".into();
-        page.session = session;
-        page.filter = Filter::Rests;
+        let rests = Filters {
+            kind: Filter::Rests,
+            search: "Day 3".into(),
+            session,
+        };
+        page.edit_filters(|filters| *filters = rests.clone());
+        assert_eq!(
+            page.list_filters(),
+            &rests,
+            "visible before the view is made"
+        );
         page.record_added(rest.clone(), &mut book);
         assert_eq!(page.view(&book).rows, [2]);
-        assert!(page.search == "Day 3" && page.session == session && page.filter == Filter::Rests);
-        assert!(page.previous_filters.is_none());
+        assert_eq!(page.list_filters(), &rests);
+        assert!(!page.can_restore_filters());
         page.reveal(&rest, &book);
-        assert!(page.search == "Day 3" && page.session == session && page.filter == Filter::Rests);
-        assert!(page.previous_filters.is_none());
+        assert_eq!(page.list_filters(), &rests);
+        assert!(!page.can_restore_filters());
         page.reveal(&travel, &book);
-        assert!(page.search.is_empty() && page.session == session && page.filter == Filter::All);
-        let (filter, search, assigned) =
-            page.previous_filters.take().expect("restore the old view");
         assert_eq!(
-            (filter, search.as_str(), assigned),
-            (Filter::Rests, "Day 3", session)
+            page.list_filters(),
+            &Filters {
+                session,
+                ..Default::default()
+            }
         );
-        page.filter = filter;
+        assert!(page.restore_filters());
+        assert_eq!(page.list_filters(), &rests);
+        assert!(!page.restore_filters(), "a restore is consumed once");
+        page.reveal(&travel, &book);
+        assert!(page.can_restore_filters());
+        page.edit_filters(|filters| filters.kind = Filter::Rests);
+        assert!(!page.restore_filters(), "a manual choice ends the offer");
         page.select(Some(rest.clone()));
-        page.search = "rest".into();
+        page.edit_filters(|filters| filters.search = "rest".into());
         assert_eq!(page.view(&book).rows, [2]);
         book.edit_event(&rest, |event| event.kind = Kind::Travel);
         assert_eq!(page.view(&book).rows, [2], "while editing, keep the row");
@@ -1994,11 +2137,18 @@ mod tests {
         assert!(page.view(&book).rows.is_empty());
         let other = book.add(Kind::ShortRest, None);
         page.record_added(other, &mut book);
-        assert!(page.session.is_none() && page.search == "rest" && page.filter == Filter::Rests);
-        assert!(page.previous_filters.is_some());
+        assert_eq!(
+            page.list_filters(),
+            &Filters {
+                kind: Filter::Rests,
+                search: "rest".into(),
+                session: None
+            }
+        );
+        assert!(page.can_restore_filters());
         page.show_all();
         assert!(
-            page.previous_filters.is_none(),
+            !page.can_restore_filters(),
             "Show all ends the offer to restore filters"
         );
     }
@@ -2031,12 +2181,12 @@ mod tests {
             let _ = page.view(&book);
             let mut row = Vec::new();
             for words in ["mill", "smugglers", "ill", "old m", "burns."] {
-                page.search = words.to_owned();
+                page.edit_filters(|filters| filters.search = words.to_owned());
                 let before = EVENTS_TESTED.get();
                 let rows = page.view(&book).rows.len();
                 row.push((words, EVENTS_TESTED.get() - before, rows));
             }
-            page.search.clear();
+            page.edit_filters(|filters| filters.search.clear());
             assert_eq!(
                 page.view(&book).rows.len(),
                 size + 2,
@@ -2056,7 +2206,7 @@ mod tests {
                 page.event_words.is_none(),
                 "with Search empty, an edit makes no index"
             );
-            page.search = "lantern".to_owned();
+            page.edit_filters(|filters| filters.search = "lantern".to_owned());
             let _ = page.view(&book);
             let before = made();
             for letters in ["Lant", "Lante", "Lanter", "Lantern road"] {
@@ -2080,7 +2230,7 @@ mod tests {
                 0,
                 "an edit of a title makes the events' words again"
             );
-            page.search.clear();
+            page.edit_filters(|filters| filters.search.clear());
             tested.push(row);
         }
         for ((words, small, rows), big) in tested[0].iter().zip(&tested[1]) {

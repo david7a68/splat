@@ -4,6 +4,8 @@
 //! encounter's loot and each downed creature's. A roll's result takes the place of its button,
 //! the saved run keeps it, and Undo takes it back.
 use super::{Command, Run, State};
+use crate::design::memo::Revision;
+use crate::library::view::Links;
 use crate::roll_table::TableRoll;
 use splat::content::loot::Loot;
 #[cfg(test)]
@@ -12,15 +14,78 @@ pub use splat_session_records::rewards::{Holder, Rewards, place};
 use splat_session_records::rewards::{and_list, holders, note_lines, plain_roll, reward_holders};
 
 use splat_campaign::encounter_run::Found;
+use splat_campaign::loot::Sources;
+use std::sync::Arc;
+
+/// A pending press owns just its line, never the holder's other loot. A new
+/// step or a reload of the campaign tables ends it, including across Undo.
+pub struct LootPick {
+    revision: Revision,
+    sources: Option<(Revision, Arc<Sources>)>,
+    place: String,
+    owner: String,
+    key: String,
+    times: u32,
+}
+
+impl LootPick {
+    pub fn words(&self) -> String {
+        plain_roll(self.times, &self.key)
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        let (_, sources) = self.sources.as_ref()?;
+        sources.problem(&self.key)
+    }
+
+    pub fn dice(&self) -> Option<&str> {
+        let (_, sources) = self.sources.as_ref()?;
+        Some(&sources.table(&self.key)?.dice)
+    }
+
+    fn prepare(&self, run: &Run) -> Result<LootRoll, String> {
+        if self.revision != run.revision.revision() {
+            return Err("The fight changed. Choose the loot again.".into());
+        }
+        let (Some((revision, _)), Some(index)) = (&self.sources, &run.content) else {
+            return Err("The campaign’s notes are still loading. Roll again in a moment.".into());
+        };
+        if *revision != index.revision() {
+            return Err("The loot tables changed. Choose the loot again.".into());
+        }
+        Ok(LootRoll {
+            place: self.place.clone(),
+            owner: self.owner.clone(),
+            roll: index.roll_table(&self.key)?,
+            times: self.times,
+        })
+    }
+}
+
+pub enum LootLine<'a> {
+    Text(&'a str),
+    Found {
+        key: String,
+        times: u32,
+        found: &'a [Found],
+    },
+    Waiting(LootPick),
+}
+
+#[derive(Default)]
+pub struct PendingLoot {
+    pub ready: Vec<LootPick>,
+    pub blocked: usize,
+}
 
 /// One loot line to roll, with the table it rolls on.
 #[derive(Clone, Debug)]
 pub struct LootRoll {
     /// The line's place: see `place`.
-    pub place: String,
-    pub owner: String,
-    pub roll: TableRoll,
-    pub times: u32,
+    pub(super) place: String,
+    pub(super) owner: String,
+    pub(super) roll: TableRoll,
+    pub(super) times: u32,
 }
 
 /// Make each roll on the run's dice, keep what it found, and give the log a line for each.
@@ -93,63 +158,52 @@ impl Run {
         reward_holders(self.holders(), &self.state)
     }
 
-    /// The roll lines of these holders with no result yet, as `(holder, line)`.
-    pub fn unrolled<'a>(
-        &self,
-        holders: impl IntoIterator<Item = &'a Holder>,
-    ) -> Vec<(&'a Holder, usize)> {
-        let sources = self.content.as_ref().map(|index| index.loot_sources());
-        holders
-            .into_iter()
-            .flat_map(|holder| {
-                holder
-                    .lines
-                    .iter()
-                    .enumerate()
-                    .filter(|(at, line)| match Loot::parse(line) {
-                        // A line whose table cannot roll waits for the DM to fix it. It never
-                        // stops the others, and it is not counted as left to roll.
-                        Loot::Roll { key, .. } => {
-                            !self.state.loot.contains_key(&place(&holder.key, *at))
-                                && sources
-                                    .as_ref()
-                                    .is_none_or(|sources| sources.problem(&key).is_none())
-                        }
-                        Loot::Text(_) => false,
-                    })
-                    .map(move |(at, _)| (holder, at))
+    /// A single Roll and Roll all read the very same line and table.
+    pub fn loot_lines<'a>(&'a self, holder: &'a Holder) -> impl Iterator<Item = LootLine<'a>> {
+        let sources = self
+            .content
+            .as_ref()
+            .map(|index| (index.revision(), index.loot_sources()));
+        holder.lines.iter().enumerate().map(move |(at, line)| {
+            let Loot::Roll { times, key } = Loot::parse(line) else {
+                return LootLine::Text(line);
+            };
+            let place = place(&holder.key, at);
+            if let Some(found) = self.state.loot.get(&place) {
+                return LootLine::Found { key, times, found };
+            }
+            LootLine::Waiting(LootPick {
+                revision: self.revision.revision(),
+                sources: sources.clone(),
+                place,
+                owner: holder.name.clone(),
+                key,
+                times,
             })
-            .collect()
+        })
     }
 
-    /// The rolls for these lines, on the campaign's tables. None if one cannot roll.
-    pub fn loot_rolls(&self, picks: &[(Holder, usize)]) -> Result<Vec<LootRoll>, String> {
-        picks
-            .iter()
-            .filter_map(|(holder, at)| match Loot::parse(&holder.lines[*at]) {
-                Loot::Roll { times, key } => Some((holder, *at, times, key)),
-                Loot::Text(_) => None,
-            })
-            .map(|(holder, at, times, key)| {
-                let roll = match self.content.as_ref() {
-                    Some(index) => index.roll_table(&key),
-                    None => Err(
-                        "The campaign’s notes are still loading. Roll again in a moment.".into(),
-                    ),
-                }?;
-                Ok(LootRoll {
-                    place: place(&holder.key, at),
-                    owner: holder.name.clone(),
-                    roll,
-                    times,
-                })
-            })
-            .collect()
+    /// Standing creatures keep their unrolled loot. Their individual Roll still works.
+    pub fn unrolled(&self, holders: &[Holder]) -> PendingLoot {
+        let mut pending = PendingLoot::default();
+        for holder in holders.iter().filter(|holder| holder.open) {
+            for line in self.loot_lines(holder) {
+                if let LootLine::Waiting(pick) = line {
+                    if pick.problem().is_some() {
+                        pending.blocked += 1;
+                    } else {
+                        pending.ready.push(pick);
+                    }
+                }
+            }
+        }
+        pending
     }
 
-    /// Roll these lines as one step.
-    pub fn roll_loot(&mut self, picks: &[(Holder, usize)]) {
-        match self.loot_rolls(picks) {
+    /// Prepare the whole selection before rolling any dice.
+    pub fn roll_loot(&mut self, picks: &[LootPick]) {
+        let rolls: Result<Vec<_>, _> = picks.iter().map(|pick| pick.prepare(self)).collect();
+        match rolls {
             Ok(rolls) if !rolls.is_empty() => self.run_command(Command::Loot(rolls)),
             Ok(_) => {}
             Err(error) => self.error = Some(error),

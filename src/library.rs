@@ -228,7 +228,7 @@ enum Form {
 
 /// The form inputs are the recoverable part. The catalogue, previews, focus
 /// requests and results are all rebuilt by the page.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct NewEntry {
     name: String,
     kind: String,
@@ -326,10 +326,8 @@ pub struct Library {
     load_key: Option<LoadKey>,
     stale: bool,
     matches_scope: Option<Scope>,
-    confirm_unregister: Option<Module>,
-    /// The unregister confirmation's sentence of the campaign's entries that use the package,
-    /// read once as it opens (it reads every package from disk).
-    unregister_users: Option<String>,
+    /// Only a dependency or an incomplete check can open this question.
+    unregister_review: design::removal::Removal<Module, model::UnregisterReason>,
     pub content_changed: ContentChanges,
     /// A package’s new name, for the registration.
     pub renamed: Option<(Uuid, String)>,
@@ -400,7 +398,7 @@ pub struct Library {
     pub copy: Option<crate::content_workspace::CopySource>,
     pub copy_to_package: Option<Uuid>,
     /// An entry to read beside the open draft, in Lookup.
-    pub peek: Option<Peek>,
+    peek: Option<Peek>,
     link_choices: Vec<Uuid>,
     /// Test only: how often the registration results were checked (`reconcile_registrations`).
     #[cfg(any(test, feature = "test-support"))]
@@ -612,7 +610,7 @@ impl Library {
                 let module = self.kept.unregistered()?;
                 // A finished change: the package left this campaign's lists.
                 Said::new(crate::sentence!(
-                    "{} is unregistered. Its files stay in {}.",
+                    "Unregistered “{}”. Its files stay in {}.",
                     module.name,
                     module.path.display()
                 ))
@@ -826,9 +824,13 @@ impl Library {
             }));
         }
         // Each made or deleted entry's own result, in the campaign it was made in.
-        let active = campaigns.active_id();
-        for made in self.kept.made().iter().filter(|made| made.3 == active) {
-            let (_, words, step, _) = made;
+        for made in self
+            .kept
+            .made()
+            .iter()
+            .filter(|made| made.0.belongs_to(campaigns))
+        {
+            let (_, words, step) = made;
             if let Some(line) = self.kept.made_line(frame, made, || {
                 Said::new(words.clone())
                     .undo(results.draft_lock(step.clone(), LibraryPress::Undo))
@@ -841,7 +843,7 @@ impl Library {
             .kept
             .deleted()
             .iter()
-            .filter(|deleted| Some(deleted.4) == active)
+            .filter(|deleted| deleted.4.current(campaigns))
         {
             let (_, _, words, name, ..) = deleted;
             if let Some(line) = self.kept.deleted_line(frame, deleted, || {
@@ -964,28 +966,25 @@ impl Library {
             .copy
             .clone()
             .ok_or("Choose the copied folder first.")?;
-        if campaigns
-            .modules()
-            .iter()
-            .any(|m| m.path.starts_with(&source.path) || source.path.starts_with(&m.path))
-        {
-            return Err("Choose a separate copied folder first.".into());
-        }
         // Point 2 of the review: the campaign and the copy's choices in it are recorded also
         // when the registration writes no campaign file, so a later use change shows.
         let campaign = campaigns.active_campaign();
         let campaign_document = if !self.package.copy_not_used {
-            campaigns.check_choice()?;
-            campaign.as_ref().map(CampaignDocument::load).transpose()?
+            campaign
+                .as_ref()
+                .map(|owner| {
+                    let active = campaigns.choice_campaign(owner.id)?;
+                    CampaignDocument::load(&active)
+                })
+                .transpose()?
         } else {
             None
         };
-        let copy =
-            crate::content_workspace::PackageCopy::write(&source.path, &self.package.copy_name)?;
-        if let Err(error) = campaigns.register_module(copy.module.clone()) {
-            copy.undo()?;
-            return Err(error);
-        }
+        let copy = crate::content_workspace::PackageCopy::register(
+            campaigns,
+            &source.path,
+            &self.package.copy_name,
+        )?;
         let mut written = None;
         let mut choices = Vec::new();
         if let Some(mut document) = campaign_document {
@@ -997,7 +996,7 @@ impl Library {
                     copy.module.id,
                 ));
             if let Err(error) = document.save() {
-                let unregister = campaigns.unregister_module(copy.module.id);
+                let unregister = campaigns.unregister_module(&copy.module);
                 let restore = copy.undo();
                 return Err(format!(
                     "Could not use the copy: {error}. {} {}",
@@ -1089,15 +1088,15 @@ impl Library {
         manifests: &[Entry],
         campaigns: &mut Campaigns,
     ) -> Result<(), String> {
-        let mut extra: Vec<_> = registered.campaign_undo(manifests)?.into_iter().collect();
-        if !extra.is_empty() {
-            campaigns.check_choice()?;
-        }
+        let mut extra: Vec<_> = registered
+            .campaign_undo(manifests, campaigns)?
+            .into_iter()
+            .collect();
         if let Some(source) = rosters.get(owner) {
             extra.extend(source.value().edits.inverse_files());
         }
         let edits = registered.copy.undo_with(extra)?;
-        if let Err(error) = campaigns.unregister_module(registered.copy.module.id) {
+        if let Err(error) = campaigns.unregister_module(&registered.copy.module) {
             return Err(match edits.undo() {
                 Ok(()) => error,
                 Err(restore) => format!("{error}. Could not restore the copy: {restore}"),
@@ -1117,7 +1116,10 @@ impl Library {
         self.rosters.owner_changed(owner);
         let package = registered.copy.module.id;
         if self.kept.package_use().is_some_and(|undo| {
-            registered.campaign.as_ref().map(|c| c.id) == Some(undo.campaign.id)
+            registered
+                .campaign
+                .as_ref()
+                .is_some_and(|c| c.id == undo.campaign.id && c.path == undo.campaign.path)
                 && undo
                     .after
                     .iter()
@@ -1133,10 +1135,10 @@ impl Library {
     /// The registration whose result the page shows: the newest of the open campaign. Another
     /// campaign's stays in the store and shows when that campaign is open again.
     fn shown_registration(&self, campaigns: &Campaigns) -> Option<RegistrationOwner> {
-        let scope = campaigns.active_campaign().map(|campaign| campaign.id);
+        let scope = campaigns.active_id();
         self.registrations
             .newest_first(&scope)
-            .next()
+            .find(|shown| shown.value().check_campaign(campaigns).is_ok())
             .map(|shown| design::results::Kept::owner(shown.value()))
     }
 
@@ -1150,9 +1152,15 @@ impl Library {
         {
             self.reconciles += 1;
         }
-        let registered = |package: Uuid| campaigns.modules().iter().any(|m| m.id == package);
+        if self
+            .kept
+            .unregistered()
+            .is_some_and(|module| !Self::still_unregistered(campaigns, module))
+        {
+            let _ = self.kept.take_unregistered();
+        }
         self.registrations
-            .disk_changed(|registration| registered(registration.copy.module.id));
+            .disk_changed(|registration| registration.still_registered(campaigns));
         let registrations = &self.registrations;
         self.rosters
             .disk_changed(|source| registrations.get(&source.owner).is_some());
@@ -1219,34 +1227,16 @@ impl Library {
         self.link_edits.disk_changed(|result| result.edits.check());
     }
 
-    /// A new entry made in a package is chosen for the open campaign, unless the DM unticked
-    /// it. `Err`: why it could not be, in the app's words with the cause after them.
-    fn choose_new_entry(
-        &self,
-        owner: &Owner,
-        entry: Uuid,
-        campaigns: &Campaigns,
+    /// Keep the saved note even if the separate campaign write failed.
+    fn entry_choice(
+        usage: crate::content_workspace::EntryUse,
     ) -> Result<Option<crate::content_workspace::ChoiceWrite>, PageError> {
-        let (false, Owner::Package(module), Some(campaign)) =
-            (self.new_entry.not_used, owner, campaigns.active_campaign())
-        else {
-            return Ok(None);
-        };
-        if self.whole_package(owner) {
-            return Ok(None);
+        use crate::content_workspace::EntryUse;
+        match usage {
+            EntryUse::Active(_, choice) => Ok(choice),
+            EntryUse::Elsewhere => Ok(None),
+            EntryUse::ChoiceFailed(_, cause) => Err(PageError::because(&ENTRY_NOT_CHOSEN, cause)),
         }
-        campaigns
-            .check_choice()
-            .and_then(|()| {
-                crate::content_workspace::choose_in_campaign(
-                    &campaign,
-                    module.id,
-                    &module.name,
-                    Some(entry),
-                )
-            })
-            .map(Some)
-            .map_err(|cause| PageError::because(&ENTRY_NOT_CHOSEN, cause))
     }
 
     /// The manifest repair: `Package.md` written again for `module`. Its result, with Undo, is
@@ -1268,26 +1258,13 @@ impl Library {
         let Some(campaign) = campaigns.active_campaign() else {
             return;
         };
-        let result = campaigns
-            .check_choice()
-            .and_then(|()| CampaignDocument::load(&campaign))
-            .and_then(|before| {
-                crate::content_workspace::use_in_campaign(
-                    &campaign,
-                    module.id,
-                    &module.name,
-                    None,
-                )?;
-                let after = CampaignDocument::load(&campaign)?;
-                Ok(SelectionUndo {
+        match campaigns.choose_whole_package(campaign.id, module.id) {
+            Ok((before, after)) => {
+                self.kept.set_package_use(SelectionUndo {
                     campaign: campaign.clone(),
-                    before: before.selections,
-                    after: after.selections,
-                })
-            });
-        match result {
-            Ok(undo) => {
-                self.kept.set_package_use(undo);
+                    before,
+                    after,
+                });
                 self.stale = true;
                 self.reconcile_registrations(campaigns);
                 self.content_changed.reload(Some(campaign.path));
@@ -1613,7 +1590,7 @@ impl Library {
         self.unsaved_entry().is_some()
     }
     pub fn form_open(&self) -> bool {
-        self.form != Form::Closed || self.confirm_unregister.is_some()
+        self.form != Form::Closed || self.unregister_open()
     }
     pub fn entry_draft(&self) -> bool {
         self.new_entry.changed()
@@ -2266,20 +2243,37 @@ impl Library {
         }
     }
 
+    /// An unreadable or replaced manifest cannot support Undo.
+    fn can_restore_module(module: &Module) -> Result<(), PageError> {
+        let found = local_module(&module.path).map_err(PageError::from)?;
+        if found.id != module.id {
+            return Err(PageError::Own(FOLDER_HOLDS_ANOTHER_PACKAGE.clone()));
+        }
+        Ok(())
+    }
+
+    fn still_unregistered(campaigns: &Campaigns, module: &Module) -> bool {
+        campaigns.registered_module(module.id).is_none()
+            && campaigns.unregistered_module(module.id) == Some(module)
+    }
+
     /// Undo unregister: the package comes back to this campaign's lists while its folder still
     /// holds it. A failure keeps the result and its Undo, with the error.
     fn undo_unregister(&mut self, campaigns: &mut Campaigns) {
         let Some(module) = self.kept.unregistered().cloned() else {
             return;
         };
-        let result = local_module(&module.path)
-            .map_err(PageError::from)
-            .and_then(|found| {
-                if found.id != module.id {
-                    return Err(PageError::Own(FOLDER_HOLDS_ANOTHER_PACKAGE.clone()));
-                }
-                campaigns.restore_module(module).map_err(PageError::from)
-            });
+        if !Self::still_unregistered(campaigns, &module) {
+            let _ = self.kept.take_unregistered();
+            self.error = Some(
+                "The package registration changed. Nothing was undone."
+                    .to_owned()
+                    .into(),
+            );
+            return;
+        }
+        let result = Self::can_restore_module(&module)
+            .and_then(|()| campaigns.register_module(module).map_err(PageError::from));
         match result {
             Ok(()) => {
                 let _ = self.kept.take_unregistered();
@@ -2294,6 +2288,7 @@ impl Library {
     /// every other use change.
     fn use_copy(&mut self, owner: RegistrationOwner, campaigns: &Campaigns) {
         if let Some(registered) = self.registrations.get(&owner)
+            && registered.value().check_campaign(campaigns).is_ok()
             && let Some(campaign) = campaigns.active_campaign()
             && self.rosters.get(&owner).is_none()
         {
@@ -2328,26 +2323,17 @@ impl Library {
             LibraryPress::Undo => match self.kept.kind_by(&ticket) {
                 // Its kind holds one result: the one the ticket names, in this frame.
                 Some(KeptKind::Unregistered) => self.undo_unregister(campaigns),
-                Some(KeptKind::PackageUse) => match campaigns.check_choice() {
-                    Ok(()) => self.undo_package_use(),
-                    Err(error) => self.error = Some(error.into()),
-                },
+                Some(KeptKind::PackageUse) => self.undo_package_use(campaigns),
                 Some(KeptKind::Manifest) => self.undo_manifest(),
                 // Its kind holds one result per file: the one the ticket names.
                 Some(KeptKind::Made) => {
                     if let Some(at) = self.kept.made_at(&ticket) {
-                        if self.kept.made()[at].0.includes_choice()
-                            && let Err(error) = campaigns.check_choice()
-                        {
-                            self.error = Some(error.into());
-                        } else {
-                            self.undo_made(at);
-                        }
+                        self.undo_made(at, campaigns);
                     }
                 }
                 Some(KeptKind::Deleted) => {
                     if let Some(at) = self.kept.deleted_at(&ticket) {
-                        self.undo_delete(at);
+                        self.undo_delete(at, campaigns);
                     }
                 }
                 // Gone (replaced or ended since its line was drawn), or a kind that no typed
@@ -2386,7 +2372,14 @@ impl Library {
                 }
             }
             LibraryPress::UndoRosters => {
-                match self.rosters.undo_by(ticket, |source| source.edits.undo()) {
+                let registrations = &self.registrations;
+                match self.rosters.undo_by(ticket, |source| {
+                    let registration = registrations
+                        .get(&source.owner)
+                        .ok_or("The package registration changed.")?;
+                    registration.value().check_campaign(campaigns)?;
+                    source.edits.undo()
+                }) {
                     Ok(_) => self.rosters_undone(campaigns),
                     Err(ByTicket::Failed(error)) => self.error = Some(error.into()),
                     Err(ByTicket::Gone) => {}
@@ -2445,7 +2438,7 @@ impl Library {
     /// Unregister `module` from Settings: its files stay. Its result, with Undo, is the newest
     /// kept result.
     fn unregister(&mut self, module: Module, campaigns: &mut Campaigns) {
-        match campaigns.unregister_module(module.id) {
+        match campaigns.unregister_module(&module) {
             Ok(()) => {
                 self.kept.set_unregistered(module);
                 self.scope = Scope::default();
@@ -2575,8 +2568,7 @@ impl Library {
         };
         if self.dirty() {
             if self.selected() != Some(index) {
-                self.peek =
-                    model::entry_file(&self.loaded.as_ref().unwrap().notes[index]).map(Peek::File);
+                self.peek_file(index);
             }
             return false;
         }
@@ -2804,7 +2796,7 @@ impl Library {
     /// written keeps the result and its Undo, with the error, so the DM can try again. Choices
     /// changed since (by the DM, in Campaign or another page) end it with the words that say
     /// so, as a reload would: Undo would undo those changes too.
-    fn undo_package_use(&mut self) {
+    fn undo_package_use(&mut self, campaigns: &Campaigns) {
         /// Why the Undo wrote nothing.
         enum NotUndone {
             Changed,
@@ -2813,7 +2805,9 @@ impl Library {
         let Some(undo) = self.kept.package_use() else {
             return;
         };
-        let result = CampaignDocument::load(&undo.campaign)
+        let result = campaigns
+            .check_choice_undo(undo.campaign.id, &undo.campaign.path)
+            .and_then(|()| CampaignDocument::load(&undo.campaign))
             .map_err(NotUndone::Failed)
             .and_then(|mut document| {
                 if document.selections != undo.after {
@@ -2841,17 +2835,20 @@ impl Library {
     /// batch, or none does. A file that changed since ends it, with the reason; a batch that
     /// changed nothing (a refusal, a system error) keeps it, with the reason, so the DM can try
     /// again.
-    fn undo_made(&mut self, at: usize) {
+    fn undo_made(&mut self, at: usize, campaigns: &Campaigns) {
         let Some((made, ..)) = self.kept.made().get(at) else {
             return;
         };
+        if !made.belongs_to(campaigns) {
+            return;
+        }
         if let Err(reason) = made.check() {
             let _ = self.kept.take_made(at);
             self.error = Some(reason.into());
             return;
         }
         let folder = made.folder();
-        match made.undo() {
+        match made.undo(campaigns) {
             Ok(unsynced) => {
                 let _ = self.kept.take_made(at);
                 self.stale = true;
@@ -2889,7 +2886,9 @@ impl Library {
         }
         let name = note.name().to_owned();
         let words = deleted_words(&name, &self.loaded.as_ref().unwrap().users_of(i));
-        let (campaign_path, campaign_id) = (campaign.path.clone(), campaign.id);
+        let campaign_path = campaign.path.clone();
+        let scope =
+            crate::content_workspace::EntryScope::Campaign(campaign.id, campaign_path.clone());
         let file: FileId = (note.owner.key(), note.path.clone());
         let outcome = remove_seen(&path, &Print::of(note.text.as_bytes()));
         if let Some(error) = outcome.words(&path) {
@@ -2897,7 +2896,7 @@ impl Library {
         }
         if let Written::Done(removed) | Written::Unsynced(removed, _) = outcome {
             self.kept
-                .set_deleted((path, removed.into_undo(), words, name, campaign_id, file));
+                .set_deleted((path, removed.into_undo(), words, name, scope, file));
             self.stale = true;
             self.content_changed.reload(Some(campaign_path));
         }
@@ -2907,11 +2906,14 @@ impl Library {
     /// the entry opens again. A file at the path ends the Undo, and that file stays. A failure
     /// that can pass (a folder that refuses writes now) keeps the bytes for another try, and
     /// shows its own reason: nothing is read again, so no reload clears it.
-    fn undo_delete(&mut self, at: usize) {
+    fn undo_delete(&mut self, at: usize, campaigns: &Campaigns) {
         use splat_campaign::file_batch::{Refusal, Written, write};
-        let Some((path, bytes, _, _, _, file)) = self.kept.deleted().get(at) else {
+        let Some((path, bytes, _, _, scope, file)) = self.kept.deleted().get(at) else {
             return;
         };
+        if !scope.current(campaigns) {
+            return;
+        }
         let (path, file) = (path.clone(), file.clone());
         let outcome = write(&path, None, bytes);
         let words = outcome.words(&path);
@@ -2947,13 +2949,11 @@ impl Library {
         made: crate::content_workspace::Made,
         name: String,
         destination: String,
-        campaign: Option<Uuid>,
     ) {
         self.kept.set_made((
             made,
             crate::sentence!("Copied “{}” to {}.", name, destination),
             UndoStep::of(Verb::Copy, name).tell_apart(format!("to {destination}")),
-            campaign,
         ));
     }
 
@@ -2963,21 +2963,13 @@ impl Library {
         let Some(campaign) = campaigns.active_campaign() else {
             return;
         };
-        let result = campaigns.check_choice().and_then(|()| {
-            crate::content_workspace::choose_in_campaign(
-                &campaign,
-                module.id,
-                &module.name,
-                Some(entry.id),
-            )
-        });
+        let result = campaigns.choose_in_campaign(campaign.id, module.id, Some(entry.id));
         match result {
             Ok(choice) => {
                 self.kept.set_made((
                     crate::content_workspace::Made::default().with_choice(choice),
                     crate::sentence!("{} is now chosen for this campaign.", entry.name),
                     PACKAGE_CHOICE_UNDO,
-                    Some(campaign.id),
                 ));
                 self.stale = true;
                 self.reconcile_registrations(campaigns);
@@ -4294,7 +4286,7 @@ mod tests {
         assert_eq!(other_root, other.path);
         assert!(!folders.contains(&"Items".to_owned()) && reads() > at);
         library.close_new_entry();
-        library.ask_unregister(other.id, &mut campaigns);
+        library.ask_unregister(&other, &mut campaigns);
         assert!(
             !library.unregister_open(),
             "an unused package needs no confirmation"
@@ -4312,6 +4304,46 @@ mod tests {
                 .modules()
                 .iter()
                 .any(|module| module.id == other.id)
+        );
+
+        // A missing package cannot come back with Undo until its folder is restored.
+        fs::rename(&other.path, temp.path().join("moved")).unwrap();
+        library.ask_unregister(&other, &mut campaigns);
+        let review = library
+            .unregister_view()
+            .expect("warn when Undo cannot restore the package");
+        assert!(
+            review
+                .reason
+                .contains("Undo needs the original package folder")
+        );
+        library.keep_package(review.question);
+        assert!(campaigns.modules().contains(&other));
+
+        // The same ID at a different folder is a different registration.
+        let mut moved = other.clone();
+        moved.path = temp.path().join("moved");
+        campaigns
+            .restore_module(moved.clone(), Some(&other))
+            .unwrap();
+        library.ask_unregister(&other, &mut campaigns);
+        assert!(
+            campaigns.modules().contains(&moved) && !library.unregister_open(),
+            "a stale row cannot target a replacement"
+        );
+
+        // A copy is registered before the old Undo receives its press. Both
+        // folders hold readable manifests with the same package ID.
+        library.ask_unregister(&moved, &mut campaigns);
+        assert_eq!(library.kept.unregistered(), Some(&moved));
+        fs::create_dir(&other.path).unwrap();
+        fs::copy(moved.path.join("Package.md"), other.path.join("Package.md")).unwrap();
+        campaigns.register_module(other.clone()).unwrap();
+        library.undo_unregister(&mut campaigns);
+        assert!(
+            campaigns.registered_module(other.id) == Some(&other)
+                && library.kept.unregistered().is_none(),
+            "a stale Undo must leave the newer package registered and end its own result"
         );
     }
 
@@ -4866,7 +4898,8 @@ mod tests {
         library.scope = Scope::Campaign;
         assert_eq!(chosen(&library, &campaigns), "Campaign only");
         library.scope = Scope::Package(second.id);
-        campaigns.unregister_module(second.id).unwrap();
+        let renamed = campaigns.registered_module(second.id).unwrap().clone();
+        campaigns.unregister_module(&renamed).unwrap();
         assert_eq!(
             chosen(&library, &campaigns),
             "Available here",
@@ -6051,6 +6084,22 @@ mod tests {
             !module.path.join("nested").exists(),
             "overlap checked before writing"
         );
+        #[cfg(unix)]
+        {
+            // A move may leave a link at the registered path. Check both
+            // spellings before a second manifest can enter the original.
+            let moved = temp.path().join("moved");
+            fs::rename(&module.path, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &module.path).unwrap();
+            for parent in [&moved, &module.path] {
+                library.set_package_folder(&parent.to_string_lossy(), &campaigns);
+                library.create_package(&mut campaigns);
+                assert!(
+                    !moved.join("atlas").exists(),
+                    "a moved package must stay separate"
+                );
+            }
+        }
         library.set_package_folder(&folder.to_string_lossy(), &campaigns);
         library.set_package_name("New");
         library.create_package(&mut campaigns);
@@ -6069,9 +6118,40 @@ mod tests {
         assert!(library.forms().0 && !view.clear);
         assert_eq!(view.path, "Another folder");
 
+        // Both the direct writer and its Undo respect the pending selection draft.
+        let manifest = campaign.path.join("Campaign.md");
+        let original = fs::read(&manifest).unwrap();
+        let write = campaigns
+            .choose_in_campaign(campaign.id, module.id, None)
+            .unwrap();
+        let undo = crate::content_workspace::Made::default().with_choice(write);
+        let chosen = fs::read(&manifest).unwrap();
+        assert_ne!(original, chosen);
+        let atlas = campaigns
+            .modules()
+            .iter()
+            .find(|m| m.name == "Atlas")
+            .unwrap()
+            .id;
+        campaigns.set_selection_draft(Some(campaign.id));
+        assert!(
+            campaigns
+                .choose_in_campaign(campaign.id, atlas, None)
+                .is_err()
+        );
+        assert!(undo.undo(&campaigns).is_err());
+        assert_eq!(fs::read(&manifest).unwrap(), chosen);
+        campaigns.set_selection_draft(None);
+        assert!(
+            campaigns
+                .choose_in_campaign(Uuid::new_v4(), atlas, None)
+                .is_err()
+        );
+        undo.undo(&campaigns).unwrap();
+        assert_eq!(fs::read(&manifest).unwrap(), original);
+
         // Registration succeeds but the campaign cannot accept a choice. Its reload
         // must not clear the explanation or invite a second Create on the same path.
-        let manifest = campaign.path.join("Campaign.md");
         let moved = campaign.path.join("Campaign.md.aside");
         fs::rename(&manifest, &moved).unwrap();
         library.set_package_name("Briar");
@@ -6088,7 +6168,8 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .words()
-                .contains("Created and registered")
+                .contains("Created and registered “Briar” in "),
+            "the partial success names the registered package"
         );
     }
 
@@ -7040,7 +7121,7 @@ mod tests {
         library.set_package_name("Next book");
         library.recover(&mut drafts, &campaigns);
         drafts.restart();
-        campaigns.unregister_module(m.id).unwrap();
+        campaigns.unregister_module(&m).unwrap();
         assert!(m.path.join("Package.md").exists());
         let other = create_module(&temp.path().join("other"), "Other", "other").unwrap();
         campaigns.register_module(other.clone()).unwrap();
@@ -7314,7 +7395,8 @@ mod tests {
                 }
             }
             if let Some(row) = &view.save_row {
-                words.push(format!("{} {}", row.word.0, row.word.1));
+                let status = row.word.status();
+                words.push(format!("{} {}", status.icon, status.word));
                 if row.discard {
                     words.push("Discard".into());
                 }

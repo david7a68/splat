@@ -20,14 +20,17 @@ pub(super) fn on_session_press() -> footer::OnPress {
 /// Every view uses the same splitter and the same saved width. The list’s
 /// existing key also keeps widths chosen before the other views were resizable.
 pub(super) fn left_column(width: Pixels, limit: Pixels) -> kit::EdgeColumn {
-    let natural = ((limit - L) * 0.375).clamp(super::LIST_MIN, px(640.));
+    // Keep the picker’s full minimum beside both arrows. The other views
+    // share that minimum so switching them never shifts the draft.
+    let least = super::LIST_MIN + Density::Read.control() * 2. + XS;
+    let natural = ((limit - L) * 0.375).clamp(least, px(640.));
     kit::EdgeColumn::new(
         kit::edge::SESSIONS,
         kit::edge::Side::Left,
         natural,
-        super::LIST_MIN..=theme::PANEL_DRAG_MAX_WIDTH,
+        least..=theme::PANEL_DRAG_MAX_WIDTH,
     )
-    .page_keeps((width - super::LIST_MIN).min((width * 0.56).min(theme::PANEL_MIN_WIDTH + L)))
+    .page_keeps((width - least).min((width * 0.56).min(theme::PANEL_MIN_WIDTH + L)))
 }
 
 /// Keep the two reading panes together, including when Lookup takes its place.
@@ -59,7 +62,6 @@ pub(super) fn render(
     else {
         return gone(root, window, cx);
     };
-    let locked = root.app.sessions.gv_locked();
     // Reserve Lookup’s footprint when all three columns fit comfortably.
     // The window size determines the initial view only.
     let lookup = root.side_width(window, cx).unwrap_or_default();
@@ -115,13 +117,7 @@ pub(super) fn render(
         sessions.gv_last_time(book, plan)
     })
     .flatten();
-    let events = if locked {
-        kit::Button::quiet("draft-events", "Plan")
-            .name("Plan")
-            .density(Density::Read)
-            .blocked(Some(super::SWITCH_BLOCKED))
-            .into_any_element()
-    } else {
+    let events = {
         let index = root.app.lookup.index();
         let count = with_plan(root, |sessions, _, book, plan| {
             sessions.gv_plan_count(book, plan, index.as_deref())
@@ -177,16 +173,15 @@ pub(super) fn render(
                 body.child(left.render(width, div().size_full().pr(S).child(content), window, cx));
         }
     }
+    let placement = if beside {
+        super::plan::Placement::Beside
+    } else {
+        super::plan::Placement::Above
+    };
     let mut events = expanded.then(|| {
-        let share = if beside {
-            1.0
-        } else if root.app.sessions.gv_event_open() && root.pages.sessions.plan.more_note {
-            0.48
-        } else {
-            super::plan::SHARE
-        };
-        super::plan::render(root, carry, beside, window, cx)
-            .h(gpui::relative(share))
+        let more_note = root.app.sessions.gv_event_open() && root.pages.sessions.plan.more_note;
+        super::plan::render(root, carry, placement, window, cx)
+            .h(gpui::relative(placement.share(more_note)))
             .flex_none()
     });
     if beside {
@@ -196,7 +191,7 @@ pub(super) fn render(
                 .flex_none()
                 .h_full()
                 .relative()
-                .child(super::plan::available(&root.pages.sessions.plan, 1.))
+                .child(placement.available(&root.pages.sessions.plan))
                 .child(kit::layer::room_start(super::plan::menu_lane()))
                 .children(events.take())
                 .child(kit::layer::room_end()),
@@ -235,15 +230,16 @@ pub(super) fn render(
             )
         })
         .flatten();
-    let draft = kit::v_flex()
-        .size_full()
+    // Measure only the space below Last time. A carry-over summary
+    // can wrap, and does not belong to either the plan or the draft.
+    let writing = kit::v_flex()
+        .flex_1()
+        .min_h_0()
         .relative()
-        .pr(gutter)
         .gap(XS)
-        .children(last)
         .children(
             (expanded && !paired && !beside)
-                .then(|| super::plan::available(&root.pages.sessions.plan, super::plan::SHARE)),
+                .then(|| placement.available(&root.pages.sessions.plan)),
         )
         .child(kit::layer::room_start(gutter + super::plan::menu_lane()))
         .children(events)
@@ -251,6 +247,12 @@ pub(super) fn render(
         .children(upper)
         .children(if stacked { source.take() } else { None })
         .child(div().flex_1().min_h_0().child(note));
+    let draft = kit::v_flex()
+        .size_full()
+        .pr(gutter)
+        .gap(XS)
+        .children(last)
+        .child(writing);
     let body = body
         .child(column.render(available, draft, window, cx))
         .children(versions.map(|versions| div().w(spare).h_full().child(versions)));
@@ -258,31 +260,34 @@ pub(super) fn render(
     // the left editor's height, staying clear of its splitter and scroll bar.
     let shared_room =
         paired.then(|| kit::layer::room_start(width - content_width + super::plan::menu_lane()));
-    let body =
-        kit::v_flex()
-            .size_full()
-            .gap(XS)
-            .children(shared_last)
-            .child(
-                kit::v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(XS)
-                    .relative()
-                    .children((expanded && paired).then(|| {
-                        super::plan::available(&root.pages.sessions.plan, super::plan::SHARE)
-                    }))
-                    .children(shared_room)
-                    .children(shared_events)
-                    .child(body)
-                    .children(paired.then(kit::layer::room_end)),
-            )
-            .child(
-                kit::h_flex()
-                    .w(start + edge)
-                    .child(div().w(start).flex_none().children(source))
-                    .child(note_tools(root, window, cx).flex_1().min_w_0()),
-            );
+    let body = kit::v_flex()
+        .size_full()
+        .gap(XS)
+        .children(shared_last)
+        .child(
+            kit::v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap(XS)
+                .relative()
+                .children(
+                    (expanded && paired).then(|| placement.available(&root.pages.sessions.plan)),
+                )
+                .children(shared_room)
+                .children(shared_events)
+                .child(body)
+                .children(paired.then(kit::layer::room_end)),
+        )
+        .child(
+            kit::h_flex()
+                .w(start + edge)
+                .child(div().w(start).flex_none().children(source))
+                .child(
+                    note_tools(root, NoteView::Page, window, cx)
+                        .flex_1()
+                        .min_w_0(),
+                ),
+        );
     let lines = with_plan(root, |sessions, settings, book, plan| {
         sessions.gv_session_footer(settings, book, plan)
     })
@@ -299,7 +304,12 @@ pub(super) fn render(
         .into_any_element()
 }
 
-fn note_tools(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> gpui::Div {
+pub(super) fn note_tools(
+    root: &SplatRoot,
+    view: NoteView,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
     let status = root.app.sessions.gv_note_status().map(|mut status| {
         // Keep the outline and Source still through an autosave. Warnings can grow.
         use crate::design::save_row::SaveWord;
@@ -324,7 +334,11 @@ fn note_tools(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
         });
         kit::target(
             kit::status(&kit::Status::of(&status)).min_w(room[0].max(room[1])),
-            "Note state",
+            if view == NoteView::Panel {
+                "Notes panel state"
+            } else {
+                "Note state"
+            },
         )
     });
     // The note's outline: how many words it shows (read once per revision of its words), and
@@ -334,7 +348,7 @@ fn note_tools(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
         .app
         .sessions
         .gv_note_outline()
-        .filter(|_| super::note::page_editor(root).is_some())
+        .filter(|_| super::note::handle(root, view).is_some())
         .map(|(snapshot, words)| {
             let noun = if words == 1 { "word" } else { "words" };
             let menu = kit::MenuButton::icon(
@@ -359,22 +373,21 @@ fn note_tools(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
                         kit::MenuItem::keyed(format!("heading-{at}"), order.label(at, heading))
                             .on_click(move |_, window, cx| {
                                 let _ = entity.update(cx, |root, cx| {
-                                    super::planner::jump_to_heading(root, base, at, window, cx);
+                                    super::planner::jump_to_heading(
+                                        root, view, base, at, window, cx,
+                                    );
                                 });
                             })
                     })
                     .collect()
             })
         });
-    let source = super::note::page_editor(root).map(|editor| {
+    let source = super::note::handle(root, view).map(|editor| {
         let raw = editor.is_source(cx);
         let (label, hint) = if raw {
             ("Formatted", "Show formatted text (Ctrl+E)")
         } else {
-            (
-                "Source",
-                "Show Markdown for the whole session note (Ctrl+E)",
-            )
+            ("Source", "Show this editor’s Markdown (Ctrl+E)")
         };
         let button =
             |text: &'static str| kit::Button::quiet("session-source", text).density(Density::Read);
@@ -383,8 +396,8 @@ fn note_tools(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
             .flex_none()
             .w(width)
             .child(button(label).hint(hint).full_width().on_click(cx.listener(
-                |root, _, window, cx| {
-                    super::note::toggle_note_source(root, window, cx);
+                move |root, _, window, cx| {
+                    super::note::toggle_note_source(root, view, window, cx);
                     cx.notify();
                 },
             )))
@@ -440,7 +453,7 @@ pub(super) fn record_control(
             let settings = blocked.map(|_| {
                 kit::Link::new("record-settings", "Recording settings")
                     .on_click(kit::clicked(cx, |root| {
-                        root.app.sessions.wants_recording_input = true
+                        root.app.sessions.gv_choose_recording_input()
                     }))
             });
             kit::h_flex()
@@ -471,13 +484,12 @@ pub(super) fn record_line(
                 kit::Button::quiet("session-check-input", "Check the input in Settings")
                     .density(Density::Read)
                     .on_click(kit::clicked(cx, |root| {
-                        root.app.sessions.wants_recording_input = true;
+                        root.app.sessions.gv_choose_recording_input();
                     }))
             });
             Some(
                 kit::wrapping_row()
                     .gap(S)
-                    .min_h(Density::Read.control() + XS)
                     .child(
                         kit::h_flex()
                             .gap(XS)
@@ -682,6 +694,7 @@ fn last_time(
     let link = if locked {
         kit::Button::quiet("last-time-link", label.clone())
             .density(Density::Read)
+            .fit()
             .blocked(Some(super::SWITCH_BLOCKED))
             .into_any_element()
     } else {
@@ -692,7 +705,7 @@ fn last_time(
             .into_any_element()
     };
     let mut summary = String::new();
-    let carry = last.carry.map(|carry| {
+    let mut carry = last.carry.map(|carry| {
         let button = kit::Button::quiet("carry-over", "Carry over").density(Density::Read);
         let button = match carry {
             Ok((parts, hover)) => {
@@ -718,11 +731,32 @@ fn last_time(
         + carry
             .as_ref()
             .map_or(px(0.), |button| L + button.width(window));
+    // Give up the recap, then the summary and finally the action's
+    // place on this line before cutting the session number.
+    let title = kit::measure::width(window, Type::Body, &label);
+    let minimum = title.min(L * 7.);
     let detail = kit::measure::width(window, Type::Small, &summary) + XS;
-    // Always keep the source and action together. On a narrow draft the list
-    // of things to carry gets its own line instead of squeezing out the title.
-    let below = !summary.is_empty() && width < fixed + detail + L * 6.;
-    let room = width - fixed - detail - kit::measure::width(window, Type::Body, &label) - XS;
+    let mut parts = (!summary.is_empty()).then(|| kit::secondary_text(summary));
+    let row = kit::h_flex()
+        .gap(XS)
+        .min_w_0()
+        .child(kit::secondary_text("Last time:").flex_none())
+        .child(link);
+    if width < fixed + minimum
+        && let Some(button) = carry.take()
+    {
+        return kit::v_flex()
+            .child(row)
+            .child(
+                kit::h_flex()
+                    .gap(XS)
+                    .child(button.line_start())
+                    .children(parts.map(|part| part.min_w_0())),
+            )
+            .into_any_element();
+    }
+    let below = width < fixed + detail + minimum;
+    let room = width - fixed - detail - title - XS;
     let preview = (!last.preview.is_empty() && room >= Density::Read.control()).then(|| {
         kit::text::one_line(Type::Small, c.muted, format!("— {}", last.preview))
             .max_w(READER_MEASURE.min(room))
@@ -730,12 +764,7 @@ fn last_time(
             .min_w_0()
             .overflow_hidden()
     });
-    let mut parts = (!summary.is_empty()).then(|| kit::secondary_text(summary));
-    let row = kit::h_flex()
-        .gap(XS)
-        .min_w_0()
-        .child(kit::secondary_text("Last time:").flex_none())
-        .child(link)
+    let row = row
         .children(preview)
         .children(carry.map(|carry| div().flex_none().pl(L - XS).child(carry)))
         .children(if below { None } else { parts.take() });

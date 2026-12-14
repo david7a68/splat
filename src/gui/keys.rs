@@ -250,14 +250,14 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
             | Page::Party
             | Page::Campaign
     ) {
-        use kit::RowAction;
+        use kit::RowGesture;
         let shared: Vec<_> = kit::ROW_KEYS
             .iter()
             .copied()
             .filter(|row| {
                 matches!(
                     row.action,
-                    RowAction::Move | RowAction::Open | RowAction::Menu
+                    RowGesture::Move | RowGesture::Open | RowGesture::Menu
                 )
             })
             .collect();
@@ -654,7 +654,7 @@ mod tests {
             (Page::Encounters, "On Encounters", "New encounter or group"),
             (Page::Encounters, "In a roster or group", "Move down"),
             (Page::World, "On World", "New note"),
-            (Page::Party, "On Party", "Add a character"),
+            (Page::Party, "On Party", "New character"),
             (
                 Page::Sessions,
                 "On the Session page",

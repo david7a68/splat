@@ -32,11 +32,24 @@ pub(super) fn button_width(window: &Window, words: &str, icon: bool, key: Option
 /// A creature's name in `room`: whole, or whole words then `…`, keeping a copy number or letter
 /// (`Ember Cultist… 12`; `turn_heading::whole_words_name`).
 pub(super) fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> String {
+    fit_name_at(window, ty, ty.size_px(), name, room)
+}
+
+/// Use the same fallback for a scaled roster name and the ordinary panel or strip type.
+/// A copy number on its own cannot tell an Archmage from a Cinder Wolf.
+pub(super) fn fit_name_at(
+    window: &Window,
+    ty: Type,
+    size: Pixels,
+    name: &str,
+    room: Pixels,
+) -> String {
+    let measure = |words: &str| width_at(window, ty, Some(size), words);
     let fitted = crate::design::turn_heading::whole_words_name_by(name, f32::from(room), |words| {
-        f32::from(width(window, ty, words))
+        f32::from(measure(words))
     });
-    if fitted.starts_with('…') || width(window, ty, &fitted) > room {
-        return letters(name, |cut| width(window, ty, cut) <= room).unwrap_or(fitted);
+    if fitted.starts_with('…') || measure(&fitted) > room {
+        return letters(name, |cut| measure(cut) <= room).unwrap_or(fitted);
     }
     fitted
 }

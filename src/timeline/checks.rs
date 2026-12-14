@@ -20,14 +20,44 @@ pub enum Act {
     Start,
     /// A table from the menu, or `No checks`.
     Choose(Option<String>),
-    /// `Roll` on one line, or `Roll all`: the offsets in hours.
-    Roll(Vec<u64>),
-    /// `Enter a roll`: a player's own roll for one line.
-    Enter(u64, i64),
+    /// A roll belongs to the journey and table shown when the DM made it.
+    Roll(OnTable, Roll),
     /// `Clear` on a result: its label and its words.
     Clear(String, String),
     /// `Plan “<name>”` on a result that links an encounter or a group.
     Plan(Planned),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OnTable {
+    journey: String,
+    table: Option<String>,
+}
+
+impl OnTable {
+    pub fn of(event: &Event) -> Self {
+        Self {
+            journey: event.id.clone(),
+            table: event.checks_table.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Roll {
+    /// A single offset, with a player's own roll when entered.
+    One(u64, Option<i64>),
+    /// The complete list of open rows as shown.
+    All(Vec<u64>),
+}
+
+impl Roll {
+    pub fn offsets(&self) -> &[u64] {
+        match self {
+            Self::One(at, _) => std::slice::from_ref(at),
+            Self::All(offsets) => offsets,
+        }
+    }
 }
 
 /// What `Plan “<name>”` acted on: the name, and the check the DM clicked it on, by its label
@@ -341,11 +371,13 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
         .position(id)
         .ok_or("This journey is gone from the Timeline.")?;
     let event = &book.events()[index];
+    if event.kind != Kind::Travel {
+        return Err("This event is no longer a journey.".into());
+    }
     // Stage the whole change. A failed roll cannot leave a half-written batch.
     let mut next = Checks::of(event);
     let mut random = Random::seeded(crate::hermetic::new_uuid().as_u128() as u64);
-    let mut add = |at: u64, typed: Option<i64>| -> Result<(), String> {
-        let table = chosen(event, tables).ok_or("Choose a table first.")?;
+    let mut add = |table: &Table, at: u64, typed: Option<i64>| -> Result<(), String> {
         let (value, row) = table.roll(typed)?.draw(&mut random)?;
         // The words as the table has them, links and all, so the result can still name them.
         let row = table.linked_words(value).map_or(row, str::to_owned);
@@ -360,6 +392,9 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
     };
     let (words, undo) = match act {
         Act::Start => {
+            if !offered(event, tables) {
+                return Ok(false);
+            }
             next.table = Some(first_table(book.events(), id, tables));
             (
                 crate::sentence!("Encounter checks added to this journey."),
@@ -383,22 +418,30 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
                 UndoStep::of(Verb::Remove, "encounter checks"),
             )
         }
-        Act::Roll(offsets) => {
-            for at in offsets {
-                add(*at, None)?;
+        Act::Roll(owner, roll) => {
+            let table = chosen(event, tables).ok_or("Choose a table first.")?;
+            let schedule = offsets(&book.length.words(event), table.per.hours());
+            let open = waiting(event, schedule.as_deref().unwrap_or_default());
+            let current = match roll {
+                Roll::One(at, _) => open.contains(at),
+                Roll::All(rows) => rows.len() > 1 && *rows == open,
+            };
+            if *owner != OnTable::of(event) || !current {
+                return Err("The travel checks changed. Check the journey and roll again.".into());
             }
-            let rolled = design::count(offsets.len(), "travel check", "travel checks");
+            match roll {
+                Roll::One(at, typed) => add(table, *at, *typed)?,
+                Roll::All(rows) => {
+                    for at in rows {
+                        add(table, *at, None)?;
+                    }
+                }
+            }
+            let rolled = design::count(roll.offsets().len(), "travel check", "travel checks");
             // The Undo names what its result names (M9): `Undo roll 3 travel checks`.
             (
                 crate::sentence!("{} rolled.", rolled.clone()),
                 UndoStep::of(Verb::Roll, rolled),
-            )
-        }
-        Act::Enter(at, value) => {
-            add(*at, Some(*value))?;
-            (
-                crate::sentence!("1 travel check rolled."),
-                UndoStep::of(Verb::Roll, "1 travel check"),
             )
         }
         Act::Clear(label, words) => {
@@ -451,18 +494,18 @@ pub struct View<'a> {
 /// What the DM typed in one block: a roll for each line, and the last line's fault.
 #[derive(Default)]
 pub struct State {
-    event: String,
+    owner: OnTable,
     typed: BTreeMap<u64, String>,
     select_error: Option<u64>,
     problem: Option<(Option<u64>, String)>,
 }
 
 impl State {
-    /// Keep what was typed for this journey only.
-    pub fn follow(&mut self, id: &str) {
-        if self.event != id {
+    /// A number typed for one table must never roll on another.
+    pub fn follow(&mut self, owner: OnTable) {
+        if self.owner != owner {
             *self = Self {
-                event: id.to_owned(),
+                owner,
                 ..Default::default()
             };
         }
@@ -471,8 +514,7 @@ impl State {
     /// An act that could not happen says why on its line.
     pub fn failed(&mut self, act: &Act, error: String) {
         let at = match act {
-            Act::Enter(at, _) => Some(*at),
-            Act::Roll(offsets) if offsets.len() == 1 => Some(offsets[0]),
+            Act::Roll(_, Roll::One(at, _)) => Some(*at),
             _ => None,
         };
         self.problem = Some((at, error));
@@ -488,7 +530,10 @@ impl State {
     }
 
     /// The DM typed in the line at `at`.
-    pub fn set_typed(&mut self, at: u64, words: &str) {
+    pub fn set_typed(&mut self, owner: &OnTable, at: u64, words: &str) {
+        if *owner != self.owner {
+            return;
+        }
         if self.problem().is_some_and(|(line, _)| line == Some(at)) {
             self.clear_problem();
         }
@@ -497,10 +542,13 @@ impl State {
 
     /// Enter in the line at `at`: its typed roll, when it is a whole number; else its line says
     /// why. Only accepting the roll clears these words.
-    pub fn enter(&mut self, at: u64) -> Option<Act> {
+    pub fn enter(&mut self, owner: &OnTable, at: u64) -> Option<Act> {
+        if *owner != self.owner {
+            return None;
+        }
         let typed = self.typed.entry(at).or_default();
         match design::parse_signed(typed) {
-            Some(value) => Some(Act::Enter(at, value)),
+            Some(value) => Some(Act::Roll(owner.clone(), Roll::One(at, Some(value)))),
             None if typed.trim().is_empty() => None,
             None => {
                 self.problem = Some((Some(at), "Type a whole number.".into()));
@@ -509,7 +557,10 @@ impl State {
         }
     }
 
-    pub fn submitted(&mut self, at: u64) {
+    pub fn submitted(&mut self, owner: &OnTable, at: u64) {
+        if *owner != self.owner {
+            return;
+        }
         if self.problem().is_some_and(|(line, _)| line == Some(at)) {
             self.select_error = Some(at);
         } else {
@@ -539,6 +590,15 @@ pub struct Block<'a> {
     pub blocked: Option<&'static str>,
     pub too_many: Option<usize>,
     pub waiting: Vec<u64>,
+}
+
+/// Both drawing and acting use the same open slots, including a pending length.
+fn waiting(event: &Event, schedule: &[u64]) -> Vec<u64> {
+    schedule
+        .iter()
+        .copied()
+        .filter(|at| !event.checks.iter().any(|check| check.at == Some(*at)))
+        .collect()
 }
 
 /// The block's rows (`Block`), worked out from the journey as the DM sees it.
@@ -605,11 +665,7 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
             (label, check)
         })
         .collect();
-    let waiting = rows
-        .iter()
-        .filter(|(_, check, _)| check.is_none())
-        .map(|(_, _, at)| *at)
-        .collect();
+    let waiting = waiting(view.event, listed);
     Block {
         table,
         rows,
@@ -1108,6 +1164,7 @@ mod tests {
         book.open(Some(dir.path()));
         let id = book.add(Kind::Travel, None);
         let other = book.add(Kind::Travel, None);
+        book.events_mut()[0].duration = "3 days".into();
         let tables = [table("road", "On the road", Per::Day)];
         let result = |book: &Book| result_line(book, &id).unwrap().0;
         let ticket = |book: &Book| result(book).press_undo().unwrap().ticket.unwrap();
@@ -1118,9 +1175,28 @@ mod tests {
             "Encounter checks added to this journey."
         );
         assert_eq!(book.events()[0].checks_table.as_deref(), Some("road"));
+        let road = OnTable::of(&book.events()[0]);
+        let batch = Act::Roll(road.clone(), Roll::All(vec![0, 24]));
+        let third = |value| Act::Roll(road.clone(), Roll::One(48, Some(value)));
+        assert!(
+            apply(&mut book, &id, &batch, &tables).is_err(),
+            "a stale Roll all missed day three"
+        );
+        let journey = book.events()[0].clone();
+        book.length.type_words(&journey, "2 days");
+        assert!(
+            apply(&mut book, &id, &third(16), &tables).is_err(),
+            "day three is outside the draft"
+        );
         crate::hermetic::closed::repeatable_uuids(5);
-        assert!(apply(&mut book, &id, &Act::Roll(vec![0, 24]), &tables).unwrap());
+        assert!(apply(&mut book, &id, &batch, &tables).unwrap());
         let rolled = ticket(&book);
+        assert!(
+            apply(&mut book, &id, &batch, &tables).is_err(),
+            "a second press cannot duplicate rolls"
+        );
+        book.length.type_words(&journey, "3 days");
+        commit_length(&mut book, &id);
         assert_eq!(result(&book).words, "2 travel checks rolled.");
         assert_ne!(started, rolled, "a later act ends the earlier Undo");
         book.undo_checks(started);
@@ -1133,9 +1209,9 @@ mod tests {
         let saved = std::fs::read_to_string(dir.path().join(super::super::FILE)).unwrap();
         assert!(saved.contains("  - Check at 24h: \""), "{saved}");
         // A typed roll that no row has says so, and changes nothing.
-        let typed = apply(&mut book, &id, &Act::Enter(48, 25), &tables);
+        let typed = apply(&mut book, &id, &third(25), &tables);
         assert_eq!(typed, Err("1d20 rolled 25, and no row has it.".to_owned()));
-        assert!(apply(&mut book, &id, &Act::Enter(48, 16), &tables).unwrap());
+        assert!(apply(&mut book, &id, &third(16), &tables).unwrap());
         let entered = ticket(&book);
         assert_eq!(
             book.events()[0].checks[2].words,
@@ -1143,6 +1219,9 @@ mod tests {
         );
         // An unrelated act B on another journey, then Undo of A: only A's step goes.
         apply(&mut book, &other, &Act::Start, &tables).unwrap();
+        let roll = Act::Roll(road.clone(), Roll::One(0, None));
+        assert!(apply(&mut book, &other, &roll, &tables).is_err());
+        assert!(book.events()[1].checks.is_empty());
         assert_eq!(ticket(&book), entered);
         book.undo_checks(entered);
         assert_eq!(book.events()[0].checks.len(), 2);
@@ -1199,6 +1278,20 @@ mod tests {
         assert!(apply(&mut book, &id, &Act::Choose(Some("sea".into())), &tables).unwrap());
         assert_eq!(book.events()[0].checks_table.as_deref(), Some("sea"));
         let choice = ticket(&book);
+        let mut field = State::default();
+        field.follow(road.clone());
+        field.set_typed(&road, 0, "16");
+        let stale = field.enter(&road, 0).unwrap();
+        assert!(apply(&mut book, &id, &stale, &tables).is_err());
+        assert_eq!(ticket(&book), choice);
+        let sea = OnTable::of(&book.events()[0]);
+        field.follow(sea.clone());
+        assert!(field.typed(0).is_empty());
+        field.set_typed(&sea, 0, "8");
+        field.set_typed(&road, 0, "4");
+        assert!(field.enter(&road, 0).is_none());
+        field.submitted(&road, 0);
+        assert_eq!(field.typed(0), "8");
         let mut outside = Book::default();
         outside.open(Some(dir.path()));
         outside.edit_event(&id, |event| event.notes = "Outside edit".into());

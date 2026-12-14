@@ -12,7 +12,7 @@
 //! visit. Each page keeps its own rules for unsaved work.
 use crate::design::memo::{Memo, Revision};
 use crate::history::{Step, Trail};
-use crate::{CampaignTab, EncounterSection, Page, SettingsTab, Splat};
+use crate::{EncounterSection, Page, PageTab, Splat};
 use uuid::Uuid;
 
 /// How many places the trail keeps; the oldest leave first.
@@ -26,7 +26,6 @@ pub(crate) type SheetNames = Memo<(Revision, Revision), std::collections::HashMa
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Place {
     campaign: Option<Uuid>,
-    page: Page,
     item: Item,
 }
 
@@ -34,7 +33,7 @@ pub(crate) struct Place {
 #[derive(Clone, Debug, PartialEq)]
 enum Item {
     /// The page itself: no item of its own, or none open.
-    Page,
+    Page(Page),
     /// A World note or a list of checks, with its search and filters.
     World(Box<crate::world::page::Place>),
     /// A session's note.
@@ -44,8 +43,7 @@ enum Item {
     /// A character the DM opened, never the roster's default preview.
     Sheet(String),
     Inventory,
-    Settings(SettingsTab),
-    Campaign(CampaignTab),
+    Tab(PageTab),
     Ledger(EncounterSection),
     Group(Uuid),
     /// A saved encounter in the editor.
@@ -57,56 +55,49 @@ enum Item {
 }
 
 impl Item {
-    /// Whether `self` and `other` are one thing on `page`. Opening the first note of a page
-    /// that had none open is no visit of its own; on Encounters the list is a place apart from
-    /// an encounter.
-    fn same(&self, other: &Self, page: Page) -> bool {
-        match (self, other) {
-            (Self::Page, Self::Page) => true,
-            (Self::Inventory, Self::Page) | (Self::Page, Self::Inventory) => false,
-            (Self::Page, _) | (_, Self::Page) => page != Page::Encounters,
-            (Self::Inventory, Self::Inventory) => true,
-            (Self::Ledger(a), Self::Ledger(b)) => a == b,
-            (Self::Settings(a), Self::Settings(b)) => a == b,
-            (Self::Campaign(a), Self::Campaign(b)) => a == b,
-            (Self::Group(a), Self::Group(b)) => a == b,
-            (Self::World(a), Self::World(b)) => a.is(b),
-            (Self::Event(a), Self::Event(b)) | (Self::Sheet(a), Self::Sheet(b)) => a == b,
-            (Self::Session(a), Self::Session(b))
-            | (Self::Encounter(a), Self::Encounter(b))
-            | (Self::Run(a), Self::Run(b)) => a == b,
-            (Self::Library(a), Self::Library(b)) => a.is(b),
-            _ => false,
+    /// A visit cannot open a different page from the one that owns its object.
+    fn page(&self) -> Page {
+        match self {
+            Self::Page(page) => *page,
+            Self::Tab(tab) => tab.page(),
+            Self::World(_) => Page::World,
+            Self::Session(_) => Page::Sessions,
+            Self::Event(_) => Page::Timeline,
+            Self::Sheet(_) | Self::Inventory => Page::Party,
+            Self::Ledger(_) | Self::Group(_) | Self::Encounter(_) => Page::Encounters,
+            Self::Run(_) => Page::Run,
+            Self::Library(_) => Page::Library,
         }
     }
-}
 
-impl Item {
-    /// Whether a page that has `self` open holds `target` already, so a step to it opens
-    /// nothing. A page with nothing open holds no item; a page with an item open holds the page
-    /// itself, except on Encounters, where the list is a place apart.
-    fn holds(&self, target: &Self, page: Page) -> bool {
-        match (self, target) {
-            (_, Self::Page) => self.same(target, page),
-            (Self::Page, _) => false,
-            _ => self.same(target, page),
+    /// Opening the first item replaces the empty visit, except for the
+    /// inventory and the encounter list, which are destinations of their own.
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Inventory, Self::Page(_)) | (Self::Page(_), Self::Inventory) => false,
+            (Self::Page(a), Self::Page(b)) => a == b,
+            (Self::Page(page), item) | (item, Self::Page(page)) => {
+                *page != Page::Encounters && *page == item.page()
+            }
+            (Self::World(a), Self::World(b)) => a.is(b),
+            (Self::Library(a), Self::Library(b)) => a.is(b),
+            _ => self == other,
         }
+    }
+
+    /// An item can already show its page. An empty page never shows an item.
+    fn holds(&self, target: &Self) -> bool {
+        (!matches!(self, Self::Page(_)) || matches!(target, Self::Page(_))) && self.same(target)
     }
 }
 
 impl Place {
-    /// Whether `other` is the same place: one campaign, one page, one item.
     fn is(&self, other: &Self) -> bool {
-        self.campaign == other.campaign
-            && self.page == other.page
-            && self.item.same(&other.item, self.page)
+        self.campaign == other.campaign && self.item.same(&other.item)
     }
 
-    /// Whether a window that shows `self` shows `other` too, so a step to it opens nothing.
     fn holds(&self, other: &Self) -> bool {
-        self.campaign == other.campaign
-            && self.page == other.page
-            && self.item.holds(&other.item, self.page)
+        self.campaign == other.campaign && self.item.holds(&other.item)
     }
 }
 
@@ -141,7 +132,7 @@ impl Places {
             Some(here)
                 if here.is(&now)
                     || (here.campaign == now.campaign
-                        && now.page == Page::Library
+                        && now.item.page() == Page::Library
                         && matches!(&here.item, Item::Library(place) if place.preview())) =>
             {
                 *here = now;
@@ -228,8 +219,8 @@ impl Place {
     fn exists(&self, app: &mut Splat) -> bool {
         self.campaign == app.campaigns.active_id()
             && match &self.item {
-                Item::Page => self.page != Page::Run || app.encounters.has_run(),
-                Item::Settings(_) | Item::Campaign(_) | Item::Ledger(_) => true,
+                Item::Page(page) => *page != Page::Run || app.encounters.has_run(),
+                Item::Tab(_) | Item::Ledger(_) => true,
                 Item::Inventory => {
                     app.settings.campaign_session().1.is_some()
                         && app
@@ -256,13 +247,12 @@ impl Place {
 
     /// Arrow hints and the open menu use the same current name, by index.
     pub(crate) fn label(&self, app: &mut Splat) -> (String, Option<&'static str>) {
-        let page = self.page.name();
+        let page = self.item.page().name();
         let title = match &self.item {
-            Item::Page => None,
+            Item::Page(_) => None,
             Item::Inventory => Some("Party inventory".to_owned()),
             Item::Group(id) => app.encounters.group_name(*id).map(str::to_owned),
-            Item::Settings(tab) => Some(tab.label().to_owned()),
-            Item::Campaign(tab) => Some(tab.label().to_owned()),
+            Item::Tab(tab) => Some(tab.label().to_owned()),
             Item::Ledger(tab) => Some(tab.label().to_owned()),
             Item::World(at) => app.lookup.index().and_then(|index| at.title(&index)),
             Item::Session(id) => app
@@ -344,20 +334,17 @@ impl Splat {
             return false;
         }
         self.party_sheet_open = false;
-        if !self.party.reader.inventory.open() {
-            self.party.reader.inventory.resume();
-        }
+        self.party.reader.inventory.resume();
         true
     }
 
-    /// What `page` has open now.
-    fn item_on(&self, page: Page) -> Item {
-        let item = match page {
+    fn current_item(&self) -> Item {
+        let item = match self.page {
             Page::World => self.world_page.place().map(Box::new).map(Item::World),
             Page::Sessions => self.sessions.selected().map(Item::Session),
             Page::Timeline => self.timeline_page.selected.clone().map(Item::Event),
-            Page::Settings => Some(Item::Settings(self.settings_tab)),
-            Page::Campaign => Some(Item::Campaign(self.campaign_tab())),
+            Page::Settings => Some(Item::Tab(PageTab::Settings(self.settings_tab))),
+            Page::Campaign => Some(Item::Tab(PageTab::Campaign(self.campaign_tab()))),
             Page::Party if self.inventory_selected() => Some(Item::Inventory),
             Page::Party => self.opened_sheet().map(|id| Item::Sheet(id.to_owned())),
             Page::Encounters => Some(
@@ -372,9 +359,9 @@ impl Splat {
             ),
             Page::Run => self.encounters.run().map(|run| Item::Run(run.id())),
             Page::Library => self.library.place().map(Box::new).map(Item::Library),
-            _ => None,
+            Page::Screen => None,
         };
-        item.unwrap_or(Item::Page)
+        item.unwrap_or(Item::Page(self.page))
     }
 
     /// Whether the page shown is settled: what it reads has been read. A page in between (a
@@ -392,14 +379,13 @@ impl Splat {
     pub(crate) fn place(&self) -> Option<Place> {
         self.settled().then(|| Place {
             campaign: self.campaigns.active_id(),
-            page: self.page,
-            item: self.item_on(self.page),
+            item: self.current_item(),
         })
     }
 
     /// Whether the window shows `place` now, item and list alike, compared without a copy.
     fn shows(&self, place: &Place) -> bool {
-        place.page == self.page
+        place.item.page() == self.page
             && place.campaign == self.campaigns.active_id()
             && self.settled()
             && match &place.item {
@@ -409,25 +395,25 @@ impl Splat {
                 Item::Sheet(id) => {
                     !self.inventory_selected() && self.opened_sheet() == Some(id.as_str())
                 }
-                Item::Page if self.page == Page::Library => self.library.selected().is_none(),
-                item => self.page != Page::Library && *item == self.item_on(self.page),
+                Item::Page(Page::Library) => self.library.selected().is_none(),
+                item => self.page != Page::Library && *item == self.current_item(),
             }
     }
 
     /// Show the saved view, even on a return to the same note with a different search.
     /// If a draft holds the page on another item, show that page and keep the draft.
     fn open_place(&mut self, place: &Place) -> bool {
-        self.page = place.page;
+        self.page = place.item.page();
         let already_open = match &place.item {
             Item::World(at) => self.world_page.shows(at),
             Item::Library(at) if !self.library.dirty() => self.library.shows(at),
-            _ => self.item_on(place.page).holds(&place.item, place.page),
+            _ => self.current_item().holds(&place.item),
         };
         if already_open {
             return true;
         }
         match &place.item {
-            Item::Page | Item::Run(_) => match place.page {
+            Item::Page(_) | Item::Run(_) => match self.page {
                 Page::Party if self.party.reader.inventory.open() => {
                     self.party.reader.inventory.hide();
                     true
@@ -453,14 +439,7 @@ impl Splat {
                 self.timeline_page.focus_title = false;
                 true
             }
-            Item::Settings(tab) => {
-                self.settings_tab = *tab;
-                true
-            }
-            Item::Campaign(tab) => {
-                self.set_campaign_tab(*tab);
-                self.campaign_tab() == *tab
-            }
+            Item::Tab(tab) => self.open_tab(*tab),
             Item::Group(id) => self
                 .campaigns
                 .active_campaign()
@@ -496,12 +475,12 @@ impl Splat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SettingsTab;
 
     fn at(page: Page) -> Place {
         Place {
             campaign: None,
-            page,
-            item: Item::Page,
+            item: Item::Page(page),
         }
     }
 

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::state_context::{StateContext, Waker};
 use crate::{
-    credentials::{self, KeySlot, Keyring, ProcessingKey, Stamp},
+    credentials::{self, KeySlot, Keyring, Listing, ProcessingKey, Stamp, UnboundKey},
     design::outcome::{Fault, FaultMessage, Messages, Notice, Sentence, Severity},
     recording::{self, Probe},
 };
@@ -355,7 +355,7 @@ struct KeyField {
     revision: u64,
     edits: u64,
     directory: Directory,
-    services: Vec<ServiceKey>,
+    services: Vec<KeyState>,
     /// Which part of the last form Save this field reports on.
     submitted: Option<KeyService>,
 }
@@ -389,32 +389,42 @@ fn reply<T>(rx: &KeyReply<T>) -> Option<Result<T, String>> {
 enum Directory {
     #[default]
     Ready,
-    Checking(KeyReply<Vec<(KeyService, Stamp)>>),
+    Checking(KeyReply<Listing<(KeyService, Stamp)>>),
+    Unbound(UnboundKey),
     Unavailable(String),
     RemovingUnbound(KeyReply<()>),
-}
-
-struct ServiceKey {
-    service: KeyService,
-    state: KeyState,
 }
 
 /// A failed save keeps a temporary key for exactly its own service, and remembers
 /// the saved version underneath. Removing the temporary one exposes the old one.
 enum KeyState {
-    Saved(Stamp),
+    Saved(KeyService, Stamp),
     Saving(Option<Stamp>, ProcessingKey, KeyReply<Stamp>),
     Held(Option<Stamp>, ProcessingKey, String),
-    Removing(Stamp, KeyReply<()>),
-    RemoveFailed(Stamp, String),
+    Removing(KeyService, Stamp, KeyReply<()>),
+    RemoveFailed(KeyService, Stamp, String),
 }
 
 impl KeyState {
+    /// A temporary key is its own source of identity, even while the save is pending.
+    fn service(&self) -> &KeyService {
+        match self {
+            Self::Saved(owner, _) | Self::Removing(owner, ..) | Self::RemoveFailed(owner, ..) => {
+                owner
+            }
+            Self::Saving(_, key, _) | Self::Held(_, key, _) => key.service(),
+        }
+    }
+
+    fn usable(&self) -> bool {
+        matches!(self, Self::Saved(..) | Self::Saving(..) | Self::Held(..))
+    }
+
     fn stamp(&self) -> Option<Stamp> {
         match self {
-            Self::Saved(stamp) | Self::Removing(stamp, _) | Self::RemoveFailed(stamp, _) => {
-                Some(*stamp)
-            }
+            Self::Saved(_, stamp)
+            | Self::Removing(_, stamp, _)
+            | Self::RemoveFailed(_, stamp, _) => Some(*stamp),
             Self::Saving(stamp, ..) | Self::Held(stamp, ..) => *stamp,
         }
     }
@@ -436,14 +446,14 @@ impl KeyState {
             Self::Saving(previous, key, rx) => {
                 if let Some(result) = reply(rx) {
                     *self = match result {
-                        Ok(stamp) => Self::Saved(stamp),
+                        Ok(stamp) => Self::Saved(key.service().clone(), stamp),
                         Err(error) => Self::Held(*previous, key.clone(), error),
                     };
                 }
             }
-            Self::Removing(stamp, rx) => match reply(rx) {
+            Self::Removing(owner, stamp, rx) => match reply(rx) {
                 Some(Ok(())) => return false,
-                Some(Err(error)) => *self = Self::RemoveFailed(*stamp, error),
+                Some(Err(error)) => *self = Self::RemoveFailed(owner.clone(), *stamp, error),
                 None => {}
             },
             _ => {}
@@ -465,25 +475,24 @@ impl KeyField {
 
     fn writing(&self) -> bool {
         matches!(self.directory, Directory::RemovingUnbound(_))
-            || self.services.iter().any(|entry| entry.state.writing())
+            || self.services.iter().any(KeyState::writing)
     }
 
     fn find(&self, service: &KeyService) -> Option<&KeyState> {
         self.services
             .iter()
-            .find(|entry| &entry.service == service)
-            .map(|entry| &entry.state)
+            .find(|entry| entry.service() == service)
     }
 
-    fn put(&mut self, service: KeyService, state: KeyState) {
+    fn put(&mut self, state: KeyState) {
         if let Some(entry) = self
             .services
             .iter_mut()
-            .find(|entry| entry.service == service)
+            .find(|entry| entry.service() == state.service())
         {
-            entry.state = state;
+            *entry = state;
         } else {
-            self.services.push(ServiceKey { service, state });
+            self.services.push(state);
         }
     }
 
@@ -492,16 +501,14 @@ impl KeyField {
             Directory::Checking(rx) => {
                 if let Some(result) = reply(rx) {
                     self.directory = match result {
-                        Ok(items) => {
+                        Ok(Listing::Services(items)) => {
                             self.services = items
                                 .into_iter()
-                                .map(|(service, stamp)| ServiceKey {
-                                    service,
-                                    state: KeyState::Saved(stamp),
-                                })
+                                .map(|(service, stamp)| KeyState::Saved(service, stamp))
                                 .collect();
                             Directory::Ready
                         }
+                        Ok(Listing::Unbound(key)) => Directory::Unbound(key),
                         Err(error) => Directory::Unavailable(error),
                     };
                 }
@@ -516,7 +523,7 @@ impl KeyField {
             }
             _ => {}
         }
-        self.services.retain_mut(|entry| entry.state.keep());
+        self.services.retain_mut(KeyState::keep);
     }
 }
 
@@ -531,7 +538,7 @@ impl Drop for KeyField {
 /// still on disk during removal or after a failed replacement.
 enum RequestKey {
     None,
-    Keyring(KeyService),
+    Keyring(KeyService, Stamp),
     Held(ProcessingKey),
 }
 
@@ -540,34 +547,64 @@ impl RequestKey {
         self,
         slot: KeySlot,
         config: &Config,
-        read: impl FnOnce(&KeyService) -> Result<Option<ProcessingKey>, String>,
+        read: impl FnOnce(&KeyService, Stamp) -> Result<ProcessingKey, String>,
     ) -> Result<Option<Zeroizing<String>>, String> {
         let key = match self {
             Self::None => return Ok(None),
-            Self::Held(key) => Some(key),
-            Self::Keyring(owner) => read(&owner)?,
+            Self::Held(key) => key,
+            Self::Keyring(owner, stamp) => read(&owner, stamp)?,
         };
-        key.and_then(|key| key.for_service(slot, config))
-            .map(Some)
-            .ok_or_else(|| {
-                "The saved key changed. Check the service and key in Settings.".to_owned()
-            })
+        key.for_service(slot, config).map(Some).ok_or_else(|| {
+            "The saved key changed. Check the service and key in Settings.".to_owned()
+        })
     }
 }
 
-/// The service named by a recording's Settings link. The draft can point elsewhere.
-#[derive(Clone)]
-pub struct KeyTarget(KeyService);
+/// A recording's repair text and the saved service that needs the key.
+/// A change in the Settings draft cannot redirect the link.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SettingsLink {
+    words: String,
+    key: Option<KeyService>,
+}
 
-impl std::fmt::Debug for KeyTarget {
+impl SettingsLink {
+    pub fn words(&self) -> &str {
+        &self.words
+    }
+
+    fn slot(&self) -> Option<KeySlot> {
+        self.key.as_ref().map(|key| key.slot)
+    }
+}
+
+impl std::fmt::Debug for SettingsLink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("KeyTarget").field(&self.0.slot).finish()
+        f.debug_tuple("SettingsLink").field(&self.slot()).finish()
     }
 }
 
-struct ServiceChoice {
+pub enum RecordingDestination {
+    Input,
+    Processing(SettingsLink),
+}
+
+/// One editor instance. A changed address or provider retires the editor,
+/// including any events still in the queue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct KeyInput {
     slot: KeySlot,
-    preset: &'static str,
+    revision: u64,
+}
+
+impl KeyInput {
+    pub fn revision(self) -> u64 {
+        self.revision
+    }
+}
+
+struct ServiceDraft {
+    choice: view::ServiceChoice,
     provider: Provider,
     url: String,
     model: String,
@@ -589,10 +626,9 @@ pub struct ProcessingSettings {
     file: FileState,
     /// A recording is live, so a new input cannot apply to it.
     pub recording_now: bool,
-    pub focus_input: bool,
-    pub focus_key: Option<KeyTarget>,
+    focus: Option<RecordingDestination>,
     /// Non-secret fields only, while switching between presets in this edit.
-    choices: Vec<ServiceChoice>,
+    choices: Vec<ServiceDraft>,
     started: bool,
     save_error: Option<String>,
     probe: Option<Probe>,
@@ -681,6 +717,13 @@ impl ProcessingSettings {
         }
     }
 
+    fn key_input(&self, slot: KeySlot) -> KeyInput {
+        KeyInput {
+            slot,
+            revision: self.key(slot).revision,
+        }
+    }
+
     fn field(&mut self, slot: KeySlot) -> &mut KeyField {
         match slot {
             KeySlot::Speech => &mut self.speech_key,
@@ -741,9 +784,9 @@ impl ProcessingSettings {
     pub fn simulate_failed_key_save(&mut self, slot: KeySlot) {
         let owner = self.draft.key_service(slot).expect("service with a key");
         let prior = self.key(slot).find(&owner).and_then(KeyState::stamp);
-        let key = ProcessingKey::new(owner.clone(), "failed-key-fixture");
+        let key = ProcessingKey::new(owner, "failed-key-fixture");
         self.field(slot)
-            .put(owner, KeyState::Held(prior, key, "Locked.".into()));
+            .put(KeyState::Held(prior, key, "Locked.".into()));
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -775,7 +818,7 @@ impl ProcessingSettings {
                     .expect("fixture key");
                 let field = self.field(slot);
                 field.directory = Directory::Ready;
-                field.put(service, KeyState::Saved(stamp));
+                field.put(KeyState::Saved(service, stamp));
             }
         }
         self.saved.speech_key_for = self.saved.speech_url.clone();
@@ -786,12 +829,9 @@ impl ProcessingSettings {
     /// A key for the service in use. A key saved or held for another service does not count,
     /// because it must never be sent to a different company.
     pub fn has_key(&self, slot: KeySlot) -> bool {
-        self.saved.key_service(slot).is_some_and(|service| {
-            matches!(
-                self.key(slot).find(&service),
-                Some(KeyState::Saved(_) | KeyState::Saving(..) | KeyState::Held(..))
-            )
-        })
+        self.saved
+            .key_service(slot)
+            .is_some_and(|service| self.key(slot).find(&service).is_some_and(KeyState::usable))
     }
 
     /// Unlike a settings edit, a key never goes into a recovery file.
@@ -817,19 +857,20 @@ impl ProcessingSettings {
                 let (provider, address) = self.draft.service(slot);
                 add(provider, address);
             }
-            for entry in &field.services {
-                if entry.state.held().is_some() {
-                    add(entry.service.provider, &entry.service.address);
-                }
+            for key in field.services.iter().filter_map(KeyState::held) {
+                add(key.service().provider, &key.service().address);
             }
         }
         (!keys.is_empty()).then(|| format!("{} will be lost on close.", keys.join(", ")))
     }
 
     /// The first setting the job needs and the key field to focus, if any.
-    pub fn problem(&self, plan: super::AudioPlan) -> Option<(String, Option<KeySlot>)> {
+    pub fn problem(&self, plan: super::AudioPlan) -> Option<SettingsLink> {
         if let Some(reason) = self.saved.problem(plan) {
-            return Some((reason, None));
+            return Some(SettingsLink {
+                words: reason,
+                key: None,
+            });
         }
         let codex = self.saved.provider == Provider::CodexCli;
         let slot = if plan.sends_audio()
@@ -838,7 +879,7 @@ impl ProcessingSettings {
         {
             KeySlot::Speech
         } else if codex && !self.codex_found {
-            return Some(("The codex command was not found. Install Codex, or choose another transcript and summary service in Settings.".into(), None));
+            return Some(SettingsLink { words: "The codex command was not found. Install Codex, or choose another transcript and summary service in Settings.".into(), key: None });
         } else if !codex && !self.has_key(KeySlot::Llm) && !super::is_local(&self.saved.llm_url) {
             KeySlot::Llm
         } else {
@@ -849,7 +890,10 @@ impl ProcessingSettings {
             "OpenAI" => "Save an OpenAI key in Settings".to_owned(),
             name => format!("Save a key for {name} in Settings"),
         };
-        Some((words, Some(slot)))
+        Some(SettingsLink {
+            words,
+            key: self.saved.key_service(slot),
+        })
     }
 
     fn request_key(&self, slot: KeySlot) -> RequestKey {
@@ -857,7 +901,7 @@ impl ProcessingSettings {
             return RequestKey::None;
         };
         match self.key(slot).find(&owner) {
-            Some(KeyState::Saved(_)) => RequestKey::Keyring(owner),
+            Some(KeyState::Saved(_, stamp)) => RequestKey::Keyring(owner, *stamp),
             Some(KeyState::Held(_, key, _) | KeyState::Saving(_, key, _)) => {
                 RequestKey::Held(key.clone())
             }
@@ -877,9 +921,9 @@ impl ProcessingSettings {
         };
         let llm = self.request_key(KeySlot::Llm);
         move |request| {
-            request.speech_key =
-                speech.load(KeySlot::Speech, &request.config, |owner| vault.load(owner))?;
-            request.llm_key = llm.load(KeySlot::Llm, &request.config, |owner| vault.load(owner))?;
+            let read = |owner: &KeyService, stamp| vault.load_checked(owner, stamp);
+            request.speech_key = speech.load(KeySlot::Speech, &request.config, read)?;
+            request.llm_key = llm.load(KeySlot::Llm, &request.config, read)?;
             Ok(())
         }
     }
@@ -900,7 +944,7 @@ impl ProcessingSettings {
     /// pasted key still belongs to the same input the DM saw at Save.
     fn write_settings(&mut self, action: FormWrite) -> Result<Config, ()> {
         let slots = [KeySlot::Speech, KeySlot::Llm];
-        let inputs = slots.map(|slot| self.key(slot).pasted().then_some(self.key(slot).revision));
+        let inputs = slots.map(|slot| self.key(slot).pasted().then(|| self.key_input(slot)));
         for _ in 0..2 {
             if !action.applies(&self.file) {
                 return Err(());
@@ -921,13 +965,9 @@ impl ProcessingSettings {
                 Err(NotWritten::Outside) => {
                     self.save_error = None;
                     self.read_file();
-                    let changed = |input: Option<u64>, slot| {
-                        input.is_some_and(|revision| self.key(slot).revision != revision)
-                    };
-                    let retry = match (
-                        changed(inputs[0], KeySlot::Speech),
-                        changed(inputs[1], KeySlot::Llm),
-                    ) {
+                    let changed = inputs
+                        .map(|input| input.is_some_and(|old| self.key_input(old.slot) != old));
+                    let retry = match (changed[0], changed[1]) {
                         (false, false) if action == FormWrite::Save => continue,
                         (false, false) => break,
                         (true, false) => {
@@ -963,6 +1003,11 @@ impl ProcessingSettings {
         Err(())
     }
 
+    /// Only these edits can go into a local draft. Keys have a separate lifetime.
+    pub fn settings_draft(&self) -> bool {
+        self.draft != self.saved
+    }
+
     /// Keep only edits to the settings form. The key fields, held keys, and raw settings
     /// file (which can include fields Splat does not recognise) never enter recovery.
     pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
@@ -980,10 +1025,7 @@ impl ProcessingSettings {
             }
         }
         let had_file = self.store.baseline.is_some() || self.file == FileState::Gone;
-        drafts.keep(
-            KEY,
-            (self.draft != self.saved).then(|| (had_file, self.edits())),
-        );
+        drafts.keep(KEY, self.settings_draft().then(|| (had_file, self.edits())));
     }
 
     fn edits(&self) -> Edits {
@@ -1254,7 +1296,7 @@ impl ProcessingSettings {
                                 name
                             )
                         }
-                        KeyState::Saved(_) => crate::sentence!("{} key saved.", name),
+                        KeyState::Saved(..) => crate::sentence!("{} key saved.", name),
                         _ => continue,
                     };
                     result = result.then(outcome);
@@ -1271,7 +1313,9 @@ impl ProcessingSettings {
             messages.outcome(Notice::new(crate::sentence!(
                 "Select Save settings to switch services."
             )));
-        } else if let Some((problem, slot)) = self.problem(super::AudioPlan::All) {
+        } else if let Some(link) = self.problem(super::AudioPlan::All) {
+            let slot = link.slot();
+            let problem = link.words();
             let problem = match slot {
                 Some(KeySlot::Speech) => problem.replace(" in Settings", " under Speech service"),
                 Some(KeySlot::Llm) => {
@@ -1393,10 +1437,10 @@ mod tests {
         }
         .key_service(KeySlot::Llm)
         .unwrap();
-        let held = ProcessingKey::new(owner.clone(), "private-key-in-use");
+        let held = ProcessingKey::new(owner, "private-key-in-use");
         settings
             .llm_key
-            .put(owner, KeyState::Held(None, held, "locked".into()));
+            .put(KeyState::Held(None, held, "locked".into()));
         settings.recover(&mut drafts);
         let bytes = serde_json::to_string(&drafts).unwrap();
         assert!(!bytes.contains("private-key"));
@@ -1595,7 +1639,7 @@ mod tests {
     fn key_in_use(settings: &ProcessingSettings, slot: KeySlot) -> Option<Zeroizing<String>> {
         settings
             .request_key(slot)
-            .load(slot, settings.in_use(), |_| {
+            .load(slot, settings.in_use(), |_, _| {
                 panic!("unexpected fallback to the keyring")
             })
             .unwrap()
@@ -1665,8 +1709,11 @@ mod tests {
             settings.key_view(KeySlot::Speech).typing.is_empty(),
             "Discard clears the pasted key"
         );
-        assert!(settings.key_view(KeySlot::Speech).retry.is_some());
-        settings.retry_key(KeySlot::Speech);
+        let retry = settings
+            .key_view(KeySlot::Speech)
+            .retry
+            .expect("retry the held key");
+        settings.retry_key(&retry);
         assert_eq!(
             key_in_use(&settings, KeySlot::Speech).unwrap().as_str(),
             "key-of-a"
@@ -1677,8 +1724,12 @@ mod tests {
         settings.speech_key.services.clear();
         settings.speech_key.directory = Directory::Unavailable("Locked.".into());
         settings.set_key_typing(KeySlot::Speech, "replacement");
-        assert_eq!(settings.key_view(KeySlot::Speech).retry, Some("Try again"));
-        settings.retry_key(KeySlot::Speech);
+        let retry = settings
+            .key_view(KeySlot::Speech)
+            .retry
+            .expect("recheck the keyring");
+        assert_eq!(retry.label(), "Try again");
+        settings.retry_key(&retry);
         assert!(matches!(
             settings.speech_key.directory,
             Directory::Checking(_)
@@ -1706,7 +1757,7 @@ mod tests {
             settings.service_check(KeySlot::Llm),
             view::ServiceCheck::Unavailable(_)
         ));
-        settings.retry_key(KeySlot::Llm);
+        settings.retry_key(&view::KeyRetry::Directory(KeySlot::Llm));
         assert!(matches!(
             settings.service_check(KeySlot::Llm),
             view::ServiceCheck::Busy(_)
@@ -1727,7 +1778,7 @@ mod tests {
         let mut settings = ProcessingSettings::in_file(dir.path().join("session-processing.json"));
         settings.codex_found = true;
         assert_eq!(
-            settings.problem(AudioPlan::All).unwrap().1,
+            settings.problem(AudioPlan::All).unwrap().slot(),
             Some(KeySlot::Speech)
         );
         assert_eq!(settings.problem(AudioPlan::TranscriptOnly), None);
@@ -1735,7 +1786,7 @@ mod tests {
         settings.choose_service(KeySlot::Llm, "Anthropic");
         settings.save_settings();
         assert_eq!(
-            settings.problem(AudioPlan::TranscriptOnly).unwrap().1,
+            settings.problem(AudioPlan::TranscriptOnly).unwrap().slot(),
             Some(KeySlot::Llm)
         );
         settings.simulate_keys();
@@ -1761,8 +1812,19 @@ mod tests {
         use KeySlot::{Llm, Speech};
         let mut settings = ProcessingSettings::default();
         assert!(footer(&settings).contains("Save an OpenAI key"));
-        settings.focus_key = settings.key_target(Speech);
+        let link = settings.problem(crate::processing::AudioPlan::All).unwrap();
         settings.choose_service(Speech, "Groq");
+        let groq_input = settings.key_view(Speech).input;
+        settings.focus_recording(RecordingDestination::Processing(link.clone()));
+        settings.focus_recording(RecordingDestination::Input);
+        assert!(settings.key_mismatch(Speech).is_none());
+        settings.focus_recording(RecordingDestination::Processing(link));
+        assert!(!settings.take_focus_input());
+        settings.edit_key(groq_input, "late edit");
+        assert!(
+            settings.key_view(Speech).typing.is_empty(),
+            "the repair hid the Groq editor"
+        );
         assert!(!settings.take_focus_key(Speech));
         assert!(settings.key_mismatch(Speech).unwrap().contains("OpenAI"));
         let advice = footer(&settings);
@@ -1777,7 +1839,7 @@ mod tests {
         settings.choose_service(Llm, "Anthropic");
         settings.set_key_typing(Llm, "text");
         settings.set_key_typing(Speech, "speech");
-        let old_input = settings.key_view(Speech).revision;
+        let old_input = settings.key_view(Speech).input;
         settings.set_setting(view::Setting::SpeechModel, "other model");
         assert_eq!(settings.key_view(Speech).typing, "speech");
         settings.set_setting(view::Setting::SpeechUrl, "https://speech.example");
@@ -1785,7 +1847,7 @@ mod tests {
             settings.key_view(Speech).typing.is_empty(),
             "the address changed"
         );
-        settings.edit_key(Speech, old_input, "late edit");
+        settings.edit_key(old_input, "late edit");
         assert!(
             settings.key_view(Speech).typing.is_empty(),
             "ignore a replaced input"
@@ -1840,7 +1902,9 @@ mod tests {
                 !settings.settings_state().can_save(),
                 "a late read cannot race a replacement"
             );
-            found.send(Ok(vec![(first.clone(), stamp)])).unwrap();
+            found
+                .send(Ok(Listing::Services(vec![(first.clone(), stamp)])))
+                .unwrap();
             finish(&mut settings, slot);
             settings
                 .vault
@@ -1896,7 +1960,7 @@ mod tests {
             let read = |entry| {
                 settings
                     .request_key(slot)
-                    .load(slot, settings.in_use(), |_| Ok(Some(entry)))
+                    .load(slot, settings.in_use(), |_, _| Ok(entry))
             };
             assert!(
                 read(old).is_err(),
@@ -1904,6 +1968,7 @@ mod tests {
             );
             let current = ProcessingKey::new(settings.in_use().key_service(slot).unwrap(), "new");
             assert_eq!(read(current).unwrap().unwrap().as_str(), "new");
+            let queued = settings.request_key(slot);
             let previous = settings.key_view(slot).remove.unwrap();
             settings.set_key_typing(slot, "another key for the same service");
             settings.save_settings();
@@ -1917,6 +1982,20 @@ mod tests {
             let approval = settings.take_replacement().unwrap();
             settings.confirm_replacement(&approval);
             finish(&mut settings, slot);
+            let read = |owner: &KeyService, stamp| settings.vault.load_checked(owner, stamp);
+            assert!(
+                queued.load(slot, settings.in_use(), read).is_err(),
+                "a queued request cannot use a replacement key for the same service"
+            );
+            assert_eq!(
+                settings
+                    .request_key(slot)
+                    .load(slot, settings.in_use(), read)
+                    .unwrap()
+                    .unwrap()
+                    .as_str(),
+                "edited replacement"
+            );
             settings.confirm_removal(&previous);
             assert!(
                 settings.has_key(slot),
@@ -1993,7 +2072,13 @@ mod tests {
             settings.settings_state().word(),
             crate::design::save_row::SaveWord::NotSaved
         );
+        let retry = settings.key_view(Llm).retry.unwrap();
         settings.choose_service(Llm, "OpenAI");
+        settings.retry_key(&retry);
+        assert!(
+            !settings.key(Llm).writing(),
+            "the old field no longer owns Retry"
+        );
         let warning = settings.key_close_warning().unwrap();
         assert!(warning.contains("Transcript and summary key (Anthropic)"));
         assert!(!warning.contains("private-text"));
@@ -2003,7 +2088,7 @@ mod tests {
             .expect("the inactive Anthropic key");
         assert!(failed.temporary);
         settings.vault.reject(None);
-        settings.retry_other_key(&failed);
+        settings.retry_key(&view::KeyRetry::Save(failed));
         finish(&mut settings, Llm);
         assert!(settings.key_close_warning().is_none());
         assert!(!settings.key_view(Llm).saved);
@@ -2033,7 +2118,9 @@ mod tests {
         assert!(settings.key_view(Speech).saved);
         let restored = settings
             .request_key(Speech)
-            .load(Speech, settings.in_use(), |id| settings.vault.load(id))
+            .load(Speech, settings.in_use(), |id, stamp| {
+                settings.vault.load_checked(id, stamp)
+            })
             .unwrap()
             .unwrap();
         assert_eq!(restored.as_str(), "private-speech");

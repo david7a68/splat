@@ -13,7 +13,7 @@ const FORM: &str = "SessionForm";
 
 /// The date lives outside the title row. Both are one details form.
 pub(super) fn owns_save(root: &SplatRoot) -> bool {
-    root.pages.save.form() == Some(FORM)
+    root.pages.save.in_form(super::super::save::Single::Session)
 }
 
 pub(crate) fn editing_field(window: &Window) -> bool {
@@ -68,7 +68,7 @@ fn input(
 }
 
 pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let mut context = super::super::save::scope(FORM);
+    let mut context = super::super::save::scope(super::super::save::Single::Session);
     context.add(FORM);
     kit::v_flex()
         .key_context(context)
@@ -157,47 +157,46 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .focus_selected(form.focus_title && form.editing.is_some())
         .focus(form.focus_title && form.editing.is_none());
     let date_only = root.app.sessions.gv_date_only() && root.app.sessions.gv_editing_details();
-    let word = if date_only {
-        "Save"
-    } else if form.editing.is_some() {
+    let word = if form.editing.is_some() {
         "Save session"
     } else {
         "Create session"
     };
-    let buttons = kit::button::form_actions(
-        kit::Button::quiet(
-            "session-cancel",
-            if form.editing.is_none() && form.changed {
-                "Discard draft"
-            } else {
-                "Cancel"
-            },
-        )
-        .when_else(
-            form.editing.is_none(),
-            |button| button.line_start(),
-            |button| button.compact(),
-        )
-        .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel())),
-        kit::Button::primary("session-create", word)
-            .when(date_only, |button| button.name("Save session"))
-            .when(form.editing.is_some(), |button| button.compact())
-            .key_when("Ctrl+S", owns_save(root))
-            .blocked(form.reason)
-            .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_create())),
+    let cancel = kit::Button::quiet(
+        "session-cancel",
+        if form.editing.is_none() && form.changed {
+            "Discard draft"
+        } else {
+            "Cancel"
+        },
     )
+    .when_else(
+        form.editing.is_none(),
+        |button| button.line_start(),
+        |button| button.compact(),
+    )
+    .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel()));
+    let commit = kit::Button::primary("session-create", word)
+        .when(form.editing.is_some(), |button| button.compact())
+        .key_when("Ctrl+S", owns_save(root))
+        .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_create()));
+    let reason = form.creation.reason();
+    let kept = reason.map(kit::secondary_text);
+    let buttons = if form.editing.is_some() {
+        kit::button::form_actions(cancel, commit.blocked(reason))
+    } else {
+        kit::button::create_actions(
+            cancel,
+            commit,
+            form.creation.destination("Choose a session folder first."),
+        )
+    }
     .flex_none();
-    let kept = form
-        .reason
-        .map(str::to_owned)
-        .or(form.preview)
-        .map(kit::secondary_text);
     let error = form
         .error
         .map(|words| kit::Message::new(kit::Tone::Error, words));
     let mut column = controls(cx)
         .when(!date_only, |form| form.w(FORM_WIDTH))
-        .when(form.editing.is_none(), |form| form.pl(S))
         .max_w_full();
     if date_only {
         column = column
@@ -245,7 +244,6 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                     ),
             )
             .children(template.map(|template| kit::field("Template", None, None, template).pb(S)))
-            .children(kept.map(|line| line.pb(S)))
             .child(buttons);
     }
     column
@@ -260,38 +258,35 @@ pub(super) fn delete_dialog(
     window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let ask = root.app.sessions.delete_ask()?;
-    let files = if ask.paths.len() > 1 {
-        format!("{} files for {}", ask.paths.len(), ask.label)
+    use crate::sessions::page::DeleteReason;
+    let review = root.app.sessions.delete_ask()?;
+    let question = review.question;
+    let ask = &review.target;
+    let count = ask.paths().len();
+    let files = if count > 1 {
+        format!("{count} files for {}", ask.label)
     } else {
         format!("the note of {}", ask.label)
     };
     let stays = ask.stays();
-    let (words, confirm) = if ask.to_trash() {
-        (
-            [
-                format!("This moves {files} to the Trash."),
-                stays,
-                "You can undo this.".to_owned(),
-            ]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" "),
-            "Delete session",
-        )
-    } else {
-        (
+    let (words, confirm) = match review.reason {
+        DeleteReason::MultipleFiles => (
+            format!(
+                "These files share a session ID. This moves {files} to the Trash. You can undo this. {stays}"
+            ),
+            "Delete all files",
+        ),
+        DeleteReason::Permanent => (
             format!(
                 "This disk has no Trash, so this deletes {files} for good. You cannot undo this. {stays}"
             ),
             "Delete for good",
-        )
+        ),
     };
     let entity = cx.entity().downgrade();
     let mut dialog = kit::Dialog::new("delete-session", format!("Delete “{}”?", ask.label))
         .child(kit::body_text(words.trim_end().to_owned()));
-    for (at, path) in ask.paths.iter().enumerate() {
+    for (at, path) in ask.paths().enumerate() {
         let name = path
             .file_name()
             .unwrap_or_default()
@@ -309,11 +304,11 @@ pub(super) fn delete_dialog(
                     .line_start()
                     .on_click(kit::clicked(cx, move |root| {
                         let app = &mut root.app;
-                        app.sessions.keep_session();
-                        if app
-                            .sessions
-                            .gv_selected_note()
-                            .is_some_and(|note| note.also.contains(&path))
+                        if app.sessions.keep_session(question)
+                            && app
+                                .sessions
+                                .gv_selected_note()
+                                .is_some_and(|note| note.also.contains(&path))
                         {
                             app.sessions.gv_banner_act(
                                 crate::sessions::page::gpui_facade::BannerAct::Separate(
@@ -333,23 +328,25 @@ pub(super) fn delete_dialog(
         dialog
             .destructive(
                 kit::Button::destructive("delete-session-confirm", confirm).on_click(cx.listener(
-                    |root, _, _, cx| {
-                        root.app.sessions.confirm_delete_session(&root.app.timeline);
+                    move |root, _, _, cx| {
+                        root.app
+                            .sessions
+                            .confirm_delete_session(&root.app.timeline, question);
                         cx.notify();
                     },
                 )),
             )
             .action(
                 kit::Button::secondary("delete-session-keep", "Keep the session").on_click(
-                    cx.listener(|root, _, _, cx| {
-                        root.app.sessions.keep_session();
+                    cx.listener(move |root, _, _, cx| {
+                        root.app.sessions.keep_session(question);
                         cx.notify();
                     }),
                 ),
             )
             .on_escape(move |_, cx| {
                 let _ = entity.update(cx, |root, cx| {
-                    root.app.sessions.keep_session();
+                    root.app.sessions.keep_session(question);
                     cx.notify();
                 });
             })

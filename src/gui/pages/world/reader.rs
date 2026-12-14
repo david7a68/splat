@@ -9,6 +9,7 @@ use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
 use crate::world::Nav;
 use crate::world::model::{BodyFacts, JoinAct, PickAct, TitleAct, ValueShown, missing_text};
+use crate::world::page::{Connection, ConnectionPages};
 use gpui::{
     AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
@@ -545,6 +546,12 @@ pub(crate) fn render_reader(
             cx,
         )
     });
+    if host == Host::World && (item.entry.kind == "world" || item.is_world_note()) {
+        column = column.children(note_questions(&root.app.world_page, index, at, cx));
+    }
+    if crate::world::stories::empty_sections(item) {
+        column = column.child(kit::help(crate::world::stories::SECTION_HELP));
+    }
     if facts.plain_note {
         column = column.children(properties(host, item));
         column = column.children(
@@ -929,13 +936,19 @@ fn title_line(
         );
     }
     if let Some(add) = &facts.add {
+        let shown = add.addition(id);
+        let button = kit::Button::quiet(host.id("world-add-to-fight"), "Add to fight");
+        let button = if shown.is_none() {
+            button.opens_form()
+        } else {
+            button
+        };
         actions.push(
-            kit::Button::quiet(host.id("world-add-to-fight"), "Add to fight")
-                .opens_form()
+            button
                 .icon(icons::ADD)
                 .density(theme::Density::Read)
                 .name(format!("Add {} to the fight", add.name))
-                .on_click(action(cx, TitleAct::AddToFight))
+                .on_click(action(cx, TitleAct::AddToFight(shown)))
                 .into_any_element(),
         );
     }
@@ -2369,9 +2382,9 @@ struct Connections {
     generation: u64,
     all: crate::world::related::RelatedFacts,
     visible: crate::world::related::RelatedFacts,
-    page: usize,
+    start: ConnectionPages,
     size: usize,
-    total: usize,
+    lengths: ConnectionPages,
     lines: usize,
 }
 
@@ -2383,7 +2396,7 @@ impl Connections {
             .max(24.0) as usize
     }
 
-    fn new(item: &Item, index: &ContentIndex, size: usize, start: usize) -> Self {
+    fn new(item: &Item, index: &ContentIndex, size: usize, start: ConnectionPages) -> Self {
         let mut all = crate::world::related::related_facts(item, index);
         // Omit only repeated kinds. A summary or the resident's location is useful.
         let compact = |pages: &mut [crate::world::related::PageFacts]| {
@@ -2408,55 +2421,59 @@ impl Connections {
         for (_, pages) in &mut all.members {
             compact(pages);
         }
-        let lengths = [
-            all.linked.len(),
-            all.here.len(),
-            all.residents.len(),
-            all.history.len(),
-            all.also.len(),
-            all.members.iter().map(|(_, pages)| pages.len()).sum(),
-            all.from.iter().map(|group| group.pages.len()).sum(),
-        ];
-        let total = lengths.into_iter().max().unwrap_or_default();
-        let lines = lengths.iter().sum::<usize>() + all.recent.len();
+        let mut lengths = ConnectionPages::default();
+        let mut lines = all.recent.len();
+        for section in Connection::ALL {
+            let length = match section {
+                Connection::Linked => all.linked.len(),
+                Connection::Here => all.here.len(),
+                Connection::Residents => all.residents.len(),
+                Connection::Members => all.members.iter().map(|(_, pages)| pages.len()).sum(),
+                Connection::History => all.history.len(),
+                Connection::From => all.from.iter().map(|group| group.pages.len()).sum(),
+                Connection::Also => all.also.len(),
+            };
+            lengths[section] = length;
+            lines += length;
+        }
         let mut view = Self {
             id: item.entry.id,
             generation: index.generation(),
             all,
             visible: Default::default(),
-            page: 0,
+            start,
             size,
-            total,
+            lengths,
             lines,
         };
-        view.show(view.page_at(start));
+        view.show(start);
         view
     }
 
-    fn page_at(&self, start: usize) -> usize {
-        start.min(self.total.saturating_sub(1)) / self.size
-    }
-
-    fn show(&mut self, page: usize) {
-        self.page = page;
-        let start = page * self.size;
-        let slice = |offset: usize, len: usize| {
-            start.saturating_sub(offset).min(len)
-                ..(start + self.size).saturating_sub(offset).min(len)
+    fn show(&mut self, mut start: ConnectionPages) {
+        let size = self.size;
+        for section in Connection::ALL {
+            let last = self.lengths[section].saturating_sub(1);
+            start[section] = start[section].min(last) / size * size;
+        }
+        self.start = start;
+        let slice = |section: Connection, offset: usize, len: usize| {
+            let first = start[section];
+            first.saturating_sub(offset).min(len)..(first + size).saturating_sub(offset).min(len)
         };
         let all = &self.all;
         let mut visible = crate::world::related::RelatedFacts {
-            linked: all.linked[slice(0, all.linked.len())].to_vec(),
-            here: all.here[slice(0, all.here.len())].to_vec(),
-            residents: all.residents[slice(0, all.residents.len())].to_vec(),
-            history: all.history[slice(0, all.history.len())].to_vec(),
-            also: all.also[slice(0, all.also.len())].to_vec(),
+            linked: all.linked[slice(Connection::Linked, 0, all.linked.len())].to_vec(),
+            here: all.here[slice(Connection::Here, 0, all.here.len())].to_vec(),
+            residents: all.residents[slice(Connection::Residents, 0, all.residents.len())].to_vec(),
+            history: all.history[slice(Connection::History, 0, all.history.len())].to_vec(),
+            also: all.also[slice(Connection::Also, 0, all.also.len())].to_vec(),
             recent: all.recent.clone(),
             ..Default::default()
         };
         let mut offset = 0;
         for (title, pages) in &all.members {
-            let part = &pages[slice(offset, pages.len())];
+            let part = &pages[slice(Connection::Members, offset, pages.len())];
             if !part.is_empty() {
                 visible.members.push((title.clone(), part.to_vec()));
             }
@@ -2464,7 +2481,7 @@ impl Connections {
         }
         offset = 0;
         for group in &all.from {
-            let part = &group.pages[slice(offset, group.pages.len())];
+            let part = &group.pages[slice(Connection::From, offset, group.pages.len())];
             if !part.is_empty() {
                 visible.from.push(crate::world::related::FromGroup {
                     title: group.title.clone(),
@@ -2494,20 +2511,60 @@ fn connection_view<'a>(
         cache
             .as_ref()
             .filter(|view| view.id == id)
-            .map_or(0, |view| view.page * view.size)
+            .map(|view| view.start)
+            .unwrap_or_default()
     });
     if let Some(view) = cache.as_mut()
         && view.id == id
         && view.generation == index.generation()
     {
-        if view.size != size || view.page != view.page_at(start) {
+        if view.size != size || view.start != start {
             view.size = size;
-            view.show(view.page_at(start));
+            view.show(start);
         }
     } else {
         *cache = Some(Connections::new(item, index, size, start));
     }
     cache.as_mut().expect("a connections view for this note")
+}
+
+/// Keep the note's tasks in its own pane, even when Connections is hidden.
+/// The editable text already shows the questions. Expand only to act on them.
+fn note_questions(
+    page: &crate::world::page::WorldPage,
+    index: &ContentIndex,
+    at: usize,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::QuietSection> {
+    let questions = page.checks()?.questions.on(at);
+    if questions.is_empty() {
+        return None;
+    }
+    let mut section = kit::QuietSection::new(
+        (
+            "world-note-questions",
+            index.items[at].entry.id.as_u128() as u64,
+        ),
+        format!("Answer questions ({})", questions.len()),
+    );
+    for (row, question) in questions.iter().take(8).enumerate() {
+        let words = kit::body_text(question.words.clone());
+        section = section.child(super::panes::question_row(
+            page, index, question, row, words, cx,
+        ));
+    }
+    if questions.len() > 8 || page.answer().is_some() {
+        section = section.child(
+            kit::Button::quiet("world-see-questions", "All questions")
+                .line_start()
+                .on_click(kit::clicked(cx, |root| {
+                    root.app
+                        .world_page
+                        .press_check_row(crate::world::page::View::Questions)
+                })),
+        );
+    }
+    Some(section)
 }
 
 /// A short list is easier to read under the note than in a nearly empty column.
@@ -2516,12 +2573,6 @@ pub(super) fn needs_column(root: &mut SplatRoot, item: &Item, index: &ContentInd
     lines >= 4
         || ((item.entry.kind == "world" || item.is_world_note())
             && root.app.sessions.open_threads(index).is_some())
-        || index.position(item.entry.id).is_some_and(|at| {
-            root.app
-                .world_page
-                .checks()
-                .is_some_and(|checks| lines + checks.questions.on(at).len() >= 4)
-        })
 }
 
 /// Decide before allocating the side column. Share the reader’s bounded cache,
@@ -2541,12 +2592,6 @@ pub(super) fn has_connections(root: &mut SplatRoot, item: &Item, index: &Content
             .campaigns
             .active_id()
             .is_some_and(|campaign| root.pages.world.threads.has_draft(campaign, id))
-        || index.position(id).is_some_and(|at| {
-            root.app
-                .world_page
-                .checks()
-                .is_some_and(|checks| !checks.questions.on(at).is_empty())
-        })
 }
 
 fn connection_heading(first: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
@@ -2588,10 +2633,9 @@ fn related(
     let id = item.entry.id;
     let view = connection_view(root, host, item, index);
     let facts = view.visible.clone();
-    let (page, size, total) = (view.page, view.size, view.total);
-    let count = total.div_ceil(size);
+    let (start, size, lengths) = (view.start, view.size, view.lengths);
     if host == Host::World {
-        root.app.world_page.connection_start = page * size;
+        root.app.world_page.connection_start = start;
     }
     let mut column = kit::v_flex().max_w(theme::READER_MEASURE);
     if host == Host::World
@@ -2600,35 +2644,45 @@ fn related(
     {
         column = column.child(connection_heading(false, cx));
     }
-    if count > 1 {
-        let bar = super::page_actions(
-            host,
-            page.checked_sub(1),
-            (page + 1 < count).then_some(page + 1),
-            cx,
-            move |root, next| {
-                if let Some(view) = &mut host.jump(root).connections
-                    && view.id == id
-                    && next < view.total.div_ceil(view.size)
-                {
-                    view.show(next);
-                    if host == Host::World {
-                        root.app.world_page.connection_start = next * size;
+    let multiple = Connection::ALL
+        .iter()
+        .filter(|&&key| lengths[key] > size)
+        .count()
+        > 1;
+    let controls = |section: Connection, cx: &Context<SplatRoot>| {
+        let total = lengths[section];
+        if total <= size {
+            return None;
+        }
+        let first = start[section];
+        let end = (first + size).min(total);
+        Some(
+            super::page_actions(
+                host,
+                multiple.then_some(section),
+                first.checked_sub(size),
+                (end < total).then_some(end),
+                cx,
+                move |root, next| {
+                    if let Some(view) = &mut host.jump(root).connections
+                        && view.id == id
+                        && view.start[section] == first
+                        && view.size == size
+                        && next < view.lengths[section]
+                    {
+                        let mut start = view.start;
+                        start[section] = next;
+                        view.show(start);
+                        if host == Host::World {
+                            root.app.world_page.connection_start = start;
+                        }
                     }
-                }
-            },
+                },
+            )
+            .pl(theme::S)
+            .child(kit::secondary_text(format!("{}–{end} of {total}", first + 1)).ml(theme::L)),
         )
-        .pl(theme::S)
-        .child(
-            kit::secondary_text(format!(
-                "{}–{} of {total}",
-                page * size + 1,
-                ((page + 1) * size).min(total)
-            ))
-            .ml(theme::L),
-        );
-        column = column.child(bar);
-    }
+    };
     let page_row = |cx: &mut Context<SplatRoot>,
                     group: &'static str,
                     page: crate::world::related::PageFacts| {
@@ -2647,20 +2701,34 @@ fn related(
                 row.child(kit::secondary_text(page.detail))
             })
     };
-    for (heading, group, pages) in [
-        ("Linked notes", "world-linked", facts.linked),
-        ("Here", "world-here", facts.here),
-        ("Residents", "world-resident", facts.residents),
+    for (section, heading, group, pages) in [
+        (
+            Connection::Linked,
+            "Linked notes",
+            "world-linked",
+            facts.linked,
+        ),
+        (Connection::Here, "Here", "world-here", facts.here),
+        (
+            Connection::Residents,
+            "Residents",
+            "world-resident",
+            facts.residents,
+        ),
     ] {
         if !pages.is_empty() {
-            column = column.child(kit::group_heading(heading, 0, false));
+            column = column
+                .child(kit::group_heading(heading, 0, false))
+                .children(controls(section, cx));
             for page in pages {
                 column = column.child(page_row(cx, group, page));
             }
         }
     }
     if !facts.members.is_empty() {
-        column = column.child(kit::group_heading("Members", 0, false));
+        column = column
+            .child(kit::group_heading("Members", 0, false))
+            .children(controls(Connection::Members, cx));
         for (title, pages) in facts.members {
             if let Some(title) = title {
                 column = column.child(kit::group_heading(&title, pages.len(), false));
@@ -2670,36 +2738,11 @@ fn related(
             }
         }
     }
-    if host == Host::World && (item.entry.kind == "world" || item.is_world_note()) {
-        let page = &root.app.world_page;
-        if let Some(at) = index.position(id)
-            && let Some(checks) = page.checks()
-        {
-            let questions = checks.questions.on(at);
-            if !questions.is_empty() {
-                column = column.child(kit::group_heading("Open questions", 0, false));
-                for (at, question) in questions.iter().take(8).enumerate() {
-                    let words = kit::body_text(question.words.clone());
-                    column = column.child(super::panes::question_row(
-                        page, index, question, at, words, cx,
-                    ));
-                }
-                if questions.len() > 8 || page.answer().is_some() {
-                    column = column.child(
-                        kit::Button::quiet("world-see-questions", "All questions")
-                            .line_start()
-                            .on_click(kit::clicked(cx, |root| {
-                                root.app
-                                    .world_page
-                                    .press_check_row(crate::world::page::View::Questions)
-                            })),
-                    );
-                }
-            }
-        }
-        if let Some(threads) = super::threads::render(root, item, index, cx) {
-            column = column.child(threads);
-        }
+    if host == Host::World
+        && (item.entry.kind == "world" || item.is_world_note())
+        && let Some(threads) = super::threads::render(root, item, index, cx)
+    {
+        column = column.child(threads);
     }
     if !facts.recent.is_empty() {
         let heading = if root.app.lookup.updating_index() {
@@ -2733,7 +2776,9 @@ fn related(
         }
     }
     if !facts.history.is_empty() {
-        column = column.child(kit::group_heading("History", 0, false));
+        column = column
+            .child(kit::group_heading("History", 0, false))
+            .children(controls(Connection::History, cx));
         for (date, page) in facts.history {
             column = column.child(
                 kit::flex_row()
@@ -2751,7 +2796,9 @@ fn related(
         }
     }
     if !facts.from.is_empty() || !facts.also.is_empty() {
-        column = column.child(kit::group_heading("From other notes", 0, false));
+        column = column
+            .child(kit::group_heading("From other notes", 0, false))
+            .children(controls(Connection::From, cx));
     }
     for (group_at, group) in facts.from.into_iter().enumerate() {
         let mut section = kit::QuietSection::new(
@@ -2802,6 +2849,7 @@ fn related(
         column = column.child(section.default_open(group.open));
     }
     if !facts.also.is_empty() {
+        column = column.children(controls(Connection::Also, cx));
         let mut line = kit::wrapping_row()
             .gap_x(theme::S)
             .child(kit::secondary_text("Also linked from"));

@@ -62,6 +62,8 @@ enum PopupMode {
 #[derive(Default)]
 pub(super) struct OpenPopup {
     open: Option<ElementId>,
+    /// Only a menu whose actions share an Undo scope may pass Ctrl+Z to it.
+    undo: Option<super::UndoScope>,
     /// What Escape closes first inside the open layer, as the layer last drew it
     /// (`on_inner_escape`).
     inner_escape: Option<(ElementId, InnerEscape)>,
@@ -267,6 +269,13 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     state_ref(window, cx).is_some_and(|popup| popup.open.is_some())
 }
 
+pub(super) fn undo_scope(window: &Window, cx: &App) -> Option<super::UndoScope> {
+    state_ref(window, cx)
+        .filter(|popup| popup.open.is_some())?
+        .undo
+        .clone()
+}
+
 /// Close the open layer, if any; true when one closed. The root calls it on Escape first.
 pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
     close_layer(window, cx)
@@ -291,6 +300,7 @@ pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> Fo
     let frame_focus = cx.focus_handle();
     let popup = state(window, cx);
     popup.open = Some(id);
+    popup.undo = None;
     popup.opener = opener;
     popup.focus_in = true;
     popup.mode = PopupMode::Menu;
@@ -722,7 +732,7 @@ pub fn layer_for(
 #[derive(IntoElement)]
 pub struct LayerMenu {
     id: ElementId,
-    trigger_height: Pixels,
+    trigger: Option<Box<Div>>,
     height_limit: Option<Pixels>,
     top: Option<AnyElement>,
     items: Vec<MenuItem>,
@@ -732,7 +742,7 @@ impl LayerMenu {
     pub fn new(id: ElementId) -> Self {
         Self {
             id,
-            trigger_height: px(0.),
+            trigger: None,
             height_limit: None,
             top: None,
             items: Vec::new(),
@@ -740,8 +750,14 @@ impl LayerMenu {
     }
 
     /// Keep the whole line clear whether the menu fits below it or opens above.
-    pub(super) fn on_line(mut self, height: Pixels) -> Self {
-        self.trigger_height = height;
+    pub(super) fn on_line(self, height: Pixels) -> Self {
+        self.on_trigger(div().w_full().h(height))
+    }
+
+    /// Place the menu against the control itself. An empty line after a
+    /// control at the bottom of the window can fall outside the menu room.
+    pub(crate) fn on_trigger(mut self, trigger: Div) -> Self {
+        self.trigger = Some(Box::new(trigger));
         self
     }
 
@@ -790,7 +806,7 @@ impl LayerMenu {
 
 impl RenderOnce for LayerMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let over_line = self.trigger_height > px(0.) || self.height_limit.is_some();
+        let over_line = self.trigger.is_some() || self.height_limit.is_some();
         if over_line && is_open(&self.id, window, cx) {
             state(window, cx).mode = PopupMode::ScrollingMenu;
         }
@@ -801,13 +817,16 @@ impl RenderOnce for LayerMenu {
             })
             .children(self.top)
             .child(items(&self.id, self.items, window, cx));
-        let trigger = div().w_full().h(self.trigger_height);
+        let trigger = self
+            .trigger
+            .map_or_else(|| div().w_full().h(px(0.)), |trigger| *trigger);
         open_capped(trigger, &self.id, false, column, height_limit, window, cx)
     }
 }
 
 /// One choice in a menu: its words, an optional icon, and a reason when it is blocked (shown as
 /// a note under its words, as `choice_note` does).
+#[derive(Clone)]
 pub struct MenuItem {
     /// Its identity in its menu: its element, its keyboard focus and its place in the menu's
     /// keys. No two items of one menu share it (`items` asserts it).
@@ -1225,6 +1244,7 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
 pub struct MenuButton {
     id: ElementId,
     trigger: MenuTrigger,
+    undo: Option<super::UndoScope>,
     field: Option<Box<super::TextField>>,
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
@@ -1251,6 +1271,7 @@ impl MenuButton {
         Self {
             id: id.into(),
             trigger,
+            undo: None,
             field: None,
             heading: None,
             items: Vec::new(),
@@ -1272,6 +1293,13 @@ impl MenuButton {
     /// A square icon trigger for a menu in a compact row.
     pub fn icon(id: impl Into<ElementId>, trigger: super::IconButton) -> Self {
         Self::from_trigger(id, MenuTrigger::Icon(trigger))
+    }
+
+    /// The commands in this menu belong to the given surface. Ctrl+Z closes
+    /// the menu and uses that surface's newest Undo.
+    pub fn undo_in(mut self, scope: super::UndoScope) -> Self {
+        self.undo = Some(scope);
+        self
     }
 
     /// An editable combo. The button stays inside the field, but the menu
@@ -1334,6 +1362,7 @@ impl RenderOnce for MenuButton {
             None => v_flex().child(trigger),
         };
         if open {
+            state(window, cx).undo = self.undo;
             let mut shown = self.items;
             if let Some(make) = self.made {
                 let made = make();
@@ -1853,7 +1882,7 @@ impl RenderOnce for Popover {
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
         let trigger = match self.trigger {
             Trigger::Button(button) => button.expanded(open).on_click(toggle).into_any_element(),
-            Trigger::Status(link) => link.expanded(open).on_click(toggle).into_any_element(),
+            Trigger::Status(link) => link.details(open).on_click(toggle).into_any_element(),
         };
         let popover = v_flex().child(trigger);
         if open {
@@ -1908,7 +1937,7 @@ impl RenderOnce for StatusMenu {
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "trigger".into()),
             self.status,
         )
-        .expanded(open)
+        .choices(open)
         .on_click(move |_, window, cx| toggle(&id, window, cx));
         let trigger = if let Some(hint) = self.hint {
             trigger.hint(hint)

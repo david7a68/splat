@@ -408,7 +408,7 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
     let pressed = t.newest().to_vec();
     assert_eq!(pressed.len(), 2);
     assert!(pressed[0].press.is_some() && pressed[0].press == pressed[1].press);
-    let preview = t.deletion(&pressed[1]);
+    let preview = t.test_deletion(t.rules.trackers[0].note, &pressed[1]);
     assert_eq!(preview.label, "Delete 2 tracker changes");
     assert_eq!(
         preview.detail,
@@ -1222,7 +1222,7 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     t.played = Some(Uuid::from_u128(1));
     t.press("race_clock", None, "Enter room", None);
     t.press("race_clock", None, "Enter room", None);
-    let before_roll = t.deletion(&t.test_history()["race_clock"][1].entry);
+    let before_roll = t.test_deletion(note, &t.test_history()["race_clock"][1].entry);
     assert_eq!(before_roll.label, "Delete tracker change");
     let bell = t.state.due[0].clone();
     t.roll_notice(&bell, "wander_early", &t.asker(TRACKERS));
@@ -1243,7 +1243,7 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     assert_eq!(t.test_history()["race_clock"][1].value, Some(20));
     // A stale press must not silently delete the roll and Done too.
     let kept = t.ledger.clone();
-    t.remove_shown(note, &before_roll);
+    t.remove_shown(&before_roll);
     assert_eq!(t.ledger, kept);
     assert_eq!(
         t.test_history_reason(),
@@ -1278,7 +1278,7 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     // The crossing itself leaves with its notice's roll and Done, as Undo of it would.
     let t = &mut race.trackers;
     let second = t.test_history()["race_clock"][1].entry.clone();
-    let preview = t.deletion(&second);
+    let preview = t.test_deletion(note, &second);
     assert_eq!(preview.label, "Delete 3 tracker changes");
     assert!(preview.detail.ends_with("and 2 related entries"));
     let kept = t.ledger.clone();
@@ -2257,7 +2257,16 @@ fn a_remove_undo_reaches_only_the_remove_its_line_showed() {
     t.test_settle();
     let a = t.test_history()["favor"][0].entry.clone();
     let b = t.test_history()["favor"][1].entry.clone();
-    t.remove(note, &a);
+    let menu = t.deletion(&t.test_history()["favor"][0]).unwrap();
+    t.played = None;
+    t.test_settle();
+    let kept = t.ledger.clone();
+    t.remove_shown(&menu);
+    assert_eq!(t.ledger, kept, "an old menu deleted a change now in play");
+    assert!(t.deletion(&t.test_history()["favor"][0]).is_none());
+    t.played = Some(TONIGHT);
+    t.test_settle();
+    t.remove_shown(&menu);
     let a_ticket = t.test_removed_ticket();
     assert!(
         a_ticket.is_some(),
@@ -2296,4 +2305,48 @@ fn a_remove_undo_reaches_only_the_remove_its_line_showed() {
         kept.changes.len(),
         "B's own line undoes B"
     );
+
+    // An outside edit can keep the id, even when the footer now names a different act.
+    let old = t.test_newest_ticket().unwrap();
+    let path = ledger::path(&race.campaign.path);
+    let edited = fs::read_to_string(&path)
+        .unwrap()
+        .replace("Crowd loves it", "Revised");
+    fs::write(&path, &edited).unwrap();
+    t.read_disk();
+    assert_eq!(t.newest()[0].why.as_deref(), Some("Revised"));
+    t.press_footer(TrackerPress::UndoAct, &old, t.asker(TRACKERS));
+    t.apply_pressed();
+    assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+    let fresh = t.test_newest_ticket().unwrap();
+    assert_ne!(old, fresh);
+    t.press_footer(TrackerPress::UndoAct, &fresh, t.asker(TRACKERS));
+    t.apply_pressed();
+    assert!(t.newest().is_empty());
+
+    // A typed value keeps its own Undo after an unrelated act. Switching sessions between
+    // the press and its dispatch must not apply that Undo in the other session.
+    let line = view::TrackerLine {
+        tracker: "favor".into(),
+        line: None,
+    };
+    t.press_in_view(view::Act::SetValue(line, 3), t.asker(TRACKERS));
+    t.apply_pressed();
+    let set = t.test_set_ticket().unwrap();
+    t.press("race_clock", None, "Enter room", None);
+    let kept = t.ledger.clone();
+    t.press_footer(TrackerPress::UndoSet, &set, t.asker(TRACKERS));
+    assert!(t.pressed());
+    t.played = None;
+    t.test_settle();
+    t.apply_pressed();
+    assert_eq!(t.ledger, kept);
+    t.press_footer(TrackerPress::UndoSet, &set, t.asker(TRACKERS));
+    assert!(!t.pressed());
+    t.played = Some(TONIGHT);
+    t.test_settle();
+    t.press_footer(TrackerPress::UndoSet, &set, t.asker(TRACKERS));
+    t.apply_pressed();
+    assert_eq!(value(&race, "favor", None), 1);
+    assert_eq!(value(&race, "race_clock", None), 10);
 }

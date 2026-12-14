@@ -744,9 +744,8 @@ pub struct SaveError {
     pub message: String,
 }
 
-/// The two versions shown to the DM. The button keeps this snapshot so a click
-/// can approve only the file and draft the DM compared.
-#[derive(Clone)]
+/// The two versions shown to the DM. Entering confirmation moves this snapshot
+/// out of the comparison. A cancel or a write consumes that confirmation.
 pub struct Compared {
     revision: crate::design::memo::Revision,
     draft: std::sync::Arc<str>,
@@ -757,6 +756,23 @@ impl Compared {
     /// Share both sources with the comparison widget across frames.
     pub fn texts(&self) -> (&std::sync::Arc<str>, &std::sync::Arc<str>) {
         (&self.draft, &self.disk)
+    }
+
+    pub fn ask_to_overwrite(self) -> PendingOverwrite {
+        PendingOverwrite(self)
+    }
+}
+
+/// Only a successful comparison can enter the destructive prompt.
+pub struct PendingOverwrite(Compared);
+
+impl PendingOverwrite {
+    pub fn compared(&self) -> &Compared {
+        &self.0
+    }
+
+    pub fn cancel(self) -> Compared {
+        self.0
     }
 }
 
@@ -1177,7 +1193,7 @@ impl Book {
             results: std::mem::take(&mut self.results),
             ..Default::default()
         };
-        self.reload();
+        self.read_now();
     }
 
     /// A failed press on a stale copy link refreshes only the list of copies.
@@ -1230,8 +1246,19 @@ impl Book {
         }
     }
 
-    /// Read the file, and drop any edit not yet saved.
+    /// Retry a failed read. A stale button must never discard a draft.
+    pub fn retry_read(&mut self) {
+        if self.unreadable().is_some() && !self.unsaved() {
+            self.read_now();
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn reload(&mut self) {
+        self.read_now();
+    }
+
+    fn read_now(&mut self) {
         let now = SystemTime::now();
         self.check_copies(now);
         let stamp = self
@@ -2111,14 +2138,17 @@ impl Book {
     }
 
     /// An earlier comparison cannot authorize a later draft or another campaign.
-    pub fn overwrite(&mut self, shown: &Compared) {
+    pub fn overwrite(&mut self, PendingOverwrite(shown): PendingOverwrite) {
         if self.conflict() && self.revision() == shown.revision {
-            self.write(Some(shown));
+            self.write(Some(&shown));
         }
     }
 
     /// The file went, and the DM keeps these events: they go where it was.
     pub fn save_again(&mut self) {
+        if !self.gone() {
+            return;
+        }
         self.read = FileRead::Read;
         self.set_baseline(None, None);
         self.resume_pending();
@@ -2659,9 +2689,9 @@ impl Book {
 
     /// A live party rest always counts for starting HP. Recorded events use `add`
     /// and affect starting HP only if the DM chooses to count them.
-    pub fn add_long_rest(&mut self, session: Option<Uuid>) -> String {
+    pub fn add_long_rest(&mut self, session: Uuid) -> String {
         let order = self.next_order();
-        let id = self.add(Kind::LongRest, session);
+        let id = self.add(Kind::LongRest, Some(session));
         let event = self.event_mut(&id).expect("the rest just added");
         event.restores = true;
         event.played_order = order;
@@ -3327,7 +3357,7 @@ mod tests {
         let id = book.events[0].id.clone();
         book.edit_event(&id, |e| e.notes = "A warning on the bridge".into());
         book.recover(&mut drafts);
-        book.overwrite(&shown);
+        book.overwrite(shown.ask_to_overwrite());
         assert!(book.conflict(), "the draft changed after comparison");
         assert_eq!(fs::read_to_string(&path).unwrap(), disk);
         let draft = book.conflict_comparison().unwrap().draft;
@@ -3347,7 +3377,7 @@ mod tests {
         assert_eq!(shown.draft, draft);
         assert_eq!(shown.disk.as_ref(), disk);
         assert_eq!(fs::read_to_string(&path).unwrap(), disk);
-        book.overwrite(&shown);
+        book.overwrite(shown.ask_to_overwrite());
         assert!(!book.unsaved());
         assert_eq!(fs::read_to_string(&path).unwrap(), draft.as_ref());
         // A crash after Overwrite but before local cleanup does not restore a stale edit.
@@ -3382,7 +3412,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let open = fs::metadata(dir.path()).unwrap().permissions();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
-        book.overwrite(&book.conflict_comparison().unwrap());
+        book.overwrite(book.conflict_comparison().unwrap().ask_to_overwrite());
         fs::set_permissions(dir.path(), open).unwrap();
         assert!(book.error.is_some(), "the write after the merge failed");
         assert!(
@@ -3390,7 +3420,7 @@ mod tests {
             "A came back"
         );
         assert!(book.removed().is_none());
-        book.overwrite(&book.conflict_comparison().unwrap());
+        book.overwrite(book.conflict_comparison().unwrap().ask_to_overwrite());
         assert!(!book.conflict(), "{:?}", book.error);
         assert_eq!(
             book.events.iter().find(|e| e.id == b_event).unwrap().title,
@@ -4139,7 +4169,16 @@ mod tests {
         // A later edit keeps the choice: saving still waits for it.
         book.touch();
         assert!(book.conflict(), "an edit ends the conflict");
-        book.reload();
+        let revision = book.revision();
+        book.retry_read();
+        book.save_again();
+        assert_eq!(book.revision(), revision, "stale file repairs do nothing");
+        assert!(
+            book.conflict(),
+            "stale file repairs cannot discard a conflict"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+        book.reload_keeping_undo();
         assert!(!book.conflict());
         assert_eq!(book.events.len(), 1);
         assert_eq!(book.events[0].title, "Outside edit");
@@ -4152,13 +4191,13 @@ mod tests {
         let again = shown.disk.replace("Their next edit", "Their last edit");
         assert_ne!(again, shown.disk.as_ref());
         fs::write(&path, &again).unwrap();
-        book.overwrite(&shown);
+        book.overwrite(shown.ask_to_overwrite());
         assert!(book.conflict());
         assert_eq!(book.events[0].title, "Our next edit");
         assert_eq!(fs::read_to_string(&path).unwrap(), again);
         let refreshed = book.conflict_comparison().unwrap();
         assert_eq!(refreshed.disk.as_ref(), again);
-        book.overwrite(&refreshed);
+        book.overwrite(refreshed.ask_to_overwrite());
         assert!(!book.conflict());
         let saved = self::parse(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.len(), 2);
@@ -5221,11 +5260,12 @@ mod tests {
 
     #[test]
     fn long_rest_ruling_can_be_turned_off_on_and_undone() {
-        let session = Some(Uuid::new_v4());
+        let played = Uuid::new_v4();
+        let session = Some(played);
         let mut book = Book::default();
         book.record_run(&fact(RunState::Running), session, true);
         let before = party_state(&book.events, session);
-        let id = book.add_long_rest(session);
+        let id = book.add_long_rest(played);
         let order = book.event_mut(&id).unwrap().played_order;
         assert!(order > 0);
         assert!(party_state(&book.events, session).rested);
@@ -5243,7 +5283,7 @@ mod tests {
         book.remove(&id);
         assert_eq!(party_state(&book.events, session), before);
         // A live party rest restores. Removing it takes the ruling back.
-        let added = book.add_long_rest(session);
+        let added = book.add_long_rest(played);
         assert!(party_state(&book.events, session).rested);
         book.remove(&added);
         assert_eq!(party_state(&book.events, session), before);
@@ -5263,7 +5303,8 @@ mod tests {
         book.set_restores(&unassigned, true);
         assert!(!book.event_mut(&unassigned).unwrap().restores);
         assert_eq!(last_play(&book.events), last);
-        let older = Some(Uuid::new_v4());
+        let earlier = Uuid::new_v4();
+        let older = Some(earlier);
         let history = book.add(Kind::LongRest, older);
         let original = formats::render(&book.events, &BTreeMap::new());
         book.set_restores(&history, true);
@@ -5279,7 +5320,7 @@ mod tests {
         assert!(party_state(&loaded, older).rest_order > 0);
         book.set_restores(&history, false);
         assert_eq!(last_play(&book.events), last);
-        book.add_long_rest(older);
+        book.add_long_rest(earlier);
         assert_eq!(
             last_play(&book.events),
             None,
@@ -5289,9 +5330,10 @@ mod tests {
 
     #[test]
     fn rest_ruling_undo_expires_at_the_next_edit_and_keeps_play_order() {
-        let session = Some(Uuid::new_v4());
+        let played = Uuid::new_v4();
+        let session = Some(played);
         let mut book = Book::default();
-        let id = book.add_long_rest(session);
+        let id = book.add_long_rest(played);
         book.record_run(&fact(RunState::Running), session, true);
         book.set_restores(&id, false);
         book.set_restores(&id, true);

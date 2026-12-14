@@ -95,12 +95,7 @@ pub(super) fn pane(
                 )),
         }));
     // The save row by its one rule: the word and Discard at the left, Save creature at the right.
-    let (icon, word, color) = &view.state;
-    let mut state = kit::h_flex().gap(XS).child(kit::status(&kit::Status::new(
-        icon.clone(),
-        word.clone(),
-        crate::gui::theme::color(*color),
-    )));
+    let mut state = kit::manual_save_row("creature-draft-scope", Some(view.state)).gap(XS);
     if view.discard {
         state = state.child(
             kit::Button::quiet("creature-discard", "Discard")
@@ -113,12 +108,7 @@ pub(super) fn pane(
     let save = super::common::save_button(root, SaveTarget::Creature, view.save_primary)
         .blocked(view.save_blocked.clone())
         .on_click(act(cx, CreatureAct::Save));
-    let save_row = kit::wrapping_row()
-        .pr(SCROLL_BAR_WIDTH)
-        .gap(XS)
-        .min_h(Density::Read.control())
-        .child(state)
-        .child(div().ml_auto().child(save));
+    let save_row = super::common::pinned_save_row(state, save).pr(SCROLL_BAR_WIDTH);
     let key = view.path.clone();
     let fields = kit::v_flex()
         .gap(XS)
@@ -222,7 +212,7 @@ pub(super) fn pane(
         pane = pane.footer(kit::Message::new(kit::Tone::Error, error.clone()));
     }
     kit::v_flex()
-        .key_context(super::super::save::scope(super::CREATURE))
+        .key_context(super::super::save::scope(SaveTarget::Creature))
         .size_full()
         .gap(XS)
         .child(heading)

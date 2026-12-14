@@ -242,11 +242,17 @@ pub fn is_local(text: &str) -> bool {
     service_url(text).is_ok_and(|url| url.scheme() == "http")
 }
 
-/// The host name a recording goes to, for the words before the DM selects Process.
+/// The host and non-default port, so two services on one computer are distinguishable.
 pub fn host(text: &str) -> String {
     service_url(text)
         .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
+        .and_then(|url| {
+            let host = url.host_str()?;
+            Some(match url.port() {
+                Some(port) => format!("{host}:{port}"),
+                None => host.to_owned(),
+            })
+        })
         .unwrap_or_else(|| text.trim().to_owned())
 }
 
@@ -678,9 +684,9 @@ impl Outputs {
             result_paths(recording).map(|path| Output::read(path, replace));
         let ((cleaned, cleaned_text), (summary, _)) = (cleaned, summary);
         Self {
-            // After a failure, the first pass stands. Processing again starts over.
+            // Process again starts from raw even if a sync removed the summary after the ask.
             kept_clean: cleaned_text
-                .filter(|_| matches!(summary.base, Base::Absent))
+                .filter(|_| replace.is_none() && matches!(summary.base, Base::Absent))
                 .map(|text| crate::sessions::body_of(&text).trim().to_owned()),
             cleaned,
             summary,
@@ -2235,6 +2241,22 @@ mod tests {
             Some("My own review."),
             "the review the DM wrote is in the Trash"
         );
+
+        // A sync removes the summary between the dialog and the job.
+        fs::write(dir.path().join("count"), "0").unwrap();
+        fs::write(cleaned_path(&request.recording), "Private correction.").unwrap();
+        request.replace = Some(Replace::of(&request.recording));
+        fs::remove_file(summary_path(&request.recording)).unwrap();
+        let result = go(&request);
+        let first = fs::read_to_string(dir.path().join("stdin1.txt")).unwrap();
+        let second = fs::read_to_string(dir.path().join("stdin2.txt")).unwrap();
+        assert!(
+            fs::read_to_string(dir.path().join("count")).unwrap().trim() == "2"
+                && !first.contains("Private correction.")
+                && !second.contains("Private correction."),
+            "Process again never uploads a saved clean transcript after a sync"
+        );
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[test]
@@ -2598,6 +2620,11 @@ mod tests {
             "https://x.test/v1/chat/completions"
         );
         assert_eq!(host("https://api.example.com/v1"), "api.example.com");
+        assert_eq!(
+            host("http://[::1]:9000/v1"),
+            "[::1]:9000",
+            "the disclosure distinguishes services by port"
+        );
         assert!(is_local("http://localhost:1") && !is_local("https://x.test"));
     }
 
