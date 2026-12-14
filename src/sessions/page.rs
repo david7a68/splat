@@ -6114,6 +6114,17 @@ impl Sessions {
             .filter(|shown| shown.value().event().own_session() == self.selected)
     }
 
+    fn separation_lock(&self) -> Option<splat_content_ui::file_act::FileUndoLock> {
+        let draft = self
+            .draft
+            .as_ref()
+            .filter(|draft| draft.unsaved() || self.draft_held())?;
+        Some(splat_content_ui::file_act::FileUndoLock {
+            path: draft.path.clone(),
+            reason: &splat_content_ui::file_act::UNDO_WAITS_FOR_DRAFT,
+        })
+    }
+
     /// The page's kept results with their Undo, each from its own store, in the footer of the
     /// session it belongs to: a separate session, the open run moved here, a marker's event.
     fn kept_lines<'f>(
@@ -6125,14 +6136,17 @@ impl Sessions {
         let page = self.page();
         // A copy that claims this session arrives from the folder, so it sits in the bottom
         // banner; its result is here.
+        let lock = self.separation_lock();
         for (shown, filename, step) in splat_content_ui::file_act::named_separations(
             self.separate.newest_first(&page.root),
             |_| &page.root,
             Some("session"),
         ) {
-            messages.kept(shown.outcome(frame, |_| {
+            messages.kept(shown.outcome(frame, |result| {
                 Said::new(crate::sentence!("{} is now a separate session.", filename))
-                    .undo(step.pressed_as(SessionAct::UndoIdentity))
+                    .undo(
+                        result.undo_step(step.pressed_as(SessionAct::UndoIdentity), lock.as_ref()),
+                    )
                     .into()
             }));
         }
@@ -6220,9 +6234,13 @@ impl Sessions {
             SessionAct::UndoIdentity => {
                 use splat_content_ui::file_act::Restore;
                 if let Some(ticket) = press.ticket {
+                    let lock = self.separation_lock();
                     match self
                         .separate
                         .undo_in(&self.page().root, ticket, |separate| {
+                            if let Some(reason) = separate.undo_lock(lock.as_ref()) {
+                                return Err(reason.as_str().to_owned());
+                            }
                             Restore::Session(&separate.data).put_back(super::Refusal::session_words)
                         }) {
                         Ok((_, warning)) => {
@@ -7837,14 +7855,16 @@ mod tests {
         let failing = |code: Option<i32>| super::super::FAILING_WRITES.with(|c| c.set(code));
         failing(Some(13));
         assert_eq!(
-            super::super::new_identity(&path).err().as_deref(),
+            super::super::new_identity(dir.path(), &path)
+                .err()
+                .as_deref(),
             Some(
                 "Not saved. No permission to save. Give your user account permission to change the file and its folder."
             )
         );
         failing(None);
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
-        let (id, undo) = super::super::new_identity(&path).unwrap();
+        let (id, undo) = super::super::new_identity(dir.path(), &path).unwrap();
         let after = fs::read(&path).unwrap();
         failing(Some(28));
         assert_eq!(
@@ -7863,12 +7883,32 @@ mod tests {
         let first = dir.path().join("Earlier/Copy.md");
         fs::create_dir(first.parent().unwrap()).unwrap();
         fs::write(&first, &before).unwrap();
-        let (first_id, first_undo) = super::super::new_identity(&first).unwrap();
-        let ticket = sessions.separate.record_ticketed(kept::Separate::new(
-            sessions.page().root,
-            first_id,
-            first_undo,
-        ));
+        let separate = |sessions: &mut Sessions| {
+            let _ = sessions.gv_banner_act(
+                super::gpui_facade::BannerAct::Separate(first.clone()),
+                &StateContext::new(),
+                &ProcessingSettings::default(),
+                &Book::default(),
+            );
+        };
+        let elsewhere = tempfile::tempdir().unwrap();
+        sessions.folder = Some(elsewhere.path().into());
+        separate(&mut sessions);
+        assert!(
+            sessions.notice().is_some_and(
+                |notice| notice.words == "This copy is outside the current session folder."
+            ) && sessions.separate.is_empty()
+                && fs::read_to_string(&first).unwrap() == before,
+            "A stale banner explains the folder change and leaves the copy alone"
+        );
+        sessions.folder = Some(dir.path().into());
+        separate(&mut sessions);
+        let ticket = sessions
+            .separate
+            .newest_first(dir.path())
+            .next()
+            .unwrap()
+            .ticket_for_caller_test();
         let later = sessions.separate.record_ticketed(kept::Separate::new(
             sessions.page().root,
             id,
@@ -7888,7 +7928,6 @@ mod tests {
         );
         let stale = lines[1].press_undo().unwrap().ticket.unwrap();
         let first_saved = fs::read(&first).unwrap();
-        let elsewhere = tempfile::tempdir().unwrap();
         sessions.folder = Some(elsewhere.path().into());
         let _ = sessions.kept_press(
             Press {
@@ -7910,6 +7949,27 @@ mod tests {
         draft.body.own(|words| words.push_str("Unsaved work"));
         draft.edited();
         let unsaved = draft.body.as_str().to_owned();
+        let _ = sessions.kept_press(lines[0].press_undo().unwrap(), &mut Book::default());
+        let reason = "Save or discard this draft to undo.";
+        assert!(
+            sessions
+                .notice()
+                .is_some_and(|notice| notice.words == reason)
+                && sessions.separate.get_by(&later).is_some()
+                && fs::read(&path).unwrap() == after
+                && sessions.selected == Some(id)
+                && sessions.draft.as_ref().unwrap().body.as_str() == unsaved,
+            "A stale Undo explains the draft lock and keeps the session and ticket"
+        );
+        let mut messages = Messages::new();
+        sessions.kept_lines(&frame, &Book::default(), &mut messages);
+        let locked = messages.into_plain();
+        assert!(
+            locked[0].undo.as_ref().unwrap().lock.reason() == Some(reason)
+                && locked[0].press_undo().is_none()
+                && locked[1].press_undo().is_some(),
+            "Only the open session waits for its draft"
+        );
         splat_campaign::file_batch::fail_folder_sync(true);
         let _ = sessions.kept_press(
             Press {
@@ -7947,7 +8007,7 @@ mod tests {
         for (filename, direct) in [("Direct.md", true), ("Switch.md", false)] {
             let edit = dir.path().join(filename);
             fs::write(&edit, &before).unwrap();
-            let (saved_id, saved) = super::super::new_identity(&edit).unwrap();
+            let (saved_id, saved) = super::super::new_identity(dir.path(), &edit).unwrap();
             let note = super::super::note_identity(&edit, saved.written()).unwrap();
             let other = super::super::note_identity(&path, undo.written()).unwrap();
             sessions.refresh();

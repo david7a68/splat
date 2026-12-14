@@ -872,6 +872,7 @@ impl Library {
                 messages.kept(line);
             }
         }
+        let lock = self.separation_lock();
         let repairs = self
             .kept
             .separations
@@ -880,9 +881,9 @@ impl Library {
         for (shown, file, step) in
             splat_content_ui::file_act::named_separations(repairs, |undo| &undo.root, Some("entry"))
         {
-            messages.kept(shown.outcome(frame, |_| {
+            messages.kept(shown.outcome(frame, |result| {
                 Said::new(crate::sentence!("{} is now a separate entry.", file))
-                    .undo(results.draft_lock(step, LibraryPress::Undo))
+                    .undo(result.undo_step(step.pressed_as(LibraryPress::Undo), lock.as_ref()))
                     .into()
             }));
         }
@@ -1387,15 +1388,22 @@ impl Library {
         Ok(())
     }
 
+    fn separation_lock(&self) -> Option<splat_content_ui::file_act::FileUndoLock> {
+        Some(splat_content_ui::file_act::FileUndoLock {
+            reason: self.undo_lock()?,
+            path: self.open_file()?,
+        })
+    }
+
     fn undo_new_identity(&mut self, ticket: Ticket, campaigns: &Campaigns) -> Result<(), String> {
         use splat_content_ui::file_act::Restore;
-        let lock = self.undo_lock();
+        let lock = self.separation_lock();
         let (result, warning) = match self.kept.separations.undo_by(ticket, |result| {
             let undo = &result.data;
             if !undo.current(campaigns) {
                 return Err(None);
             }
-            if let Some(reason) = lock {
+            if let Some(reason) = result.undo_lock(lock.as_ref()) {
                 return Err(Some(reason.as_str().to_owned()));
             }
             Restore::Entry(&undo.write, &undo.root, &undo.previous.path)
@@ -6668,19 +6676,23 @@ mod tests {
             ["Undo separate Brand.md", "Undo separate Earlier/Brand.md"],
             "Both repairs have distinct Undo labels in newest-first order"
         );
-        let _ = library.draft.replace(format!("{saved}\nUnsaved words.\n"));
+        let unsaved = format!("{saved}\nUnsaved words.\n");
+        let _ = library.draft.replace(unsaved.clone());
+        let form = library.form_footer(&campaigns);
+        let locked: Vec<_> = form
+            .iter()
+            .filter(|line| line.words.contains("is now a separate entry."))
+            .collect();
         assert!(
-            library
-                .form_footer(&campaigns)
-                .iter()
-                .filter(|line| line.words.contains("is now a separate entry."))
-                .filter(|line| line.press_undo().is_none())
-                .count()
-                == 2,
-            "Both form repairs wait for the draft"
+            locked.len() == 2
+                && locked[0].undo.as_ref().unwrap().lock.reason()
+                    == Some(UNDO_WAITS_FOR_DRAFT.as_str())
+                && locked[0].press_undo().is_none()
+                && locked[1].press_undo().is_some(),
+            "Only the open Library entry waits for its draft"
         );
         library.press_footer(
-            repairs[1].press_undo().unwrap(),
+            repairs[0].press_undo().unwrap(),
             &StateContext::new(),
             &mut campaigns,
         );
@@ -6689,10 +6701,9 @@ mod tests {
                 .error
                 .take()
                 .is_some_and(|error| error.words() == UNDO_WAITS_FOR_DRAFT.as_str())
-                && fs::read_to_string(&earlier).unwrap() != initial,
+                && fs::read_to_string(m.path.join("Brand.md")).unwrap() == saved,
             "A stale press explains the draft lock and leaves the file alone"
         );
-        let _ = library.draft.replace(saved.clone());
         library.press_footer(
             repairs[1].press_undo().unwrap(),
             &StateContext::new(),
@@ -6705,7 +6716,7 @@ mod tests {
                     .as_str()
                     == initial
                 && library.kept.separations.get_by(&brand).is_some()
-                && library.draft.as_str() == saved
+                && library.draft.as_str() == unsaved
                 && fs::read_to_string(m.path.join("Brand.md")).unwrap() == saved,
             "Undo restores the earlier entry and keeps the open entry and its ticket"
         );

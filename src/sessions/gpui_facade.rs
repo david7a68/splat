@@ -1614,14 +1614,17 @@ impl Sessions {
                 }
             }
             BannerAct::NoticeDismiss => self.end_notice(),
-            BannerAct::Separate(copy) => match crate::sessions::new_identity(&copy) {
-                Ok((note, undo)) => {
-                    self.separate
-                        .record(super::kept::Separate::new(self.page().root, note, undo));
-                    self.refresh();
+            BannerAct::Separate(copy) => {
+                let root = self.page().root;
+                match crate::sessions::new_identity(&root, &copy) {
+                    Ok((note, undo)) => {
+                        self.separate
+                            .record(super::kept::Separate::new(root, note, undo));
+                        self.refresh();
+                    }
+                    Err(error) => self.say(crate::design::Tone::Error, error, None),
                 }
-                Err(error) => self.say(crate::design::Tone::Error, error, None),
-            },
+            }
             BannerAct::CopyDraft(revision) => {
                 return self
                     .gv_note_snapshot()

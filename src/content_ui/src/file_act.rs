@@ -1,6 +1,7 @@
 //! A note write and its result. Only the guarded writer makes the record. A draft
 //! and its Undo share that record even when the draft moves to another revision.
 
+use crate::design::outcome::{Sentence, Undo};
 use crate::file_batch::{self, FileAct, Written};
 use crate::library::{NOTE_CHANGED, ReadOnly, note_path};
 use crate::note_draft::{not_saved_because, not_saved_for_sure};
@@ -63,6 +64,14 @@ impl WriteUndo {
             .to_string_lossy()
             .into_owned()
     }
+}
+
+pub static UNDO_WAITS_FOR_DRAFT: Sentence = crate::sentence!("Save or discard this draft to undo.");
+
+/// The open file whose draft or disk conflict needs a decision.
+pub struct FileUndoLock {
+    pub path: std::path::PathBuf,
+    pub reason: &'static Sentence,
 }
 
 /// A separated copy belongs to the new note, never to the shared identity it left.
@@ -164,6 +173,19 @@ impl Separated for WriteUndo {
 }
 
 impl<S: Clone + Eq, T: Separated> Separation<S, T> {
+    /// Check the same file when drawing Undo and when acting on a ticket from an earlier frame.
+    pub fn undo_lock(&self, lock: Option<&FileUndoLock>) -> Option<&'static Sentence> {
+        lock.filter(|lock| lock.path == self.data.write().files()[0].path)
+            .map(|lock| lock.reason)
+    }
+
+    pub fn undo_step<A>(&self, undo: Undo<A>, lock: Option<&FileUndoLock>) -> Undo<A> {
+        match self.undo_lock(lock) {
+            Some(reason) => undo.blocked(reason.clone()),
+            None => undo,
+        }
+    }
+
     pub fn new(scope: S, note: uuid::Uuid, data: T) -> Self {
         Self {
             owner: SeparationOwner { scope, note },

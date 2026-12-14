@@ -671,10 +671,7 @@ pub static DRAFT_BLOCKS_IN_PACKAGE: Sentence =
 /// Why the page's other actions wait while the open entry's file changed on disk.
 pub static CHANGED_FILE_FIRST: design::outcome::Sentence =
     splat::sentence!("Choose what to do with the changed file first.");
-/// Why a kept result's Undo waits while the open entry has a draft (ruling Q-u: a locked Undo
-/// says why on its own line).
-pub static UNDO_WAITS_FOR_DRAFT: design::outcome::Sentence =
-    splat::sentence!("Save or discard this draft to undo.");
+pub use crate::file_act::UNDO_WAITS_FOR_DRAFT;
 
 /// Where an entry can go: ONE policy for `Copy to…` (into a package or any campaign: the copy
 /// dialog lists them all) and `New entry` (into a package or the open campaign). Each action's

@@ -1020,7 +1020,9 @@ icon, at the right end of the message's first line; `Lost::TypedWords` records a
 `.locked_when(condition, reason)` for a lock that comes and goes, which keeps the reason's line while it is
 open so nothing below moves (ruling R29). A locked control is disabled, with its reason as its description
 and in muted `Small` words on a line of its own at the message's words. A locked Undo keeps its place. A
-locked control gives no press.
+locked control gives no press. In Library and Sessions, a draft blocks Undo of a separation only
+for the file open in that draft. Show `Save or discard this draft to undo.` Check the file and its
+draft again on the press.
 
 **Presses.** A press is a `Press { id, ticket }` (`PlainLine::press_undo()`, `press_choice(at)`). The id is
 the caller's kind of action. A kept line's ticket reaches only the entry that the line showed: the store
@@ -2441,9 +2443,9 @@ says `Undo`. Its hint and accessible name give the full action. For one repair, 
 name. The full action is `Undo separate entry` in Library, `Undo separate session` in Sessions and
 `Undo separate <file>` in the encounter and group editors. For several repairs, the message and the
 full action give the path from the folder. Use full paths when two folders have the same relative path.
-A successful Undo, a new action on
-that file, a save of that file or a reload that confirms a change ends its result. A failed Undo
-keeps the result and says why. In the encounter and group editors, the creature search shows the
+In Sessions, refuse a repair if the copy is outside the current session folder. Say why.
+A successful Undo, a new action on that file, a save of that file or a reload that confirms a change
+ends its result. A failed Undo keeps the result and says why. In the encounter and group editors, the creature search shows the
 campaign’s repairs and any failure in the editor’s footer. Folder repairs use `separate
 entries` and `Undo separate entries`, with one guarded Undo for the batch. In Library, each single-file
 or folder choice states which file or folder an encounter will keep or use, in its help line (`Choice::help`, ruling
