@@ -6088,13 +6088,15 @@ mod tests {
     #[test]
     fn commands_move_the_fight_without_a_page() {
         let mut fight = Fight::new(Fight::prepare(guards()).unwrap());
-        let hp = fight.state.participants[0].hp().unwrap();
+        let guard = &fight.state.participants[0];
+        let hp = guard.hp().unwrap();
+        let hit = guard.temporary_hp + 1;
         for command in [
             Command::Initiative(0, Some(20)),
             Command::Initiative(1, Some(15)),
             Command::Initiative(2, Some(10)),
             Command::Begin,
-            Command::Damage(0, 1),
+            Command::Damage(0, hit),
             Command::Next,
         ] {
             let step = fight.stage(command, Vec::new()).unwrap();
