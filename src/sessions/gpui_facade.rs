@@ -790,6 +790,8 @@ pub enum RecordLine {
         status: super::RecordingStatus,
         /// The state and its time, in the state's colours.
         words: String,
+        /// Name the recording when the open note belongs to another session.
+        owner: Option<String>,
         /// What it hears, muted.
         detail: String,
         /// Silent for a minute: offer the input check.
@@ -924,9 +926,8 @@ impl Sessions {
                         } else {
                             format!("{} {time}", status.word)
                         },
-                        detail: if Some(live.session) != self.selected {
-                            format!("{} · {word}", live.label)
-                        } else if silent {
+                        owner: (Some(live.session) != self.selected).then(|| live.label.clone()),
+                        detail: if silent {
                             format!("{word} · {time} recorded")
                         } else {
                             word.to_owned()

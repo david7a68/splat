@@ -138,7 +138,6 @@ pub(super) struct Inputs {
     page: Pixels,
     draft: std::ops::Range<Pixels>,
     title: String,
-    other: Option<String>,
     party: Option<bool>,
     can_play: bool,
     settings: bool,
@@ -161,13 +160,7 @@ impl Inputs {
         };
         let status = RecordingStatus::live();
         let detail = [MIC_WAITING, MIC_HEARING, MIC_QUIET]
-            .map(|word| {
-                let text = self
-                    .other
-                    .as_ref()
-                    .map_or_else(|| word.to_owned(), |label| format!("{label} · {word}"));
-                kit::measure::width(window, Type::Small, &text)
-            })
+            .map(|word| kit::measure::width(window, Type::Small, word))
             .into_iter()
             .fold(gpui::px(0.), Pixels::max);
         // Keep the clock and the longest normal microphone detail in the plan.
@@ -175,6 +168,8 @@ impl Inputs {
         let microphone = kit::measure::icon_width(window, Type::Strong, status.icon)
             + XS
             + kit::measure::width(window, Type::Strong, &format!("{} 9:59:59", status.word))
+            + S
+            + session::recording_owner_width()
             + S
             + detail;
         let title = kit::menu::title_width(window, &self.title);
@@ -371,16 +366,11 @@ pub(super) fn render(
     let can_play = browsing && sessions.gv_has_draft();
     let record = (live || (browsing && id.is_some()))
         .then(|| sessions.gv_record_control(&root.app.processing));
-    let plan = selected.as_ref().filter(|_| browsing).map(|(id, title)| {
-        let other = sessions
-            .gv_played()
-            .filter(|active| active != id)
-            .and_then(|active| sessions.gv_note_of(active).map(label));
+    let plan = selected.as_ref().filter(|_| browsing).map(|(_, title)| {
         let inputs = Inputs {
             page,
             draft: columns.draft.clone(),
             title: title.clone(),
-            other,
             party: if root.app.party.has_members() {
                 sessions.party_bar
             } else {

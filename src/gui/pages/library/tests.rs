@@ -1544,7 +1544,16 @@ fn library_file_fault() {
     // page, step back and reach the last file without switching to the pointer.
     let folder = package_folder(&mut shell);
     for n in 0..11 {
-        std::fs::write(folder.join(format!("Creatures/Fault {n:02}.md")), [0xff]).unwrap();
+        let suffix = if (5..10).contains(&n) {
+            " with a long path that wraps onto another line in the file problems menu"
+        } else {
+            ""
+        };
+        std::fs::write(
+            folder.join(format!("Creatures/Fault {n:02}{suffix}.md")),
+            [0xff],
+        )
+        .unwrap();
     }
     reload(&mut shell);
     search(&mut shell, "Ash Exposure");
@@ -1552,16 +1561,18 @@ fn library_file_fault() {
     let page = || names_starting("Creatures/Fault ");
     let first = page();
     assert_eq!(first.len(), 5, "only the first page builds links");
-    shell.expect_unclipped("Next");
+    let next = shell.expect_unclipped("Next").center();
     shell.capture("library-file-fault__02-first-page__1200x800");
-    shell.press("up enter");
+    shell.press("down enter");
     let second = page();
     assert_eq!(second.len(), 5);
+    assert_eq!(shell.expect_unclipped("Next").center(), next);
     shell.press("up space");
     assert_eq!(page(), first);
     shell.press("down enter enter");
     let last = page();
     assert_eq!(last.len(), 1);
+    assert_eq!(shell.expect_unclipped("Next").center(), next);
     assert_eq!(
         first
             .iter()

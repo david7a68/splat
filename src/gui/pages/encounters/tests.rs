@@ -3879,6 +3879,20 @@ fn browse_loot_sources() {
     small.press("enter");
     assert_eq!(loot(&mut small).last(), Some(&selected));
     small.expect_unclipped("Undo add loot");
+
+    // Lookup leaves one column. Inline page turns must stay above the
+    // variable-height rows and below the search field.
+    small.press("ctrl-k");
+    small.expect_unclipped("Resize Lookup column");
+    let field = small.expect_bounds("Add loot to the encounter", "inline search");
+    let pager = small.expect_bounds("Next items", "inline page turns");
+    let first = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("id:loot-suggest-item:"))
+        .map(|name| small.expect_bounds(&name, "item choice").top())
+        .reduce(gpui::Pixels::min)
+        .expect("the inline list has items");
+    assert!(field.bottom() <= pager.top() && pager.bottom() <= first);
     for (width, height) in [(1920, 1080), (960, 1080), (1200, 1400)] {
         let mut shell = Shell::sized("loot-sources", Seed::Loot, width as f32, height as f32);
         ready(&mut shell);

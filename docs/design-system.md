@@ -385,7 +385,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | HP (`hp`) | `hp::readout(hp, max, current: Type, max: Type)`, `hp::readout_in_slot(.., slot)` (the maximum's slot as measured, for a line fitted by measured widths), `hp::bar(hp, max, temp, width)`, `hp::word(hp, max) -> Option<(icon, word, Hsla)>`, `hp::temp(temp, Type)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)` | HP at a glance. Colour is never the only sign |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size) -> Div` | A round picture, or the name's initial on a quiet disc |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Keep punctuation with a link. Omit the invitation to create while the creation form is open. Separate first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`, one line per page), and the no-campaign state uses the same line |
-| Page header (`title`) | `page_header(title, Option<context>, Vec<title::Action>)`, `page_header_with(title, Option<AnyElement>, actions)`, `title::page_header_for(heading, actions, last_column)` | Use a text context, a status or a custom heading such as the session picker. The header includes the rule and `L` below it. See [Title lines](#title-lines) |
+| Page header (`title`) | `page_header(title, Option<context>, Vec<title::Action>)`, `page_header_with(title, Option<AnyElement>, actions)`, `title::planned_header(heading, actions, last_column, extra_rows)` | Use a text context, a status or a custom heading such as the session picker. The header includes the rule and `L` below it. See [Title lines](#title-lines) |
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (Packages' column, the run's arrivals; a page list of such rows is a key list's `keys.measured`; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state, and give it to `ListPlaces::keep` with the rows' ids |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey::new(list, campaign).view(&view), &handle, count, \|row\| Some(RowKey::of(&id)))`, `kept_column(&mut root.pages.lists, &key, gap, rows, \|row\| id, window)` | The row at a list's top, kept by the window for each list, campaign and view (Lists and rows). `kept_column` is a scroll column whose scroll the window keeps; a row's id is asked for only when the place needs it |
@@ -448,16 +448,13 @@ window's state does not go in one.
   (`kit::layer::body_height_start`). Stay clear of both scroll bars and the splitter.
 - On Session, keep the title picker and the view selector over the first column. Align Record and
   its consent with the draft, even on a second line. The comparison picker stays in its reader.
-  During recording, the clock and Stop use the page header. Reserve a second line before
-  recording when the header has less than three minimum panel widths available. If the DM
-  hid the party bar, first set aside the width of Show party and its gap. Otherwise, starting
-  play can remove that button. Longer titles, elapsed times and warnings can still wrap.
-  With two lines, put Templates, Show party and Play beside the title to leave the second line
-  for recording controls and More. Give the title editor a full line. On a page narrower than
-  two panels, keep the actions below the picker until recording starts. Then drop their leading
-  icons beside the title and shorten Return to play and Stop recording to Return and Stop.
-  Keep their full names for hover and keyboard focus. Open the
-  live More menu over the column under its button (`kit::layer::column_menu`). Over a gutter or a
+  [Measure both recording states](#recording-and-processing) before drawing the header.
+  Include Show party when the party bar can be hidden. Keep the actions together below the
+  title when they fit there. If they need more room, move Templates, Show party and Play
+  beside the title when the session number still fits. Give the title editor a full line.
+  In tight space, drop the leading icons beside the title and shorten Return to play and
+  Stop recording to Return and Stop. Keep their full names for hover and keyboard focus.
+  Open the More menu over the column under its button (`kit::layer::column_menu`). Over a gutter or a
   strip narrower than the session list minimum, use the nearest column clear of its scrollbar.
   In a wider strip, let the menu text wrap.
 - A menu is never wider than its room. A menu that opens at a place rather than a control (the note
@@ -817,6 +814,8 @@ Use the following order for Add folder, Create package and Register a copy in Ma
 - Use `kit::Pager` for a list with several pages. Give each section a stable key.
   Keep Previous and Next in that order, then the count. Disable a direction at its end
   and give the reason on hover and keyboard focus. Omit both buttons for one page.
+  Put the controls above rows that can change height or in a fixed pane footer.
+  A page turn must not put a different action under the pointer.
 - A list row has a fixed height, or a least height when its words wrap. It paints hover in the current
   frame.
 - A row's states stand apart: hover is a fill, selected is a stronger fill and a `selected_mark` bar at the
@@ -2131,7 +2130,8 @@ when available and keep the original error on hover. Wrap long links. Leave prob
 file as text. List files with broken links last, one link per file with the path and count.
 Show up to five issues per page, even when several belong to one file. For multiple pages, show
 `Previous`, `Next` and `Page N`. Only the popover scrolls. Cap its width at `READER_MEASURE`
-and open it under the count. Keep this menu and `Packages` inside the column, clear of the
+and open it under the count. On multiple pages, keep the same width and put the controls
+above the files. Keep this menu and `Packages` inside the column, clear of the
 scroll bar and splitters. While a load or draft blocks opening a file, show the reason once
 and list the files as text. For a draft, name the entry that needs a decision. Check again
 on press so a stale row cannot open a different file.
@@ -7272,6 +7272,9 @@ clock, microphone detail and Stop. Reserve the larger number of lines so startin
 leaves the note in place. Return the space to the note when both fit on one line. A warning
 can use more lines. Keep the actions menu in the column under its button, clear of the scroll bar.
 When a narrow strip cannot hold the menu, use the nearest column that can.
+Allow one line for the name of another session. Switching play can remove that name as
+recording starts. Shorten a long name with an ellipsis. Show the full name on hover
+and when Stop has the keyboard. Keep the microphone detail separate.
 Record opens a popover over the page without moving the draft. Name the session and microphone,
 remind the DM to tell the table and explain that audio stays local until Process. Put the folder
 path on its own line with `Copy recording folder`. Offer `Not now` first. Escape closes the popover.
@@ -7530,7 +7533,7 @@ full page of files and the delete action. Hide the old list and delete action wh
 Name the campaign and full folder and show the count for the selected age.
 When it is zero, suggest an age with matches when one exists.
 Show more files as the window grows taller. For long lists put quiet Previous and Next actions beside the count. Show the
-page number between them and reserve space for a full page on the last page. Show read
+page number after both buttons and reserve space for a full page on the last page. Show read
 errors first. Group the filenames under their relative folder, repeating the folder at the
 start of a new page. Keep the warning close to the delete action. Give the number going to
 the Trash or being deleted for good across all pages. When both apply, mark each file with

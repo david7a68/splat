@@ -442,22 +442,24 @@ impl List {
         len: usize,
         set: fn(&mut LootState, usize),
         cx: &mut Context<SplatRoot>,
-    ) -> Div {
+    ) -> Option<Div> {
         let page = self.page;
         if len <= page {
-            return kit::h_flex();
+            return None;
         }
         let list = self.clone();
         let end = (start + page).min(len);
-        kit::Pager::new(
-            self.id(kind),
-            start.checked_sub(page),
-            (end < len).then_some(end),
-        )
-        .count(format!("{}–{end} of {len}", start + 1))
-        .icons(
-            kind,
-            kit::on_edit(cx, move |root, &at| set(list.state(root), at)),
+        Some(
+            kit::Pager::new(
+                self.id(kind),
+                start.checked_sub(page),
+                (end < len).then_some(end),
+            )
+            .count(format!("{}–{end} of {len}", start + 1))
+            .icons(
+                kind,
+                kit::on_edit(cx, move |root, &at| set(list.state(root), at)),
+            ),
         )
     }
 }
@@ -602,14 +604,14 @@ pub(super) fn list(
             },
             None,
         ),
-        Mode::Quick | Mode::Items => list.items(&name, state, catalog.as_deref(), cx),
+        Mode::Quick | Mode::Items => list.items(&name, state, catalog.as_deref(), beside, cx),
     };
     if let Some(words) = &state.reason {
         picker = picker.child(reason(words.clone()));
     }
     if !beside || state.mode == Mode::Quick {
         return LootList {
-            rows: body.child(picker).children(pager).children(local),
+            rows: body.child(picker).children(local),
             picker: None,
             receipt,
         };

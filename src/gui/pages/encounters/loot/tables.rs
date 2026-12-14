@@ -274,6 +274,8 @@ impl List {
         if found.is_empty() {
             return panel.child(kit::help(crate::design::no_matches("tables")));
         }
+        panel =
+            panel.children(self.pages("tables", start, found.len(), |s, p| s.tables.page = p, cx));
         for row in start..(start + self.page).min(found.len()) {
             let table = &catalog.sources.tables[found.at(row).unwrap()];
             let key = table.key.clone();
@@ -295,7 +297,7 @@ impl List {
                     .then_some(kit::reveal::Align::Least),
             ));
         }
-        panel.child(self.pages("tables", start, found.len(), |s, p| s.tables.page = p, cx))
+        panel
     }
 
     pub(super) fn tables(
@@ -450,6 +452,17 @@ impl List {
         panel = panel
             .child(kit::rule())
             .child(kit::label("Table", table.rows.len()));
+        panel = panel.children(self.pages(
+            "outcomes",
+            start,
+            table.rows.len(),
+            |s, p| {
+                if let Some(sel) = &mut s.tables.selected {
+                    sel.page = p
+                }
+            },
+            cx,
+        ));
         for (i, row) in table.rows.iter().enumerate().skip(start).take(self.page) {
             let span = if row.min == row.max {
                 row.min.to_string()
@@ -468,16 +481,6 @@ impl List {
                     )),
             );
         }
-        panel.child(self.pages(
-            "outcomes",
-            start,
-            table.rows.len(),
-            |s, p| {
-                if let Some(sel) = &mut s.tables.selected {
-                    sel.page = p
-                }
-            },
-            cx,
-        ))
+        panel
     }
 }

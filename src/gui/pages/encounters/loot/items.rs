@@ -260,6 +260,7 @@ impl List {
         name: &str,
         state: &LootState,
         catalog: Option<&Catalogue>,
+        beside: bool,
         cx: &mut Context<SplatRoot>,
     ) -> (Div, Option<Div>) {
         let browse = state.mode == Mode::Items;
@@ -367,6 +368,26 @@ impl List {
                 )));
             }
         }
+        let mut pager = if browse {
+            self.pages(
+                "items",
+                page_start(state.item_page, total, self.page),
+                total,
+                |s, p| {
+                    s.item_page = p;
+                    s.highlight = None;
+                    s.reveal_item.set(true);
+                },
+                cx,
+            )
+        } else {
+            None
+        };
+        // The separate pane has a fixed footer. Inline, keep the arrows
+        // after the search controls and before any title that can wrap.
+        if !beside {
+            block = block.children(pager.take());
+        }
         let mut previous = None;
         for row in rows {
             let kind = if row.table { "table" } else { "item" };
@@ -424,19 +445,6 @@ impl List {
                 );
             }
         }
-        let pager = (browse && total > self.page).then(|| {
-            self.pages(
-                "items",
-                page_start(state.item_page, total, self.page),
-                total,
-                |s, p| {
-                    s.item_page = p;
-                    s.highlight = None;
-                    s.reveal_item.set(true);
-                },
-                cx,
-            )
-        });
         (block, pager)
     }
 }

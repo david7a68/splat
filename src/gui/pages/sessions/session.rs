@@ -1,11 +1,15 @@
 //! The notebook. One panel can sit to the left of the draft. Lookup belongs
 //! to the window on the right.
 use super::{NoteView, SessionKey, comparison, footer, with_plan};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::Panel;
 use crate::sessions::page::gpui_facade::{LastTimeView, RecordControl, RecordLine};
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
+    div, px,
+};
 use std::rc::Rc;
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
@@ -471,6 +475,12 @@ pub(super) fn record_control(
     }
 }
 
+/// Switching play can remove this name as recording starts. Budget the same
+/// single line for either choice. Stop also says the full name on keyboard focus.
+pub(super) fn recording_owner_width() -> Pixels {
+    theme::PANEL_MIN_WIDTH / 3.
+}
+
 /// The live status stays above every view. Consent opens over it, from Record.
 pub(super) fn record_line(
     root: &mut SplatRoot,
@@ -483,6 +493,7 @@ pub(super) fn record_line(
         RecordLine::Live {
             status,
             words,
+            owner,
             detail,
             silent,
         } => {
@@ -510,6 +521,12 @@ pub(super) fn record_line(
                                 words,
                             )),
                     )
+                    .children(owner.map(|label| {
+                        kit::text::one_line(Type::Small, colors().muted, label.clone())
+                            .max_w(recording_owner_width())
+                            .id("recording-owner")
+                            .with_tooltip(label)
+                    }))
                     .child(kit::secondary_text(detail))
                     .children(check)
                     .into_any_element(),

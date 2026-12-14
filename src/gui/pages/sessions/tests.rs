@@ -1470,8 +1470,8 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
 
 #[test]
 fn recording_from_another_session_keeps_the_fight_until_pause() {
-    fn prepare(shell: &mut Shell) {
-        new_session_on_page(shell, "Ferry");
+    fn prepare(shell: &mut Shell, title: &str) {
+        new_session_on_page(shell, title);
         let ferry = shell.selected_session().unwrap();
         new_session(shell, "Tower");
         shell.click("Edit date");
@@ -1590,8 +1590,9 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
         shell.capture(&format!("record-other-session__{view}-stopped__{w}x{h}"));
         [idle, recording, stopped]
     }
+    let short = |shell: &mut Shell| prepare(shell, "Ferry");
     let views =
-        crate::gui::harness::layout("record-other-session", Seed::Campaign, prepare, |shell| {
+        crate::gui::harness::layout("record-other-session", Seed::Campaign, short, |shell| {
             let height = check_consent(shell);
             let lines = shell
                 .visible_words()
@@ -1656,19 +1657,30 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
     assert!(views.desktop.1 < views.tall.1 && views.desktop.1 < views.full_4k.1);
 
     let mut shell = Shell::new("record-other-choices", Seed::Campaign);
-    prepare(&mut shell);
+    let ferry_title =
+        "Ferry across the Silver River to the sunken city beneath the mountains of the western sea";
+    prepare(&mut shell, ferry_title);
     let tower = shell.selected_session().unwrap();
     let ferry = shell.update_app(|app| app.sessions.gv_played()).unwrap();
     assert_ne!(tower, ferry);
     let draft = note_words(&mut shell);
     shell.click("Not now");
     assert!(!shell.read_app(|app| app.sessions.recording()));
+    let top = shell.expect_unclipped("Note text").top();
     shell.click_through(&["Record", "Record active session"]);
     assert_eq!(
         shell.read_app(|app| app.sessions.recording_label().unwrap().to_owned()),
-        "Session 1: Ferry"
+        format!("Session 1: {ferry_title}")
     );
-    shell.click_through(&["id:session-stop-recording", "Record", "Pause fight"]);
+    assert_eq!(shell.expect_unclipped("Note text").top(), top);
+    let stop = shell.expect_unclipped(&format!("Stop recording of Session 1: {ferry_title}"));
+    assert!((0..80).any(|_| {
+        shell.press("tab");
+        crate::gui::kit::probe::focused().is_some_and(|(focus, _)| focus.contains(&stop.center()))
+    }));
+    shell.press("enter");
+    assert!(!shell.read_app(|app| app.sessions.recording()));
+    shell.click_through(&["Record", "Pause fight"]);
     if shell.has_target("Close now") {
         shell.click("Close now");
     }
@@ -1678,12 +1690,15 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
         shell.update_app(|app| app.sessions.gv_played()),
         Some(ferry)
     );
+    let top = shell.expect_unclipped("Note text").top();
     shell.click("Switch and record");
+    assert_eq!(shell.expect_unclipped("Note text").top(), top, "switching");
     assert_eq!(
         shell.read_app(|app| app.sessions.recording_label().unwrap().to_owned()),
         "Session 2: Tower"
     );
     shell.click("Stop recording");
+    assert_eq!(shell.expect_unclipped("Note text").top(), top, "stopping");
     assert_eq!(
         shell.update_app(|app| app.sessions.gv_played()),
         Some(tower)
