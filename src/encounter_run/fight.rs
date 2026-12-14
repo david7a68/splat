@@ -58,7 +58,7 @@ impl Fight {
             storage: None,
             saving: Saving::new(),
             #[cfg(test)]
-            next_write: None,
+            writes: Default::default(),
             state,
             history: Vec::new(),
             redo: Redo::None,

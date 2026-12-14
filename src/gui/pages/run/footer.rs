@@ -196,7 +196,11 @@ pub(super) fn close_dialog(
     } else {
         "Close this fight?".to_owned()
     };
-    let mut words: Vec<String> = Vec::new();
+    let mut words: Vec<String> = run
+        .folder_warning()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     if cannot_save {
         words.extend(run.copy_failure.clone());
         words.extend(run.save_problem());
@@ -337,7 +341,7 @@ pub(super) fn close_dialog(
                                     run.dismiss_dialog();
                                     false
                                 }
-                                Ok(()) => run.close_run(),
+                                Ok(()) => run.folder_warning().is_none() && run.close_run(),
                                 Err(_) => false,
                             }
                         });

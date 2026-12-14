@@ -9,6 +9,7 @@ pub(crate) struct CloseReview {
     campaign: Option<Uuid>,
     items: Vec<(String, CloseWork)>,
     saved_party: bool,
+    run_warning: Option<String>,
 }
 
 impl CloseReview {
@@ -16,7 +17,7 @@ impl CloseReview {
         let CloseState::Prompt(opening) = app.close_state else {
             return None;
         };
-        let items = app.unsaved_items();
+        let (items, run_warning) = app.close_work();
         let saved_party = app.recovery.campaign_saved()
             && items.iter().any(|(_, work)| work.effect == Effect::Sheet);
         Some(Self {
@@ -24,6 +25,7 @@ impl CloseReview {
             campaign: app.campaigns.active_id(),
             items,
             saved_party,
+            run_warning,
         })
     }
 
@@ -81,6 +83,7 @@ pub(super) enum Effect {
     Sheet,
     Sync { loses: bool },
     Copy,
+    RunWarning,
     Warning,
 }
 
@@ -168,7 +171,7 @@ impl CloseWork {
 
     fn loses_on_close(&self, saved_party: bool) -> bool {
         match self.effect {
-            Effect::Job | Effect::Inventory | Effect::Action => false,
+            Effect::Job | Effect::Inventory | Effect::Action | Effect::RunWarning => false,
             Effect::Sheet => !saved_party,
             Effect::Sync { loses } => loses,
             Effect::Edit | Effect::Copy | Effect::Warning => true,
@@ -220,9 +223,25 @@ impl Protection {
 
 impl Splat {
     pub(crate) fn unsaved_items(&self) -> Lines {
+        self.close_work().0
+    }
+
+    /// A written file needs no rescue. Show its warning beside any other
+    /// decision without changing the actions that decision offers.
+    fn close_work(&self) -> (Lines, Option<String>) {
         let mut items = self.close_rows().finish();
         self.check_recovery(&mut items);
-        items
+        let warning = self.encounters.run().and_then(|run| run.folder_warning());
+        if items.is_empty()
+            && let Some(words) = warning
+        {
+            items.push((
+                words.to_owned(),
+                CloseWork::page(Page::Run, Protection::Decision).effect(Effect::RunWarning),
+            ));
+            return (items, None);
+        }
+        (items, warning.map(str::to_owned))
     }
 
     fn check_recovery(&self, items: &mut Vec<(String, CloseWork)>) {
@@ -249,18 +268,21 @@ impl Splat {
 }
 
 /// A request to open a draft is always separate from the safe default.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum Keep {
     Stay(&'static str),
     Review(&'static str),
     Edit(&'static str),
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum Save {
     Copy,
     Edits,
     None,
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct ClosePlan {
     pub title: String,
     pub first: CloseWork,
@@ -317,6 +339,13 @@ impl CloseReview {
                 Keep::Review("Review sheet changes"),
                 "Close now",
                 "Closing keeps these changes on this computer. Splat will ask before sending them when you return.",
+            )
+        } else if items.len() == 1 && first.effect == Effect::RunWarning {
+            (
+                "Before you close",
+                Keep::Review("Keep running"),
+                "Close now",
+                "",
             )
         } else if only_run_unsaved {
             (
@@ -426,6 +455,7 @@ impl CloseReview {
             .iter()
             .filter(|(_, work)| show && work.effect != Effect::Warning)
             .map(|(line, _)| line.clone())
+            .chain(self.run_warning.clone())
             .collect();
         Some(ClosePlan {
             title,
@@ -555,5 +585,41 @@ mod tests {
             !shown.current(&app),
             "a change in the warnings ends the decision"
         );
+
+        // A run warning adds a line to each decision. Compare the whole plan,
+        // including the first editor, its actions and any recovery advice.
+        let mut cases = vec![
+            world_repair(),
+            world_npc(),
+            lookup_npc(),
+            character(),
+            inventory(),
+            sheet_action(),
+            review_sheet(),
+            timeline_file(),
+            encounter(),
+            session(Session::NewTemplate),
+            CloseWork::stay(Effect::Job),
+            CloseWork::stay(Effect::Warning),
+            CloseWork::page(Page::Run, Decision).effect(Effect::Sync { loses: true }),
+            CloseWork::page(Page::Run, Decision).effect(Effect::Sync { loses: false }),
+            CloseWork::page(Page::Run, Decision).effect(Effect::Copy),
+        ];
+        cases.extend(world_readers().map(|reader| reader.destination(Uuid::nil())));
+        let mut editable = library();
+        editable.write.as_mut().unwrap().offered = Rc::new(|_| true);
+        cases.push(editable);
+        for work in cases {
+            shown.items = vec![("Other work.".into(), work)];
+            shown.run_warning = None;
+            let mut expected = shown.plan(&app).unwrap();
+            expected.lines.push("Folder unconfirmed.".into());
+            shown.run_warning = Some("Folder unconfirmed.".into());
+            assert_eq!(
+                shown.plan(&app).unwrap(),
+                expected,
+                "a fight warning keeps the other choices"
+            );
+        }
     }
 }

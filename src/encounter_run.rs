@@ -598,7 +598,7 @@ struct Fight {
     storage: Option<Storage>,
     saving: Saving,
     #[cfg(test)]
-    next_write: Option<splat_campaign::file_batch::Written<()>>,
+    writes: std::collections::VecDeque<Option<splat_campaign::file_batch::Written<()>>>,
     state: State,
     /// The Undo steps, oldest first, each whole (`UndoStep`). A step joins or leaves only by
     /// `push_step`, `take_back` (with the step its push dropped), a sheet's update and the open.
@@ -3414,8 +3414,7 @@ impl Run {
         // Exact bytes already held this state. A newly serialized move can leave
         // work to save if publication changed the run again.
         let pending = !matches!(receipt.bytes, Bytes::Kept(_)) && !self.is_held_in(&receipt.bytes);
-        self.fight.save_step(SaveMove::Written { receipt, pending });
-        self.copy_failure = None;
+        self.saved(receipt, pending);
         Ok(self
             .fight
             .storage
@@ -4966,13 +4965,13 @@ impl Run {
             .fight
             .write(crate::design::results::FailedAct::SaveRun, bytes)
             .map_err(|refusal| refusal.words().to_string())?;
-        let warning = receipt.warning.clone();
-        self.fight.save_step(SaveMove::Written {
-            receipt,
-            pending: false,
-        });
+        self.saved(receipt, false);
+        Ok(())
+    }
+
+    fn saved(&mut self, receipt: save::Receipt, pending: bool) {
+        self.fight.save_step(SaveMove::Written { receipt, pending });
         self.copy_failure = None;
-        warning.map_or(Ok(()), Err)
     }
 }
 
@@ -5020,7 +5019,7 @@ impl Run {
         let storage = self
             .fight
             .storage
-            .as_mut()
+            .as_ref()
             .ok_or("This run has no save location.")?;
         let id = crate::hermetic::new_uuid();
         let directory = storage.path.parent().ok_or("Invalid run location")?;
@@ -5043,42 +5042,30 @@ impl Run {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        // The window's run holds its new file, which it makes (news to the list at once); the
-        // old file stays held until this ends: the list reads it again then (`Live`).
-        let held = storage.hold.is_some();
-        let old_hold = std::mem::replace(
-            &mut storage.hold,
-            held.then(|| splat_campaign::changes::Live::hold(path.clone(), None)),
-        );
-        let old_path = std::mem::replace(&mut storage.path, path);
-        let old_baseline = storage.baseline().cloned();
-        let before = self.fight.saving.clone();
-        let refused = self.fight.undo_refused.take();
-        self.fight.save_step(SaveMove::Copy);
-        let old_id = std::mem::replace(&mut self.id, id);
-        let old_recovery = self.recovery.clone();
-        self.recovery.copied_from = Some(old_id);
-        self.recovery.copy_number = copy_number;
-        let old_name = std::mem::replace(&mut self.name, base_name);
-        self.changed();
-        match self.save() {
-            Ok(()) => {
-                self.error = None;
-                Ok(())
-            }
-            Err(error) => {
-                let storage = self.fight.storage.as_mut().expect("storage was set above");
-                storage.path = old_path;
-                storage.hold = old_hold;
-                self.fight
-                    .save_step(SaveMove::Rollback(before, old_baseline));
-                self.fight.undo_refused = refused;
-                self.id = old_id;
-                self.name = old_name;
-                self.recovery = old_recovery;
-                Err(error)
-            }
+        // Hold both files during the write. A refusal drops only the candidate.
+        let mut copy = Storage::new(path, storage.root.clone(), storage.campaign, None);
+        if storage.hold.is_some() {
+            copy.hold = Some(splat_campaign::changes::Live::hold(copy.path.clone(), None));
         }
+        let mut recovery = self.recovery.clone();
+        recovery.copied_from = Some(self.id);
+        recovery.copy_number = copy_number;
+        let bytes = file_bytes(self.saved_form(copy.campaign).map(|mut saved| {
+            saved.id = id;
+            saved.recovery = recovery.clone();
+            saved.name = base_name.clone();
+            saved
+        }))
+        .map(Bytes::New);
+        let receipt = self.fight.write_copy(&copy, bytes)?;
+        self.id = id;
+        self.name = base_name;
+        self.recovery = recovery;
+        self.fight.save_step(SaveMove::Open(copy));
+        self.fight.rebuild_all(Rebuilt::Changed);
+        self.saved(receipt, false);
+        self.error = None;
+        Ok(())
     }
     /// This run is the window's open run from now on: it holds its file (`Storage::hold`). Only
     /// the Encounters page can make the token, where it installs the run, so a run read only to
@@ -7728,6 +7715,22 @@ mod tests {
         );
     }
 
+    fn unconfirmed<T>(write: impl FnOnce() -> T) -> T {
+        splat_campaign::file_batch::fail_folder_sync(true);
+        let result = write();
+        splat_campaign::file_batch::fail_folder_sync(false);
+        result
+    }
+
+    fn warned(run: &Run) -> bool {
+        let path = run.path().unwrap();
+        run.folder_warning()
+            .is_some_and(|words| words.contains(path.file_name().unwrap().to_str().unwrap()))
+            && !run.needs_save()
+            && !run.strip().not_saved
+            && run.is_held_in(&fs::read(path).unwrap())
+    }
+
     #[test]
     fn a_folder_warning_survives_an_edit_until_the_next_write() {
         use splat_campaign::file_batch::fail_folder_sync;
@@ -7744,6 +7747,45 @@ mod tests {
         assert!(
             written && waiting && !run.needs_save() && run.folder_warning().is_none(),
             "a written warning stays through an edit"
+        );
+
+        let campaign = Uuid::new_v4();
+        let mut fight = started();
+        let start =
+            unconfirmed(|| fight.configure_storage(campaign, dir.path(), Initiative::default()));
+        let path = fight.path().unwrap().to_owned();
+        let published =
+            start.is_ok() && warned(&fight) && Run::open(&path, campaign).unwrap().id == fight.id;
+        fight.play(Command::Damage(0, 5));
+        let saved = unconfirmed(|| fight.save()).is_ok() && warned(&fight);
+        let hp = fight.state().participants[0].hp();
+        unconfirmed(|| fight.undo());
+        let undone = warned(&fight) && fight.state().participants[0].hp() != hp;
+        unconfirmed(|| fight.redo());
+        let redone = warned(&fight) && fight.state().participants[0].hp() == hp;
+        fs::write(&path, b"outside").unwrap();
+        fight.play(Command::Next);
+        let refused =
+            fight.save().is_err() && fight.has_disk_conflict() && fight.folder_warning().is_some();
+        let replaced = unconfirmed(|| fight.keep_this_run()).is_ok() && warned(&fight);
+        fight.play(Command::Next);
+        fight.autosave();
+        let resumed =
+            fight.folder_warning().is_none() && fight.is_held_in(&fs::read(path).unwrap());
+        assert_eq!(
+            [published, saved, undone, redone, refused, replaced, resumed],
+            [true; 7],
+            "warning on start, save, Undo, Redo, conflict, Replace and next poll"
+        );
+
+        let paused = !unconfirmed(|| fight.request_close()) && fight.closing() && warned(&fight);
+        fight.dismiss_dialog();
+        let asks = !fight.request_close() && fight.closing();
+        let accepted = unconfirmed(|| fight.close_run()) && !fight.closing();
+        assert_eq!(
+            [paused, asks, accepted],
+            [true; 3],
+            "read the warning before accepting close"
         );
     }
 
@@ -8367,6 +8409,7 @@ mod tests {
 
         run.join_from_plan(guard_group("Reserve", 2)).unwrap();
         run.save().unwrap();
+        let added = fs::read(&path).unwrap();
         let outside = b"{\"changed\": \"by a sync tool\"}".to_vec();
         fs::write(&path, &outside).unwrap();
         let held = ticket(&run);
@@ -8379,9 +8422,44 @@ mod tests {
         assert_eq!(run.fight.state.participants.len(), roster + 2);
         assert!(run.plan_join_result().is_some());
 
+        // A refused copy cannot consume the ticket or rebuild the exact Undo bytes.
+        let original = run.id;
+        run.fight
+            .writes
+            .push_back(Some(splat_campaign::file_batch::Written::Refused(
+                splat_campaign::file_batch::Refusal::Exists,
+            )));
+        let refused = run.save_as_new_run().is_err()
+            && run.id == original
+            && run.path() == Some(path.as_path())
+            && run.plan_join_result().is_some()
+            && run.has_disk_conflict()
+            && run.undo_refused().is_some();
+        fs::write(&path, added).unwrap();
+        run.undo_plan_join(ticket(&run)).unwrap();
+        let exact = fs::read(&path).unwrap() == compact;
+        assert!(
+            refused && exact,
+            "refused copy keeps the ticket and exact Undo: {refused}, {exact}"
+        );
+
+        // Restore the conflict for the copy choice.
+        run.join_from_plan(guard_group("Reserve", 2)).unwrap();
+        fs::write(&path, &outside).unwrap();
+        let _ = run.undo_plan_join(ticket(&run));
+
         // (a) The DM keeps both files: Save as a new run writes this run to a new file. The
         // join ends, and its Undo puts nothing into the new file.
-        run.save_as_new_run().unwrap();
+        let copy = unconfirmed(|| run.save_as_new_run());
+        assert!(
+            copy.is_ok()
+                && warned(&run)
+                && run.id != original
+                && Run::open(run.path().unwrap(), campaign).unwrap().id == run.id
+                && run.plan_join_result().is_none()
+                && run.copy_failure.is_none(),
+            "written copy owns its file and warning: {copy:?}"
+        );
         let new_path = run.path().unwrap().to_path_buf();
         assert_ne!(new_path, path);
         let new_file = fs::read(&new_path).unwrap();
@@ -8394,6 +8472,34 @@ mod tests {
         assert_eq!(fs::read(&new_path).unwrap(), new_file, "the new file stays");
         assert_eq!(fs::read(&path).unwrap(), outside, "and the changed one");
         assert_eq!(run.fight.state.participants.len(), in_fight);
+
+        // The first write saves a pending change. Only the group's write is refused.
+        run.play(Command::Next);
+        run.fight.writes.extend([
+            None,
+            Some(splat_campaign::file_batch::Written::Refused(
+                splat_campaign::file_batch::Refusal::Changed,
+            )),
+        ]);
+        let add = unconfirmed(|| run.join_from_plan(guard_group("Reserve", 1)));
+        let words = footer_words(&run);
+        let both = add.is_err()
+            && run.has_disk_conflict()
+            && run.plan_join_result().is_none()
+            && run.state().participants.len() == in_fight
+            && words.contains("changed on disk")
+            && words.matches("the system did not confirm it").count() == 1;
+        let before_add = fs::read(&new_path).unwrap();
+        let joined = unconfirmed(|| run.join_from_plan(guard_group("Reserve", 1))).is_ok()
+            && warned(&run)
+            && run.plan_join_result().is_some();
+        run.undo_plan_join(ticket(&run)).unwrap();
+        let restored = fs::read(&new_path).unwrap() == before_add && run.folder_warning().is_none();
+        assert_eq!(
+            [both, joined, restored],
+            [true; 3],
+            "plan pre-save warning, refused add, written retry and exact Undo: {words}"
+        );
 
         // (b) A revised Prep of this run's encounter is saved after the add: the join ends,
         // and its Undo does not put back the old Prep.
