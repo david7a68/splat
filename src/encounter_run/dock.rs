@@ -1,6 +1,6 @@
 //! What the run's dock reads (the GPUI dock is `gui::pages::run::dock`): the last roll beside
 //! the dice field, and the words while several rows are targets.
-use super::{Command, Run};
+use super::{Command, Run, rolling::Move};
 
 /// Only the most recent standalone roll can be offered again. An actor's
 /// result is never the result of an expression typed by the DM.
@@ -165,23 +165,22 @@ impl Run {
         }
         match Amount::read(&self.dock.amount).and_then(|amount| amount.act(press)) {
             Err(reason) => {
-                self.dock.amount_refused = Some((self.dock.amount.clone(), reason));
+                self.dock.step(Move::Refuse(reason));
                 self.page.focus_amount = true;
             }
             Ok(_) if self.targets().is_empty() => {
-                self.dock.amount_refused =
-                    Some((self.dock.amount.clone(), "Choose a target first.".into()));
+                self.dock
+                    .step(Move::Refuse("Choose a target first.".into()));
                 self.page.focus_amount = true;
             }
             Ok((act, amount)) => {
                 let command = self.amount_command(amount, act);
                 if let Err(reason) = self.apply(command) {
-                    self.dock.amount_refused = Some((self.dock.amount.clone(), reason));
+                    self.dock.step(Move::Refuse(reason));
                     self.page.focus_amount = true;
                     return;
                 }
-                self.dock.amount_refused = None;
-                self.dock.amount.clear();
+                self.dock.step(Move::Applied);
                 self.clear_targets();
                 self.follow_with_keyboard();
             }
@@ -200,10 +199,9 @@ impl Run {
     /// A number the DM typed can precede the choice of targets. A roll belongs to
     /// the targets it was made for. Beside Lookup a click starts a fresh number.
     pub(super) fn changed_targets(&mut self) {
-        self.dock.amount_refused = None;
-        if self.page.lookup_open || self.dock.amount_source != super::rolling::AmountSource::Typed {
-            self.dock.amount.clear();
-        }
+        self.dock.step(Move::TargetsChanged {
+            lookup_open: self.page.lookup_open,
+        });
     }
 
     /// Only the reference card and its compact version already show the armed
@@ -264,7 +262,7 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::super::tests::run;
-    use super::{Act, Amount, Press};
+    use super::{Act, Amount, Move, Press};
 
     #[test]
     fn amount_reads_a_sign_as_its_verb_and_a_sum_as_its_total() {
@@ -324,13 +322,13 @@ mod tests {
         let start = hp(&run, 0).unwrap();
         run.fight.state.participants[0].temporary_hp = 0;
         run.page.selected = 0;
-        run.dock.amount = "-5".into();
+        run.dock.step(Move::Amount("-5".into()));
         run.use_amount(Press::Enter);
         assert_eq!(hp(&run, 0), Some(start - 5));
         assert_eq!(run.dock.amount, "");
         // =8 sets HP on each target, as one step of Undo; the other row stays.
         run.page.also.insert(1);
-        run.dock.amount = "=8".into();
+        run.dock.step(Move::Amount("=8".into()));
         run.use_amount(Press::Enter);
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(8), Some(8)));
         assert_eq!(hp(&run, 2), Some(start));
@@ -339,7 +337,7 @@ mod tests {
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(start - 5), Some(start)));
         // A refused press changes nothing and keeps the words; the reason lasts while they do.
         let steps = run.fight.history.len();
-        run.dock.amount = "+3".into();
+        run.dock.step(Move::Amount("+3".into()));
         run.use_amount(Press::Damage);
         assert_eq!(run.fight.history.len(), steps);
         assert_eq!(run.dock.amount, "+3");
@@ -347,7 +345,7 @@ mod tests {
             run.amount_refusal()
                 .is_some_and(|reason| reason.starts_with("+3 heals"))
         );
-        run.dock.amount = "+".into();
+        run.dock.step(Move::Amount("+".into()));
         assert_eq!(run.amount_refusal(), None);
 
         // Select after typing, then include a target whose maximum refuses the edit.

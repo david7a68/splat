@@ -1899,7 +1899,7 @@ impl Run {
     fn keep_own_step(&mut self, before: State, named: Named, from_sheet: bool) {
         self.keep_step(before, named, from_sheet);
         self.fight.dm_steps += 1;
-        self.move_offer(rolling::OfferMove::Step);
+        self.dock.step(rolling::Move::Withdraw);
     }
 }
 
@@ -2873,8 +2873,8 @@ impl Run {
         let id = self.fight.commit(staged);
         self.prune_casts();
         self.notice = None;
-        self.dock.reroll = None;
-        self.move_offer(rolling::OfferMove::Step);
+        self.dock.step(rolling::Move::KeepReroll(&mut None));
+        self.dock.step(rolling::Move::Withdraw);
         if self.ended() && !was_ended {
             self.page.panel = Panel::Log;
         }
@@ -3371,7 +3371,7 @@ impl Run {
                     .fight
                     .push_step(before, (step.label, step.target), step.from_sheet);
                 self.fight.dm_steps += 1;
-                self.move_offer(rolling::OfferMove::Step);
+                self.dock.step(rolling::Move::Withdraw);
                 self.forget_removed_participants();
                 // The step's save is done again: its tile disarms, as after the first time.
                 if let Some(cast) = self.casts.remove(&step.id) {
@@ -3457,7 +3457,7 @@ impl Run {
             self.fight.saved_steps = self.fight.saved_steps.min(self.fight.history.len());
             self.notice = None;
             self.fight.dm_steps += 1;
-            self.move_offer(rolling::OfferMove::Step);
+            self.dock.step(rolling::Move::Withdraw);
             self.fight.end_step_result(step.id);
             if self.ended() && state.phase == Phase::Running {
                 self.page.panel = Panel::Reference;
@@ -3685,9 +3685,7 @@ impl Run {
         // whose conflict was requested after that move.
         self.disarm();
         self.select(index);
-        self.dock.amount.clear();
-        self.dock.saves.clear();
-        self.dock.reroll = None;
+        self.dock.step(rolling::Move::ReviewSync);
         self.page.focus_amount = false;
         self.page.panel = if state == SyncState::Error {
             Panel::Record
@@ -5711,7 +5709,7 @@ impl Run {
         self.fight.last_initiative = None;
         self.fight.save_step(SaveMove::Edit);
         self.error = None;
-        self.dock.reroll = None;
+        self.dock.step(rolling::Move::KeepReroll(&mut None));
         Ok(())
     }
 }

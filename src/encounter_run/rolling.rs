@@ -291,8 +291,8 @@ pub(super) enum RowChoice {
 }
 
 /// An attack's damage held back from Amount because the total was short of the AC: the
-/// attacked participant's, by its key. It is one state with one function for its moves
-/// (`Run::move_offer`): an attack short of the AC offers it, and every other move ends it.
+/// attacked participant's, by its key. The dock withdraws the offer on a change of
+/// targets, an amount edit, a step, a roll or an Undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HitOffer {
     /// The attacked participant's key.
@@ -300,128 +300,21 @@ pub struct HitOffer {
     pub damage: i64,
 }
 
-/// What happens to the hit offer (`Run::move_offer`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum OfferMove {
-    /// An attack short of the AC: offer its damage for this participant.
-    Offer(HitOffer),
-    /// A target was added or taken back, a half changed, or another row was selected.
-    Targets,
-    /// The DM edited Amount.
-    AmountEdited,
-    /// A step, a roll or an Undo.
-    Step,
-    /// The offer went into Amount.
-    Taken,
-}
-
-#[derive(Default)]
-#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
-pub(super) struct Dock {
-    action: Action,
-    pub(super) reroll: Option<Reroll>,
-    pub(super) saves: BTreeMap<usize, i64>,
-    pub(super) badges: BTreeMap<usize, Badge>,
-    pub(super) amount: String,
-    pub(super) amount_source: AmountSource,
-    pub(super) amount_refused: Option<(String, String)>,
-    hit_offer: Option<HitOffer>,
-}
-
-#[derive(Default)]
-#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
-enum Action {
-    #[default]
-    Idle,
-    Armed(Armed),
-    Question(Armed, Asking, Menu),
-}
-
-#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
-enum Menu {
-    Pending,
-    Shown,
-}
-
-pub(super) enum Move {
-    Arm(Armed),
-    Ask(Option<Asking>),
-    Show,
-    Disarm,
-    Finish,
-    Turn,
-}
-
-impl Dock {
-    fn armed_mut(&mut self) -> Option<&mut Armed> {
-        match &mut self.action {
-            Action::Idle => None,
-            Action::Armed(a) | Action::Question(a, ..) => Some(a),
-        }
-    }
-
-    fn take_question(&mut self) -> Option<Asking> {
-        let old = std::mem::take(&mut self.action);
-        if let Action::Question(a, q, _) = old {
-            self.action = Action::Armed(a);
-            Some(q)
-        } else {
-            self.action = old;
-            None
-        }
-    }
-
-    /// Only Show returns true, once per question.
-    pub(super) fn step(&mut self, change: Move) -> bool {
-        match change {
-            Move::Arm(a) => {
-                self.action = Action::Armed(a);
-                self.reroll = None;
-                self.saves.clear();
-                self.badges.clear();
-            }
-            Move::Ask(question) => {
-                self.take_question();
-                if let Some(q) = question
-                    && let Action::Armed(a) = std::mem::take(&mut self.action)
-                {
-                    self.action = Action::Question(a, q, Menu::Pending);
-                }
-            }
-            Move::Show => {
-                if let Action::Question(_, _, menu @ Menu::Pending) = &mut self.action {
-                    *menu = Menu::Shown;
-                    return true;
-                }
-            }
-            Move::Disarm => {
-                self.action = Action::Idle;
-                self.hit_offer = None;
-            }
-            Move::Finish | Move::Turn => {
-                // A turn spends the whole dock. Apply keeps the results on the rows.
-                self.action = Action::Idle;
-                self.saves.clear();
-                self.hit_offer = None;
-                self.amount.clear();
-                self.amount_source = AmountSource::Action;
-                if matches!(change, Move::Turn) {
-                    self.reroll = None;
-                    self.badges.clear();
-                    self.amount_refused = None;
-                }
-            }
-        }
-        false
-    }
-}
+#[path = "rolling/machine.rs"]
+mod machine;
+use machine::Action;
+pub(super) use machine::{Dock, Move};
+#[cfg(test)]
+use machine::{DockState, Menu};
 
 impl Run {
     pub fn amount(&self) -> &str {
         &self.dock.amount
     }
     pub fn take_amount(&mut self) -> String {
-        std::mem::take(&mut self.dock.amount)
+        let mut amount = String::new();
+        self.dock.step(Move::TakeAmount(&mut amount));
+        amount
     }
     pub fn armed(&self) -> Option<&Armed> {
         match &self.dock.action {
@@ -434,16 +327,6 @@ impl Run {
             Action::Question(_, q, _) => Some(q),
             _ => None,
         }
-    }
-
-    /// Offer damage or withdraw the offer without changing the armed action.
-    pub(super) fn move_offer(&mut self, to: OfferMove) {
-        self.dock.hit_offer = match to {
-            OfferMove::Offer(offer) => Some(offer),
-            OfferMove::Targets | OfferMove::AmountEdited | OfferMove::Step | OfferMove::Taken => {
-                None
-            }
-        };
     }
 
     /// The damage the dock offers, `10 damage if it hits`, while the attacked participant is the
@@ -463,12 +346,7 @@ impl Run {
 
     /// Amount's words as the DM edited them: the one path for an edit, which ends the offer.
     pub fn edit_amount(&mut self, words: String) {
-        if self.dock.amount != words {
-            self.dock.amount = words;
-            self.dock.amount_refused = None;
-            self.dock.amount_source = AmountSource::Typed;
-            self.move_offer(OfferMove::AmountEdited);
-        }
+        self.dock.step(Move::Edit(words));
     }
 
     /// Only damage can be copied. Checks, attack totals and
@@ -484,36 +362,28 @@ impl Run {
 
     pub fn copy_roll(&mut self, total: i64) {
         if self.copyable_roll() == Some(total) {
-            self.dock.amount = total.to_string();
-            self.dock.amount_source = AmountSource::Copied;
-            self.move_offer(OfferMove::Taken);
+            self.dock.step(Move::Copy(total));
             self.page.focus_amount = true;
         }
     }
 
     pub(super) fn forget_copy(&mut self) {
-        if self.dock.amount_source == AmountSource::Copied {
-            self.dock.amount.clear();
-            self.dock.amount_source = AmountSource::Action;
-        }
+        self.dock.step(Move::ForgetCopy);
     }
 
     /// Tests only: offer this damage on the selected row, as a short attack would.
     #[cfg(any(test, feature = "test-support"))]
     pub fn offer_for_test(&mut self, damage: i64) {
-        self.dock.amount.clear();
         let key = self.fight.state.participants[self.page.selected]
             .key
             .clone();
-        self.move_offer(OfferMove::Offer(HitOffer { key, damage }));
+        self.dock.step(Move::Offer(HitOffer { key, damage }));
     }
 
     /// Put the offered damage in Amount, for Enter or Damage to apply.
     pub fn take_hit_offer(&mut self) {
         if let Some(damage) = self.hit_offer().map(|offer| offer.damage) {
-            self.dock.amount = damage.to_string();
-            self.dock.amount_source = AmountSource::Action;
-            self.move_offer(OfferMove::Taken);
+            self.dock.step(Move::TakeOffer(damage));
             self.page.focus_amount = true;
         }
     }
@@ -689,7 +559,7 @@ impl Run {
         } else if matches!(link, RollLink::SaveDc { .. }) {
             // A new save starts with no targets, even after a manual group selection.
             self.clear_targets();
-            self.dock.amount.clear();
+            self.dock.step(Move::ClearAmount);
         }
         self.forget_copy();
         self.dock.step(Move::Arm(Armed {
@@ -734,7 +604,7 @@ impl Run {
                 key: self.fight.state.participants[actor].key.clone(),
                 roll: first.clone(),
             });
-            self.dock.badges.insert(actor, first.headline().into());
+            self.dock.step(Move::Badge(actor, first.headline().into()));
         }
         self.keep_for_reroll(actor, actor, outcome, None);
         Ok(())
@@ -832,7 +702,7 @@ impl Run {
         outcome: Outcome,
         save: Option<(Armed, Vec<usize>)>,
     ) {
-        self.dock.reroll = (self.inspiration == Some(Inspiration::Reroll)
+        let mut kept = (self.inspiration == Some(Inspiration::Reroll)
             && self.has_inspiration(actor))
         .then_some(Reroll {
             actor,
@@ -840,11 +710,14 @@ impl Run {
             outcome,
             save,
         });
+        self.dock.step(Move::KeepReroll(&mut kept));
     }
 
     /// Reroll one die of the kept roll with inspiration. The new die stands.
     pub(super) fn reroll_with_inspiration(&mut self, die: rolls::Die) -> Result<(), String> {
-        let Some(kept) = self.dock.reroll.take() else {
+        let mut kept = None;
+        self.dock.step(Move::TakeReroll(&mut kept));
+        let Some(kept) = kept else {
             return Ok(());
         };
         if !self.has_inspiration(kept.actor) || !self.reroll_stands(&kept) {
@@ -879,7 +752,8 @@ impl Run {
             {
                 *roll = first.clone();
             }
-            self.dock.badges.insert(kept.shown, first.headline().into());
+            self.dock
+                .step(Move::Badge(kept.shown, first.headline().into()));
         }
         Ok(())
     }
@@ -940,7 +814,7 @@ impl Run {
             state.random = random.clone();
         }
         self.fight.dm_steps += 1;
-        self.move_offer(OfferMove::Step);
+        self.dock.step(Move::Withdraw);
         // A roll is no step: its lines are in every kept state, and no file's bytes from
         // before hold them.
         self.changed();
@@ -981,9 +855,10 @@ impl Run {
             _ if self.player(armed.actor) => {
                 // The player says the numbers; the DM types the damage.
                 self.aim(row);
-                self.dock
-                    .badges
-                    .insert(row, "Player rolls · type the damage".to_owned().into());
+                self.dock.step(Move::Badge(
+                    row,
+                    "Player rolls · type the damage".to_owned().into(),
+                ));
                 Ok(())
             }
             link => self.attack(armed.actor, row, link, mode, false),
@@ -1048,10 +923,7 @@ impl Run {
             }
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
             RowChoice::Defended(damage) => {
-                self.dock.amount = damage.to_string();
-                self.dock.amount_source = AmountSource::Action;
-                self.dock.amount_refused = None;
-                self.move_offer(OfferMove::AmountEdited);
+                self.dock.step(Move::Defended(damage));
                 self.page.focus_amount = true;
                 return;
             }
@@ -1075,10 +947,14 @@ impl Run {
                 self.follow_with_keyboard();
                 return;
             }
-            RowChoice::Damage(index) => match self.dock.take_question() {
-                Some(asking) if asking.row == row => self.answer(asking, index),
-                _ => Ok(()),
-            },
+            RowChoice::Damage(index) => {
+                let mut question = None;
+                self.dock.step(Move::TakeQuestion(&mut question));
+                match question {
+                    Some(asking) if asking.row == row => self.answer(asking, index),
+                    _ => Ok(()),
+                }
+            }
             RowChoice::Roll(mode, inspired) => {
                 let Some(armed) = self.armed().cloned().filter(|armed| armed.actor != row) else {
                     return;
@@ -1375,13 +1251,10 @@ impl Run {
 
     /// Make `row` the dock's only target, keeping the panel on the actor.
     pub(super) fn aim(&mut self, row: usize) {
-        self.move_offer(OfferMove::Targets);
+        self.dock.step(Move::Aim);
         self.page.selected = row;
         self.page.also.clear();
         self.page.halved.clear();
-        self.dock.amount.clear();
-        self.dock.amount_source = AmountSource::Action;
-        self.dock.amount_refused = None;
         self.page.focus_amount = true;
     }
 
@@ -1429,9 +1302,7 @@ impl Run {
         if inspired {
             self.spend_inspiration(actor);
             // It paid for this one roll. The armed action's later rolls have none.
-            if let Some(armed) = self.dock.armed_mut() {
-                armed.inspired = false;
-            }
+            self.dock.step(Move::SpentInspiration);
         }
         self.show_attack(row, &outcome);
         self.keep_for_reroll(actor, row, outcome, None);
@@ -1464,15 +1335,15 @@ impl Run {
             });
             if short {
                 words.push(format!("if it hits, {} damage", damage.total.max(0)));
-                self.dock.amount.clear();
                 let key = self.fight.state.participants[row].key.clone();
-                self.move_offer(OfferMove::Offer(HitOffer {
+                self.dock.step(Move::Offer(HitOffer {
                     key,
                     damage: damage.total.max(0),
                 }));
             } else {
                 words.push(format!("{} damage", damage.total.max(0)));
-                self.dock.amount = damage.total.max(0).to_string();
+                self.dock
+                    .step(Move::Amount(damage.total.max(0).to_string()));
             }
         }
         let words = words.join(" · ");
@@ -1485,7 +1356,7 @@ impl Run {
             .filter_map(|part| part.hover.map(|hover| format!("{}: {hover}", part.words)))
             .collect::<Vec<_>>()
             .join("\n");
-        self.dock.badges.insert(
+        self.dock.step(Move::Badge(
             row,
             Badge {
                 words,
@@ -1496,7 +1367,7 @@ impl Run {
                     .map(|damage| damage.by_kind.clone())
                     .unwrap_or_default(),
             },
-        );
+        ));
     }
 
     /// The dice and run change behind the row's roll words: only while the words the row
@@ -1526,9 +1397,7 @@ impl Run {
             self.page.also.remove(&row);
         }
         self.page.halved.remove(&row);
-        self.dock.saves.remove(&row);
-        self.dock.badges.remove(&row);
-        self.move_offer(OfferMove::Targets);
+        self.dock.step(Move::RemoveTarget(row));
         self.save_targets_changed();
     }
 
@@ -1540,11 +1409,11 @@ impl Run {
         if Some(self.page.selected) == self.save_caster() {
             self.page.selected = row;
             self.page.focus_amount = true;
-            self.dock.amount_refused = None;
+            self.dock.step(Move::FirstTarget);
         } else {
             self.page.also.insert(row);
         }
-        self.move_offer(OfferMove::Targets);
+        self.dock.step(Move::Withdraw);
         self.save_targets_changed();
     }
 
@@ -1552,30 +1421,15 @@ impl Run {
     /// and ends for good. Damage that a condition settled for those targets is rolled again
     /// for these; other damage stays, and Amount is made again from it.
     pub(super) fn save_targets_changed(&mut self) {
-        if self
-            .dock
-            .reroll
-            .as_ref()
-            .is_some_and(|kept| kept.save.is_some())
-        {
-            self.dock.reroll = None;
-        }
         let conditional = self
             .armed()
             .is_some_and(|armed| !dice_text::conditions(damage_of(&armed.link)).is_empty());
+        let targets = conditional.then(|| self.targets());
+        self.dock.step(Move::SaveTargets {
+            conditional: targets.as_deref(),
+        });
         if !conditional {
             self.refresh_save_damage();
-        } else if self
-            .dock
-            .armed_mut()
-            .is_some_and(|armed| armed.damage.take().is_some())
-        {
-            if self.dock.amount_source == AmountSource::Action {
-                self.dock.amount.clear();
-            }
-            for row in self.targets() {
-                self.dock.badges.remove(&row);
-            }
         }
     }
 
@@ -1583,20 +1437,7 @@ impl Run {
     /// rolled damage and a roll kept for a reroll were for the targets before it, and coming
     /// back to those targets does not bring them back.
     pub(super) fn selection_left_save(&mut self) {
-        if self
-            .dock
-            .reroll
-            .as_ref()
-            .is_some_and(|kept| kept.save.is_some())
-        {
-            self.dock.reroll = None;
-        }
-        if let Some(armed) = self.dock.armed_mut() {
-            if armed.damage.take().is_some() && self.dock.amount_source == AmountSource::Action {
-                self.dock.amount.clear();
-            }
-            self.dock.saves.clear();
-        }
+        self.dock.step(Move::LeaveSave);
     }
 
     /// Roll a creature target's save, in place of one it rolled before. A player rolls their
@@ -1623,7 +1464,7 @@ impl Run {
     /// A new save decides this row's initial mark. Damage rolls and changes to other
     /// targets must leave the DM's choice alone.
     fn set_save_total(&mut self, row: usize, total: i64) {
-        self.dock.saves.insert(row, total);
+        self.dock.step(Move::Save(row, total));
         self.mark_save(row);
         self.refresh_save_damage();
     }
@@ -1858,17 +1699,11 @@ impl Run {
         if parts.is_empty() {
             // Its condition gives these targets another effect, in the rules text. An amount
             // from before is not this save's damage, so Enter must not apply it.
-            self.dock.amount.clear();
-            self.dock.reroll = None;
-            if let Some(armed) = self.dock.armed_mut() {
-                armed.damage = None;
-            }
+            let targets = self.targets();
+            self.dock.step(Move::NoDamage(&targets));
             // A result applied to these rows before no longer says what this roll does.
-            for row in self.targets() {
+            for row in targets {
                 self.fight.state.roll_results.remove(&row);
-                self.dock
-                    .badges
-                    .insert(row, "No damage · see the text".to_owned().into());
             }
             return Ok(());
         }
@@ -1897,14 +1732,14 @@ impl Run {
             return;
         };
         // A new roll takes the place of an amount from before, typed or not.
-        self.dock.amount_source = AmountSource::Action;
-        for row in self.targets() {
-            self.dock.badges.remove(&row);
+        let targets = self.targets();
+        self.dock.step(Move::SaveDamage {
+            targets: &targets,
+            total: rolled.total,
+            kinds: &rolled.by_kind,
+        });
+        for row in targets {
             self.fight.state.roll_results.remove(&row);
-        }
-        if let Some(armed) = self.dock.armed_mut() {
-            armed.damage = Some(rolled.total.max(0));
-            armed.kinds = rolled.by_kind.clone();
         }
         self.refresh_save_damage();
     }
@@ -1920,7 +1755,9 @@ impl Run {
         let lone_half = self.page.also.is_empty() && self.page.halved.contains(&self.page.selected);
         // An Amount that the DM edited since the roll is theirs, the same digits too.
         if self.dock.amount_source == AmountSource::Action {
-            self.dock.amount = if lone_half { total / 2 } else { total }.to_string();
+            self.dock.step(Move::Amount(
+                if lone_half { total / 2 } else { total }.to_string(),
+            ));
             self.page.focus_amount = true;
         }
     }
@@ -2034,16 +1871,16 @@ impl Run {
         if cast.armed.actor >= rows || cast.selected >= rows {
             return;
         }
-        self.dock.step(Move::Arm(cast.armed));
-        self.move_offer(OfferMove::Targets);
-        // A later action's results and its kept roll were not part of the save.
-        self.dock.badges = cast.badges;
-        self.dock.saves = cast.saves;
+        self.dock.step(Move::Resume {
+            armed: cast.armed,
+            saves: cast.saves,
+            badges: cast.badges,
+            amount: cast.amount,
+            source: cast.amount_source,
+        });
         self.page.selected = cast.selected;
         self.page.also = cast.also;
         self.page.halved = cast.halved;
-        self.dock.amount = cast.amount;
-        self.dock.amount_source = cast.amount_source;
     }
 
     /// Mark the save targets at or above the DC to take half, and no target under it. A
@@ -2226,17 +2063,8 @@ impl Run {
         if self.asking().is_some_and(|asking| asking.row >= rows) {
             self.dock.step(Move::Ask(None));
         }
-        if self
-            .dock
-            .reroll
-            .as_ref()
-            .is_some_and(|kept| kept.actor >= rows || kept.shown >= rows)
-        {
-            self.dock.reroll = None;
-        }
+        self.dock.step(Move::Prune(rows));
         self.sheet_inspiration.retain(|row, _| *row < rows);
-        self.dock.badges.retain(|row, _| *row < rows);
-        self.dock.saves.retain(|row, _| *row < rows);
         // A save's targets go with their rows, so Amount never names a row that is gone.
         let lost_target =
             self.page.selected >= rows || self.page.also.last().is_some_and(|row| *row >= rows);
@@ -2247,7 +2075,7 @@ impl Run {
             if let Some(next) = self.page.also.pop_first() {
                 self.page.selected = next;
             } else {
-                self.dock.amount.clear();
+                self.dock.step(Move::ClearAmount);
                 self.page.selected = self.current().unwrap_or(0);
                 self.end_cast();
             }
@@ -2352,7 +2180,7 @@ mod tests {
             row: 2,
             ..question()
         };
-        let filled = Dock {
+        let filled = DockState {
             action: Action::Idle,
             reroll: Some(Reroll {
                 actor: 1,
@@ -2398,18 +2226,18 @@ mod tests {
             (pending, asking.clone(), armed.clone(), shown.clone(), true),
             (shown.clone(), asking, armed, shown, false),
         ] {
-            let idle = Dock {
+            let idle = DockState {
                 hit_offer: None,
                 ..filled.clone()
             };
-            let arm = Dock {
+            let arm = DockState {
                 action: Action::Armed(fresh.clone()),
                 reroll: None,
                 saves: BTreeMap::new(),
                 badges: BTreeMap::new(),
                 ..filled.clone()
             };
-            let finish = Dock {
+            let finish = DockState {
                 saves: BTreeMap::new(),
                 amount: String::new(),
                 amount_source: AmountSource::Action,
@@ -2419,7 +2247,7 @@ mod tests {
                 (Move::Arm(fresh.clone()), arm, false),
                 (
                     Move::Ask(Some(ask.clone())),
-                    Dock {
+                    DockState {
                         action: asked,
                         ..filled.clone()
                     },
@@ -2427,7 +2255,7 @@ mod tests {
                 ),
                 (
                     Move::Ask(None),
-                    Dock {
+                    DockState {
                         action: cancelled,
                         ..filled.clone()
                     },
@@ -2435,7 +2263,7 @@ mod tests {
                 ),
                 (
                     Move::Show,
-                    Dock {
+                    DockState {
                         action: opened,
                         ..filled.clone()
                     },
@@ -2443,18 +2271,388 @@ mod tests {
                 ),
                 (Move::Disarm, idle, false),
                 (Move::Finish, finish, false),
-                (Move::Turn, Dock::default(), false),
+                (Move::Turn, DockState::default(), false),
             ] {
-                let mut dock = Dock {
+                let mut dock = Dock::seeded(DockState {
                     action: start.clone(),
                     ..filled.clone()
-                };
+                });
                 let returned = dock.step(change);
                 assert_eq!(
-                    (dock, returned),
-                    (expected, result),
+                    (&*dock, returned),
+                    (&expected, result),
                     "dock moves from state {start:?}"
                 );
+            }
+
+            // Check the whole dock after each move. Keep a refusal and an offer in
+            // the fixture so that clearing either one by mistake is visible.
+            for source in [
+                AmountSource::Typed,
+                AmountSource::Action,
+                AmountSource::Copied,
+            ] {
+                for save_roll in [false, true] {
+                    let action = |inspired, damage, kinds: Vec<(i64, Option<String>)>| {
+                        let a = Armed {
+                            inspired,
+                            damage,
+                            kinds,
+                            ..actor.clone()
+                        };
+                        match start {
+                            Action::Idle => Action::Idle,
+                            Action::Armed(_) => Action::Armed(a),
+                            Action::Question(_, _, Menu::Pending) => {
+                                Action::Question(a, question(), Menu::Pending)
+                            }
+                            Action::Question(_, _, Menu::Shown) => {
+                                Action::Question(a, question(), Menu::Shown)
+                            }
+                        }
+                    };
+                    let mut kept = filled.reroll.clone().unwrap();
+                    kept.save = save_roll.then(|| (actor.clone(), vec![1]));
+                    let before = DockState {
+                        action: action(true, Some(9), vec![]),
+                        amount_source: source,
+                        reroll: Some(kept.clone()),
+                        ..filled.clone()
+                    };
+                    let active = !matches!(start, Action::Idle);
+                    let rolled = source == AmountSource::Action;
+                    let typed = source == AmountSource::Typed;
+                    let copied = source == AmountSource::Copied;
+                    let empty = String::new();
+                    let clear = DockState {
+                        amount: empty.clone(),
+                        ..before.clone()
+                    };
+                    let no_offer = DockState {
+                        hit_offer: None,
+                        ..before.clone()
+                    };
+                    let accepted = DockState {
+                        amount_refused: None,
+                        ..before.clone()
+                    };
+                    let applied = DockState {
+                        amount_refused: None,
+                        ..clear.clone()
+                    };
+                    let no_roll = DockState {
+                        reroll: None,
+                        ..before.clone()
+                    };
+                    let mut taken = None;
+                    let mut number = String::new();
+                    let mut reroll = None;
+                    let check = |name: &str, change: Move<'_>, expected: DockState| {
+                        let mut dock = Dock::seeded(before.clone());
+                        let shown = dock.step(change);
+                        assert_eq!(
+                            (&*dock, shown),
+                            (&expected, false),
+                            "dock fields after {name} from {start:?}, {source:?}, save roll {save_roll}"
+                        );
+                    };
+
+                    let after_question = if active {
+                        Action::Armed(Armed {
+                            inspired: true,
+                            damage: Some(9),
+                            ..actor.clone()
+                        })
+                    } else {
+                        Action::Idle
+                    };
+                    check(
+                        "take question",
+                        Move::TakeQuestion(&mut taken),
+                        DockState {
+                            action: after_question,
+                            ..before.clone()
+                        },
+                    );
+                    check("take amount", Move::TakeAmount(&mut number), clear.clone());
+                    check(
+                        "take reroll",
+                        Move::TakeReroll(&mut reroll),
+                        no_roll.clone(),
+                    );
+                    assert_eq!(
+                        (taken, number, reroll),
+                        (
+                            matches!(start, Action::Question(..)).then(question),
+                            "9".to_owned(),
+                            Some(kept.clone())
+                        ),
+                        "dock hands back the question, words and roll"
+                    );
+
+                    check("same words", Move::Edit("9".into()), before.clone());
+                    check(
+                        "edit",
+                        Move::Edit("5".into()),
+                        DockState {
+                            amount: "5".into(),
+                            amount_source: AmountSource::Typed,
+                            amount_refused: None,
+                            ..no_offer.clone()
+                        },
+                    );
+                    check("clear", Move::ClearAmount, clear.clone());
+                    check(
+                        "refuse",
+                        Move::Refuse("Wait".into()),
+                        DockState {
+                            amount_refused: Some(("9".into(), "Wait".into())),
+                            ..before.clone()
+                        },
+                    );
+                    check("applied", Move::Applied, applied.clone());
+                    check(
+                        "targets",
+                        Move::TargetsChanged { lookup_open: false },
+                        if typed {
+                            accepted.clone()
+                        } else {
+                            applied.clone()
+                        },
+                    );
+                    check(
+                        "lookup",
+                        Move::TargetsChanged { lookup_open: true },
+                        applied.clone(),
+                    );
+                    check(
+                        "copy",
+                        Move::Copy(5),
+                        DockState {
+                            amount: "5".into(),
+                            amount_source: AmountSource::Copied,
+                            ..no_offer.clone()
+                        },
+                    );
+                    check(
+                        "forget copy",
+                        Move::ForgetCopy,
+                        if copied {
+                            DockState {
+                                amount_source: AmountSource::Action,
+                                ..clear.clone()
+                            }
+                        } else {
+                            before.clone()
+                        },
+                    );
+                    let offer = HitOffer {
+                        key: "Scout".into(),
+                        damage: 5,
+                    };
+                    check(
+                        "offer",
+                        Move::Offer(offer.clone()),
+                        DockState {
+                            hit_offer: Some(offer),
+                            ..clear.clone()
+                        },
+                    );
+                    check("withdraw", Move::Withdraw, no_offer.clone());
+                    let damage = DockState {
+                        amount: "5".into(),
+                        amount_source: AmountSource::Action,
+                        ..no_offer.clone()
+                    };
+                    check("take offer", Move::TakeOffer(5), damage.clone());
+                    check(
+                        "defended",
+                        Move::Defended(5),
+                        DockState {
+                            amount_refused: None,
+                            ..damage
+                        },
+                    );
+                    check(
+                        "aim",
+                        Move::Aim,
+                        DockState {
+                            amount_source: AmountSource::Action,
+                            hit_offer: None,
+                            ..applied
+                        },
+                    );
+                    check(
+                        "amount",
+                        Move::Amount("5".into()),
+                        DockState {
+                            amount: "5".into(),
+                            ..before.clone()
+                        },
+                    );
+                    check(
+                        "badge",
+                        Move::Badge(1, "Hit".to_owned().into()),
+                        DockState {
+                            badges: BTreeMap::from([(1, "Hit".to_owned().into())]),
+                            ..before.clone()
+                        },
+                    );
+                    check("end reroll", Move::KeepReroll(&mut None), no_roll.clone());
+                    kept.shown = 1;
+                    check(
+                        "keep reroll",
+                        Move::KeepReroll(&mut Some(kept.clone())),
+                        DockState {
+                            reroll: Some(kept),
+                            ..before.clone()
+                        },
+                    );
+                    check(
+                        "spent",
+                        Move::SpentInspiration,
+                        DockState {
+                            action: action(false, Some(9), vec![]),
+                            ..before.clone()
+                        },
+                    );
+                    check("first target", Move::FirstTarget, accepted);
+                    check(
+                        "remove target",
+                        Move::RemoveTarget(1),
+                        DockState {
+                            badges: BTreeMap::new(),
+                            saves: BTreeMap::new(),
+                            ..no_offer
+                        },
+                    );
+                    let targets = if save_roll {
+                        no_roll.clone()
+                    } else {
+                        before.clone()
+                    };
+                    check(
+                        "save targets",
+                        Move::SaveTargets { conditional: None },
+                        targets.clone(),
+                    );
+                    let lost_damage = DockState {
+                        action: action(true, None, vec![]),
+                        amount: if active && rolled { empty } else { "9".into() },
+                        ..targets
+                    };
+                    check(
+                        "conditional",
+                        Move::SaveTargets {
+                            conditional: Some(&[1]),
+                        },
+                        DockState {
+                            badges: if active {
+                                BTreeMap::new()
+                            } else {
+                                before.badges.clone()
+                            },
+                            ..lost_damage.clone()
+                        },
+                    );
+                    check(
+                        "leave save",
+                        Move::LeaveSave,
+                        DockState {
+                            saves: if active {
+                                BTreeMap::new()
+                            } else {
+                                before.saves.clone()
+                            },
+                            ..lost_damage
+                        },
+                    );
+                    check(
+                        "save",
+                        Move::Save(1, 3),
+                        DockState {
+                            saves: BTreeMap::from([(1, 3)]),
+                            ..before.clone()
+                        },
+                    );
+                    check(
+                        "no damage",
+                        Move::NoDamage(&[1]),
+                        DockState {
+                            badges: BTreeMap::from([(
+                                1,
+                                "No damage · see the text".to_owned().into(),
+                            )]),
+                            action: action(true, None, vec![]),
+                            reroll: None,
+                            ..clear.clone()
+                        },
+                    );
+                    let kinds = vec![(5, Some("Fire".into()))];
+                    check(
+                        "save damage",
+                        Move::SaveDamage {
+                            targets: &[1],
+                            total: 5,
+                            kinds: &kinds,
+                        },
+                        DockState {
+                            action: action(true, Some(5), kinds.clone()),
+                            amount_source: AmountSource::Action,
+                            badges: BTreeMap::new(),
+                            ..before.clone()
+                        },
+                    );
+                    check(
+                        "lone half",
+                        Move::LoneHalf,
+                        DockState {
+                            amount_source: AmountSource::Action,
+                            ..before.clone()
+                        },
+                    );
+                    let saves = BTreeMap::from([(2, 16)]);
+                    let badges = BTreeMap::from([(2, "Miss".to_owned().into())]);
+                    check(
+                        "resume",
+                        Move::Resume {
+                            armed: fresh.clone(),
+                            saves: saves.clone(),
+                            badges: badges.clone(),
+                            amount: "5".into(),
+                            source: AmountSource::Action,
+                        },
+                        DockState {
+                            action: Action::Armed(fresh.clone()),
+                            saves,
+                            badges,
+                            amount: "5".into(),
+                            amount_source: AmountSource::Action,
+                            hit_offer: None,
+                            ..no_roll.clone()
+                        },
+                    );
+                    check("prune none", Move::Prune(3), before.clone());
+                    check("prune shown", Move::Prune(2), no_roll.clone());
+                    check(
+                        "prune all",
+                        Move::Prune(1),
+                        DockState {
+                            saves: BTreeMap::new(),
+                            badges: BTreeMap::new(),
+                            ..no_roll
+                        },
+                    );
+                    check(
+                        "sync",
+                        Move::ReviewSync,
+                        DockState {
+                            saves: BTreeMap::new(),
+                            reroll: None,
+                            ..clear
+                        },
+                    );
+                }
             }
         }
     }
@@ -2707,7 +2905,7 @@ mod tests {
         let die = run.dock.reroll.as_ref().unwrap().outcome.dice()[0].1;
         // A target taken away: the roll was for both, so no row offers it now. Making it a
         // target again does not bring the roll back, by the menu or by the choice itself.
-        let kept = run.dock.reroll.clone();
+        let mut kept = run.dock.reroll.clone();
         run.target(others[0], None);
         assert!(!offers_reroll(&run, others[0]) && !offers_reroll(&run, others[1]));
         run.target(others[0], None);
@@ -2718,7 +2916,7 @@ mod tests {
         assert_eq!(run.fight.state.log.len(), lines, "nothing rolls");
         assert!(run.has_inspiration(actor), "nothing was spent");
         // Stop, then select the caster: a reroll must not put the damage on the caster.
-        run.dock.reroll = kept;
+        run.dock.step(Move::KeepReroll(&mut kept));
         run.disarm();
         run.select(actor);
         assert!(!offers_reroll(&run, others[1]));
@@ -2790,7 +2988,7 @@ mod tests {
         );
         // Applied damage is not put in Amount again by a later change of targets.
         run.apply(Command::Damage(others[0], 3)).unwrap();
-        run.dock.amount.clear();
+        run.dock.step(Move::ClearAmount);
         run.target(others[0], None);
         assert_eq!(run.dock.amount, "");
     }
@@ -2858,10 +3056,11 @@ mod tests {
         assert_eq!(run.dock.amount, "6");
         // An amount that the DM typed over the run's own stays through a change: the same
         // digits as the run's own too, which the DM cleared and typed again.
-        run.dock.amount_source = AmountSource::Typed;
+        run.dock.step(Move::ClearAmount);
+        run.edit_amount("6".into());
         run.target(others[0], None);
         assert_eq!(run.dock.amount, "6", "typed, so not made into 3");
-        run.dock.amount = "12".into();
+        run.dock.step(Move::Amount("12".into()));
         run.target(others[0], None);
         assert_eq!(run.dock.amount, "12");
         // A new roll of the damage takes the place of a typed amount.
@@ -3245,7 +3444,7 @@ mod tests {
         )));
         run.row_choice(target, RowChoice::Defended(10));
         assert_eq!(run.dock.amount, "10");
-        run.dock.amount = "20".into();
+        run.dock.step(Move::Amount("20".into()));
         assert!(
             run.armed().is_some(),
             "the action stays armed for the next attack"
@@ -3370,23 +3569,23 @@ mod tests {
         // iter-19-R2-2: a later step on a target is not the save's result. The save's
         // damage is spent, so no row shows save words for it, and the first result stays.
         run.page.selected = failed;
-        run.dock.amount = "4".into();
+        run.dock.step(Move::Amount("4".into()));
         assert_eq!(
             badges(&run),
             expected,
             "typing an amount keeps both results"
         );
         run.apply(Command::Damage(failed, 4)).unwrap();
-        run.dock.amount.clear();
+        run.dock.step(Move::ClearAmount);
         assert_eq!(
             badges(&run),
             expected,
             "a later damage step keeps the save results"
         );
         run.page.selected = actor;
-        run.dock.amount = "4".into();
+        run.dock.step(Move::Amount("4".into()));
         assert_eq!(run.row_badge(actor), None, "no save words on another row");
-        run.dock.amount.clear();
+        run.dock.step(Move::ClearAmount);
 
         run.undo();
         assert_eq!(badges(&run), expected);
@@ -4085,7 +4284,7 @@ mod tests {
         assert_eq!(run.row_badge(target).as_deref(), Some("Saved · 7 damage"));
         run.apply(run.amount_command(7, super::super::dock::Act::Damage))
             .unwrap();
-        run.dock.amount.clear();
+        run.dock.step(Move::ClearAmount);
         assert_eq!(run.row_badge(target).as_deref(), Some("Saved · 7 damage"));
         // A row outside the save's targets says nothing.
         let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
@@ -4158,7 +4357,7 @@ mod tests {
         run.take_hit_offer();
         assert_eq!((run.dock.amount.as_str(), run.hit_offer()), ("4", None));
         // The offer is its attack's: another act of the DM ends it.
-        run.dock.amount.clear();
+        run.dock.step(Move::ClearAmount);
         run.fight.state.random = Random::controlled([1, 1, 1]);
         run.target(target, None);
         assert!(run.hit_offer().is_some());
