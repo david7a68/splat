@@ -6852,9 +6852,14 @@ fn world_continuity() {
         shell.scroll_into_view("Answer questions (1)");
         shell.click("Answer questions (1)");
         shell.scroll_into_view(answer);
-        shell.expect_unclipped("Open: Who owns the light?");
+        let tick = shell.expect_unclipped("Open: Who owns the light?");
         assert!(
-            shell.shows_text("Who owns the light?"),
+            shell.texts().iter().any(|(text, bounds)| {
+                text == "Who owns the light?"
+                    && bounds.left() >= tick.right()
+                    && bounds.top() < tick.bottom()
+                    && bounds.bottom() > tick.top()
+            }),
             "the expanded note controls name even a single question"
         );
         shell.click(answer);
