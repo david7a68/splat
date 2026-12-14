@@ -1388,9 +1388,8 @@ fn encounter_run_setup() {
     assert_eq!(fight(&mut shell), renamed);
     shell.press("ctrl-shift-z");
     assert_eq!(
-        shell.read(
-            |root| serde_json::to_value(root.app.encounters.run().unwrap().state()).unwrap()
-        ),
+        shell
+            .read(|root| serde_json::to_value(root.app.encounters.run().unwrap().state()).unwrap()),
         fought,
         "a second Redo puts back the step after it"
     );
