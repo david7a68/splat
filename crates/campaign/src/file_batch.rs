@@ -56,10 +56,55 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub struct Change {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change<B = Option<Vec<u8>>, A = Option<Vec<u8>>> {
     pub path: PathBuf,
-    pub before: Option<Vec<u8>>,
-    pub after: Option<Vec<u8>>,
+    pub before: B,
+    pub after: A,
+}
+
+/// A whole file or its absence. Text edits keep their string type through Undo.
+pub trait FileBytes: sealed::Side + Clone {
+    fn bytes(&self) -> Option<&[u8]>;
+}
+
+mod sealed {
+    pub trait Side {}
+    impl Side for Option<Vec<u8>> {}
+    impl Side for Option<String> {}
+    impl Side for String {}
+}
+
+impl FileBytes for Option<Vec<u8>> {
+    fn bytes(&self) -> Option<&[u8]> {
+        self.as_deref()
+    }
+}
+
+impl FileBytes for String {
+    fn bytes(&self) -> Option<&[u8]> {
+        Some(self.as_bytes())
+    }
+}
+
+impl FileBytes for Option<String> {
+    fn bytes(&self) -> Option<&[u8]> {
+        self.as_deref().map(str::as_bytes)
+    }
+}
+
+impl<B: FileBytes, A: FileBytes> Change<B, A> {
+    fn inverse(&self) -> Change<A, B> {
+        Change {
+            path: self.path.clone(),
+            before: self.after.clone(),
+            after: self.before.clone(),
+        }
+    }
+
+    fn still_holds(&self) -> bool {
+        holds(&self.path, self.after.bytes().map(Seen::Bytes)).is_ok()
+    }
 }
 
 impl Change {
@@ -661,6 +706,150 @@ fn write_seen_into(
     }
 }
 
+/// The files of one completed act. The same changes guard the result on reload and
+/// its Undo at the press. A folder warning means the act did happen.
+///
+/// Only a completed write supplies a record. A proposed change cannot stand in for it.
+///
+/// ```
+/// use splat_campaign::file_batch::{Change, FileAct};
+/// fn save(change: Change) -> Result<FileAct, String> {
+///     FileAct::write(vec![change])
+/// }
+/// ```
+/// ```compile_fail
+/// use splat_campaign::file_batch::{Change, FileAct};
+/// fn save(change: Change) -> Result<FileAct, String> {
+///     Ok(FileAct { files: vec![change], warning: None })
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileAct<B = Option<Vec<u8>>, A = Option<Vec<u8>>> {
+    files: Vec<Change<B, A>>,
+    warning: Option<String>,
+}
+
+impl FileAct {
+    pub fn write(files: Vec<Change>) -> Result<Self, String> {
+        Self::write_with(files, |_, error, path| error.words(path))
+    }
+
+    /// A listing kept a fingerprint. Keep the actual bytes taken at the press.
+    pub fn delete_seen(path: &Path, seen: &Print) -> Result<Self, String> {
+        let removed = remove_seen(path, seen);
+        let (bytes, warning) = match removed {
+            Written::Done(file) => (file.into_undo(), None),
+            Written::Unsynced(file, error) => {
+                (file.into_undo(), Some(unsynced_words(path, &error)))
+            }
+            Written::Refused(error) => return Err(error.words(path)),
+            Written::NotRestored { kept, error } => {
+                return Err(not_restored_words(path, &kept, &error));
+            }
+        };
+        Ok(Self {
+            files: vec![Change {
+                path: path.into(),
+                before: Some(bytes),
+                after: None,
+            }],
+            warning,
+        })
+    }
+}
+
+impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
+    pub fn join(&mut self, other: Self) {
+        self.files.extend(other.files);
+        if let Some(words) = other.warning {
+            self.warning = Some(match self.warning.take() {
+                Some(first) => format!("{first} {words}"),
+                None => words,
+            });
+        }
+    }
+}
+
+impl<B: FileBytes> FileAct<B, String> {
+    /// A note editor needs the typed refusal to open its conflict choices.
+    pub fn save(
+        path: &Path,
+        before: B,
+        after: &str,
+        warning: fn(&io::Error) -> String,
+    ) -> Written<Self> {
+        let outcome = write(path, before.bytes(), after.as_bytes());
+        let words = match &outcome {
+            Written::Unsynced((), error) => Some(warning(error)),
+            _ => None,
+        };
+        outcome.map(|()| Self {
+            files: vec![Change {
+                path: path.into(),
+                before,
+                after: after.into(),
+            }],
+            warning: words,
+        })
+    }
+}
+
+impl FileAct<Option<String>, String> {
+    pub fn replacement(&self) -> Option<FileAct<String, String>> {
+        let [change] = self.files.as_slice() else {
+            return None;
+        };
+        Some(FileAct {
+            files: vec![Change {
+                path: change.path.clone(),
+                before: change.before.clone()?,
+                after: change.after.clone(),
+            }],
+            warning: self.warning.clone(),
+        })
+    }
+}
+
+impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
+    pub fn write_with(
+        files: Vec<Change<B, A>>,
+        words: impl Fn(usize, &Refusal, &Path) -> String,
+    ) -> Result<Self, String> {
+        let warning = apply_with(&files, words).done()?;
+        Ok(Self { files, warning })
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
+    }
+
+    pub fn files(&self) -> &[Change<B, A>] {
+        &self.files
+    }
+
+    pub fn changed_file(&self) -> Option<&Path> {
+        self.files
+            .iter()
+            .find(|file| !file.still_holds())
+            .map(|file| file.path.as_path())
+    }
+
+    pub fn undo(&self) -> Result<Option<String>, String> {
+        self.undo_with(|_, refusal, path| refusal.words(path))
+    }
+
+    pub fn undo_with(
+        &self,
+        mut words: impl FnMut(usize, &Refusal, &Path) -> String,
+    ) -> Result<Option<String>, String> {
+        let back: Vec<_> = self.files.iter().rev().map(Change::inverse).collect();
+        apply_with(&back, |i, refusal, path| {
+            words(back.len() - 1 - i, refusal, path)
+        })
+        .done()
+    }
+}
+
 /// What a batch did.
 #[must_use]
 #[derive(Debug)]
@@ -692,6 +881,13 @@ impl Applied {
 /// Writes every change, or none. A refusal rolls back only bytes this batch wrote, through the
 /// same conditional write.
 pub fn apply(changes: &[Change]) -> Applied {
+    apply_with(changes, |_, refusal, path| refusal.words(path))
+}
+
+fn apply_with<B: FileBytes, A: FileBytes>(
+    changes: &[Change<B, A>],
+    mut words: impl FnMut(usize, &Refusal, &Path) -> String,
+) -> Applied {
     let mut paths = std::collections::BTreeSet::new();
     let mut staged = Vec::new();
     for change in changes {
@@ -701,26 +897,26 @@ pub fn apply(changes: &[Change]) -> Applied {
                 shown(&change.path)
             ));
         }
-        let before = change.before.as_deref().map(Seen::Bytes);
+        let before = change.before.bytes().map(Seen::Bytes);
         // An early look: a file that already changed stops the batch before any write.
         match holds(&change.path, before)
-            .and_then(|()| stage(&change.path, before, change.after.as_deref()))
+            .and_then(|()| stage(&change.path, before, change.after.bytes()))
         {
             Ok(pending) => staged.push(pending),
-            Err(refusal) => return Applied::Refused(refusal.words(&change.path)),
+            Err(refusal) => return Applied::Refused(words(staged.len(), &refusal, &change.path)),
         }
     }
     for (index, pending) in staged.into_iter().enumerate() {
         let path = &changes[index].path;
         let (mut errors, mut repair) = match commit(pending) {
             Committed::Done(_) => continue,
-            Committed::Refused(refusal) => (vec![refusal.words(path)], false),
+            Committed::Refused(refusal) => (vec![words(index, &refusal, path)], false),
             Committed::NotRestored { kept, error } => {
                 (vec![not_restored_words(path, &kept, &error)], true)
             }
         };
         for written in changes[..index].iter().rev() {
-            let (expected, after) = (written.after.as_deref(), written.before.as_deref());
+            let (expected, after) = (written.after.bytes(), written.before.bytes());
             let words = match stage(&written.path, expected.map(Seen::Bytes), after).map(commit) {
                 Ok(Committed::Done(_)) => continue,
                 Err(refusal) | Ok(Committed::Refused(refusal)) => refusal.words(&written.path),

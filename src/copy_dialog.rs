@@ -348,12 +348,11 @@ impl CopyDialog {
                 if d.path != plan.root {
                     return Err("Destination folder changed. Review the copy again.".into());
                 }
-                let files = plan.files()?;
-                let (entry, usage) =
+                let ((entry, made), usage) =
                     catalogue
                         .whole
-                        .create(d.owner(), approval.used, campaigns, || plan.save())?;
-                Ok((d, entry, Made::notes(campaigns, files), usage))
+                        .create(d.owner(), approval.used, campaigns, || plan.save_with_undo())?;
+                Ok((d, entry, made.in_campaign(campaigns), usage))
             });
         let (destination, entry, mut made, usage) = match result {
             Ok(saved) => saved,
@@ -449,7 +448,7 @@ impl CopyDialog {
             Err(reason) => *error = reason,
             Ok((active, choice)) => {
                 self.made = Some((
-                    std::mem::take(notes).with_choice(choice),
+                    notes.clone().with_choice(choice),
                     saved.entry.name.clone(),
                     saved.destination.clone(),
                 ));

@@ -773,11 +773,7 @@ impl<F: NoteFile> FileDraft<F> {
     fn write_over(&mut self, expected: &Own, text: String, writer: Writer<F::Record>) {
         #[cfg(any(test, feature = "test-support"))]
         let written = match self.failing_write {
-            Some(code) => Err(Refusal::Io(splat_campaign::file_batch::Failed::new(
-                splat_campaign::file_batch::Act::Save,
-            )(
-                std::io::Error::from_raw_os_error(code)
-            ))),
+            Some(code) => Err(Refusal::failed(code)),
             None => write_guarded(self.root.as_deref(), &self.path, Some(&expected.0), &text),
         };
         #[cfg(not(any(test, feature = "test-support")))]
@@ -815,15 +811,12 @@ impl<F: NoteFile> FileDraft<F> {
             // Other bytes since: the DM sees them and chooses again (another note's bytes are
             // this note gone from its path).
             // (A file where the write expected none is the same: the DM sees its bytes.)
-            Err(Refusal::Changed | Refusal::Exists) => {
-                self.meet_file();
-            }
-            Err(Refusal::ReadOnly(reason)) => self.state = DraftState::Failed(reason.to_owned()),
-            Err(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
-                self.state = DraftState::Failed(refusal.not_saved().unwrap_or_default());
-            }
-            // The next write meets the file as it is now (`Changed`) and shows it.
-            Err(Refusal::NotRestored(words)) => self.state = DraftState::Failed(words),
+            Err(error) => match error.save_words() {
+                Some(words) => self.state = DraftState::Failed(words),
+                None => {
+                    self.meet_file();
+                }
+            },
         }
         // Not written: a recorded act's write waits with its exact bytes, as that act (not
         // after another note took the path: nothing of this note's waits then).
@@ -874,15 +867,15 @@ impl<F: NoteFile> FileDraft<F> {
     /// after a restart. A failed write leaves the draft and its history untouched.
     pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<Wrote, Refusal> {
         if self.unsaved_for_undo() || self.file_text() != Some(undo.written()) {
-            return Err(Refusal::Changed);
+            return Err(Refusal::Disk(crate::file_batch::Refusal::Changed));
         }
         let Read::Own(disk) = Self::check(
             &self.file,
             &self.path,
             self.owner,
-            Some(undo.replaced.clone()),
+            Some(undo.replaced().to_owned()),
         ) else {
-            return Err(Refusal::Changed);
+            return Err(Refusal::Disk(crate::file_batch::Refusal::Changed));
         };
         let wrote = undo.write_back(self.root.as_deref(), &self.path)?;
         self.writes += 1;
@@ -1008,7 +1001,7 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn last_write(&self) -> Option<&Wrote> {
         self.wrote
             .as_ref()
-            .filter(|wrote| Some(wrote.written.as_str()) == self.file_text())
+            .filter(|wrote| Some(wrote.written()) == self.file_text())
     }
 
     /// The one Undo of a write (`WriteUndo`), with this note's draft. It looks at the file, never
@@ -1021,14 +1014,14 @@ impl<F: NoteFile> FileDraft<F> {
     /// and says why in its state.
     pub fn undo_write(&mut self, undo: &WriteUndo) -> Result<ActUndo, UndoRefused> {
         let current = self.read_own().ok_or(UndoRefused::Missing)?;
-        if current.0 != undo.written {
+        if current.0 != undo.written() {
             return Err(UndoRefused::Changed);
         }
         if self.unsaved_for_undo() {
             return Err(UndoRefused::Unsaved);
         }
-        let (prefix, words) = self.file.split(&undo.replaced).map_or_else(
-            || (String::new(), undo.replaced.clone()),
+        let (prefix, words) = self.file.split(undo.replaced()).map_or_else(
+            || (String::new(), undo.replaced().to_owned()),
             |(head, words)| (head.to_owned(), words.to_owned()),
         );
         let back = self.body.act(|body| {
@@ -1037,7 +1030,7 @@ impl<F: NoteFile> FileDraft<F> {
         self.prefix = prefix;
         self.edited();
         // An act's Undo is a recorded act's write: a failed one waits with its exact bytes.
-        self.write_over(&current, undo.replaced.clone(), Writer::Act);
+        self.write_over(&current, undo.replaced().to_owned(), Writer::Act);
         Ok(back)
     }
 

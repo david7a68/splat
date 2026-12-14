@@ -154,20 +154,25 @@ impl Kept for Overwritten {
 /// until the Undo writes the old one back.
 pub(super) struct Separate {
     pub page: Page,
-    pub undo: crate::sessions::IdentityUndo,
+    pub undo: crate::sessions::WriteUndo,
 }
 
 impl Kept for Separate {
-    type Owner = Page;
-    const ENDS: Ends = Ends {
-        // A later separate-session act replaces it (`record`); no other act of the page ends it.
-        owner_changed: OwnerChanged::Stays,
-        // Its Undo reads the copy's file at the press, and says why when it cannot apply.
-        disk_changed: DiskChanged::Stays,
-        press: Press::Undo,
-    };
-    fn owner(&self) -> Page {
-        self.page.clone()
+    type Owner = FolderFile;
+    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
+    fn owner(&self) -> FolderFile {
+        FolderFile {
+            root: self.page.root.clone(),
+            path: self.undo.path().into(),
+        }
+    }
+}
+
+impl crate::design::results::FileResult for Separate {
+    type Before = String;
+    type After = String;
+    fn act(&self) -> &splat_campaign::file_batch::FileAct<String, String> {
+        self.undo.act()
     }
 }
 
@@ -187,31 +192,34 @@ pub(super) struct Moved {
     pub number: u32,
 }
 
-/// One campaign template, by its file: the object of a template's delete and its Undo. A delete
-/// of one template keeps the Undo of another; the scope is the session folder.
+/// One file in the session folder. Two copies in the same campaign keep separate results.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Template {
+pub(super) struct FolderFile {
     pub root: PathBuf,
     pub path: PathBuf,
 }
 
-result_scope!(Template, root: Path);
+result_scope!(FolderFile, root: Path);
 
-/// `Deleted “<template>”.` and `Undo delete`: the template's file, name and the exact words it
-/// held, which the Undo puts back at that same path.
 pub(super) struct DeletedTemplate {
-    pub template: Template,
+    pub template: FolderFile,
     pub name: String,
-    pub body: String,
+    pub act: splat_campaign::file_batch::FileAct,
 }
 
 impl Kept for DeletedTemplate {
-    type Owner = Template;
-    // The next action on the same template (a new file of that name, edited) ends it.
-    // Its Undo refuses an existing file at the path, and says why.
-    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> Template {
+    type Owner = FolderFile;
+    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
+    fn owner(&self) -> FolderFile {
         self.template.clone()
+    }
+}
+
+impl crate::design::results::FileResult for DeletedTemplate {
+    type Before = Option<Vec<u8>>;
+    type After = Option<Vec<u8>>;
+    fn act(&self) -> &splat_campaign::file_batch::FileAct {
+        &self.act
     }
 }
 

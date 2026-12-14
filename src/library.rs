@@ -61,10 +61,8 @@ struct SelectionUndo {
 struct DependencyUndo {
     root: PathBuf,
     path: String,
-    before: String,
-    after: String,
+    made: crate::content_workspace::Made,
     copied_path: String,
-    copied_text: String,
     /// The copied entry's name and the package's, for its result (`<entry> copied to <package>
     /// and linked.`) and its `Undo copy <entry>`. Each copy is one of the Library's kept
     /// results (`LibraryKept::push_copy`), owned by the file it linked and the path it copied
@@ -77,8 +75,7 @@ struct DependencyUndo {
 struct IdentityUndo {
     root: PathBuf,
     path: String,
-    before: String,
-    after: String,
+    write: splat_content_ui::file_act::WriteUndo,
 }
 
 /// The draft as parsed, with the revision of that parse: a new parse (new draft text) is a new
@@ -1190,31 +1187,8 @@ impl Library {
     /// with another action stays and blocks its Undo instead. Call this once per reload, not every
     /// frame: it reads the files.
     fn forget_changed_undos(&mut self) {
-        use crate::content_workspace::{CampaignDocument, holds};
-        self.kept.forget_manifest_if_changed();
-        // A file it made, or the campaign file it changed, changed since: its Undo ends.
-        self.kept.retain_made(|(made, ..)| made.check().is_ok());
-        // A file took a deleted entry's path since: its Undo ends.
-        self.kept
-            .retain_deleted(|(path, ..)| fs::symlink_metadata(path).is_err());
-        if self
-            .kept
-            .identities()
-            .is_some_and(|(edits, _)| !edits.on_disk())
-        {
-            let _ = self.kept.take_identities();
-        }
-        if self
-            .kept
-            .identity()
-            .is_some_and(|undo| !holds(&undo.root, &undo.path, &undo.after))
-        {
-            let _ = self.kept.take_identity();
-        }
-        self.kept.retain_copies(|undo| {
-            holds(&undo.root, &undo.path, &undo.after)
-                && holds(&undo.root, &undo.copied_path, &undo.copied_text)
-        });
+        use crate::content_workspace::CampaignDocument;
+        self.kept.sweep_files();
         // Its Undo checks the package choices only, so other campaign edits keep it. It ends
         // only when a read proves the choices differ: a campaign file that cannot be read now
         // keeps it, as its failed Undo does (note §4), so the DM can try again once it reads.
@@ -1334,37 +1308,12 @@ impl Library {
             "",
             &catalogue,
         )?;
-        let copied = plan.save()?;
-        let after =
-            crate::content_workspace::redirect_reference(&note.text, &source.entry, copied.id)?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a Library note, not a world note"
-        )]
-        let written = write_note(&package.path, &note.path, Some(&note.text), &after);
-        if let Err(error) = written {
-            // The copy goes only while it holds the words the plan wrote.
-            use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
-            let copy = package.path.join(&plan.relative);
-            return Err(
-                match remove_read(&copy, plan.text.as_bytes()).forget_own(OwnFile::RolledBack) {
-                    Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                        error
-                    }
-                    outcome => match outcome.words(&copy) {
-                        Some(more) => format!("{error} {more}"),
-                        None => error,
-                    },
-                },
-            );
-        }
+        let made = plan.save_linked(&source.entry, &note.path, &note.text)?;
         kept.push_copy(DependencyUndo {
             root: package.path.clone(),
             path: note.path.clone(),
-            before: note.text.to_string(),
-            after,
+            made,
             copied_path: plan.relative.clone(),
-            copied_text: plan.text.clone(),
             name: source.entry.name.clone(),
             package: package.name.clone(),
         });
@@ -1383,16 +1332,12 @@ impl Library {
         let before = note.text.to_string();
         let id = crate::hermetic::new_uuid();
         let after = crate::content_workspace::new_note_identity(&before, &note.path, id)?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a Library note, not a world note"
-        )]
-        let updated = write_note(&root, &note.path, Some(&before), &after)?;
+        let (updated, write) =
+            splat_content_ui::file_act::replace_entry(&root, &note.path, &before, &after)?;
         self.kept.set_identity(IdentityUndo {
             root: root.clone(),
             path: note.path.clone(),
-            before,
-            after: after.clone(),
+            write,
         });
         self.loaded.as_mut().unwrap().edit(index, |note| {
             note.entry = Some(updated);
@@ -1406,11 +1351,7 @@ impl Library {
 
     fn undo_new_identity(&mut self) -> Result<(), String> {
         let undo = self.kept.identity().ok_or("Nothing to undo.")?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a Library note, not a world note"
-        )]
-        write_note(&undo.root, &undo.path, Some(&undo.after), &undo.before)?;
+        undo.write.undo_entry(&undo.root, &undo.path)?;
         self.stale = true;
         self.content_changed.reload(Some(undo.root.clone()));
         if let Some(index) = self.selected() {
@@ -1418,10 +1359,11 @@ impl Library {
             let note = &loaded.notes[index];
             if note.path == undo.path && note.owner.root() == Some(undo.root.as_path()) {
                 loaded.edit(index, |note| {
-                    note.text = crate::design::memo::Revised::new(undo.before.clone().into());
+                    note.text =
+                        crate::design::memo::Revised::new(undo.write.replaced().to_owned().into());
                     note.entry = Entry::parse(&note.path, &note.text).ok();
                 });
-                let _ = self.draft.replace(&undo.before);
+                let _ = self.draft.replace(undo.write.replaced());
             }
         }
         let _ = self.kept.take_identity();
@@ -2703,12 +2645,8 @@ impl Library {
             Some(error) => Err(error.clone()),
             None => {
                 let baseline = (!file_gone).then_some(note.text.as_str());
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "a Library note, not a world note"
-                )]
-                let written = write_note(&root, &note.path, baseline, &self.draft);
-                written
+                splat_content_ui::file_act::save_entry(&root, &note.path, baseline, &self.draft)
+                    .map(|(entry, _)| entry)
             }
         };
         match result {
@@ -2868,7 +2806,7 @@ impl Library {
     /// (`file_batch::remove_seen`), and its result keeps the exact bytes it removed for Undo. Only
     /// an entry the campaign owns, with no unsaved draft, in a file and folder Splat may write.
     fn delete_entry(&mut self) {
-        use splat_campaign::file_batch::{Print, Written, remove_seen};
+        use splat_campaign::file_batch::{FileAct, Print};
         let Some(i) = self.selected() else {
             return;
         };
@@ -2893,15 +2831,17 @@ impl Library {
         let scope =
             crate::content_workspace::EntryScope::Campaign(campaign.id, campaign_path.clone());
         let file: FileId = (note.owner.key(), note.path.clone());
-        let outcome = remove_seen(&path, &Print::of(note.text.as_bytes()));
-        if let Some(error) = outcome.words(&path) {
-            self.error = Some(error.into());
-        }
-        if let Written::Done(removed) | Written::Unsynced(removed, _) = outcome {
-            self.kept
-                .set_deleted((path, removed.into_undo(), words, name, scope, file));
-            self.stale = true;
-            self.content_changed.reload(Some(campaign_path));
+        match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes())) {
+            Ok(act) => {
+                if let Some(words) = act.warning() {
+                    self.error = Some(words.to_owned().into());
+                }
+                self.kept
+                    .set_deleted((path, act, words, name, scope, file));
+                self.stale = true;
+                self.content_changed.reload(Some(campaign_path));
+            }
+            Err(words) => self.error = Some(words.into()),
         }
     }
 
@@ -2910,37 +2850,41 @@ impl Library {
     /// that can pass (a folder that refuses writes now) keeps the bytes for another try, and
     /// shows its own reason: nothing is read again, so no reload clears it.
     fn undo_delete(&mut self, at: usize, campaigns: &Campaigns) {
-        use splat_campaign::file_batch::{Refusal, Written, write};
-        let Some((path, bytes, _, _, scope, file)) = self.kept.deleted().get(at) else {
+        use splat_campaign::file_batch::Refusal;
+        let Some((path, act, _, _, scope, file)) = self.kept.deleted().get(at) else {
             return;
         };
         if !scope.current(campaigns) {
             return;
         }
         let (path, file) = (path.clone(), file.clone());
-        let outcome = write(&path, None, bytes);
-        let words = outcome.words(&path);
-        match outcome {
-            Written::Done(()) | Written::Unsynced(..) => {
+        let mut taken = false;
+        let result = act.undo_with(|_, refusal, path| match refusal {
+            Refusal::Exists | Refusal::Changed => {
+                taken = true;
+                format!(
+                    "{} is taken by another file now. Nothing was undone.",
+                    path.display()
+                )
+            }
+            _ => refusal.words(path),
+        });
+        let words = match result {
+            Ok(warning) => {
                 let _ = self.kept.take_deleted(at);
                 self.open_after_load = Some(file);
                 self.stale = true;
                 self.content_changed
                     .reload(path.parent().map(Path::to_path_buf));
+                warning
             }
-            Written::Refused(Refusal::Exists | Refusal::Changed) => {
-                let _ = self.kept.take_deleted(at);
-                self.error = Some(
-                    format!(
-                        "{} is taken by another file now. Nothing was undone.",
-                        path.display()
-                    )
-                    .into(),
-                );
-                return;
+            Err(words) => {
+                if taken {
+                    let _ = self.kept.take_deleted(at);
+                }
+                Some(words)
             }
-            Written::Refused(_) | Written::NotRestored { .. } => {}
-        }
+        };
         if let Some(words) = words {
             self.error = Some(words.into());
         }
@@ -2970,7 +2914,7 @@ impl Library {
         match result {
             Ok(choice) => {
                 self.kept.set_made((
-                    crate::content_workspace::Made::default().with_choice(choice),
+                    crate::content_workspace::Made::choice(choice),
                     crate::sentence!("{} is now chosen for this campaign.", entry.name),
                     PACKAGE_CHOICE_UNDO,
                 ));
@@ -5980,30 +5924,31 @@ mod tests {
         let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
         let path = module.path.join("Package.md");
         fs::remove_file(&path).unwrap();
-        let mut write = Some(ManifestWrite::write(&module).unwrap());
+        let mut kept = LibraryKept::default();
+        kept.set_manifest(ManifestWrite::write(&module).unwrap());
         // The reload just after the write keeps the result and its Undo.
-        ManifestWrite::forget_if_changed(&mut write);
-        assert!(write.as_ref().is_some_and(ManifestWrite::on_disk));
+        kept.sweep_files();
+        assert!(kept.manifest().is_some_and(ManifestWrite::on_disk));
         // The written file becomes a README: the result and its Undo go.
         let readme = "Notes on this adventure.\n";
         fs::write(&path, readme).unwrap();
-        ManifestWrite::forget_if_changed(&mut write);
-        assert!(write.is_none());
+        kept.sweep_files();
+        assert!(kept.manifest().is_none());
         assert_eq!(fs::read(&path).unwrap(), readme.as_bytes());
         // A deleted file also ends the result.
         fs::remove_file(&path).unwrap();
-        let mut write = Some(ManifestWrite::write(&module).unwrap());
+        kept.set_manifest(ManifestWrite::write(&module).unwrap());
         fs::remove_file(&path).unwrap();
-        ManifestWrite::forget_if_changed(&mut write);
-        assert!(write.is_none());
+        kept.sweep_files();
+        assert!(kept.manifest().is_none());
         // A replacement whose file changed back to the broken text also ends.
         let broken = "---\nsplat_kind: [\n---\n";
         fs::write(&path, broken).unwrap();
-        let mut write = Some(ManifestWrite::write(&module).unwrap());
-        assert!(write.as_ref().unwrap().replaced());
+        kept.set_manifest(ManifestWrite::write(&module).unwrap());
+        assert!(kept.manifest().unwrap().replaced());
         fs::write(&path, broken).unwrap();
-        ManifestWrite::forget_if_changed(&mut write);
-        assert!(write.is_none());
+        kept.sweep_files();
+        assert!(kept.manifest().is_none());
         assert_eq!(fs::read(&path).unwrap(), broken.as_bytes());
     }
 
@@ -6127,7 +6072,7 @@ mod tests {
         let write = campaigns
             .choose_in_campaign(campaign.id, module.id, None)
             .unwrap();
-        let undo = crate::content_workspace::Made::default().with_choice(write);
+        let undo = crate::content_workspace::Made::choice(write);
         let chosen = fs::read(&manifest).unwrap();
         assert_ne!(original, chosen);
         let atlas = campaigns

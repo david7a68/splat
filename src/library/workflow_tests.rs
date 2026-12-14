@@ -45,7 +45,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             .map(|&at| {
                 let before = fs::read_to_string(root.join(&paths[at])).unwrap();
                 let after = format!("{before}\n{tag}\n");
-                fs::write(root.join(&paths[at]), &after).unwrap();
                 (root.clone(), paths[at].clone(), before, after)
             })
             .collect();
@@ -107,8 +106,9 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     library.kept.set_identity(IdentityUndo {
         root: root.clone(),
         path: paths[1].clone(),
-        before: "before".into(),
-        after: text,
+        write: splat_content_ui::file_act::replace_entry(&root, &paths[1], &text, &text)
+            .unwrap()
+            .1,
     });
     library.forget_changed_undos();
     assert!(library.kept.identity().is_some() && library.kept.marks() == 1);
@@ -116,13 +116,22 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     assert!(library.kept.identity().is_none() && library.kept.marks() == 0);
 
     // `Undo copy`: the changed file is the copy.
+    let wrote = |at: usize| {
+        let file = root.join(&paths[at]);
+        let text = fs::read_to_string(&file).unwrap();
+        splat_content_ui::file_act::write_guarded(
+            Some(&root),
+            &file,
+            Some(&text),
+            &format!("{text}\ncopy\n"),
+        )
+        .unwrap()
+    };
     library.kept.push_copy(DependencyUndo {
         root: root.clone(),
         path: paths[0].clone(),
-        before: "before".into(),
-        after: fs::read_to_string(root.join(&paths[0])).unwrap(),
+        made: crate::content_workspace::Made::new(wrote(1)),
         copied_path: paths[1].clone(),
-        copied_text: fs::read_to_string(root.join(&paths[1])).unwrap(),
         name: "Copied".into(),
         package: "Package".into(),
     });
@@ -330,7 +339,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     // campaign: the app's own words first, checked, then the system's cause.
     let (_, usage) = crate::content_workspace::WholePackages::default()
         .create(OwnerKey::Package(original.id), true, campaigns, || {
-            Entry::parse("New.md", &note_text("New", "rule", None))
+            Entry::parse("New.md", &note_text("New", "rule", None)).map(|entry| (entry, ()))
         })
         .expect("the entry was created");
     let not_chosen = Library::entry_choice(usage).unwrap_err();

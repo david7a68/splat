@@ -4319,7 +4319,7 @@ impl Sessions {
         if draft.body.revision() != before {
             draft.edited();
             self.deleted_templates
-                .owner_changed(&super::kept::Template {
+                .owner_changed(&super::kept::FolderFile {
                     root: self.folder.clone().unwrap_or_default(),
                     path: draft.path.clone(),
                 });

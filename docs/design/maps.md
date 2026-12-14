@@ -1054,7 +1054,7 @@ it does not make the route unusable.
 - **The existing checks for a changed file and for Undo apply.** A map action uses the same
   guarded write as a World field (`Texts::write` in `src/world/texts.rs`). It reads the file again. When the file is not the
   text that the action started from, it writes nothing, and the DM chooses between the two versions.
-  `write_note` in `src/library.rs` also refuses to write when the file on disk is not that text. Each action
+  The guarded writer in `file_act` also refuses to write when the file on disk is not that text. Each action
   gives one `Change`, with the text before and the text after. Its Undo (`Change::undo`) writes the text
   before, and only when the file is still the text after. `fields::patch` refuses an edit that would change
   another World value.

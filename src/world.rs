@@ -49,7 +49,7 @@ use crate::{
         },
         reader as style,
     },
-    library::{note_path, write_note},
+    library::note_path,
     lookup::{ContentIndex, Item},
     markdown_view::{FILE_LINK, NOTE_LINK},
     persistence::Campaign,
@@ -2016,11 +2016,7 @@ fn create_at(
     if kind.is_none() {
         batch::create(&path, text.as_bytes()).map_err(&failed)?;
     } else {
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the first file of a new world note: no text draft can hold it yet"
-        )]
-        write_note(&campaign.path, &relative, None, &text)?;
+        crate::file_act::save_entry(&campaign.path, &relative, None, &text)?;
     }
     drop(failed);
     let id = if kind.is_none() {
@@ -7616,7 +7612,7 @@ mod tests {
         );
 
         // Lead re-check of b09391df3, Y1: a text is bound to its note in every disk read of its
-        // draft. The campaign folder's read-only state refuses its save, as `write_note` does.
+        // draft. The campaign folder's read-only state refuses its save, as `save_entry` does.
         let notes = [
             "Reed Bay",
             "Amber Hull",

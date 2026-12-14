@@ -1046,6 +1046,10 @@ result with Undo, an offer). A page whose kinds each hold one result keeps one m
 the data beside it behind one boundary that changes data and mark together (Encounters' `KeptResult`;
 Library's `LibraryKept`).
 
+- A whole-file action keeps the `FileAct` that the guarded write returns. It holds the files, their exact
+  bytes before and after, and any warning. Undo reverses the changes while those bytes match.
+  On reload, call `Results::sweep_files` for a `FileResult`, or `sweep_slot` or `sweep_marked` for data kept
+  beside marks. A result for part of a file checks its own part, so a change elsewhere can leave it in place.
 - `record` at the action issues its order, and the entry keeps it, so a draw cannot issue one. A new
   action of the same owner ends its earlier result. Each kind says what each end event does to it
   (`Ends`: the owner changed, the disk changed, its press). An Undo leaves the store only when it works.
@@ -3228,7 +3232,7 @@ the draft beside the file (`DraftComparison`, a scrollable comparison that grows
 comparison shows: when the file changed again since, nothing is written, the footer says `The file changed again.
 Nothing was written. Look at its words below, then choose.`, and the comparison shows the new bytes (the session
 note's Overwrite has the same guard, in the shared `note_draft::FileDraft`). Every write of a note's file goes through
-one guarded writer (`note_draft::write_guarded`): a read-only file keeps its bytes, and the text keeps its words with
+one guarded writer (`file_act::write_guarded`): a read-only file keeps its bytes, and the text keeps its words with
 `This file is read only. Make it writable, then Save again.`. Every World write names its note and writes only while
 the file is that note: a file at the path that holds another note is not this one (`<file> now holds another note.
 Nothing was written.`), also for recovered fields. A note that went comes back, at its path or another, and its waiting

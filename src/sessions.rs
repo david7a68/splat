@@ -29,7 +29,6 @@ pub enum NoteView {
 
 use crate::{
     content_workspace::{CampaignDocument, patch_fields},
-    library::write_note,
     persistence::Campaign,
 };
 use serde_yaml_ng::Value;
@@ -77,11 +76,7 @@ fn write_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
         &document.text,
         &[(FOLDER_FIELD, Some(Value::Mapping(map)))],
     )?;
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the index note of the session folder, not a world note"
-    )]
-    write_note(
+    splat_content_ui::file_act::save_entry(
         &campaign.path,
         &document.path,
         document.baseline.as_deref(),
@@ -94,13 +89,7 @@ use splat_campaign::file_batch;
 use splat_campaign::note::first_number;
 pub use splat_content_ui::session_notes::*;
 
-pub struct IdentityUndo {
-    path: PathBuf,
-    before: String,
-    after: String,
-}
-
-pub fn new_identity(path: &Path) -> Result<IdentityUndo, String> {
+pub fn new_identity(path: &Path) -> Result<WriteUndo, String> {
     let before = fs::read_to_string(path).map_err(|error| not_read(&error))?;
     let after = patch_fields(
         &before,
@@ -109,36 +98,7 @@ pub fn new_identity(path: &Path) -> Result<IdentityUndo, String> {
             Some(crate::hermetic::new_uuid().to_string().into()),
         )],
     )?;
-    // The one guarded writer: only while the file still holds what was read.
-    write_note_over(path, &before, &after).map_err(|refusal| {
-        refusal.unwrap_or_else(|| {
-            "This session changed on disk. Reload before trying again.".to_owned()
-        })
-    })?;
-    Ok(IdentityUndo {
-        path: path.into(),
-        before,
-        after,
-    })
-}
-
-impl IdentityUndo {
-    /// The copy's file name, which its result names.
-    pub fn file_name(&self) -> String {
-        self.path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    }
-
-    pub fn undo(&self) -> Result<(), String> {
-        write_note_over(&self.path, &self.after, &self.before).map_err(|refusal| {
-            refusal.unwrap_or_else(|| {
-                "This session changed on disk. Undo did not replace it.".to_owned()
-            })
-        })
-    }
+    splat_content_ui::file_act::replace_session(path, &before, &after)
 }
 
 pub(crate) fn remember_notes(folder: &Path, notes: &[Note]) -> Result<(), String> {
@@ -798,16 +758,7 @@ fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option
     use splat_content_ui::note_draft::write_guarded;
     write_guarded(None, path, Some(expected), text)
         .map(|_| ())
-        .map_err(write_refusal)
-}
-
-fn write_refusal(refusal: Refusal) -> Option<String> {
-    match refusal {
-        Refusal::Changed | Refusal::Exists => None,
-        Refusal::ReadOnly(reason) => Some(reason.to_owned()),
-        refusal @ (Refusal::Io(_) | Refusal::Unreadable(_)) => refusal.not_saved(),
-        Refusal::NotRestored(words) => Some(words),
-    }
+        .map_err(Refusal::save_words)
 }
 
 /// What a write says when the note changed on disk since Splat read it.
@@ -916,14 +867,18 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
 
 /// Puts a deleted template back at its own `path` with the exact words it had (an Undo). It
 /// never replaces a file: one there now keeps its words, and the Undo says why.
-pub fn restore_template(path: &Path, name: &str, body: &str) -> Result<(), String> {
-    match write_new_io(path, body) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(format!("A template named “{name}” already exists."))
-        }
-        Err(error) => Err(not_created(&error)),
+fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<(), String> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
+        return Err(not_created(&std::io::Error::from_raw_os_error(code)));
     }
+    act.undo_with(|_, refusal, _| {
+        refusal.error().map_or_else(
+            || format!("A template named “{name}” already exists."),
+            not_created,
+        )
+    })
+    .map(drop)
 }
 
 /// A deleted session's file that did not come back from the Trash (`file_batch::take_back`), in
@@ -2150,7 +2105,7 @@ impl Draft {
         Ok(Self::open_for(&self.path, self.core.owner())?.in_campaign(self.core.root.as_deref()))
     }
 
-    /// The campaign folder, whose read-only state refuses a save as `write_note`'s does.
+    /// The campaign folder, whose read-only state refuses a save as `save_entry`'s does.
     pub fn in_campaign(mut self, root: Option<&Path>) -> Self {
         self.core.root = root.map(Path::to_owned);
         self
@@ -2285,16 +2240,9 @@ impl Draft {
                     self.restored = restored;
                 }
             }
-            Err(refusal) => self.refuse_save_again(match refusal {
-                Refusal::ReadOnly(reason) => reason.to_owned(),
-                refusal @ (Refusal::Io(_) | Refusal::Unreadable(_)) => {
-                    refusal.not_saved().unwrap_or_default()
-                }
-                Refusal::NotRestored(words) => words,
-                Refusal::Changed | Refusal::Exists => {
-                    not_saved(&std::io::Error::from(std::io::ErrorKind::AlreadyExists))
-                }
-            }),
+            Err(refusal) => self.refuse_save_again(refusal.save_words().unwrap_or_else(|| {
+                not_saved(&std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+            })),
         }
     }
 

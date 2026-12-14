@@ -793,12 +793,7 @@ Trackers for this campaign. Renown is an example: rename it, change its actions 
 #[derive(Clone, Debug)]
 pub struct MadeRule {
     pub entry: Entry,
-    note: PathBuf,
-    note_text: String,
-    manifest: PathBuf,
-    /// `Campaign.md`'s bytes before, as read (none when there was no file).
-    manifest_before: Option<String>,
-    manifest_after: String,
+    pub(crate) act: crate::file_batch::FileAct,
 }
 
 impl MadeRule {
@@ -846,38 +841,16 @@ pub fn make_house_rule_note(campaign: &Campaign) -> Result<MadeRule, String> {
     let manifest_after =
         splat::content::formats::patch_model(&document.text, &[("splat_in_play", Some(in_play))])?;
     let manifest = note_path(&campaign.path, &document.path)?;
-    crate::file_batch::apply(&[
-        crate::file_batch::Change::text(note.clone(), None, Some(&note_text)),
+    let entry = Entry::parse(&format!("{name}.md"), &note_text)?;
+    let act = crate::file_batch::FileAct::write(vec![
+        crate::file_batch::Change::text(note, None, Some(&note_text)),
         crate::file_batch::Change::text(
-            manifest.clone(),
+            manifest,
             document.baseline.as_deref(),
             Some(&manifest_after),
         ),
-    ])
-    .done()?;
-    Ok(MadeRule {
-        entry: Entry::parse(&format!("{name}.md"), &note_text)?,
-        note,
-        note_text,
-        manifest,
-        manifest_before: document.baseline,
-        manifest_after,
-    })
-}
-
-/// The Undo of `make_house_rule_note`: the new note goes and `Campaign.md` gets its bytes back,
-/// both only while they hold the bytes Splat wrote; else nothing changes, and it says why.
-pub fn undo_made_rule(made: &MadeRule) -> Result<(), String> {
-    crate::file_batch::apply(&[
-        crate::file_batch::Change::text(made.note.clone(), Some(&made.note_text), None),
-        crate::file_batch::Change::text(
-            made.manifest.clone(),
-            Some(&made.manifest_after),
-            made.manifest_before.as_deref(),
-        ),
-    ])
-    .done()
-    .map(|_| ())
+    ])?;
+    Ok(MadeRule { entry, act })
 }
 
 /// The house rule notes a campaign can put in play: its own notes, and its packages' entries.

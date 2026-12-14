@@ -1788,18 +1788,15 @@ impl ByHand {
             if baseline.as_deref() == Some(text.as_str()) {
                 return Entry::parse(&path, &text).map(|entry| entry.id);
             }
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "a party member’s note, not a world note"
-            )]
-            let wrote = crate::library::write_note(&root, &path, baseline.as_deref(), &text);
+            let wrote =
+                splat_content_ui::file_act::save_entry(&root, &path, baseline.as_deref(), &text);
             match wrote {
                 Err(error) if error == crate::library::NOTE_CHANGED.as_str() => Err(match prompt {
                     Prompt::Changed(words) => words,
                     // The note changed after the folder read.
                     _ => format!("{path} changed. Check the note before discarding your edits."),
                 }),
-                other => other.map(|entry| entry.id),
+                other => other.map(|(entry, _)| entry.id),
             }
         });
         match written {

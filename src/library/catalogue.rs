@@ -3467,11 +3467,7 @@ pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module,
 fn write_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
     fs::create_dir(path).map_err(splat_content::file_fault::on_make_folder(path))?;
     let text = note_text(name.trim(), "package", Some(namespace));
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the Package.md of a new package, not a world note"
-    )]
-    let result = write_note(path, "Package.md", None, &text);
+    let result = crate::file_act::save_entry(path, "Package.md", None, &text);
     if let Err(error) = result {
         let _ = fs::remove_dir(path);
         return Err(error);
@@ -3515,7 +3511,7 @@ pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// What makes `write_note` refuse a note before it writes: the file is read only, or the
+/// What makes `save_entry` refuse a note before it writes: the file is read only, or the
 /// campaign folder is. Save's reason names it and says what to do (AL1, FL2, SL1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadOnly {
@@ -3550,51 +3546,6 @@ impl ReadOnly {
             }
         }
     }
-}
-
-pub fn write_note(
-    root: &Path,
-    relative: &str,
-    baseline: Option<&str>,
-    text: &str,
-) -> Result<Entry, String> {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the same write, its bytes dropped"
-    )]
-    write_note_bytes(root, relative, baseline, text).map(|(entry, _)| entry)
-}
-
-/// `write_note`, with what the guarded writer did: the one source of a World act's Undo.
-pub fn write_note_bytes(
-    root: &Path,
-    relative: &str,
-    baseline: Option<&str>,
-    text: &str,
-) -> Result<(Entry, crate::note_draft::Wrote), String> {
-    use crate::note_draft::{Refusal, write_guarded};
-    let entry = Entry::parse(relative, text)?;
-    let path = note_path(root, relative)?;
-    // The campaign folder's own read-only state names the folder the DM knows.
-    if let Some(read_only) = ReadOnly::of(root, &path) {
-        return Err(read_only.reason().into());
-    }
-    // The one guarded writer (`note_draft::write_guarded`): the system's words name no file;
-    // the DM reads which note and how to recover.
-    write_guarded(Some(root), &path, baseline, text)
-        .map_err(|refusal| match refusal {
-            Refusal::ReadOnly(reason) => reason.to_owned(),
-            Refusal::Changed => NOTE_CHANGED.as_str().to_owned(),
-            Refusal::Exists => {
-                "A note with this name already exists. Choose another name.".to_owned()
-            }
-            Refusal::Unreadable(error) => {
-                crate::world::file_fault::FileFault::read(relative, &error).message()
-            }
-            Refusal::Io(failed) => failed.fault(relative).message(),
-            Refusal::NotRestored(words) => words,
-        })
-        .map(|wrote| (entry, wrote))
 }
 
 /// A note that the folder reading reported a problem with. A file the system will not read keeps

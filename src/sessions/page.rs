@@ -1165,7 +1165,7 @@ struct TonightLinks {
 #[derive(Default)]
 pub struct Sessions {
     /// `<file> is now a separate session.` and its Undo.
-    separate: design::Results<kept::Page, kept::Separate>,
+    separate: design::Results<kept::FolderFile, kept::Separate>,
     /// The DM showed or hid the party bar. Otherwise it shows while a session is played.
     pub party_bar: Option<bool>,
     /// The party has members, and the bar does not show, so the header offers it.
@@ -1318,7 +1318,7 @@ pub struct Sessions {
     template_error: Option<String>,
     /// A deleted template's words, for its `Undo delete`.
     /// Each deleted template's result and Undo, by its file.
-    deleted_templates: design::Results<kept::Template, kept::DeletedTemplate>,
+    deleted_templates: design::Results<kept::FolderFile, kept::DeletedTemplate>,
     /// Each deleted session's result and Undo, by the session (`kept::DeletedSession`).
     deleted_sessions: design::Results<kept::OfSession, kept::DeletedSession>,
     /// Each note move's result and `Undo move`, by campaign and session, so a session's
@@ -2848,6 +2848,8 @@ impl Sessions {
         // the folder again, and a result whose folder is gone ends.
         self.end_folder_listing();
         self.folder_moves.disk_changed(|moved| moved.to.is_dir());
+        self.separate.sweep_files();
+        self.deleted_templates.sweep_files();
         let Some(folder) = &self.folder else {
             if !self.notes.is_empty() {
                 self.notes_revision += 1;
@@ -5149,7 +5151,7 @@ impl Sessions {
         let error = match results.undo_by(ticket, |result| {
             draft
                 .undo_overwrite(&result.write)
-                .map_err(super::write_refusal)
+                .map_err(super::Refusal::save_words)
         }) {
             Ok((_, wrote)) => {
                 self.overwrites.remove(&draft.path);
@@ -6117,7 +6119,7 @@ impl Sessions {
         let page = self.page();
         // A copy that claims this session arrives from the folder, so it sits in the bottom
         // banner; its result is here.
-        if let Some(shown) = self.separate.get(&page) {
+        for shown in self.separate.newest_first(&page.root) {
             messages.kept(shown.outcome(frame, |separate| {
                 let filename = separate.undo.file_name();
                 Said::new(crate::sentence!("{} is now a separate session.", filename))
@@ -6362,7 +6364,7 @@ impl Sessions {
         // It leaves the store only when the file is written again; else it stays, with its
         // Undo, beside the reason.
         match self.deleted_templates.undo_by(ticket, |deleted| {
-            super::restore_template(&deleted.template.path, &deleted.name, &deleted.body)
+            super::restore_template(&deleted.act, &deleted.name)
         }) {
             Ok((deleted, _)) => {
                 self.refresh();
@@ -6805,38 +6807,34 @@ impl Sessions {
             self.template_error = Some(super::not_deleted(path, &error));
             return;
         }
-        use splat_campaign::file_batch::{Refusal, Written};
-        match splat_campaign::file_batch::remove_read(path, read.as_bytes()) {
-            Written::Done(removed) | Written::Unsynced(removed, _) => {
+        use splat_campaign::file_batch::{Change, FileAct, Refusal};
+        let change = Change {
+            path: path.clone(),
+            before: Some(read.into_bytes()),
+            after: None,
+        };
+        match FileAct::write_with(vec![change], |_, refusal, file| match refusal {
+            Refusal::Changed | Refusal::Exists => {
+                format!("Not deleted. “{name}” changed on disk. Look at it again, then delete it.")
+            }
+            _ => super::not_deleted_by(file, refusal),
+        }) {
+            Ok(act) => {
                 if owns_draft {
                     self.template_draft = None;
+                    self.template = None;
                 }
-                // Its Undo keeps the exact bytes the removal took.
-                let body = String::from_utf8(removed.into_undo()).unwrap_or(read);
                 self.deleted_templates.record(kept::DeletedTemplate {
-                    template: kept::Template {
+                    template: kept::FolderFile {
                         root: self.page().root,
                         path: path.clone(),
                     },
                     name,
-                    body,
+                    act,
                 });
-                if owns_draft {
-                    self.template = None;
-                }
                 self.refresh();
             }
-            Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                self.template_error = Some(format!(
-                    "Not deleted. “{name}” changed on disk. Look at it again, then delete it."
-                ));
-            }
-            Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
-                self.template_error = Some(super::not_deleted_by(path, &refusal));
-            }
-            outcome @ Written::NotRestored { .. } => {
-                self.template_error = outcome.words(path);
-            }
+            Err(words) => self.template_error = Some(words),
         }
     }
 
@@ -7764,9 +7762,21 @@ mod tests {
         let here = sessions.page();
         sessions.open_campaign(None);
         // Another campaign shows none of it; the file keeps the new identity.
-        assert!(sessions.separate.get(&sessions.page()).is_none());
-        assert!(sessions.separate.get(&here).is_some());
-        assert_eq!(fs::read(path).unwrap(), after);
+        assert!(
+            sessions
+                .separate
+                .newest_first(&sessions.page().root)
+                .next()
+                .is_none()
+        );
+        assert!(sessions.separate.newest_first(&here.root).next().is_some());
+        assert_eq!(fs::read(&path).unwrap(), after);
+        fs::write(path, "Other words").unwrap();
+        sessions.refresh();
+        assert!(
+            sessions.separate.is_empty(),
+            "Refresh ends the separation after an outside edit"
+        );
     }
 
     #[test]

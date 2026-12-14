@@ -24,12 +24,6 @@ src/world/lines.rs fact-owner 1
 # is a GUI test process's cache folder in the temp folder (`gui/harness.rs`: made, swept; #1043).
 # The GUI tests also create two outputs under artifacts/screenshots/gpui, outside the
 # campaign. The harness streams each PNG and the layout probe writes captures.jsonl.
-# Texts::write: the one World write of a note with no draft. write_note is write_note_bytes with its
-# bytes dropped (one guarded write, its Undo record unused). Each allow of the Library writers'
-# ban stands on the one statement that calls them (#1028): `ContentEdits::apply_checked` and the
-# Library's `undo_dependency` each write and, on a fault, write back, so each has two.
-# `members::ByHand::save` writes a party member made by hand: one guarded write, new or over the
-# bytes it read.
 # `markdown_events::offset_events` is the one offset parse of Markdown: it corrects the start of a
 # tab-indented list item that pulldown-cmark puts on the line before.
 crates/campaign/src/file_batch.rs ban-allow 9
@@ -38,34 +32,27 @@ crates/campaign/src/file_batch/trash.rs ban-allow 3
 crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 3
 crates/content/src/markdown_events.rs ban-allow 1
-src/campaign_content.rs ban-allow 5
+src/campaign_content.rs ban-allow 4
 src/campaigns.rs ban-allow 2
 src/combat_sync.rs ban-allow 1
 src/content_ui/src/roster.rs ban-allow 1
 src/content_ui/src/session_notes.rs ban-allow 1
-src/content_workspace.rs ban-allow 6
 src/encounter_run/view.rs ban-allow 1
-src/encounters.rs ban-allow 4
-src/encounters/groups.rs ban-allow 1
+src/encounters.rs ban-allow 3
 src/gui/harness.rs ban-allow 3
 src/gui/kit/probe/layout.rs ban-allow 1
 src/hermetic.rs ban-allow 1
-src/library.rs ban-allow 5
-src/library/catalogue.rs ban-allow 3
-src/library/model.rs ban-allow 3
+src/library.rs ban-allow 1
+src/library/catalogue.rs ban-allow 1
 src/party.rs ban-allow 1
-src/party_support/members.rs ban-allow 1
 src/processing/settings.rs ban-allow 2
-src/sessions.rs ban-allow 1
 src/sessions/page.rs ban-allow 1
 src/sessions/plan.rs ban-allow 1
-src/test_support.rs ban-allow 1
 src/timeline/page.rs ban-allow 1
 src/trackers.rs ban-allow 2
 src/ui_state.rs ban-allow 2
-src/world.rs ban-allow 2
+src/world.rs ban-allow 1
 src/world/repair.rs ban-allow 1
-src/world/texts.rs ban-allow 1
 # Raw file writes by their spelling (`raw-write`, #1028): only the files of `file_batch` (its
 # swaps, moves, creations and the test builds' outside write; the owned list; the WAV lengths; the
 # system Trash: its new records, a record that a refused move takes back, its probe's own file) and

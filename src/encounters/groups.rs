@@ -10,7 +10,7 @@ use crate::{
     design::{self, Tone},
     difficulty::creature_xp,
     encounter_run::{FaultKind, GroupMember, MemberFault, RunGroup},
-    library::{note_path, write_note},
+    library::note_path,
     persistence::{Campaign, Module},
 };
 use serde::{Deserialize, Serialize};
@@ -1193,11 +1193,12 @@ impl GroupDraft {
         let path = note_path(&campaign.path, &self.path)?;
         let folder = path.parent().ok_or("Missing group folder")?;
         fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "an encounter or group note, not a world note"
-        )]
-        write_note(&campaign.path, &self.path, self.baseline.as_deref(), text)?;
+        splat_content_ui::file_act::save_entry(
+            &campaign.path,
+            &self.path,
+            self.baseline.as_deref(),
+            text,
+        )?;
         self.saved_text(text);
         Ok(())
     }

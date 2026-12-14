@@ -21,8 +21,9 @@
 //! `RwLock` can be changed through `&`, so a draw could record. The source scan
 //! `results_are_never_behind_interior_mutability` fails on such a store.
 //!
-//! Caller duties left: call the end events where they happen ([`Results::owner_changed`] after
-//! a saved edit of the owner, [`Results::disk_changed`] after a reload or a file event).
+//! Pages report owner changes and reloads. A whole-file result uses [`FileResult`]:
+//! [`Results::sweep_files`] owns its disk event and the byte check. A partial edit
+//! (one event in a book, for example) needs the owner's own check instead.
 //!
 //! # What does not compile
 //!
@@ -180,6 +181,7 @@ use super::components::ResultOrder;
 use super::memo::Revision;
 use super::outcome::Sentence;
 use crate::state_context::StateContext;
+use splat_campaign::file_batch::{FileAct, FileBytes};
 use std::time::Duration;
 
 mod projection;
@@ -258,6 +260,53 @@ pub trait Kept {
     /// update, before any projection of it is made or shown. `None`: it has no timer, and it is
     /// recorded with [`Results::record`].
     const LIFE: Option<Duration> = None;
+}
+
+/// A kept result that depends on every byte its act left on disk.
+/// The sweep requires a kind that checks the disk on reload.
+///
+///
+/// ```
+/// # use splat_design::ownership::{Ends, Kept, Owner, Results, FileResult};
+/// # use splat_campaign::file_batch::FileAct;
+/// # #[derive(Clone, PartialEq, Eq)] struct Note;
+/// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
+/// # struct Saved(FileAct);
+/// # impl Kept for Saved {
+/// #     type Owner = Note;
+///     const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
+/// #     fn owner(&self) -> Note { Note }
+/// # }
+/// # impl FileResult for Saved {
+/// #     type Before = Option<Vec<u8>>;
+/// #     type After = Option<Vec<u8>>;
+/// #     fn act(&self) -> &FileAct { &self.0 }
+/// # }
+/// Results::<Note, Saved>::new().sweep_files();
+/// ```
+///
+/// ```compile_fail
+/// # use splat_design::ownership::{Ends, Kept, Owner, Results, FileResult};
+/// # use splat_campaign::file_batch::FileAct;
+/// # #[derive(Clone, PartialEq, Eq)] struct Note;
+/// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
+/// # struct Saved(FileAct);
+/// # impl Kept for Saved {
+/// #     type Owner = Note;
+///     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
+/// #     fn owner(&self) -> Note { Note }
+/// # }
+/// # impl FileResult for Saved {
+/// #     type Before = Option<Vec<u8>>;
+/// #     type After = Option<Vec<u8>>;
+/// #     fn act(&self) -> &FileAct { &self.0 }
+/// # }
+/// Results::<Note, Saved>::new().sweep_files();
+/// ```
+pub trait FileResult: Kept {
+    type Before: FileBytes;
+    type After: FileBytes;
+    fn act(&self) -> &FileAct<Self::Before, Self::After>;
 }
 
 /// A kind of kept result that checks, at [`Results::reconcile`], the state its words and its
@@ -1005,6 +1054,54 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         self.changed_if_fewer(before);
     }
 
+    /// A mark and its side data must end together. Take the data here, before the
+    /// caller can show it without a mark.
+    pub fn sweep_slot<V, B: FileBytes, A: FileBytes>(
+        &mut self,
+        owner: &O,
+        slot: &mut Option<V>,
+        act: impl Fn(&V) -> &FileAct<B, A>,
+    ) {
+        if slot
+            .take_if(|value| act(value).changed_file().is_some())
+            .is_some()
+        {
+            self.owner_changed(owner);
+        }
+    }
+
+    /// Several marks in a single scope. Remove stale marks in one pass even if a
+    /// whole folder has gone away.
+    pub fn sweep_marked<V, B: FileBytes, A: FileBytes>(
+        &mut self,
+        values: &mut Vec<V>,
+        owner: impl Fn(&V) -> O,
+        act: impl Fn(&V) -> &FileAct<B, A>,
+    ) where
+        O: Owner<Scope = ()> + std::hash::Hash,
+    {
+        let mut ended = std::collections::HashSet::new();
+        values.retain(|value| {
+            let keep = act(value).changed_file().is_none();
+            if !keep {
+                ended.insert(owner(value));
+            }
+            keep
+        });
+        if !ended.is_empty() {
+            self.end_unreachable(|mark| !ended.contains(&mark.owner()));
+        }
+    }
+
+    /// A reload checks all whole-file results with the same guard as Undo.
+    pub fn sweep_files(&mut self)
+    where
+        T: FileResult,
+    {
+        const { assert!(matches!(T::ENDS.disk_changed, DiskChanged::Checked)) };
+        self.disk_changed(|result| result.act().changed_file().is_none());
+    }
+
     /// The files changed on disk (a reload, a file event). `holds` says whether a result still
     /// holds; it is asked only for a kind whose `disk_changed` is `Checked`.
     /// `holds` may change the result too, for what the read saw (a file that leaves its Undo).
@@ -1055,6 +1152,37 @@ pub(crate) type Staged = (&'static str, &'static str, &'static [(&'static str, u
 /// See [`Staged`]: the pattern, what to use instead, and the count of each file.
 #[cfg(test)]
 pub(crate) const STAGED: &[Staged] = &[
+    (
+        "fn write_note(",
+        "Save a content entry through file_act::save_entry. Only the fixture builder writes fixture notes.",
+        &[("src/fixtures.rs", 1)],
+    ),
+    (
+        "fn write_note_bytes(",
+        "Take the receipt returned by file_act::save_entry.",
+        &[],
+    ),
+    (
+        "fn apply_checked(",
+        "Use FileAct::write_with. The batch checks the files and rolls back.",
+        &[],
+    ),
+    (
+        "fn write_guarded(",
+        "The note writer belongs to file_act.",
+        &[("src/content_ui/src/file_act.rs", 1)],
+    ),
+    (
+        "FileAct::save(",
+        "Only file_act maps the typed note outcome.",
+        &[("src/content_ui/src/file_act.rs", 1)],
+    ),
+    (
+        "fn write_page_note(",
+        "Keep the result of file_act::save_entry.",
+        &[],
+    ),
+    ("fn undo_made_rule(", "Undo the completed FileAct.", &[]),
     (
         "Outcome::Refused(",
         "Answer a refused act with a typed `Refusal` on its entry (`Results::undo_or_refuse`): it names the thing, the cause and a next step, and ranks as an act (M1).",
@@ -1870,6 +1998,69 @@ mod tests {
         // `disk_changed: Ends` never asks.
         offers.disk_changed(|_| unreachable!("an `Ends` kind is not checked"));
         assert!(offers.is_empty());
+    }
+
+    #[test]
+    fn a_file_result_checks_its_bytes_at_the_press_and_on_reload() {
+        use splat_campaign::file_batch::{Change, FileAct};
+        use std::fs;
+
+        struct Saved(Note, FileAct);
+        impl Kept for Saved {
+            type Owner = Note;
+            const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
+            fn owner(&self) -> Note {
+                self.0.clone()
+            }
+        }
+        impl FileResult for Saved {
+            type Before = Option<Vec<u8>>;
+            type After = Option<Vec<u8>>;
+            fn act(&self) -> &FileAct {
+                &self.1
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("A.md");
+        let b = dir.path().join("B.md");
+        let old = "A\r\n";
+        let mut results = Results::new();
+        let write = |path: &std::path::Path, before, after| {
+            FileAct::write(vec![Change::text(path.into(), before, Some(after))]).unwrap()
+        };
+        write(&a, None, old);
+        let ticket = results.record_ticketed(Saved(A, write(&a, Some(old), "new")));
+        let other = results.record_ticketed(Saved(B, write(&b, None, "B")));
+        results.sweep_files();
+        results
+            .undo_by(ticket, |value| value.act().undo())
+            .ok()
+            .unwrap();
+        assert_eq!(
+            fs::read(&a).unwrap(),
+            old.as_bytes(),
+            "Undo restores exact line endings"
+        );
+        assert_eq!(
+            fs::read(&b).unwrap(),
+            b"B",
+            "Undo leaves the other file alone"
+        );
+
+        write(&b, Some("B"), "outside");
+        let refusal = results.undo_by(other, |value| value.act().undo());
+        assert!(
+            matches!(refusal, Err(ByTicket::Failed(words)) if words.contains("B.md")),
+            "Undo names the changed file"
+        );
+        results.sweep_files();
+        assert!(results.is_empty(), "Reload ends the changed result");
+        assert_eq!(
+            fs::read(&b).unwrap(),
+            b"outside",
+            "The outside words survive"
+        );
     }
 
     /// R11: `reconcile` revises each entry in place by itself: A's value changes, B's does not;
