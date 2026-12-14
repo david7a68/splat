@@ -26,7 +26,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let p = &run.state.participants[index];
+    let p = &run.state().participants[index];
     let definition = &p.definition;
     let mut column = kit::v_flex().gap(theme::XS).w_full();
     column = column.children(super::ended::card_loot(run, index, cx));
@@ -60,7 +60,7 @@ pub(super) fn render(
     };
     // A row's definition changes only with a step of the run (a new row, an Undo), and every
     // step gives the run a new revision: the text is kept by it.
-    let revision = run.revision.revision();
+    let revision = run.revision().revision();
     let shared = std::sync::Arc::clone(definition);
     let view = EntryView::new(
         ElementId::Name(format!("run-stat-block-{}", p.key).into()),
@@ -102,7 +102,7 @@ pub(super) fn render(
         );
         move |link, window, cx| open(link, window, cx)
     });
-    let view = if run.state.phase == crate::encounter_run::Phase::Running {
+    let view = if run.state().phase == crate::encounter_run::Phase::Running {
         column = column.pr(theme::XS);
         let shown = run.shown_row(index);
         let change = kit::on_edit(cx, move |root, press: &entry::combat::Change| {
@@ -112,7 +112,7 @@ pub(super) fn render(
             let Some(row) = shown.resolve(run) else {
                 return;
             };
-            let p = &run.state.participants[row];
+            let p = &run.state().participants[row];
             let Some(at) = p.conditions.iter().position(|c| c == &press.condition) else {
                 return;
             };

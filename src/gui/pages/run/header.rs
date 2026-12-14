@@ -249,7 +249,7 @@ fn sync_status(run: &Run, alert: &SyncAlert, cx: &mut Context<SplatRoot>) -> gpu
             kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond")
                 .plain()
                 .density(Density::Read)
-                .on_click(on_run(cx, |run| run.wants_sign_in = true)),
+                .on_click(on_run(cx, |run| run.page.wants_sign_in = true)),
         );
     }
     left
@@ -291,7 +291,7 @@ fn fit_turn(
 ) -> Fitted {
     let turn = px(scale.hp);
     let least = px((scale.name + f32::from(theme::HAIRLINE_WIDTH)).min(scale.hp));
-    let keys_work = !run.lookup_open;
+    let keys_work = !run.page.lookup_open;
     let next_width = |letter: bool| {
         measure::width(window, Type::Heading, "Next turn")
             + theme::M * 2.0
@@ -306,7 +306,7 @@ fn fit_turn(
         window,
         Type::Round,
         Some(turn),
-        &format!("Round {}", run.state.round.max(1)),
+        &format!("Round {}", run.state().round.max(1)),
     );
     let room =
         |letter: bool| width - next_width(letter) - GAP - round_width - GAP - theme::HAIRLINE_WIDTH;
@@ -330,7 +330,7 @@ fn fit_turn(
             .fold(px(0.0), Pixels::max);
         let allowance = measure::width_at(window, Type::Round, Some(turn), "Round ") + widest * 3.0;
         let room = room(true) + round_width - round_width.max(allowance);
-        run.state
+        run.state()
             .participants
             .iter()
             .all(|p| at(least, &p.shown_name()) <= room)
@@ -434,7 +434,7 @@ pub(super) fn add_to_fight(run: &Run, add_words: bool, cx: &mut Context<SplatRoo
     .name("Add to fight")
     .hint("Add an encounter group or a creature (Ctrl+G)")
     .density(Density::Read)
-    .selected(run.panel == Panel::Groups && !run.hide_panel)
+    .selected(run.page.panel == Panel::Groups && !run.page.hide_panel)
     .on_click(on_run(cx, |run| run.show_arrivals()))
 }
 
@@ -447,10 +447,10 @@ pub(super) fn live(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let nobody_present = run.state.nobody_present();
+    let nobody_present = run.state().nobody_present();
     let current = run
         .current()
-        .and_then(|at| run.state.participants.get(at))
+        .and_then(|at| run.state().participants.get(at))
         .map(crate::encounter_run::Participant::shown_name);
     let scale = theme::RUN_REGULAR;
     let turn_size = px(scale.stat);
@@ -460,12 +460,12 @@ pub(super) fn live(
         .text_size(turn_size)
         .line_height(turn_size * 1.25)
         .text_color(c.text)
-        .child(format!("Round {}", run.state.round));
+        .child(format!("Round {}", run.state().round));
     let add_words = f32::from(width) >= crate::design::turn_heading::ADD_WORDS_FROM;
     let fitted = current
         .as_ref()
         .map(|name| fit_turn(run, name, width, scale, window));
-    let letter = fitted.as_ref().is_none_or(|fitted| fitted.letter) && !run.lookup_open;
+    let letter = fitted.as_ref().is_none_or(|fitted| fitted.letter) && !run.page.lookup_open;
     let name = current.zip(fitted).map(|(name, fitted)| {
         let whole = format!("{name}\u{2019}s turn");
         let heading = div()
@@ -528,7 +528,7 @@ fn notice_line(
 ) -> impl IntoElement {
     let c = colors();
     let strip = run.strip();
-    let nobody_present = run.state.nobody_present();
+    let nobody_present = run.state().nobody_present();
     let alert = sync_alert(run, width, window);
     let mut left = kit::h_flex()
         .gap(theme::XS)
@@ -701,7 +701,7 @@ fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
 /// stays whole.
 fn notice_width(run: &Run, width: Pixels, window: &Window) -> (Pixels, bool) {
     let strip = run.strip();
-    let nobody_present = run.state.nobody_present();
+    let nobody_present = run.state().nobody_present();
     let alert = sync_alert(run, width, window);
     let needs_connection =
         strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
@@ -742,7 +742,7 @@ pub(super) fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, b
         .first()
         .filter(|words| words.contains('…') && label.starts_with("Undo: add effect "))
         .unwrap_or(&label);
-    let key = run.ended() || !run.lookup_open;
+    let key = run.ended() || !run.page.lookup_open;
     if undo_width(window, first, key) <= room {
         (first.clone(), key)
     } else if undo_width(window, first, false) <= room {
@@ -842,8 +842,8 @@ fn sheet_notice(summary: String, detail: String, cx: &mut Context<SplatRoot>) ->
                     .plain()
                     .density(Density::Read)
                     .on_click(on_run(cx, |run| {
-                        run.panel = Panel::Log;
-                        run.close_lookup = true;
+                        run.page.panel = Panel::Log;
+                        run.page.close_lookup = true;
                     })),
             )
             .action(
@@ -907,8 +907,8 @@ pub(super) fn undo(
         (Density::Read, key),
         super::on_run_plain(cx, |run| {
             run.undo();
-            if run.state.phase == crate::encounter_run::Phase::Setup {
-                run.return_focus = run.lookup_open;
+            if run.state().phase == crate::encounter_run::Phase::Setup {
+                run.page.return_focus = run.page.lookup_open;
             } else {
                 run.follow_with_keyboard();
             }

@@ -418,7 +418,7 @@ the timeline only when the DM adds it.
 A series of encounters with explicit elapsed time and rests, across which
 participants retain their HP, resources, inventory, and ongoing effects.
 
-**Encounter run**:
+**Encounter run** (fight):
 One playthrough or simulation of an encounter, with its own participants,
 current HP, spent resources, and active effects.
 

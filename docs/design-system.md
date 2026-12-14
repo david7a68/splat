@@ -4077,7 +4077,7 @@ Effect act on this participant. Return from the list or corrections to the same 
 or sheet scrolls between these controls and the dice. Keep a changed or missing snapshot notice visible.
 When Lookup or Notes takes the side column, keep the compact actions under the roster.
 Put the name, HP and Amount controls on one line and keep the second line. Omit Dice there.
-Keep a typed amount when targets change. Clear rolled damage on a change of targets, and start
+Keep a typed amount when targets change, including on Next turn. Clear rolled damage on a change of targets, and start
 a new number after a selection beside Lookup. Show the target count and what Enter does.
 Offer half marks for damage only. A refused step keeps the amount, targets and half marks.
 Allow the reason to wrap across the available width. Name the participant and limit for invalid HP.

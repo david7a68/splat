@@ -6,10 +6,10 @@ impl Run {
     /// The current turn's reminders, from the effects with a time: all of them whole, their
     /// count, and the whole words for the hover and the accessible name.
     pub fn turn_reminders(&self) -> Option<(String, String, String)> {
-        if self.state.phase != Phase::Running {
+        if self.fight.state.phase != Phase::Running {
             return None;
         }
-        let p = self.state.participants.get(self.current()?)?;
+        let p = self.fight.state.participants.get(self.current()?)?;
         let mut reminders: Vec<String> = p
             .conditions
             .iter()
@@ -17,7 +17,13 @@ impl Run {
             .collect();
         // A count that this turn moves on another participant, such as the caster's spell on
         // its target: `Ogre: Hold Person 3`.
-        for other in self.state.participants.iter().filter(|o| o.key != p.key) {
+        for other in self
+            .fight
+            .state
+            .participants
+            .iter()
+            .filter(|o| o.key != p.key)
+        {
             reminders.extend(
                 other
                     .conditions

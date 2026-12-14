@@ -30,16 +30,16 @@ pub(super) fn render(
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };
-    let outcome = run.state.phase.outcome_words();
+    let outcome = run.state().phase.outcome_words();
     let sync = panel::sync_block(run, cx);
-    let show_panel =
-        !run.hide_panel && (sync.is_some() || matches!(run.panel, Panel::Log | Panel::Encounter));
+    let show_panel = !run.page.hide_panel
+        && (sync.is_some() || matches!(run.page.panel, Panel::Log | Panel::Encounter));
     let rows_width = if !show_panel {
         room
     } else {
         room - side - theme::M
     };
-    let order = run.state.order.clone();
+    let order = run.state().order.clone();
     let plan = roster::plan_cached(
         &mut root.pages.run.final_plan_cache,
         run,
@@ -162,7 +162,7 @@ pub(super) fn render(
         ));
     let mut body = kit::flex_row().flex_1().min_h_0().child(left);
     if show_panel {
-        let id = format!("run-ended-{}-{:?}", run.id(), run.panel);
+        let id = format!("run-ended-{}-{:?}", run.id(), run.page.panel);
         let scroll = root.pages.run.panel_scroll(&id);
         let panel = ended_panel(&root.pages.run, run, side, sync, &scroll, cx).into_any_element();
         body = body.child(div().w(theme::M).flex_none()).child(
@@ -205,7 +205,9 @@ fn continue_fight(
         kit::Button::secondary("run-continue-fight", "Continue fight")
             .icon(icons::RUN)
             .density(Density::Glance)
-            .on_click(on_run(cx, |run| run.wants_unend = Some(Unend::Continue)))
+            .on_click(on_run(cx, |run| {
+                run.page.wants_unend = Some(Unend::Continue)
+            }))
             .into_any_element()
     })
 }
@@ -227,7 +229,7 @@ fn ended_undo(
         Density::Glance,
         super::on_run_plain(cx, |run| {
             run.undo();
-            run.return_focus = run.lookup_open;
+            run.page.return_focus = run.page.lookup_open;
         }),
     );
     Some(if key { undo } else { undo.fixed_width() })
@@ -245,14 +247,14 @@ fn ended_panel(
 ) -> impl IntoElement {
     let c = colors();
     let mut column = kit::v_flex().gap(theme::XS).children(sync);
-    if matches!(run.panel, Panel::Encounter | Panel::Log) {
-        column = column
-            .child(panel::heading(run.panel, cx))
-            .child(if run.panel == Panel::Log {
+    if matches!(run.page.panel, Panel::Encounter | Panel::Log) {
+        column = column.child(panel::heading(run.page.panel, cx)).child(
+            if run.page.panel == Panel::Log {
                 panel::log(page, run, cx)
             } else {
                 panel::prep(run, scroll, cx)
-            });
+            },
+        );
     }
     kit::target(
         kit::tabs::scope(kit::v_flex(), "run-panel-fight-tabs")
@@ -382,7 +384,7 @@ pub(super) fn card_loot(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let c = colors();
-    let p = &run.state.participants[index];
+    let p = &run.state().participants[index];
     let lines = p.loot_lines();
     if lines.is_empty() {
         return None;

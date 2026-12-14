@@ -1746,7 +1746,10 @@ impl Encounters {
             .is_some_and(|source| source == draft_id);
         let setup = own_open
             && self.run.as_ref().is_some_and(|run| {
-                matches!(run.state.phase, splat_campaign::encounter_run::Phase::Setup)
+                matches!(
+                    run.state().phase,
+                    splat_campaign::encounter_run::Phase::Setup
+                )
             });
         Some(EditorView {
             draft: draft_id,

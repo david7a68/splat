@@ -123,6 +123,7 @@ Moving the current participant takes effect after **Next turn**.
   heals 5, `-7` deals 7 and `=20` sets current HP to 20. A sum such as `3+4`
   deals its total. Ctrl+click adds or removes a target. You can type the
   amount before you choose the targets. A rolled amount stays with its original targets.
+  **Next turn** clears rolled damage and keeps an amount you typed.
   If a change fails, Splat keeps the amount and targets and says why.
   Use a row's half mark to round its damage down for a save.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
@@ -230,6 +231,7 @@ they join with the HP they had after the session's last fight or rest. A
 member who is in the fight as absent has **Mark present**.
 
 A tied arrival offers **Move before**. The current turn stays active.
+Splat saves the group before it appears in the fight, including when you add it from the DM screen.
 Undo removes a group as one step.
 
 ### Leave, pause or end a fight

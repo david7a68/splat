@@ -145,9 +145,11 @@ impl Act {
             Self::Damage => Command::Damage(index, amount),
             Self::Heal => Command::Heal(index, amount),
             Self::TempHp => Command::TempHp(index, amount),
-            Self::SetHp => {
-                Command::Health(index, Some(amount), run.state.participants[index].max_hp)
-            }
+            Self::SetHp => Command::Health(
+                index,
+                Some(amount),
+                run.fight.state.participants[index].max_hp,
+            ),
         }
     }
 }
@@ -158,27 +160,28 @@ impl Run {
     /// press their sign refuses, stay in Amount with the reason under them. Empty Amount
     /// does nothing.
     pub fn use_amount(&mut self, press: Press) {
-        if self.amount.trim().is_empty() {
+        if self.dock.amount.trim().is_empty() {
             return;
         }
-        match Amount::read(&self.amount).and_then(|amount| amount.act(press)) {
+        match Amount::read(&self.dock.amount).and_then(|amount| amount.act(press)) {
             Err(reason) => {
-                self.amount_refused = Some((self.amount.clone(), reason));
-                self.focus_amount = true;
+                self.dock.amount_refused = Some((self.dock.amount.clone(), reason));
+                self.page.focus_amount = true;
             }
             Ok(_) if self.targets().is_empty() => {
-                self.amount_refused = Some((self.amount.clone(), "Choose a target first.".into()));
-                self.focus_amount = true;
+                self.dock.amount_refused =
+                    Some((self.dock.amount.clone(), "Choose a target first.".into()));
+                self.page.focus_amount = true;
             }
             Ok((act, amount)) => {
                 let command = self.amount_command(amount, act);
                 if let Err(reason) = self.apply(command) {
-                    self.amount_refused = Some((self.amount.clone(), reason));
-                    self.focus_amount = true;
+                    self.dock.amount_refused = Some((self.dock.amount.clone(), reason));
+                    self.page.focus_amount = true;
                     return;
                 }
-                self.amount_refused = None;
-                self.amount.clear();
+                self.dock.amount_refused = None;
+                self.dock.amount.clear();
                 self.clear_targets();
                 self.follow_with_keyboard();
             }
@@ -187,35 +190,36 @@ impl Run {
 
     /// Why the words in Amount were refused, while Amount still holds them.
     pub fn amount_refusal(&self) -> Option<&str> {
-        self.amount_refused
+        self.dock
+            .amount_refused
             .as_ref()
-            .filter(|(words, _)| *words == self.amount)
+            .filter(|(words, _)| *words == self.dock.amount)
             .map(|(_, reason)| reason.as_str())
     }
 
     /// A number the DM typed can precede the choice of targets. A roll belongs to
     /// the targets it was made for. Beside Lookup a click starts a fresh number.
     pub(super) fn changed_targets(&mut self) {
-        self.amount_refused = None;
-        if self.lookup_open || self.amount_source != super::rolling::AmountSource::Typed {
-            self.amount.clear();
+        self.dock.amount_refused = None;
+        if self.page.lookup_open || self.dock.amount_source != super::rolling::AmountSource::Typed {
+            self.dock.amount.clear();
         }
     }
 
     /// Only the reference card and its compact version already show the armed
     /// action. The other panels need the full instruction beside Amount.
     pub fn target_hint(&self, panel: super::Panel) -> Option<String> {
-        let set = self.amount.trim_start().starts_with('=');
-        if self.also.is_empty() {
+        let set = self.dock.amount.trim_start().starts_with('=');
+        if self.page.also.is_empty() {
             return set.then(|| "Enter sets current HP.".to_owned());
         }
-        let count = self.also.len() + 1;
+        let count = self.page.also.len() + 1;
         Some(if set {
             format!("Enter sets current HP on {count} targets.")
-        } else if self.amount.trim_start().starts_with('+') {
+        } else if self.dock.amount.trim_start().starts_with('+') {
             format!("Enter heals {count} targets.")
         } else {
-            let share = if self.lookup_open {
+            let share = if self.page.lookup_open {
                 "Click a mark for half or full damage."
             } else {
                 "H halves one share."
@@ -252,7 +256,7 @@ impl Run {
         let StandaloneRoll::Card { key, roll } = self.standalone.as_ref()? else {
             return None;
         };
-        let actor = self.state.participants.get(self.panel_row())?;
+        let actor = self.fight.state.participants.get(self.panel_row())?;
         (&actor.key == key).then_some(roll)
     }
 }
@@ -316,17 +320,17 @@ mod tests {
     #[test]
     fn enter_on_amount_acts_on_every_target_or_keeps_the_words_with_a_reason() {
         let mut run = run();
-        let hp = |run: &super::Run, i: usize| run.state.participants[i].hp();
+        let hp = |run: &super::Run, i: usize| run.fight.state.participants[i].hp();
         let start = hp(&run, 0).unwrap();
-        run.state.participants[0].temporary_hp = 0;
-        run.selected = 0;
-        run.amount = "-5".into();
+        run.fight.state.participants[0].temporary_hp = 0;
+        run.page.selected = 0;
+        run.dock.amount = "-5".into();
         run.use_amount(Press::Enter);
         assert_eq!(hp(&run, 0), Some(start - 5));
-        assert_eq!(run.amount, "");
+        assert_eq!(run.dock.amount, "");
         // =8 sets HP on each target, as one step of Undo; the other row stays.
-        run.also.insert(1);
-        run.amount = "=8".into();
+        run.page.also.insert(1);
+        run.dock.amount = "=8".into();
         run.use_amount(Press::Enter);
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(8), Some(8)));
         assert_eq!(hp(&run, 2), Some(start));
@@ -334,16 +338,16 @@ mod tests {
         run.undo();
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(start - 5), Some(start)));
         // A refused press changes nothing and keeps the words; the reason lasts while they do.
-        let steps = run.history.len();
-        run.amount = "+3".into();
+        let steps = run.fight.history.len();
+        run.dock.amount = "+3".into();
         run.use_amount(Press::Damage);
-        assert_eq!(run.history.len(), steps);
-        assert_eq!(run.amount, "+3");
+        assert_eq!(run.fight.history.len(), steps);
+        assert_eq!(run.dock.amount, "+3");
         assert!(
             run.amount_refusal()
                 .is_some_and(|reason| reason.starts_with("+3 heals"))
         );
-        run.amount = "+".into();
+        run.dock.amount = "+".into();
         assert_eq!(run.amount_refusal(), None);
 
         // Select after typing, then include a target whose maximum refuses the edit.
@@ -351,31 +355,31 @@ mod tests {
         run.edit_amount("7".into());
         run.select(0);
         run.toggle_target(1);
-        assert_eq!(run.amount, "7");
+        assert_eq!(run.dock.amount, "7");
         run.toggle_key_row_half();
         assert!(run.takes_half(0));
         run.edit_amount("+5".into());
         assert_eq!(
-            run.target_hint(run.panel).as_deref(),
+            run.target_hint(run.page.panel).as_deref(),
             Some("Enter heals 2 targets.")
         );
         assert!(!run.can_toggle_half(0));
-        let blocked = run.state.participants[1].shown_name();
-        run.state.participants[1]
+        let blocked = run.fight.state.participants[1].shown_name();
+        run.fight.state.participants[1]
             .set_health(Some(8), Some(8))
             .unwrap();
         run.edit_amount("=9".into());
         assert_eq!(
-            run.target_hint(run.panel).as_deref(),
+            run.target_hint(run.page.panel).as_deref(),
             Some("Enter sets current HP on 2 targets.")
         );
         let targets = run.targets();
         assert_eq!(targets.len(), 2);
         run.use_amount(Press::Enter);
-        assert_eq!(run.amount, "=9");
+        assert_eq!(run.dock.amount, "=9");
         assert_eq!(run.targets(), targets);
-        assert!(run.halved.contains(&0));
-        assert_eq!(run.history.len(), steps);
+        assert!(run.page.halved.contains(&0));
+        assert_eq!(run.fight.history.len(), steps);
         assert_eq!(hp(&run, 0), Some(start - 5));
         assert_eq!(
             run.amount_refusal(),
@@ -383,20 +387,20 @@ mod tests {
         );
         run.toggle_target(1);
         assert_eq!(run.amount_refusal(), None);
-        assert_eq!(run.amount, "=9");
+        assert_eq!(run.dock.amount, "=9");
         run.use_amount(Press::Enter);
         assert_eq!(hp(&run, 0), Some(9));
-        assert!(run.amount.is_empty());
+        assert!(run.dock.amount.is_empty());
         run.offer_for_test(6);
         run.take_hit_offer();
         run.select(2);
         assert!(
-            run.amount.is_empty(),
+            run.dock.amount.is_empty(),
             "offered damage belonged to the first row"
         );
         run.edit_amount("5".into());
-        run.lookup_open = true;
+        run.page.lookup_open = true;
         run.select(1);
-        assert!(run.amount.is_empty(), "a new number beside Lookup");
+        assert!(run.dock.amount.is_empty(), "a new number beside Lookup");
     }
 }

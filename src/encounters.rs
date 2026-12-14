@@ -5113,7 +5113,7 @@ impl Encounters {
     }
     /// Reopen a saved run, to read it or go on with it.
     pub fn open_saved_run(&mut self, path: &std::path::Path, active: &Campaign) {
-        match splat_campaign::encounter_run::read_saved::<()>(path, active.id) {
+        match splat_campaign::encounter_run::read_saved(path, active.id) {
             Ok(saved)
                 if matches!(
                     saved.state.phase,
@@ -5174,7 +5174,7 @@ impl Encounters {
         if let Some(run) = &mut self.run
             && run.ended()
         {
-            run.wants_unend = Some(crate::encounter_run::Unend::Continue);
+            run.page.wants_unend = Some(crate::encounter_run::Unend::Continue);
         }
         self.set_history_read(None);
         self.go_to_run = true;
@@ -6495,7 +6495,7 @@ impl Encounters {
                 crate::encounter_run::SETUP_HEADING,
             ),
         )?;
-        run.state.sides = Sides::from_encounter(&fresh.setup.sides);
+        run.set_sides(Sides::from_encounter(&fresh.setup.sides));
         run.came_from(entry.id);
         run.set_inspiration(snapshot.saved_options.rules.inspiration());
         run.configure_storage(
@@ -8553,7 +8553,7 @@ mod tests {
             ..Default::default()
         };
         let mut run = editor.start_run(active, &[]).unwrap();
-        for index in 0..run.state.participants.len() {
+        for index in 0..run.state().participants.len() {
             run.apply(crate::encounter_run::Command::Initiative(index, Some(10)))
                 .unwrap();
         }
@@ -8646,7 +8646,10 @@ mod tests {
         let run = held.page.run.as_mut().unwrap();
         run.hurt_for_test(0, 1, "Prone");
         run.autosave();
-        assert!(run.disk_conflict, "the open run meets the synced file");
+        assert!(
+            run.has_disk_conflict(),
+            "the open run meets the synced file"
+        );
         run.save_as_new_run().unwrap();
         held.release();
         assert_ne!(
@@ -8671,7 +8674,7 @@ mod tests {
         let run = held.page.run.as_mut().unwrap();
         run.apply(Command::Damage(0, 1)).unwrap();
         run.autosave();
-        assert!(!run.disk_conflict, "the open run saved");
+        assert!(!run.has_disk_conflict(), "the open run saved");
         // The worker reads and lists the runs now, after the save.
         held.page.wait_for_load();
         held.page.gate_reads = false;
@@ -8918,7 +8921,7 @@ mod tests {
         run.hurt_for_test(0, 1, "Prone");
         run.autosave();
         assert!(
-            run.disk_conflict,
+            run.has_disk_conflict(),
             "the open run meets the other fight in its file"
         );
         run.keep_this_run().unwrap();
@@ -10576,7 +10579,7 @@ mod tests {
         draft.name = "Ambush".into();
         draft.save(&campaign, &[]).unwrap();
         let mut run = editor.start_run(&campaign, &[]).unwrap();
-        let first = &run.state.participants[0];
+        let first = &run.state().participants[0];
         assert_eq!(
             (
                 first.name.as_str(),
@@ -10591,7 +10594,7 @@ mod tests {
         // Finding 2 of the review of PR 1110: in and after the fight she is a party member, as a
         // linked copy is (`encounter_run::is_player`). Damage takes her to 7 HP.
         use crate::encounter_run::Command;
-        for index in 0..run.state.participants.len() {
+        for index in 0..run.state().participants.len() {
             let total = 20 - i64::try_from(index).unwrap();
             run.apply(Command::Initiative(index, Some(total))).unwrap();
         }
@@ -10640,7 +10643,7 @@ mod tests {
         let mut second = editor.start_run(&campaign, &[]).unwrap();
         assert_eq!(
             second
-                .state
+                .state()
                 .participants
                 .iter()
                 .find(|p| p.definition.id == ana)
@@ -10661,19 +10664,19 @@ mod tests {
             .apply(Command::Health(1, Some(13), Some(28)))
             .unwrap();
         second.switch_setup_session(Some(&rested));
-        assert_eq!(second.state.participants[0].hp(), Some(28));
-        assert_eq!(second.state.participants[1].hp(), Some(13));
+        assert_eq!(second.state().participants[0].hp(), Some(28));
+        assert_eq!(second.state().participants[1].hp(), Some(13));
         assert_eq!(second.undo_label(), "Undo: change starting HP");
         second.undo();
-        assert_eq!(second.state.participants[0].hp(), Some(7));
-        assert_eq!(second.state.participants[1].hp(), Some(13));
+        assert_eq!(second.state().participants[0].hp(), Some(7));
+        assert_eq!(second.state().participants[1].hp(), Some(13));
 
         let draft = editor.draft.as_mut().unwrap();
         draft.setup.roster[0].initial.insert("hp".into(), 7.into());
         draft.save(&campaign, &[]).unwrap();
         let mut fixed = editor.start_run(&campaign, &[]).unwrap();
         fixed.switch_setup_session(Some(&rested));
-        assert_eq!(fixed.state.participants[0].hp(), Some(7));
+        assert_eq!(fixed.state().participants[0].hp(), Some(7));
         assert_eq!(fixed.step_count(), 0);
     }
     /// X2, review 290: a typed reason with no name known still says what is not known.
@@ -11699,6 +11702,7 @@ mod tests {
         let answer = |editor: &mut Encounters, timeline: &mut crate::timeline::Book| {
             let run = editor.run_mut().unwrap();
             let act = run
+                .page
                 .wants_unend
                 .take()
                 .expect("Continue fight waits for the rule");
@@ -12018,16 +12022,16 @@ mod tests {
         let saved = Draft::open(dir.path(), &draft.path).unwrap();
         assert_eq!(saved.setup, draft.setup);
         let mut run = page.start_run(&campaign, &[]).unwrap();
-        assert_eq!(run.initiative, settings.rules.initiative);
-        assert_eq!(run.state.participants.len(), 2);
+        assert_eq!(run.initiative(), &settings.rules.initiative);
+        assert_eq!(run.state().participants.len(), 2);
         let keys = run.individual_roll_keys();
         assert_ne!(keys[0], keys[1]);
-        run.apply(Command::RollNpcs(run.initiative.grouping))
+        run.apply(Command::RollNpcs(run.initiative().grouping))
             .unwrap();
         run.apply(Command::Begin).unwrap();
         run.apply(Command::Damage(0, 7)).unwrap();
-        assert_eq!(run.state.participants[0].hp(), Some(13));
-        assert_eq!(run.state.participants[1].hp(), Some(20));
+        assert_eq!(run.state().participants[0].hp(), Some(13));
+        assert_eq!(run.state().participants[1].hp(), Some(20));
     }
 
     #[test]
@@ -12283,7 +12287,7 @@ mod tests {
             saved.downed.is_empty() && saved.standing.is_empty(),
             "no neutral award or unknown XP in session rewards"
         );
-        assert_eq!(run.state.participants[0].hp(), Some(0));
+        assert_eq!(run.state().participants[0].hp(), Some(0));
         let line = "XP 0 · no foe at 0 HP";
         assert_eq!(run.rewards().xp_words(), line);
         assert_eq!(saved.xp_line(), (line.to_owned(), 0, 0));

@@ -38,7 +38,7 @@ impl Host {
             }
             Host::Run(index) => {
                 if let Some(run) = root.app.encounters.run_mut()
-                    && let Some(sync) = run.syncs.get_mut(&index)
+                    && let Some(sync) = run.sync_editor(index)
                 {
                     act(sync);
                 }

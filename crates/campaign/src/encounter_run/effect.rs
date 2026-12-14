@@ -474,8 +474,8 @@ impl From<&str> for Condition {
 
 /// The DM's press on the effect at `at` of the participant at `index`: `Move::Spend`,
 /// `Move::Recharge` or `Move::Refill`, through `Effect::step`.
-pub fn press<C>(
-    state: &mut super::State<C>,
+pub fn press(
+    state: &mut super::State,
     index: usize,
     at: usize,
     to: Move<'_>,
@@ -501,11 +501,7 @@ pub fn press<C>(
 /// An edge of the turn of the participant at `whose`: every effect, on every participant,
 /// whose clock follows that turn moves (`Effect::step`). Splat removes nothing. An absent
 /// participant's turn moves nothing. Returns what moved, each with its Log line.
-pub fn turn<C>(
-    state: &mut super::State<C>,
-    edge: Edge,
-    whose: usize,
-) -> Result<Vec<Stepped>, String> {
+pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<Stepped>, String> {
     let Some(turn) = state.participants.get(whose).filter(|p| p.present) else {
         return Ok(Vec::new());
     };
@@ -537,12 +533,7 @@ pub fn turn<C>(
 /// rows on it have had their turn and the next row is below it. `Lair action at 20.` A row
 /// with no initiative stands at the end of the order, below every count, so each count is
 /// passed once a round.
-pub fn passed<C>(
-    state: &super::State<C>,
-    from: Option<i64>,
-    wrapped: bool,
-    to: usize,
-) -> Vec<String> {
+pub fn passed(state: &super::State, from: Option<i64>, wrapped: bool, to: usize) -> Vec<String> {
     let Some(to) = state.participants.get(to) else {
         return Vec::new();
     };

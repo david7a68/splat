@@ -30,7 +30,7 @@ pub fn find_run_typed(directory: &Path, campaign: Uuid, id: Uuid) -> Result<Path
     for file in RunFolderFault::read(directory).map_err(folder)? {
         let path = file.map_err(unreadable)?.path();
         if path.extension().is_some_and(|ext| ext == "json")
-            && read_saved::<()>(&path, campaign).is_ok_and(|run| run.id == id)
+            && read_saved(&path, campaign).is_ok_and(|run| run.id == id)
         {
             found.push(path);
         }

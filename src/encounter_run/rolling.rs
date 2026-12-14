@@ -16,8 +16,9 @@ use splat::execution::dice::Random;
 use std::collections::BTreeMap;
 
 /// Who last set Amount. A new roll replaces a copied result, never a manual edit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum AmountSource {
+    #[default]
     Action,
     Typed,
     Copied,
@@ -39,9 +40,8 @@ pub struct Armed {
 }
 
 /// A save as it stood when its damage step applied: the armed save with its damage rolled,
-/// each creature's save, the dock's targets and halves, and Amount. That step keeps it, so
-/// Undo of the step arms the save again with its results. Its owner is the state before the
-/// step: it ends when Undo takes it back, or when the step leaves Undo.
+/// each creature's save, the dock's targets and halves, and Amount. The page keys it by step id
+/// to resume the cast on Undo. It never enters a fight snapshot.
 #[derive(Clone, Debug)]
 pub struct Cast {
     armed: Armed,
@@ -229,7 +229,7 @@ pub struct ShownRow {
 
 impl ShownRow {
     pub fn resolve(self, run: &Run) -> Option<usize> {
-        (self.revision == run.revision.revision()).then_some(self.index)
+        (self.revision == run.fight.revision.revision()).then_some(self.index)
     }
 }
 
@@ -302,8 +302,6 @@ pub struct HitOffer {
 pub enum OfferMove {
     /// An attack short of the AC: offer its damage for this participant.
     Offer(HitOffer),
-    /// The armed action stopped.
-    Disarm,
     /// A target was added or taken back, a half changed, or another row was selected.
     Targets,
     /// The DM edited Amount.
@@ -314,39 +312,154 @@ pub enum OfferMove {
     Taken,
 }
 
+#[derive(Default)]
+pub(super) struct Dock {
+    action: Action,
+    pub(super) reroll: Option<Reroll>,
+    pub(super) saves: BTreeMap<usize, i64>,
+    pub(super) badges: BTreeMap<usize, Badge>,
+    pub(super) amount: String,
+    pub(super) amount_source: AmountSource,
+    pub(super) amount_refused: Option<(String, String)>,
+    hit_offer: Option<HitOffer>,
+}
+
+#[derive(Default)]
+enum Action {
+    #[default]
+    Idle,
+    Armed(Armed),
+    Question(Armed, Asking, Menu),
+}
+
+enum Menu {
+    Pending,
+    Shown,
+}
+
+pub(super) enum Move {
+    Arm(Armed),
+    Ask(Option<Asking>),
+    Show,
+    Disarm,
+    Finish,
+    Turn,
+}
+
+impl Dock {
+    fn armed_mut(&mut self) -> Option<&mut Armed> {
+        match &mut self.action {
+            Action::Idle => None,
+            Action::Armed(a) | Action::Question(a, ..) => Some(a),
+        }
+    }
+
+    fn take_question(&mut self) -> Option<Asking> {
+        let old = std::mem::take(&mut self.action);
+        if let Action::Question(a, q, _) = old {
+            self.action = Action::Armed(a);
+            Some(q)
+        } else {
+            self.action = old;
+            None
+        }
+    }
+
+    /// Only Show returns true, once per question.
+    pub(super) fn step(&mut self, change: Move) -> bool {
+        match change {
+            Move::Arm(a) => {
+                self.action = Action::Armed(a);
+                self.reroll = None;
+                self.saves.clear();
+                self.badges.clear();
+                self.hit_offer = None;
+            }
+            Move::Ask(question) => {
+                self.take_question();
+                if let Some(q) = question
+                    && let Action::Armed(a) = std::mem::take(&mut self.action)
+                {
+                    self.action = Action::Question(a, q, Menu::Pending);
+                }
+            }
+            Move::Show => {
+                if let Action::Question(_, _, menu @ Menu::Pending) = &mut self.action {
+                    *menu = Menu::Shown;
+                    return true;
+                }
+            }
+            Move::Disarm => {
+                self.action = Action::Idle;
+                self.hit_offer = None;
+            }
+            Move::Finish | Move::Turn => {
+                // Results stay on the rows after Apply. Only typed words can follow a new turn.
+                let mut next = Self::default();
+                if matches!(change, Move::Finish) {
+                    next.badges = std::mem::take(&mut self.badges);
+                } else if self.amount_source == AmountSource::Typed {
+                    next.amount = std::mem::take(&mut self.amount);
+                    next.amount_source = AmountSource::Typed;
+                }
+                *self = next;
+            }
+        }
+        false
+    }
+}
+
 impl Run {
-    /// The one function that changes the hit offer.
-    pub fn move_offer(&mut self, to: OfferMove) {
-        self.hit_offer = match to {
+    pub fn amount(&self) -> &str {
+        &self.dock.amount
+    }
+    pub fn take_amount(&mut self) -> String {
+        std::mem::take(&mut self.dock.amount)
+    }
+    pub fn armed(&self) -> Option<&Armed> {
+        match &self.dock.action {
+            Action::Idle => None,
+            Action::Armed(a) | Action::Question(a, ..) => Some(a),
+        }
+    }
+    pub fn asking(&self) -> Option<&Asking> {
+        match &self.dock.action {
+            Action::Question(_, q, _) => Some(q),
+            _ => None,
+        }
+    }
+
+    /// Offer damage or withdraw the offer without changing the armed action.
+    pub(super) fn move_offer(&mut self, to: OfferMove) {
+        self.dock.hit_offer = match to {
             OfferMove::Offer(offer) => Some(offer),
-            OfferMove::Disarm
-            | OfferMove::Targets
-            | OfferMove::AmountEdited
-            | OfferMove::Step
-            | OfferMove::Taken => None,
+            OfferMove::Targets | OfferMove::AmountEdited | OfferMove::Step | OfferMove::Taken => {
+                None
+            }
         };
     }
 
     /// The damage the dock offers, `10 damage if it hits`, while the attacked participant is the
     /// only target and Amount is empty.
     pub fn hit_offer(&self) -> Option<&HitOffer> {
-        self.hit_offer.as_ref().filter(|offer| {
-            self.also.is_empty()
-                && self.amount.is_empty()
+        self.dock.hit_offer.as_ref().filter(|offer| {
+            self.page.also.is_empty()
+                && self.dock.amount.is_empty()
                 && self
+                    .fight
                     .state
                     .participants
-                    .get(self.selected)
+                    .get(self.page.selected)
                     .is_some_and(|p| p.key == offer.key)
         })
     }
 
     /// Amount's words as the DM edited them: the one path for an edit, which ends the offer.
     pub fn edit_amount(&mut self, words: String) {
-        if self.amount != words {
-            self.amount = words;
-            self.amount_refused = None;
-            self.amount_source = AmountSource::Typed;
+        if self.dock.amount != words {
+            self.dock.amount = words;
+            self.dock.amount_refused = None;
+            self.dock.amount_source = AmountSource::Typed;
             self.move_offer(OfferMove::AmountEdited);
         }
     }
@@ -355,8 +468,8 @@ impl Run {
     /// recharge rolls do not describe an amount of damage.
     pub fn copyable_roll(&self) -> Option<i64> {
         let roll = self.card_roll()?;
-        (self.amount.is_empty()
-            && self.armed.is_none()
+        (self.dock.amount.is_empty()
+            && self.armed().is_none()
             && roll.total > 0
             && matches!(roll.link, RollLink::Damage { .. }))
         .then_some(roll.total)
@@ -364,35 +477,37 @@ impl Run {
 
     pub fn copy_roll(&mut self, total: i64) {
         if self.copyable_roll() == Some(total) {
-            self.amount = total.to_string();
-            self.amount_source = AmountSource::Copied;
+            self.dock.amount = total.to_string();
+            self.dock.amount_source = AmountSource::Copied;
             self.move_offer(OfferMove::Taken);
-            self.focus_amount = true;
+            self.page.focus_amount = true;
         }
     }
 
     pub(super) fn forget_copy(&mut self) {
-        if self.amount_source == AmountSource::Copied {
-            self.amount.clear();
-            self.amount_source = AmountSource::Action;
+        if self.dock.amount_source == AmountSource::Copied {
+            self.dock.amount.clear();
+            self.dock.amount_source = AmountSource::Action;
         }
     }
 
     /// Tests only: offer this damage on the selected row, as a short attack would.
     #[cfg(any(test, feature = "test-support"))]
     pub fn offer_for_test(&mut self, damage: i64) {
-        self.amount.clear();
-        let key = self.state.participants[self.selected].key.clone();
+        self.dock.amount.clear();
+        let key = self.fight.state.participants[self.page.selected]
+            .key
+            .clone();
         self.move_offer(OfferMove::Offer(HitOffer { key, damage }));
     }
 
     /// Put the offered damage in Amount, for Enter or Damage to apply.
     pub fn take_hit_offer(&mut self) {
         if let Some(damage) = self.hit_offer().map(|offer| offer.damage) {
-            self.amount = damage.to_string();
-            self.amount_source = AmountSource::Action;
+            self.dock.amount = damage.to_string();
+            self.dock.amount_source = AmountSource::Action;
             self.move_offer(OfferMove::Taken);
-            self.focus_amount = true;
+            self.page.focus_amount = true;
         }
     }
 }
@@ -524,7 +639,7 @@ impl Run {
 
     /// The row, if it is still in the run.
     pub fn existing(&self, row: Option<usize>) -> Option<usize> {
-        row.filter(|row| *row < self.state.participants.len())
+        row.filter(|row| *row < self.fight.state.participants.len())
     }
 
     /// The one way a spell tile marks concentration, with a roll or without (its Cast): the
@@ -532,11 +647,11 @@ impl Run {
     /// spell it concentrated on before ends, with the saves owed for it; the same spell again
     /// is no step. Only in combat.
     pub fn concentrate_on(&mut self, caster: usize, spell: &str) {
-        let Some(p) = self.state.participants.get(caster) else {
+        let Some(p) = self.fight.state.participants.get(caster) else {
             return;
         };
         let already = p.concentrates() && p.conc_spell() == Some(spell);
-        if self.state.phase == Phase::Running && !already {
+        if self.fight.state.phase == Phase::Running && !already {
             self.run_command(Command::Concentrate(caster, spell.to_owned()));
         }
     }
@@ -561,20 +676,16 @@ impl Run {
         if let Some(spell) = spell {
             self.concentrate_on(actor, &spell);
         }
-        self.badges.clear();
-        self.state.roll_results.clear();
-        self.saves.clear();
-        self.asking = None;
-        self.reroll = None;
-        if self.selected != actor {
+        self.fight.state.roll_results.clear();
+        if self.page.selected != actor {
             self.select(actor);
         } else if matches!(link, RollLink::SaveDc { .. }) {
             // A new save starts with no targets, even after a manual group selection.
             self.clear_targets();
-            self.amount.clear();
+            self.dock.amount.clear();
         }
         self.forget_copy();
-        self.armed = Some(Armed {
+        self.dock.step(Move::Arm(Armed {
             actor,
             link,
             occurrence,
@@ -582,7 +693,7 @@ impl Run {
             inspired,
             damage: None,
             kinds: Vec::new(),
-        });
+        }));
     }
 
     /// Stop the armed action. Its rows' results stay until the next action or turn.
@@ -591,9 +702,7 @@ impl Run {
             self.end_cast();
             return;
         }
-        self.armed = None;
-        self.asking = None;
-        self.move_offer(OfferMove::Disarm);
+        self.dock.step(Move::Disarm);
     }
 
     /// A check, a save, a skill or dice: rolled now, shown on the actor's row.
@@ -604,7 +713,7 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) -> Result<(), String> {
-        let who = self.state.participants[actor].shown_name();
+        let who = self.fight.state.participants[actor].shown_name();
         let mode = if inspired { Mode::Advantage } else { mode };
         let outcome = self.record(
             |random| rolls::make(&who, link, mode, (0, 0), None, random),
@@ -615,26 +724,27 @@ impl Run {
         }
         if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             self.standalone = Some(super::dock::StandaloneRoll::Card {
-                key: self.state.participants[actor].key.clone(),
+                key: self.fight.state.participants[actor].key.clone(),
                 roll: first.clone(),
             });
-            self.badges.insert(actor, first.headline().into());
+            self.dock.badges.insert(actor, first.headline().into());
         }
         self.keep_for_reroll(actor, actor, outcome, None);
         Ok(())
     }
 
     /// True when this row's character has inspiration they can expend now.
-    pub fn has_inspiration(&self, row: usize) -> bool {
+    pub(super) fn has_inspiration(&self, row: usize) -> bool {
         if self.inspiration.is_none()
             || !self.player(row)
             || self
                 .spent_inspiration
-                .contains(&self.state.participants[row].key)
+                .contains(&self.fight.state.participants[row].key)
         {
             return false;
         }
         match self
+            .fight
             .syncs
             .get(&row)
             .and_then(|sync| sync.values().get("inspiration"))
@@ -646,12 +756,12 @@ impl Run {
 
     /// What a read of a character's sheet says about their inspiration. A sheet that shows
     /// none has caught up with what the run spent.
-    pub fn note_sheet_inspiration(&mut self, row: usize, has: bool) {
+    pub(super) fn note_sheet_inspiration(&mut self, row: usize, has: bool) {
         self.sheet_inspiration.insert(row, has);
         if !has
             && self
                 .spent_inspiration
-                .remove(&self.state.participants[row].key)
+                .remove(&self.fight.state.participants[row].key)
         {
             self.changed();
         }
@@ -660,13 +770,13 @@ impl Run {
     /// Send what the run spent to each synced sheet that can take it now. The run remembers
     /// a spend, and saves it with the run, until D&D Beyond confirms that the sheet shows
     /// none: a value that waits to be sent, or cannot be sent, is not a confirmation.
-    pub fn settle_spent_inspiration(&mut self) {
+    pub(super) fn settle_spent_inspiration(&mut self) {
         if self.spent_inspiration.is_empty() {
             return;
         }
         let mut spent = false;
-        for (row, sync) in &mut self.syncs {
-            let Some(p) = self.state.participants.get(*row) else {
+        for (row, sync) in &mut self.fight.syncs {
+            let Some(p) = self.fight.state.participants.get(*row) else {
                 continue;
             };
             if !self.spent_inspiration.contains(&p.key) {
@@ -700,22 +810,22 @@ impl Run {
 
     /// The character expends inspiration. The run remembers it until their sheet shows none:
     /// a synced sheet is sent it now, or when its sync next can take it.
-    pub fn spend_inspiration(&mut self, row: usize) {
+    pub(super) fn spend_inspiration(&mut self, row: usize) {
         self.spent_inspiration
-            .insert(self.state.participants[row].key.clone());
+            .insert(self.fight.state.participants[row].key.clone());
         self.changed();
         self.settle_spent_inspiration();
     }
 
     /// Keep a roll made for a player for a reroll, by a rule that rerolls after the roll.
-    pub fn keep_for_reroll(
+    pub(super) fn keep_for_reroll(
         &mut self,
         actor: usize,
         shown: usize,
         outcome: Outcome,
         save: Option<(Armed, Vec<usize>)>,
     ) {
-        self.reroll = (self.inspiration == Some(Inspiration::Reroll)
+        self.dock.reroll = (self.inspiration == Some(Inspiration::Reroll)
             && self.has_inspiration(actor))
         .then_some(Reroll {
             actor,
@@ -726,14 +836,14 @@ impl Run {
     }
 
     /// Reroll one die of the kept roll with inspiration. The new die stands.
-    pub fn reroll_with_inspiration(&mut self, die: rolls::Die) -> Result<(), String> {
-        let Some(kept) = self.reroll.take() else {
+    pub(super) fn reroll_with_inspiration(&mut self, die: rolls::Die) -> Result<(), String> {
+        let Some(kept) = self.dock.reroll.take() else {
             return Ok(());
         };
         if !self.has_inspiration(kept.actor) || !self.reroll_stands(&kept) {
             return Ok(());
         }
-        let who = self.state.participants[kept.actor].shown_name();
+        let who = self.fight.state.participants[kept.actor].shown_name();
         let changes = self.changes(kept.actor);
         let (outcome, ..) = self.record(
             |random| rolls::reroll(&who, &kept.outcome, die, changes, random),
@@ -757,30 +867,29 @@ impl Run {
             self.show_attack(kept.shown, &outcome);
         } else if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             if let Some(super::dock::StandaloneRoll::Card { key, roll }) = &mut self.standalone
-                && *key == self.state.participants[kept.actor].key
+                && *key == self.fight.state.participants[kept.actor].key
                 && Some(&*roll) == kept.outcome.first.as_ref().or(kept.outcome.damage.as_ref())
             {
                 *roll = first.clone();
             }
-            self.badges.insert(kept.shown, first.headline().into());
+            self.dock.badges.insert(kept.shown, first.headline().into());
         }
         Ok(())
     }
 
     /// True while a kept roll is still about what the dock shows. A save's damage is one roll
     /// for its targets: it stands only while that save is armed against the same rows.
-    pub fn reroll_stands(&self, kept: &Reroll) -> bool {
+    pub(super) fn reroll_stands(&self, kept: &Reroll) -> bool {
         let Some((save, targets)) = &kept.save else {
             return true;
         };
-        self.armed
-            .as_ref()
+        self.armed()
             .is_some_and(|armed| armed.actor == save.actor && armed.link == save.link)
             && self.sorted_save_targets() == *targets
     }
 
     /// The save's targets, in row order.
-    pub fn sorted_save_targets(&self) -> Vec<usize> {
+    pub(super) fn sorted_save_targets(&self) -> Vec<usize> {
         let mut rows = self.targets();
         rows.sort_unstable();
         rows
@@ -788,7 +897,7 @@ impl Run {
 
     /// A run's change to the actor's attack and damage, from its encounter or group.
     pub fn changes(&self, actor: usize) -> (i64, i64) {
-        self.state.participants[actor]
+        self.fight.state.participants[actor]
             .changes
             .as_ref()
             .map_or((0, 0), |changes| {
@@ -809,20 +918,21 @@ impl Run {
         if self.ended() {
             return Err(ENDED.into());
         }
-        let mut random = self.state.random.clone();
+        let mut random = self.fight.state.random.clone();
         let made = roll(&mut random)?;
         self.forget_copy();
         let lines = lines(&made);
         for state in self
+            .fight
             .history
             .iter_mut()
             .map(|step| &mut step.before)
-            .chain([&mut self.state])
+            .chain([&mut self.fight.state])
         {
             state.log.extend(lines.iter().cloned());
             state.random = random.clone();
         }
-        self.dm_steps += 1;
+        self.fight.dm_steps += 1;
         self.move_offer(OfferMove::Step);
         // A roll is no step: its lines are in every kept state, and no file's bytes from
         // before hold them.
@@ -833,29 +943,28 @@ impl Run {
 
     /// The panel's participant: the armed actor while an action is armed.
     pub fn panel_row(&self) -> usize {
-        self.armed
-            .as_ref()
+        self.armed()
             .map(|armed| armed.actor)
-            .filter(|row| *row < self.state.participants.len())
-            .unwrap_or(self.selected)
+            .filter(|row| *row < self.fight.state.participants.len())
+            .unwrap_or(self.page.selected)
     }
 
     /// True for a party member, whose player rolls their own dice.
     pub fn player(&self, row: usize) -> bool {
-        let p = &self.state.participants[row];
+        let p = &self.fight.state.participants[row];
         p.side == "party" || super::is_player(p)
     }
 
     /// A click on a row while an action is armed: the row becomes its target.
     /// Returns false when nothing is armed, so the click selects as usual.
     pub fn target(&mut self, row: usize, mode: Option<Mode>) -> bool {
-        let Some(armed) = self.armed.clone() else {
+        let Some(armed) = self.armed().cloned() else {
             return false;
         };
         if row == armed.actor {
             return true;
         }
-        self.asking = None;
+        self.dock.step(Move::Ask(None));
         let mode = mode.unwrap_or(armed.mode);
         let result = match &armed.link {
             RollLink::SaveDc { ability, .. } => {
@@ -865,7 +974,8 @@ impl Run {
             _ if self.player(armed.actor) => {
                 // The player says the numbers; the DM types the damage.
                 self.aim(row);
-                self.badges
+                self.dock
+                    .badges
                     .insert(row, "Player rolls · type the damage".to_owned().into());
                 Ok(())
             }
@@ -880,18 +990,17 @@ impl Run {
     /// Ask the DM which damage condition holds, in a menu under the target's row; the page opens
     /// it once.
     fn ask(&mut self, asking: Option<Asking>) {
-        self.ask_menu = asking.is_some();
-        self.asking = asking;
+        self.dock.step(Move::Ask(asking));
     }
 
     /// Whether a question was just asked, so its menu opens now. Once per question.
     pub fn take_ask_menu(&mut self) -> bool {
-        std::mem::take(&mut self.ask_menu)
+        self.dock.step(Move::Show)
     }
 
     pub fn shown_row(&self, index: usize) -> ShownRow {
         ShownRow {
-            revision: self.revision.revision(),
+            revision: self.fight.revision.revision(),
             index,
         }
     }
@@ -932,11 +1041,11 @@ impl Run {
             }
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
             RowChoice::Defended(damage) => {
-                self.amount = damage.to_string();
-                self.amount_source = AmountSource::Action;
-                self.amount_refused = None;
+                self.dock.amount = damage.to_string();
+                self.dock.amount_source = AmountSource::Action;
+                self.dock.amount_refused = None;
                 self.move_offer(OfferMove::AmountEdited);
-                self.focus_amount = true;
+                self.page.focus_amount = true;
                 return;
             }
             RowChoice::ConcRoll => {
@@ -959,15 +1068,15 @@ impl Run {
                 self.follow_with_keyboard();
                 return;
             }
-            RowChoice::Damage(index) => match self.asking.take() {
+            RowChoice::Damage(index) => match self.dock.take_question() {
                 Some(asking) if asking.row == row => self.answer(asking, index),
                 _ => Ok(()),
             },
             RowChoice::Roll(mode, inspired) => {
-                let Some(armed) = self.armed.clone().filter(|armed| armed.actor != row) else {
+                let Some(armed) = self.armed().cloned().filter(|armed| armed.actor != row) else {
                     return;
                 };
-                self.asking = None;
+                self.dock.step(Move::Ask(None));
                 match &armed.link {
                     // The menu rolls this row's save again, or makes it a target first.
                     // It never takes a target away.
@@ -994,8 +1103,8 @@ impl Run {
     /// What a row's right-click menu offers now: each section is a heading and its choices.
     pub(super) fn row_menu_sections(&self, row: usize) -> Vec<(String, Vec<(String, RowChoice)>)> {
         let mut sections: Vec<(String, Vec<(String, RowChoice)>)> = Vec::new();
-        if let Some(armed) = self.armed.as_ref().filter(|armed| armed.actor != row) {
-            let name = &self.state.participants[row].shown_name();
+        if let Some(armed) = self.armed().filter(|armed| armed.actor != row) {
+            let name = &self.fight.state.participants[row].shown_name();
             let heading = match &armed.link {
                 RollLink::SaveDc { label, ability, .. } => {
                     format!("{name}’s {ability} save against {label}")
@@ -1027,7 +1136,7 @@ impl Run {
             }
         }
         // A save's damage is one roll for all of its targets, so each of their rows offers it.
-        if let Some(kept) = self.reroll.as_ref().filter(|kept| {
+        if let Some(kept) = self.dock.reroll.as_ref().filter(|kept| {
             let shown = match &kept.save {
                 Some((_, targets)) => targets.contains(&row),
                 None => kept.shown == row,
@@ -1047,7 +1156,7 @@ impl Run {
         // Typed damage against the only target: its defences, and the damage after them.
         if let Some(defended) = self
             .defence(row)
-            .filter(|_| self.also.is_empty() && self.selected == row)
+            .filter(|_| self.page.also.is_empty() && self.page.selected == row)
         {
             let choices = defended.choices();
             sections.push((defended.words, choices));
@@ -1060,7 +1169,7 @@ impl Run {
                     RowChoice::ConcRoll,
                 )
             });
-            let more = match self.state.conc_saves_after(row) {
+            let more = match self.fight.state.conc_saves_after(row) {
                 0 => String::new(),
                 1 => ", 1 more due after it".to_owned(),
                 n => format!(", {n} more due after it"),
@@ -1080,6 +1189,7 @@ impl Run {
         }
         // The row's counters, for the keyboard: each with the moves its state allows.
         let counters: Vec<(String, RowChoice)> = self
+            .fight
             .state
             .participants
             .get(row)
@@ -1116,7 +1226,10 @@ impl Run {
             .collect();
         if !counters.is_empty() {
             sections.push((
-                format!("{} · Counters", self.state.participants[row].shown_name()),
+                format!(
+                    "{} · Counters",
+                    self.fight.state.participants[row].shown_name()
+                ),
                 counters,
             ));
         }
@@ -1125,7 +1238,7 @@ impl Run {
 
     /// Whether a damage condition holds, when the run can tell: the roll's mode, or whether
     /// the target or the actor is Bloodied. `None` when only the DM knows.
-    pub fn condition_holds(
+    pub(super) fn condition_holds(
         &self,
         when: &When,
         mode: Mode,
@@ -1142,7 +1255,7 @@ impl Run {
             } else {
                 actor
             };
-            let p = &self.state.participants[who];
+            let p = &self.fight.state.participants[who];
             return match crate::design::hp_state(p.hp(), p.max_hp) {
                 crate::design::HpState::Unknown => None,
                 state => Some(matches!(
@@ -1157,14 +1270,14 @@ impl Run {
             .and_then(|rest| rest.strip_suffix(" hit points"))
             .and_then(|number| number.parse::<i64>().ok())
         {
-            return self.state.participants[row].hp().map(|hp| hp > limit);
+            return self.fight.state.participants[row].hp().map(|hp| hp > limit);
         }
         None
     }
 
     /// Whether a condition holds for every one of `rows`. `None` when the run cannot tell for
     /// one of them, or when they differ: one roll of damage cannot be both.
-    pub fn condition_holds_for(
+    pub(super) fn condition_holds_for(
         &self,
         when: &When,
         mode: Mode,
@@ -1180,7 +1293,7 @@ impl Run {
 
     /// The question a target waits on: one choice without the unknown conditions, then one
     /// with each. `None` when the run can tell every condition, with the damage to roll.
-    pub fn damage_for(
+    pub(super) fn damage_for(
         &self,
         link: &RollLink,
         mode: Mode,
@@ -1240,7 +1353,7 @@ impl Run {
 
     /// Roll the asking target with the chosen damage.
     pub fn answer(&mut self, asking: Asking, index: usize) -> Result<(), String> {
-        let Some(armed) = self.armed.clone() else {
+        let Some(armed) = self.armed().cloned() else {
             return Ok(());
         };
         let Some((_, parts)) = asking.choices.get(index) else {
@@ -1254,15 +1367,15 @@ impl Run {
     }
 
     /// Make `row` the dock's only target, keeping the panel on the actor.
-    pub fn aim(&mut self, row: usize) {
+    pub(super) fn aim(&mut self, row: usize) {
         self.move_offer(OfferMove::Targets);
-        self.selected = row;
-        self.also.clear();
-        self.halved.clear();
-        self.amount.clear();
-        self.amount_source = AmountSource::Action;
-        self.amount_refused = None;
-        self.focus_amount = true;
+        self.page.selected = row;
+        self.page.also.clear();
+        self.page.halved.clear();
+        self.dock.amount.clear();
+        self.dock.amount_source = AmountSource::Action;
+        self.dock.amount_refused = None;
+        self.page.focus_amount = true;
     }
 
     /// Roll an attack, or damage alone, against `row`. Its damage goes into Amount for it.
@@ -1292,7 +1405,7 @@ impl Run {
     }
 
     /// Roll an attack whose damage is settled against `row`.
-    pub fn roll_attack(
+    pub(super) fn roll_attack(
         &mut self,
         actor: usize,
         row: usize,
@@ -1300,7 +1413,7 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) -> Result<(), String> {
-        let who = self.state.participants[actor].shown_name();
+        let who = self.fight.state.participants[actor].shown_name();
         let changes = self.changes(actor);
         let outcome = self.record(
             |random| rolls::make(&who, link, mode, changes, None, random),
@@ -1309,7 +1422,7 @@ impl Run {
         if inspired {
             self.spend_inspiration(actor);
             // It paid for this one roll. The armed action's later rolls have none.
-            if let Some(armed) = &mut self.armed {
+            if let Some(armed) = self.dock.armed_mut() {
                 armed.inspired = false;
             }
         }
@@ -1319,9 +1432,9 @@ impl Run {
     }
 
     /// An attack's result on its target's row, and its damage in Amount.
-    pub fn show_attack(&mut self, row: usize, outcome: &Outcome) {
+    pub(super) fn show_attack(&mut self, row: usize, outcome: &Outcome) {
         self.aim(row);
-        let armor = self.state.participants[row].armor_class;
+        let armor = self.fight.state.participants[row].armor_class;
         let mut words = Vec::new();
         if let Some(first) = &outcome.first {
             // The total beside the AC, with no verdict: the DM rules on cover, Shield and the
@@ -1344,28 +1457,28 @@ impl Run {
             });
             if short {
                 words.push(format!("if it hits, {} damage", damage.total.max(0)));
-                self.amount.clear();
-                let key = self.state.participants[row].key.clone();
+                self.dock.amount.clear();
+                let key = self.fight.state.participants[row].key.clone();
                 self.move_offer(OfferMove::Offer(HitOffer {
                     key,
                     damage: damage.total.max(0),
                 }));
             } else {
                 words.push(format!("{} damage", damage.total.max(0)));
-                self.amount = damage.total.max(0).to_string();
+                self.dock.amount = damage.total.max(0).to_string();
             }
         }
         let words = words.join(" · ");
         // A fresh attack takes the place of a result applied on this row before (a save's that
         // Undo brought back), as a new save's damage does (`show_save_damage`).
-        self.state.roll_results.remove(&row);
+        self.fight.state.roll_results.remove(&row);
         // Each total's dice, and a run change with the bonus it replaced, for the row's words.
         let detail = rolls::plain::outcome_parts(outcome)
             .into_iter()
             .filter_map(|part| part.hover.map(|hover| format!("{}: {hover}", part.words)))
             .collect::<Vec<_>>()
             .join("\n");
-        self.badges.insert(
+        self.dock.badges.insert(
             row,
             Badge {
                 words,
@@ -1390,39 +1503,39 @@ impl Run {
 
     /// A click on a row while a save is armed: a new row becomes a target and rolls its
     /// save, and a target stops being one. The last target stays, as the dock needs one.
-    pub fn toggle_save_target(&mut self, row: usize, ability: &str, mode: Mode) {
+    pub(super) fn toggle_save_target(&mut self, row: usize, ability: &str, mode: Mode) {
         if !self.is_target(row) {
             self.add_save_target(row);
             self.roll_save(row, ability, mode);
             return;
         }
-        if self.selected == row {
+        if self.page.selected == row {
             // Another target takes the dock's first place.
-            let Some(next) = self.also.pop_first() else {
+            let Some(next) = self.page.also.pop_first() else {
                 return;
             };
-            self.selected = next;
+            self.page.selected = next;
         } else {
-            self.also.remove(&row);
+            self.page.also.remove(&row);
         }
-        self.halved.remove(&row);
-        self.saves.remove(&row);
-        self.badges.remove(&row);
+        self.page.halved.remove(&row);
+        self.dock.saves.remove(&row);
+        self.dock.badges.remove(&row);
         self.move_offer(OfferMove::Targets);
         self.save_targets_changed();
     }
 
     /// Make `row` one of a save's targets. The targets before it stay.
-    pub fn add_save_target(&mut self, row: usize) {
+    pub(super) fn add_save_target(&mut self, row: usize) {
         if self.is_target(row) {
             return;
         }
-        if Some(self.selected) == self.save_caster() {
-            self.selected = row;
-            self.focus_amount = true;
-            self.amount_refused = None;
+        if Some(self.page.selected) == self.save_caster() {
+            self.page.selected = row;
+            self.page.focus_amount = true;
+            self.dock.amount_refused = None;
         } else {
-            self.also.insert(row);
+            self.page.also.insert(row);
         }
         self.move_offer(OfferMove::Targets);
         self.save_targets_changed();
@@ -1431,26 +1544,30 @@ impl Run {
     /// After a save's targets changed. A roll kept for a reroll was for the targets before,
     /// and ends for good. Damage that a condition settled for those targets is rolled again
     /// for these; other damage stays, and Amount is made again from it.
-    pub fn save_targets_changed(&mut self) {
-        if self.reroll.as_ref().is_some_and(|kept| kept.save.is_some()) {
-            self.reroll = None;
+    pub(super) fn save_targets_changed(&mut self) {
+        if self
+            .dock
+            .reroll
+            .as_ref()
+            .is_some_and(|kept| kept.save.is_some())
+        {
+            self.dock.reroll = None;
         }
         let conditional = self
-            .armed
-            .as_ref()
+            .armed()
             .is_some_and(|armed| !dice_text::conditions(damage_of(&armed.link)).is_empty());
         if !conditional {
             self.refresh_save_damage();
         } else if self
-            .armed
-            .as_mut()
+            .dock
+            .armed_mut()
             .is_some_and(|armed| armed.damage.take().is_some())
         {
-            if self.amount_source == AmountSource::Action {
-                self.amount.clear();
+            if self.dock.amount_source == AmountSource::Action {
+                self.dock.amount.clear();
             }
             for row in self.targets() {
-                self.badges.remove(&row);
+                self.dock.badges.remove(&row);
             }
         }
     }
@@ -1458,25 +1575,30 @@ impl Run {
     /// A selection made outside the armed save's targeting, such as by the arrow keys. The
     /// rolled damage and a roll kept for a reroll were for the targets before it, and coming
     /// back to those targets does not bring them back.
-    pub fn selection_left_save(&mut self) {
-        if self.reroll.as_ref().is_some_and(|kept| kept.save.is_some()) {
-            self.reroll = None;
+    pub(super) fn selection_left_save(&mut self) {
+        if self
+            .dock
+            .reroll
+            .as_ref()
+            .is_some_and(|kept| kept.save.is_some())
+        {
+            self.dock.reroll = None;
         }
-        if let Some(armed) = self.armed.as_mut() {
-            if armed.damage.take().is_some() && self.amount_source == AmountSource::Action {
-                self.amount.clear();
+        if let Some(armed) = self.dock.armed_mut() {
+            if armed.damage.take().is_some() && self.dock.amount_source == AmountSource::Action {
+                self.dock.amount.clear();
             }
-            self.saves.clear();
+            self.dock.saves.clear();
         }
     }
 
     /// Roll a creature target's save, in place of one it rolled before. A player rolls their
     /// own.
-    pub fn roll_save(&mut self, row: usize, ability: &str, mode: Mode) {
+    pub(super) fn roll_save(&mut self, row: usize, ability: &str, mode: Mode) {
         if self.player(row) {
             return;
         }
-        let p = &self.state.participants[row];
+        let p = &self.fight.state.participants[row];
         let Some(bonus) = save_bonus(&p.definition, ability) else {
             return;
         };
@@ -1494,22 +1616,22 @@ impl Run {
     /// A new save decides this row's initial mark. Damage rolls and changes to other
     /// targets must leave the DM's choice alone.
     fn set_save_total(&mut self, row: usize, total: i64) {
-        self.saves.insert(row, total);
+        self.dock.saves.insert(row, total);
         self.mark_save(row);
         self.refresh_save_damage();
     }
 
     fn mark_save(&mut self, row: usize) {
-        let Some(total) = self.saves.get(&row) else {
+        let Some(total) = self.dock.saves.get(&row) else {
             // An unrolled save belongs to the player. Keep the DM's choice.
             return;
         };
-        if matches!(self.armed.as_ref().map(|armed| &armed.link),
+        if matches!(self.armed().map(|armed| &armed.link),
             Some(RollLink::SaveDc { half: true, dc, .. }) if total >= dc)
         {
-            self.halved.insert(row);
+            self.page.halved.insert(row);
         } else {
-            self.halved.remove(&row);
+            self.page.halved.remove(&row);
         }
     }
 
@@ -1517,7 +1639,7 @@ impl Run {
     /// from its stat block. None for a player, who rolls their own, and for a creature whose
     /// stat block gives none.
     pub fn conc_save_bonus(&self, row: usize) -> Option<i64> {
-        let p = self.state.participants.get(row)?;
+        let p = self.fight.state.participants.get(row)?;
         if self.player(row) {
             return None;
         }
@@ -1533,7 +1655,7 @@ impl Run {
             return;
         };
         let save = RollLink::d20(D20::Save, bonus, "Constitution");
-        let name = self.state.participants[row].shown_name();
+        let name = self.fight.state.participants[row].shown_name();
         match self.record(
             |random| rolls::roll(&name, &save, Mode::Normal, 0, random),
             |rolled: &Rolled| vec![rolled.line()],
@@ -1547,7 +1669,7 @@ impl Run {
 
     /// What the line under the armed tile offers: the action's state, and its next steps.
     pub fn armed_view(&self) -> Option<ArmedView> {
-        let armed = self.armed.as_ref()?;
+        let armed = self.armed()?;
         let (status, mut actions) = match &armed.link {
             RollLink::SaveDc {
                 dc, half, damage, ..
@@ -1575,14 +1697,14 @@ impl Run {
                     };
                     actions.push((roll, ArmedAction::RollDamage));
                 }
-                if *half && !self.saves.is_empty() && targets.len() > 1 {
+                if *half && !self.dock.saves.is_empty() && targets.len() > 1 {
                     actions.push(("Half for those at or above DC", ArmedAction::HalfMade));
                 }
                 (status, actions)
             }
             _ if self.player(armed.actor) => {
                 let mut actions = Vec::new();
-                if self.selected != armed.actor {
+                if self.page.selected != armed.actor {
                     actions.push(("Roll for them", ArmedAction::RollForThem));
                 }
                 (PLAYER_HINT.to_owned(), actions)
@@ -1590,7 +1712,7 @@ impl Run {
             _ => (ROLL_HINT.to_owned(), Vec::new()),
         };
         let status = if self.hit_offer().is_some() {
-            if self.lookup_open {
+            if self.page.lookup_open {
                 "Below AC. Choose the damage to fill Amount, then press Enter."
             } else {
                 "Below AC. If it hits, press I to fill Amount, then Enter to apply damage."
@@ -1599,7 +1721,7 @@ impl Run {
         } else {
             status
         };
-        let status = if self.lookup_open || self.notes_open {
+        let status = if self.page.lookup_open || self.page.notes_open {
             status.replace("Escape stops.", "Choose Stop to finish.")
         } else {
             status
@@ -1621,15 +1743,15 @@ impl Run {
     /// A single target has its share in Amount. For a group Enter follows the marks,
     /// including manual choices and unrolled player saves.
     fn save_hint(&self, targets: &[usize], half: bool, dc: i64, total: Option<i64>) -> String {
-        let Some(amount) = super::dock::Amount::read(&self.amount)
+        let Some(amount) = super::dock::Amount::read(&self.dock.amount)
             .ok()
             .and_then(super::dock::Amount::damage)
         else {
             return "Check Amount before applying damage.".into();
         };
-        let saved = |row: &usize| self.saves.get(row).is_some_and(|save| *save >= dc);
+        let saved = |row: &usize| self.dock.saves.get(row).is_some_and(|save| *save >= dc);
         if let [row] = targets {
-            return if self.amount_source != AmountSource::Action {
+            return if self.dock.amount_source != AmountSource::Action {
                 "Enter applies Amount to this target."
             } else if self.takes_half(*row) {
                 "Enter applies half damage. Amount already includes it."
@@ -1642,12 +1764,12 @@ impl Run {
         }
         let full = targets
             .iter()
-            .filter(|row| half && saved(row) && !self.halved.contains(row))
+            .filter(|row| half && saved(row) && !self.page.halved.contains(row))
             .count();
         if full > 0 {
             return format!("Enter applies full damage to {full} who saved. Choose Half to reset.");
         }
-        if self.halved.is_empty() {
+        if self.page.halved.is_empty() {
             "Enter applies full damage to all targets.".to_owned()
         } else {
             "Enter applies the damage shown for each target.".to_owned()
@@ -1655,8 +1777,7 @@ impl Run {
     }
 
     pub fn save_caster(&self) -> Option<usize> {
-        self.armed
-            .as_ref()
+        self.armed()
             .filter(|armed| matches!(armed.link, RollLink::SaveDc { .. }))
             .map(|armed| armed.actor)
     }
@@ -1664,16 +1785,14 @@ impl Run {
     /// A DM may enter damage from physical dice instead of rolling in Splat.
     fn has_save_amount(&self) -> bool {
         self.save_caster().is_some()
-            && (self
-                .armed
-                .as_ref()
-                .is_some_and(|armed| armed.damage.is_some())
-                || (self.amount_source == AmountSource::Typed && !self.amount.trim().is_empty()))
+            && (self.armed().is_some_and(|armed| armed.damage.is_some())
+                || (self.dock.amount_source == AmountSource::Typed
+                    && !self.dock.amount.trim().is_empty()))
     }
 
     /// What was pressed under the armed tile.
     pub fn armed_action(&mut self, action: ArmedAction) {
-        let Some(armed) = self.armed.clone() else {
+        let Some(armed) = self.armed().cloned() else {
             return;
         };
         let result = match action {
@@ -1682,7 +1801,7 @@ impl Run {
                 Ok(())
             }
             ArmedAction::RollForThem => {
-                let row = self.selected;
+                let row = self.page.selected;
                 let inspired = armed.inspired && self.can_buy_advantage(armed.actor);
                 self.attack(armed.actor, row, &armed.link, armed.mode, inspired)
             }
@@ -1700,7 +1819,7 @@ impl Run {
     /// A save's damage, rolled once for every target, into Amount. Halves follow the marks.
     /// A damage condition is settled first: by the targets, when the run can tell and they
     /// agree, or else by a question under the first target's row.
-    pub fn save_damage(&mut self, armed: &Armed) -> Result<(), String> {
+    pub(super) fn save_damage(&mut self, armed: &Armed) -> Result<(), String> {
         let targets = self.targets();
         if targets.is_empty() {
             return Err("Choose a target first.".into());
@@ -1721,22 +1840,27 @@ impl Run {
     }
 
     /// Roll a save's settled damage once, into Amount.
-    pub fn roll_save_damage(&mut self, armed: &Armed, parts: &[DamagePart]) -> Result<(), String> {
+    pub(super) fn roll_save_damage(
+        &mut self,
+        armed: &Armed,
+        parts: &[DamagePart],
+    ) -> Result<(), String> {
         let RollLink::SaveDc { label, .. } = &armed.link else {
             return Ok(());
         };
         if parts.is_empty() {
             // Its condition gives these targets another effect, in the rules text. An amount
             // from before is not this save's damage, so Enter must not apply it.
-            self.amount.clear();
-            self.reroll = None;
-            if let Some(armed) = self.armed.as_mut() {
+            self.dock.amount.clear();
+            self.dock.reroll = None;
+            if let Some(armed) = self.dock.armed_mut() {
                 armed.damage = None;
             }
             // A result applied to these rows before no longer says what this roll does.
             for row in self.targets() {
-                self.state.roll_results.remove(&row);
-                self.badges
+                self.fight.state.roll_results.remove(&row);
+                self.dock
+                    .badges
                     .insert(row, "No damage · see the text".to_owned().into());
             }
             return Ok(());
@@ -1745,14 +1869,14 @@ impl Run {
             label: label.clone(),
             parts: parts.to_vec(),
         };
-        let who = self.state.participants[armed.actor].shown_name();
+        let who = self.fight.state.participants[armed.actor].shown_name();
         let changes = self.changes(armed.actor);
         let outcome = self.record(
             |random| rolls::make(&who, &link, Mode::Normal, changes, None, random),
             Outcome::lines,
         )?;
         self.show_save_damage(&outcome);
-        let shown = self.selected;
+        let shown = self.page.selected;
         let save = (armed.clone(), self.sorted_save_targets());
         self.keep_for_reroll(armed.actor, shown, outcome, Some(save));
         Ok(())
@@ -1761,17 +1885,17 @@ impl Run {
     /// The armed save's rolled damage: kept on the armed action until it is applied, and in
     /// Amount. Each target's row then says what Enter gives it, from Amount; an older result
     /// on these rows no longer stands.
-    pub fn show_save_damage(&mut self, outcome: &Outcome) {
+    pub(super) fn show_save_damage(&mut self, outcome: &Outcome) {
         let Some(rolled) = &outcome.damage else {
             return;
         };
         // A new roll takes the place of an amount from before, typed or not.
-        self.amount_source = AmountSource::Action;
+        self.dock.amount_source = AmountSource::Action;
         for row in self.targets() {
-            self.badges.remove(&row);
-            self.state.roll_results.remove(&row);
+            self.dock.badges.remove(&row);
+            self.fight.state.roll_results.remove(&row);
         }
-        if let Some(armed) = self.armed.as_mut() {
+        if let Some(armed) = self.dock.armed_mut() {
             armed.damage = Some(rolled.total.max(0));
             armed.kinds = rolled.by_kind.clone();
         }
@@ -1781,24 +1905,24 @@ impl Run {
     /// Put the armed save's rolled damage in Amount again, for the targets and the saves as
     /// they are now. Enter applies Amount as it is to one target and by the half marks to
     /// several, so a change of targets, of a save or of a mark must not leave an older amount.
-    pub fn refresh_save_damage(&mut self) {
-        let Some(total) = self.armed.as_ref().and_then(|armed| armed.damage) else {
+    pub(super) fn refresh_save_damage(&mut self) {
+        let Some(total) = self.armed().and_then(|armed| armed.damage) else {
             return;
         };
         // A lone target has its exact share in Amount, including its half.
-        let lone_half = self.also.is_empty() && self.halved.contains(&self.selected);
+        let lone_half = self.page.also.is_empty() && self.page.halved.contains(&self.page.selected);
         // An Amount that the DM edited since the roll is theirs, the same digits too.
-        if self.amount_source == AmountSource::Action {
-            self.amount = if lone_half { total / 2 } else { total }.to_string();
-            self.focus_amount = true;
+        if self.dock.amount_source == AmountSource::Action {
+            self.dock.amount = if lone_half { total / 2 } else { total }.to_string();
+            self.page.focus_amount = true;
         }
     }
 
     /// What a save's damage does to one target: its save, then the damage `command` gives
     /// it, as `Saved · 1 damage (half)` or `Failed · 3 damage`. `None` for a row the save
     /// does not target, or before its damage is rolled or entered.
-    pub fn save_result(&self, row: usize, command: &Command) -> Option<String> {
-        let armed = self.armed.as_ref()?;
+    pub(super) fn save_result(&self, row: usize, command: &Command) -> Option<String> {
+        let armed = self.armed()?;
         let RollLink::SaveDc { dc, .. } = &armed.link else {
             return None;
         };
@@ -1808,7 +1932,7 @@ impl Run {
         let (_, share) = damage_shares(command)
             .into_iter()
             .find(|(target, _)| *target == row)?;
-        let saved = self.saves.get(&row).map(|save| save >= dc);
+        let saved = self.dock.saves.get(&row).map(|save| save >= dc);
         let mut words = match saved {
             Some(true) => format!("Saved · {share} damage"),
             Some(false) => format!("Failed · {share} damage"),
@@ -1823,7 +1947,7 @@ impl Run {
     /// Each save target's result, from the damage step about to apply, so its row keeps
     /// what it was given after Amount and the targets clear. `apply` keeps them with the
     /// step's state, and spends the save's damage. Nothing for another step.
-    pub fn save_results(&self, command: &Command) -> Vec<(usize, String)> {
+    pub(super) fn save_results(&self, command: &Command) -> Vec<(usize, String)> {
         damage_shares(command)
             .into_iter()
             .filter_map(|(row, _)| Some((row, self.save_result(row, command)?)))
@@ -1834,11 +1958,14 @@ impl Run {
     /// `spell` (`Command::Concentrate`) while another concentration spell of theirs is armed.
     /// The step keeps it as it stood (its targets and Amount too) and retires it
     /// (`end_cast`); Undo arms it again (`resume_cast`).
-    pub fn retired_cast(&self, command: &Command) -> Option<Cast> {
+    pub(super) fn retired_cast(&self, command: &Command) -> Option<Cast> {
         let Command::Concentrate(caster, spell) = command else {
             return None;
         };
-        let armed = self.armed.clone().filter(|armed| armed.actor == *caster)?;
+        let armed = self
+            .armed()
+            .cloned()
+            .filter(|armed| armed.actor == *caster)?;
         let occurrence = armed.occurrence?;
         let ended = self
             .chips(*caster)
@@ -1849,13 +1976,13 @@ impl Run {
 
     /// The save as it stands, when `results` are its damage step's results. `None` for any
     /// other step.
-    pub fn finished_cast(&self, results: &[(usize, String)]) -> Option<Cast> {
+    pub(super) fn finished_cast(&self, results: &[(usize, String)]) -> Option<Cast> {
         if results.is_empty() {
             return None;
         }
         let armed = self
-            .armed
-            .clone()
+            .armed()
+            .cloned()
             .filter(|armed| matches!(armed.link, RollLink::SaveDc { .. }))?;
         Some(self.cast_of(armed))
     }
@@ -1864,13 +1991,13 @@ impl Run {
     fn cast_of(&self, armed: Armed) -> Cast {
         Cast {
             armed,
-            saves: self.saves.clone(),
-            selected: self.selected,
-            also: self.also.clone(),
-            halved: self.halved.clone(),
-            amount: self.amount.clone(),
-            amount_source: self.amount_source,
-            badges: self.badges.clone(),
+            saves: self.dock.saves.clone(),
+            selected: self.page.selected,
+            also: self.page.also.clone(),
+            halved: self.page.halved.clone(),
+            amount: self.dock.amount.clone(),
+            amount_source: self.dock.amount_source,
+            badges: self.dock.badges.clone(),
         }
     }
 
@@ -1881,46 +2008,39 @@ impl Run {
     /// It is `resume_cast`'s inverse, and the one end of a save's step however it was reached
     /// (the step itself, or its Redo): what the save filled in (its damage in Amount, its
     /// targets and half marks) is spent with it.
-    pub fn end_cast(&mut self) {
-        let Some(armed) = self.armed.take() else {
+    pub(super) fn end_cast(&mut self) {
+        let Some(actor) = self.armed().map(|a| a.actor) else {
             return;
         };
-        self.asking = None;
-        self.saves.clear();
-        self.amount.clear();
-        self.amount_source = AmountSource::Action;
+        self.dock.step(Move::Finish);
         self.clear_targets();
-        self.move_offer(OfferMove::Disarm);
-        if armed.actor < self.state.participants.len() {
-            self.selected = armed.actor;
+        if actor < self.fight.state.participants.len() {
+            self.page.selected = actor;
         }
     }
 
     /// Undo of a save's damage step: the save is armed again as it stood, with its saves, its
     /// targets, its damage in Amount, and each target's result from it. What a later action
     /// left on the rows, and a roll it kept for a reroll, go.
-    pub fn resume_cast(&mut self, cast: Cast) {
-        let rows = self.state.participants.len();
+    pub(super) fn resume_cast(&mut self, cast: Cast) {
+        let rows = self.fight.state.participants.len();
         if cast.armed.actor >= rows || cast.selected >= rows {
             return;
         }
-        self.armed = Some(cast.armed);
-        self.asking = None;
+        self.dock.step(Move::Arm(cast.armed));
         // A later action's results and its kept roll were not part of the save.
-        self.badges = cast.badges;
-        self.reroll = None;
-        self.saves = cast.saves;
-        self.move_offer(OfferMove::Targets);
-        self.selected = cast.selected;
-        self.also = cast.also;
-        self.halved = cast.halved;
-        self.amount = cast.amount;
-        self.amount_source = cast.amount_source;
+        self.dock.badges = cast.badges;
+        self.dock.saves = cast.saves;
+        self.page.selected = cast.selected;
+        self.page.also = cast.also;
+        self.page.halved = cast.halved;
+        self.dock.amount = cast.amount;
+        self.dock.amount_source = cast.amount_source;
     }
 
     /// Mark the save targets at or above the DC to take half, and no target under it. A
     /// target with no rolled save, such as a player, keeps the mark the DM gave it.
-    pub fn half_made(&mut self) {
+    pub(super) fn half_made(&mut self) {
         for row in self.targets() {
             self.mark_save(row);
         }
@@ -1945,16 +2065,15 @@ impl Run {
     /// on its target, or an armed save's on each target, by that target's share (a half
     /// for a save made). The row shows it; the DM decides (`RowChoice::Defended`). It is the
     /// current result's: it ends with the badge or the armed save it reads.
-    pub fn defence(&self, row: usize) -> Option<Defended> {
-        let p = self.state.participants.get(row)?;
+    pub(super) fn defence(&self, row: usize) -> Option<Defended> {
+        let p = self.fight.state.participants.get(row)?;
         if let Some(armed) = self
-            .armed
-            .as_ref()
+            .armed()
             .filter(|armed| armed.damage.is_some() && self.is_target(row))
         {
             // A typed replacement has no breakdown by damage type. A defence calculated
             // from the previous roll would suggest the wrong amount.
-            if self.amount_source != AmountSource::Action {
+            if self.dock.amount_source != AmountSource::Action {
                 return None;
             }
             let half = self.takes_half(row);
@@ -1965,10 +2084,10 @@ impl Run {
                 .collect();
             return defended(&p.definition, &kinds);
         }
-        if self.state.roll_results.contains_key(&row) {
+        if self.fight.state.roll_results.contains_key(&row) {
             return None;
         }
-        defended(&p.definition, &self.badges.get(&row)?.kinds)
+        defended(&p.definition, &self.dock.badges.get(&row)?.kinds)
     }
 
     /// While aiming, the roster has a column for the odds. A result takes their place.
@@ -1984,19 +2103,21 @@ impl Run {
         // A save's rolled damage that waits for Enter comes first for its targets: the row
         // says what Enter gives it now, from Amount, not a result applied before.
         if self.has_save_amount() && self.is_target(row) {
-            let amount = super::dock::Amount::read(&self.amount).ok()?.damage()?;
+            let amount = super::dock::Amount::read(&self.dock.amount)
+                .ok()?
+                .damage()?;
             return self
                 .save_result(row, &self.amount_command(amount, super::dock::Act::Damage))
                 .map(BadgeSource::Words);
         }
         // Then a save's applied result: it lives in the run's state, so Undo takes it back.
-        if let Some(words) = self.state.roll_results.get(&row) {
+        if let Some(words) = self.fight.state.roll_results.get(&row) {
             return Some(BadgeSource::Words(words.clone()));
         }
-        if let Some(badge) = self.badges.get(&row) {
+        if let Some(badge) = self.dock.badges.get(&row) {
             return Some(BadgeSource::Badge(badge));
         }
-        let armed = self.armed.as_ref()?;
+        let armed = self.armed()?;
         let RollLink::D20 {
             what: D20::Attack,
             bonus,
@@ -2005,7 +2126,7 @@ impl Run {
         else {
             return None;
         };
-        let p = &self.state.participants[row];
+        let p = &self.fight.state.participants[row];
         if row == armed.actor || !p.present || self.player(armed.actor) {
             return None;
         }
@@ -2016,8 +2137,8 @@ impl Run {
 
     /// Show the decision with the total as soon as a target has rolled.
     pub fn save_outcome(&self, row: usize) -> Option<String> {
-        let total = *self.saves.get(&row)?;
-        let RollLink::SaveDc { dc, .. } = self.armed.as_ref()?.link else {
+        let total = *self.dock.saves.get(&row)?;
+        let RollLink::SaveDc { dc, .. } = self.armed()?.link else {
             return None;
         };
         Some(if total >= dc {
@@ -2029,9 +2150,8 @@ impl Run {
 
     /// A save result in place of AC on a row, such as `DEX` and 19.
     pub fn save_on_row(&self, row: usize) -> Option<(String, i64)> {
-        let total = *self.saves.get(&row)?;
-        let Some(RollLink::SaveDc { ability, .. }) = self.armed.as_ref().map(|armed| &armed.link)
-        else {
+        let total = *self.dock.saves.get(&row)?;
+        let Some(RollLink::SaveDc { ability, .. }) = self.armed().map(|armed| &armed.link) else {
             return None;
         };
         Some((
@@ -2046,7 +2166,7 @@ impl Run {
         if let Some(record) = self.sheet.as_ref().filter(|_| self.sheet_for == Some(row)) {
             return crate::party::sheet_chips(record);
         }
-        let definition = &self.state.participants[row].definition;
+        let definition = &self.fight.state.participants[row].definition;
         let links = self
             .content
             .as_deref()
@@ -2055,9 +2175,11 @@ impl Run {
     }
 
     /// The spells the row's Cast marks, in its stat block's order (`spells::run_casts`).
-    pub fn run_casts(&self, row: usize) -> Vec<String> {
-        let (Some(index), Some(p)) = (self.content.as_deref(), self.state.participants.get(row))
-        else {
+    pub(super) fn run_casts(&self, row: usize) -> Vec<String> {
+        let (Some(index), Some(p)) = (
+            self.content.as_deref(),
+            self.fight.state.participants.get(row),
+        ) else {
             return Vec::new();
         };
         crate::library::spells::run_casts(&p.definition, index)
@@ -2068,7 +2190,7 @@ impl Run {
     pub fn cast_next(&mut self) -> bool {
         let row = self.panel_row();
         let spells = self.run_casts(row);
-        let now = self.state.participants[row].conc_spell();
+        let now = self.fight.state.participants[row].conc_spell();
         let at = now
             .and_then(|now| spells.iter().position(|spell| spell == now))
             .map_or(0, |at| (at + 1) % spells.len().max(1));
@@ -2087,49 +2209,38 @@ impl Run {
         }
     }
 
-    /// Next turn ends the armed action and its rows' results.
-    pub(super) fn end_turn_rolls(&mut self) {
-        self.armed = None;
-        self.asking = None;
-        self.reroll = None;
-        self.badges.clear();
-        self.saves.clear();
-    }
-
     /// Undo can take away rows. An action whose actor is gone ends.
-    pub fn forget_removed_rollers(&mut self) {
-        let rows = self.state.participants.len();
-        if self.armed.as_ref().is_some_and(|armed| armed.actor >= rows) {
+    pub(super) fn forget_removed_rollers(&mut self) {
+        let rows = self.fight.state.participants.len();
+        if self.armed().is_some_and(|armed| armed.actor >= rows) {
             self.end_cast();
         }
-        if self
-            .asking
-            .as_ref()
-            .is_some_and(|asking| asking.row >= rows)
-        {
-            self.asking = None;
+        if self.asking().is_some_and(|asking| asking.row >= rows) {
+            self.dock.step(Move::Ask(None));
         }
         if self
+            .dock
             .reroll
             .as_ref()
             .is_some_and(|kept| kept.actor >= rows || kept.shown >= rows)
         {
-            self.reroll = None;
+            self.dock.reroll = None;
         }
         self.sheet_inspiration.retain(|row, _| *row < rows);
-        self.badges.retain(|row, _| *row < rows);
-        self.saves.retain(|row, _| *row < rows);
+        self.dock.badges.retain(|row, _| *row < rows);
+        self.dock.saves.retain(|row, _| *row < rows);
         // A save's targets go with their rows, so Amount never names a row that is gone.
-        let lost_target = self.selected >= rows || self.also.last().is_some_and(|row| *row >= rows);
-        self.also.retain(|row| *row < rows);
-        self.halved.retain(|row| *row < rows);
-        if self.selected >= rows {
+        let lost_target =
+            self.page.selected >= rows || self.page.also.last().is_some_and(|row| *row >= rows);
+        self.page.also.retain(|row| *row < rows);
+        self.page.halved.retain(|row| *row < rows);
+        if self.page.selected >= rows {
             // Do not transfer an arrival's damage to whoever has the turn.
-            if let Some(next) = self.also.pop_first() {
-                self.selected = next;
+            if let Some(next) = self.page.also.pop_first() {
+                self.page.selected = next;
             } else {
-                self.amount.clear();
-                self.selected = self.current().unwrap_or(0);
+                self.dock.amount.clear();
+                self.page.selected = self.current().unwrap_or(0);
                 self.end_cast();
             }
         }
@@ -2203,8 +2314,64 @@ mod tests {
 
     #[track_caller]
     fn roll_damage(run: &mut Run, armed: &Armed, faces: impl IntoIterator<Item = u32>) {
-        run.state.random = Random::controlled(faces);
+        run.fight.state.random = Random::controlled(faces);
         run.save_damage(armed).unwrap();
+    }
+
+    #[test]
+    fn dock_moves_from_each_action() {
+        let armed = || Armed {
+            actor: 0,
+            link: attack(),
+            occurrence: None,
+            mode: Mode::Normal,
+            inspired: false,
+            damage: None,
+            kinds: vec![],
+        };
+        let question = || Asking {
+            row: 1,
+            mode: Mode::Normal,
+            inspired: false,
+            question: "Which damage?".into(),
+            choices: vec![],
+        };
+        // Idle, armed, question waiting to open, question shown.
+        for (start, expected) in [
+            (0, [1, 0, 0, 0, 0, 0, 0]),
+            (1, [1, 2, 1, 1, 0, 0, 0]),
+            (2, [1, 2, 1, 3, 0, 0, 0]),
+            (3, [1, 2, 1, 3, 0, 0, 0]),
+        ] {
+            let actual = [
+                Move::Arm(armed()),
+                Move::Ask(Some(question())),
+                Move::Ask(None),
+                Move::Show,
+                Move::Disarm,
+                Move::Finish,
+                Move::Turn,
+            ]
+            .map(|change| {
+                let mut dock = Dock {
+                    action: match start {
+                        0 => Action::Idle,
+                        1 => Action::Armed(armed()),
+                        2 => Action::Question(armed(), question(), Menu::Pending),
+                        _ => Action::Question(armed(), question(), Menu::Shown),
+                    },
+                    ..Dock::default()
+                };
+                dock.step(change);
+                match dock.action {
+                    Action::Idle => 0,
+                    Action::Armed(_) => 1,
+                    Action::Question(_, _, Menu::Pending) => 2,
+                    Action::Question(_, _, Menu::Shown) => 3,
+                }
+            });
+            assert_eq!(actual, expected, "dock moves from state {start}");
+        }
     }
 
     fn attack() -> RollLink {
@@ -2234,7 +2401,7 @@ mod tests {
 
     /// Row `row` as a party member whose synced sheet says they have inspiration.
     fn inspired_player(run: &mut Run, row: usize) {
-        run.state.participants[row].side = "party".into();
+        run.fight.state.participants[row].side = "party".into();
         inspired_sync(run, row);
         assert!(run.inspiration.is_none() || run.has_inspiration(row));
     }
@@ -2248,20 +2415,20 @@ mod tests {
             30,
             &serde_json::json!({"id":7,"canEdit":true,"removedHitPoints":0,"temporaryHitPoints":0,"deathSaves":{"successCount":0,"failCount":0},"conditions":[],"inspiration":true}),
         );
-        run.syncs.insert(row, sync);
+        run.fight.syncs.insert(row, sync);
     }
 
     #[test]
     fn spent_inspiration_stays_with_the_run_until_the_sheet_shows_none() {
         let mut run = live();
         run.inspiration = Some(Inspiration::Reroll);
-        run.state.participants[0].side = "party".into();
+        run.fight.state.participants[0].side = "party".into();
         // No sync: the last read of the sheet says they have it.
         run.note_sheet_inspiration(0, true);
         assert!(run.has_inspiration(0));
         run.spend_inspiration(0);
         assert!(!run.has_inspiration(0));
-        let key = run.state.participants[0].key.clone();
+        let key = run.fight.state.participants[0].key.clone();
         assert!(run.spent_inspiration.contains(&key), "saved with the run");
         // A read that still says they have it is older than the spend.
         run.note_sheet_inspiration(0, true);
@@ -2277,7 +2444,7 @@ mod tests {
     fn a_sync_that_starts_later_is_sent_the_spent_inspiration() {
         let mut run = live();
         run.inspiration = Some(Inspiration::Reroll);
-        run.state.participants[0].side = "party".into();
+        run.fight.state.participants[0].side = "party".into();
         run.note_sheet_inspiration(0, true);
         run.spend_inspiration(0);
         // The sync's first read still shows inspiration on the sheet.
@@ -2287,7 +2454,7 @@ mod tests {
             "the run's spend wins over the read"
         );
         run.settle_spent_inspiration();
-        let sync = &run.syncs[&0];
+        let sync = &run.fight.syncs[&0];
         assert_eq!(sync.values()["inspiration"]["inspiration"], false);
         assert!(sync.dirty(), "the change waits to be sent");
         // A value that waits to be sent is not a confirmation: a run saved and reopened now
@@ -2297,7 +2464,7 @@ mod tests {
         assert_eq!(run.spent_inspiration.len(), 1, "kept until confirmed");
         assert!(!run.has_inspiration(0));
         // D&D Beyond confirms that the sheet shows none.
-        run.syncs.get_mut(&0).unwrap().simulate_sheet(
+        run.fight.syncs.get_mut(&0).unwrap().simulate_sheet(
             7,
             30,
             &serde_json::json!({"id":7,"canEdit":true,"removedHitPoints":0,"temporaryHitPoints":0,"deathSaves":{"successCount":0,"failCount":0},"conditions":[],"inspiration":false}),
@@ -2307,7 +2474,7 @@ mod tests {
     }
 
     fn log_has(run: &Run, words: &str) -> bool {
-        run.state.log.iter().any(|line| line.contains(words))
+        run.fight.state.log.iter().any(|line| line.contains(words))
     }
 
     fn check() -> RollLink {
@@ -2336,9 +2503,9 @@ mod tests {
             ..ask(check(), 0)
         });
         assert!(log_has(&run, "expends inspiration for advantage"));
-        assert!(log_has(&run, "2d20kh1"), "{:?}", run.state.log);
+        assert!(log_has(&run, "2d20kh1"), "{:?}", run.fight.state.log);
         assert!(!run.has_inspiration(0), "it is spent");
-        assert!(run.reroll.is_none(), "this rule has no reroll");
+        assert!(run.dock.reroll.is_none(), "this rule has no reroll");
     }
 
     #[test]
@@ -2355,14 +2522,16 @@ mod tests {
             ..ask(attack(), actor)
         });
         let advantage_rolls = |run: &Run| {
-            run.state
+            run.fight
+                .state
                 .log
                 .iter()
                 .filter(|line| line.contains("2d20kh1"))
                 .count()
         };
         let spends = |run: &Run| {
-            run.state
+            run.fight
+                .state
                 .log
                 .iter()
                 .filter(|line| line.contains("expends inspiration"))
@@ -2377,7 +2546,7 @@ mod tests {
             (advantage_rolls(&run), spends(&run)),
             (1, 1),
             "the second attack has no advantage: {:?}",
-            run.state.log
+            run.fight.state.log
         );
     }
 
@@ -2390,12 +2559,12 @@ mod tests {
             splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
         let aboleth = std::sync::Arc::new(Entry::parse("Aboleth.md", source).unwrap());
         for row in &others {
-            run.state.participants[*row].definition = aboleth.clone();
+            run.fight.state.participants[*row].definition = aboleth.clone();
         }
         run.roll_link(ask(save, actor));
         run.target(others[0], None);
         run.target(others[1], None);
-        assert_eq!(run.saves.len(), 2, "each new target rolls its save");
+        assert_eq!(run.dock.saves.len(), 2, "each new target rolls its save");
         let targets = |run: &Run| {
             let mut rows = run.targets();
             rows.sort_unstable();
@@ -2404,17 +2573,17 @@ mod tests {
         assert_eq!(targets(&run), others);
         // The menu on each target, the dock's first one too, rolls one new save.
         for row in &others {
-            let lines = run.state.log.len();
+            let lines = run.fight.state.log.len();
             run.row_choice(*row, RowChoice::Roll(Mode::Advantage, false));
             assert_eq!(targets(&run), others, "row {row} stays a target");
-            assert_eq!(run.state.log.len(), lines + 1, "one new save");
-            assert!(run.state.log.last().unwrap().contains("2d20kh1"));
+            assert_eq!(run.fight.state.log.len(), lines + 1, "one new save");
+            assert!(run.fight.state.log.last().unwrap().contains("2d20kh1"));
         }
-        assert_eq!(run.saves.len(), 2);
+        assert_eq!(run.dock.saves.len(), 2);
         // A click takes a target away, with its save; the last one stays.
         run.target(others[0], None);
         assert_eq!(targets(&run), vec![others[1]]);
-        assert!(!run.saves.contains_key(&others[0]));
+        assert!(!run.dock.saves.contains_key(&others[0]));
         run.target(others[1], None);
         assert_eq!(targets(&run), vec![others[1]]);
     }
@@ -2426,13 +2595,13 @@ mod tests {
             splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
         let aboleth = std::sync::Arc::new(Entry::parse("Aboleth.md", source).unwrap());
         for row in &others {
-            run.state.participants[*row].definition = aboleth.clone();
+            run.fight.state.participants[*row].definition = aboleth.clone();
         }
         let save = dex_save("Burning Hands", "3d6", "Fire");
         run.roll_link(ask(save, actor));
         run.target(others[0], None);
         run.target(others[1], None);
-        (run.armed.clone().unwrap(), others)
+        (run.armed().cloned().unwrap(), others)
     }
 
     fn offers_reroll(run: &Run, row: usize) -> bool {
@@ -2450,27 +2619,27 @@ mod tests {
         let (armed, others) = armed_save(&mut run, actor);
         roll_damage(&mut run, &armed, [1, 2, 3, 6]);
         assert!(offers_reroll(&run, others[0]) && offers_reroll(&run, others[1]));
-        let die = run.reroll.as_ref().unwrap().outcome.dice()[0].1;
+        let die = run.dock.reroll.as_ref().unwrap().outcome.dice()[0].1;
         // A target taken away: the roll was for both, so no row offers it now. Making it a
         // target again does not bring the roll back, by the menu or by the choice itself.
-        let kept = run.reroll.clone();
+        let kept = run.dock.reroll.clone();
         run.target(others[0], None);
         assert!(!offers_reroll(&run, others[0]) && !offers_reroll(&run, others[1]));
         run.target(others[0], None);
         assert_eq!(run.sorted_save_targets(), others);
         assert!(!offers_reroll(&run, others[0]) && !offers_reroll(&run, others[1]));
-        let lines = run.state.log.len();
+        let lines = run.fight.state.log.len();
         run.row_choice(others[1], RowChoice::Reroll(die));
-        assert_eq!(run.state.log.len(), lines, "nothing rolls");
+        assert_eq!(run.fight.state.log.len(), lines, "nothing rolls");
         assert!(run.has_inspiration(actor), "nothing was spent");
         // Stop, then select the caster: a reroll must not put the damage on the caster.
-        run.reroll = kept;
+        run.dock.reroll = kept;
         run.disarm();
         run.select(actor);
         assert!(!offers_reroll(&run, others[1]));
         run.row_choice(others[1], RowChoice::Reroll(die));
-        assert_eq!(run.amount, "");
-        assert_eq!(run.badges.get(&actor), None);
+        assert_eq!(run.dock.amount, "");
+        assert_eq!(run.dock.badges.get(&actor), None);
         assert!(run.has_inspiration(actor), "nothing was spent");
     }
 
@@ -2478,10 +2647,10 @@ mod tests {
     fn a_grant_that_waits_to_be_sent_can_be_spent_only_once() {
         let mut run = live();
         run.inspiration = Some(Inspiration::Reroll);
-        run.state.participants[0].side = "party".into();
+        run.fight.state.participants[0].side = "party".into();
         inspired_sync(&mut run, 0);
         // D&D Beyond confirms none; then the DM grants it here, and it waits to be sent.
-        let sync = run.syncs.get_mut(&0).unwrap();
+        let sync = run.fight.syncs.get_mut(&0).unwrap();
         sync.simulate_sheet(
             7,
             30,
@@ -2493,7 +2662,10 @@ mod tests {
         run.settle_spent_inspiration();
         run.settle_spent_inspiration();
         assert!(!run.has_inspiration(0), "the grant was spent with it");
-        assert_eq!(run.syncs[&0].values()["inspiration"]["inspiration"], false);
+        assert_eq!(
+            run.fight.syncs[&0].values()["inspiration"]["inspiration"],
+            false
+        );
     }
 
     #[test]
@@ -2502,36 +2674,40 @@ mod tests {
         let (armed, others) = armed_save(&mut run, actor);
         run.set_save_total(others[0], 9);
         run.set_save_total(others[1], 14);
-        assert_eq!(run.halved, [others[1]].into(), "meeting the DC suffices");
+        assert_eq!(
+            run.page.halved,
+            [others[1]].into(),
+            "meeting the DC suffices"
+        );
         roll_damage(&mut run, &armed, [1, 2, 3]);
-        assert_eq!(run.amount, "6");
+        assert_eq!(run.dock.amount, "6");
         // The first target is taken away: the one left made its save, and takes half.
         run.target(others[0], None);
         assert_eq!(run.targets(), vec![others[1]]);
         assert_eq!(
-            run.amount, "3",
+            run.dock.amount, "3",
             "Enter applies Amount as it is to one target"
         );
         // Its save rolled again fails: the half mark from the save before goes.
-        run.state.random = Random::controlled([1]);
+        run.fight.state.random = Random::controlled([1]);
         run.row_choice(others[1], RowChoice::Roll(Mode::Normal, false));
-        assert!(run.saves[&others[1]] < 14);
-        assert!(!run.halved.contains(&others[1]));
-        assert_eq!(run.amount, "6");
+        assert!(run.dock.saves[&others[1]] < 14);
+        assert!(!run.page.halved.contains(&others[1]));
+        assert_eq!(run.dock.amount, "6");
         // With both targets again, `Half` marks only who is at or above the DC now.
         run.row_choice(others[0], RowChoice::Roll(Mode::Normal, false));
         run.set_save_total(others[0], 20);
-        run.halved.insert(others[1]);
+        run.page.halved.insert(others[1]);
         run.half_made();
         assert_eq!(
-            run.halved.iter().copied().collect::<Vec<_>>(),
+            run.page.halved.iter().copied().collect::<Vec<_>>(),
             vec![others[0]]
         );
         // Applied damage is not put in Amount again by a later change of targets.
         run.apply(Command::Damage(others[0], 3)).unwrap();
-        run.amount.clear();
+        run.dock.amount.clear();
         run.target(others[0], None);
-        assert_eq!(run.amount, "");
+        assert_eq!(run.dock.amount, "");
     }
 
     #[test]
@@ -2554,7 +2730,7 @@ mod tests {
         assert_eq!(run.row_badge(row).as_deref(), Some("Saved · 9 damage"));
         run.target(others[1], None);
         run.set_save_total(others[1], 18);
-        assert!(run.halved.is_empty());
+        assert!(run.page.halved.is_empty());
         assert_eq!(run.row_badge(row).as_deref(), Some("Saved · 9 damage"));
         run.toggle_key_row_half();
         assert_eq!(
@@ -2574,7 +2750,7 @@ mod tests {
         run.undo();
         assert_eq!(health(&run), before);
         assert!(run.takes_half(row));
-        assert_eq!(run.amount, "9");
+        assert_eq!(run.dock.amount, "9");
     }
 
     #[test]
@@ -2585,27 +2761,27 @@ mod tests {
         run.set_save_total(others[1], 15);
         run.half_made();
         roll_damage(&mut run, &armed, [1, 2, 3]);
-        assert_eq!(run.amount, "6");
+        assert_eq!(run.dock.amount, "6");
         // A note is a step of the run, but it applies no amount.
         run.apply(Command::Note(actor, "Out of breath.".into()))
             .unwrap();
         run.target(others[0], None);
-        assert_eq!(run.amount, "3", "the one target left made its save");
+        assert_eq!(run.dock.amount, "3", "the one target left made its save");
         // A step that is refused changes nothing either.
         assert!(run.apply(Command::Damage(99, 1)).is_err());
         run.target(others[0], None);
-        assert_eq!(run.amount, "6");
+        assert_eq!(run.dock.amount, "6");
         // An amount that the DM typed over the run's own stays through a change: the same
         // digits as the run's own too, which the DM cleared and typed again.
-        run.amount_source = AmountSource::Typed;
+        run.dock.amount_source = AmountSource::Typed;
         run.target(others[0], None);
-        assert_eq!(run.amount, "6", "typed, so not made into 3");
-        run.amount = "12".into();
+        assert_eq!(run.dock.amount, "6", "typed, so not made into 3");
+        run.dock.amount = "12".into();
         run.target(others[0], None);
-        assert_eq!(run.amount, "12");
+        assert_eq!(run.dock.amount, "12");
         // A new roll of the damage takes the place of a typed amount.
         roll_damage(&mut run, &armed, [1, 1, 1]);
-        assert_eq!(run.amount, "3");
+        assert_eq!(run.dock.amount, "3");
         // Exhaustion is a batch of conditions: it applies no amount, so the damage stays.
         run.apply(Command::Several(vec![Command::Condition(
             actor,
@@ -2613,7 +2789,7 @@ mod tests {
         )]))
         .unwrap();
         run.target(others[0], None);
-        assert_eq!(run.amount, "1", "half of 3 for the one target left");
+        assert_eq!(run.dock.amount, "1", "half of 3 for the one target left");
     }
 
     #[test]
@@ -2627,19 +2803,19 @@ mod tests {
         assert_eq!(run.targets(), vec![others[0]]);
         roll_damage(&mut run, &armed, [1, 2, 3, 6]);
         assert!(offers_reroll(&run, others[0]));
-        let die = run.reroll.as_ref().unwrap().outcome.dice()[0].1;
+        let die = run.dock.reroll.as_ref().unwrap().outcome.dice()[0].1;
         // The arrow keys select another row, then the first target again.
         run.select(others[1]);
         run.select(others[0]);
         assert_eq!(run.targets(), vec![others[0]], "the same targets as before");
         assert!(!offers_reroll(&run, others[0]));
-        let lines = run.state.log.len();
+        let lines = run.fight.state.log.len();
         run.row_choice(others[0], RowChoice::Reroll(die));
-        assert_eq!(run.state.log.len(), lines, "nothing rolls");
+        assert_eq!(run.fight.state.log.len(), lines, "nothing rolls");
         assert!(run.has_inspiration(actor), "nothing was spent");
         // The damage is not put in Amount again for a row the keys selected.
         run.row_choice(others[0], RowChoice::Roll(Mode::Normal, false));
-        assert_eq!(run.amount, "");
+        assert_eq!(run.dock.amount, "");
     }
 
     #[test]
@@ -2650,42 +2826,42 @@ mod tests {
             splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
         let aboleth = std::sync::Arc::new(Entry::parse("Aboleth.md", source).unwrap());
         for row in &others {
-            run.state.participants[*row].definition = aboleth.clone();
+            run.fight.state.participants[*row].definition = aboleth.clone();
         }
-        run.state.participants[others[0]].set_hp(Some(30));
-        run.state.participants[others[1]].set_hp(Some(20));
+        run.fight.state.participants[others[0]].set_hp(Some(30));
+        run.fight.state.participants[others[1]].set_hp(Some(20));
         run.roll_link(ask(link, actor));
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         run.target(others[0], None);
         roll_damage(&mut run, &armed, [2, 3, 4]);
-        assert_eq!(run.amount, "9");
+        assert_eq!(run.dock.amount, "9");
         // The keys select the target that takes no damage; its save is rolled from its menu.
         run.select(others[1]);
-        run.state.random = Random::controlled([10]);
+        run.fight.state.random = Random::controlled([10]);
         run.row_choice(others[1], RowChoice::Roll(Mode::Normal, false));
-        assert!(run.saves.contains_key(&others[1]), "its save rolled");
-        assert_eq!(run.amount, "", "the 9 was for the target before");
+        assert!(run.dock.saves.contains_key(&others[1]), "its save rolled");
+        assert_eq!(run.dock.amount, "", "the 9 was for the target before");
     }
 
     #[test]
     fn damage_that_a_condition_settled_is_rolled_again_for_new_targets() {
         let link = death_glare();
         let (mut run, actor, others) = live_with_targets();
-        run.state.participants[others[0]].set_hp(Some(30));
-        run.state.participants[others[1]].set_hp(Some(20));
+        run.fight.state.participants[others[0]].set_hp(Some(30));
+        run.fight.state.participants[others[1]].set_hp(Some(20));
         run.roll_link(ask(link, actor));
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         run.target(others[0], None);
         roll_damage(&mut run, &armed, [2, 3, 4]);
-        assert_eq!(run.amount, "9");
+        assert_eq!(run.dock.amount, "9");
         // The other target takes no damage by the condition, and the first is taken away:
         // the 9 was settled for the first, so it must not wait for Enter.
         run.target(others[1], None);
-        assert_eq!(run.amount, "");
-        assert_eq!(run.badges.get(&others[0]), None);
+        assert_eq!(run.dock.amount, "");
+        assert_eq!(run.dock.badges.get(&others[0]), None);
         run.target(others[0], None);
         assert_eq!(run.targets(), vec![others[1]]);
-        assert_eq!(run.amount, "");
+        assert_eq!(run.dock.amount, "");
     }
 
     #[test]
@@ -2694,17 +2870,17 @@ mod tests {
         run.inspiration = Some(Inspiration::Reroll);
         inspired_player(&mut run, 0);
         // Asking for it before the roll does nothing under this rule.
-        run.state.random = Random::controlled([3, 17]);
+        run.fight.state.random = Random::controlled([3, 17]);
         run.roll_link(Ask {
             inspired: true,
             ..ask(check(), 0)
         });
         assert!(!log_has(&run, "expends"));
         assert_eq!(
-            run.badges.get(&0).map(|badge| badge.words.as_str()),
+            run.dock.badges.get(&0).map(|badge| badge.words.as_str()),
             Some("5 Strength check")
         );
-        let kept = run.reroll.clone().unwrap();
+        let kept = run.dock.reroll.clone().unwrap();
         assert_eq!(kept.shown, 0);
         let dice = kept.outcome.dice();
         assert_eq!(dice.len(), 1);
@@ -2715,11 +2891,11 @@ mod tests {
             "expends inspiration to reroll a die: 3 becomes 17."
         ));
         assert_eq!(
-            run.badges.get(&0).map(|badge| badge.words.as_str()),
+            run.dock.badges.get(&0).map(|badge| badge.words.as_str()),
             Some("19 Strength check")
         );
         assert!(!run.has_inspiration(0), "it is spent");
-        assert!(run.reroll.is_none());
+        assert!(run.dock.reroll.is_none());
     }
 
     #[test]
@@ -2730,15 +2906,16 @@ mod tests {
         let target = (0..3).find(|row| *row != actor).unwrap();
         inspired_player(&mut run, actor);
         // An AC the roll meets, so its damage goes in Amount.
-        run.state.participants[target].armor_class = Some(5);
+        run.fight.state.participants[target].armor_class = Some(5);
         run.roll_link(ask(attack(), actor));
         // A player's tile only targets; `Roll for them` rolls: d20 11, damage 1 and 5.
         run.target(target, None);
-        assert!(run.reroll.is_none());
-        run.state.random = Random::controlled([11, 1, 5, 6]);
+        assert!(run.dock.reroll.is_none());
+        run.fight.state.random = Random::controlled([11, 1, 5, 6]);
         run.row_choice(target, RowChoice::Roll(Mode::Normal, false));
-        assert_eq!(run.amount, "8");
+        assert_eq!(run.dock.amount, "8");
         let words: Vec<String> = run
+            .dock
             .reroll
             .as_ref()
             .unwrap()
@@ -2755,16 +2932,16 @@ mod tests {
                 "5 on 2d6+2 piercing"
             ]
         );
-        let lines = run.state.log.len();
-        let die = run.reroll.as_ref().unwrap().outcome.dice()[1].1;
+        let lines = run.fight.state.log.len();
+        let die = run.dock.reroll.as_ref().unwrap().outcome.dice()[1].1;
         run.row_choice(target, RowChoice::Reroll(die));
         assert!(log_has(&run, "reroll a die: 1 becomes 6."));
         assert_eq!(
-            run.state.log.len(),
+            run.fight.state.log.len(),
             lines + 2,
             "only the damage is said again"
         );
-        assert_eq!(run.amount, "13", "the new damage is in Amount");
+        assert_eq!(run.dock.amount, "13", "the new damage is in Amount");
         assert!(run.row_badge(target).unwrap().ends_with("13 damage"));
         assert!(!run.has_inspiration(actor));
     }
@@ -2777,16 +2954,16 @@ mod tests {
         let target = (0..3).find(|row| *row != actor).unwrap();
         inspired_player(&mut run, actor);
         // An AC every roll but a natural 1 meets, so its damage goes in Amount.
-        run.state.participants[target].armor_class = Some(1);
-        run.state.random = Random::controlled([11, 1, 5, 6]);
+        run.fight.state.participants[target].armor_class = Some(1);
+        run.fight.state.random = Random::controlled([11, 1, 5, 6]);
         run.roll_link(ask(attack(), actor));
         run.target(target, None);
         run.row_choice(target, RowChoice::Roll(Mode::Normal, false));
-        assert!(run.reroll.is_some());
+        assert!(run.dock.reroll.is_some());
         // Enter applies the amount. A reroll after it would put damage in Amount again.
-        let amount = run.amount.parse().unwrap();
+        let amount = run.dock.amount.parse().unwrap();
         run.apply(Command::Damage(target, amount)).unwrap();
-        assert!(run.reroll.is_none());
+        assert!(run.dock.reroll.is_none());
     }
 
     #[test]
@@ -2802,10 +2979,10 @@ mod tests {
         run.target(others[1], None);
         run.set_save_total(others[0], 15);
         run.set_save_total(others[1], 9);
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         run.half_made();
         roll_damage(&mut run, &armed, [1, 2, 3, 6]);
-        assert_eq!(run.amount, "6");
+        assert_eq!(run.dock.amount, "6");
         // Each target's row offers the one roll's dice.
         for row in &others {
             let sections = run.row_menu_sections(*row);
@@ -2815,9 +2992,9 @@ mod tests {
                 .expect("a reroll section");
             assert_eq!(items[0].0, "1 on 3d6 fire");
         }
-        let die = run.reroll.as_ref().unwrap().outcome.dice()[0].1;
+        let die = run.dock.reroll.as_ref().unwrap().outcome.dice()[0].1;
         run.row_choice(others[1], RowChoice::Reroll(die));
-        assert_eq!(run.amount, "11");
+        assert_eq!(run.dock.amount, "11");
         // Each row says what Enter gives it from the new amount.
         assert_eq!(
             run.row_badge(others[0]).as_deref(),
@@ -2828,7 +3005,7 @@ mod tests {
             Some("Failed · 11 damage")
         );
         assert_eq!(
-            run.halved.iter().copied().collect::<Vec<_>>(),
+            run.page.halved.iter().copied().collect::<Vec<_>>(),
             vec![others[0]],
             "the half marks stay"
         );
@@ -2852,12 +3029,12 @@ mod tests {
         let target = (0..3).find(|row| *row != actor).unwrap();
         run.roll_link(ask(bloodied_bite(), actor));
         run.target(target, None);
-        assert!(log_has(&run, "1d4"), "{:?}", run.state.log);
-        let max = run.state.participants[target].max_hp.unwrap();
-        run.state.participants[target].set_hp(Some(max / 2));
+        assert!(log_has(&run, "1d4"), "{:?}", run.fight.state.log);
+        let max = run.fight.state.participants[target].max_hp.unwrap();
+        run.fight.state.participants[target].set_hp(Some(max / 2));
         run.target(target, None);
-        assert!(log_has(&run, "1d8"), "{:?}", run.state.log);
-        assert!(run.asking.is_none());
+        assert!(log_has(&run, "1d8"), "{:?}", run.fight.state.log);
+        assert!(run.asking().is_none());
     }
 
     #[test]
@@ -2870,14 +3047,14 @@ mod tests {
             .find_map(|span| matches!(span.link, RollLink::D20 { .. }).then_some(span.link))
             .unwrap();
         run.roll_link(ask(link, actor));
-        let lines = run.state.log.len();
+        let lines = run.fight.state.log.len();
         run.target(target, None);
         assert_eq!(
-            run.state.log.len(),
+            run.fight.state.log.len(),
             lines,
             "nothing rolls before the answer"
         );
-        let asking = run.asking.clone().unwrap();
+        let asking = run.asking().cloned().unwrap();
         assert_eq!(
             asking.question,
             "The goat moved 20+ feet straight toward the target immediately before the hit:"
@@ -2885,10 +3062,10 @@ mod tests {
         assert_eq!(asking.choices[0].0, "Yes · 2d8+2 bludgeoning");
         assert_eq!(asking.choices[1].0, "No · 2d6+2 bludgeoning");
         run.row_choice(target, RowChoice::Damage(0));
-        assert!(log_has(&run, "2d8"), "{:?}", run.state.log);
-        assert!(run.asking.is_none());
+        assert!(log_has(&run, "2d8"), "{:?}", run.fight.state.log);
+        assert!(run.asking().is_none());
         assert!(
-            !run.amount.is_empty() || run.hit_offer().is_some(),
+            !run.dock.amount.is_empty() || run.hit_offer().is_some(),
             "the damage is in Amount, or offered when the total is short of the AC"
         );
     }
@@ -2909,15 +3086,18 @@ mod tests {
         assert_eq!(run.panel_row(), actor);
         let target = (0..3).find(|row| *row != actor).unwrap();
         assert!(run.row_badge(target).unwrap().ends_with("% to hit"));
-        run.state.random = Random::controlled([20, 3, 4, 5, 6]);
-        let steps = run.history.len();
+        run.fight.state.random = Random::controlled([20, 3, 4, 5, 6]);
+        let steps = run.fight.history.len();
         assert!(run.target(target, None));
-        assert_eq!(run.history.len(), steps, "a roll is not an Undo step");
-        assert_eq!(run.selected, target, "the target takes the dock's amount");
+        assert_eq!(run.fight.history.len(), steps, "a roll is not an Undo step");
+        assert_eq!(
+            run.page.selected, target,
+            "the target takes the dock's amount"
+        );
         assert_eq!(run.panel_row(), actor, "the panel stays on the attacker");
         // A natural 20 doubles the dice and adds the bonus once.
-        assert_eq!(run.amount, "20");
-        let armor = run.state.participants[target].armor_class.unwrap();
+        assert_eq!(run.dock.amount, "20");
+        let armor = run.fight.state.participants[target].armor_class.unwrap();
         assert_eq!(
             run.row_badge(target).unwrap(),
             format!("Natural 20 · 24 vs AC {armor} · 20 damage"),
@@ -2979,35 +3159,39 @@ mod tests {
             ]
         )));
         run.row_choice(target, RowChoice::Defended(10));
-        assert_eq!(run.amount, "10");
-        run.amount = "20".into();
+        assert_eq!(run.dock.amount, "10");
+        run.dock.amount = "20".into();
         assert!(
-            run.armed.is_some(),
+            run.armed().is_some(),
             "the action stays armed for the next attack"
         );
         // One meaning per state: armed, a Ctrl+click rolls with disadvantage and adds no
         // target; with nothing armed, it adds a target and rolls nothing.
         let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
         let disadvantage = |run: &Run| {
-            run.state
+            run.fight
+                .state
                 .log
                 .iter()
                 .filter(|line| line.contains("2d20kl1"))
                 .count()
         };
-        run.state.random = Random::controlled([2, 9, 3, 4, 5, 6]);
+        run.fight.state.random = Random::controlled([2, 9, 3, 4, 5, 6]);
         run.row_click(other, super::super::view::RowClick::Ctrl);
         assert_eq!(disadvantage(&run), 1);
-        assert!(run.also.is_empty(), "an armed Ctrl+click adds no target");
+        assert!(
+            run.page.also.is_empty(),
+            "an armed Ctrl+click adds no target"
+        );
         run.disarm();
         run.select(target);
         run.row_click(other, super::super::view::RowClick::Ctrl);
         assert_eq!(disadvantage(&run), 1, "an unarmed Ctrl+click rolls nothing");
-        assert!(run.also.contains(&other));
+        assert!(run.page.also.contains(&other));
         run.select(target);
         assert_eq!(run.panel_row(), target);
         run.apply(Command::Next).unwrap();
-        assert!(run.badges.is_empty() && run.armed.is_none());
+        assert!(run.dock.badges.is_empty() && run.armed().is_none());
     }
 
     #[test]
@@ -3024,10 +3208,10 @@ mod tests {
         let [saved, failed] = [others[0], others[1]];
         run.set_save_total(saved, 15);
         run.set_save_total(failed, 9);
-        let armed = run.armed.clone().unwrap();
-        assert_eq!(run.halved.iter().copied().collect::<Vec<_>>(), [saved]);
+        let armed = run.armed().cloned().unwrap();
+        assert_eq!(run.page.halved.iter().copied().collect::<Vec<_>>(), [saved]);
         roll_damage(&mut run, &armed, [1, 2, 3, 4]);
-        assert_eq!(run.amount, "10");
+        assert_eq!(run.dock.amount, "10");
         let badges = |run: &Run| [saved, failed].map(|row| run.row_badge(row));
         let expected = [
             Some("Saved · 5 damage (half)".into()),
@@ -3053,7 +3237,7 @@ mod tests {
             ]
         );
         // A manual override changes the amount shown and its defence calculation together.
-        let key = run.state.participants[saved].key.clone();
+        let key = run.fight.state.participants[saved].key.clone();
         run.toggle_half(&key);
         assert_eq!(
             run.row_badge(saved).as_deref(),
@@ -3074,15 +3258,15 @@ mod tests {
         // What damage takes: temporary HP first, then HP.
         let hp = |run: &Run| {
             [saved, failed].map(|row| {
-                let p = &run.state.participants[row];
+                let p = &run.fight.state.participants[row];
                 p.hp().unwrap() + p.temporary_hp
             })
         };
         // Temporary HP takes damage first: the row and the Log still name what the row took.
-        run.state.participants[saved].temporary_hp = 0;
-        run.state.participants[failed].temporary_hp = 3;
+        run.fight.state.participants[saved].temporary_hp = 0;
+        run.fight.state.participants[failed].temporary_hp = 3;
         let before = hp(&run);
-        let log = run.state.log.len();
+        let log = run.fight.state.log.len();
         // Enter: the dock applies Amount to its targets, then clears both.
         enter(&mut run);
         let after = hp(&run);
@@ -3092,7 +3276,7 @@ mod tests {
             "each row loses its own amount"
         );
         assert_eq!(badges(&run), expected, "the result stays after Enter");
-        let lines = run.state.log[log..].join("\n");
+        let lines = run.fight.state.log[log..].join("\n");
         assert!(
             lines.contains("5 damage applied;")
                 && lines.contains("10 damage applied (3 absorbed by temporary HP)"),
@@ -3100,34 +3284,37 @@ mod tests {
         );
         // iter-19-R2-2: a later step on a target is not the save's result. The save's
         // damage is spent, so no row shows save words for it, and the first result stays.
-        run.selected = failed;
-        run.amount = "4".into();
+        run.page.selected = failed;
+        run.dock.amount = "4".into();
         assert_eq!(
             badges(&run),
             expected,
             "typing an amount keeps both results"
         );
         run.apply(Command::Damage(failed, 4)).unwrap();
-        run.amount.clear();
+        run.dock.amount.clear();
         assert_eq!(
             badges(&run),
             expected,
             "a later damage step keeps the save results"
         );
-        run.selected = actor;
-        run.amount = "4".into();
+        run.page.selected = actor;
+        run.dock.amount = "4".into();
         assert_eq!(run.row_badge(actor), None, "no save words on another row");
-        run.amount.clear();
+        run.dock.amount.clear();
 
         run.undo();
         assert_eq!(badges(&run), expected);
         run.undo();
         assert_eq!(hp(&run), before, "Undo gives each row back its own HP");
         assert!(
-            run.state.roll_results.is_empty(),
+            run.fight.state.roll_results.is_empty(),
             "Undo takes the applied results with the step"
         );
-        assert_eq!(run.amount, "10", "the save's damage is in Amount again");
+        assert_eq!(
+            run.dock.amount, "10",
+            "the save's damage is in Amount again"
+        );
         assert_eq!(
             badges(&run),
             expected,
@@ -3146,7 +3333,7 @@ mod tests {
             "1/Day Each: Thunderwave, Animal Messenger",
             1,
         );
-        run.state.participants[row].definition =
+        run.fight.state.participants[row].definition =
             std::sync::Arc::new(Entry::parse(druid, &source).unwrap());
         run.content = Some(std::sync::Arc::new(
             crate::lookup::ContentIndex::load(&[], None).unwrap(),
@@ -3167,7 +3354,7 @@ mod tests {
         );
         run.arm_by_number(4);
         assert_eq!(
-            run.armed.as_ref().map(|armed| &armed.link),
+            run.armed().map(|armed| &armed.link),
             Some(&RollLink::SaveDc {
                 label: "Thunderwave".into(),
                 ability: "Constitution".into(),
@@ -3181,13 +3368,13 @@ mod tests {
             })
         );
 
-        let thunderwave = run.armed.as_ref().unwrap().link.clone();
+        let thunderwave = run.armed().unwrap().link.clone();
         let first = actions[3].spell_occurrence.unwrap();
         let last = actions[4].spell_occurrence.unwrap();
         assert_ne!(first, last);
-        assert_eq!(run.armed.as_ref().unwrap().occurrence, Some(first));
+        assert_eq!(run.armed().unwrap().occurrence, Some(first));
         run.arm_by_number(5);
-        let second = run.armed.as_ref().unwrap();
+        let second = run.armed().unwrap();
         assert_eq!(
             (&second.link, second.occurrence),
             (&thunderwave, Some(last))
@@ -3196,63 +3383,69 @@ mod tests {
         assert!(view.marks(&actions[4]) && !view.marks(&actions[3]));
         // A spell that needs concentration marks its caster, as a step with its own Undo;
         // Thunderwave needs none.
-        let concentrating = |run: &Run| run.state.participants[row].concentrates();
+        let concentrating = |run: &Run| run.fight.state.participants[row].concentrates();
         assert!(!concentrating(&run), "Thunderwave needs no concentration");
         run.arm_by_number(7);
         assert!(concentrating(&run), "Moonbeam marks its caster");
-        let name = run.state.participants[row].name.clone();
-        let on = |run: &Run| run.state.participants[row].conc_spell().map(str::to_owned);
+        let name = run.fight.state.participants[row].name.clone();
+        let on = |run: &Run| {
+            run.fight.state.participants[row]
+                .conc_spell()
+                .map(str::to_owned)
+        };
         assert_eq!(on(&run).as_deref(), Some("Moonbeam"));
         assert_eq!(
             run.undo_label(),
             format!("Undo: concentration on Moonbeam for {name}")
         );
         assert!(
-            run.state
+            run.fight
+                .state
                 .log
                 .last()
                 .unwrap()
                 .ends_with("Concentrating on Moonbeam."),
             "a Log line: {:?}",
-            run.state.log.last()
+            run.fight.state.log.last()
         );
         // The same spell again is no step.
-        let steps = run.history.len();
+        let steps = run.fight.history.len();
         run.arm_by_number(7);
-        assert_eq!(run.history.len(), steps, "Moonbeam again is no step");
+        assert_eq!(run.fight.history.len(), steps, "Moonbeam again is no step");
         // A hit owes a save; a second spell (a Cast) ends Moonbeam and its save, as one step.
         // Undo of an unrelated step after it leaves the second spell; Undo of the second
         // spell puts back Moonbeam with its save.
-        let other = (0..run.state.participants.len())
+        let other = (0..run.fight.state.participants.len())
             .find(|r| *r != row)
             .unwrap();
         run.apply(Command::Damage(row, 30)).unwrap();
-        assert_eq!(run.state.participants[row].conc_saves(), [15]);
+        assert_eq!(run.fight.state.participants[row].conc_saves(), [15]);
         // Moonbeam is still armed: the Cast that ends it retires it in the same step.
-        let moonbeam = run.armed.as_ref().map(|armed| armed.occurrence);
+        let moonbeam = run.armed().map(|armed| armed.occurrence);
         assert!(moonbeam.is_some(), "Moonbeam is armed");
         run.concentrate_on(row, "Hold Person");
         assert!(
-            run.armed.is_none(),
+            run.armed().is_none(),
             "the spell that ended is no longer armed"
         );
         assert_eq!(on(&run).as_deref(), Some("Hold Person"));
         assert!(
-            run.state.participants[row].conc_saves().is_empty(),
+            run.fight.state.participants[row].conc_saves().is_empty(),
             "the first spell's save ends with it"
         );
         assert!(
-            run.state
+            run.fight
+                .state
                 .log
                 .last()
                 .unwrap()
                 .ends_with("Concentration on Moonbeam ends. Concentrating on Hold Person."),
             "{:?}",
-            run.state.log.last()
+            run.fight.state.log.last()
         );
         run.apply(Command::Note(other, "Unrelated".into())).unwrap();
         run.undo();
-        assert!(run.state.participants[other].notes.is_empty());
+        assert!(run.fight.state.participants[other].notes.is_empty());
         run.undo();
         assert_eq!(
             on(&run).as_deref(),
@@ -3260,11 +3453,11 @@ mod tests {
             "Undo puts back Moonbeam"
         );
         assert_eq!(
-            run.armed.as_ref().map(|armed| armed.occurrence),
+            run.armed().map(|armed| armed.occurrence),
             moonbeam,
             "Undo arms Moonbeam again"
         );
-        assert_eq!(run.state.participants[row].conc_saves(), [15]);
+        assert_eq!(run.fight.state.participants[row].conc_saves(), [15]);
         run.apply(Command::Concentration(row, false)).unwrap();
         // The end of concentration ends its spell: `Concentration::Off` has none.
         assert!(!concentrating(&run));
@@ -3280,10 +3473,10 @@ mod tests {
 
     #[track_caller]
     fn enter(run: &mut Run) {
-        assert!(!run.amount.is_empty(), "there is save damage to apply");
+        assert!(!run.dock.amount.is_empty(), "there is save damage to apply");
         run.use_amount(super::super::dock::Press::Enter);
         assert!(
-            run.amount.is_empty(),
+            run.dock.amount.is_empty(),
             "Enter clears the applied amount: {:?}",
             run.error
         );
@@ -3291,7 +3484,8 @@ mod tests {
 
     /// Each row's HP and temporary HP.
     fn health(run: &Run) -> Vec<(Option<i64>, i64)> {
-        run.state
+        run.fight
+            .state
             .participants
             .iter()
             .map(|p| (p.hp(), p.temporary_hp))
@@ -3309,7 +3503,7 @@ mod tests {
         run.target(failed, None);
         run.set_save_total(saved, 15);
         run.set_save_total(failed, 9);
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         run.half_made();
         roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         let before = health(&run);
@@ -3324,11 +3518,14 @@ mod tests {
         assert!(run.armed_view().unwrap().status.starts_with("2 targets."));
 
         // Apply: one Undo step; the save is finished.
-        let steps = run.history.len();
+        let steps = run.fight.history.len();
         enter(&mut run);
         let applied = health(&run);
-        assert_eq!(run.history.len(), steps + 1);
-        assert!(run.armed.is_none(), "iter-20-R-FT1: the save tile disarms");
+        assert_eq!(run.fight.history.len(), steps + 1);
+        assert!(
+            run.armed().is_none(),
+            "iter-20-R-FT1: the save tile disarms"
+        );
         assert_eq!(
             [run.save_on_row(saved), run.save_on_row(failed)],
             [None, None],
@@ -3342,18 +3539,18 @@ mod tests {
         // Must stay true: the panel stays on the caster, and nothing waits on the dock.
         assert_eq!(run.panel_row(), actor);
         assert_eq!(run.targets(), vec![actor]);
-        assert!(run.amount.is_empty());
+        assert!(run.dock.amount.is_empty());
 
         // Undo: HP back, and the save is armed again as it stood, with its results.
         run.undo();
         assert_eq!(health(&run), before);
-        assert!(run.state.roll_results.is_empty());
+        assert!(run.fight.state.roll_results.is_empty());
         let armed = run
-            .armed
+            .armed()
             .clone()
             .expect("iter-20-R-FT1: Undo arms the save again");
         assert_eq!(armed.damage, Some(10));
-        assert_eq!(run.amount, "10");
+        assert_eq!(run.dock.amount, "10");
         assert_eq!(run.save_on_row(saved), Some(("DEX".to_owned(), 15)));
         assert_eq!(run.save_on_row(failed), Some(("DEX".to_owned(), 9)));
         assert_eq!([run.row_badge(saved), run.row_badge(failed)], shown);
@@ -3370,20 +3567,23 @@ mod tests {
         // damages no one. Undo then arms the save again, as the first time.
         run.redo();
         assert_eq!(health(&run), applied);
-        assert!(run.armed.is_none());
+        assert!(run.armed().is_none());
         assert_eq!(run.panel_row(), actor);
         assert_eq!(run.targets(), vec![actor]);
-        assert!(run.amount.is_empty(), "Redo spends the damage in Amount");
+        assert!(
+            run.dock.amount.is_empty(),
+            "Redo spends the damage in Amount"
+        );
         run.use_amount(super::super::dock::Press::Enter);
         assert_eq!(health(&run), applied, "Enter after Redo damages no one");
         run.undo();
         assert_eq!(health(&run), before);
-        assert_eq!(run.amount, "10");
+        assert_eq!(run.dock.amount, "10");
 
         // Apply again: the same amounts, and the save finishes again.
         enter(&mut run);
         assert_eq!(health(&run), applied);
-        assert!(run.armed.is_none());
+        assert!(run.armed().is_none());
         assert_eq!([run.row_badge(saved), run.row_badge(failed)], shown);
 
         // Next turn: the results go. Undo of the turn brings back the applied results, which
@@ -3392,11 +3592,10 @@ mod tests {
         assert_eq!([run.row_badge(saved), run.row_badge(failed)], [None, None]);
         run.undo();
         assert_eq!([run.row_badge(saved), run.row_badge(failed)], shown);
-        assert!(run.armed.is_none());
+        assert!(run.armed().is_none());
         // Undo of the damage step after that arms the save again, once.
         run.undo();
-        assert!(run.armed.is_some());
-        assert!(run.state.cast.is_none(), "the step's copy is spent");
+        assert!(run.armed().is_some());
     }
 
     /// The transition table's attack rows: roll, apply, the next target, Stop, the next
@@ -3407,16 +3606,16 @@ mod tests {
         // X4, review of PR 292: a recharge roll's result, before the attack.
         run.apply(Command::Condition(actor, "Fire Breath recharge 5-6".into()))
             .unwrap();
-        let at = run.state.participants[actor].conditions.len() - 1;
+        let at = run.fight.state.participants[actor].conditions.len() - 1;
         run.apply(Command::Recharge(actor, at)).unwrap();
-        run.state.random = Random::controlled([3]);
+        run.fight.state.random = Random::controlled([3]);
         run.apply(Command::Recharge(actor, at)).unwrap();
         assert!(
             run.recharge_result()
                 .is_some_and(|recharged| recharged.words.ends_with("still spent."))
         );
         run.roll_link(ask(attack(), actor));
-        run.state.random = Random::controlled([12, 3, 4]);
+        run.fight.state.random = Random::controlled([12, 3, 4]);
         run.target(others[0], None);
         let first = run.row_badge(others[0]).unwrap();
         assert!(first.ends_with(" damage"), "{first}");
@@ -3428,30 +3627,37 @@ mod tests {
         );
         // Apply: Undo has the step; the attack stays armed for the next target.
         enter(&mut run);
-        assert!(run.armed.is_some());
+        assert!(run.armed().is_some());
         assert_eq!(run.row_badge(others[0]).as_deref(), Some(first.as_str()));
         // The next target: its own result, and the first keeps its own.
-        run.state.random = Random::controlled([15, 5, 6]);
+        run.fight.state.random = Random::controlled([15, 5, 6]);
         run.target(others[1], None);
         let second = run.row_badge(others[1]).unwrap();
         assert!(second.ends_with(" damage") && second != first, "{second}");
         assert_eq!(run.row_badge(others[0]).as_deref(), Some(first.as_str()));
         // Undo of the apply: HP back, and a roll is history, so the results stay.
         run.undo();
-        assert!(run.armed.is_some());
+        assert!(run.armed().is_some());
         assert_eq!(run.row_badge(others[0]).as_deref(), Some(first.as_str()));
         // Stop: disarmed, and the results stay until the next action or turn.
         run.disarm();
-        assert!(run.armed.is_none());
+        assert!(run.armed().is_none());
         assert_eq!(run.row_badge(others[1]).as_deref(), Some(second.as_str()));
         // The next action: the results of the last one go.
         run.roll_link(ask(attack(), actor));
         assert!(run.row_badge(others[1]).unwrap().ends_with("% to hit"));
-        run.state.random = Random::controlled([12, 3, 4]);
+        run.fight.state.random = Random::controlled([12, 3, 4]);
         run.target(others[0], None);
         // Next turn: disarmed, and no row keeps a result.
         run.apply(Command::Next).unwrap();
-        assert!(run.armed.is_none());
+        assert!(
+            run.amount().is_empty(),
+            "rolled damage cannot follow the new turn"
+        );
+        run.edit_amount("9".into());
+        run.apply(Command::Next).unwrap();
+        assert_eq!(run.amount(), "9", "a typed amount can follow the new turn");
+        assert!(run.armed().is_none());
         assert!((0..3).all(|row| run.row_badge(row).is_none()));
     }
 
@@ -3469,10 +3675,10 @@ mod tests {
             run.target(*row, None);
             run.set_save_total(*row, 1);
         }
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         roll_damage(run, &armed, [1, 1, 1, 1]);
         enter(run);
-        let results = run.state.roll_results.clone();
+        let results = run.fight.state.roll_results.clone();
         run.apply(Command::Next).unwrap();
         let actor = run.current().unwrap();
         let row = *others.iter().find(|row| **row != actor).unwrap();
@@ -3491,12 +3697,12 @@ mod tests {
         run.roll_link(ask(frost_breath(), actor));
         run.target(row, None);
         run.set_save_total(row, 1);
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         roll_damage(&mut run, &armed, [6, 6]);
-        assert_eq!(run.amount, "12");
+        assert_eq!(run.dock.amount, "12");
         run.undo();
         assert_eq!(
-            run.state.roll_results.get(&row),
+            run.fight.state.roll_results.get(&row),
             Some(&older),
             "Undo of the turn brings A's applied result back into the state"
         );
@@ -3517,18 +3723,18 @@ mod tests {
         run.target(row, None);
         run.set_save_total(row, 1);
         run.undo();
-        assert_eq!(run.state.roll_results.get(&row), Some(&older));
-        let armed = run.armed.clone().unwrap();
+        assert_eq!(run.fight.state.roll_results.get(&row), Some(&older));
+        let armed = run.armed().cloned().unwrap();
         roll_damage(&mut run, &armed, [6, 6]);
         assert_eq!(run.row_badge(row).as_deref(), Some("Failed · 12 damage"));
-        assert_eq!(run.state.roll_results.get(&row), None);
+        assert_eq!(run.fight.state.roll_results.get(&row), None);
         run.disarm();
         assert_eq!(run.row_badge(row), None, "A's {older:?} does not come back");
 
         // Re-check finding 3: a rolled attack's dice belong to its own badge. Two rows show an
         // attack each, with its dice. A later result on the first row with the very same words
         // (a save's applied result) shows no attack dice; the second row keeps its own.
-        let others: Vec<usize> = (0..run.state.participants.len())
+        let others: Vec<usize> = (0..run.fight.state.participants.len())
             .filter(|other| *other != actor)
             .collect();
         let (first, second) = (others[0], others[1]);
@@ -3546,7 +3752,7 @@ mod tests {
         }
         let words = run.row_badge(first).unwrap();
         assert!(run.row_badge_detail(first).is_some(), "the attack's dice");
-        run.state.roll_results.insert(first, words.clone());
+        run.fight.state.roll_results.insert(first, words.clone());
         assert_eq!(run.row_badge(first), Some(words), "the same words");
         assert_eq!(
             run.row_badge_detail(first),
@@ -3565,15 +3771,15 @@ mod tests {
         let (row, older, actor) = save_applied_then_next_turn(&mut run);
         run.roll_link(ask(attack(), actor));
         run.undo();
-        let saved = run.state.roll_results.clone();
+        let saved = run.fight.state.roll_results.clone();
         assert_eq!(saved.get(&row), Some(&older), "Undo brings the save back");
-        assert!(run.armed.is_some(), "the attack stays armed");
-        run.state.random = Random::controlled([12, 3, 4, 3, 4]);
+        assert!(run.armed().is_some(), "the attack stays armed");
+        run.fight.state.random = Random::controlled([12, 3, 4, 3, 4]);
         run.row_choice(row, RowChoice::Roll(Mode::Normal, false));
         let shown = run.row_badge(row).unwrap();
         assert_ne!(shown, older, "the fresh attack, not the save: {shown}");
         assert!(
-            shown.ends_with(&format!("{} damage", run.amount)),
+            shown.ends_with(&format!("{} damage", run.dock.amount)),
             "{shown}"
         );
         assert!(run.row_badge_detail(row).is_some(), "with its dice");
@@ -3595,20 +3801,26 @@ mod tests {
         run.roll_link(ask(fire_breath(), actor));
         run.target(row, None);
         run.set_save_total(row, 1);
-        let armed = run.armed.clone().unwrap();
-        run.state.random = Random::controlled([1, 1, 1, 1]);
+        let armed = run.armed().cloned().unwrap();
+        run.fight.state.random = Random::controlled([1, 1, 1, 1]);
         run.save_damage(&armed).unwrap();
         enter(&mut run);
         run.configure_storage(campaign, dir.path(), Default::default())
             .unwrap();
         run.save().unwrap();
         let path = run.path().unwrap().to_path_buf();
-        assert!(!run.state.roll_results.is_empty(), "the save's results");
+        assert!(
+            !run.fight.state.roll_results.is_empty(),
+            "the save's results"
+        );
         run.roll_link(ask(attack(), actor));
-        assert!(run.state.roll_results.is_empty(), "arming took them away");
+        assert!(
+            run.fight.state.roll_results.is_empty(),
+            "arming took them away"
+        );
         run.apply(Command::Damage(row, 1)).unwrap();
         run.save().unwrap();
-        let state = |run: &Run| serde_json::to_value(&run.state).unwrap();
+        let state = |run: &Run| serde_json::to_value(&run.fight.state).unwrap();
         let on_disk = |path: &std::path::Path| state(&Run::open(path, campaign).unwrap());
         run.undo();
         assert_eq!(
@@ -3637,21 +3849,20 @@ mod tests {
         run.roll_link(ask(fire_breath(), actor));
         run.target(target, None);
         run.set_save_total(target, 1);
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         let save_words = run.row_badge(target);
         assert!(save_words.is_some());
         enter(&mut run);
         // A later action: the player's attack, rolled for them against the caster.
         run.roll_link(ask(attack(), player));
-        run.state.random = Random::controlled([12, 3, 4]);
+        run.fight.state.random = Random::controlled([12, 3, 4]);
         run.row_choice(actor, RowChoice::Roll(Mode::Normal, false));
         assert!(run.row_badge(actor).unwrap().ends_with(" damage"));
         assert!(offers_reroll(&run, actor));
         run.undo();
         assert!(
-            run.armed
-                .as_ref()
+            run.armed()
                 .is_some_and(|armed| matches!(armed.link, RollLink::SaveDc { .. }))
         );
         assert_eq!(run.row_badge(actor), None, "the attack's result goes");
@@ -3671,47 +3882,54 @@ mod tests {
             Some(15),
         ))
         .unwrap();
-        assert_eq!(run.state.participants.len(), 5);
+        assert_eq!(run.fight.state.participants.len(), 5);
         let (old, new) = ((0..3).find(|row| *row != actor).unwrap(), 3);
-        let names = [old, new].map(|row| run.state.participants[row].name.clone());
+        let names = [old, new].map(|row| run.fight.state.participants[row].name.clone());
         run.roll_link(ask(fire_breath(), actor));
         run.target(old, None);
         run.target(new, None);
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         enter(&mut run);
         let results = [old, new].map(|row| run.row_badge(row).unwrap());
         // A move changes the order, not the rows: each result stays with its participant.
-        let order = run.state.order.clone();
+        let order = run.fight.state.order.clone();
         run.apply(Command::MoveArrivalBefore(new, 1)).unwrap();
-        assert_ne!(run.state.order, order, "the arrival moved");
+        assert_ne!(run.fight.state.order, order, "the arrival moved");
         for (at, row) in [old, new].into_iter().enumerate() {
-            assert_eq!(run.state.participants[row].name, names[at]);
+            assert_eq!(run.fight.state.participants[row].name, names[at]);
             assert_eq!(run.row_badge(row).as_deref(), Some(results[at].as_str()));
         }
         // Undo the move, then the save's step: the save is armed again on both rows.
         run.undo();
         run.undo();
-        assert!(run.also.contains(&new) || run.selected == new);
+        assert!(run.page.also.contains(&new) || run.page.selected == new);
         assert!(run.row_badge(new).is_some());
         // Undo of the arrival takes its rows away, with the save's target and result there.
         run.undo();
-        assert_eq!(run.state.participants.len(), 3);
-        assert!(run.also.iter().chain(&run.halved).all(|row| *row < 3));
+        assert_eq!(run.fight.state.participants.len(), 3);
         assert!(
-            run.saves
-                .keys()
-                .chain(run.badges.keys())
+            run.page
+                .also
+                .iter()
+                .chain(&run.page.halved)
                 .all(|row| *row < 3)
         );
-        assert!(run.selected < 3);
-        assert_eq!(run.state.participants[old].name, names[0]);
+        assert!(
+            run.dock
+                .saves
+                .keys()
+                .chain(run.dock.badges.keys())
+                .all(|row| *row < 3)
+        );
+        assert!(run.page.selected < 3);
+        assert_eq!(run.fight.state.participants[old].name, names[0]);
         assert!(
             run.row_badge(old).is_some(),
             "the other target keeps its result"
         );
         // Amount names only rows that are still here.
-        let amount = run.amount.parse().unwrap();
+        let amount = run.dock.amount.parse().unwrap();
         assert!(
             run.apply(run.amount_command(amount, super::super::dock::Act::Damage))
                 .is_ok()
@@ -3727,13 +3945,13 @@ mod tests {
         run.target(new, None);
         run.target(old, None);
         run.set_save_total(old, 20);
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         roll_damage(&mut run, &armed, [1, 2, 3, 5]);
-        assert_eq!(run.amount, "11");
+        assert_eq!(run.dock.amount, "11");
         run.undo();
-        assert_eq!(run.selected, old);
+        assert_eq!(run.page.selected, old);
         assert_eq!(run.targets(), [old]);
-        assert_eq!(run.amount, "5");
+        assert_eq!(run.dock.amount, "5");
         assert_eq!(
             run.row_badge(old).as_deref(),
             Some("Saved · 5 damage (half)")
@@ -3748,10 +3966,10 @@ mod tests {
         let target = (0..3).find(|row| *row != actor).unwrap();
         run.target(target, None);
         run.set_save_total(target, 16);
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         assert_eq!(run.row_badge(target), None, "no result before the damage");
         roll_damage(&mut run, &armed, [1, 2, 3, 4]);
-        assert_eq!(run.amount, "5");
+        assert_eq!(run.dock.amount, "5");
         assert!(
             run.armed_view()
                 .unwrap()
@@ -3764,10 +3982,10 @@ mod tests {
         );
         // A DM who types another amount sees what Enter gives.
         run.toggle_key_row_half();
-        assert_eq!(run.amount, "10");
+        assert_eq!(run.dock.amount, "10");
         assert_eq!(run.row_badge(target).as_deref(), Some("Saved · 10 damage"));
         run.toggle_key_row_half();
-        assert_eq!(run.amount, "5");
+        assert_eq!(run.dock.amount, "5");
         run.edit_amount("7".into());
         assert!(
             run.armed_view()
@@ -3778,7 +3996,7 @@ mod tests {
         assert_eq!(run.row_badge(target).as_deref(), Some("Saved · 7 damage"));
         run.apply(run.amount_command(7, super::super::dock::Act::Damage))
             .unwrap();
-        run.amount.clear();
+        run.dock.amount.clear();
         assert_eq!(run.row_badge(target).as_deref(), Some("Saved · 7 damage"));
         // A row outside the save's targets says nothing.
         let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
@@ -3824,13 +4042,13 @@ mod tests {
     fn an_attack_shows_its_total_against_the_rows_ac_with_no_verdict() {
         let (mut run, actor) = live_actor();
         let target = (0..3).find(|row| *row != actor).unwrap();
-        let armor = run.state.participants[target].armor_class.unwrap();
+        let armor = run.fight.state.participants[target].armor_class.unwrap();
         run.roll_link(ask(attack(), actor));
         // Below the AC, at it, and a natural 1: each the same plain comparison, for the DM to
         // rule on. At or above the AC Amount gets the damage; short of it Amount stays empty,
         // so Enter deals nothing, and the dock offers the damage instead.
         for (face, meets) in [(armor - 5, false), (armor - 4, true), (1, false)] {
-            run.state.random = Random::controlled([face as u32, 1, 1]);
+            run.fight.state.random = Random::controlled([face as u32, 1, 1]);
             run.target(target, None);
             let badge = run.row_badge(target).unwrap();
             let condition = if meets { "" } else { "if it hits, " };
@@ -3841,18 +4059,18 @@ mod tests {
                 "iter-19-R-ST2: {face}: {badge}"
             );
             if meets {
-                assert_eq!((run.amount.as_str(), run.hit_offer()), ("4", None));
+                assert_eq!((run.dock.amount.as_str(), run.hit_offer()), ("4", None));
             } else {
-                assert_eq!(run.amount, "", "{face}");
+                assert_eq!(run.dock.amount, "", "{face}");
                 assert_eq!(run.hit_offer().map(|offer| offer.damage), Some(4));
             }
         }
         // One press puts the offer in Amount; the offer then ends.
         run.take_hit_offer();
-        assert_eq!((run.amount.as_str(), run.hit_offer()), ("4", None));
+        assert_eq!((run.dock.amount.as_str(), run.hit_offer()), ("4", None));
         // The offer is its attack's: another act of the DM ends it.
-        run.amount.clear();
-        run.state.random = Random::controlled([1, 1, 1]);
+        run.dock.amount.clear();
+        run.fight.state.random = Random::controlled([1, 1, 1]);
         run.target(target, None);
         assert!(run.hit_offer().is_some());
         let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
@@ -3862,14 +4080,14 @@ mod tests {
         // it back: the offer ended with the disarm and stays ended.
         let miss = |run: &mut super::Run| {
             run.roll_link(ask(attack(), actor));
-            run.state.random = Random::controlled([1, 1, 1]);
+            run.fight.state.random = Random::controlled([1, 1, 1]);
             run.target(target, None);
             assert!(run.hit_offer().is_some());
         };
         let hps = |run: &super::Run| {
             (
-                run.state.participants[target].hp(),
-                run.state.participants[other].hp(),
+                run.fight.state.participants[target].hp(),
+                run.fight.state.participants[other].hp(),
             )
         };
         let enter = |run: &mut super::Run| {
@@ -3903,34 +4121,40 @@ mod tests {
         let link = death_glare();
         let (mut run, actor, others) = live_with_targets();
         run.roll_link(ask(link, actor));
-        let armed = run.armed.clone().unwrap();
+        let armed = run.armed().cloned().unwrap();
         // One target above the limit: the damage rolls.
-        run.state.participants[others[0]].set_hp(Some(30));
+        run.fight.state.participants[others[0]].set_hp(Some(30));
         run.target(others[0], None);
         roll_damage(&mut run, &armed, [2, 3, 4]);
-        assert_eq!(run.amount, "9");
+        assert_eq!(run.dock.amount, "9");
         // At the limit or under it: no damage rolls, and the row says so.
-        run.state.participants[others[0]].set_hp(Some(20));
-        let lines = run.state.log.len();
+        run.fight.state.participants[others[0]].set_hp(Some(20));
+        let lines = run.fight.state.log.len();
         run.save_damage(&armed).unwrap();
-        assert_eq!(run.state.log.len(), lines);
-        assert_eq!(run.amount, "", "the 9 from before must not wait for Enter");
+        assert_eq!(run.fight.state.log.len(), lines);
         assert_eq!(
-            run.badges.get(&others[0]).map(|badge| badge.words.as_str()),
+            run.dock.amount, "",
+            "the 9 from before must not wait for Enter"
+        );
+        assert_eq!(
+            run.dock
+                .badges
+                .get(&others[0])
+                .map(|badge| badge.words.as_str()),
             Some("No damage · see the text")
         );
         // Two targets that differ: one roll cannot be both, so the DM says.
-        run.state.participants[others[1]].set_hp(Some(30));
+        run.fight.state.participants[others[1]].set_hp(Some(30));
         run.target(others[1], None);
         run.save_damage(&armed).unwrap();
-        let asking = run.asking.clone().unwrap();
+        let asking = run.asking().cloned().unwrap();
         assert_eq!(asking.question, "The target has more than 20 Hit Points:");
         assert_eq!(asking.choices[0].0, "Yes · 3d8 psychic");
         assert_eq!(asking.choices[1].0, "No · no dice");
-        run.state.random = Random::controlled([1, 1, 1]);
+        run.fight.state.random = Random::controlled([1, 1, 1]);
         run.row_choice(asking.row, RowChoice::Damage(0));
-        assert_eq!(run.amount, "3");
-        assert!(run.asking.is_none());
+        assert_eq!(run.dock.amount, "3");
+        assert!(run.asking().is_none());
     }
 
     // The next three tests are the reviewer's own probes of the merge with main's save results.
@@ -3942,30 +4166,33 @@ mod tests {
         for row in &others {
             run.set_save_total(*row, 1);
         }
-        run.state.random = Random::controlled([1, 2, 3]);
+        run.fight.state.random = Random::controlled([1, 2, 3]);
         run.armed_action(ArmedAction::RollDamage);
-        assert_eq!(run.amount, "6");
+        assert_eq!(run.dock.amount, "6");
         enter(&mut run);
-        let later = *others.iter().find(|row| **row != run.selected).unwrap();
+        let later = *others
+            .iter()
+            .find(|row| **row != run.page.selected)
+            .unwrap();
         assert_eq!(run.row_badge(later).as_deref(), Some("Failed · 6 damage"));
         // iter-20-R-FT1: the applied save is finished. Armed again, it starts afresh: the
         // applied result goes, and a target added after the new roll shows what Enter gives.
-        assert!(run.armed.is_none());
+        assert!(run.armed().is_none());
         run.roll_link(ask(armed.link.clone(), actor));
         assert_eq!(run.row_badge(later), None, "the applied result goes");
         let first = *others.iter().find(|row| **row != later).unwrap();
         run.target(first, None);
         run.set_save_total(first, 1);
-        run.state.random = Random::controlled([4, 4, 4]);
+        run.fight.state.random = Random::controlled([4, 4, 4]);
         run.armed_action(ArmedAction::RollDamage);
-        assert_eq!(run.amount, "12");
+        assert_eq!(run.dock.amount, "12");
         assert_eq!(
-            run.row_badge(run.selected).as_deref(),
+            run.row_badge(run.page.selected).as_deref(),
             Some("Failed · 12 damage")
         );
-        run.state.random = Random::controlled([1]);
+        run.fight.state.random = Random::controlled([1]);
         run.target(later, None);
-        assert_eq!(run.amount, "12");
+        assert_eq!(run.dock.amount, "12");
         assert!(
             run.save_results(&run.amount_command(12, super::super::dock::Act::Damage))
                 .contains(&(later, "Failed · 12 damage".into()))
@@ -3984,23 +4211,26 @@ mod tests {
         let (_, others) = armed_save(&mut run, actor);
         run.roll_link(ask(link.clone(), actor));
         let target = others[0];
-        run.state.participants[target].set_hp(Some(25));
+        run.fight.state.participants[target].set_hp(Some(25));
         run.target(target, None);
-        run.state.random = Random::controlled([2, 3, 4]);
+        run.fight.state.random = Random::controlled([2, 3, 4]);
         run.armed_action(ArmedAction::RollDamage);
-        assert_eq!(run.amount, "9");
+        assert_eq!(run.dock.amount, "9");
         enter(&mut run);
-        assert!(run.state.participants[target].hp().unwrap() <= 20);
+        assert!(run.fight.state.participants[target].hp().unwrap() <= 20);
         assert!(run.row_badge(target).unwrap().contains("9 damage"));
         // iter-20-R-FT1: the applied save is finished; the DM arms it again at the target.
-        assert!(run.armed.is_none());
+        assert!(run.armed().is_none());
         run.roll_link(ask(link, actor));
         run.target(target, None);
         run.armed_action(ArmedAction::RollDamage);
-        assert_eq!(run.amount, "");
-        assert_eq!(run.armed.as_ref().unwrap().damage, None);
+        assert_eq!(run.dock.amount, "");
+        assert_eq!(run.armed().unwrap().damage, None);
         assert_eq!(
-            run.badges.get(&target).map(|badge| badge.words.as_str()),
+            run.dock
+                .badges
+                .get(&target)
+                .map(|badge| badge.words.as_str()),
             Some("No damage · see the text")
         );
         assert_eq!(
@@ -4020,12 +4250,12 @@ mod tests {
         run.set_save_total(others[0], 15);
         run.set_save_total(others[1], 1);
         run.half_made();
-        run.state.random = Random::controlled([1, 2, 3, 4, 4, 4, 6]);
+        run.fight.state.random = Random::controlled([1, 2, 3, 4, 4, 4, 6]);
         run.armed_action(ArmedAction::RollDamage);
-        assert_eq!(run.armed.as_ref().unwrap().damage, Some(6));
+        assert_eq!(run.armed().unwrap().damage, Some(6));
         run.armed_action(ArmedAction::RollDamage);
-        assert_eq!(run.armed.as_ref().unwrap().damage, Some(12));
-        let kept = run.reroll.as_ref().unwrap();
+        assert_eq!(run.armed().unwrap().damage, Some(12));
+        let kept = run.dock.reroll.as_ref().unwrap();
         assert_eq!(
             kept.save.as_ref().unwrap().0.damage,
             Some(6),
@@ -4034,8 +4264,8 @@ mod tests {
         assert!(run.reroll_stands(kept));
         let die = kept.outcome.dice()[0].1;
         run.row_choice(others[0], RowChoice::Reroll(die));
-        assert_eq!(run.armed.as_ref().unwrap().damage, Some(14));
-        assert_eq!(run.amount, "14");
+        assert_eq!(run.armed().unwrap().damage, Some(14));
+        assert_eq!(run.dock.amount, "14");
         assert_eq!(
             run.row_badge(others[0]).as_deref(),
             Some("Saved · 7 damage (half)")
@@ -4047,25 +4277,25 @@ mod tests {
         assert!(!run.has_inspiration(actor));
         let before: Vec<_> = others
             .iter()
-            .map(|row| run.state.participants[*row].hp())
+            .map(|row| run.fight.state.participants[*row].hp())
             .collect();
         enter(&mut run);
         assert!(
-            run.armed.is_none(),
+            run.armed().is_none(),
             "iter-20-R-FT1: the applied save is finished"
         );
         run.undo();
         assert_eq!(
             others
                 .iter()
-                .map(|row| run.state.participants[*row].hp())
+                .map(|row| run.fight.state.participants[*row].hp())
                 .collect::<Vec<_>>(),
             before
         );
         // The applied results go with their step; the save is armed again with the damage
         // it had, the rerolled 14, and each row says again what Enter gives it.
-        assert!(run.state.roll_results.is_empty());
-        assert_eq!(run.armed.as_ref().unwrap().damage, Some(14));
+        assert!(run.fight.state.roll_results.is_empty());
+        assert_eq!(run.armed().unwrap().damage, Some(14));
         assert_eq!(
             run.row_badge(others[0]).as_deref(),
             Some("Saved · 7 damage (half)")
@@ -4075,19 +4305,22 @@ mod tests {
             Some("Failed · 14 damage")
         );
         // The reroll was spent, and a step ends a kept roll for good.
-        assert!(run.reroll.is_none());
+        assert!(run.dock.reroll.is_none());
     }
 
     #[test]
     fn a_check_rolls_at_once_onto_the_actors_row_and_a_save_falls_back_to_the_modifier() {
         let (mut run, actor) = live_actor();
-        run.state.random = Random::controlled([12]);
+        run.fight.state.random = Random::controlled([12]);
         run.roll_link(ask(RollLink::d20(D20::Check, 2, "Dexterity"), actor));
         assert_eq!(
-            run.badges.get(&actor).map(|badge| badge.words.as_str()),
+            run.dock
+                .badges
+                .get(&actor)
+                .map(|badge| badge.words.as_str()),
             Some("14 Dexterity check")
         );
-        assert!(run.armed.is_none());
+        assert!(run.armed().is_none());
         let source =
             splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
         let entry = Entry::parse("Aboleth.md", source).unwrap();
