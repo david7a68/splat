@@ -301,6 +301,15 @@ pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> 
     after
 }
 
+/// Keep the bytes that supplied the identity. A later read can name a
+/// different note at this path. The conditional batch detects that replacement.
+fn copy_source(folder: &content::Folder, entry: &Entry) -> Result<String, String> {
+    folder
+        .text(&entry.path)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{} has no readable text.", entry.path))
+}
+
 /// All writes for a copied package, with one guarded Undo.
 pub struct PackageCopy {
     pub module: Module,
@@ -340,8 +349,18 @@ impl PackageCopy {
         let root = root
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(root))?;
-        let (entries, errors) = content::read_directory(&root)?;
-        if !errors.is_empty() || entries.iter().filter(|e| e.kind == kind).count() != 1 {
+        let folder = content::read_folder(&root)?;
+        Self::copy_folder(root, &folder, name, kind)
+    }
+
+    fn copy_folder(
+        root: PathBuf,
+        folder: &content::Folder,
+        name: &str,
+        kind: &str,
+    ) -> Result<Self, String> {
+        let entries = &folder.entries;
+        if !folder.errors.is_empty() || entries.iter().filter(|e| e.kind == kind).count() != 1 {
             return Err("Repair the copied files before registering this package.".into());
         }
         let ids: BTreeMap<_, _> = entries
@@ -355,12 +374,10 @@ impl PackageCopy {
         let id = ids[&manifest.id];
         let namespace = format!("package_{}", id.simple());
         let mut files = Vec::new();
-        for entry in &entries {
-            let before = fs::read_to_string(note_path(&root, &entry.path)?).map_err(|e| {
-                splat_content::file_fault::FileFault::read(&entry.path, &e).message()
-            })?;
+        for entry in entries {
+            let before = copy_source(folder, entry)?;
             let mut after = before.clone();
-            for old in &entries {
+            for old in entries {
                 after = redirect_reference(&after, old, ids[&old.id])?;
             }
             let mut fields = vec![
@@ -418,19 +435,17 @@ impl PackageCopy {
                 Ok((Entry::parse(path, before)?, Entry::parse(path, after)?.id))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let (entries, errors) = content::read_directory(&campaign.path)?;
-        if !errors.is_empty() {
+        let folder = content::read_folder(&campaign.path)?;
+        if !folder.errors.is_empty() {
             return Err("Repair unreadable campaign files before changing their sources.".into());
         }
         let mut files = Vec::new();
-        for entry in entries
+        for entry in folder
+            .entries
             .iter()
             .filter(|entry| matches!(entry.kind.as_str(), "encounter" | "encounter_group"))
         {
-            let before =
-                fs::read_to_string(note_path(&campaign.path, &entry.path)?).map_err(|e| {
-                    splat_content::file_fault::FileFault::read(&entry.path, &e).message()
-                })?;
+            let before = copy_source(&folder, entry)?;
             let mut after = before.clone();
             for (old, id) in &replacements {
                 after = redirect_reference(&after, old, *id)?;
@@ -3569,6 +3584,17 @@ mod tests {
             fixed,
         )])
         .unwrap();
+        let read = content::read_folder(temp.path()).unwrap();
+        let other = note_text("Other", "rule", None);
+        fs::write(&path, &other).unwrap();
+        assert!(
+            PackageCopy::copy_folder(temp.path().into(), &read, "Copy", "package")
+                .is_err_and(|why| why.contains("Rules/Broken.md"))
+                && fs::read_to_string(&path).unwrap() == other
+                && fs::read_to_string(temp.path().join("Package.md")).unwrap() == manifest,
+            "copy-source-changed: do not assign a new ID to an unseen replacement"
+        );
+        fs::write(&path, read.text("Rules/Broken.md").unwrap()).unwrap();
         let writable = fs::metadata(&path).unwrap().permissions();
         let mut locked = writable.clone();
         locked.set_readonly(true);
