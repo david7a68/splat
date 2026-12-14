@@ -245,10 +245,14 @@ enum Seen<'a> {
 
 /// What a check of a file on disk found.
 enum Found {
-    /// The file holds what Splat saw: the bytes it holds (none for an identity, which reads none).
+    /// The file holds what Splat saw: the bytes it holds (none for an identity or absence).
     Holds(Option<Vec<u8>>),
     /// The file holds something else.
     Other,
+}
+
+fn same_bytes(expected: &[u8], held: &[u8]) -> bool {
+    expected == held
 }
 
 impl Seen<'_> {
@@ -287,7 +291,7 @@ impl Seen<'_> {
             Self::Bytes(_) | Self::Print(_) | Self::BytesPrint(_) => fs::read(at)?,
         };
         let holds = match self {
-            Self::Bytes(seen) => seen == held,
+            Self::Bytes(seen) => same_bytes(seen, &held),
             Self::Print(seen) => *seen == Print::of(&held),
             Self::BytesPrint(seen) => *seen == BytesPrint::of(&held),
             Self::Identity(_) => false,
@@ -873,12 +877,13 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
     pub fn file_state(&self) -> FileState<'_> {
         let mut state = FileState::Holds;
         for file in &self.files {
-            match holds(&file.path, file.after.bytes().map(Seen::Bytes)) {
-                Ok(()) => {}
-                Err(Refusal::Changed | Refusal::Exists) => return FileState::Changed(&file.path),
-                Err(reason @ (Refusal::Unreadable(_) | Refusal::Io(_))) => {
-                    state = FileState::Unknown(&file.path, reason);
+            match observe(&file.path, file.after.bytes().map(Seen::Bytes)) {
+                Ok(Found::Holds(_)) => {}
+                Ok(Found::Other) => return FileState::Changed(&file.path),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return FileState::Changed(&file.path);
                 }
+                Err(error) => state = FileState::Unknown(&file.path, Refusal::Unreadable(error)),
             }
         }
         state
@@ -1066,22 +1071,28 @@ fn parent(path: &Path) -> Result<&Path, io::Error> {
         .ok_or_else(|| io::Error::other("Missing parent folder."))
 }
 
-/// A read that says whether `path` holds `expected` now. It only looks: the write's own check
-/// is the one in `commit`.
-fn holds(path: &Path, expected: Option<Seen<'_>>) -> Result<(), Refusal> {
+/// Keep the read error even when a missing file proves a change. For an expected
+/// absence, a dangling link still occupies the name. Commit checks again.
+fn observe(path: &Path, expected: Option<Seen<'_>>) -> io::Result<Found> {
     #[cfg(any(test, feature = "test-support"))]
     if UNREADABLE.with(|slot| slot.borrow().as_deref() == Some(path)) {
-        return Err(Refusal::Unreadable(io::ErrorKind::PermissionDenied.into()));
+        return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let Some(seen) = expected else {
-        return match fs::symlink_metadata(path) {
-            Ok(_) => Err(Refusal::Exists),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(Refusal::Unreadable(error)),
-        };
-    };
-    match seen.found(path) {
+    if let Some(seen) = expected {
+        return seen.found(path);
+    }
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(Found::Other),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Found::Holds(None)),
+        Err(error) => Err(error),
+    }
+}
+
+/// A conditional write reports a missing input as a change.
+fn holds(path: &Path, expected: Option<Seen<'_>>) -> Result<(), Refusal> {
+    match observe(path, expected) {
         Ok(Found::Holds(_)) => Ok(()),
+        Ok(Found::Other) if expected.is_none() => Err(Refusal::Exists),
         Ok(Found::Other) => Err(Refusal::Changed),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Refusal::Changed),
         Err(error) => Err(Refusal::Unreadable(error)),
@@ -1394,7 +1405,7 @@ mod swap {
             (Ok(there), Ok(ours)) => identity(&there) == identity(&ours),
             _ => false,
         };
-        same && fs::read(at).is_ok_and(|held| held == written)
+        same && fs::read(at).is_ok_and(|held| super::same_bytes(written, &held))
     }
 
     impl Displaced<'_> {
@@ -1984,6 +1995,13 @@ mod tests {
 
         let run = dir.path().join("run.json");
         fs::write(&run, "A\r\n").unwrap();
+        assert!(
+            matches!(
+                remove_read(&run, b"A\n"),
+                Written::Refused(Refusal::Changed)
+            ),
+            "Exact bytes distinguish line endings"
+        );
         let row = Print::of(b"A\r\n");
         fs::write(&run, "B\n").unwrap();
         assert!(matches!(refused(remove_seen(&run, &row)), Refusal::Changed));
@@ -2031,6 +2049,36 @@ mod tests {
             Some(expected.as_str()),
             "Joining keeps both folder warnings"
         );
+        let missing = Err(io::ErrorKind::NotFound);
+        let blocked = Err(io::ErrorKind::PermissionDenied);
+        let absent = dir.path().join("missing/note.md");
+        for (path, expected, denied, observed, guard) in [
+            (&new, Some("words"), false, Ok(true), "holds"),
+            (&new, Some("words\r\n"), false, Ok(false), "changed"),
+            (&new, None, false, Ok(false), "exists"),
+            (&absent, None, false, Ok(true), "holds"),
+            (&absent, Some(""), false, missing, "changed"),
+            (&new, Some("words"), true, blocked, "unreadable"),
+            (&new, None, true, blocked, "unreadable"),
+        ] {
+            fail_read(denied.then_some(path));
+            let expected = expected.map(|text| Seen::Bytes(text.as_bytes()));
+            let read = observe(path, expected)
+                .map(|found| matches!(found, Found::Holds(_)))
+                .map_err(|error| error.kind());
+            let refusal = match holds(path, expected) {
+                Ok(()) => "holds",
+                Err(Refusal::Changed) => "changed",
+                Err(Refusal::Exists) => "exists",
+                Err(Refusal::Unreadable(_)) => "unreadable",
+                Err(Refusal::Io(_)) => "write error",
+            };
+            assert_eq!(
+                (read, refusal),
+                (observed, guard),
+                "Read cause and write decision for {path:?}"
+            );
+        }
         fail_read(Some(&new));
         assert!(
             joined
@@ -2045,6 +2093,12 @@ mod tests {
             joined.file_state().changed_file(),
             Some(other.as_path()),
             "An unreadable member cannot hide another file's change"
+        );
+        fs::remove_file(&other).unwrap();
+        assert_eq!(
+            joined.file_state().changed_file(),
+            Some(other.as_path()),
+            "A missing member confirms a change despite another read fault"
         );
         fail_read(None);
         assert!(matches!(outcome, Written::Unsynced((), _)), "{outcome:?}");
