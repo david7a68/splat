@@ -10,11 +10,13 @@ use crate::persistence::Campaign;
 use crate::world::Nav;
 use crate::world::model::{BodyFacts, JoinAct, PickAct, TitleAct, ValueShown, missing_text};
 use crate::world::page::{Connection, ConnectionPages};
+use crate::world::texts::Place;
 use gpui::{
     AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
 };
 use splat_content::matching::choices::{ChoiceDetail, ChoiceList, Found};
+use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -159,10 +161,10 @@ impl Host {
     }
 
     /// The place of the host's editor of a world entry's text (`world::texts::Place`).
-    pub(crate) fn place(self) -> crate::world::texts::Place {
+    pub(crate) fn place(self) -> Place {
         match self {
-            Host::World => crate::world::texts::Place::World,
-            Host::Lookup => crate::world::texts::Place::Lookup,
+            Host::World => Place::World,
+            Host::Lookup => Place::Lookup,
         }
     }
 
@@ -687,6 +689,37 @@ fn follow_destination(
     })
 }
 
+/// World, Lookup and section tiles return the same draft's snapshot after each edit or step.
+pub(crate) fn text_edited(
+    root: &SplatRoot,
+    campaign: Uuid,
+    id: Uuid,
+    place: Place,
+    base: BodyRevision,
+    edit: Edit,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::EditAnswer> {
+    let texts = root.app.world_notes.texts();
+    let applied = texts.edit(campaign, id, place, base, edit);
+    cx.notify();
+    let now = texts.snapshot(campaign, id)?;
+    Some(kit::EditAnswer { applied, now })
+}
+
+pub(crate) fn text_stepped(
+    root: &SplatRoot,
+    campaign: Uuid,
+    id: Uuid,
+    place: Place,
+    back: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Option<Snapshot> {
+    let texts = root.app.world_notes.texts();
+    texts.step(campaign, id, place, back);
+    cx.notify();
+    texts.snapshot(campaign, id)
+}
+
 /// A World note's formatted text where it is read, saved a moment after the DM stops. While the
 /// file changed on disk under unsaved words, the DM's choice and the two texts take its place.
 fn text_editor(
@@ -744,10 +777,6 @@ fn text_editor(
         }
     });
 
-    // One note, one history: World's editor and Lookup's report the DM's edits and steps to
-    // the note's one draft (`world::texts`), and each follows the draft's logged changes.
-    let snapshot =
-        move |root: &mut SplatRoot| root.app.world_notes.texts().snapshot(campaign_id, id);
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let editor = kit::NoteEditor::new(
         host.id(("world-text", id.as_u128() as u64)),
@@ -775,16 +804,7 @@ fn text_editor(
     .on_edit(move |edit, base, _, cx| {
         on_edit
             .update(cx, |root, cx| {
-                let applied = root
-                    .app
-                    .world_notes
-                    .texts()
-                    .edit(campaign_id, id, place, base, edit);
-                cx.notify();
-                Some(kit::EditAnswer {
-                    applied,
-                    now: snapshot(root)?,
-                })
+                text_edited(root, campaign_id, id, place, base, edit, cx)
             })
             .ok()
             .flatten()
@@ -792,12 +812,7 @@ fn text_editor(
     .on_step(move |back, _, cx| {
         on_step
             .update(cx, |root, cx| {
-                root.app
-                    .world_notes
-                    .texts()
-                    .step(campaign_id, id, place, back);
-                cx.notify();
-                snapshot(root)
+                text_stepped(root, campaign_id, id, place, back, cx)
             })
             .ok()
             .flatten()
@@ -2243,7 +2258,7 @@ fn note_words(item: &Item) -> SharedString {
 /// include the rewritten links and section titles.
 struct ReadNote {
     words: SharedString,
-    snapshot: splat_content_ui::note_editor::history::Snapshot,
+    snapshot: Snapshot,
     hidden: Option<(u64, kit::markdown::HiddenSections)>,
 }
 
@@ -2267,12 +2282,7 @@ impl ReadNote {
             {
                 return hidden.clone();
             }
-            let ranges: Vec<_> = folds
-                .hidden(&(0..self.words.len()))
-                .into_iter()
-                .map(|fold| (fold.line.start, fold.body.clone()))
-                .collect();
-            let hidden = std::rc::Rc::new(crate::design::memo::Revised::new(ranges));
+            let hidden = kit::markdown::hidden_sections(folds, &(0..self.words.len()), None);
             self.hidden = Some((revision, hidden.clone()));
             hidden
         });
