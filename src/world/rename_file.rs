@@ -38,8 +38,7 @@ pub(crate) const BUSY: &str = "Another file rename is checking the files. Try ag
 pub(crate) const CHECKING: &str =
     "Splat checks the files before it renames. You can go on working.";
 
-/// The app's file renames, shared by both readers (`Reader::use_texts_of`): a handle, whose
-/// clones are the same owner.
+/// A handle to the window's file renames, shared by both readers.
 #[derive(Clone, Default)]
 pub(crate) struct Renames(Rc<RefCell<Owner>>);
 

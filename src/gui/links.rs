@@ -585,8 +585,7 @@ impl kit::LinkSource for CampaignLinks {
             }
             Some((Host::World(id), _)) => root.app.campaigns.active_id().is_some_and(|campaign| {
                 root.app
-                    .world_page
-                    .reader
+                    .world_notes
                     .texts()
                     .can_undo_link(campaign, *id, base)
             }),
@@ -715,11 +714,7 @@ impl kit::LinkSource for CampaignLinks {
                 if entity.read(cx).app.world_note_unsaved(made.id) {
                     return Err(format!("“{}” has unsaved changes, so it stays.", made.name));
                 }
-                crate::world::unmake(
-                    &campaign,
-                    &made,
-                    entity.read(cx).app.world_page.reader.texts(),
-                )?;
+                crate::world::unmake(&campaign, &made, entity.read(cx).app.world_notes.texts())?;
                 entity.update(cx, |root, cx| {
                     root.app.lookup.refresh();
                     root.app.lookup.files_changed = true;

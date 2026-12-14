@@ -186,6 +186,7 @@ struct Splat {
     sessions: sessions::page::Sessions,
     timeline: timeline::Book,
     timeline_page: timeline::page::TimelinePage,
+    world_notes: world::texts::WorldNotes,
     world_page: world::page::WorldPage,
     processing: processing::settings::ProcessingSettings,
     /// What the open run last told the timeline.
@@ -210,6 +211,7 @@ struct Splat {
 
 impl Default for Splat {
     fn default() -> Self {
+        let world_notes = world::texts::WorldNotes::default();
         Self {
             page: Page::default(),
             campaign_tabs: Default::default(),
@@ -223,7 +225,7 @@ impl Default for Splat {
             notes_gave_way: false,
             started: false,
             close_state: CloseState::Open,
-            library: Default::default(),
+            library: library::Library::with_world_notes(&world_notes),
             campaign_content: Default::default(),
             copy_dialog: None,
             settings: Default::default(),
@@ -234,13 +236,14 @@ impl Default for Splat {
             roll_session: sessions::page::Played::No,
             party_page: Default::default(),
             rests: Default::default(),
-            encounters: Default::default(),
-            lookup: Default::default(),
+            encounters: encounters::Encounters::with_world_notes(&world_notes),
+            lookup: lookup::Lookup::with_world_notes(&world_notes),
             trackers: trackers::Trackers::with_ids(hermetic::new_uuid),
             sessions: Default::default(),
             timeline: Default::default(),
             timeline_page: Default::default(),
-            world_page: Default::default(),
+            world_page: world::page::WorldPage::with_world_notes(&world_notes),
+            world_notes,
             processing: Default::default(),
             run_fact: None,
             run_origin: Page::Encounters,
@@ -788,7 +791,7 @@ impl Splat {
         let mut refresh = std::mem::take(&mut self.world_page.reload);
         // World texts: the timer's saves, a shown text's look at its file, and the index's
         // read of the notes the DM has left (`world::texts::Texts::poll`).
-        let texts = self.world_page.reader.texts().clone();
+        let texts = self.world_notes.texts();
         refresh.add(texts.poll(std::time::Instant::now()));
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
@@ -802,26 +805,6 @@ impl Splat {
         if let Some(index) = self.lookup.index() {
             self.world_page.reader.forget_gone_log_lines(&index);
             self.lookup.reader.forget_gone_log_lines(&index);
-        }
-        // The app's one store of world texts (`world::texts`): both readers, Encounters and the
-        // Library write through it.
-        self.lookup.reader.use_texts_of(&self.world_page.reader);
-        let store = self.world_page.reader.texts();
-        if !self
-            .encounters
-            .world_texts
-            .as_ref()
-            .is_some_and(|kept| kept.same(store))
-        {
-            self.encounters.world_texts = Some(store.clone());
-        }
-        if !self
-            .library
-            .world_texts
-            .as_ref()
-            .is_some_and(|kept| kept.same(store))
-        {
-            self.library.world_texts = Some(store.clone());
         }
         // An edit form in one reader holds back the other's Log field for that entry, and the
         // one save row on screen says so (ruling Q-t).
@@ -1214,7 +1197,7 @@ impl Splat {
         self.world_page.reader.begin_draw();
         self.lookup.reader.begin_draw();
         // The world texts' facts of this draw (`Texts::begin_draw`).
-        self.world_page.reader.texts().begin_draw();
+        self.world_notes.texts().begin_draw();
     }
 
     fn route(&mut self, ctx: &StateContext) {

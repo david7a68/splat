@@ -954,9 +954,9 @@ fn repair(
                 view.text.clone(),
                 cx,
                 |root, campaign, _, choice| {
-                    let texts = root.app.world_page.reader.texts().clone();
+                    let texts = root.app.world_notes.texts();
                     if let Some(repair) = root.app.world_page.repair_mut()
-                        && repair.press_choice(&texts, campaign, choice)
+                        && repair.press_choice(texts, campaign, choice)
                     {
                         root.app.world_page.repair_saved(campaign);
                     }
@@ -977,9 +977,9 @@ fn repair(
         return pane("world-repair", footer, column);
     }
     let save = act::<gpui::ClickEvent>(cx, |root, campaign, _, _, _| {
-        let texts = root.app.world_page.reader.texts().clone();
+        let texts = root.app.world_notes.texts();
         if let Some(repair) = root.app.world_page.repair_mut()
-            && repair.press_save(&texts, campaign)
+            && repair.press_save(texts, campaign)
         {
             root.app.world_page.repair_saved(campaign);
         }

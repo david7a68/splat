@@ -66,7 +66,9 @@ pub(super) fn pressed(
     if press.id == FooterAct::UndoNameDraft {
         let page = &mut app.world_page;
         if let Some(ticket) = press.ticket
-            && let Some(id) = page.files.undo_name(ticket, &index, page.reader.texts())
+            && let Some(id) = page
+                .files
+                .undo_name(ticket, &index, app.world_notes.texts())
         {
             page.press_note(id);
             root.pages.world.focus_rename = true;

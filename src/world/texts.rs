@@ -2,8 +2,7 @@
 //! World's reader and Lookup's, and the one path every World write to a note's file takes.
 //!
 //! - **One owner of the words.** `Texts` holds at most one draft (`Text`) per campaign and note.
-//!   Both readers hand the same `Texts` around (`Reader::use_texts_of`), so the note open in
-//!   World and in Lookup is one draft with two editors.
+//!   The window gives every host a handle to its `WorldNotes` at construction.
 //! - **One writer of one file.** `Texts::write` is the only way a World act (a value change, a
 //!   Log line, a tick, a rename, the edit form's Save, an Undo) changes a note's file. When the
 //!   note's draft holds unsaved words, they are saved first, as an ordinary save by the draft;
@@ -331,14 +330,40 @@ impl Store {
     }
 }
 
-/// The world entries' text drafts, shared by World's reader and Lookup's (see the module). A
-/// handle: clones are the same store. Only the World module makes one (`new`): the app owns
-/// the one store, in its readers, and hands it to every other page that writes a world note.
+/// One window's World drafts and file renames, kept across campaign changes.
+pub struct WorldNotes {
+    texts: Texts,
+    renames: super::rename_file::Renames,
+}
+
+impl Default for WorldNotes {
+    fn default() -> Self {
+        Self {
+            texts: Texts::new(),
+            renames: Default::default(),
+        }
+    }
+}
+
+impl WorldNotes {
+    pub fn texts(&self) -> &Texts {
+        &self.texts
+    }
+
+    pub fn reader(&self) -> super::Reader {
+        super::Reader::new(self.texts.clone(), self.renames.clone())
+    }
+}
+
+/// A handle to the window's drafts. Clones share the same words and history.
 #[derive(Clone)]
 pub struct Texts {
     store: Rc<RefCell<Store>>,
-    /// Which store this is: one number per store made (`new`), for `same`.
-    number: u64,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static STORES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -417,18 +442,12 @@ impl Texts {
         );
     }
 
-    /// A new, empty store: the readers' own (`Held`), never a page's.
-    pub(crate) fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    pub(super) fn new() -> Self {
+        #[cfg(any(test, feature = "test-support"))]
+        STORES_MADE.update(|n| n + 1);
         Self {
             store: Rc::default(),
-            number: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
-    }
-
-    /// The same store.
-    pub fn same(&self, other: &Self) -> bool {
-        self.number == other.number
     }
 
     /// The text of `item` for its editor at `place` in this frame: its draft, made from the file

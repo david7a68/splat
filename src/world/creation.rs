@@ -660,9 +660,9 @@ mod tests {
             let mut creations = Creations::default();
             creations.record(&campaign, made.clone(), None);
             let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-            let world = Reader::default();
-            let mut lookup = Reader::default();
-            lookup.use_texts_of(&world);
+            let notes = crate::world::texts::WorldNotes::default();
+            let world = notes.reader();
+            let lookup = notes.reader();
             Self {
                 _dir: dir,
                 campaign,

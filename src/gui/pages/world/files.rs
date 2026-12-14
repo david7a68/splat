@@ -20,7 +20,8 @@ impl Command {
         let page = &mut root.app.world_page;
         page.press_note(self.note.id);
         if self.action == kit::RowAction::Rename {
-            page.files.rename(self.note.clone(), page.reader.texts());
+            page.files
+                .rename(self.note.clone(), root.app.world_notes.texts());
             root.pages.world.focus_rename = true;
         } else if let Some(index) = root.app.lookup.index() {
             page.files.delete(self.note.clone(), index, &root.ctx);

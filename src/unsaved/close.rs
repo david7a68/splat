@@ -212,7 +212,7 @@ impl Protection {
 
     fn direct(&self, app: &Splat) -> bool {
         match self {
-            Self::Reader(reader, id) => (reader.source)(app).texts().unsaved_at(*id, reader.place),
+            Self::Reader(reader, id) => app.world_notes.texts().unsaved_at(*id, reader.place),
             Self::Decision | Self::Draft(_) | Self::Backup(_) | Self::Credential => false,
         }
     }
