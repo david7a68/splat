@@ -35,7 +35,7 @@ impl Run {
             }
             RunPress::DismissRefusal => {
                 self.unend_refused = None;
-                self.fight.undo_refused = None;
+                self.fight.set_undo_refusal(None);
                 None
             }
             RunPress::ToPackages => {
@@ -43,7 +43,7 @@ impl Run {
                 None
             }
             RunPress::DismissUnread => {
-                self.fight.undo_unread = false;
+                self.fight.dismiss_unread();
                 None
             }
             RunPress::UseSaved => {
