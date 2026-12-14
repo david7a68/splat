@@ -491,6 +491,11 @@ impl Run {
     }
 
     pub fn run_command(&mut self, command: Command) {
+        self.try_command(command);
+    }
+
+    /// Returns true when the command committed, so its caller can finish the field.
+    pub(super) fn try_command(&mut self, command: Command) -> bool {
         let follow = command.starts_turn();
         // A field that reports each key keeps the keyboard, or the next digit lands in the
         // note. The roll goes on to the first empty field.
@@ -527,7 +532,10 @@ impl Run {
             _ => Vec::new(),
         };
         match self.apply(command) {
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.error = Some(error);
+                false
+            }
             Ok(()) => {
                 for index in replace_setup {
                     self.setup_inputs.remove(&index);
@@ -540,6 +548,7 @@ impl Run {
                 if follow || (self.page.lookup_open && !keeps_keyboard) {
                     self.follow_with_keyboard();
                 }
+                true
             }
         }
     }
@@ -775,8 +784,7 @@ impl Run {
     /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
     /// keyboard goes on to the first row still without a total.
     pub fn roll_npcs(&mut self, mode: Grouping) {
-        self.run_command(Command::RollNpcs(mode));
-        if self.error.is_some() {
+        if !self.try_command(Command::RollNpcs(mode)) {
             return;
         }
         self.page.focus_field =
@@ -2112,8 +2120,7 @@ impl Run {
     pub fn heal_in_setup(&mut self, key: &str) {
         match self.setup_heal(key) {
             Ok((index, amount)) => {
-                self.run_command(Command::Heal(index, amount));
-                if self.error.is_none() {
+                if self.try_command(Command::Heal(index, amount)) {
                     self.heal_fields.remove(key);
                     self.page.return_focus = self.page.lookup_open;
                 }
@@ -2137,8 +2144,7 @@ impl Run {
         let Some(words) = self.tag_fields.get(key).cloned() else {
             return;
         };
-        self.run_command(Command::Tag(index, words));
-        if self.error.is_none() {
+        if self.try_command(Command::Tag(index, words)) {
             self.tag_fields.remove(key);
             self.page.return_focus = self.page.lookup_open;
         }
@@ -2167,8 +2173,7 @@ impl Run {
                 return;
             }
         };
-        self.run_command(Command::AddGroup(group, total));
-        if self.error.is_none() {
+        if self.try_command(Command::AddGroup(group, total)) {
             self.group_totals.remove(&id);
             self.page.return_focus = self.page.lookup_open;
         }
