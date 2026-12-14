@@ -1106,17 +1106,23 @@ impl Run {
                 ));
             }
             messages.outcome(message);
-        } else if !same_refusal
-            && let Some(words) = problem.or_else(|| {
-                self.folder_warning()
-                    .map(str::to_owned)
-                    .and_then(outside_words)
-            })
-        {
+        } else if !same_refusal && let Some(words) = problem {
             messages.outcome(
                 FaultMessage::new(&RunFault::Error(words)).choice(Choice::new(
                     MessageChoice::Dismiss(Lost::Nothing),
                     RunPress::DismissSave,
+                )),
+            );
+        }
+        if let Some(words) = self
+            .folder_warning()
+            .map(str::to_owned)
+            .and_then(outside_words)
+        {
+            messages.outcome(
+                FaultMessage::new(&RunFault::Error(words)).choice(Choice::new(
+                    MessageChoice::Dismiss(Lost::Nothing),
+                    RunPress::DismissWarning,
                 )),
             );
         }
@@ -1485,6 +1491,7 @@ impl Run {
     /// no change waits to reach D&D Beyond.
     pub fn closes_without_asking(&self) -> bool {
         !self.strip().not_saved
+            && self.folder_warning().is_none()
             && self.stranded_names().is_empty()
             && self.unsent_only_here_names().is_empty()
             && self.close_block().is_none()
@@ -1501,12 +1508,20 @@ impl Run {
             self.error = Some(reason.to_owned());
             return Err(reason.to_owned());
         }
+        // Only a decision in a dialog already showing this warning can
+        // accept it. A warning first raised by this close needs a decision.
+        let warned = self.closing() && self.folder_warning().is_some();
         self.mark_closed();
         if let Err(error) = self.save() {
             if self.fight.storage.is_none() {
                 self.error = Some(error.clone());
             }
             return Err(error);
+        }
+        if !warned && let Some(words) = self.folder_warning() {
+            let warning = words.to_owned();
+            self.ask_close();
+            return Err(warning);
         }
         if self.closing() {
             self.dismiss_dialog();
@@ -2461,6 +2476,7 @@ pub enum RunPress {
     Replace,
     DismissError,
     DismissSave,
+    DismissWarning,
     /// Dismiss of a refused Continue fight or Undo of the ending.
     DismissRefusal,
     ToPackages,

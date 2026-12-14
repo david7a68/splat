@@ -4554,6 +4554,11 @@ Log keeps the line.
 The run remembers inspiration spent on a read-only character. Do not ask the DM to finish
 sync for that spend. If the character becomes read-only after an edit, still warn about
 values the run cannot keep, such as spell slots.
+When the system writes a fight but cannot confirm its folder, keep the fight on that file, including
+a new fight or a recovery copy. Show the warning alongside any later refusal until the DM dismisses it
+or a write succeeds. Show it before closing the fight or Splat. Let the DM close after reading it
+without making another copy.
+
 Pause fight and Close fight act at once only when saved with nothing unsent. Otherwise ask for a
 choice. Keep Pause in the title and actions for a running fight. Back to fight returns to the first
 unfinished field when saving the draft failed. Name the fields and their participants. If a

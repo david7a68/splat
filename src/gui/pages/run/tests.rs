@@ -1557,6 +1557,55 @@ fn run_end_undo_and_close() {
     );
     blocked.click_through(&["Pause fight", "Pause and lose changes"]);
     assert!(!blocked.read_app(|app| app.encounters.has_run()));
+
+    // The same recovery choice in both dialogs writes one copy. Read its
+    // warning before closing, without offering another copy of it.
+    drop(blocked);
+    let mut copies = Shell::new("run-copy-warning", Seed::Campaign);
+    open_saved(&mut copies, RUN);
+    let changed = |shell: &mut Shell| {
+        shell.update_and_notify(|root| {
+            let run = root.app.encounters.run_mut().unwrap();
+            run.changed();
+            run.fixture_disk_conflict(true);
+        });
+    };
+    // The page footer behind the dialog also shows the warning.
+    let warning = |shell: &mut Shell, choice: &str| {
+        shell.bounds(choice).is_some_and(|button| {
+            shell.texts().iter().any(|(line, bounds)| {
+                bounds.bottom() <= button.top() && line.contains("the system did not confirm it")
+            })
+        })
+    };
+    changed(&mut copies);
+    copies.click("Pause fight");
+    splat_campaign::file_batch::fail_folder_sync(true);
+    copies.click("id:run-close-save-new");
+    splat_campaign::file_batch::fail_folder_sync(false);
+    let pause = closing(&mut copies)
+        && warning(&mut copies, "Pause now")
+        && !copies.has_target("id:run-close-save-new");
+    copies.capture("run-copy-warning__01-pause__1200x800");
+    copies.press("escape");
+    changed(&mut copies);
+    let ask = !copies.close_window() && warning(&mut copies, "id:close-save-new");
+    splat_campaign::file_batch::fail_folder_sync(true);
+    let stayed = !copies.click_to_close("id:close-save-new");
+    splat_campaign::file_batch::fail_folder_sync(false);
+    let mut close = false;
+    if stayed {
+        copies.settle();
+        copies.capture("run-copy-warning__02-close__1200x800");
+        close = warning(&mut copies, "Keep running")
+            && !copies.has_target("id:close-save-new")
+            && copies.click_to_close("Close now");
+    }
+    assert_eq!(
+        [pause, ask, close],
+        [true; 3],
+        "pause and window close show the written copy warning"
+    );
 }
 
 /// The strip stays available beside a second task at all supported sizes.
