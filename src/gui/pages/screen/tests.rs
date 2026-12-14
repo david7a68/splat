@@ -6276,6 +6276,12 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
         .contains("Fast."),
         "B's words stay on screen"
     );
+    shell.press("alt-2 enter ctrl-z");
+    assert!(
+        !ferry(&mut shell).contains("Fast."),
+        "Undo in the World tile takes back its own edit"
+    );
+    shell.press("ctrl-y");
     // Rolls: each tile is its own reader.
     let gate = root.join("Gate Mechanics.md");
     let before = fs::read_to_string(&gate).unwrap();

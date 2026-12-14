@@ -691,6 +691,11 @@ impl Source {
         self.source_view() || self == Source::Visual
     }
 
+    /// Both read-only and editable notes keep line breaks and links while the index loads.
+    fn is_note(self) -> bool {
+        self.written() || self == Self::Note
+    }
+
     pub(super) fn source_view(self) -> bool {
         matches!(self, Source::Written | Source::Literal)
     }
@@ -1094,7 +1099,7 @@ impl<'a, 'i> ReaderEvents<'a, 'i> {
             .map(|index| index.wiki_link(target, embed, self.from));
         let text = |words: String, at: Range<usize>| (Event::Text(CowStr::from(words)), at);
         match resolved {
-            None if single_line && (self.source.written() || self.source == Source::Note) => {
+            None if single_line && self.source.is_note() => {
                 // The parser already gives the label and its exact source bytes.
                 // Keep the link usable while Lookup reads the campaign.
                 if embed {
@@ -2072,9 +2077,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::Link { dest_url, .. }) => {
                 let destination = || {
                     LinkTarget::from_destination(&dest_url).or_else(|| {
-                        if inputs.index.is_none()
-                            && (inputs.source.written() || inputs.source == Source::Note)
-                        {
+                        if inputs.index.is_none() && inputs.source.is_note() {
                             LinkTarget::relative(&dest_url)
                         } else {
                             None
@@ -2672,7 +2675,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             }
             Event::SoftBreak if table.is_none() => {
                 words.append_event(
-                    if code || inputs.source.written() || inputs.source == Source::Note {
+                    if code || inputs.source.is_note() {
                         "\n"
                     } else {
                         " "

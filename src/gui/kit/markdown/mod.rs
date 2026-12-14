@@ -1106,14 +1106,9 @@ impl HeadingFolds {
             self.hidden = hidden.clone();
             return;
         }
-        let ranges = self.owner.read(|folds| {
-            folds
-                .hidden_except(&drawn, Some(at))
-                .into_iter()
-                .map(|fold| (fold.line.start, fold.body.clone()))
-                .collect()
-        });
-        self.hidden = Rc::new(crate::design::memo::Revised::new(ranges));
+        self.hidden = self
+            .owner
+            .read(|folds| hidden_sections(folds, &drawn, Some(at)));
         kept.update(cx, |kept, _| {
             kept.found_hidden = Some((key, at, self.hidden.clone()))
         });
@@ -1163,6 +1158,20 @@ impl HeadingFolds {
 /// The sections a view hides (`HeadingFolds::hidden`): each by its heading line's start
 /// and its words, in order and apart.
 pub(crate) type HiddenSections = Rc<crate::design::memo::Revised<Vec<(usize, Range<usize>)>>>;
+
+/// The rows hidden in this view, leaving the path to a Find match open.
+pub(crate) fn hidden_sections(
+    folds: &splat_content_ui::note_editor::folds::NoteFolds,
+    drawn: &Range<usize>,
+    reveal: Option<usize>,
+) -> HiddenSections {
+    let ranges = folds
+        .hidden_except(drawn, reveal)
+        .into_iter()
+        .map(|fold| (fold.line.start, fold.body.clone()))
+        .collect();
+    Rc::new(crate::design::memo::Revised::new(ranges))
+}
 
 /// A press on a heading's fold control: the start of the heading's line, and whether its
 /// section was drawn open.

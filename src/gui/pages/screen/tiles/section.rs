@@ -29,6 +29,7 @@
 //!   draft as the Session page. World notes have no `/` menu.
 use super::super::tile::{Body, Room, Stamped, View};
 use crate::gui::pages::sessions::planner;
+use crate::gui::pages::world::reader::{text_edited, text_stepped};
 use crate::gui::theme::Type;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::lookup::NoteFile;
@@ -64,10 +65,6 @@ impl NoteDraft {
         }
     }
 
-    fn snapshot(self, root: &SplatRoot) -> Option<Snapshot> {
-        self.words(root).map(|(snapshot, _)| snapshot)
-    }
-
     /// The DM's edit in this tile, from words of revision `base`, and the draft after it. This
     /// session's note takes it as the Sessions note takes every view's edit, `/` menu and all.
     fn edited(
@@ -82,18 +79,7 @@ impl NoteDraft {
                 .then(|| crate::gui::pages::sessions::note_edited(root, edit, base, cx))
                 .flatten(),
             Self::World { campaign, id } => {
-                let applied = root.app.world_notes.texts().edit(
-                    campaign,
-                    id,
-                    crate::world::texts::Place::World,
-                    base,
-                    edit,
-                );
-                cx.notify();
-                Some(kit::EditAnswer {
-                    applied,
-                    now: self.snapshot(root)?,
-                })
+                text_edited(root, campaign, id, Place::World, base, edit, cx)
             }
         }
     }
@@ -111,14 +97,7 @@ impl NoteDraft {
                 .then(|| crate::gui::pages::sessions::note_stepped(root, back, cx))
                 .flatten(),
             Self::World { campaign, id } => {
-                root.app.world_notes.texts().step(
-                    campaign,
-                    id,
-                    crate::world::texts::Place::World,
-                    back,
-                );
-                cx.notify();
-                self.snapshot(root)
+                text_stepped(root, campaign, id, Place::World, back, cx)
             }
         }
     }
@@ -131,13 +110,12 @@ impl NoteDraft {
                     root.app.sessions.gv_note_own(words, caret);
                 }
             }
-            Self::World { campaign, id } => root.app.world_notes.texts().own(
-                campaign,
-                id,
-                crate::world::texts::Place::World,
-                words,
-                caret,
-            ),
+            Self::World { campaign, id } => {
+                root.app
+                    .world_notes
+                    .texts()
+                    .own(campaign, id, Place::World, words, caret)
+            }
         }
     }
 
