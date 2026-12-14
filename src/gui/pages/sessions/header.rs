@@ -110,6 +110,7 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
 pub(super) fn render(
     root: &mut SplatRoot,
     width: Pixels,
+    draft_start: Pixels,
     folder_missing: bool,
     window: &mut gpui::Window,
     cx: &mut Context<SplatRoot>,
@@ -234,6 +235,12 @@ pub(super) fn render(
         }))
         .children(new)
         .when(split, |line| line.w_full())
+        // On a wide page, start the actions over the draft so the recording
+        // consent can open under Record without crossing a splitter.
+        .when(
+            width - draft_start >= crate::gui::theme::PANEL_MIN_WIDTH * 2.,
+            |line| line.min_w(draft_start),
+        )
         .when(title_edit, |line| {
             line.flex_1()
                 .min_w(crate::gui::theme::PANEL_MIN_WIDTH.min(width))

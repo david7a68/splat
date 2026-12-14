@@ -101,6 +101,7 @@ fn pane_templates_keep_results_reachable() {
                 shell.expect_unclipped("Undo first");
                 assert_eq!(body, shell.expect_unclipped("Editor body"));
             }
+            check_form_menu_and_review(shell);
             (body.size, visible)
         },
     );
@@ -114,4 +115,61 @@ fn pane_templates_keep_results_reachable() {
     }
     assert!(layout.narrow.0.width < layout.desktop.0.width);
     assert!(layout.tall.0.width < layout.full_4k.0.width);
+}
+
+fn check_form_menu_and_review(shell: &mut harness::Shell) {
+    let size = shell.size();
+    let [plain, saved] = [false, true].map(|saved| {
+        shell.show_preview(Rc::new(move |_, _, _| {
+            let menu = kit::MenuButton::new("plan-menu", kit::Button::quiet("plan-type", "Travel"))
+                .item(kit::MenuItem::new("On foot"))
+                .item(kit::MenuItem::new("By ship"))
+                .item(kit::MenuItem::new("On horseback"));
+            let mut form = kit::Pane::new("trip")
+                .header(kit::label("Journey", 1))
+                .child(kit::body_text("The road to the old mill"))
+                .child(menu);
+            if saved {
+                form = form.footer(kit::Message::new(kit::Tone::Success, "Journey saved."));
+            }
+            // At minimum height these rows leave between a third and a half
+            // of the pane. The open review still gets its full half.
+            let reader = kit::Pane::new("places")
+                .children((1..=19).map(|n| kit::body_text(format!("Location {n}"))))
+                .review(
+                    kit::QuietSection::new("repair", "Repair duplicate entries")
+                        .default_open(true)
+                        .children((1..=100).map(|n| kit::body_text(format!("Duplicate {n}")))),
+                );
+            kit::flex_row()
+                .size_full()
+                .child(div().flex_1().h_full().child(form))
+                .child(kit::target(
+                    div().flex_1().h_full().child(reader),
+                    "Places pane",
+                ))
+                .into_any_element()
+        }));
+        shell.settle();
+        if saved {
+            assert!(shell.shows_text("Journey saved."));
+        }
+        shell.click("Travel");
+        let state = if saved { "saved" } else { "plain" };
+        let (w, h) = (f32::from(size.width), f32::from(size.height));
+        shell.capture(&format!("kit-form-{state}__layout__{w}x{h}"));
+        let menu = kit::probe::layout::menu_bounds().expect("travel choices");
+        shell.press("escape");
+        menu
+    });
+    let trigger = shell.bounds("id:plan-type").unwrap();
+    assert!(
+        saved == plain && saved.top() >= trigger.bottom(),
+        "the menu stays below Travel with the same room, {plain:?} became {saved:?}"
+    );
+    if size.height == px(640.) {
+        let pane = shell.expect_bounds("Places pane", "the column containing the review");
+        let review = shell.expect_bounds("Pane results", "the open repair section scrolls");
+        assert!((review.size.height - pane.size.height / 2.).abs() <= px(1.));
+    }
 }

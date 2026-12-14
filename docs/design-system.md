@@ -430,8 +430,9 @@ window's state does not go in one.
   `Small` at the row's end, as a button's key.
 
 - A layer opens under its trigger, or above it when it does not fit below and there is more room above.
-  It stays inside the pane body (above the footer, clear of the scroll bar's lane) or the side column that
-  holds the trigger, else inside the window. The rail's campaign menu can extend across the page.
+  It stays inside the pane body (above a pinned footer, clear of the scroll bar's lane) or the side column
+  that holds the trigger, else inside the window. On a short form it can open over results in the spare
+  space below the last field. The rail's campaign menu can extend across the page.
   Other menus stay clear of splitters and scroll bars. For a header above a scrolling column,
   use `kit::layer::scroll_room` around both. It reserves the bar plus the column’s inset. A column
   with its own layout can bracket its triggers with `scroll_room_start` and `room_end`.

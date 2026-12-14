@@ -8,7 +8,7 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-const SHARE: f32 = 1. / 3.;
+pub(super) const SHARE: f32 = 1. / 3.;
 
 /// Room for the actual message, clear of the keyboard outline and the bar.
 pub fn footer_width(width: Pixels) -> Pixels {
@@ -39,13 +39,17 @@ impl Room {
         }
     }
 
-    pub(super) fn watch(self) -> impl IntoElement {
+    pub(super) fn extra(&self) -> Option<Pixels> {
+        self.extra.get()
+    }
+
+    pub(super) fn watch(self, share: f32) -> impl IntoElement {
         kit::on_paint(move |pane, window, _| {
             let room = self
                 .body
                 .bounds_for_item(0)
                 .map(|item| pane.bottom() - self.body.bounds().top() - item.size.height)
-                .filter(|height| *height > pane.size.height * SHARE);
+                .filter(|height| *height > pane.size.height * share);
             if self.extra.replace(room) != room {
                 kit::refresh_next_frame(window);
             }
@@ -55,28 +59,22 @@ impl Room {
 
 /// An editor, a virtual list or another fixed body keeps the results at its foot.
 pub fn message_footer(id: impl Into<ElementId>, lines: Vec<AnyElement>) -> Option<Div> {
-    footer(id.into(), None, lines, None)
+    footer(id.into(), lines, SHARE, None)
 }
 
 pub(super) fn footer(
     id: ElementId,
-    review: Option<kit::QuietSection>,
-    mut lines: Vec<AnyElement>,
+    lines: Vec<AnyElement>,
+    share: f32,
     room: Option<&Room>,
 ) -> Option<Div> {
-    let share = if let Some(section) = review {
-        lines.insert(0, section.into_any_element());
-        0.5
-    } else {
-        SHARE
-    };
     (!lines.is_empty()).then(|| {
         // A form draws its own rule only while its body has more below.
         kit::v_flex()
             .flex_none()
             .min_h_0()
             .max_h(relative(share))
-            .when_some(room.and_then(|room| room.extra.get()), |footer, height| {
+            .when_some(room.and_then(Room::extra), |footer, height| {
                 footer.max_h(height)
             })
             .when(room.is_none(), |footer| {

@@ -185,15 +185,19 @@ impl RenderOnce for Pane {
             std::sync::Arc::new(self.id.clone()),
             SharedString::new_static("body"),
         );
-        // The room a menu in the body keeps inside: the body above the footer, clear of the
-        // scroll bar's lane (`kit::layer`).
+        let mut lines = self.footer;
+        let share = if let Some(section) = self.review {
+            lines.insert(0, section.into_any_element());
+            0.5
+        } else {
+            results::SHARE
+        };
         let lane = if matches!(self.scroll, BodyScroll::Fixed) {
             gpui::px(0.0)
         } else {
             crate::gui::theme::SCROLL_BAR_WIDTH
         };
-        let fit = (self.review.is_some() || !self.footer.is_empty())
-            && !matches!(self.scroll, BodyScroll::Fixed);
+        let fit = !lines.is_empty() && !matches!(self.scroll, BodyScroll::Fixed);
         let handle = match &self.scroll {
             BodyScroll::Fixed => None,
             BodyScroll::Column => Some(super::scroll::offset(&body_id, window, cx)),
@@ -207,6 +211,12 @@ impl RenderOnce for Pane {
             .as_ref()
             .filter(|_| fit)
             .map(|handle| results::Room::new(&self.id, handle, window, cx));
+        // A short form lends the area below it to results. Its menus can
+        // still open there. A scrolling body stops at its pinned footer.
+        let below = room
+            .as_ref()
+            .and_then(results::Room::extra)
+            .unwrap_or_default();
         let body = match &handle {
             None => body.size_full().into_any_element(),
             Some(handle) if matches!(self.scroll, BodyScroll::Column) => {
@@ -264,18 +274,13 @@ impl RenderOnce for Pane {
                     .when(fit, |frame| frame.flex().flex_col().flex_shrink(1.))
                     .when(!fit, |frame| frame.flex_1())
                     .min_h_0()
-                    .child(super::layer::room_start(lane))
+                    .child(super::layer::body_room_start(lane, below))
                     .child(body)
                     .children(rule)
                     .child(super::layer::room_end()),
             )
-            .children(results::footer(
-                self.id,
-                self.review,
-                self.footer,
-                room.as_ref(),
-            ))
-            .children(room.map(results::Room::watch))
+            .children(results::footer(self.id, lines, share, room.as_ref()))
+            .children(room.map(|room| room.watch(share)))
     }
 }
 

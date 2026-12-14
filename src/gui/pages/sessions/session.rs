@@ -53,14 +53,14 @@ pub(super) fn render(
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, std::ops::Range<Pixels>) {
+) -> (AnyElement, super::Columns) {
     let Some(date) = root
         .app
         .sessions
         .gv_selected_note()
         .map(|note| note.date.clone())
     else {
-        return (gone(root, window, cx), px(0.)..width);
+        return (gone(root, window, cx), super::Columns::single(width));
     };
     // Reserve Lookup’s footprint when all three columns fit comfortably.
     // The window size determines the initial view only.
@@ -148,19 +148,15 @@ pub(super) fn render(
     let content_width = if stacked { edge } else { left_width - S };
     // The pickers start above the first column. Recording and the actions
     // for this draft use its editor, even with a plan or reference beside it.
-    let menus = if kit::menu::is_open(&super::header::PICKER.into(), window, cx)
-        || kit::menu::is_open(&super::selector::MENU.into(), window, cx)
-    {
-        let first = if offset > px(0.) {
+    let columns = super::Columns {
+        first: if offset > px(0.) {
             content_width
         } else if beside {
             spare
         } else {
             edge
-        };
-        px(0.)..first
-    } else {
-        start..start + edge
+        },
+        draft: start..start + edge,
     };
     let carry = matches!(
         last.as_ref().and_then(|last| last.carry.as_ref()),
@@ -311,7 +307,7 @@ pub(super) fn render(
     let scope = kit::UndoScope::new("session");
     let footer = footer::lines("session-footer", &scope, lines, on_session_press(), cx);
     let pane = kit::Pane::editor("session", &scope, top.pb(S), body).messages(footer);
-    (pane.into_any_element(), menus)
+    (pane.into_any_element(), columns)
 }
 
 pub(super) fn note_tools(

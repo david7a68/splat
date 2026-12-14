@@ -1483,6 +1483,13 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             let note = shell.expect_unclipped("Note text");
             shell.expect_unclipped("Copy recording folder");
             let consent = crate::gui::kit::probe::layout::menu_bounds().expect("recording consent");
+            let record = shell.bounds("Record this session");
+            assert!(
+                record.is_some_and(|button| {
+                    consent.left() <= button.center().x && button.center().x <= consent.right()
+                }),
+                "the consent layer {consent:?} opens under Record {record:?}"
+            );
             let editor = note_handle(shell);
             let scroll = shell.inspect(|cx| editor.scroll(cx).bounds());
             assert!(

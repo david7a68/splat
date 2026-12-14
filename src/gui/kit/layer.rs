@@ -1,6 +1,6 @@
 //! Where a raised layer opens: under its trigger, or
 //! above it when it does not fit below and there is more room above, `XS` from the trigger, and
-//! always inside the room that owns the trigger: a pane's body above its footer and clear of its
+//! always inside the room that owns the trigger: a pane's body above its pinned footer and clear of its
 //! scroll bar's lane (`kit::Pane`), a side column (`kit::EdgeColumn`: the rail, Lookup, the notes
 //! panel), else the window one `S` inside its edges. A layer taller than its room scrolls; one
 //! wider than its room is as wide as the room. While the trigger is scrolled out of its room, the
@@ -93,9 +93,15 @@ pub fn scroll_room_start(inset: Pixels) -> impl IntoElement {
 /// Starts an owner's room: an invisible first child as large as the owner (which must be
 /// `relative`), less `right` at its right edge (a scroll bar's lane).
 pub fn room_start(right: Pixels) -> impl IntoElement {
+    body_room_start(right, px(0.))
+}
+
+/// Include the spare height a short form lends to results.
+pub(super) fn body_room_start(right: Pixels, below: Pixels) -> impl IntoElement {
     super::on_prepaint(move |bounds, _, _| {
         let mut room = bounds;
         room.size.width = (room.size.width - right).max(px(0.0));
+        room.size.height += below;
         ROOMS.with(|rooms| rooms.borrow_mut().push(room));
     })
 }

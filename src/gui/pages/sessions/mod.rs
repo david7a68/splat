@@ -319,6 +319,21 @@ fn choose_draft(root: &mut SplatRoot, id: uuid::Uuid) {
     }
 }
 
+/// The heading and its menus use the same columns, even as a picker opens.
+struct Columns {
+    first: Pixels,
+    draft: Range<Pixels>,
+}
+
+impl Columns {
+    fn single(width: Pixels) -> Self {
+        Self {
+            first: width,
+            draft: px(0.)..width,
+        }
+    }
+}
+
 /// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
@@ -339,13 +354,33 @@ pub(crate) fn render(
         px(0.)
     };
     let width = width - inset;
-    let header = header::render(root, width - inset, folder_missing, window, cx);
-    let (body, column) = if folder_missing {
-        (folder_fault(root, cx), px(0.)..width)
+    let (body, columns) = if folder_missing {
+        (folder_fault(root, cx), Columns::single(width))
     } else if templates {
-        (templates::render(root, window, cx), px(0.)..width)
+        (templates::render(root, window, cx), Columns::single(width))
     } else {
         notes_view(root, width, window, cx)
+    };
+    // A plan beside the draft can extend beyond the usual two-column inset.
+    let right = if columns.draft.start > px(0.) {
+        inset.min(width - columns.draft.end)
+    } else {
+        inset
+    };
+    let header = header::render(
+        root,
+        width - right,
+        columns.draft.start,
+        folder_missing,
+        window,
+        cx,
+    );
+    let column = if kit::menu::is_open(&header::PICKER.into(), window, cx)
+        || kit::menu::is_open(&selector::MENU.into(), window, cx)
+    {
+        px(0.)..columns.first
+    } else {
+        columns.draft
     };
     let dialog = recordings::delete_dialog(root, window, cx)
         .or_else(|| form::delete_dialog(root, window, cx));
@@ -365,7 +400,7 @@ pub(crate) fn render(
                     kit::note_editor::frame_inset(),
                 )),
         )
-        .child(kit::v_flex().flex_none().px(inset).child(header))
+        .child(kit::v_flex().flex_none().pl(inset).pr(right).child(header))
         .child(div().pl(inset).flex_1().min_h_0().child(body))
         .child(kit::layer::room_end())
         .children(dialog)
@@ -395,7 +430,7 @@ fn notes_view(
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Range<Pixels>) {
+) -> (AnyElement, Columns) {
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
     if !sessions.gv_form_open()
@@ -432,7 +467,7 @@ fn notes_view(
             .fixed()
             .child(div().flex_1().min_h_0().child(content))
             .messages(footer);
-        return (pane.into_any_element(), px(0.)..width);
+        return (pane.into_any_element(), Columns::single(width));
     }
     if sessions.gv_form_open() && !sessions.gv_editing_details() {
         let has_notes = !sessions.gv_notes().is_empty();
@@ -448,7 +483,7 @@ fn notes_view(
                 .child(form::fields(root, cx)),
         ));
         if !has_notes || width < TWO_COLUMNS_FROM {
-            return (form.into_any_element(), px(0.)..width);
+            return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
         let list = list::render(root, left.width(width, cx) - theme::S, cx);
@@ -462,7 +497,7 @@ fn notes_view(
                 cx,
             ))
             .child(div().flex_1().min_w_0().h_full().child(form));
-        return (body.into_any_element(), px(0.)..width);
+        return (body.into_any_element(), Columns::single(width));
     }
     session::render(root, width, window, cx)
 }
