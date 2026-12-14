@@ -49,7 +49,8 @@ impl SettingsForm {
                 app.processing.clear_focus();
                 root.pages.settings.recording.resume_key();
             }
-        }).link(Link::Settings(self))
+        })
+        .link(Link::Settings(self))
     }
 
     pub(super) fn key(self) -> &'static str {
@@ -116,8 +117,8 @@ impl SettingsForm {
     }
 
     /// The close prompt's line for its draft; `campaign` is the open campaign's name.
-    pub(super) fn close_line(self, campaign: &str) -> String {
-        match self {
+    pub(super) fn close_line(self, app: &Splat, campaign: &str) -> Option<String> {
+        Some(match self {
             Self::Packages => format!("Package selections for {campaign} have unsaved changes."),
             Self::RunSettings => format!("Run settings for {campaign} have unsaved changes."),
             Self::SessionFolder => {
@@ -128,7 +129,8 @@ impl SettingsForm {
                 kind.label().to_lowercase()
             ),
             Self::CampaignDetails => "Campaign details have unsaved changes.".to_owned(),
+            Self::Recording if !app.processing.settings_draft() => return None,
             Self::Recording => "Recording and processing settings have unsaved changes.".to_owned(),
-        }
+        })
     }
 }

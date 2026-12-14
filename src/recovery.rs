@@ -1,6 +1,6 @@
 //! The two local files a window can change. Editors own the values and their
 //! baselines. The window owns the timer, the checked writes and the close decision.
-use crate::{SettingsForm, StateContext, CloseWork};
+use crate::{CloseWork, SettingsForm, StateContext};
 use crate::{
     design::{Status, colors, icons},
     ui_state::Store,

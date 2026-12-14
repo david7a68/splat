@@ -1,10 +1,10 @@
 //! The rail keeps one place per section. Encounters owns the list, builder and fight.
 //! The status list scrolls between the fixed page and panel controls.
 use super::draft_links::{self, follow_status, switch_drafts};
-use crate::unsaved::RailAction;
 use super::{SplatRoot, icons, kit, pages::settings::Reveal, theme};
 use crate::gui::kit::{WithTooltip as _, h_flex, v_flex};
 use crate::gui::theme::TypeFace;
+use crate::unsaved::RailAction;
 use crate::{Page, SettingsTab, settings::Account};
 use gpui::{Context, Div, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use theme::{RAIL_ITEM_GAP, S, Type, XS, colors};

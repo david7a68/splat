@@ -7,7 +7,7 @@ use crate::{CloseState, Page, SettingsTab};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use theme::S;
 
-use crate::unsaved::{resume, ClosePlan, Save, Keep};
+use crate::unsaved::{ClosePlan, Keep, Save, resume};
 /// Keep the original focus through retries and the move from Apply to the close prompt.
 /// The handle goes away with this window's prompt.
 fn cancel_close(window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::OnAct {
@@ -53,7 +53,20 @@ pub fn prompt(
     };
     let count = shown.len();
     // Sync finished, or a draft was saved, while the prompt was open.
-    let Some(ClosePlan {title,keep,first,discard_label,advice,lines,review,connect,loses,failure,save}) = shown.plan(app) else {
+    let Some(ClosePlan {
+        title,
+        keep,
+        first,
+        discard_label,
+        advice,
+        lines,
+        review,
+        connect,
+        loses,
+        failure,
+        save,
+    }) = shown.plan(app)
+    else {
         app.close_state = CloseState::Open;
         // The rest of the window was drawn for an open prompt: draw it again. GPUI drops a
         // `notify` asked for while it draws; a next-frame callback it keeps.
@@ -85,7 +98,9 @@ pub fn prompt(
     if !advice.is_empty() {
         dialog = dialog.child(kit::secondary_text(advice));
     }
-    if let Some(failure) = failure {dialog = dialog.child(kit::body_text(failure));}
+    if let Some(failure) = failure {
+        dialog = dialog.child(kit::body_text(failure));
+    }
     if review || connect {
         let mut recovery = flex_row().gap(S).pt(S);
         if connect {
@@ -207,26 +222,7 @@ pub fn prompt(
                         cx.notify();
                         return;
                     }
-                    let pending: Vec<_> = root
-                        .app
-                        .sessions
-                        .edited_files()
-                        .filter(|(_, draft)| draft.unsaved())
-                        .map(|(_, draft)| draft.path.clone())
-                        .collect();
-                    let saved = root.app.save_for_close();
-                    for (_, draft) in root.app.sessions.edited_files() {
-                        if !draft.unsaved() && pending.contains(&draft.path) {
-                            root.close_saved.push(
-                                draft
-                                    .path
-                                    .file_name()
-                                    .unwrap_or_default()
-                                    .to_string_lossy()
-                                    .into_owned(),
-                            );
-                        }
-                    }
+                    let saved = root.app.save_for_close(&mut root.close_saved);
                     if saved && root.should_close(window, cx) {
                         window.remove_window();
                     }

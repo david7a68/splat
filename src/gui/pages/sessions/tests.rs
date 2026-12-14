@@ -1733,6 +1733,11 @@ fn session_recording_states() {
     shell.capture("session-recording__02-recording-starting__1200x800");
     shell.update_app(|app| app.sessions.simulate_recorder_health(Health::Hearing));
     shell.capture("session-recording__03-recording-hearing__1200x800");
+    assert_eq!(
+        shell.read_app(|app| app.blocked_switch()),
+        Some("Stop the recording to change campaigns."),
+        "recording switch lock"
+    );
     let stop = shell.expect_unclipped("Stop recording");
     shell.click_through(&["Left panel view", "Recordings"]);
     assert_eq!(shell.expect_unclipped("Stop recording"), stop);

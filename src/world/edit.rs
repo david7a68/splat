@@ -1088,7 +1088,7 @@ impl Reader {
     }
 
     /// This reader's place for a world entry's text: Lookup's compact reader, else World's.
-    fn place(&self) -> super::texts::Place {
+    pub fn place(&self) -> super::texts::Place {
         if self.compact {
             super::texts::Place::Lookup
         } else {

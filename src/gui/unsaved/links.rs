@@ -1,10 +1,10 @@
 //! GPUI controls for the registry's actions. Menu choices resolve names only when open.
 use super::{SplatRoot, pages};
-use crate::{Splat, Page, design::icons, unsaved::*};
 use crate::gui::{kit, rail::rail_status, theme};
+use crate::{Page, Splat, design::icons, unsaved::*};
 use gpui::{Context, Div, IntoElement, ParentElement, Styled, Window};
 use kit::v_flex;
-use theme::{RAIL_ITEM_GAP, colors};
+use theme::RAIL_ITEM_GAP;
 
 /// A locked switcher lists the same owners as the rail. Only an open menu enumerates drafts.
 pub(in crate::gui) fn switch_drafts(
@@ -26,7 +26,9 @@ pub(in crate::gui) fn switch_drafts(
         let Some(action) = action.filter(|_| state.icon == icons::DRAFT) else {
             continue;
         };
-        if matches!(action, RailAction::Readers(_) | RailAction::Sheet) { continue; }
+        if matches!(action, RailAction::Readers(_) | RailAction::Sheet) {
+            continue;
+        }
         let label = match action.link() {
             Link::Settings(crate::SettingsForm::Recording) => continue,
             Link::CampaignRepair => {
@@ -80,17 +82,21 @@ fn repair_item(path: &str, cx: &Context<SplatRoot>) -> kit::MenuItem {
 }
 
 /// Open a lone draft directly. Name the reader when there is a choice.
-fn world_drafts(root:&SplatRoot, work:Option<CloseWork>, window:&Window, cx:&mut Context<SplatRoot>) -> Option<gpui::AnyElement> {
+fn world_drafts(
+    root: &SplatRoot,
+    state: &crate::design::Status<'static>,
+    work: Option<CloseWork>,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<gpui::AnyElement> {
     const MENU: &str = "rail-world-drafts";
-    let status = kit::Status::new(icons::DRAFT, WORLD_DRAFT, colors().document.unsaved);
+    let status = kit::Status::of(state);
     if let Some(work) = work {
         let place = work.place()?;
         return Some(
             kit::status_link("rail-world", status)
                 .hint(format!("Resume editing the note in {place}."))
-                .on_click(kit::clicked(cx, move |root| {
-                    resume(root, &work)
-                }))
+                .on_click(kit::clicked(cx, move |root| resume(root, &work)))
                 .into_any_element(),
         );
     }
@@ -124,7 +130,7 @@ pub(in crate::gui) fn follow_status(
     match action {
         Resume(work) | RailAction::Form(work) => resume(root, &work),
         RailAction::Sheet => pages::party::review_changes(root),
-        RailAction::Readers(_) => {} ,
+        RailAction::Readers(_) => {}
         Encounter if app.encounters.group_open_in_plan() => {
             app.page = Page::Sessions;
             app.sessions.show_group_plan();
@@ -160,22 +166,33 @@ pub(in crate::gui) fn draft_links(
         match &action {
             Some(RailAction::Form(owner)) => {
                 let owner = owner.clone();
-                waiting = waiting.child(kit::status_link(state.word, kit::Status::of(&state))
-                    .hint(format!("Resume editing. {}", state.word))
-                    .on_click(kit::clicked(cx, move |root| resume(root, &owner))));
+                waiting = waiting.child(
+                    kit::status_link(state.word, kit::Status::of(&state))
+                        .hint(format!("Resume editing. {}", state.word))
+                        .on_click(kit::clicked(cx, move |root| resume(root, &owner))),
+                );
                 continue;
             }
             Some(RailAction::Sheet) => {
-                waiting = waiting.child(kit::status_link("rail-sheet-changes", kit::Status::of(&state))
-                    .hint("Review unsent sheet changes in Party")
-                    .on_click(kit::clicked(cx, pages::party::review_changes)));
+                waiting = waiting.child(
+                    kit::status_link("rail-sheet-changes", kit::Status::of(&state))
+                        .hint("Review unsent sheet changes in Party")
+                        .on_click(kit::clicked(cx, pages::party::review_changes)),
+                );
                 continue;
             }
             Some(RailAction::Readers(work)) => {
-                waiting = waiting.children(world_drafts(root, work.clone(), window, cx));
+                waiting = waiting.children(world_drafts(root, &state, work.clone(), window, cx));
                 continue;
             }
-            Some(RailAction::Resume(_) | RailAction::Creature | RailAction::Encounter | RailAction::SyncConflict(_) | RailAction::SyncStopped) | None => {}
+            Some(
+                RailAction::Resume(_)
+                | RailAction::Creature
+                | RailAction::Encounter
+                | RailAction::SyncConflict(_)
+                | RailAction::SyncStopped,
+            )
+            | None => {}
         }
         let id = ("rail-status", index);
         index += 1;
@@ -215,9 +232,7 @@ pub(in crate::gui) fn draft_links(
                     }
                     continue;
                 }
-                Link::WorldRepair
-                    if root.app.world_page.dirty_repairs().nth(1).is_some() =>
-                {
+                Link::WorldRepair if root.app.world_page.dirty_repairs().nth(1).is_some() => {
                     let id = "rail-repairs";
                     let mut menu = kit::StatusMenu::new(id, kit::Status::of(&state))
                         .hint("Choose a World note to keep repairing.");
@@ -251,7 +266,12 @@ pub(in crate::gui) fn draft_links(
                     }
                     continue;
                 }
-                Link::WorldRepair | Link::WorldNpc | Link::LookupNpc | Link::Page(_) | Link::Plain | Link::Settings(_) => {}
+                Link::WorldRepair
+                | Link::WorldNpc
+                | Link::LookupNpc
+                | Link::Page(_)
+                | Link::Plain
+                | Link::Settings(_) => {}
             }
         }
         let line = rail_status(root, id, state, action, None, cx);
@@ -267,8 +287,12 @@ pub(in crate::gui) fn file_links(root: &SplatRoot, mut slot: Div, cx: &Context<S
     for file in root.app.file_links() {
         let link = kit::status_link(file.id, kit::Status::of(&file.status)).hint(file.hint);
         slot = slot.child(match file.action {
-            FileAction::Resume(work) => link.on_click(kit::clicked(cx, move |root| resume(root, &work))),
-            FileAction::Open(page) => link.on_click(cx.listener(move |root, _, _, cx| root.show_page(page, cx))),
+            FileAction::Resume(work) => {
+                link.on_click(kit::clicked(cx, move |root| resume(root, &work)))
+            }
+            FileAction::Open(page) => {
+                link.on_click(cx.listener(move |root, _, _, cx| root.show_page(page, cx)))
+            }
         });
     }
     slot
@@ -277,7 +301,12 @@ impl RailAction {
     fn link(&self) -> Link {
         match self {
             Self::Resume(work) | Self::Form(work) => work.link,
-            Self::Sheet | Self::Readers(_) | Self::Encounter | Self::Creature | Self::SyncStopped | Self::SyncConflict(_) => Link::Plain,
+            Self::Sheet
+            | Self::Readers(_)
+            | Self::Encounter
+            | Self::Creature
+            | Self::SyncStopped
+            | Self::SyncConflict(_) => Link::Plain,
         }
     }
     pub(in crate::gui) fn hint(&self, app: &Splat, word: &str) -> Option<String> {
@@ -285,9 +314,20 @@ impl RailAction {
         match self {
             Self::SyncStopped => Some(splat_party::party::SyncStopped::hover().to_owned()),
             Self::SyncConflict(_) => Some("Review conflicting sheet changes in Party.".to_owned()),
-            Self::Resume(_) | Self::Form(_) | Self::Sheet | Self::Readers(_) | Self::Encounter | Self::Creature => match self.link() {
-                Link::WorldNpc => app.world_page.held_npc().map(|name| format!("{word}: {name}. Show its card on World.")),
-                Link::LookupNpc => app.lookup.generated_name().map(|name| format!("{word}: {name}. Show it in Lookup.")),
+            Self::Resume(_)
+            | Self::Form(_)
+            | Self::Sheet
+            | Self::Readers(_)
+            | Self::Encounter
+            | Self::Creature => match self.link() {
+                Link::WorldNpc => app
+                    .world_page
+                    .held_npc()
+                    .map(|name| format!("{word}: {name}. Show its card on World.")),
+                Link::LookupNpc => app
+                    .lookup
+                    .generated_name()
+                    .map(|name| format!("{word}: {name}. Show it in Lookup.")),
                 Link::Page(target) => page(target),
                 Link::CampaignRepair => page(Page::Campaign),
                 Link::WorldRepair => page(Page::World),
@@ -295,7 +335,7 @@ impl RailAction {
                     Some(format!("{word} saved locally. Return to your edits."))
                 }
                 Link::Plain | Link::Settings(_) => Some(format!("{word}. Return to your edits.")),
-            }
+            },
         }
     }
 }

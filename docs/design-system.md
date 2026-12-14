@@ -1458,8 +1458,9 @@ Register each `SettingsForm` with its [editor](unsaved-work.md#register-an-edito
 The form gives its save row's ids, its rail words, its page and tab, whether it holds changes and its line
 for the close prompt if recovery fails. Only a `SettingsForm` can have a `SaveRow`.
 The rail and close prompt read the same registration. Keep editing opens the tab that holds the draft.
-`Discard` of the Recording form keeps the non-secret fields in one result with Undo, until the form's next edit, Save or Discard,
-or a read of its file. Its view reads only the draft; the settings in use (`in_use`) are for recording and processing.
+`Discard` of the Recording form keeps the non-secret fields in one result with Undo, until the form's next edit,
+Save or Discard, or a read of its file. Its view reads only the draft. Recording and processing use the saved settings
+(`in_use`).
 
 The Recording form's file (`session-processing.json`) changes outside Splat too. Save writes only over the bytes
 Splat read, and keeps the fields Splat does not know. When the file changed: fields changed on one side merge, and

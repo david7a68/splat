@@ -106,7 +106,7 @@ impl Encounters {
             .or_else(|| self.draft.as_ref().map(|d| d.results_key.id()))
     }
 
-    pub(super) fn has_staged(&self) -> bool {
+    pub fn has_staged(&self) -> bool {
         self.staged_choice().is_some()
     }
 

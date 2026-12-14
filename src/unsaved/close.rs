@@ -18,9 +18,7 @@ impl CloseReview {
         };
         let items = app.unsaved_items();
         let saved_party = app.recovery.campaign_saved()
-            && items
-                .iter()
-                .any(|(_, work)| work.effect == Effect::Sheet);
+            && items.iter().any(|(_, work)| work.effect == Effect::Sheet);
         Some(Self {
             opening,
             campaign: app.campaigns.active_id(),
@@ -29,13 +27,15 @@ impl CloseReview {
         })
     }
 
-    pub(crate) fn len(&self) -> usize { self.items.len() }
+    pub(crate) fn len(&self) -> usize {
+        self.items.len()
+    }
     fn resume(&self) -> Option<CloseWork> {
         self.items
             .iter()
+            .find(|(_, work)| work.loses_on_close(self.saved_party))
+            .or_else(|| self.items.first())
             .map(|(_, work)| work.clone())
-            .find(|work| work.loses_on_close(self.saved_party))
-            .or_else(|| self.items.first().map(|(_, work)| work.clone()))
     }
 
     pub fn current(&self, app: &Splat) -> bool {
@@ -69,7 +69,6 @@ impl CloseReview {
     }
 }
 
-
 use std::rc::Rc;
 
 /// Effects that can change the choices for a whole group of rows.
@@ -77,7 +76,8 @@ use std::rc::Rc;
 pub(super) enum Effect {
     Edit,
     Job,
-    Pending,
+    Inventory,
+    Action,
     Sheet,
     Sync { loses: bool },
     Copy,
@@ -88,7 +88,7 @@ pub(super) enum Effect {
 pub(super) struct Write {
     pub editor: Editor,
     pub details: bool,
-    pub save: fn(&mut Splat, bool) -> bool,
+    pub save: fn(&mut Splat, bool, &mut Vec<String>) -> bool,
 }
 
 /// A line carries its own return action. Nothing needs to look its owner up again.
@@ -105,36 +105,62 @@ pub(crate) struct CloseWork {
 // A review compares destinations and risks, never the allocation of a callback.
 impl PartialEq for CloseWork {
     fn eq(&self, other: &Self) -> bool {
-        (self.place,self.protection,self.effect,self.link) == (other.place,other.protection,other.effect,other.link)
+        (self.place, self.protection, self.effect, self.link)
+            == (other.place, other.protection, other.effect, other.link)
     }
 }
 impl Eq for CloseWork {}
 impl std::fmt::Debug for CloseWork {
-    fn fmt(&self, f:&mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        (self.place,self.protection,self.effect,self.link).fmt(f)
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (self.place, self.protection, self.effect, self.link).fmt(f)
     }
 }
 
 impl CloseWork {
-    pub(crate) fn place(&self) -> Option<&'static str> {self.place}
+    pub(crate) fn place(&self) -> Option<&'static str> {
+        self.place
+    }
     #[cfg(test)]
-    pub(crate) fn credential(&self) -> bool { self.protection == Protection::Credential }
+    pub(crate) fn credential(&self) -> bool {
+        self.protection == Protection::Credential
+    }
 
-    pub(super) fn new(place: &'static str, protection: Protection, open: impl Fn(&mut SplatRoot) + 'static) -> Self {
-        Self { place: Some(place), protection, open: Rc::new(open), effect: Effect::Edit, write: None, link: Link::Plain }
+    pub(super) fn new(
+        place: &'static str,
+        protection: Protection,
+        open: impl Fn(&mut SplatRoot) + 'static,
+    ) -> Self {
+        Self {
+            place: Some(place),
+            protection,
+            open: Rc::new(open),
+            effect: Effect::Edit,
+            write: None,
+            link: Link::Plain,
+        }
     }
     pub(super) fn page(page: Page, protection: Protection) -> Self {
         Self::new(page.name(), protection, move |root| root.app.page = page).link(Link::Page(page))
     }
     pub(super) fn stay(effect: Effect) -> Self {
-        Self {place: None, effect, ..Self::new("", Protection::Decision, |_| {})}
+        Self {
+            place: None,
+            effect,
+            ..Self::new("", Protection::Decision, |_| {})
+        }
     }
-    pub(super) fn link(mut self, link: Link) -> Self { self.link = link; self }
-    pub(super) fn effect(mut self, effect: Effect) -> Self { self.effect = effect; self }
+    pub(super) fn link(mut self, link: Link) -> Self {
+        self.link = link;
+        self
+    }
+    pub(super) fn effect(mut self, effect: Effect) -> Self {
+        self.effect = effect;
+        self
+    }
 
     fn loses_on_close(&self, saved_party: bool) -> bool {
         match self.effect {
-            Effect::Job | Effect::Pending => false,
+            Effect::Job | Effect::Inventory | Effect::Action => false,
             Effect::Sheet => !saved_party,
             Effect::Sync { loses } => loses,
             Effect::Edit | Effect::Copy | Effect::Warning => true,
@@ -177,13 +203,10 @@ impl Protection {
 
     fn direct(&self, app: &Splat) -> bool {
         match self {
-            Self::Reader(_, id, Place::World) => {
-                app.world_page.reader.texts().unsaved_at(*id, Place::World)
-            }
-            Self::Reader(_, id, Place::Lookup) => {
-                app.lookup.reader.texts().unsaved_at(*id, Place::Lookup)
-            }
-            _ => false,
+            Self::Reader(_, id, place) => app.world_readers().any(|reader| {
+                reader.source.place() == *place && reader.source.texts().unsaved_at(*id, *place)
+            }),
+            Self::Decision | Self::Draft(_) | Self::Backup(_) | Self::Credential => false,
         }
     }
 }
@@ -198,12 +221,6 @@ impl Splat {
     fn check_recovery(&self, items: &mut Vec<(String, CloseWork)>) {
         for file in self.recovery.files() {
             if let Some((error, writing)) = file.failure() {
-                if file.drafts.changed() && file.drafts.is_open(key::CAMPAIGN_ADD) {
-                    items.push((
-                        "The new campaign name or folder is not saved.".to_owned(),
-                        add_campaign(),
-                    ));
-                }
                 if (file.drafts.changed() || writing)
                     && (file.drafts.open_keys().next().is_none()
                         || file
@@ -255,134 +272,127 @@ impl CloseReview {
         let items = &self.items;
         let first = self.resume()?;
         let saved_party = self.saved_party;
-        let only_party = saved_party
-            && items
-                .iter()
-                .all(|(_, work)| work.effect == Effect::Sheet);
+        let only_party = saved_party && items.iter().all(|(_, work)| work.effect == Effect::Sheet);
         let only_sync = items.len() == 1 && matches!(first.effect, Effect::Sync { .. });
 
         let only_run_unsaved = items.len() == 1 && first.effect == Effect::Copy;
         let sync_loss = items
             .iter()
             .any(|(_, work)| matches!(work.effect, Effect::Sync { loses: true }));
-        let background = items
-            .iter()
-            .all(|(_, work)| work.effect == Effect::Job);
-        let stops = items
-            .iter()
-            .any(|(_, work)| work.effect == Effect::Job);
+        let background = items.iter().all(|(_, work)| work.effect == Effect::Job);
+        let stops = items.iter().any(|(_, work)| work.effect == Effect::Job);
         let loses = items
             .iter()
             .any(|(_, work)| work.loses_on_close(saved_party));
-        let can_save = items.iter().all(|(_,work)| work.write.is_some());
+        let can_save = items.iter().all(|(_, work)| work.write.is_some());
         let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
-    let signed_out = app.settings.signed_out();
-    let (title, keep, discard_label, advice) = if background {
-        (
-            if app.sessions.recording() {
-                "Recording has not finished"
-            } else {
-                "Processing has not finished"
-            },
-            if app.sessions.recording() {
-                Keep::Stay("Keep recording")
-            } else {
-                Keep::Stay("Keep processing")
-            },
-            "Stop and close",
-            "",
-        )
-    } else if only_party {
-        (
-            splat_party::combat_sync::UNSENT_SHEET_CHANGES,
-            Keep::Review("Review sheet changes"),
-            "Close now",
-            "Closing keeps these changes on this computer. Splat will ask before sending them when you return.",
-        )
-    } else if only_run_unsaved {
-        (
-            "This run could not be saved",
-            Keep::Review("Keep running"),
-            "Close and lose changes",
-            "Closing loses changes since the last save.",
-        )
-    } else if only_sync {
-        (
-            if conflict.is_some() {
-                "Sync conflict"
-            } else if signed_out {
-                "Changes not sent to D&D Beyond"
-            } else {
-                "Sync has not finished"
-            },
-            Keep::Review("Keep running"),
-            if sync_loss {
-                "Close and lose changes"
-            } else {
-                "Close now"
-            },
-            if sync_loss && conflict.is_some() {
-                "Review the conflict. Wait for D&D Beyond to confirm your changes before closing."
-            } else if sync_loss && signed_out {
-                "Connect and finish sync before closing to keep these changes."
-            } else if sync_loss {
-                "Keep running and finish sync before closing to keep these changes."
-            } else if conflict.is_some()
-                && let Some(advice) = app
-                    .encounters
-                    .run()
-                    .and_then(|run| run.conflict_advice(false))
-            {
-                advice
-            } else if signed_out {
-                "Connect to send these changes. Closing keeps the saved run."
-            } else {
-                "Keep running to finish sync. Closing keeps the saved run."
-            },
-        )
-    } else {
-        (
-            if loses {
-                "Unsaved changes"
-            } else {
-                "Before you close"
-            },
-            if loses && let Some(place) = first.place() {
-                Keep::Edit(place)
-            } else {
-                Keep::Stay("Stay open")
-            },
-            if loses {
-                "Close and lose changes"
-            } else if stops {
-                "Stop and close"
-            } else {
-                "Close now"
-            },
-            if saved_party {
-                "Splat keeps unsent sheet changes on this computer and asks before sending them when you return."
-            } else if sync_loss {
-                "Finish sync before closing to keep your changes to the sheet."
-            } else {
-                ""
-            },
-        )
-    };
-    let title = if background {
-        app.sessions
-            .recording_label()
-            .map(|label| format!("“{label}” is recording"))
-            .or_else(|| {
-                app.sessions
-                    .processing_label()
-                    .map(|label| format!("“{label}” is processing"))
-            })
-            .unwrap_or_else(|| title.to_owned())
-    } else if only_sync && let Some(name) = &conflict {
-        format!("{name} has a sync conflict")
-    } else {
-        title.to_owned()
-    };
+        let signed_out = app.settings.signed_out();
+        let (title, keep, discard_label, advice) = if background {
+            (
+                if app.sessions.recording() {
+                    "Recording has not finished"
+                } else {
+                    "Processing has not finished"
+                },
+                if app.sessions.recording() {
+                    Keep::Stay("Keep recording")
+                } else {
+                    Keep::Stay("Keep processing")
+                },
+                "Stop and close",
+                "",
+            )
+        } else if only_party {
+            (
+                splat_party::combat_sync::UNSENT_SHEET_CHANGES,
+                Keep::Review("Review sheet changes"),
+                "Close now",
+                "Closing keeps these changes on this computer. Splat will ask before sending them when you return.",
+            )
+        } else if only_run_unsaved {
+            (
+                "This run could not be saved",
+                Keep::Review("Keep running"),
+                "Close and lose changes",
+                "Closing loses changes since the last save.",
+            )
+        } else if only_sync {
+            (
+                if conflict.is_some() {
+                    "Sync conflict"
+                } else if signed_out {
+                    "Changes not sent to D&D Beyond"
+                } else {
+                    "Sync has not finished"
+                },
+                Keep::Review("Keep running"),
+                if sync_loss {
+                    "Close and lose changes"
+                } else {
+                    "Close now"
+                },
+                if sync_loss && conflict.is_some() {
+                    "Review the conflict. Wait for D&D Beyond to confirm your changes before closing."
+                } else if sync_loss && signed_out {
+                    "Connect and finish sync before closing to keep these changes."
+                } else if sync_loss {
+                    "Keep running and finish sync before closing to keep these changes."
+                } else if conflict.is_some()
+                    && let Some(advice) = app
+                        .encounters
+                        .run()
+                        .and_then(|run| run.conflict_advice(false))
+                {
+                    advice
+                } else if signed_out {
+                    "Connect to send these changes. Closing keeps the saved run."
+                } else {
+                    "Keep running to finish sync. Closing keeps the saved run."
+                },
+            )
+        } else {
+            (
+                if loses {
+                    "Unsaved changes"
+                } else {
+                    "Before you close"
+                },
+                if loses && let Some(place) = first.place() {
+                    Keep::Edit(place)
+                } else {
+                    Keep::Stay("Stay open")
+                },
+                if loses {
+                    "Close and lose changes"
+                } else if stops {
+                    "Stop and close"
+                } else {
+                    "Close now"
+                },
+                if saved_party {
+                    "Splat keeps unsent sheet changes on this computer and asks before sending them when you return."
+                } else if sync_loss {
+                    "Finish sync before closing to keep your changes to the sheet."
+                } else {
+                    ""
+                },
+            )
+        };
+        let title = if background {
+            app.sessions
+                .recording_label()
+                .map(|label| format!("“{label}” is recording"))
+                .or_else(|| {
+                    app.sessions
+                        .processing_label()
+                        .map(|label| format!("“{label}” is processing"))
+                })
+                .unwrap_or_else(|| title.to_owned())
+        } else if only_sync && let Some(name) = &conflict {
+            format!("{name} has a sync conflict")
+        } else {
+            title.to_owned()
+        };
         let (review, connect) = (
             (only_sync || sync_loss) && conflict.is_some(),
             (only_party || only_sync || sync_loss) && signed_out,
@@ -405,9 +415,8 @@ impl CloseReview {
         };
         let lines = items
             .iter()
-            .filter_map(|(line, work)| {
-                (show && work.effect != Effect::Warning).then(||line.clone())
-            })
+            .filter(|(_, work)| show && work.effect != Effect::Warning)
+            .map(|(line, _)| line.clone())
             .collect();
         Some(ClosePlan {
             title,
@@ -433,17 +442,22 @@ impl CloseReview {
 impl Splat {
     /// Rebuild the rows at the press. Check every row before writing the
     /// first file. Each editor writes once, in display order.
-    pub(crate) fn save_for_close(&mut self) -> bool {
+    pub(crate) fn save_for_close(&mut self, receipts: &mut Vec<String>) -> bool {
         let mut writes: Vec<Write> = Vec::new();
         for (_, work) in self.unsaved_items() {
-            let Some(write) = work.write else { return false };
+            let Some(write) = work.write else {
+                return false;
+            };
             if let Some(batch) = writes.iter_mut().find(|batch| batch.editor == write.editor) {
                 batch.details |= write.details;
             } else {
                 writes.push(write);
             }
         }
-        !writes.is_empty() && writes.into_iter().all(|write| (write.save)(self, write.details))
+        !writes.is_empty()
+            && writes
+                .into_iter()
+                .all(|write| (write.save)(self, write.details, receipts))
     }
 }
 
@@ -476,7 +490,6 @@ mod tests {
     use super::*;
     use crate::ui_state::Store;
 
-
     #[test]
     fn character_recovery_only_clears_its_own_close_warning() {
         let dir = tempfile::tempdir().unwrap();
@@ -495,11 +508,28 @@ mod tests {
         file.drafts.keep(key::WORLD_NPC, Some("Mae"));
         file.save(None);
         assert_eq!(app.recovery.status().unwrap().word, "Drafts saved locally");
-        let mut items = [character(), pending(), pending(), review_sheet(), CloseWork::stay(Effect::Job)]
-            .map(|work| (String::new(), work)).to_vec();
+        let mut items = [
+            character(),
+            inventory(),
+            sheet_action(),
+            review_sheet(),
+            CloseWork::stay(Effect::Job),
+        ]
+        .map(|work| (String::new(), work))
+        .to_vec();
         app.check_recovery(&mut items);
-        assert_eq!(items.iter().map(|(_,work)| work.effect).collect::<Vec<_>>(),
-           [Effect::Pending, Effect::Pending, Effect::Sheet, Effect::Job]);
+        assert_eq!(
+            items
+                .iter()
+                .map(|(_, work)| work.effect)
+                .collect::<Vec<_>>(),
+            [
+                Effect::Inventory,
+                Effect::Action,
+                Effect::Sheet,
+                Effect::Job
+            ]
+        );
         assert!(!items.iter().any(|(_, work)| work.loses_on_close(true)));
         assert!(items.iter().any(|(_, work)| work.loses_on_close(false)));
         assert!(character().loses_on_close(true));
@@ -516,6 +546,5 @@ mod tests {
             !shown.current(&app),
             "a change in the warnings ends the decision"
         );
-
     }
 }
