@@ -101,9 +101,31 @@ impl<B: FileBytes, A: FileBytes> Change<B, A> {
             after: self.before.clone(),
         }
     }
+}
 
-    fn still_holds(&self) -> bool {
-        holds(&self.path, self.after.bytes().map(Seen::Bytes)).is_ok()
+/// A reload can prove a change even when another file could not be read.
+pub enum FileState<'a> {
+    Holds,
+    Changed(&'a Path),
+    Unknown(&'a Path, Refusal),
+}
+
+impl<'a> FileState<'a> {
+    /// Only a confirmed change ends a result. Undo checks the files again.
+    pub fn changed_file(self) -> Option<&'a Path> {
+        match self {
+            Self::Holds | Self::Unknown(..) => None,
+            Self::Changed(path) => Some(path),
+        }
+    }
+
+    /// An action that depends on the bytes must wait for a successful read.
+    pub fn verify(self, changed: impl FnOnce(&Path) -> String) -> Result<(), String> {
+        match self {
+            Self::Holds => Ok(()),
+            Self::Changed(path) => Err(changed(path)),
+            Self::Unknown(path, reason) => Err(reason.words(path)),
+        }
     }
 }
 
@@ -830,11 +852,18 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
         &self.files
     }
 
-    pub fn changed_file(&self) -> Option<&Path> {
-        self.files
-            .iter()
-            .find(|file| !file.still_holds())
-            .map(|file| file.path.as_path())
+    pub fn file_state(&self) -> FileState<'_> {
+        let mut state = FileState::Holds;
+        for file in &self.files {
+            match holds(&file.path, file.after.bytes().map(Seen::Bytes)) {
+                Ok(()) => {}
+                Err(Refusal::Changed | Refusal::Exists) => return FileState::Changed(&file.path),
+                Err(reason @ (Refusal::Unreadable(_) | Refusal::Io(_))) => {
+                    state = FileState::Unknown(&file.path, reason);
+                }
+            }
+        }
+        state
     }
 
     pub fn undo(&self) -> Result<Option<String>, String> {
@@ -990,7 +1019,14 @@ fn synced(folder: &Path) -> io::Result<()> {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
+    static UNREADABLE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     static FAILING_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Simulate a permission failure for one path on this thread until cleared.
+#[cfg(any(test, feature = "test-support"))]
+pub fn fail_read(path: Option<&Path>) {
+    UNREADABLE.with(|slot| slot.replace(path.map(Path::to_owned)));
 }
 
 /// Tests: from now on, on this thread, the folder sync of every conditional write fails (after
@@ -1008,8 +1044,12 @@ fn parent(path: &Path) -> Result<&Path, io::Error> {
 /// A read that says whether `path` holds `expected` now. It only looks: the write's own check
 /// is the one in `commit`.
 fn holds(path: &Path, expected: Option<Seen<'_>>) -> Result<(), Refusal> {
+    #[cfg(any(test, feature = "test-support"))]
+    if UNREADABLE.with(|slot| slot.borrow().as_deref() == Some(path)) {
+        return Err(Refusal::Unreadable(io::ErrorKind::PermissionDenied.into()));
+    }
     let Some(seen) = expected else {
-        return match fs::read(path) {
+        return match fs::symlink_metadata(path) {
             Ok(_) => Err(Refusal::Exists),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(Refusal::Unreadable(error)),

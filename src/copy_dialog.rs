@@ -434,12 +434,10 @@ impl CopyDialog {
                 .filter(|d| d.path.join(&saved.entry.path) == saved.path)
                 .ok_or("The destination package changed.")?;
             package.check()?;
-            if let Some(path) = notes.changed_file() {
-                return Err(format!(
-                    "{} changed since the copy was saved.",
-                    path.display()
-                ));
-            }
+            notes
+                .act()
+                .file_state()
+                .verify(|path| format!("{} changed since the copy was saved.", path.display()))?;
             campaigns
                 .choose_in_campaign(active.id, package.id, Some(saved.entry.id))
                 .map(|choice| (active, choice))

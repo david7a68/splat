@@ -7760,7 +7760,14 @@ mod tests {
             .unwrap();
         let template = deleted.ticket_for_caller_test();
         let stale = deleted.ticket_for_caller_test();
+        splat_campaign::file_batch::fail_read(Some(&path));
         sessions.poll(&ctx, Some(&b), &mut book);
+        sessions.refresh();
+        splat_campaign::file_batch::fail_read(None);
+        assert!(
+            sessions.deleted_templates.get_by(&template).is_some(),
+            "An unreadable template folder keeps its ticket"
+        );
         sessions.undo_delete_template(stale);
         assert!(
             !path.exists() && sessions.deleted_templates.get_by(&template).is_some(),

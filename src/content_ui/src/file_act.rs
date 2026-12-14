@@ -50,7 +50,7 @@ impl WriteUndo {
         &self.0
     }
     pub fn on_disk(&self) -> bool {
-        self.act().changed_file().is_none()
+        self.act().file_state().changed_file().is_none()
     }
     pub fn path(&self) -> &Path {
         &self.act().files()[0].path

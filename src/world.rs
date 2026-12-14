@@ -1871,10 +1871,10 @@ fn made_changed(made: &MadeNote) -> String {
 /// Whether the made note's file still holds the bytes Splat wrote: the check before its Undo
 /// acts. It reads and changes nothing else.
 pub fn made_unchanged(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
-    if !made_here(campaign_root, &made.relative, &made.act)? || made.act.changed_file().is_some() {
+    if !made_here(campaign_root, &made.relative, &made.act)? {
         return Err(made_changed(made));
     }
-    Ok(())
+    made.act.file_state().verify(|_| made_changed(made))
 }
 
 fn made_here(
@@ -2211,12 +2211,15 @@ impl Created {
 
     /// Why Undo cannot remove the file now, or none.
     fn changed(&self, campaign: &Campaign) -> Option<String> {
-        match made_here(&campaign.path, &self.path, &self.act) {
-            Ok(true) if self.act.changed_file().is_none() => None,
-            Ok(_) => Some(format!(
+        let changed = || {
+            format!(
                 "{} changed since it was made, so nothing was undone.",
                 self.path
-            )),
+            )
+        };
+        match made_here(&campaign.path, &self.path, &self.act) {
+            Ok(true) => self.act.file_state().verify(|_| changed()).err(),
+            Ok(false) => Some(changed()),
             Err(error) => Some(error),
         }
     }

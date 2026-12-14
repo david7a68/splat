@@ -277,7 +277,14 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             ["New rule", "Old rule"].map(|name| create(&mut entries, campaigns, name));
         entries.delete_entry();
         assert!(!deleted.0.exists());
+        let ticket = entries.kept.ticket_of(KeptKind::Deleted).unwrap();
+        splat_campaign::file_batch::fail_read(Some(&deleted.0));
         entries.forget_changed_undos();
+        splat_campaign::file_batch::fail_read(None);
+        assert!(
+            entries.kept.kind_by(&ticket).is_some(),
+            "An unreadable Library folder keeps its deletion ticket"
+        );
         let twin_note = twin.path.join("New rule.md");
         fs::write(&twin_note, &created.1).unwrap();
         let presses = |entries: &Library, campaigns: &Campaigns| {

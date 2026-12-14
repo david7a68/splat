@@ -7015,7 +7015,9 @@ impl Encounters {
         };
         self.kept_ready.retain(|id, kept| {
             snapshot.templates.first_with_id(id.0).is_some_and(|row| {
-                row.path == kept.path && row.repeatable && kept.act.changed_file().is_none()
+                row.path == kept.path
+                    && row.repeatable
+                    && kept.act.file_state().changed_file().is_none()
             })
         });
         // A sync copy can take an ID out of the index without changing the original file.
@@ -7023,12 +7025,14 @@ impl Encounters {
             snapshot.templates.first_with_id(id).is_some() || snapshot.groups.by_id(id).is_some()
         };
         self.duplicated
-            .retain(|id, copy| listed(id.0) && copy.made.changed_file().is_none());
+            .retain(|id, copy| listed(id.0) && copy.made.file_state().changed_file().is_none());
         self.made_creatures.retain(|id, copy| {
-            snapshot.catalogue.entries.contains_key(&id.0) && copy.made.changed_file().is_none()
+            snapshot.catalogue.entries.contains_key(&id.0)
+                && copy.made.file_state().changed_file().is_none()
         });
-        self.removed
-            .retain(|_, removed| !listed(removed.id) && removed.act.changed_file().is_none());
+        self.removed.retain(|_, removed| {
+            !listed(removed.id) && removed.act.file_state().changed_file().is_none()
+        });
         self.end_gone_removals();
     }
 

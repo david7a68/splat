@@ -280,7 +280,7 @@ impl<'a> FileEvent<'a> {
 
     fn ends<B: FileBytes, A: FileBytes>(&self, act: &FileAct<B, A>) -> bool {
         match self {
-            Self::Reload => act.changed_file().is_some(),
+            Self::Reload => act.file_state().changed_file().is_some(),
             Self::Written(paths) => act
                 .files()
                 .iter()

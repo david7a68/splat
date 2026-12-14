@@ -374,7 +374,11 @@ impl ContentEdits {
     }
 
     pub fn on_disk(&self) -> bool {
-        self.act.changed_file().is_none()
+        use crate::file_batch::FileState;
+        match self.act.file_state() {
+            FileState::Holds => true,
+            FileState::Changed(_) | FileState::Unknown(..) => false,
+        }
     }
 
     fn entries(&self) -> impl Iterator<Item = (&Path, &str, &str, &str)> {
@@ -557,9 +561,9 @@ impl ManifestWrite {
     pub fn replaced(&self) -> bool {
         self.write.replaced().is_some()
     }
-    /// True while the written file still holds the exact text this write left.
+    /// Keep the result unless a read proves that its file changed.
     pub fn on_disk(&self) -> bool {
-        self.write.act().changed_file().is_none()
+        self.write.act().file_state().changed_file().is_none()
     }
     pub fn undo(&self) -> Result<PathBuf, String> {
         note_path(&self.root, &self.path)?;
@@ -4870,12 +4874,10 @@ impl Made {
     }
 
     pub fn check(&self) -> Result<(), String> {
-        self.changed_file()
+        self.act
+            .file_state()
+            .changed_file()
             .map_or(Ok(()), |path| Err(made_note_changed(path)))
-    }
-
-    pub(crate) fn changed_file(&self) -> Option<&Path> {
-        self.act.changed_file()
     }
 
     pub fn belongs_to(&self, campaigns: &Campaigns) -> bool {
