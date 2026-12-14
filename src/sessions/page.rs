@@ -2207,7 +2207,7 @@ fn file_size(bytes: u64) -> String {
 
 impl Sessions {
     /// The campaign's folder: a session note's draft refuses a save while it is read only, as
-    /// `write_note` does (`Draft::in_campaign`).
+    /// `save_entry` does (`Draft::in_campaign`).
     pub(crate) fn campaign_root(&self) -> Option<std::path::PathBuf> {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
     }
@@ -7548,7 +7548,7 @@ mod tests {
     }
 
     /// Z6: the session the DM selects has its campaign's folder as its root, so a save refuses
-    /// while that folder is read only, as `write_note` does, and the file keeps its bytes.
+    /// while that folder is read only, as `save_entry` does, and the file keeps its bytes.
     #[test]
     fn a_selected_session_refuses_a_save_while_the_campaign_folder_is_read_only() {
         let dir = tempfile::tempdir().unwrap();

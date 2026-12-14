@@ -1695,18 +1695,14 @@ impl Shown {
 /// its path is in the campaign again (`Encounters::end_reused_removals`). A saved group and an
 /// encounter are removed alike.
 pub(super) struct RemovedNote {
-    path: std::path::PathBuf,
+    pub(super) act: splat_campaign::file_batch::FileAct,
     /// The note's id and its path in the campaign, as the list showed them: what owns the
     /// result, and what ends it when it is used again.
     pub(super) id: Uuid,
     pub(super) shown_path: String,
     /// A group (`encounter_group`) or an encounter, for its result's words.
     group: bool,
-    /// The exact bytes removed, for Undo.
-    bytes: Vec<u8>,
     pub(super) name: String,
-    /// The folder's fault, when the system did not confirm the removal.
-    pub(super) unsynced: Option<String>,
 }
 impl RemovedNote {
     /// Remove the note the list shows, when it is of `kind`: `encounter_group` or `encounter`.
@@ -1720,48 +1716,23 @@ impl RemovedNote {
                 "This note is not a group.".to_owned()
             });
         }
-        use splat_campaign::file_batch::{Refusal, Written, remove_seen};
         let print = shown
             .print(campaign)
             .ok_or("The note changed on disk. Nothing was removed.")?;
-        let (bytes, unsynced) = match remove_seen(&path, &print) {
-            Written::Done(removed) => (removed.into_undo(), None),
-            Written::Unsynced(removed, error) => (
-                removed.into_undo(),
-                Some(splat_campaign::file_batch::unsynced_words(&path, &error)),
-            ),
-            Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                return Err("The note changed on disk. Nothing was removed.".to_owned());
-            }
-            outcome => return Err(outcome.words(&path).unwrap_or_default()),
-        };
+        let act = splat_campaign::file_batch::FileAct::delete_seen(&path, &print, Some("The note changed on disk. Nothing was removed."))?;
         Ok(Self {
-            path,
+            act,
             id: shown.id,
             shown_path: shown.path.clone(),
             group: kind == "encounter_group",
-            bytes,
             name: shown.name.clone(),
-            unsynced,
         })
     }
     /// `group` or `encounter`, as the result and its Undo name it.
     pub(super) fn noun(&self) -> &'static str {
         if self.group { "group" } else { "encounter" }
     }
-    /// Whether a file has the note's path now.
-    pub(super) fn path_taken(&self) -> bool {
-        self.path.exists()
-    }
-    /// Write the note back, only where no file has its path now.
-    pub(super) fn restore(&self) -> Result<(), String> {
-        // The one write path: a first creation, refused where a file has the path now.
-        use splat_campaign::file_batch::{Written, write};
-        match write(&self.path, None, &self.bytes) {
-            Written::Done(()) | Written::Unsynced((), _) => Ok(()),
-            outcome => Err(outcome.words(&self.path).unwrap_or_default()),
-        }
-    }
+
 }
 
 impl Encounters {
@@ -2878,10 +2849,10 @@ mod tests {
         fs::write(&path, &text).unwrap();
         let removed = RemovedNote::remove(&active, &group_shown, "encounter_group").unwrap();
         assert!(!path.exists());
-        removed.restore().unwrap();
+        removed.act.undo().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
         fs::write(&path, "A new note").unwrap();
-        assert!(removed.restore().is_err());
+        assert!(removed.act.undo().is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "A new note");
 
         // An encounter is removed and comes back the same way (T12.12).
@@ -2900,7 +2871,7 @@ mod tests {
         let removed = RemovedNote::remove(&active, &fight_shown, "encounter").unwrap();
         assert_eq!(removed.name, "Fight with Scout");
         assert!(!fight_path.exists());
-        removed.restore().unwrap();
+        removed.act.undo().unwrap();
         assert_eq!(fs::read_to_string(&fight_path).unwrap(), fight_text);
     }
 

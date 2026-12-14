@@ -734,7 +734,7 @@ mod tests {
                 "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Gate\nsplat_type: npc\nsplat_home: {{ id: {id} }}\n---\n",
                 Uuid::new_v4()
             ),
-            trial.made.text.clone(),
+            trial.made.text().to_owned(),
             format!("---\nsplat_id: {id}\nsplat_kind: [\n---\n"),
         ] {
             fs::write(&other, &words).unwrap();
@@ -745,7 +745,7 @@ mod tests {
                 .as_deref()
                 .unwrap();
             assert!(refusal.contains("Outside.md"), "{refusal}");
-            assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text);
+            assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text());
             assert_eq!(fs::read_to_string(&other).unwrap(), words);
         }
         fs::write(&other, "Other words. `[[Rook]]`").unwrap();
@@ -763,13 +763,13 @@ mod tests {
     fn a_link_or_copy_arriving_after_the_check_keeps_both_notes() {
         let mut trial = Trial::new(&WorldType::NPC);
         let other = trial.campaign.path.join("Other.md");
-        for words in ["[[Rook]]".to_owned(), trial.made.text.clone()] {
+        for words in ["[[Rook]]".to_owned(), trial.made.text().to_owned()] {
             fs::write(&other, "Not yet").unwrap();
             trial.start();
             fs::write(&other, &words).unwrap();
             trial.refused(CHANGED);
             assert_eq!(fs::read_to_string(&other).unwrap(), words);
-            assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text);
+            assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text());
         }
     }
 
@@ -779,7 +779,7 @@ mod tests {
             let mut trial = Trial::new(&kind);
             let path = trial.path();
             let moved = trial.campaign.path.join("Moved.md");
-            let changed = trial.made.text.replace('\n', "\r\n");
+            let changed = trial.made.text().replace('\n', "\r\n");
             fs::write(&path, &changed).unwrap();
             trial.start();
             trial.refused("changed or moved");
@@ -789,11 +789,11 @@ mod tests {
             trial.refused("changed or moved");
             assert!(!path.exists());
             assert_eq!(fs::read_to_string(&moved).unwrap(), changed);
-            fs::write(&path, &trial.made.text).unwrap();
+            fs::write(&path, trial.made.text()).unwrap();
             fs::remove_file(&moved).unwrap();
             trial.start();
             trial.refused("changed or moved");
-            assert_eq!(fs::read_to_string(&path).unwrap(), trial.made.text);
+            assert_eq!(fs::read_to_string(&path).unwrap(), trial.made.text());
         }
     }
 
@@ -856,7 +856,7 @@ mod tests {
         trial.refused("unsaved");
         assert!(trial.lookup.texts().unsaved_at(id, Place::Lookup));
         assert!(trial.world.unsaved(other));
-        assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text);
+        assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text());
         assert!(trial.world.texts().discard(campaign, id).is_some());
         trial
             .world

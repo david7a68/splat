@@ -796,7 +796,7 @@ mod tests {
             let made = create_made(&campaign, name, kind, "Keep this.").unwrap();
             let bytes = format!(
                 "\u{feff}{}\r\nSee [[{}#Door|me]].\r\n",
-                made.text.replace('\n', "\r\n"),
+                made.text().replace('\n', "\r\n"),
                 name.to_lowercase()
             );
             fs::write(campaign.path.join(made.relative), &bytes).unwrap();

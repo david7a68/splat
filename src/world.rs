@@ -1841,9 +1841,11 @@ pub struct MadeNote {
     pub name: String,
     /// Its path from the campaign's root.
     pub relative: String,
-    /// The words it wrote.
-    pub text: String,
-    print: batch::Print,
+    act: batch::FileAct<Option<String>, String>,
+}
+
+impl MadeNote {
+    pub fn text(&self) -> &str { &self.act.files()[0].after }
 }
 
 /// New and Save NPC return the receipt their Undo needs.
@@ -1867,10 +1869,11 @@ fn made_changed(made: &MadeNote) -> String {
 /// Whether the made note's file still holds the bytes Splat wrote: the check before its Undo
 /// acts. It reads and changes nothing else.
 pub fn made_unchanged(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
-    match file_fault::read_note(campaign_root, &made.relative) {
-        Ok(text) if batch::Print::of(text.as_bytes()) == made.print => Ok(()),
-        _ => Err(made_changed(made)),
+    let path = note_path(campaign_root, &made.relative)?;
+    if path != made.act.files()[0].path || made.act.changed_file().is_some() {
+        return Err(made_changed(made));
     }
+    Ok(())
 }
 
 /// Undo of a made note: the file goes only while it holds the bytes Splat wrote; else it stays,
@@ -1878,13 +1881,13 @@ pub fn made_unchanged(campaign_root: &Path, made: &MadeNote) -> Result<(), Strin
 pub fn unmake(campaign: &Campaign, made: &MadeNote, texts: &texts::Texts) -> Result<(), String> {
     texts.guard_rename(campaign.id, made.id)?;
     let path = note_path(&campaign.path, &made.relative)?;
-    match batch::remove_seen(&path, &made.print) {
-        batch::Written::Done(_) | batch::Written::Unsynced(..) => Ok(()),
-        batch::Written::Refused(batch::Refusal::Changed) => Err(made_changed(made)),
-        other => Err(other
-            .words(&path)
-            .unwrap_or_else(|| format!("“{}” could not be removed.", made.name))),
+    if path != made.act.files()[0].path {
+        return Err(made_changed(made));
     }
+    made.act.undo_with(|_, refusal, file| match refusal {
+        batch::Refusal::Changed => made_changed(made),
+        _ => refusal.words(file),
+    }).map(drop)
 }
 
 const EMPTY_ENTRY_NAME: &str = "Type a name first.";
@@ -2013,11 +2016,11 @@ fn create_at(
     }
     let failed = file_fault::write_error(&relative);
     fs::create_dir_all(path.parent().ok_or("The note has no folder.")?).map_err(&failed)?;
-    if kind.is_none() {
-        batch::create(&path, text.as_bytes()).map_err(&failed)?;
+    let act = if kind.is_none() {
+        batch::FileAct::create(path, text).map_err(&failed)?
     } else {
-        crate::file_act::save_entry(&campaign.path, &relative, None, &text)?;
-    }
+        crate::file_act::save_entry(&campaign.path, &relative, None, &text)?.1.into_act()
+    };
     drop(failed);
     let id = if kind.is_none() {
         note_id(&relative)
@@ -2028,8 +2031,7 @@ fn create_at(
         id,
         name: name.to_owned(),
         relative,
-        print: batch::Print::of(text.as_bytes()),
-        text,
+        act,
     })
 }
 
@@ -2153,7 +2155,7 @@ impl PlannedNote<'_> {
         )?;
         Ok(Created {
             path: made.relative,
-            text: made.text,
+            act: made.act,
         })
     }
 }
@@ -2163,7 +2165,7 @@ impl PlannedNote<'_> {
 #[derive(Clone, Debug)]
 pub(crate) struct Created {
     path: String,
-    text: String,
+    act: batch::FileAct<Option<String>, String>,
 }
 
 impl Created {
@@ -2184,7 +2186,7 @@ impl Created {
     /// Why Undo cannot remove the file now, or none.
     fn changed(&self, campaign: &Campaign) -> Option<String> {
         match file_fault::read_note(&campaign.path, &self.path) {
-            Ok(text) if text == self.text => None,
+            Ok(text) if text == self.act.files()[0].after => None,
             Ok(_) => Some(format!(
                 "{} changed since it was made, so nothing was undone.",
                 self.path
@@ -2195,12 +2197,10 @@ impl Created {
 
     fn remove(&self, campaign: &Campaign) -> Result<(), String> {
         let path = campaign.path.join(&self.path);
-        match batch::remove_seen(&path, &batch::Print::of(self.text.as_bytes())) {
-            batch::Written::Done(_) | batch::Written::Unsynced(..) => Ok(()),
-            refused => Err(refused
-                .words(&path)
-                .unwrap_or_else(|| format!("Splat could not remove {}.", self.path))),
+        if path != self.act.files()[0].path {
+            return Err(format!("Splat could not remove {}.", self.path));
         }
+        self.act.undo().map(drop)
     }
 }
 
@@ -2546,6 +2546,10 @@ impl Change {
         self
     }
 
+    pub fn act(&self) -> &batch::FileAct<String, String> {
+        self.undo.act()
+    }
+
     /// The file the change replaced, exactly.
     pub fn before(&self) -> &str {
         self.undo.replaced()
@@ -2567,7 +2571,7 @@ impl Owned<'_, '_, Change> {
             texts.guard_rename(campaign.id, id)?;
         }
         for made in &change.created {
-            if let Some(id) = texts::file_id(&made.path, &made.text) {
+            if let Some(id) = texts::file_id(&made.path, &made.act.files()[0].after) {
                 texts.guard_rename(campaign.id, id)?;
             }
         }

@@ -262,7 +262,7 @@ pub struct FileDraft<F: NoteFile> {
     /// bytes at the path is "this note is gone from this path" (`read_own`). `None` only for a
     /// file with no identity of its own (a session template).
     owner: Option<Uuid>,
-    /// The folder whose read-only state refuses a save as `write_note` does (the campaign's), when
+    /// The folder whose read-only state refuses a save as `save_entry` does (the campaign's), when
     /// the kind of note has one.
     pub root: Option<PathBuf>,
     /// Changes when the words or the file change. No two drafts share one.

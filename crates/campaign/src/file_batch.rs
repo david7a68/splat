@@ -735,13 +735,14 @@ impl FileAct {
     }
 
     /// A listing kept a fingerprint. Keep the actual bytes taken at the press.
-    pub fn delete_seen(path: &Path, seen: &Print) -> Result<Self, String> {
+    pub fn delete_seen(path: &Path, seen: &Print, changed: Option<&str>) -> Result<Self, String> {
         let removed = remove_seen(path, seen);
         let (bytes, warning) = match removed {
             Written::Done(file) => (file.into_undo(), None),
             Written::Unsynced(file, error) => {
                 (file.into_undo(), Some(unsynced_words(path, &error)))
             }
+            Written::Refused(Refusal::Changed | Refusal::Exists) if let Some(words) = changed => return Err(words.to_owned()),
             Written::Refused(error) => return Err(error.words(path)),
             Written::NotRestored { kept, error } => {
                 return Err(not_restored_words(path, &kept, &error));
@@ -795,6 +796,13 @@ impl<B: FileBytes> FileAct<B, String> {
 }
 
 impl FileAct<Option<String>, String> {
+    /// A plain note with no entry header. Keep the creation error for the caller's file name.
+    pub fn create(path: PathBuf, text: String) -> io::Result<Self> {
+        create(&path, text.as_bytes())?;
+        Ok(Self { files: vec![Change { path, before: None, after: text }], warning: None })
+    }
+
+
     pub fn replacement(&self) -> Option<FileAct<String, String>> {
         let [change] = self.files.as_slice() else {
             return None;

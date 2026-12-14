@@ -1662,7 +1662,7 @@ fn scan(key: &str, text: &str, counts: &mut BTreeMap<String, usize>) {
     // The guarded write supplies the record. A page cannot assemble a file Undo
     // from a path and two unrelated snapshots.
     for item in &file.items {
-        if let syn::Item::Struct(record) = item
+        if key.starts_with("src/") && let syn::Item::Struct(record) = item
             && ["path", "before", "after"].iter().all(|name| {
                 record
                     .fields

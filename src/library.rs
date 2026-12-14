@@ -2831,7 +2831,7 @@ impl Library {
         let scope =
             crate::content_workspace::EntryScope::Campaign(campaign.id, campaign_path.clone());
         let file: FileId = (note.owner.key(), note.path.clone());
-        match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes())) {
+        match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()), None) {
             Ok(act) => {
                 if let Some(words) = act.warning() {
                     self.error = Some(words.to_owned().into());

@@ -2591,7 +2591,7 @@ fn roster_row(index: usize, slot: &Slot, snapshot: &Snapshot) -> String {
 /// separate note.`), kept with its Undo in the page's `separations` store. Its owner is the
 /// campaign and the note's new identity, and its order is issued by the store at the
 /// separation. Both editors show it through the store's view. It ends when its Undo works, when
-/// the note no longer holds that identity on disk (deleted, or changed by another program), and
+/// the file changes or goes away, and
 /// a campaign switch hides it. The change's note text is behind an `Arc`: a draw copies none of
 /// it.
 struct Separation {
@@ -2612,7 +2612,7 @@ design::results::result_scope!(SeparationOwner, root: std::path::Path);
 impl design::results::Kept for Separation {
     type Owner = SeparationOwner;
     // The note was separated again: the newer separation replaces it (`record`).
-    // It holds while the note at its path still has the identity the separation gave it.
+    // The result lasts while the file holds the exact words written.
     // Its Undo writes the note back; it leaves only when that worked.
     const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> SeparationOwner {
@@ -2620,19 +2620,15 @@ impl design::results::Kept for Separation {
     }
 }
 
-impl Separation {
-    /// Whether the separation still holds: false only when the note on disk is read and has
-    /// another identity (another program changed it). A note that cannot be read now (moved
-    /// away for a moment, locked) keeps its result, so its Undo can be tried again.
-    fn holds(&self) -> bool {
-        #[cfg(any(test, feature = "test-support"))]
-        SEPARATION_READS.with(|reads| reads.set(reads.get() + 1));
-        match fs::read_to_string(self.owner.root.join(&self.path)) {
-            Ok(text) => crate::content_workspace::note_id(&text) == Some(self.owner.note),
-            Err(_) => true,
-        }
+impl design::results::FileResult for Separation {
+    type Before = String;
+    type After = String;
+    fn act(&self) -> &crate::file_batch::FileAct<String, String> {
+        self.change.0.act()
     }
+}
 
+impl Separation {
     /// The copy's file name, which tells two separations apart: `Rook copy.md`.
     fn copy_name(&self) -> &str {
         self.path.rsplit('/').next().unwrap_or(&self.path)
@@ -2651,12 +2647,6 @@ struct SeparationFailure {
     root: std::path::PathBuf,
     path: String,
     words: String,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// How often the separations' disk check read a note.
-    static SEPARATION_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A note's identity changed (a separation or its Undo): the shell reads the campaign again.
@@ -7047,7 +7037,7 @@ impl Encounters {
         self.removed.retain(|_, removed| {
             !(ids.contains(&removed.id)
                 || paths.contains(removed.shown_path.as_str())
-                || removed.path_taken())
+                || removed.act.changed_file().is_some())
         });
         self.end_gone_removals();
     }
@@ -7406,7 +7396,7 @@ impl Encounters {
         self.expanded = None;
     }
 
-    /// The disk end event of the separations: one whose note has another identity now ends.
+    /// A change to any file a separation or a house rule wrote ends its result.
     /// It runs when the page hears of a disk change (`refresh_content`, `reload`), never per
     /// frame: each check reads a note.
     fn refresh_file_results(&mut self) {
@@ -7420,8 +7410,7 @@ impl Encounters {
                 |made| &made.act,
             );
         }
-        self.separations
-            .disk_changed(|separation| separation.holds());
+        self.separations.sweep_files();
     }
 
     /// A separation of this copy, or its Undo, worked: that copy's failure ends (another copy's
@@ -7590,7 +7579,7 @@ impl Encounters {
                     ));
                     return false;
                 };
-                match removed.restore() {
+                match removed.act.undo().map(drop) {
                     Ok(()) => {
                         self.removed.remove(&id);
                         if let Some((active, modules)) = campaign {
@@ -7909,7 +7898,7 @@ impl Encounters {
     ) {
         match groups::RemovedNote::remove(active, shown, kind) {
             Ok(removed) => {
-                let unsynced = removed.unsynced.clone();
+                let unsynced = removed.act.warning().map(str::to_owned);
                 // The note owns its result: a new removal of it replaces the old one.
                 let id = Removal(removed.id);
                 self.removed.insert(id, removed);
