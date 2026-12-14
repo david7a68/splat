@@ -1732,7 +1732,6 @@ impl RemovedNote {
     pub(super) fn noun(&self) -> &'static str {
         if self.group { "group" } else { "encounter" }
     }
-
 }
 
 impl Encounters {

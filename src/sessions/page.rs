@@ -7755,10 +7755,28 @@ mod tests {
             folder: Some(dir.path().into()),
             ..Default::default()
         };
+        let first = dir.path().join("First.md");
+        fs::write(&first, &before).unwrap();
+        let ticket = sessions.separate.record_ticketed(kept::Separate {
+            page: sessions.page(),
+            undo: super::super::new_identity(&first).unwrap(),
+        });
         sessions.separate.record(kept::Separate {
             page: sessions.page(),
             undo,
         });
+        let _ = sessions.kept_press(
+            Press {
+                id: SessionAct::UndoIdentity,
+                ticket: Some(ticket),
+            },
+            &mut Book::default(),
+        );
+        assert_eq!(
+            fs::read_to_string(first).unwrap(),
+            before,
+            "Undo reaches the first copy"
+        );
         let here = sessions.page();
         sessions.open_campaign(None);
         // Another campaign shows none of it; the file keeps the new identity.

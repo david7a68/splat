@@ -1845,7 +1845,9 @@ pub struct MadeNote {
 }
 
 impl MadeNote {
-    pub fn text(&self) -> &str { &self.act.files()[0].after }
+    pub fn text(&self) -> &str {
+        &self.act.files()[0].after
+    }
 }
 
 /// New and Save NPC return the receipt their Undo needs.
@@ -1884,10 +1886,12 @@ pub fn unmake(campaign: &Campaign, made: &MadeNote, texts: &texts::Texts) -> Res
     if path != made.act.files()[0].path {
         return Err(made_changed(made));
     }
-    made.act.undo_with(|_, refusal, file| match refusal {
-        batch::Refusal::Changed => made_changed(made),
-        _ => refusal.words(file),
-    }).map(drop)
+    made.act
+        .undo_with(|_, refusal, file| match refusal {
+            batch::Refusal::Changed => made_changed(made),
+            _ => refusal.words(file),
+        })
+        .map(drop)
 }
 
 const EMPTY_ENTRY_NAME: &str = "Type a name first.";
@@ -2019,7 +2023,9 @@ fn create_at(
     let act = if kind.is_none() {
         batch::FileAct::create(path, text).map_err(&failed)?
     } else {
-        crate::file_act::save_entry(&campaign.path, &relative, None, &text)?.1.into_act()
+        crate::file_act::save_entry(&campaign.path, &relative, None, &text)?
+            .1
+            .into_act()
     };
     drop(failed);
     let id = if kind.is_none() {
