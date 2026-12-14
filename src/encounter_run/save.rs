@@ -18,8 +18,8 @@ enum Save {
     Saved,
     Dirty,
     Unconfirmed { pending: bool, warning: String },
-    Failed(WriteFault),
-    Conflict { pending: bool, fault: WriteFault },
+    Failed(SaveFailure),
+    Conflict { pending: bool },
 }
 
 pub(super) enum SaveMove {
@@ -60,21 +60,30 @@ impl DisplacedFile {
 }
 
 #[derive(Clone)]
-pub(super) enum WriteFault {
+pub(super) enum SaveFailure {
     FolderGone(PathBuf),
+    Other(String),
+}
+
+#[derive(Clone)]
+pub(super) enum WriteFault {
+    Failed(SaveFailure),
     Changed,
-    Failed(String),
     NotRestored(Arc<DisplacedFile>),
 }
 
 impl WriteFault {
+    fn failed(words: String) -> Self {
+        Self::Failed(SaveFailure::Other(words))
+    }
+
     /// One diagnosis for the file, with the act that the DM tried on each surface.
     fn refusal(&self, act: FailedAct, displaced: Option<&DisplacedFile>) -> Refusal {
         let (cause, step, detail) = match self {
             Self::Changed | Self::NotRestored(_) => {
                 (Cause::Changed(File::RunFile), Step::KeepRun, None)
             }
-            Self::FolderGone(root) => (
+            Self::Failed(SaveFailure::FolderGone(root)) => (
                 Cause::FolderGone(Folder::Runs),
                 Step::PutFolderBack(Folder::Runs),
                 Some(format!(
@@ -82,14 +91,19 @@ impl WriteFault {
                     root.display()
                 )),
             ),
-            Self::Failed(words) => (
+            Self::Failed(SaveFailure::Other(words)) => (
                 Cause::NotChanged(File::RunFile),
                 Step::FixOutside(Folder::Runs),
                 Some(words.clone()),
             ),
         };
+        // File detail replaces the generic cause. Keep the changed-file diagnosis
+        // beside its choices even when the recovery path adds a second sentence.
+        let detail = detail
+            .and_then(view::outside_words)
+            .or_else(|| displaced.map(|_| cause.words()));
         let mut refusal = Refusal::new(act, cause, Recovery::First(step));
-        if let Some(words) = detail.and_then(view::outside_words) {
+        if let Some(words) = detail {
             refusal = refusal.with_file_detail(words);
         }
         if let Some(file) = displaced.and_then(|file| view::outside_words(file.words())) {
@@ -111,7 +125,7 @@ impl Saving {
         match &self.state {
             Save::Saved => false,
             Save::Dirty | Save::Failed(_) => true,
-            Save::Unconfirmed { pending, .. } | Save::Conflict { pending, .. } => *pending,
+            Save::Unconfirmed { pending, .. } | Save::Conflict { pending } => *pending,
         }
     }
 
@@ -124,12 +138,12 @@ impl Saving {
     }
 
     pub(super) fn problem(&self) -> Option<Refusal> {
-        match &self.state {
-            Save::Conflict { fault, .. } | Save::Failed(fault) => {
-                Some(fault.refusal(FailedAct::SaveRun, self.displaced.as_deref()))
-            }
-            _ => None,
-        }
+        let fault = match &self.state {
+            Save::Conflict { .. } => WriteFault::Changed,
+            Save::Failed(failure) => WriteFault::Failed(failure.clone()),
+            _ => return None,
+        };
+        Some(fault.refusal(FailedAct::SaveRun, self.displaced.as_deref()))
     }
 }
 
@@ -168,7 +182,7 @@ impl Fight {
             },
             SaveMove::Edit => match &mut self.saving.state {
                 Saved => Dirty,
-                Unconfirmed { pending, .. } | Conflict { pending, .. } => {
+                Unconfirmed { pending, .. } | Conflict { pending } => {
                     *pending = true;
                     return;
                 }
@@ -196,34 +210,24 @@ impl Fight {
                     None => Saved,
                 }
             }
-            SaveMove::Refused(fault) => {
-                // The latest refusal explains this attempt. Only the file check decides
-                // whether polling stays blocked. Replace accepts a new baseline first.
-                let fault = match fault {
-                    WriteFault::NotRestored(file) => {
-                        self.saving.displaced = Some(file);
-                        WriteFault::Changed
-                    }
-                    other => other,
-                };
-                if self.saving.blocked() || matches!(fault, WriteFault::Changed) {
-                    Conflict { pending, fault }
-                } else if pending {
-                    Failed(fault)
-                } else {
-                    return;
+            SaveMove::Refused(fault) => match fault {
+                WriteFault::Changed => Conflict { pending },
+                WriteFault::NotRestored(file) => {
+                    self.saving.displaced = Some(file);
+                    Conflict { pending }
                 }
-            }
+                // A failed attempt cannot settle an earlier file conflict. The
+                // attempt keeps its own reason until its caller dismisses it.
+                WriteFault::Failed(failure) if pending && !self.saving.blocked() => Failed(failure),
+                WriteFault::Failed(_) => return,
+            },
             SaveMove::Rollback(before, bytes) => {
                 baseline(bytes.map(Bytes::Kept));
                 self.saving = before;
                 return;
             }
             #[cfg(any(test, feature = "test-support"))]
-            SaveMove::Fixture(true) => Conflict {
-                pending,
-                fault: WriteFault::Changed,
-            },
+            SaveMove::Fixture(true) => Conflict { pending },
             #[cfg(any(test, feature = "test-support"))]
             SaveMove::Fixture(false) => {
                 if pending {
@@ -248,18 +252,20 @@ impl Fight {
         bytes: Result<Bytes, String>,
     ) -> Result<Receipt, Refusal> {
         bytes
-            .map_err(WriteFault::Failed)
+            .map_err(WriteFault::failed)
             .and_then(|bytes| {
                 let storage = self.storage.as_ref().expect("a write has a destination");
                 let parent = storage
                     .path
                     .parent()
-                    .ok_or_else(|| WriteFault::Failed("Invalid run location".into()))?;
+                    .ok_or_else(|| WriteFault::failed("Invalid run location".into()))?;
                 if !storage.root.is_dir() {
-                    return Err(WriteFault::FolderGone(storage.root.clone()));
+                    return Err(WriteFault::Failed(SaveFailure::FolderGone(
+                        storage.root.clone(),
+                    )));
                 }
                 fs::create_dir_all(parent).map_err(|e| {
-                    WriteFault::Failed(splat_content::file_fault::on_make_folder(parent)(e))
+                    WriteFault::failed(splat_content::file_fault::on_make_folder(parent)(e))
                 })?;
                 let path = &storage.path;
                 let write =
@@ -285,7 +291,7 @@ impl Fight {
             Written::Refused(FileRefusal::Changed | FileRefusal::Exists) => {
                 Err(WriteFault::Changed)
             }
-            Written::Refused(refusal) => Err(WriteFault::Failed(refusal.words(path))),
+            Written::Refused(refusal) => Err(WriteFault::failed(refusal.words(path))),
             Written::NotRestored { kept, error } => {
                 Err(WriteFault::NotRestored(Arc::new(DisplacedFile {
                     path: path.to_owned(),

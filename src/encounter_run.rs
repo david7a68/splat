@@ -7604,6 +7604,64 @@ mod tests {
                 && later.matches("Compare the two files.").count() == 1,
             "different attempts share the displaced file: {later}"
         );
+
+        // Undo can discover a conflict in a clean fight or one with pending edits.
+        // Its next attempt can fail before the file check, without resolving either.
+        use view::RunPress;
+        let cases = [(false, false), (true, false), (false, true), (true, true)];
+        let answers = cases.map(|(pending, displaced)| {
+            let (mut run, path, _) = saved_fight(dir.path());
+            if pending {
+                run.play(Command::Damage(0, 1));
+            }
+            fs::write(&path, b"outside change").unwrap();
+            if displaced {
+                run.fail_next_restore();
+            }
+            run.undo();
+            run.guard_campaign(&dir.path().join("missing"));
+            run.undo();
+
+            let frame = crate::design::outcome::PaneFrame::new();
+            let conflict = |run: &Run| {
+                run.has_disk_conflict()
+                    && run.needs_save() == pending
+                    && run
+                        .run_messages(&frame, false)
+                        .into_plain()
+                        .iter()
+                        .any(|line| {
+                            line.words.contains("The run file changed on disk.")
+                                && !line.words.contains("folder is gone")
+                                && line.words.matches("displaced.json").count()
+                                    == usize::from(displaced)
+                                && line.press_choice(0).map(|p| p.id) == Some(RunPress::SaveAsNew)
+                                && line.press_choice(1).map(|p| p.id) == Some(RunPress::Replace)
+                        })
+            };
+            let before = conflict(&run);
+            let dismiss = run
+                .run_messages(&frame, false)
+                .into_plain()
+                .iter()
+                .find(|line| {
+                    line.words.contains("Nothing was undone")
+                        && line.words.contains("folder is gone")
+                })
+                .and_then(|line| line.press_choice(0))
+                .filter(|press| press.id == RunPress::DismissRefusal);
+            let undo = dismiss.is_some();
+            run.run_press(dismiss, &mut None);
+            let after = conflict(&run)
+                && run.undo_refused().is_none()
+                && !footer_words(&run).contains("folder is gone");
+            (before, undo, after)
+        });
+        assert_eq!(
+            answers,
+            [(true, true, true); 4],
+            "conflict choices and separate Undo before and after Dismiss: {cases:?}"
+        );
     }
 
     #[test]
