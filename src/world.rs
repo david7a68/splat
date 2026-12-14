@@ -8439,7 +8439,7 @@ mod tests {
         // The same draft must still target the original reminder after a restart.
         let story = create_made(&campaign, "The fire", &WorldType::STORYLINE, "").unwrap();
         let story_path = dir.path().join(&story.relative);
-        let before = story.text.replace(
+        let before = story.text().replace(
             "## Reminders",
             "## Reminders\n\n- [[Hob]]: Ask about the fire. ^fire",
         );
