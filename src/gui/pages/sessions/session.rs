@@ -477,8 +477,9 @@ pub(super) fn record_control(
 
 /// Switching play can remove this name as recording starts. Budget the same
 /// single line for either choice. Stop also says the full name on keyboard focus.
-pub(super) fn recording_owner_width() -> Pixels {
-    theme::PANEL_MIN_WIDTH / 3.
+pub(super) fn recording_owner_width(window: &Window) -> Pixels {
+    // Budget a four-digit session number even when the title has to elide.
+    kit::measure::width(window, Type::Small, "Session 9999: …")
 }
 
 /// The live status stays above every view. Consent opens over it, from Record.
@@ -523,7 +524,7 @@ pub(super) fn record_line(
                     )
                     .children(owner.map(|label| {
                         kit::text::one_line(Type::Small, colors().muted, label.clone())
-                            .max_w(recording_owner_width())
+                            .max_w(recording_owner_width(window))
                             .id("recording-owner")
                             .with_tooltip(label)
                     }))

@@ -13334,6 +13334,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let campaign = Uuid::new_v4();
         let mut run = started_run_in(dir.path(), campaign);
+        // The first frame consumed the setup request before the DM typed.
+        run.page.focus = None;
         run.page.lookup_open = true;
         let wave = guard_group("Wave", 1);
         let id = wave.id;

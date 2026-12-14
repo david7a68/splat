@@ -169,7 +169,7 @@ impl Inputs {
             + XS
             + kit::measure::width(window, Type::Strong, &format!("{} 9:59:59", status.word))
             + S
-            + session::recording_owner_width()
+            + session::recording_owner_width(window)
             + S
             + detail;
         let title = kit::menu::title_width(window, &self.title);
