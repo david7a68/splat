@@ -48,7 +48,8 @@ mod tests;
 )]
 pub mod theme;
 mod touchpad;
-pub(crate) mod unsaved;
+#[path = "unsaved/links.rs"]
+mod draft_links;
 
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::state_context::StateContext;

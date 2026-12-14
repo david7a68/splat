@@ -1,4 +1,104 @@
 use super::*;
+use crate::CloseState;
+use uuid::Uuid;
+/// Only a decision on the current prompt can retire fallback copies. No
+/// approval follows a campaign switch or a change of warnings during Apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CloseReview {
+    opening: crate::design::memo::Revision,
+    campaign: Option<Uuid>,
+    items: Vec<(String, CloseWork)>,
+    saved_party: bool,
+}
+
+impl CloseReview {
+    pub fn read(app: &Splat) -> Option<Self> {
+        let CloseState::Prompt(opening) = app.close_state else {
+            return None;
+        };
+        let items = app.unsaved_items();
+        let saved_party = app.recovery.campaign_saved()
+            && items
+                .iter()
+                .any(|(_, work)| matches!(work, CloseWork::PartySync));
+        Some(Self {
+            opening,
+            campaign: app.campaigns.active_id(),
+            items,
+            saved_party,
+        })
+    }
+
+    pub fn items(&self) -> &[(String, CloseWork)] {
+        &self.items
+    }
+
+    pub fn saved_party(&self) -> bool {
+        self.saved_party
+    }
+
+    pub fn resume(&self) -> Option<CloseWork> {
+        self.items
+            .iter()
+            .map(|(_, work)| *work)
+            .find(|work| work.loses_on_close(self.saved_party))
+            .or_else(|| self.items.first().map(|(_, work)| *work))
+    }
+
+    pub fn current(&self, app: &Splat) -> bool {
+        !self.items.is_empty() && Self::read(app).as_ref() == Some(self)
+    }
+
+    /// Only the wait itself can supply an approval. A cancelled wait and
+    /// a stale button have no way to revive an earlier close decision.
+    pub fn finish_wait(app: &mut Splat) -> bool {
+        let CloseState::AfterApply(saved) = &mut app.close_state else {
+            return false;
+        };
+        let Some(review) = saved.take() else {
+            app.close_state = CloseState::Open;
+            return false;
+        };
+        app.close_state = CloseState::Prompt(review.opening);
+        review.discard(app)
+    }
+
+    pub fn discard(&self, app: &mut Splat) -> bool {
+        if !self.current(app) {
+            return false;
+        }
+        if app.campaign_content.applying() {
+            app.close_state = CloseState::AfterApply(Some(Box::new(self.clone())));
+            return false;
+        }
+        app.recovery.discard_failed_writes(&self.items);
+        true
+    }
+}
+
+impl CloseWork {
+    pub(crate) fn place(self) -> Option<&'static str> {
+        Some(match self {
+            Self::AddCampaign => "Add campaign in Settings",
+            Self::Entry | Self::Packages | Self::Library => "Library",
+            Self::Settings(form) => form.place().page().name(),
+            Self::RecordingKey => crate::SettingsForm::Recording.place().page().name(),
+            Self::Session(_) | Self::SessionFiles => Page::Sessions.name(),
+            Self::WorldNpc | Self::World(_) | Self::WorldRepair => Page::World.name(),
+            Self::LookupNpc | Self::Lookup(_) => "Lookup",
+            Self::CampaignRepair => Page::Campaign.name(),
+            Self::EncounterDraft => Page::Encounters.name(),
+            Self::Timeline => Page::Timeline.name(),
+            Self::Run | Self::Sync { .. } => Page::Run.name(),
+            Self::Character | Self::PartyInventory | Self::PartyAction | Self::PartySync => {
+                Page::Party.name()
+            }
+            Self::Background | Self::Recovery => return None,
+        })
+    }
+}
+
+
 use crate::sessions::page::CloseWork as Session;
 
 impl CloseWork {
@@ -143,7 +243,7 @@ impl Splat {
     }
 }
 /// The rail and Keep editing lead to the same reader, note or form.
-pub(in crate::gui) fn resume(root: &mut SplatRoot, work: CloseWork) {
+pub(crate) fn resume(root: &mut SplatRoot, work: CloseWork) {
     let app = &mut root.app;
     match work {
         CloseWork::AddCampaign => {
@@ -224,7 +324,7 @@ pub(in crate::gui) fn resume(root: &mut SplatRoot, work: CloseWork) {
     }
 }
 
-pub(in crate::gui) fn resume_campaign_repair(root: &mut SplatRoot, path: &str) {
+pub(crate) fn resume_campaign_repair(root: &mut SplatRoot, path: &str) {
     if root
         .app
         .campaign_content
@@ -238,12 +338,71 @@ pub(in crate::gui) fn resume_campaign_repair(root: &mut SplatRoot, path: &str) {
     }
 }
 
-pub(in crate::gui) fn resume_repair(root: &mut SplatRoot, path: &str) {
+pub(crate) fn resume_repair(root: &mut SplatRoot, path: &str) {
     let app = &mut root.app;
     if let Some(campaign) = app.campaigns.active_campaign()
         && app.world_page.dirty_repairs().any(|held| held == path)
     {
         app.page = Page::World;
         app.world_page.press_repair(&campaign, path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui_state::Store;
+    #[test]
+    fn character_recovery_only_clears_its_own_close_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("ui.json"));
+        let campaign = Campaign::local(Uuid::from_u128(1), "First", dir.path().join("first"));
+        let mut app = Splat::default();
+        app.recovery.open(&store, Some(&campaign));
+        let file = app.recovery.campaign.as_mut().unwrap();
+        file.drafts.keep(key::PARTY_CHARACTER, Some("Ael"));
+        file.save(None);
+        assert!(app.recovery.campaign_saved());
+        assert_eq!(app.recovery.status().unwrap().word, "Draft saved locally");
+        let file = app.recovery.campaign.as_mut().unwrap();
+        // Both editors are still open at the next checkpoint.
+        file.drafts.unchanged(key::PARTY_CHARACTER);
+        file.drafts.keep(key::WORLD_NPC, Some("Mae"));
+        file.save(None);
+        assert_eq!(app.recovery.status().unwrap().word, "Drafts saved locally");
+        use CloseWork::{Background, Character, PartyAction, PartyInventory, PartySync};
+        let mut items = vec![
+            (String::new(), Character),
+            (String::new(), PartyInventory),
+            (String::new(), PartyAction),
+            (String::new(), PartySync),
+            (String::new(), Background),
+        ];
+        app.check_recovery(&mut items);
+        assert!(matches!(
+            items.as_slice(),
+            [
+                (_, PartyInventory),
+                (_, PartyAction),
+                (_, PartySync),
+                (_, Background)
+            ]
+        ));
+        assert!(!items.iter().any(|(_, work)| work.loses_on_close(true)));
+        assert!(items.iter().any(|(_, work)| work.loses_on_close(false)));
+        assert!(Character.loses_on_close(true));
+        app.close_state = CloseState::Prompt(crate::design::memo::Revised::new(()).revision());
+        let mut shown = CloseReview::read(&app).unwrap();
+        shown.saved_party = true;
+        shown.items = items;
+        shown.items.push((String::new(), CloseWork::Timeline));
+        assert!(
+            matches!(shown.resume(), Some(CloseWork::Timeline)),
+            "Keep editing leads to the draft at risk before a saved sheet"
+        );
+        assert!(
+            !shown.current(&app),
+            "a change in the warnings ends the decision"
+        );
     }
 }

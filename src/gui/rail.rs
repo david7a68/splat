@@ -1,6 +1,7 @@
 //! The rail keeps one place per section. Encounters owns the list, builder and fight.
 //! The status list scrolls between the fixed page and panel controls.
-use super::unsaved::{self, RailAction, follow_status, switch_drafts};
+use super::draft_links::{self, follow_status, switch_drafts};
+use crate::unsaved::RailAction;
 use super::{SplatRoot, icons, kit, pages::settings::Reveal, theme};
 use crate::gui::kit::{WithTooltip as _, h_flex, v_flex};
 use crate::gui::theme::TypeFace;
@@ -315,12 +316,12 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
             },
         )));
     }
-    let (mut slot, waiting) = unsaved::draft_links(root, slot, window, cx);
+    let (mut slot, waiting) = draft_links::draft_links(root, slot, window, cx);
     if let Some(fault) = trackers_fault(root, cx) {
         slot = slot.child(fault);
     }
     let app = &root.app;
-    let slot = unsaved::file_links(root, slot, cx);
+    let slot = draft_links::file_links(root, slot, cx);
     if let Some(roll) = app.rail_roll(&root.ctx) {
         let detail = roll.detail;
         let status = kit::Status::new(icons::DICE, roll.total, colors().accent);

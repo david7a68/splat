@@ -1,7 +1,7 @@
 //! GPUI controls for the registry's actions. Menu choices resolve names only when open.
-use super::*;
+use super::{SplatRoot, pages};
+use crate::{Splat, Page, design::icons, unsaved::*};
 use crate::gui::{kit, rail::rail_status, theme};
-use close::{resume_campaign_repair, resume_repair};
 use gpui::{Context, Div, ParentElement, Styled, Window};
 use kit::v_flex;
 use theme::{RAIL_ITEM_GAP, colors};

@@ -1,10 +1,9 @@
 //! Each editor provides its checkpoint and the decisions that depend on its work.
 //! Keep and restore share one call because they share the editor's baseline.
 mod close;
-mod links;
 mod settings;
 
-use super::{SplatRoot, pages};
+use crate::gui::{SplatRoot, pages};
 use crate::{
     PageTab, CampaignTab, Page, SettingsTab, Splat, StateContext,
     copy_dialog::CopyDialog,
@@ -12,7 +11,7 @@ use crate::{
     encounters, party, sessions, timeline, world,
 };
 pub(super) use close::resume;
-pub(super) use links::{draft_links, file_links, follow_status, switch_drafts};
+pub(crate) use close::{CloseReview, resume_campaign_repair, resume_repair};
 pub(crate) use settings::{SettingsForm};
 use splat_campaign::campaign::Campaign;
 use splat_content::recovery::{Drafts, Editor, key};
@@ -48,11 +47,11 @@ pub(crate) enum CloseWork {
     Background,
 }
 
-struct Edit {
-    reader: &'static str,
-    id: uuid::Uuid,
-    name: String,
-    owner: CloseWork,
+pub(crate) struct Edit {
+    pub(crate) reader: &'static str,
+    pub(crate) id: uuid::Uuid,
+    pub(crate) name: String,
+    pub(crate) owner: CloseWork,
 }
 type ReaderOwner = fn(uuid::Uuid) -> CloseWork;
 
@@ -68,7 +67,7 @@ pub(super) enum RailAction {
 }
 
 const LIBRARY_DRAFT: &str = "Library draft";
-const WORLD_DRAFT: &str = "World draft";
+pub(crate) const WORLD_DRAFT: &str = "World draft";
 const WORLD_REPAIR_DRAFT: &str = "World repair draft";
 const CAMPAIGN_DRAFT: &str = "Package selections draft";
 
@@ -732,7 +731,7 @@ impl Splat {
         }
     }
 
-    fn pending_forms(&self, switching: bool) -> Vec<Form> {
+    pub(crate) fn pending_forms(&self, switching: bool) -> Vec<Form> {
         let mut forms = Rows::new();
         for editor in registrations() {
             (editor.forms)(self, switching, &mut forms);
@@ -779,7 +778,7 @@ impl Splat {
         items
     }
 
-    fn statuses(&self) -> Vec<StatusLine> {
+    pub(crate) fn statuses(&self) -> Vec<StatusLine> {
         let mut rail = Rows::new();
         for editor in registrations() {
             (editor.rail)(self, &mut rail);
@@ -804,7 +803,7 @@ impl Splat {
     }
 
     /// Resolve names only for an explicit request, never to paint a closed rail link.
-    fn world_edits(&self) -> Vec<Edit> {
+    pub(crate) fn world_edits(&self) -> Vec<Edit> {
         let mut edits = Vec::new();
         for (reader, place, owner) in self.world_readers() {
             // A field and the prose can remember different names after a rename.
@@ -834,7 +833,7 @@ impl Splat {
     }
 
     /// A World entry form with changes, in World or Lookup.
-    fn any_unsaved_edits(&self) -> bool {
+    pub(crate) fn any_unsaved_edits(&self) -> bool {
         self.world_readers()
             .into_iter()
             .any(|(reader, ..)| reader.has_unsaved_edits())

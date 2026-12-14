@@ -313,7 +313,8 @@ impl PageTab {
     }
 }
 
-use gui::unsaved::{CloseWork, SettingsForm};
+mod unsaved;
+use unsaved::{CloseWork, SettingsForm};
 impl Page {
     fn name(self) -> &'static str {
         match self {

@@ -40,7 +40,7 @@ a button, pick a winner in a conflict or append a second Log line.
 
 ## Register an editor
 
-The [registry](../src/gui/unsaved/mod.rs) visits each editor once per checkpoint.
+The [registry](../src/unsaved/mod.rs) visits each editor once per checkpoint.
 Declare its shared keys with its `Editor` variant in [recovery](../crates/content/src/recovery.rs).
 Keep keys that must restore together in one editor. For example, Session restores forms
 before files so that opening a form cannot flush a restored note.

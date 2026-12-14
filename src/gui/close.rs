@@ -1,34 +1,12 @@
 //! The close prompt (`Splat::close_prompt`): what closing would lose, by name, and the ways on.
 //! Its words and choices: the title and actions depend on whether only a
 //! recording or processing runs, only the run could not be saved, or only sync has not finished.
-use super::unsaved::resume;
+use crate::unsaved::resume;
 use super::{SplatRoot, kit, theme};
 use crate::gui::kit::flex_row;
 use crate::{CloseState, CloseWork, Page, SettingsTab};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use theme::S;
-
-impl CloseWork {
-    pub(super) fn place(self) -> Option<&'static str> {
-        Some(match self {
-            Self::AddCampaign => "Add campaign in Settings",
-            Self::Entry | Self::Packages | Self::Library => "Library",
-            Self::Settings(form) => form.place().page().name(),
-            Self::RecordingKey => crate::SettingsForm::Recording.place().page().name(),
-            Self::Session(_) | Self::SessionFiles => Page::Sessions.name(),
-            Self::WorldNpc | Self::World(_) | Self::WorldRepair => Page::World.name(),
-            Self::LookupNpc | Self::Lookup(_) => "Lookup",
-            Self::CampaignRepair => Page::Campaign.name(),
-            Self::EncounterDraft => Page::Encounters.name(),
-            Self::Timeline => Page::Timeline.name(),
-            Self::Run | Self::Sync { .. } => Page::Run.name(),
-            Self::Character | Self::PartyInventory | Self::PartyAction | Self::PartySync => {
-                Page::Party.name()
-            }
-            Self::Background | Self::Recovery => return None,
-        })
-    }
-}
 
 /// Keep the original focus through retries and the move from Apply to the close prompt.
 /// The handle goes away with this window's prompt.

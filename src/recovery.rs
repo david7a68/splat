@@ -1,6 +1,6 @@
 //! The two local files a window can change. Editors own the values and their
 //! baselines. The window owns the timer, the checked writes and the close decision.
-use crate::{SettingsForm, StateContext, CloseWork, CloseState, Splat};
+use crate::{SettingsForm, StateContext, CloseWork};
 use crate::{
     design::{Status, colors, icons},
     ui_state::Store,
@@ -386,85 +386,11 @@ impl Recovery {
     }
 }
 
-/// Only a decision on the current prompt can retire fallback copies. No
-/// approval follows a campaign switch or a change of warnings during Apply.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CloseReview {
-    opening: crate::design::memo::Revision,
-    campaign: Option<Uuid>,
-    items: Vec<(String, CloseWork)>,
-    saved_party: bool,
-}
-
-impl CloseReview {
-    pub fn read(app: &Splat) -> Option<Self> {
-        let CloseState::Prompt(opening) = app.close_state else {
-            return None;
-        };
-        let items = app.unsaved_items();
-        let saved_party = app.recovery.campaign_saved()
-            && items
-                .iter()
-                .any(|(_, work)| matches!(work, CloseWork::PartySync));
-        Some(Self {
-            opening,
-            campaign: app.campaigns.active_id(),
-            items,
-            saved_party,
-        })
-    }
-
-    pub fn items(&self) -> &[(String, CloseWork)] {
-        &self.items
-    }
-
-    pub fn saved_party(&self) -> bool {
-        self.saved_party
-    }
-
-    pub fn resume(&self) -> Option<CloseWork> {
-        self.items
-            .iter()
-            .map(|(_, work)| *work)
-            .find(|work| work.loses_on_close(self.saved_party))
-            .or_else(|| self.items.first().map(|(_, work)| *work))
-    }
-
-    pub fn current(&self, app: &Splat) -> bool {
-        !self.items.is_empty() && Self::read(app).as_ref() == Some(self)
-    }
-
-    /// Only the wait itself can supply an approval. A cancelled wait and
-    /// a stale button have no way to revive an earlier close decision.
-    pub fn finish_wait(app: &mut Splat) -> bool {
-        let CloseState::AfterApply(saved) = &mut app.close_state else {
-            return false;
-        };
-        let Some(review) = saved.take() else {
-            app.close_state = CloseState::Open;
-            return false;
-        };
-        app.close_state = CloseState::Prompt(review.opening);
-        review.discard(app)
-    }
-
-    pub fn discard(&self, app: &mut Splat) -> bool {
-        if !self.current(app) {
-            return false;
-        }
-        if app.campaign_content.applying() {
-            app.close_state = CloseState::AfterApply(Some(Box::new(self.clone())));
-            return false;
-        }
-        app.recovery.discard_failed_writes(&self.items);
-        true
-    }
-}
+pub(crate) use crate::unsaved::CloseReview;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Splat;
 
     #[test]
     fn draft_progress_waits_for_a_slow_write_and_never_promises_the_first_save() {
@@ -500,60 +426,6 @@ mod tests {
         assert_eq!(
             reopened.drafts.restore::<String>(key::RECORDING).as_deref(),
             Some("third prompt")
-        );
-    }
-
-    #[test]
-    fn character_recovery_only_clears_its_own_close_warning() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().join("ui.json"));
-        let campaign = Campaign::local(Uuid::from_u128(1), "First", dir.path().join("first"));
-        let mut app = Splat::default();
-        app.recovery.open(&store, Some(&campaign));
-        let file = app.recovery.campaign.as_mut().unwrap();
-        file.drafts.keep(key::PARTY_CHARACTER, Some("Ael"));
-        file.save(None);
-        assert!(app.recovery.campaign_saved());
-        assert_eq!(app.recovery.status().unwrap().word, "Draft saved locally");
-        let file = app.recovery.campaign.as_mut().unwrap();
-        // Both editors are still open at the next checkpoint.
-        file.drafts.unchanged(key::PARTY_CHARACTER);
-        file.drafts.keep(key::WORLD_NPC, Some("Mae"));
-        file.save(None);
-        assert_eq!(app.recovery.status().unwrap().word, "Drafts saved locally");
-        use CloseWork::{Background, Character, PartyAction, PartyInventory, PartySync};
-        let mut items = vec![
-            (String::new(), Character),
-            (String::new(), PartyInventory),
-            (String::new(), PartyAction),
-            (String::new(), PartySync),
-            (String::new(), Background),
-        ];
-        app.check_recovery(&mut items);
-        assert!(matches!(
-            items.as_slice(),
-            [
-                (_, PartyInventory),
-                (_, PartyAction),
-                (_, PartySync),
-                (_, Background)
-            ]
-        ));
-        assert!(!items.iter().any(|(_, work)| work.loses_on_close(true)));
-        assert!(items.iter().any(|(_, work)| work.loses_on_close(false)));
-        assert!(Character.loses_on_close(true));
-        app.close_state = CloseState::Prompt(crate::design::memo::Revised::new(()).revision());
-        let mut shown = CloseReview::read(&app).unwrap();
-        shown.saved_party = true;
-        shown.items = items;
-        shown.items.push((String::new(), CloseWork::Timeline));
-        assert!(
-            matches!(shown.resume(), Some(CloseWork::Timeline)),
-            "Keep editing leads to the draft at risk before a saved sheet"
-        );
-        assert!(
-            !shown.current(&app),
-            "a change in the warnings ends the decision"
         );
     }
 
