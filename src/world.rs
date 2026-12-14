@@ -4127,6 +4127,9 @@ impl Fault for ReaderFault {
     }
 }
 
+/// A reader with drafts of its own, for a test without a window. A window binds its readers
+/// (`texts::WorldNotes::reader`), so the app's build has no reader with a second store.
+#[cfg(any(test, feature = "test-support"))]
 impl Default for Reader {
     fn default() -> Self {
         texts::WorldNotes::default().reader()

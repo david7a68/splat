@@ -708,6 +708,8 @@ struct BrokenDetail {
     hover: String,
 }
 
+/// For a test without a window (`world::Reader`'s default).
+#[cfg(test)]
 impl Default for WorldPage {
     fn default() -> Self {
         Self::with_world_notes(&Default::default())

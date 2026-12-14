@@ -4627,6 +4627,8 @@ impl FilesSeen {
     }
 }
 
+/// For a test without a window (`world::Reader`'s default).
+#[cfg(any(test, feature = "test-support"))]
 impl Default for Lookup {
     fn default() -> Self {
         Self::with_world_notes(&Default::default())
