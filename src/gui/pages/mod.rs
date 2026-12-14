@@ -50,6 +50,7 @@ pub struct States {
     pub party: party::State,
     pub reader: reader::State,
     pub run: run::State,
+    pub(crate) rolls: splat_party::party_sync::live_rolls::Reading,
     pub screen: screen::State,
     pub sessions: sessions::State,
     pub settings: settings::State,

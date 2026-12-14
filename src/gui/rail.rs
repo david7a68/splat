@@ -198,6 +198,18 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
 fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
     let app = &root.app;
     let mut slot = v_flex().gap(RAIL_ITEM_GAP);
+    if app.party.reader.connection == splat_party::party_sync::live_rolls::Connection::Interrupted {
+        slot = slot.child(
+            kit::status_link(
+                "rail-rolls-offline",
+                kit::Status::new(icons::WARN, "Rolls offline", colors().result.error),
+            )
+            .hint("Lost the D&D Beyond connection. Show recent rolls (Alt+R)")
+            .on_click(
+                cx.listener(|root, _, window, cx| super::live_rolls::toggle(root, window, cx)),
+            ),
+        );
+    }
     if let Some((_, roll)) = &app.number_preview {
         let detail = roll.detail.clone();
         let status = kit::Status::new(icons::DICE, roll.total.clone(), colors().accent);
@@ -608,7 +620,23 @@ fn lower_group(
         div()
             .pt(XS)
             .min_h(theme::Type::Small.line_px() * 2.0)
-            .child(account),
+            .child(
+                kit::h_flex()
+                    .child(div().flex_1().min_w_0().child(account))
+                    .when(
+                        root.app.party.reader.signed_in()
+                            && root.app.settings.account() == Account::Connected,
+                        |line| {
+                            line.child(
+                                kit::IconButton::new("nav-rolls", icons::DICE, "Recent rolls")
+                                    .hint(super::live_rolls::hint(&root.app.party.reader))
+                                    .on_click(cx.listener(|root, _, window, cx| {
+                                        super::live_rolls::toggle(root, window, cx)
+                                    })),
+                            )
+                        },
+                    ),
+            ),
     );
     lower
 }

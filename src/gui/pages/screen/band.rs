@@ -77,7 +77,10 @@ pub(super) fn render(
         .gap(S)
         .justify_end()
         .when(compact, |end| end.flex_none())
-        .when(!compact, |end| end.flex_1())
+        .when(!compact, |end| end.flex_1().min_w_0())
+        .when(!compact && !root.app.encounters.has_run(), |end| {
+            end.children(crate::gui::live_rolls::latest(&root.app.party.reader, cx))
+        })
         .when(show_scene, |end| {
             end.child(
                 kit::Button::quiet("screen-show-scene", "Show scene")

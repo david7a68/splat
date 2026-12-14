@@ -1,5 +1,7 @@
 //! Read-only API transport and the background reads that keep every party sheet current,
 //! whichever page is showing, from the time Splat connects to D&D Beyond.
+#[path = "party_support/live_rolls.rs"]
+pub mod live_rolls;
 use crate::auth::Session;
 use crate::state_context::StateContext;
 use reqwest::{
@@ -485,7 +487,8 @@ pub struct Reader {
     pub loaded: bool,
     pub online_ids: std::collections::BTreeSet<String>,
     stream: Option<crate::party_stream::Stream>,
-    pub stream_open: bool,
+    pub connection: live_rolls::Connection,
+    pub rolls: live_rolls::History,
     reconnect_at: Option<Instant>,
     stream_failures: u32,
     refresh_requested: bool,
@@ -641,6 +644,7 @@ impl Reader {
         }
         if let Some(session) = session.as_ref() {
             if self.stream.is_none()
+                && !session.needs_refresh()
                 && self.reconnect_at.is_none_or(|t| t <= Instant::now())
                 && let Some(scope) = &self.scope
             {
@@ -654,32 +658,10 @@ impl Reader {
                 .stream
                 .as_ref()
                 .map_or_else(Vec::new, |stream| stream.rx.try_iter().collect());
-            let mut closed = false;
             for event in events {
-                match event {
-                    crate::party_stream::Event::Open => {
-                        self.stream_open = true;
-                        self.inventory.invalidate();
-                        self.stream_failures = 0;
-                        self.refresh_requested = true;
-                        self.next = None;
-                    }
-                    crate::party_stream::Event::Closed => {
-                        closed = true;
-                        self.stream_open = false;
-                        self.stream_failures = self.stream_failures.saturating_add(1);
-                        self.reconnect_at = Some(
-                            Instant::now()
-                                + Duration::from_secs(2u64.pow(self.stream_failures.min(5))),
-                        );
-                    }
-                    crate::party_stream::Event::Changed(id) => self.note_change(&id),
-                }
+                self.receive(event);
             }
             self.tick_inventory(session, ctx);
-            if closed {
-                self.stream = None;
-            }
         }
         if self.followup.is_some_and(|t| t <= Instant::now()) {
             self.followup = None;
@@ -736,7 +718,7 @@ impl Reader {
         self.pending.is_none()
             && self.cooldown.is_none_or(|t| t <= now)
             && self.next.is_none_or(|t| t <= now)
-            && (self.refresh_requested || (!self.stream_open && self.on_page) || safety_due)
+            && (self.refresh_requested || (!self.stream_open() && self.on_page) || safety_due)
     }
     pub fn refresh(&mut self, session: Session, ctx: &StateContext, full: bool) {
         // A request by hand counts for this call only. If the call cannot read now, a later
@@ -1329,7 +1311,7 @@ mod tests {
     #[test]
     fn a_warning_stays_until_the_same_thing_saves_and_force_reads_at_once() {
         let mut reader = Reader::default();
-        reader.stream_open = true;
+        reader.connection = live_rolls::Connection::Live;
         reader.last_check = Some(Instant::now());
         let path = PathBuf::from("/campaign/note.md");
         reader.campaign_copy_saved("12".into(), Err(CampaignCopyError::Conflict(path.clone())));
@@ -1368,7 +1350,7 @@ mod tests {
     fn stream_driven_refresh_obeys_debounce_and_rate_limits() {
         let now = Instant::now();
         let mut reader = Reader::default();
-        reader.stream_open = true;
+        reader.connection = live_rolls::Connection::Live;
         reader.last_check = Some(now);
         assert!(!reader.wants_refresh(now + Duration::from_secs(15)));
         assert!(reader.wants_refresh(now + SAFETY_READ));
@@ -1383,7 +1365,7 @@ mod tests {
         assert!(reader.wants_refresh(now + Duration::from_secs(120)));
         reader.cooldown = None;
         reader.refresh_requested = false;
-        reader.stream_open = false;
+        reader.connection = live_rolls::Connection::Interrupted;
         // The stream is down. Away from the page, a sheet waits for the safety read.
         reader.next = Some(now);
         reader.last_check = Some(now);

@@ -72,21 +72,22 @@ struct RawGrid {
     tiles: Vec<Map<String, Value>>,
 }
 
-/// The kinds the built-in DM screen holds, in reading order: each takes the first free place of
-/// its default span. A built kind joins it with one line here.
-const BUILT_IN: &[fn() -> Kind] = &[
-    || Kind::Party,
-    || Kind::CurrentScene,
-    || Kind::Section(super::Section::this_session(crate::sessions::WHAT_HAPPENED)),
-    || Kind::Encounters,
-    || Kind::Lookup,
-];
-
-/// The DM screen of a campaign that has no `DM screen.json`: one grid, `Table`, with the
-/// built-in tiles ([`BUILT_IN`]). It is first written by the DM's first arrange act.
+/// The DM screen of a campaign that has no `DM screen.json`. Each tile takes its name and
+/// default span from its first tab. The DM's first arrange act writes the layout.
 pub fn built_in() -> Screen {
     let mut grid = Grid::new(GridId("table".to_owned()), "Table");
-    for kind in BUILT_IN.iter().map(|kind| kind()) {
+    let section = Kind::Section(super::Section::this_session(crate::sessions::WHAT_HAPPENED));
+    for tabs in [
+        Tabs::single(Kind::Party),
+        Tabs::single(Kind::CurrentScene),
+        Tabs::from_fields([
+            ("view".to_owned(), section, Map::new()),
+            ("rolls".to_owned(), Kind::Rolls, Map::new()),
+        ]),
+        Tabs::single(Kind::Encounters),
+        Tabs::single(Kind::Lookup),
+    ] {
+        let kind = tabs.as_slice()[0].kind();
         let place = grid.first_free(kind.spec().default);
         let id = TileId(
             kind.title()
@@ -94,7 +95,7 @@ pub fn built_in() -> Screen {
                 .to_lowercase()
                 .replace(char::is_whitespace, "-"),
         );
-        grid.apply(Change::Add(Tile::new(id, place, kind)))
+        grid.apply(Change::Add(Tile::with_tabs(id, place, tabs, Map::new())))
             .expect("a first free place is free");
     }
     Screen::new(vec![grid])

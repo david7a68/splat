@@ -867,11 +867,12 @@ fn a_file_that_does_not_parse_says_where() {
     assert!(empty.grids()[0].tiles().is_empty());
 }
 
-/// The built-in DM screen: one grid, `Table`, with the kinds built so far in reading order, each
-/// at the first free place of its default span.
+/// The built-in DM screen: one grid, `Table`, with each tile at the first free place of its
+/// leading tab's default span. The same tabs and ids survive the first write.
 #[test]
 fn the_built_in_screen() {
     let screen = built_in();
+    assert_eq!(read(&file::write(&screen)).unwrap(), screen);
     assert_eq!(screen.grids().len(), 1);
     let grid = &screen.grids()[0];
     assert_eq!(grid.name, "Table");
@@ -892,7 +893,8 @@ fn the_built_in_screen() {
         "the built-in kinds at their first free places"
     );
     for tile in grid.tiles() {
-        assert_eq!(tile.place.span(), only_kind(tile).spec().default);
+        let first = tile.tabs().as_slice()[0].kind();
+        assert_eq!(tile.place.span(), first.spec().default);
     }
     // The design's list (`docs/design-system.md`, The file), made from the built-in kinds in
     // their order: a kind added to or taken from the built-in screen, or a change of the
@@ -900,17 +902,22 @@ fn the_built_in_screen() {
     let named: Vec<&str> = grid
         .reading_order()
         .into_iter()
-        .map(|tile| match only_kind(tile) {
-            Kind::Party => "a party tile",
-            Kind::CurrentScene => "a Current scene tile",
-            Kind::Encounters => "an encounter tile",
-            Kind::Section(section)
-                if *section == Section::this_session(crate::sessions::WHAT_HAPPENED) =>
-            {
-                "a section tile on this session's `What happened`"
+        .map(|tile| match tile.tabs().as_slice() {
+            [tab] if tab.kind() == &Kind::Party => "a party tile",
+            [tab] if tab.kind() == &Kind::CurrentScene => "a Current scene tile",
+            [tab] if tab.kind() == &Kind::Encounters => "an encounter tile",
+            [section, rolls] => {
+                assert_eq!(section.id().as_str(), "view");
+                assert_eq!(
+                    section.kind(),
+                    &Kind::Section(Section::this_session(crate::sessions::WHAT_HAPPENED))
+                );
+                assert_eq!(rolls.id().as_str(), "rolls");
+                assert_eq!(rolls.kind(), &Kind::Rolls);
+                "a tile with `What happened` and `Rolls` tabs"
             }
-            Kind::Lookup => "the Lookup tile",
-            other => panic!("a built-in kind the design does not list: {other:?}"),
+            [tab] if tab.kind() == &Kind::Lookup => "the Lookup tile",
+            other => panic!("built-in tabs the design does not list: {other:?}"),
         })
         .collect();
     let (last, first) = named.split_last().expect("built-in tiles");

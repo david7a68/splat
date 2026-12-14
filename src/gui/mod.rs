@@ -33,6 +33,7 @@ pub(crate) mod keys;
 )]
 pub mod kit;
 mod links;
+mod live_rolls;
 pub mod pages;
 mod places;
 mod rail;
@@ -66,6 +67,7 @@ actions!(
         ToggleLookup,
         /// Ctrl+J: this session's notes beside the page.
         ToggleNotes,
+        ToggleRolls,
         /// Ctrl+T: Trackers, a view of Lookup.
         ToggleTrackers,
         /// Ctrl+\: the Session page's list.
@@ -1248,6 +1250,11 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(keys::toggle_keys))
+            .on_action(
+                cx.listener(|root, _: &ToggleRolls, window, cx| {
+                    live_rolls::toggle(root, window, cx)
+                }),
+            )
             .on_action(cx.listener(keys::quit))
             .on_action(cx.listener(keys::open_settings))
             .on_action(kit::markdown::select::copy)
@@ -1313,6 +1320,7 @@ impl Render for SplatRoot {
             ))
             .child(main)
             .children(keys::layer(self, window, cx))
+            .children(live_rolls::layer(self, window, cx))
             .children(dialogs.into_iter().flatten())
             .child(kit::undo_key::end_frame(self.focus.clone()))
             .child(kit::markdown::select::end_frame(self.focus.clone()))

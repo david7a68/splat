@@ -105,6 +105,13 @@ pub fn today() -> String {
     )
 }
 
+/// Local time of receipt for a live campaign message.
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn local_clock() -> String {
+    let time = local_time();
+    format!("{:02}:{:02}:{:02}", time.tm_hour, time.tm_min, time.tm_sec)
+}
+
 /// The local date and time, for a file's name.
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn local_stamp() -> String {
@@ -172,8 +179,8 @@ pub fn device() -> (Uuid, String) {
 
 #[cfg(any(test, feature = "test-support"))]
 pub use closed::{
-    character_cache, device, file_time, image_stamp, local_stamp, new_uuid, now, pick_folder,
-    pick_images, today,
+    character_cache, device, file_time, image_stamp, local_clock, local_stamp, new_uuid, now,
+    pick_folder, pick_images, today,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -249,6 +256,10 @@ pub mod closed {
 
     pub fn today() -> String {
         crate::roster::calendar_date(FIXED_NOW)
+    }
+
+    pub fn local_clock() -> String {
+        "19:00:00".to_owned()
     }
 
     pub fn local_stamp() -> String {

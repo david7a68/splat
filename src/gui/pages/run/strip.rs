@@ -100,7 +100,18 @@ pub(crate) fn render_strip(
             );
         }
     }
-    line = line.child(div().flex_1());
+    // Give sync and save problems priority on a crowded strip. History stays on the rail.
+    line = if strip.conflict.is_some()
+        || strip.sync_error.is_some()
+        || strip.not_saved
+        || strip.sync_stopped
+        || reminders.is_some()
+        || run.undo_refused.is_some()
+    {
+        line.child(div().flex_1())
+    } else {
+        line.child(crate::gui::live_rolls::space(&root.app.party.reader, cx))
+    };
     // The strip reads from its right edge: Next turn, Back to fight, Not saved, Sync stopped, a sync
     // error, a conflict. Left to right that is the reverse.
     if let Some(name) = &strip.conflict {
