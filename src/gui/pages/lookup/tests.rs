@@ -1335,11 +1335,19 @@ fn npc_in_lookup() {
 #[test]
 fn npc_joins_from_world() {
     let name = "world-add-to-fight";
-    npc_joins(Shell::new(name, Seed::Campaign), "1200x800");
-    npc_joins(Shell::small(name, Seed::Campaign), "960x640");
+    npc_joins(
+        Shell::new(name, Seed::Campaign),
+        "1200x800",
+        "Replace the file with this fight",
+    );
+    npc_joins(
+        Shell::small(name, Seed::Campaign),
+        "960x640",
+        "Save as a new file",
+    );
 }
 
-fn npc_joins(mut shell: Shell, size: &str) {
+fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
     shell.expect_index();
     let path = "NPCs/Mill Warden.md";
     let npc = world_entry(&mut shell, path, "Mill Warden", "npc", "");
@@ -1423,6 +1431,21 @@ fn npc_joins(mut shell: Shell, size: &str) {
     let npc = world_entry(&mut shell, path, "Bridge Warden", "npc", "");
     shell.reload_index(Some(npc));
     shell.show_page(crate::Page::World);
+    // World has an independent unfinished form for the same NPC.
+    shell.update_app(|app| {
+        use crate::world::model::{JoinAct, TitleAct};
+        let index = app.lookup.index().unwrap();
+        let item = &index.items[index.position(npc).unwrap()];
+        let campaign = app.campaigns.active_campaign();
+        let reader = &mut app.world_page.reader;
+        reader.press_title(TitleAct::AddToFight(None), item, &index, campaign.as_ref());
+        reader.join_act(
+            JoinAct::Initiative("14".into()),
+            item,
+            &index,
+            campaign.as_ref(),
+        );
+    });
     shell.press("ctrl-k");
     shell.type_text("Bridge Warden");
     shell.click("Add Bridge Warden to the fight");
@@ -1430,7 +1453,7 @@ fn npc_joins(mut shell: Shell, size: &str) {
     shell.type_text("Guard");
     shell.press("enter");
     shell.type_in("Initiative", "19");
-    let original = std::fs::read(&run_path).unwrap();
+    let original = shell.read_app(|app| app.encounters.run().unwrap().id());
     let note = shell.campaign().path.join(path);
     let before = std::fs::read(&note).unwrap();
     let mut linked = None;
@@ -1438,6 +1461,7 @@ fn npc_joins(mut shell: Shell, size: &str) {
     enum Step {
         Adding,
         Refused,
+        Resolved,
         Retry,
     }
     // The save choice disappears when the note succeeds. The form goes
@@ -1445,23 +1469,41 @@ fn npc_joins(mut shell: Shell, size: &str) {
     for (step, form_open, save, refused, count, page) in [
         (Step::Adding, true, Some(true), false, 0, World),
         (Step::Refused, true, None, true, 0, World),
+        (Step::Resolved, true, None, false, 0, Run),
         (Step::Retry, false, None, false, 1, Run),
     ] {
         match step {
             Step::Adding => {}
             Step::Refused => {
                 std::fs::write(&run_path, b"outside").unwrap();
+                let focus = shell.update(|_, window, cx| window.focused(cx)).unwrap();
                 shell.press("enter");
+                assert!(
+                    shell.update(|_, window, _| focus.is_focused(window)),
+                    "refused NPC Enter keeps initiative focus"
+                );
                 linked = Some(std::fs::read(&note).unwrap());
                 shell.capture(&format!("world-add-to-fight__01-refused-in-lookup__{size}"));
             }
+            Step::Resolved => {
+                shell.click("Close Lookup");
+                shell.click("Back to fight");
+                shell.click(choice);
+                shell.press("ctrl-k");
+                shell.type_text("Bridge Warden");
+                let copied = shell.read_app(|app| app.encounters.run().unwrap().id() != original);
+                assert!(
+                    copied == (choice == "Save as a new file")
+                        && shell.has_target("Undo change to Stat block"),
+                    "{choice} keeps the note Undo and adopts the selected file"
+                );
+            }
             Step::Retry => {
-                std::fs::write(&run_path, &original).unwrap();
                 shell.click("Initiative");
                 shell.press("enter");
             }
         }
-        let (form, joined) = shell.read_app(|app| {
+        let (form, world, joined) = shell.read_app(|app| {
             let index = app.lookup.index().unwrap();
             let item = &index.items[index.position(npc).unwrap()];
             let reader = &app.lookup.reader;
@@ -1490,7 +1532,12 @@ fn npc_joins(mut shell: Shell, size: &str) {
                 .filter(|p| p.name == "Bridge Warden")
                 .map(|p| p.initiative)
                 .collect::<Vec<_>>();
-            (form, joined)
+            let world = app
+                .world_page
+                .reader
+                .join_view(item, &index, Some(&campaign))
+                .map(|view| view.initiative);
+            (form, world, joined)
         });
         let file = std::fs::read(&note).unwrap();
         let kept = linked
@@ -1498,12 +1545,13 @@ fn npc_joins(mut shell: Shell, size: &str) {
             .map_or(file == before, |bytes| *bytes != before && file == *bytes);
         let reason = shell.has_text(|words| words.contains("changed on disk"));
         assert_eq!(
-            (form, kept, reason, joined, shell.page()),
-            (true, true, refused, vec![Some(19); count], page),
-            "Lookup join form, note, refusal, roster and page at {size} after {}",
+            (form, world.as_deref(), kept, reason, joined, shell.page()),
+            (true, Some("14"), true, refused, vec![Some(19); count], page),
+            "Lookup and World forms, note, refusal, roster and page at {size} after {}",
             match step {
                 Step::Adding => "choosing the stat block",
                 Step::Refused => "the note refresh",
+                Step::Resolved => choice,
                 Step::Retry => "retrying the saved link",
             }
         );

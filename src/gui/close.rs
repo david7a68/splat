@@ -186,11 +186,7 @@ pub fn prompt(
                         cx.notify();
                         return;
                     }
-                    let saved = root
-                        .app
-                        .encounters
-                        .run_mut()
-                        .map(|run| run.save_as_new_run());
+                    let saved = root.app.with_run_file(|run| run.save_as_new_run());
                     match saved {
                         Some(Ok(())) => {
                             // The copy has a new id and file. Remember both

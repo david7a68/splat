@@ -2885,6 +2885,17 @@ fn run_arrivals_add_tie_and_drag() {
     });
     shell.click(&format!("Initiative total for {first}"));
     shell.type_text(&tie.to_string());
+    let path = shell.read_run(|run| run.path().unwrap().to_owned());
+    let saved = std::fs::read(&path).unwrap();
+    let focus = shell.update(|_, window, cx| window.focused(cx)).unwrap();
+    splat_campaign::file_batch::outside::write(&path, b"outside").unwrap();
+    shell.press("enter");
+    assert!(
+        shell.read_run(|run| run.has_disk_conflict())
+            && shell.update(|_, window, _| focus.is_focused(window)),
+        "refused panel Enter keeps initiative focus"
+    );
+    splat_campaign::file_batch::outside::write(&path, saved).unwrap();
     shell.press("enter");
     let after = shell.read_run(|run| run.state().participants.len());
     assert_eq!(after, before_count + first_count, "Enter adds {first}");

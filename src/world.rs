@@ -4268,6 +4268,38 @@ impl Reader {
         });
     }
 
+    /// Replace keeps the run ID. A copy gets a fresh one. Both settle the
+    /// file conflict, without submitting any of the reader's pending forms.
+    pub fn adopt_run_file(
+        &mut self,
+        campaign: Uuid,
+        previous: Uuid,
+        current: Uuid,
+        resolved: Option<&str>,
+    ) {
+        let old = (campaign, previous);
+        if self
+            .add_refusal
+            .as_ref()
+            .is_some_and(|fault| fault.owner == old && Some(fault.words.as_str()) == resolved)
+        {
+            self.add_refusal = None;
+        }
+        if previous == current {
+            return;
+        }
+        let new = Some((campaign, current));
+        if self.run_owner == Some(old) {
+            self.run_owner = new;
+        }
+        let moved: Vec<_> = self
+            .adding
+            .extract_if(.., |(owner, _), _| *owner == Some(old))
+            .map(|((_, entry), form)| ((new, entry), form))
+            .collect();
+        self.adding.extend(moved);
+    }
+
     /// The asking reader spends its form only after the fight commits the step.
     pub fn joined(&mut self, owner: JoinOwner) {
         self.adding.remove(&owner);

@@ -898,6 +898,23 @@ impl Splat {
         }
     }
 
+    /// A recovery copy can be adopted and closed in the same press. Move the
+    /// readers' forms before the caller can close the fight or checkpoint drafts.
+    fn with_run_file<T>(&mut self, act: impl FnOnce(&mut encounter_run::Run) -> T) -> Option<T> {
+        let run = self.encounters.run_mut()?;
+        let previous = run.id();
+        let problem = run.save_problem();
+        let result = act(run);
+        if (previous != run.id() || (problem.is_some() && run.save_problem().is_none()))
+            && let Some(campaign) = self.campaigns.active_campaign()
+        {
+            for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
+                reader.adopt_run_file(campaign.id, previous, run.id(), problem.as_deref());
+            }
+        }
+        Some(result)
+    }
+
     /// Add from Library, Lookup or World. Only the asking reader reports a
     /// refusal. A successful add ends that entry's refusal in every reader.
     fn add_from_reader(
