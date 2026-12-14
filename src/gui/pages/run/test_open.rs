@@ -8,7 +8,7 @@ fn close(shell: &mut Shell) {
     shell.update(|root, _, cx| {
         if root.app.encounters.has_run() {
             let campaign = root.app.campaigns.active_campaign().expect("the campaign");
-            root.app.encounters.close_shown_run(&campaign);
+            root.app.close_shown_run(&campaign);
             root.app.run_page_end(true);
         }
         cx.notify();

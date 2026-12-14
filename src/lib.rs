@@ -814,6 +814,7 @@ impl Splat {
         let mut start_fight = None;
         // A reader's `Add to fight` (round 27 FJ5), with the reader that asked, for its reason.
         let mut add_to_fight = None;
+        let mut joined = None;
         // The campaign and run that own a refusal of `Add to fight`.
         let run_owner = self
             .encounters
@@ -850,15 +851,26 @@ impl Splat {
                 self.timeline_page.reveal(&id, &self.timeline);
                 self.page = Page::Timeline;
             }
-            if let Some(join) = reader.join.take()
-                && let Some(run) = self.encounters.run_mut()
-            {
-                run.add_group(join.group, join.total);
-                self.page = Page::Run;
+            if let Some(join) = reader.join.take() {
                 if join.saved {
                     refresh.add(lookup::Changed::Everything);
                 }
+                if join.owner.0 == run_owner
+                    && let Some(run) = self.encounters.run_mut()
+                {
+                    match run.add_group(join.group, join.total) {
+                        Ok(()) => {
+                            reader.joined(join.owner);
+                            joined = Some(join.owner.1);
+                            self.page = Page::Run;
+                        }
+                        Err(reason) => reader.refuse(join.owner.1, reason, run.save_problem()),
+                    }
+                }
             }
+        }
+        if let Some(entry) = joined {
+            self.added_to_fight(entry);
         }
         self.lookup.files_written(refresh);
         if let Some(fight) = start_fight {
@@ -877,7 +889,11 @@ impl Splat {
             } else {
                 &mut self.lookup.reader
             };
-            reader.refuse(add.entry, reason);
+            reader.refuse(
+                add.entry,
+                reason,
+                self.encounters.run().and_then(|run| run.save_problem()),
+            );
         }
         if let Some(request) = roll_table::take_roll(ctx) {
             request.settle(ctx, |roll| match self.encounters.run_mut() {
@@ -885,6 +901,37 @@ impl Splat {
                 _ => roll_table::roll_alone(&roll),
             });
         }
+    }
+
+    fn run_has_pending_forms(&self) -> bool {
+        let (Some(campaign), Some(run)) = (self.campaigns.active_campaign(), self.encounters.run())
+        else {
+            return false;
+        };
+        [&self.world_page.reader, &self.lookup.reader]
+            .iter()
+            .any(|reader| reader.has_pending_join(campaign.id, run.id()))
+    }
+
+    fn close_shown_run(&mut self, campaign: &crate::persistence::Campaign) {
+        self.encounters
+            .close_shown_run(campaign, self.run_has_pending_forms());
+    }
+
+    /// A recovery copy can be adopted and closed in the same press. Move the
+    /// readers' forms before the caller can close the fight or checkpoint drafts.
+    fn with_run_file<T>(&mut self, act: impl FnOnce(&mut encounter_run::Run) -> T) -> Option<T> {
+        let run = self.encounters.run_mut()?;
+        let previous = run.id();
+        let result = act(run);
+        if previous != run.id()
+            && let Some(campaign) = self.campaigns.active_campaign()
+        {
+            for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
+                reader.adopt_run_file(campaign.id, previous, run.id());
+            }
+        }
+        Some(result)
     }
 
     /// Add from Library, Lookup or World. Only the asking reader reports a
@@ -904,9 +951,13 @@ impl Splat {
         if let Err(reason) = run.add_entry_to_fight(std::sync::Arc::new(stat_block.clone()), npc) {
             return Some(reason);
         }
-        self.world_page.reader.added_to_fight(add.entry);
-        self.lookup.reader.added_to_fight(add.entry);
+        self.added_to_fight(add.entry);
         None
+    }
+
+    fn added_to_fight(&mut self, entry: uuid::Uuid) {
+        self.world_page.reader.added_to_fight(entry);
+        self.lookup.reader.added_to_fight(entry);
     }
 
     /// Make a note and put it in play. Keep the page that asked for it.

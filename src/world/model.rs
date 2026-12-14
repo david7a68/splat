@@ -339,8 +339,7 @@ impl Reader {
             .then(|| start_fight(item, index))
             .flatten()
             .filter(|fight| {
-                let form_open =
-                    fight.creature.is_none() && self.adding.contains_key(&(self.run_owner, id));
+                let form_open = self.adding.contains_key(&(self.run_owner, id));
                 let elsewhere = self.in_run.contains_key(&id) || editing || form_open;
                 !fight.npc || !elsewhere
             });
@@ -1423,6 +1422,7 @@ impl Reader {
                         stored_link(stat_block),
                     ) {
                         Ok(mut change) => {
+                            adding.save = false;
                             change.word = change_words("Stat block", None, Some(&stat_block.name));
                             self.keep(NoteOwner::of(item, campaign), |owner| {
                                 ReaderResult::Change(owner, change)
@@ -1439,8 +1439,8 @@ impl Reader {
                 }
                 self.error = None;
                 let group = npc_group(&item.entry, stat_block, &side);
-                self.adding.remove(&owner);
                 return self.settle(Go::Join(Join {
+                    owner,
                     group,
                     total,
                     saved,
@@ -1461,7 +1461,7 @@ impl Reader {
     ) -> Vec<plain::PlainLine<FooterAct>> {
         let frame = design::outcome::PaneFrame::new();
         let mut messages = Messages::new();
-        self.footer(&frame, &mut messages, item, index, campaign);
+        self.footer(&frame, &mut messages, item, index, campaign, None);
         more(&frame, &mut messages);
         messages.into_plain()
     }

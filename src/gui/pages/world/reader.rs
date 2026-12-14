@@ -65,9 +65,14 @@ pub(super) fn render(
     reader.open_item(item);
     reader.check_disk(index, Some(campaign));
     let app = &mut root.app;
-    let lines = app
-        .world_page
-        .footer_plain(Some(item), index, campaign, |frame, messages| {
+    let lines = app.world_page.footer_plain(
+        Some((
+            item,
+            app.encounters.run().and_then(|run| run.save_problem()),
+        )),
+        index,
+        campaign,
+        |frame, messages| {
             root.pages
                 .world
                 .threads
@@ -80,7 +85,8 @@ pub(super) fn render(
                 frame,
                 messages,
             );
-        });
+        },
+    );
     let scroll = root.pages.world.jump.scroll(item.entry.id);
     let footer = kit::messages::lines_in(
         "world-footer",

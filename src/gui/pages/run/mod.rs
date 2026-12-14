@@ -475,7 +475,7 @@ fn closed(root: &mut SplatRoot, discard: bool, cx: &mut Context<SplatRoot>) {
         return;
     }
     if let Some(campaign) = root.app.campaigns.active_campaign() {
-        root.app.encounters.close_shown_run(&campaign);
+        root.app.close_shown_run(&campaign);
     }
     root.pages.run.copied = None;
     root.app.run_page_end(true);

@@ -1838,7 +1838,7 @@ fn play_to_the_end(shell: &mut Shell, name: &str) {
     });
     shell.update_and_notify(|root| {
         let campaign = root.app.campaigns.active_campaign().expect("a campaign");
-        root.app.encounters.close_shown_run(&campaign);
+        root.app.close_shown_run(&campaign);
     });
 }
 

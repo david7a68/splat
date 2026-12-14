@@ -3348,6 +3348,7 @@ pub fn repair_in_world(path: &Path) -> bool {
 pub type RunSides = Option<Vec<String>>;
 
 pub struct Join {
+    pub owner: JoinOwner,
     pub group: Arc<RunGroup>,
     pub total: Option<i64>,
     /// The NPC just saved a stat block, so the index is out of date.
@@ -3764,7 +3765,13 @@ struct Refusal {
     owner: (Uuid, Uuid),
     /// The entry whose `Add to fight` was refused.
     entry: Uuid,
-    words: String,
+    cause: AddFailure,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum AddFailure {
+    RunFile,
+    Command(String),
 }
 
 /// A result that the World page owns, drawn by the reader in the one place for results.
@@ -4259,12 +4266,42 @@ impl Reader {
 
     /// The run refused `Add to fight` for `entry`: its reason waits in the footer, owned by the
     /// campaign and run open now (`run_owner`). No other error changes.
-    pub fn refuse(&mut self, entry: Uuid, reason: String) {
+    pub fn refuse(&mut self, entry: Uuid, reason: String, problem: Option<String>) {
         self.add_refusal = self.run_owner.map(|owner| Refusal {
             owner,
             entry,
-            words: reason,
+            cause: if problem.as_ref() == Some(&reason) {
+                AddFailure::RunFile
+            } else {
+                AddFailure::Command(reason)
+            },
         });
+    }
+
+    pub fn has_pending_join(&self, campaign: Uuid, run: Uuid) -> bool {
+        self.adding
+            .keys()
+            .any(|(owner, _)| *owner == Some((campaign, run)))
+    }
+
+    /// A copy gets a fresh ID. Move every form for the fight without submitting it.
+    pub fn adopt_run_file(&mut self, campaign: Uuid, previous: Uuid, current: Uuid) {
+        let old = (campaign, previous);
+        let new = Some((campaign, current));
+        if self.run_owner == Some(old) {
+            self.run_owner = new;
+        }
+        let moved: Vec<_> = self
+            .adding
+            .extract_if(.., |(owner, _), _| *owner == Some(old))
+            .map(|((_, entry), form)| ((new, entry), form))
+            .collect();
+        self.adding.extend(moved);
+    }
+
+    /// The asking reader spends its form only after the fight commits the step.
+    pub fn joined(&mut self, owner: JoinOwner) {
+        self.adding.remove(&owner);
     }
 
     /// `Add to fight` for `entry` succeeded: its refusal, if any, is over.
@@ -4280,18 +4317,20 @@ impl Reader {
 
     /// The refusal of `Add to fight` for `entry`, while its campaign and run are still the open
     /// ones. A closed run or another campaign ends it here.
-    fn refusal_for(&mut self, entry: Uuid) -> Option<&str> {
-        if self
-            .add_refusal
-            .as_ref()
-            .is_some_and(|refusal| Some(refusal.owner) != self.run_owner)
-        {
+    fn refusal_for<'a>(&'a mut self, entry: Uuid, problem: Option<&'a str>) -> Option<&'a str> {
+        if self.add_refusal.as_ref().is_some_and(|refusal| {
+            Some(refusal.owner) != self.run_owner
+                || (refusal.cause == AddFailure::RunFile && problem.is_none())
+        }) {
             self.add_refusal = None;
         }
         self.add_refusal
             .as_ref()
             .filter(|refusal| refusal.entry == entry)
-            .map(|refusal| refusal.words.as_str())
+            .and_then(|refusal| match &refusal.cause {
+                AddFailure::Command(words) => Some(words.as_str()),
+                AddFailure::RunFile => problem,
+            })
     }
 
     /// The stamp that a change's Log line begins with: the session being played and the day,
@@ -4956,6 +4995,7 @@ impl Reader {
         item: &Item,
         index: &ContentIndex,
         campaign: Option<&Campaign>,
+        run_problem: Option<String>,
     ) {
         self.open_item(item);
         let id = item.entry.id;
@@ -4964,7 +5004,7 @@ impl Reader {
         // A draft whose note is gone, and its Undo, whatever note is open, also in an edit form.
         self.lost_messages(messages, index);
         // Why the open run refused this entry's `Add to fight`.
-        if let Some(words) = self.refusal_for(id) {
+        if let Some(words) = self.refusal_for(id, run_problem.as_deref()) {
             messages.outcome(Outcome::Refused(said(words)));
         }
         // An open `Add to Log` field waits while an edit form of its entry is open, here or in
@@ -9044,13 +9084,16 @@ mod tests {
             error: Some("An older action's error.".into()),
             ..Default::default()
         };
-        reader.refuse(entry, "This encounter has ended.".into());
-        assert_eq!(reader.refusal_for(entry), Some("This encounter has ended."));
+        reader.refuse(entry, "This encounter has ended.".into(), None);
+        assert_eq!(
+            reader.refusal_for(entry, None),
+            Some("This encounter has ended.")
+        );
         // Another entry has none; the refusal waits for its own.
-        assert_eq!(reader.refusal_for(Uuid::new_v4()), None);
+        assert_eq!(reader.refusal_for(Uuid::new_v4(), None), None);
         // A successful retry ends it, and no other error.
         reader.added_to_fight(entry);
-        assert_eq!(reader.refusal_for(entry), None, "retry");
+        assert_eq!(reader.refusal_for(entry, None), None, "retry");
         assert_eq!(reader.error.as_deref(), Some("An older action's error."));
         // Another campaign, or no run, ends it for good: coming back does not bring it back.
         for owner in [
@@ -9059,11 +9102,11 @@ mod tests {
             None,
         ] {
             reader.run_owner = Some((campaign, run));
-            reader.refuse(entry, "This encounter has ended.".into());
+            reader.refuse(entry, "This encounter has ended.".into(), None);
             reader.run_owner = owner;
-            assert_eq!(reader.refusal_for(entry), None, "{owner:?}");
+            assert_eq!(reader.refusal_for(entry, None), None, "{owner:?}");
             reader.run_owner = Some((campaign, run));
-            assert_eq!(reader.refusal_for(entry), None, "back {owner:?}");
+            assert_eq!(reader.refusal_for(entry, None), None, "back {owner:?}");
         }
         assert_eq!(reader.error.as_deref(), Some("An older action's error."));
     }

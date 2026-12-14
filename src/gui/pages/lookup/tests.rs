@@ -1334,7 +1334,25 @@ fn npc_in_lookup() {
 /// The fight form retains the chosen source and the initiative if saving the NPC fails.
 #[test]
 fn npc_joins_from_world() {
-    let mut shell = Shell::new("world-add-to-fight", Seed::Campaign);
+    let name = "world-add-to-fight";
+    npc_joins(
+        Shell::new(name, Seed::Groups),
+        "1200x800",
+        "adding Goblin Wave",
+    );
+    npc_joins(
+        Shell::new(name, Seed::Campaign),
+        "1200x800",
+        "Replace the file with this fight",
+    );
+    npc_joins(
+        Shell::small(name, Seed::Campaign),
+        "960x640",
+        "Save as a new file",
+    );
+}
+
+fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
     shell.expect_index();
     let path = "NPCs/Mill Warden.md";
     let npc = world_entry(&mut shell, path, "Mill Warden", "npc", "");
@@ -1395,10 +1413,178 @@ fn npc_joins_from_world() {
     };
     assert_eq!(participants(&mut shell), 0);
     shell.click("Save this as their stat block");
+    let run_path = shell.read_app(|app| app.encounters.run().unwrap().path().unwrap().to_owned());
+    let original = std::fs::read(&run_path).unwrap();
+    std::fs::write(&run_path, b"outside").unwrap();
+    shell.click("Initiative");
+    shell.press("enter");
+    let refused = shell.page() == crate::Page::World
+        && participants(&mut shell) == 0
+        && shell.has_text(|words| words.contains("changed on disk"));
+    assert!(
+        refused,
+        "World keeps the unsaved link and reports the run refusal"
+    );
+    std::fs::write(&run_path, original).unwrap();
     shell.click("Initiative");
     shell.press("enter");
     assert_eq!(participants(&mut shell), 1);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+
+    // In Lookup the note succeeds first. Its refresh must leave one editable form.
+    let path = "NPCs/Bridge Warden.md";
+    let npc = world_entry(&mut shell, path, "Bridge Warden", "npc", "");
+    shell.reload_index(Some(npc));
+    shell.show_page(crate::Page::World);
+    // World has an independent unfinished form for the same NPC.
+    shell.update_app(|app| {
+        use crate::world::model::{JoinAct, TitleAct};
+        let index = app.lookup.index().unwrap();
+        let item = &index.items[index.position(npc).unwrap()];
+        let campaign = app.campaigns.active_campaign();
+        let reader = &mut app.world_page.reader;
+        reader.press_title(TitleAct::AddToFight(None), item, &index, campaign.as_ref());
+        reader.join_act(
+            JoinAct::Initiative("14".into()),
+            item,
+            &index,
+            campaign.as_ref(),
+        );
+    });
+    shell.press("ctrl-k");
+    shell.type_text("Bridge Warden");
+    shell.click("Add Bridge Warden to the fight");
+    shell.click("Stat block");
+    shell.type_text("Guard");
+    shell.press("enter");
+    shell.type_in("Initiative", "19");
+    let original = shell.read_app(|app| app.encounters.run().unwrap().id());
+    let saved_run = std::fs::read(&run_path).unwrap();
+    let note = shell.campaign().path.join(path);
+    let before = std::fs::read(&note).unwrap();
+    let mut linked = None;
+    use crate::Page::{Run, World};
+    enum Step {
+        Adding,
+        Refused,
+        Resolved,
+        Retry,
+    }
+    // The save choice disappears when the note succeeds. The form goes
+    // only when the run also succeeds.
+    for (step, form_open, save, refused, count, page) in [
+        (Step::Adding, true, Some(true), false, 0, World),
+        (Step::Refused, true, None, true, 0, World),
+        (Step::Resolved, true, None, false, 0, Run),
+        (Step::Retry, false, None, false, 1, Run),
+    ] {
+        match step {
+            Step::Adding => {}
+            Step::Refused => {
+                std::fs::write(&run_path, b"outside").unwrap();
+                let focus = shell.update(|_, window, cx| window.focused(cx)).unwrap();
+                shell.press("enter");
+                assert!(
+                    shell.update(|_, window, _| focus.is_focused(window)),
+                    "refused NPC Enter keeps initiative focus"
+                );
+                linked = Some(std::fs::read(&note).unwrap());
+                if choice != "adding Goblin Wave" {
+                    shell.capture(&format!("world-add-to-fight__01-refused-in-lookup__{size}"));
+                }
+            }
+            Step::Resolved => {
+                shell.click("Close Lookup");
+                shell.click("Back to fight");
+                if choice == "adding Goblin Wave" {
+                    std::fs::write(&run_path, &saved_run).unwrap();
+                    let count = |shell: &mut Shell| {
+                        shell.read_app(|app| {
+                            app.encounters.run().unwrap().state().participants.len()
+                        })
+                    };
+                    let before = count(&mut shell);
+                    shell.press("ctrl-g");
+                    shell.click("Find a group");
+                    shell.type_text(crate::fixtures::GROUP_GOBLINS);
+                    shell.press("enter");
+                    shell.type_in("Initiative total for Goblin Wave", "12");
+                    shell.press("enter");
+                    assert_eq!(
+                        count(&mut shell),
+                        before + 3,
+                        "the other group joins after the original bytes return"
+                    );
+                } else {
+                    shell.click(choice);
+                }
+                shell.press("ctrl-k");
+                shell.type_text("Bridge Warden");
+                let copied = shell.read_app(|app| app.encounters.run().unwrap().id() != original);
+                assert!(
+                    copied == (choice == "Save as a new file")
+                        && shell.has_target("Undo change to Stat block"),
+                    "{choice} keeps the note Undo and adopts the selected file"
+                );
+            }
+            Step::Retry => {
+                shell.click("Initiative");
+                shell.press("enter");
+            }
+        }
+        let (form, world, joined) = shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let item = &index.items[index.position(npc).unwrap()];
+            let reader = &app.lookup.reader;
+            let campaign = app.campaigns.active_campaign().unwrap();
+            let form = reader.join_view(item, &index, Some(&campaign));
+            let form = form.is_some() == form_open
+                && form.is_none_or(|view| {
+                    reader
+                        .title_facts(item, &index, Some(&campaign))
+                        .add
+                        .is_none()
+                        && view.initiative == "19"
+                        && view.side == "enemies"
+                        && view.save == save
+                        && view
+                            .stat_block
+                            .is_some_and(|(_, name)| name.starts_with("Guard"))
+                });
+            let joined = app
+                .encounters
+                .run()
+                .unwrap()
+                .state()
+                .participants
+                .iter()
+                .filter(|p| p.name == "Bridge Warden")
+                .map(|p| p.initiative)
+                .collect::<Vec<_>>();
+            let world = app
+                .world_page
+                .reader
+                .join_view(item, &index, Some(&campaign))
+                .map(|view| view.initiative);
+            (form, world, joined)
+        });
+        let file = std::fs::read(&note).unwrap();
+        let kept = linked
+            .as_ref()
+            .map_or(file == before, |bytes| *bytes != before && file == *bytes);
+        let reason = shell.has_text(|words| words.contains("changed on disk"));
+        assert_eq!(
+            (form, world.as_deref(), kept, reason, joined, shell.page()),
+            (true, Some("14"), true, refused, vec![Some(19); count], page),
+            "Lookup and World forms, note, refusal, roster and page at {size} after {}",
+            match step {
+                Step::Adding => "choosing the stat block",
+                Step::Refused => "the note refresh",
+                Step::Resolved => choice,
+                Step::Retry => "retrying the saved link",
+            }
+        );
+    }
 }
 
 fn entry_name(root: &crate::gui::SplatRoot) -> Option<String> {

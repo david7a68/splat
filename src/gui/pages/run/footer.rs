@@ -148,13 +148,13 @@ pub(super) fn messages(run: &Run, setup: bool, cx: &mut Context<SplatRoot>) -> V
         &super::page_scope(),
         lines,
         kit::messages::handler(cx, |root, press, _, cx| {
-            if let Some(run) = root.app.encounters.run_mut() {
+            root.app.with_run_file(|run| {
                 let mut command = None;
                 run.run_press(Some(press), &mut command);
                 if let Some(command) = command {
                     run.run_command(command);
                 }
-            }
+            });
             cx.notify();
         }),
     )
@@ -222,7 +222,7 @@ pub(super) fn close_dialog(
             words.extend(run.conflict_advice(block.is_some()).map(str::to_owned));
         }
     } else if stranded.is_empty() {
-        words.push(run.close_note());
+        words.push(run.close_note(root.app.run_has_pending_forms()));
     } else {
         words.push(format!(
             "Changes for {} were not sent to D&D Beyond. The saved fight keeps HP, death saves and conditions for the next sync.",
@@ -334,16 +334,17 @@ pub(super) fn close_dialog(
                 .blocked(block.clone())
                 .on_click(
                     cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                        let closed = root.app.encounters.run_mut().is_some_and(|run| {
-                            match run.save_as_new_run() {
+                        let closed = root
+                            .app
+                            .with_run_file(|run| match run.save_as_new_run() {
                                 Ok(()) if keep_open => {
                                     run.dismiss_dialog();
                                     false
                                 }
                                 Ok(()) => run.folder_warning().is_none() && run.close_run(),
                                 Err(_) => false,
-                            }
-                        });
+                            })
+                            .unwrap_or(false);
                         if closed {
                             super::closed(root, false, cx);
                         }

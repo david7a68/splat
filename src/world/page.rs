@@ -2644,11 +2644,14 @@ impl WorldPage {
     /// page's result, the ticks of Open questions, then the trackers' history (`more`).
     pub fn footer_plain(
         &mut self,
-        item: Option<&crate::lookup::Item>,
+        item: Option<(&crate::lookup::Item, Option<String>)>,
         index: &ContentIndex,
         campaign: &Campaign,
         more: impl for<'f> FnOnce(&'f PaneFrame, &mut Messages<'f, crate::world::FooterAct>),
     ) -> Vec<design::outcome::plain::PlainLine<crate::world::FooterAct>> {
+        let (item, run_problem) = item
+            .map(|(item, problem)| (Some(item), problem))
+            .unwrap_or_default();
         let frame = design::outcome::PaneFrame::new();
         let mut messages = Messages::new();
         self.files.messages(
@@ -2677,8 +2680,14 @@ impl WorldPage {
             (Some(item), _) => {
                 self.creations
                     .messages(&frame, &mut messages, item, index, &self.reader);
-                self.reader
-                    .footer(&frame, &mut messages, item, index, Some(campaign));
+                self.reader.footer(
+                    &frame,
+                    &mut messages,
+                    item,
+                    index,
+                    Some(campaign),
+                    run_problem,
+                );
                 self.page_messages(&frame, &mut messages, Some(item.entry.id));
                 self.questions_messages(&frame, &mut messages, campaign, Some(item.entry.id));
             }
