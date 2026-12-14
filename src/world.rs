@@ -7707,6 +7707,37 @@ mod tests {
                 .is_some_and(|words| words.ends_with("Kept."))
         );
         read_only(false);
+        // A failed Overwrite must not lend the outside header to a later save
+        // when sync puts the original file back.
+        let tagged = format!(
+            "---\nsplat_schema: 2\nsplat_id: {hob}\nsplat_kind: world\nsplat_name: Hob\nsplat_type: npc\ntags: [coast]\n---\n\n# Hob\n"
+        );
+        let retried = [false, true].map(|close| {
+            fs::write(&path, &tagged).unwrap();
+            let owner = texts::WorldNotes::default();
+            let drafts = owner.texts();
+            drafts.view(&campaign, item, Place::World).unwrap();
+            drafts.edited(campaign.id, hob, Place::World, "Kept.");
+            fs::write(&path, &outside).unwrap();
+            drafts.save_now(campaign.id, hob);
+            drafts.fail_writes(campaign.id, hob, Some(28));
+            let refused = drafts.overwrite(&campaign, hob).is_err();
+            drafts.fail_writes(campaign.id, hob, None);
+            fs::write(&path, &tagged).unwrap();
+            if close {
+                drafts.flush_for_close();
+            } else {
+                drafts.save_now(campaign.id, hob);
+            }
+            (refused, fs::read_to_string(&path).unwrap())
+        });
+        let kept = (true, format!("{tagged}Kept."));
+        assert_eq!(
+            retried,
+            [kept.clone(), kept],
+            "Ctrl+S and close keep the original properties after a failed Overwrite"
+        );
+        fs::write(&path, &outside).unwrap();
         // The file was replaced even when the folder sync failed. The draft shows
         // the warning and the write still has an Undo.
         texts.save_now(campaign.id, hob);
