@@ -26,6 +26,7 @@ pub enum AmountSource {
 
 /// An armed action: whose, which, and how its d20 rolls.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Armed {
     pub actor: usize,
     pub link: RollLink,
@@ -195,6 +196,7 @@ fn defended(entry: &Entry, kinds: &[(i64, Option<String>)]) -> Option<Defended> 
 /// A target that waits for the DM to say which damage condition holds, as in `if the goat
 /// moved 20+ feet straight toward the target`. Each choice is its words and its damage.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Asking {
     pub row: usize,
     pub mode: Mode,
@@ -209,6 +211,7 @@ type Question = (String, Vec<(String, Vec<DamagePart>)>);
 
 /// The last roll the run made for a player, of which their inspiration can reroll one die.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Reroll {
     pub actor: usize,
     /// The row that shows the result: the target, or the actor for a check.
@@ -313,6 +316,7 @@ pub enum OfferMove {
 }
 
 #[derive(Default)]
+#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
 pub(super) struct Dock {
     action: Action,
     pub(super) reroll: Option<Reroll>,
@@ -325,6 +329,7 @@ pub(super) struct Dock {
 }
 
 #[derive(Default)]
+#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
 enum Action {
     #[default]
     Idle,
@@ -332,6 +337,7 @@ enum Action {
     Question(Armed, Asking, Menu),
 }
 
+#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
 enum Menu {
     Pending,
     Shown,
@@ -373,7 +379,6 @@ impl Dock {
                 self.reroll = None;
                 self.saves.clear();
                 self.badges.clear();
-                self.hit_offer = None;
             }
             Move::Ask(question) => {
                 self.take_question();
@@ -395,14 +400,17 @@ impl Dock {
             }
             Move::Finish | Move::Turn => {
                 // Results stay on the rows after Apply. Only typed words can follow a new turn.
-                let mut next = Self::default();
-                if matches!(change, Move::Finish) {
-                    next.badges = std::mem::take(&mut self.badges);
-                } else if self.amount_source == AmountSource::Typed {
-                    next.amount = std::mem::take(&mut self.amount);
-                    next.amount_source = AmountSource::Typed;
+                self.action = Action::Idle;
+                self.saves.clear();
+                self.hit_offer = None;
+                if matches!(change, Move::Turn) {
+                    self.reroll = None;
+                    self.badges.clear();
                 }
-                *self = next;
+                if matches!(change, Move::Finish) || self.amount_source != AmountSource::Typed {
+                    self.amount.clear();
+                    self.amount_source = AmountSource::Action;
+                }
             }
         }
         false
@@ -2028,6 +2036,7 @@ impl Run {
             return;
         }
         self.dock.step(Move::Arm(cast.armed));
+        self.move_offer(OfferMove::Targets);
         // A later action's results and its kept roll were not part of the save.
         self.dock.badges = cast.badges;
         self.dock.saves = cast.saves;
@@ -2336,41 +2345,124 @@ mod tests {
             question: "Which damage?".into(),
             choices: vec![],
         };
-        // Idle, armed, question waiting to open, question shown.
-        for (start, expected) in [
-            (0, [1, 0, 0, 0, 0, 0, 0]),
-            (1, [1, 2, 1, 1, 0, 0, 0]),
-            (2, [1, 2, 1, 3, 0, 0, 0]),
-            (3, [1, 2, 1, 3, 0, 0, 0]),
+        let fresh = Armed {
+            actor: 2,
+            ..armed()
+        };
+        let ask = Asking {
+            row: 2,
+            ..question()
+        };
+        let filled = Dock {
+            action: Action::Idle,
+            reroll: Some(Reroll {
+                actor: 1,
+                shown: 2,
+                outcome: Outcome {
+                    link: attack(),
+                    first: None,
+                    damage: None,
+                },
+                save: None,
+            }),
+            saves: BTreeMap::from([(1, 15)]),
+            badges: BTreeMap::from([(1, Badge::from("Saved".to_owned()))]),
+            amount: "9".into(),
+            amount_source: AmountSource::Typed,
+            amount_refused: Some(("9".into(), "Too much".into())),
+            hit_offer: Some(HitOffer {
+                key: "Guard".into(),
+                damage: 7,
+            }),
+        };
+        let actor = armed();
+        let armed = Action::Armed(actor.clone());
+        let pending = Action::Question(actor.clone(), question(), Menu::Pending);
+        let shown = Action::Question(actor.clone(), question(), Menu::Shown);
+        let asking = Action::Question(actor.clone(), ask.clone(), Menu::Pending);
+        // Start, ask, cancel, show, and whether Show opens the menu.
+        for (start, asked, cancelled, opened, opens) in [
+            (
+                Action::Idle,
+                Action::Idle,
+                Action::Idle,
+                Action::Idle,
+                false,
+            ),
+            (
+                armed.clone(),
+                asking.clone(),
+                armed.clone(),
+                armed.clone(),
+                false,
+            ),
+            (pending, asking.clone(), armed.clone(), shown.clone(), true),
+            (shown.clone(), asking, armed, shown, false),
         ] {
-            let actual = [
-                Move::Arm(armed()),
-                Move::Ask(Some(question())),
-                Move::Ask(None),
-                Move::Show,
-                Move::Disarm,
-                Move::Finish,
-                Move::Turn,
-            ]
-            .map(|change| {
-                let mut dock = Dock {
-                    action: match start {
-                        0 => Action::Idle,
-                        1 => Action::Armed(armed()),
-                        2 => Action::Question(armed(), question(), Menu::Pending),
-                        _ => Action::Question(armed(), question(), Menu::Shown),
+            let idle = Dock {
+                hit_offer: None,
+                ..filled.clone()
+            };
+            let arm = Dock {
+                action: Action::Armed(fresh.clone()),
+                reroll: None,
+                saves: BTreeMap::new(),
+                badges: BTreeMap::new(),
+                ..filled.clone()
+            };
+            let finish = Dock {
+                saves: BTreeMap::new(),
+                amount: String::new(),
+                amount_source: AmountSource::Action,
+                ..idle.clone()
+            };
+            let turn = Dock {
+                amount: filled.amount.clone(),
+                amount_source: AmountSource::Typed,
+                amount_refused: filled.amount_refused.clone(),
+                ..Dock::default()
+            };
+            for (change, expected, result) in [
+                (Move::Arm(fresh.clone()), arm, false),
+                (
+                    Move::Ask(Some(ask.clone())),
+                    Dock {
+                        action: asked,
+                        ..filled.clone()
                     },
-                    ..Dock::default()
+                    false,
+                ),
+                (
+                    Move::Ask(None),
+                    Dock {
+                        action: cancelled,
+                        ..filled.clone()
+                    },
+                    false,
+                ),
+                (
+                    Move::Show,
+                    Dock {
+                        action: opened,
+                        ..filled.clone()
+                    },
+                    opens,
+                ),
+                (Move::Disarm, idle, false),
+                (Move::Finish, finish, false),
+                (Move::Turn, turn, false),
+            ] {
+                let mut dock = Dock {
+                    action: start.clone(),
+                    ..filled.clone()
                 };
-                dock.step(change);
-                match dock.action {
-                    Action::Idle => 0,
-                    Action::Armed(_) => 1,
-                    Action::Question(_, _, Menu::Pending) => 2,
-                    Action::Question(_, _, Menu::Shown) => 3,
-                }
-            });
-            assert_eq!(actual, expected, "dock moves from state {start}");
+                let returned = dock.step(change);
+                assert_eq!(
+                    (dock, returned),
+                    (expected, result),
+                    "dock moves from state {start:?}"
+                );
+            }
         }
     }
 
@@ -3595,6 +3687,14 @@ mod tests {
         // Undo of the damage step after that arms the save again, once.
         run.undo();
         assert!(run.armed().is_some());
+
+        run.redo();
+        let before = run.fight.state.clone();
+        run.reconcile_sync_history(&before, &[failed], &[]);
+        assert!(
+            run.casts.is_empty(),
+            "a sheet update retires the dropped save"
+        );
     }
 
     /// The transition table's attack rows: roll, apply, the next target, Stop, the next
@@ -3654,8 +3754,13 @@ mod tests {
             "rolled damage cannot follow the new turn"
         );
         run.edit_amount("9".into());
-        run.apply(Command::Next).unwrap();
-        assert_eq!(run.amount(), "9", "a typed amount can follow the new turn");
+        run.dock.amount_refused = Some(("9".into(), "Refused".into()));
+        run.run_command(Command::Next);
+        assert_eq!(
+            (run.amount(), run.amount_refusal()),
+            ("9", Some("Refused")),
+            "a typed amount and its reason can follow the new turn"
+        );
         assert!(run.armed().is_none());
         assert!((0..3).all(|row| run.row_badge(row).is_none()));
     }

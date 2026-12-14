@@ -152,17 +152,36 @@ pub use view::change_preview;
 /// The words after a name in a sheet change's summary. The run header shortens them to `:`.
 pub(crate) const SHEET_CHANGED: &str = "’s sheet changed:";
 
+#[derive(Default)]
 enum Dialog {
+    #[default]
     None,
     End,
-    Close,
     Stop(crate::combat_sync::StopSync),
+    Close(Box<Dialog>),
+}
+
+enum DialogMove {
+    End,
+    Stop(crate::combat_sync::StopSync),
+    Close,
+    Back,
+    Answer,
 }
 
 impl Run {
-    fn show_dialog(&mut self, dialog: Dialog) {
-        self.page.focus_outcome = matches!(dialog, Dialog::End);
-        self.dialog = dialog;
+    fn move_dialog(&mut self, change: DialogMove) {
+        use Dialog::*;
+        self.dialog = match (std::mem::take(&mut self.dialog), change) {
+            (Close(under), DialogMove::Back) => *under,
+            (close @ Close(_), _) => close,
+            (under, DialogMove::Close) => Close(Box::new(under)),
+            (Stop(_), DialogMove::Answer) | (End, DialogMove::Back) => None,
+            (None, DialogMove::Stop(review)) => Stop(review),
+            (None, DialogMove::End) => End,
+            (current, _) => current,
+        };
+        self.page.focus_outcome = self.ending();
     }
 
     pub fn ask_end(&mut self) {
@@ -171,23 +190,31 @@ impl Run {
         {
             self.outcome = outcome.to_owned();
         }
-        self.show_dialog(Dialog::End);
+        self.move_dialog(DialogMove::End);
     }
 
     pub fn ask_close(&mut self) {
-        self.show_dialog(Dialog::Close);
+        self.move_dialog(DialogMove::Close);
     }
     pub fn dismiss_dialog(&mut self) {
-        self.show_dialog(Dialog::None);
+        self.move_dialog(DialogMove::Back);
+    }
+    pub fn back_to_fight(&mut self) {
+        self.dismiss_dialog();
+        self.page.return_focus = self.page.lookup_open && matches!(self.dialog, Dialog::None);
     }
     pub fn closing(&self) -> bool {
-        matches!(self.dialog, Dialog::Close)
+        matches!(self.dialog, Dialog::Close(_))
     }
     pub fn ending(&self) -> bool {
         matches!(self.dialog, Dialog::End)
     }
     pub fn stopping(&self) -> Option<&crate::combat_sync::StopSync> {
-        match &self.dialog {
+        let pending = match &self.dialog {
+            Dialog::Close(under) => under.as_ref(),
+            other => other,
+        };
+        match pending {
             Dialog::Stop(review) => Some(review),
             _ => None,
         }
@@ -1656,7 +1683,7 @@ impl Run {
             }
             Some(DraftInput::Creature) => self.show_arrivals(),
             Some(DraftInput::Outcome) if self.fight.state.phase == Phase::Running => {
-                self.show_dialog(Dialog::End);
+                self.move_dialog(DialogMove::End);
             }
             _ => {}
         }
@@ -1826,7 +1853,6 @@ impl Run {
         self.rest_order = order;
         self.changed();
     }
-    /// Keep one more Undo step: the state before it, its name, and whether a sheet made it.
     fn prune_casts(&mut self) {
         if self.casts.is_empty() {
             return;
@@ -1844,7 +1870,7 @@ impl Run {
         self.casts.retain(|id, _| live.contains(id));
     }
 
-    /// Every step enters here, so the stack never holds more than the limit: the oldest goes.
+    /// Keep the state before the step, its name and whether a sheet made it.
     fn keep_step(&mut self, before: State, named: Named, from_sheet: bool) {
         // A new step ends what Redo held: its steps came before this one.
         self.fight.redo = Redo::None;
@@ -2376,7 +2402,7 @@ impl Run {
             .storage
             .as_ref()
             .map(|storage| storage.path.to_path_buf());
-        let saved = self.execute(Command::AddGroup(group, None))?;
+        let saved = self.join_group_on_disk(group, None)?;
         self.fight.plan_steps.extend(self.newest_step_id());
         let (Some(step), Some(path)) = (self.newest_step_id(), path) else {
             return Ok(());
@@ -2389,15 +2415,14 @@ impl Run {
         });
         Ok(())
     }
-    /// The command chooses when it must reach disk. A group can also update a plan,
-    /// so both entry points must know the write succeeded before reporting the arrival.
-    fn execute(&mut self, command: Command) -> Result<Option<FileBytes>, JoinRefused> {
+    /// A group can also update a plan. Both controls must know the write succeeded
+    /// before reporting the arrival.
+    fn join_group_on_disk(
+        &mut self,
+        group: Arc<RunGroup>,
+        total: Option<i64>,
+    ) -> Result<Option<FileBytes>, JoinRefused> {
         use crate::design::results::{FailedAct, Fallback, Kind, Name, Thing};
-        let Command::AddGroup(group, _) = &command else {
-            let (staged, cast) = self.stage_step(command).map_err(JoinRefused::Words)?;
-            self.commit_step(staged, cast);
-            return Ok(None);
-        };
         if let Some(why) = group.blocked_for(self.source) {
             return Err(JoinRefused::Words(why.to_owned()));
         }
@@ -2428,7 +2453,9 @@ impl Run {
         }
         // The add is worked out, written with the run, and only then is it the run's: a file
         // that changed on disk refuses it, and the roster and the tile show no group.
-        let (staged, cast) = self.stage_step(command).map_err(JoinRefused::Words)?;
+        let (staged, cast) = self
+            .stage_step(Command::AddGroup(group, total))
+            .map_err(JoinRefused::Words)?;
         self.on_disk_first(act, staged, Self::with_step, |run, staged| {
             run.commit_step(staged, cast)
         })
@@ -2796,12 +2823,22 @@ impl Run {
         }
     }
     pub fn apply(&mut self, command: Command) -> Result<(), String> {
-        self.execute(command)
-            .map(|_| ())
-            .map_err(|error| match error {
-                JoinRefused::Words(words) => words,
-                JoinRefused::Typed(reason) => reason.words().as_str().to_owned(),
-            })
+        if let Command::AddGroup(group, total) = command {
+            self.error = None;
+            return self.join_group_on_disk(group, total).map(|_| ()).map_err(
+                |error| match error {
+                    JoinRefused::Words(words) => words,
+                    // A failed restore names both files. Keep that message on the run.
+                    JoinRefused::Typed(reason) => self
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| reason.words().as_str().to_owned()),
+                },
+            );
+        }
+        let (staged, cast) = self.stage_step(command)?;
+        self.commit_step(staged, cast);
+        Ok(())
     }
 
     /// A step worked out on a copy of the state, with what its commit needs: nothing of the run
@@ -3381,7 +3418,8 @@ impl Run {
 
 impl Run {
     /// A change of the run that must be on disk before it shows (#1020, #1021 review): every
-    /// Undo or Redo of a step (`travel`) and a group arrival (`execute`). `bytes` gives the run file as it holds the change (from `staged`,
+    /// Undo or Redo of a step (`travel`) and a group arrival (`join_group_on_disk`).
+    /// `bytes` gives the run file as it holds the change (from `staged`,
     /// the change worked out, and the run's campaign); the one run-file write puts them on disk
     /// while the file holds the bytes the run last wrote or read; only then does `publish` make
     /// the change the run's, in memory, and the baseline moves to the written bytes. A file that
@@ -4587,8 +4625,7 @@ pub enum Arrival {
     Moved,
 }
 
-/// Why the encounter tile's join of a planned group did not happen (`Run::join_from_plan`).
-/// Nothing of the run changed.
+/// Why the group did not join the fight, from the plan or the run.
 #[derive(Debug)]
 pub enum JoinRefused {
     /// The run file's write refused it: the file changed on disk, its folder is gone, or the
@@ -6083,6 +6120,61 @@ mod tests {
 
     pub(super) fn run() -> Run {
         Run::new("Ambush".into(), guards(), "DM notes".into()).unwrap()
+    }
+
+    #[test]
+    fn dialog_moves_preserve_unanswered_reviews() {
+        use DialogMove::*;
+        let stop = || {
+            Stop(crate::combat_sync::StopSync {
+                changes: vec!["Guard".into()],
+                ..Default::default()
+            })
+        };
+        // The top dialog after End, Stop, Close, Back and an answer to Stop.
+        // Lowercase means Close is covering that dialog.
+        for (start, expected) in [
+            ('-', "ESC--"),
+            ('E', "EEe-E"),
+            ('S', "SSsS-"),
+            ('C', "CCC-C"),
+            ('e', "eeeEe"),
+            ('s', "sssSs"),
+        ] {
+            let actual: String = [End, stop(), Close, Back, Answer]
+                .into_iter()
+                .map(|change| {
+                    let mut run = run();
+                    match start.to_ascii_uppercase() {
+                        'E' => run.ask_end(),
+                        'S' => run.move_dialog(stop()),
+                        _ => {}
+                    }
+                    if start == 'C' || start.is_ascii_lowercase() {
+                        run.ask_close();
+                    }
+                    run.move_dialog(change);
+                    let close = run.closing();
+                    let pending = run
+                        .stopping()
+                        .and_then(|review| review.changes.first())
+                        .cloned();
+                    if close {
+                        run.back_to_fight();
+                    }
+                    match (close, run.ending(), pending.as_deref()) {
+                        (false, false, None) => '-',
+                        (true, false, None) => 'C',
+                        (false, true, None) => 'E',
+                        (true, true, None) => 'e',
+                        (false, false, Some("Guard")) => 'S',
+                        (true, false, Some("Guard")) => 's',
+                        _ => '?',
+                    }
+                })
+                .collect();
+            assert_eq!(actual, expected, "dialog moves from {start}");
+        }
     }
 
     #[test]
@@ -8096,16 +8188,17 @@ mod tests {
         let synced = b"{\"changed\": \"by a sync tool before the add\"}".to_vec();
         fs::write(&path, &synced).unwrap();
         let steps = run.fight.history.len();
+        let refusal = format!(
+            "The group Reserve was not added to {}. The run file changed on disk. Choose how \
+             to keep this run first.",
+            run.name
+        );
         assert_eq!(
             match run.join_from_plan(guard_group("Reserve", 2)).unwrap_err() {
                 JoinRefused::Typed(refusal) => refusal.words().as_str().to_owned(),
                 JoinRefused::Words(words) => panic!("the write refuses, typed: {words}"),
             },
-            format!(
-                "The group Reserve was not added to {}. The run file changed on disk. Choose how \
-                 to keep this run first.",
-                run.name
-            )
+            refusal
         );
         assert_eq!(
             (run.fight.state.participants.len(), run.fight.history.len()),
@@ -8118,6 +8211,15 @@ mod tests {
             "the file keeps the sync's bytes"
         );
         assert!(run.plan_join_result().is_none(), "no result says Added");
+        run.fight.disk_conflict = false;
+        let wave = guard_group("Reserve", 2);
+        run.set_groups(Arc::new(vec![wave.clone()]));
+        run.add_group_from_panel(wave.id);
+        assert_eq!(
+            (run.error.take(), run.fight.state.participants.len()),
+            (Some(refusal), roster),
+            "the panel reports the outside edit without adding the group"
+        );
         // The sync's change goes back: the file holds the run's own bytes again.
         fs::write(&path, &compact).unwrap();
         run.fight.disk_conflict = false;
@@ -12917,6 +13019,14 @@ mod tests {
             Some("This group belongs to a different encounter.")
         );
         assert_eq!(groups[2].blocked_for(None), None);
+        let mut fight = started();
+        fight.came_from(arena);
+        fight.add_group(groups[2].clone(), Some(12));
+        assert_eq!(
+            (fight.error.as_deref(), fight.state().participants.len()),
+            (Some("This group belongs to a different encounter."), 3),
+            "a direct add checks the encounter owner"
+        );
         let offered = OfferedGroups::of(&groups, Some(arena));
         assert_eq!(names(&offered.own), ["Mine"]);
         assert_eq!(names(&offered.any), ["Free"]);

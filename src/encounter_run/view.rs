@@ -1454,7 +1454,9 @@ impl Run {
         self.mark_closed();
         match self.save() {
             Ok(()) => {
-                self.dismiss_dialog();
+                if self.closing() {
+                    self.dismiss_dialog();
+                }
                 true
             }
             Err(error) => {
@@ -1491,7 +1493,7 @@ impl Run {
                 }
             }
             if let Some(review) = review {
-                self.show_dialog(super::Dialog::Stop(review));
+                self.move_dialog(super::DialogMove::Stop(review));
                 return;
             }
         }
@@ -1499,10 +1501,10 @@ impl Run {
     }
 
     pub fn answer_stop(&mut self, stop: bool) {
-        if self.stopping().is_none() {
+        if !matches!(self.dialog, super::Dialog::Stop(_)) {
             return;
         }
-        self.dismiss_dialog();
+        self.move_dialog(super::DialogMove::Answer);
         if stop {
             self.apply_party_sync(PartySync::Stop(self.fight.syncs.keys().copied().collect()));
         }

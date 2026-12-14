@@ -209,8 +209,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     }
     // Escape backs out of a footer's second step, in every phase.
     if action == RunKey::Escape && run.footer_step_open() {
-        run.dismiss_dialog();
-        run.page.return_focus = run.page.lookup_open;
+        run.back_to_fight();
         return Took::Yes;
     }
     if action == RunKey::Escape && run.page.panel == Panel::Groups && !run.page.hide_panel {

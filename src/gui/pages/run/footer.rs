@@ -96,10 +96,7 @@ fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyEleme
         }
         cx.notify();
     };
-    let keep = |run: &mut Run| {
-        run.dismiss_dialog();
-        run.page.return_focus = run.page.lookup_open;
-    };
+    let keep = Run::back_to_fight;
     kit::Dialog::new("run-end-dialog", "End fight?")
         .child(kit::secondary_text("Outcome (optional)"))
         .child(

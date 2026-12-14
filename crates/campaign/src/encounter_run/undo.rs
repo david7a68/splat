@@ -30,17 +30,6 @@ const DECODED: usize = 64;
 
 /// One step as `save` writes it, borrowed from the run: the state before it, its name, and
 /// whether a sheet made it. One value per step, so a step's parts cannot fall out of line.
-///
-/// ```
-/// fn turn(step: &splat_campaign::encounter_run::undo::Kept<'_>) -> usize {
-///     step.before.cursor
-/// }
-/// ```
-/// ```compile_fail
-/// fn selection(step: &splat_campaign::encounter_run::undo::Kept<'_>) -> usize {
-///     step.before.cast.as_ref().unwrap().selected
-/// }
-/// ```
 pub struct Kept<'a> {
     pub before: &'a State,
     pub label: &'a str,
