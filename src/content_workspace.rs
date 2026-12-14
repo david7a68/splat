@@ -375,6 +375,9 @@ impl ContentEdits {
 
     pub fn on_disk(&self) -> bool {
         use crate::file_batch::FileState;
+        if self.paths_changed() {
+            return false;
+        }
         match self.act.file_state() {
             FileState::Holds => true,
             FileState::Changed(_) | FileState::Unknown(..) => false,
@@ -393,6 +396,12 @@ impl ContentEdits {
                     change.after.as_str(),
                 )
             })
+    }
+
+    pub fn paths_changed(&self) -> bool {
+        self.files
+            .iter()
+            .any(|(root, path)| crate::library::note_path_changed(root, path))
     }
 
     pub fn inverse_files(&self) -> Vec<(PathBuf, String, String, String)> {
@@ -563,7 +572,10 @@ impl ManifestWrite {
     }
     /// Keep the result unless a read proves that its file changed.
     pub fn on_disk(&self) -> bool {
-        self.write.act().file_state().changed_file().is_none()
+        !self.path_changed() && self.write.act().file_state().changed_file().is_none()
+    }
+    pub fn path_changed(&self) -> bool {
+        crate::library::note_path_changed(&self.root, &self.path)
     }
     pub fn undo(&self) -> Result<PathBuf, String> {
         note_path(&self.root, &self.path)?;
@@ -2626,6 +2638,7 @@ impl CampaignDocument {
             self.baseline.as_deref(),
             &text,
         )?;
+        note_path(&self.campaign.path, &self.path)?;
         self.baseline = Some(text.clone());
         self.text = text;
         self.selections = self.in_file_order(&self.selections);

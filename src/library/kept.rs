@@ -279,6 +279,24 @@ impl LibraryKept {
 
     /// End the affected results before recording the new one.
     pub(super) fn sweep_files(&mut self, event: &FileEvent<'_>) {
+        let reload = matches!(event, FileEvent::Reload);
+        if reload {
+            if self.manifest().is_some_and(ManifestWrite::path_changed) {
+                self.take_manifest();
+            }
+            if self
+                .identities()
+                .is_some_and(|(edits, _)| edits.paths_changed())
+            {
+                self.take_identities();
+            }
+            if self
+                .identity()
+                .is_some_and(|undo| super::note_path_changed(&undo.root, &undo.previous.path))
+            {
+                self.take_identity();
+            }
+        }
         self.marks.sweep_slot(
             event,
             &KeptOwner::of(KeptKind::Manifest),
@@ -301,17 +319,24 @@ impl LibraryKept {
             event,
             &mut self.made,
             |value| KeptOwner::file(KeptKind::Made, made_file(value)),
-            |value| value.0.act(),
+            |value| Some(value.0.act()),
         );
         self.marks.sweep_marked(
             event,
             &mut self.deleted,
             |value| KeptOwner::file(KeptKind::Deleted, deleted_file(value)),
-            |value| &value.1,
+            |value| Some(&value.1),
         );
         self.marks
             .sweep_marked(event, &mut self.copies, KeptOwner::copy, |copy| {
-                copy.made.act()
+                if reload
+                    && [&copy.copied_path, &copy.path]
+                        .into_iter()
+                        .any(|path| super::note_path_changed(&copy.root, path))
+                {
+                    return None;
+                }
+                Some(copy.made.act())
             });
     }
 

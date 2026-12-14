@@ -3515,6 +3515,11 @@ pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// An inaccessible root cannot prove a path changed on reload.
+pub fn note_path_changed(root: &Path, relative: &str) -> bool {
+    note_path(root, relative).is_err() && fs::symlink_metadata(root).is_ok()
+}
+
 /// What makes `save_entry` refuse a note before it writes: the file is read only, or the
 /// campaign folder is. Save's reason names it and says what to do (AL1, FL2, SL1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

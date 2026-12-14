@@ -403,7 +403,9 @@ impl LinkEdits {
     pub fn check(&mut self) -> bool {
         let (owned, left): (Vec<Written>, Vec<Written>) = std::mem::take(&mut self.written)
             .into_iter()
-            .partition(|file| file.undo.on_disk());
+            .partition(|file| {
+                !crate::library::note_path_changed(&file.root, &file.path) && file.undo.on_disk()
+            });
         self.written = owned;
         self.left.extend(left.into_iter().map(|file| Kept {
             path: file.path,

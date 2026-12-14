@@ -1708,11 +1708,16 @@ impl Library {
     /// The copy's Undo (`DependencyUndo`): the link goes back and the copy goes.
     fn undo_dependency(&mut self, at: usize) -> Result<(), String> {
         let Some(DependencyUndo {
-            root, path, made, ..
+            root,
+            path,
+            made,
+            copied_path,
+            ..
         }) = self.kept.copies().get(at)
         else {
             return Ok(());
         };
+        note_path(root, copied_path)?;
         let unsynced = made.undo_linked(root, path)?;
         self.content_changed.reload(Some(root.clone()));
         self.kept.remove_copy(at);
@@ -3220,18 +3225,20 @@ impl Library {
                 let active = matches!(usage, crate::content_workspace::EntryUse::Active(..));
                 let used = Self::entry_choice(usage);
                 // What Create entry made, for its Undo: the note, then the choice.
-                let made = crate::content_workspace::Made::new(wrote.into_act(), campaigns);
-                self.kept.set_made((
-                    match used.as_ref().ok().cloned().flatten() {
-                        Some(choice) => made.with_choice(choice),
-                        None => made,
-                    },
-                    crate::sentence!("Created “{}”.", entry.name),
-                    crate::design::outcome::UndoStep::of(
-                        crate::design::outcome::Verb::Create,
-                        entry.name.clone(),
-                    ),
-                ));
+                if note_path(&root, &path).is_ok() {
+                    let made = crate::content_workspace::Made::new(wrote.into_act(), campaigns);
+                    self.kept.set_made((
+                        match used.as_ref().ok().cloned().flatten() {
+                            Some(choice) => made.with_choice(choice),
+                            None => made,
+                        },
+                        crate::sentence!("Created “{}”.", entry.name),
+                        crate::design::outcome::UndoStep::of(
+                            crate::design::outcome::Verb::Create,
+                            entry.name.clone(),
+                        ),
+                    ));
+                }
                 let l = self.loaded.as_mut().unwrap();
                 if active && let (Some(uses), Some(chosen)) = (&mut l.uses, &mut l.chosen) {
                     uses.insert(entry.id);

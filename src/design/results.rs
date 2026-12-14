@@ -1145,13 +1145,13 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         event: &FileEvent<'_>,
         values: &mut Vec<V>,
         owner: impl Fn(&V) -> O,
-        act: impl Fn(&V) -> &FileAct<B, A>,
+        act: impl Fn(&V) -> Option<&FileAct<B, A>>,
     ) where
         O: Owner<Scope = ()> + std::hash::Hash,
     {
         let mut ended = std::collections::HashSet::new();
         values.retain(|value| {
-            let keep = !event.ends(act(value));
+            let keep = act(value).is_some_and(|act| !event.ends(act));
             if !keep {
                 ended.insert(owner(value));
             }

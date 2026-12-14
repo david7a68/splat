@@ -6795,6 +6795,31 @@ mod tests {
                 "each copy's own ticket"
             );
         }
+        #[cfg(unix)]
+        {
+            let copy = &library.kept.copies()[0];
+            let ticket = library.kept.copy_ticket_for_test(copy).unwrap();
+            let path = copy.root.join(&copy.copied_path);
+            let source = copy.root.join(&copy.path);
+            let linked = fs::read(&source).unwrap();
+            let moved = path.with_extension("moved");
+            fs::rename(&path, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &path).unwrap();
+            library.press_footer(undo(ticket), &StateContext::new(), &mut campaigns);
+            assert!(
+                library.error.as_ref().is_some_and(
+                    |error| error.words() == "Editing through symbolic links is not supported."
+                ) && path.is_symlink()
+                    && fs::read(source).unwrap() == linked,
+                "Undo refuses a symbolic link before changing either note"
+            );
+            library.forget_changed_undos();
+            assert_eq!(
+                (copies(&library), library.kept.copies().len()),
+                (1, 1),
+                "Reload drops the linked copy and its mark"
+            );
+        }
         // The boundary's static rung (Astra, PR 477): no method of `LibraryKept` hands out a
         // mutable payload, so no caller can swap one result's data under another's mark.
         let leaks: Vec<&str> = include_str!("library/kept.rs")
