@@ -80,9 +80,14 @@ pub fn scroll_room(column: impl IntoElement, inset: Pixels) -> Div {
     gpui::div()
         .relative()
         .size_full()
-        .child(room_start(inset + crate::gui::theme::SCROLL_BAR_WIDTH))
+        .child(scroll_room_start(inset))
         .child(column)
         .child(room_end())
+}
+
+/// For a column with its own layout, end the room after the last trigger.
+pub fn scroll_room_start(inset: Pixels) -> impl IntoElement {
+    room_start(inset + crate::gui::theme::SCROLL_BAR_WIDTH)
 }
 
 /// Starts an owner's room: an invisible first child as large as the owner (which must be

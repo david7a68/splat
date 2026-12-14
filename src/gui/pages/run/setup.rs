@@ -55,7 +55,7 @@ pub(super) fn render(
         .h_full()
         .w(width)
         .flex_none()
-        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
+        .child(kit::layer::scroll_room_start(px(0.)))
         .child(header(
             run,
             root.pages.run.begin_focus.as_ref(),

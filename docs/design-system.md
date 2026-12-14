@@ -432,13 +432,17 @@ window's state does not go in one.
 - A layer opens under its trigger, or above it when it does not fit below and there is more room above.
   It stays inside the pane body (above the footer, clear of the scroll bar's lane) or the side column that
   holds the trigger, else inside the window. The rail's campaign menu can extend across the page.
-  Other menus stay clear of splitters and scroll bars. A long layer
-  scrolls inside itself, and in narrow room its words wrap.
+  Other menus stay clear of splitters and scroll bars. For a header above a scrolling column,
+  use `kit::layer::scroll_room` around both. It reserves the bar plus the column’s inset. A column
+  with its own layout can bracket its triggers with `scroll_room_start` and `room_end`.
+  A long layer scrolls inside itself, and in narrow room its words wrap.
 - In Keys (F1) and D&D Beyond roll history (Alt+R), show a scroll bar only when the rows
   do not all fit. Use the existing right padding so the text and controls stay in place.
 - Plan menus can use the draft below the scroll view. With two editors, keep
   Add menus over the left editor and row actions over the right editor
   (`kit::layer::body_height_start`). Stay clear of both scroll bars and the splitter.
+- On Session, keep the title picker and the view selector over the first column. The recording
+  consent and session actions open over the draft. The comparison picker stays in its reader.
 - A menu is never wider than its room. A menu that opens at a place rather than a control (the note
   editor's link picker at `[[` or `/`) keeps the same room, side, width, keys and close rules. Its owner
   opens and closes it, and it opens above the place when there is no room below.

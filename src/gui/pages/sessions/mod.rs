@@ -33,6 +33,7 @@ use crate::processing::settings::ProcessingSettings;
 use crate::sessions::page::{Plan, Sessions};
 use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
+use std::ops::Range;
 
 // The DM screen's encounter tile reads the plan as the plan does and acts through its acts.
 pub(crate) use plan::act as plan_act;
@@ -339,23 +340,34 @@ pub(crate) fn render(
     };
     let width = width - inset;
     let header = header::render(root, width - inset, folder_missing, window, cx);
-    let body = if folder_missing {
-        folder_fault(root, cx)
+    let (body, column) = if folder_missing {
+        (folder_fault(root, cx), px(0.)..width)
     } else if templates {
-        templates::render(root, window, cx)
+        (templates::render(root, window, cx), px(0.)..width)
     } else {
         notes_view(root, width, window, cx)
     };
     let dialog = recordings::delete_dialog(root, window, cx)
         .or_else(|| form::delete_dialog(root, window, cx));
-    // The header's menus can use the full page height, up to Lookup's splitter.
+    // The page and notebook headers sit above the columns. Their menus may
+    // use the full page height, but only the width of the column below.
     kit::v_flex()
         .relative()
         .size_full()
-        .child(kit::layer::room_start(px(0.0)))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .left(inset + column.start)
+                .w(column.end - column.start)
+                .child(kit::layer::scroll_room_start(
+                    kit::note_editor::frame_inset(),
+                )),
+        )
         .child(kit::v_flex().flex_none().px(inset).child(header))
-        .child(kit::layer::room_end())
         .child(div().pl(inset).flex_1().min_h_0().child(body))
+        .child(kit::layer::room_end())
         .children(dialog)
         .into_any_element()
 }
@@ -383,7 +395,7 @@ fn notes_view(
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, Range<Pixels>) {
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
     if !sessions.gv_form_open()
@@ -416,11 +428,11 @@ fn notes_view(
             std::rc::Rc::new(|root, press, _, _| root.app.sessions.gv_deleted_press(press)),
             cx,
         );
-        return kit::Pane::form("session-empty", &scope)
+        let pane = kit::Pane::form("session-empty", &scope)
             .fixed()
             .child(div().flex_1().min_h_0().child(content))
-            .messages(footer)
-            .into_any_element();
+            .messages(footer);
+        return (pane.into_any_element(), px(0.)..width);
     }
     if sessions.gv_form_open() && !sessions.gv_editing_details() {
         let has_notes = !sessions.gv_notes().is_empty();
@@ -436,11 +448,11 @@ fn notes_view(
                 .child(form::fields(root, cx)),
         ));
         if !has_notes || width < TWO_COLUMNS_FROM {
-            return form.into_any_element();
+            return (form.into_any_element(), px(0.)..width);
         }
         let left = session::left_column(width, width);
         let list = list::render(root, left.width(width, cx) - theme::S, cx);
-        return kit::flex_row()
+        let body = kit::flex_row()
             .size_full()
             .gap(theme::L)
             .child(left.render(
@@ -449,8 +461,8 @@ fn notes_view(
                 window,
                 cx,
             ))
-            .child(div().flex_1().min_w_0().h_full().child(form))
-            .into_any_element();
+            .child(div().flex_1().min_w_0().h_full().child(form));
+        return (body.into_any_element(), px(0.)..width);
     }
     session::render(root, width, window, cx)
 }

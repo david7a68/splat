@@ -10,6 +10,8 @@ use gpui::{
 };
 use uuid::Uuid;
 
+pub(super) const PICKER: &str = "draft-session";
+
 pub(super) fn label(note: &Note) -> String {
     note.label()
 }
@@ -20,7 +22,7 @@ fn picker(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let mut picker = kit::Picker::new(
-        "draft-session",
+        PICKER,
         "Session picker",
         comparison::choices(root, None),
         cx,

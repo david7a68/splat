@@ -1468,8 +1468,11 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             "the consent step leaves the draft in place"
         );
     }
-    let views =
-        crate::gui::harness::layout("record-other-session", Seed::Campaign, prepare, |shell| {
+    let views = crate::gui::harness::layout(
+        "record-other-session",
+        Seed::Campaign,
+        prepare,
+        |shell| {
             for choice in ["Not now", "Record active session", "Pause fight"] {
                 shell.expect_unclipped(choice);
             }
@@ -1479,13 +1482,22 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             assert!(shell.has_text(|text| text.contains("Tower")));
             let note = shell.expect_unclipped("Note text");
             shell.expect_unclipped("Copy recording folder");
+            let consent = crate::gui::kit::probe::layout::menu_bounds().expect("recording consent");
+            let editor = note_handle(shell);
+            let scroll = shell.inspect(|cx| editor.scroll(cx).bounds());
+            assert!(
+                consent.left() >= note.left()
+                    && consent.right() <= scroll.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+                "the consent layer {consent:?} stays inside the draft and clear of its bar {scroll:?}"
+            );
             let lines = shell
                 .visible_words()
                 .filter(|text| text.starts_with("Lantern line"))
                 .count();
             assert!(lines > 0);
             (note.size.height, lines)
-        });
+        },
+    );
     assert!(views.minimum.0 < views.narrow.0 && views.compact.0 < views.desktop.0);
     assert!(views.desktop.0 < views.tall.0 && views.tall.0 <= views.full_4k.0);
     assert!(views.minimum.1 < views.narrow.1 && views.compact.1 < views.desktop.1);
@@ -12435,6 +12447,16 @@ fn resize_notebook(shell: &mut Shell, width: f32) {
 
 #[test]
 fn notebook_navigation() {
+    fn expect_left_picker(shell: &mut Shell) {
+        let picker = crate::gui::kit::probe::layout::menu_bounds().expect("session choices");
+        let split = shell.expect_unclipped("Resize sessions column");
+        let edge = split.center().x - crate::gui::theme::S - crate::gui::theme::SCROLL_BAR_WIDTH;
+        assert!(
+            picker.right() <= edge,
+            "the picker {picker:?} stays clear of the reader’s scroll bar before {split:?}"
+        );
+    }
+
     for width in [960., 1440., 1920., 2560.] {
         let mut shell = Shell::sized("notebook-navigation", Seed::Campaign, width, 1080.);
         new_session_on_page(&mut shell, "Reeds");
@@ -12459,6 +12481,7 @@ fn notebook_navigation() {
         shell.click("Note text");
         shell.press("ctrl-shift-p");
         shell.expect_unclipped("Find a session to compare");
+        expect_left_picker(&mut shell);
         shell.capture(&format!("session-notebook__compare__{width}x1080"));
         shell.type_text("ivory");
         assert!(shell.shows_text("An ivory ring."));
@@ -12570,6 +12593,7 @@ fn notebook_navigation() {
         }
         shell.press("ctrl-shift-o");
         shell.expect_unclipped("Find a session");
+        expect_left_picker(&mut shell);
         shell.capture(&format!("session-notebook__picker__{width}x1080"));
         // Both earlier titles match "reeds" in their title or body. Pick the unique phrase.
         shell.type_text("ivory ring");

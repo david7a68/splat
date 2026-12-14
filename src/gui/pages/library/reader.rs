@@ -880,7 +880,7 @@ fn entry(
         .relative()
         // The header is outside the pane body's menu room. Give it the
         // full reader height and keep its menu clear of the scroll bar.
-        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
+        .child(kit::layer::scroll_room_start(px(0.)))
         .child(pane)
         .child(kit::layer::room_end())
         .into_any_element()

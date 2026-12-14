@@ -107,7 +107,7 @@ fn column(
         .child(before)
         // A short dialog lets its menus extend into the surrounding window.
         .when(fill, |frame| {
-            frame.child(super::layer::room_start(SCROLL_BAR_WIDTH))
+            frame.child(super::layer::scroll_room_start(px(0.)))
         })
         .child(
             div()

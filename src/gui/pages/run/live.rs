@@ -164,7 +164,7 @@ pub(super) fn render(
             .child(roster::labels(&plan, order.len()))
             // A long participant menu may use the roster header above the scroll
             // view, while staying clear of the scroll bar and panel splitter.
-            .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
+            .child(kit::layer::scroll_room_start(px(0.)))
             .child(
                 kit::v_flex()
                     .relative()
