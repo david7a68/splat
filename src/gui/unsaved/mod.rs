@@ -1,5 +1,7 @@
 //! Unsaved work, its local copy and the way back to its editor.
 mod close;
+mod links;
+pub(super) use links::{draft_links, file_links, follow_status, switch_drafts};
 mod settings;
 
 use super::{SplatRoot, pages};
