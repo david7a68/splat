@@ -98,7 +98,7 @@ pub use splat_content_ui::session_notes::*;
     clippy::disallowed_methods,
     reason = "assign a fresh identity to this session copy"
 )]
-fn new_identity(folder: &Path, path: &Path) -> Result<(Uuid, WriteUndo), String> {
+fn new_identity(folder: &Path, path: &Path, expected: Uuid) -> Result<(Uuid, WriteUndo), String> {
     // A banner can outlive the folder it came from. A subfolder can also become a link.
     let resolve = |path: &Path| path.canonicalize().map_err(|error| not_read(&error));
     if folder.as_os_str().is_empty()
@@ -108,6 +108,9 @@ fn new_identity(folder: &Path, path: &Path) -> Result<(Uuid, WriteUndo), String>
         return Err("This copy is outside the current session folder.".into());
     }
     let before = fs::read_to_string(path).map_err(|error| not_read(&error))?;
+    if note_identity(path, &before) != Some(expected) {
+        return Err("This file no longer belongs to that session. Nothing was changed.".into());
+    }
     let id = crate::hermetic::new_uuid();
     let after = patch_fields(&before, &[("session_id", Some(id.to_string().into()))])?;
     splat_content_ui::file_act::replace_session(path, &before, &after).map(|undo| (id, undo))
@@ -3864,7 +3867,7 @@ mod tests {
         let copy = dir.path().join("Session 4.md");
         fs::copy(&note.path, &copy).unwrap();
         let before = fs::read(&copy).unwrap();
-        let (_, undo) = new_identity(dir.path(), &copy).unwrap();
+        let (_, undo) = new_identity(dir.path(), &copy, note.id).unwrap();
         assert_eq!(list_notes(dir.path()).len(), 2);
         assert!(fs::read_to_string(&copy).unwrap().contains("DM's words"));
         use splat_content_ui::file_act::Restore;
@@ -4586,6 +4589,29 @@ mod tests {
     }
 
     #[test]
+    fn joining_a_note_keeps_fenced_prose_in_the_body() {
+        for ending in ["\n", "\r\n"] {
+            for head in ["", "---\ntags: [coast]\n---\n"] {
+                for words in ["Plan\n", "---\nLocation: Coast\n---\nPlan\n"] {
+                    let head = head.replace('\n', ending);
+                    let words = words.replace('\n', ending);
+                    let joined = SessionNote.join(&head, &words);
+                    let expected = if head.is_empty() && words.starts_with("---") {
+                        "---\n{}\n---\n"
+                    } else {
+                        &head
+                    };
+                    assert_eq!(
+                        SessionNote.split(&joined).unwrap_or(("", &joined)),
+                        (expected, words.as_str()),
+                        "the note keeps its properties and its complete prose"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_draft_stops_at_a_change_made_elsewhere_and_the_dm_chooses() {
         let dir = tempfile::tempdir().unwrap();
         let note = create_note(dir.path(), &new_note(1, "", "Start\n")).unwrap();
@@ -4723,6 +4749,45 @@ mod tests {
         assert!(draft.reload().is_err(), "Y1: no reload");
         assert_eq!(draft.body.as_str(), "Mine again\n");
         assert_eq!(fs::read_to_string(&note.path).unwrap(), theirs);
+
+        // Overwrite chooses the template body. The file supplies the properties,
+        // even when the outside editor removed them all.
+        let path = dir.path().join("Journey.md");
+        let overwrite = |words: &str| {
+            fs::write(&path, "---\ntags: [coast]\n---\nStart\n").unwrap();
+            let mut template = Draft::without_id(&path).unwrap();
+            let _ = template.body.own(|body| body.replace(words));
+            template.edited();
+            fs::write(&path, "From Obsidian\n").unwrap();
+            template.save();
+            template.overwrite();
+            template
+        };
+        let mut template = overwrite("Mine\n");
+        let overwritten = fs::read_to_string(&path).unwrap();
+        template.body.own(|body| body.push_str("More\n"));
+        template.edited();
+        template.save();
+        assert_eq!(
+            [overwritten, fs::read_to_string(&path).unwrap()],
+            ["Mine\n", "Mine\nMore\n"],
+            "Overwrite and the next save keep removed template properties out of the file"
+        );
+
+        let prose = "---\nLocation: Coast\n---\nPlan\n";
+        drop(overwrite(prose));
+        let reopened = Draft::without_id(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        let made = create_note(dir.path(), &new_note(2, "", &saved))
+            .and_then(|note| Draft::open(&note.path, note.id));
+        assert_eq!(
+            (
+                reopened.body.as_str(),
+                made.as_ref().map(|draft| draft.body.as_str())
+            ),
+            (prose, Ok(prose)),
+            "fenced prose survives Overwrite, reopening and creating a session"
+        );
     }
 
     /// Section 4.1's path for one note act: an edit on disk a moment before, a failed save, a

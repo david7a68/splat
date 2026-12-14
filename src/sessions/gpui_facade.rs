@@ -1137,7 +1137,10 @@ pub enum BannerAct {
     /// The notice that arrived by itself: its close icon.
     NoticeDismiss,
     /// `Make <file> a separate session`.
-    Separate(PathBuf),
+    Separate {
+        copy: PathBuf,
+        expected: Uuid,
+    },
     /// The exact Markdown shown on the draft side of the comparison.
     CopyDraft(BodyRevision),
     /// The note's warning's choices; `true` for the template's.
@@ -1534,7 +1537,10 @@ impl Sessions {
                     choices: vec![choice(
                         &format!("Make {filename} a separate session"),
                         Kind::Choice,
-                        BannerAct::Separate(copy.clone()),
+                        BannerAct::Separate {
+                            copy: copy.clone(),
+                            expected: note.id,
+                        },
                     )],
                 });
             }
@@ -1614,9 +1620,9 @@ impl Sessions {
                 }
             }
             BannerAct::NoticeDismiss => self.end_notice(),
-            BannerAct::Separate(copy) => {
+            BannerAct::Separate { copy, expected } => {
                 let root = self.page().root;
-                match crate::sessions::new_identity(&root, &copy) {
+                match crate::sessions::new_identity(&root, &copy, expected) {
                     Ok((note, undo)) => {
                         self.separate
                             .record(super::kept::Separate::new(root, note, undo));

@@ -1103,7 +1103,7 @@ pub enum DeleteReason {
 
 /// The session, its files and what stays, read once at the press.
 pub struct SessionRemoval {
-    id: Uuid,
+    pub id: Uuid,
     pub label: String,
     files: Vec<(PathBuf, Option<splat_campaign::file_batch::Print>)>,
     fights: usize,
@@ -7871,14 +7871,15 @@ mod tests {
     fn integrity_d9_identity_undo_stays_with_its_campaign() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Copy.md");
-        let before = format!("---\nsession_id: {}\n---\nDM's words\n", Uuid::new_v4());
+        let expected = Uuid::new_v4();
+        let before = format!("---\nsession_id: {expected}\n---\nDM's words\n");
         fs::write(&path, &before).unwrap();
         // Round 30 B7e: a refused write says plain words, never the system's, and leaves the
         // file's bytes as they were.
         let failing = |code: Option<i32>| super::super::FAILING_WRITES.with(|c| c.set(code));
         failing(Some(13));
         assert_eq!(
-            super::super::new_identity(dir.path(), &path)
+            super::super::new_identity(dir.path(), &path, expected)
                 .err()
                 .as_deref(),
             Some(
@@ -7887,7 +7888,7 @@ mod tests {
         );
         failing(None);
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
-        let (id, undo) = super::super::new_identity(dir.path(), &path).unwrap();
+        let (id, undo) = super::super::new_identity(dir.path(), &path, expected).unwrap();
         let after = fs::read(&path).unwrap();
         failing(Some(28));
         assert_eq!(
@@ -7908,7 +7909,10 @@ mod tests {
         fs::write(&first, &before).unwrap();
         let separate = |sessions: &mut Sessions| {
             let _ = sessions.gv_banner_act(
-                super::gpui_facade::BannerAct::Separate(first.clone()),
+                super::gpui_facade::BannerAct::Separate {
+                    copy: first.clone(),
+                    expected,
+                },
                 &StateContext::new(),
                 &ProcessingSettings::default(),
                 &Book::default(),
@@ -7925,6 +7929,31 @@ mod tests {
             "A stale banner explains the folder change and leaves the copy alone"
         );
         sessions.folder = Some(dir.path().into());
+        for replacement in [
+            "---\n{}\n---\nMy notes\n".to_owned(),
+            format!(
+                "---\nsession_id: {}\n---\nAnother session\n",
+                Uuid::new_v4()
+            ),
+        ] {
+            fs::write(&first, &replacement).unwrap();
+            separate(&mut sessions);
+            assert_eq!(
+                (
+                    fs::read_to_string(&first).unwrap(),
+                    sessions.separate.is_empty(),
+                    sessions.notice().map(|notice| notice.words.as_str()),
+                ),
+                (
+                    replacement,
+                    true,
+                    Some("This file no longer belongs to that session. Nothing was changed."),
+                ),
+                "a stale copy choice leaves the replacement unchanged and records no result"
+            );
+            sessions.end_notice();
+        }
+        fs::write(&first, &before).unwrap();
         separate(&mut sessions);
         let ticket = sessions
             .separate
@@ -8087,7 +8116,8 @@ mod tests {
         for (filename, direct) in [("Direct.md", true), ("Switch.md", false)] {
             let edit = dir.path().join(filename);
             fs::write(&edit, &before).unwrap();
-            let (saved_id, saved) = super::super::new_identity(dir.path(), &edit).unwrap();
+            let (saved_id, saved) =
+                super::super::new_identity(dir.path(), &edit, expected).unwrap();
             let note = super::super::note_identity(&edit, saved.written()).unwrap();
             let other = super::super::note_identity(&path, undo.written()).unwrap();
             sessions.refresh();
