@@ -154,7 +154,7 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     texts.save_pending();
     texts.fail_writes(campaign.id, retry, None);
     texts.fail_writes(campaign.id, changed, None);
-    std::fs::write(path(changed), "# Beacon\nOutside").unwrap();
+    splat_campaign::file_batch::outside::write(path(changed), "# Beacon\nOutside").unwrap();
     // Neither the timer nor a rename check should use the close retry.
     texts.save_pending();
     texts.edited(campaign.id, pending, Place::World, "Low water");
