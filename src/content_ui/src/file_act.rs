@@ -71,6 +71,7 @@ pub static UNDO_WAITS_FOR_DRAFT: Sentence = crate::sentence!("Save or discard th
 /// Drafts that block Undo for the same reason. A note can have a new path after a rename,
 /// and a file with an unreadable header may have no ID.
 pub struct FileUndoLock {
+    any_note: bool,
     notes: std::collections::HashSet<uuid::Uuid>,
     paths: std::collections::HashSet<std::path::PathBuf>,
     reason: &'static Sentence,
@@ -79,6 +80,7 @@ pub struct FileUndoLock {
 impl FileUndoLock {
     pub fn new(reason: &'static Sentence) -> Self {
         Self {
+            any_note: false,
             notes: Default::default(),
             paths: Default::default(),
             reason,
@@ -86,6 +88,8 @@ impl FileUndoLock {
     }
 
     pub fn add(&mut self, note: Option<uuid::Uuid>, path: std::path::PathBuf) {
+        // Without an ID a renamed draft could belong to any of the separated notes.
+        self.any_note |= note.is_none();
         self.notes.extend(note);
         self.paths.insert(path);
     }
@@ -198,7 +202,8 @@ impl<S: Clone + Eq, T: Separated> Separation<S, T> {
         locks
             .into_iter()
             .find(|lock| {
-                lock.notes.contains(&self.owner.note)
+                lock.any_note
+                    || lock.notes.contains(&self.owner.note)
                     || lock.paths.contains(&self.data.write().files()[0].path)
             })
             .map(|lock| lock.reason)
@@ -235,21 +240,22 @@ fn separation_undo_waits_for_the_note_or_its_path() {
     let other = uuid::Uuid::from_u128(2);
     let result = Separation::new((), note, write);
     let cases = [
-        ("ID only", note, "Moved.md", true),
-        ("path only", other, "Brand.md", true),
-        ("both", note, "Brand.md", true),
-        ("case-only rename", note, "brand.md", true),
-        ("neither", other, "Other.md", false),
+        ("ID only", Some(note), "Moved.md", true),
+        ("path only", Some(other), "Brand.md", true),
+        ("both", Some(note), "Brand.md", true),
+        ("case-only rename", Some(note), "brand.md", true),
+        ("neither", Some(other), "Other.md", false),
+        ("no ID: every separation waits", None, "Alias.md", true),
     ];
     let actual = cases.map(|(case, id, file, _)| {
         let mut lock = FileUndoLock::new(&UNDO_WAITS_FOR_DRAFT);
-        lock.add(Some(id), dir.path().join(file));
+        lock.add(id, dir.path().join(file));
         (case, result.undo_lock([&lock]).is_some())
     });
     assert_eq!(
         actual,
         cases.map(|(case, _, _, waits)| (case, waits)),
-        "Separation Undo waits when the note ID or path matches"
+        "Separation Undo waits for a matching ID or path or an unreadable ID"
     );
 }
 

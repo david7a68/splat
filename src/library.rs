@@ -6671,28 +6671,35 @@ mod tests {
         );
         let unsaved = format!("{saved}\nUnsaved words.\n");
         let _ = library.draft.replace(unsaved.clone());
-        // A broken header still has a path, even when it cannot supply an ID.
-        let index = library.selected().unwrap();
-        library
-            .loaded
-            .as_mut()
-            .unwrap()
-            .edit(index, |note| note.entry = None);
-        let no_id = library.form_footer(&campaigns);
-        assert!(
-            no_id
-                .iter()
-                .any(|line| line.words == "Brand.md is now a separate entry."
-                    && line.undo.as_ref().unwrap().lock.reason()
-                        == Some(UNDO_WAITS_FOR_DRAFT.as_str())),
-            "The original path still protects a draft without a readable ID"
-        );
-
         // Both spellings reach the same bytes on a case-sensitive disk, too.
         let alias = m.path.join("Alias.md");
         fs::hard_link(m.path.join("Brand.md"), &alias).unwrap();
         library.loaded = Some(load_all(&[m.clone(), source.clone()], None).unwrap());
         library.set_open(Some(at(&library, "Alias")));
+        // The catalogue could not read the header under the new name.
+        let index = library.selected().unwrap();
+        let loaded = library.loaded.as_mut().unwrap();
+        let entry = loaded.notes[index].entry.clone();
+        loaded.edit(index, |note| note.entry = None);
+        let no_id = library.form_footer(&campaigns);
+        let waiting: Vec<_> = no_id
+            .iter()
+            .filter(|line| line.words.contains("is now a separate entry."))
+            .collect();
+        assert!(
+            waiting.len() == 2
+                && waiting
+                    .iter()
+                    .all(|line| line.undo.as_ref().unwrap().lock.reason()
+                        == Some(UNDO_WAITS_FOR_DRAFT.as_str())
+                        && line.press_undo().is_none()),
+            "An unreadable ID under another path blocks every separation Undo"
+        );
+        library
+            .loaded
+            .as_mut()
+            .unwrap()
+            .edit(index, |note| note.entry = entry);
         let form = library.form_footer(&campaigns);
         let locked: Vec<_> = form
             .iter()
