@@ -403,7 +403,7 @@ fn row(
             hover: None,
             content: div().into_any_element(),
             act: Rc::new(|_, _, _| {}),
-            act_words: None,
+            button: None,
             asides: Vec::new(),
             menu: None,
         };
@@ -505,7 +505,7 @@ fn row(
             run_act(root, &key, &act, held.as_deref());
             cx.notify();
         }),
-        act_words: None,
+        button: None,
         asides: Vec::new(),
         menu: None,
     }

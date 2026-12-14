@@ -685,6 +685,9 @@ fn past_items(row: &PastRow) -> Vec<RowItem> {
     if let Some((path, blocked)) = &row.template {
         items.push(RowItem::new("Start fight", ListAction::Run(path.clone())).blocked(*blocked));
         items.push(RowItem::new("Edit", ListAction::Edit(path.clone())));
+        if let Some(id) = row.keep_ready {
+            items.push(RowItem::new("Keep in Ready…", ListAction::KeepReady(id)));
+        }
     }
     items
 }

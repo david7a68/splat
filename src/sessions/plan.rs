@@ -72,7 +72,7 @@ impl MessageFault for PlanFault {
 pub enum FooterAct {
     GoToGroup,
     UndoGroupDiscard,
-    UndoGroupRemove,
+    UndoLinkRemove,
     UndoDeletedRun,
     /// `Undo add`: the press's ticket names the result (`Sessions::added`).
     UndoAdd,
@@ -778,6 +778,7 @@ pub(super) enum PlayedRead {
         text: String,
         body: usize,
         mentions: Vec<String>,
+        snapshot: Option<splat_content_ui::note_editor::history::Snapshot>,
     },
     /// The file cannot be read, or it is not this session's note now.
     Unreadable(PlayedFault),
@@ -885,6 +886,7 @@ impl PlayedPlan {
             text,
             body,
             mentions,
+            snapshot: None,
         }
     }
 
@@ -927,6 +929,27 @@ impl PlayedPlan {
         }
     }
 
+    /// A read-only scene or heading menu uses the same checked file as the
+    /// plan, including its lifetime. A new file read has a new revision.
+    pub(super) fn snapshot(&mut self) -> Option<splat_content_ui::note_editor::history::Snapshot> {
+        let PlayedRead::Note {
+            text,
+            body,
+            snapshot,
+            ..
+        } = &mut self.read
+        else {
+            return None;
+        };
+        Some(
+            snapshot
+                .get_or_insert_with(|| {
+                    splat_content_ui::note_editor::history::Versions::new().snapshot(&text[*body..])
+                })
+                .clone(),
+        )
+    }
+
     /// The plan's projection of this read, and its revision, from this read's own caches; or
     /// why the plan cannot be read.
     pub(super) fn project(
@@ -939,6 +962,7 @@ impl PlayedPlan {
             text,
             body,
             mentions,
+            ..
         } = &self.read
         else {
             return Err(self.body().expect_err("a read with no note is a fault"));
@@ -1398,6 +1422,7 @@ fn scene_fault(
 #[derive(Clone, Debug, PartialEq)]
 pub enum SceneAct {
     Add(String),
+    Reminder(String),
     Tick(Slot, TaskLine),
     /// The row's place, and its line's place among the plan's lines.
     Remove(Slot, usize, TaskLine),
@@ -3492,43 +3517,74 @@ impl Sessions {
         self.say(Tone::Warning, why, None);
     }
 
-    /// Lead ruling, round 26 (one pane, one footer): a plan group's removal result and its Undo
-    /// sit in the plan's message footer, not in the removed row's place.
-    /// `Undo remove` of a group removed from tonight: the note's words before the removal. The
-    /// result ends whatever the draft holds.
-    fn undo_group_remove(&mut self, held: &Held) -> bool {
-        if let Held::GroupRemoved { act, .. } = held
-            && let Some(draft) = &mut self.draft
-            && draft.body.undo_act(act)
-        {
-            draft.edited();
+    /// A note change ends only this note's removal. An unchanged redraw reads no words.
+    pub(super) fn follow_link_removal(&mut self) {
+        if self.removed_links.is_empty() {
+            return;
         }
-        true
+        let owner = self.of_session(self.selected);
+        let (Some(store), Some(draft)) = (self.removed_links.get_mut(&owner), &self.draft) else {
+            return;
+        };
+        let Some(shown) = store.get(&owner) else {
+            return;
+        };
+        if shown.value().revision != draft.revision() {
+            store.source_changed(|removed| {
+                removed.revision = draft.revision();
+                removed.undo.live(draft)
+                    && removed.undo.write_in(draft).is_ok_and(|write| {
+                        write.is_none_or(|write| draft.file_text() == Some(write.written()))
+                    })
+            });
+            if store.is_empty() {
+                self.removed_links.remove(&owner);
+            }
+        }
     }
 
-    fn removed_group_message<'f>(
-        &self,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, super::SessionAct>,
-        session: Option<Uuid>,
-    ) {
-        let Some(Held::GroupRemoved {
-            session: id, name, ..
-        }) = self.plan_mark(PlanKind::GroupRemoved)
+    /// Undo only the result that was shown and only in its own session.
+    fn undo_link_remove(&mut self, ticket: design::results::Ticket) {
+        let owner = self.of_session(self.selected);
+        let (Some(store), Some(draft)) = (self.removed_links.get_mut(&owner), &mut self.draft)
         else {
             return;
         };
-        if *id != session {
-            return;
+        match store.undo_by(ticket, |removed| match removed.undo.undo(draft) {
+            Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
+            Err(fault) => Err((removed.name.clone(), Box::new(fault))),
+        }) {
+            Ok(_) => {
+                self.removed_links.remove(&owner);
+            }
+            Err(design::results::ByTicket::Failed((name, fault))) => {
+                self.link_fault(&name, *fault, true);
+            }
+            Err(design::results::ByTicket::Gone) => {}
         }
-        self.plan_line(frame, messages, PlanKind::GroupRemoved, || {
-            Said::new(crate::sentence!("Removed “{}” from tonight.", name))
-                .undo(
-                    UndoStep::of(Verb::Remove, name.as_str())
-                        .pressed_as(pressed(FooterAct::UndoGroupRemove)),
-                )
-                .into()
-        });
+    }
+
+    fn removed_link_message<'f>(
+        &mut self,
+        frame: &'f PaneFrame,
+        messages: &mut Messages<'f, super::SessionAct>,
+    ) {
+        self.follow_link_removal();
+        let owner = self.of_session(self.selected);
+        if let Some(shown) = self
+            .removed_links
+            .get(&owner)
+            .and_then(|store| store.get(&owner))
+        {
+            messages.kept(shown.outcome(frame, |removed| {
+                Said::new(crate::sentence!("Removed “{}” from tonight.", removed.name))
+                    .undo(
+                        UndoStep::of(Verb::Remove, removed.name.as_str())
+                            .pressed_as(pressed(FooterAct::UndoLinkRemove)),
+                    )
+                    .into()
+            }));
+        }
     }
 
     /// The owner of the plan's result of `kind` in this campaign's session folder.
@@ -3582,7 +3638,7 @@ impl Sessions {
                 Held::SceneAdded { undo, .. } | Held::SceneRemoved { undo, .. } => {
                     undo.moved(from, to);
                 }
-                Held::GroupRemoved { .. } | Held::DeletedRun { .. } => {}
+                Held::DeletedRun { .. } => {}
             }
             true
         });
@@ -3650,8 +3706,10 @@ impl Sessions {
             super::SessionAct::Plan(act) => match act {
                 FooterAct::GoToGroup => self.show_group_plan(),
                 FooterAct::UndoGroupDiscard => self.wants_group_undo = press.ticket,
-                FooterAct::UndoGroupRemove => {
-                    self.undo_plan_mark(press.ticket, Self::undo_group_remove);
+                FooterAct::UndoLinkRemove => {
+                    if let Some(ticket) = press.ticket {
+                        self.undo_link_remove(ticket);
+                    }
                 }
                 FooterAct::UndoDeletedRun => {
                     self.undo_plan_mark(press.ticket, Self::undo_deleted_run);
@@ -3698,76 +3756,85 @@ impl Sessions {
         rewards
     }
 
-    /// `Remove from tonight` of the planned fight at `position`: its link leaves the note, with
-    /// the removal's Undo (both UIs).
+    /// `Remove from tonight` of a fight takes this occurrence, even when two rows
+    /// name the same encounter.
     pub(super) fn remove_planned_fight(
         &mut self,
         (position, name): (usize, String),
-        book: &Book,
         planned: &[Planned],
     ) {
-        let session = self.selected;
-        // The row's own link, where the note held it when the row was made (`Planned::link`).
-        let Some(link) = planned
-            .get(position)
-            .and_then(|planned| planned.link.clone())
-        else {
+        let Some(link) = planned.get(position).and_then(|row| row.link.as_ref()) else {
             return;
         };
-        // A draft is open only for a selected session, so the act has its session.
-        if let Some(draft) = &mut self.draft
-            && let Some(note) = session
-        {
-            // The line changed since the row was made: nothing is removed, and the page says why.
-            if !link.stands_in(draft.body.as_str()) {
-                self.say(
-                    Tone::Warning,
-                    format!("{name} was not removed: its plan line changed. Try again."),
-                    session,
-                );
-                return;
+        self.remove_plan_link(name, link);
+    }
+
+    /// A group can also be linked elsewhere in the note. Take only its plan link.
+    pub(super) fn remove_planned_group(&mut self, name: String, row: &Planned, targets: &Targets) {
+        let Some(draft) = &self.draft else {
+            return;
+        };
+        let Some(link) = group_link(draft.body.as_str(), targets, &row.found) else {
+            self.say(
+                Tone::Warning,
+                format!("{name} has no link in the plan. Check the rest of the note."),
+                self.selected,
+            );
+            return;
+        };
+        self.remove_plan_link(name, &link);
+    }
+
+    /// Save typing first. The act's Undo then restores just this link, including its
+    /// original spelling and any Markdown around it.
+    fn remove_plan_link(&mut self, name: String, link: &crate::sessions::PlanLink) {
+        let session = self.of_session(self.selected);
+        let (Some(note), Some(draft)) = (self.selected, &mut self.draft) else {
+            return;
+        };
+        let result = draft.apply(note, Apply::Now, |words| {
+            link.stands_in(words).then(|| unlink(words, link))
+        });
+        match result {
+            Ok(undo) | Err(ActFault::NotSaved(_, undo)) => {
+                self.removed_links
+                    .entry(session.clone())
+                    .or_default()
+                    .record(kept::RemovedLink {
+                        session,
+                        name,
+                        undo,
+                        revision: draft.revision(),
+                    });
             }
-            if let Ok(undo) = draft.apply(note, Apply::WithTyping, |words| {
-                link.stands_in(words).then(|| unlink(words, &link))
-            }) {
-                let after = undo.after().to_owned();
-                self.witness_plan_results(after, book);
-                self.removed_fight = Some((session, position, name, undo));
-            }
+            Err(fault) => self.link_fault(&name, fault, false),
         }
     }
 
-    /// `Remove from tonight` of a planned group: its link leaves the note (both UIs).
-    pub(super) fn remove_planned_group(
-        &mut self,
-        name: String,
-        row: &Planned,
-        targets: &Targets,
-        book: &Book,
-    ) {
-        let session = self.selected;
-        if let Some(draft) = &mut self.draft {
-            let body = draft.body.as_str();
-            let Some(link) = group_link(body, targets, &row.found) else {
-                self.say(
-                    Tone::Warning,
-                    format!("{name} has no link in the plan. Check the rest of the note."),
-                    session,
-                );
-                return;
-            };
-            let act = draft
-                .body
-                .act(|body| body.edit(|words| *words = unlink(words, &link)));
-            draft.edited();
-            let after = draft.body.as_str().to_owned();
-            self.witness_plan_results(after, book);
-            Self::mark_plan(
-                &mut self.plan_marks,
-                self.folder.as_deref(),
-                Held::GroupRemoved { session, act, name },
+    pub(super) fn link_fault(&mut self, name: &str, fault: ActFault, undo: bool) {
+        use design::results::{FailedAct, Fallback, Kind, Name, Thing};
+        if !undo && fault == ActFault::LineChanged {
+            self.say(
+                Tone::Warning,
+                format!("{name} was not removed: its plan line changed. Try again."),
+                self.selected,
             );
+            return;
         }
+        let (Some(note), Some(draft)) = (self.selected, &self.draft) else {
+            return;
+        };
+        let within = self.scene_within(note);
+        let what = Thing::new(
+            Kind::PlanLine,
+            Name::new(name).unwrap_or(Name::fallback(Fallback::ThisFight)),
+        );
+        let failed = if undo {
+            FailedAct::NotPutBack { what, into: within }
+        } else {
+            FailedAct::NotRemoved { what, from: within }
+        };
+        self.scenes.fault = Some(scene_fault(draft, fault, (failed, undo)));
     }
 
     /// The rewards' act, as the rows or the footer gave it (both UIs).
@@ -3867,7 +3934,7 @@ impl Sessions {
         self.plan_messages(frame, &mut messages, book, session, plan, planned_results);
         self.scene_messages(frame, &mut messages, shown);
         self.moved_lines(book, frame, &mut messages, pressed(FooterAct::UndoMove));
-        self.removed_group_message(frame, &mut messages, session);
+        self.removed_link_message(frame, &mut messages);
         // Round 27 FN1, FK3, SK2: rewards results and their fault are the footer's, by fight.
         self.rewards.see(self.draft.as_ref(), session, book);
         if let Some(note) = session {
@@ -4051,9 +4118,10 @@ impl Sessions {
         let (marks, folder) = (&mut self.plan_marks, self.folder.as_deref());
         scenes.fault = None;
         use design::results::FailedAct;
+        let from_field = matches!(act, SceneAct::Add(_));
         let (result, failed) = match act {
             SceneAct::StartFight(_) | SceneAct::AddToLog(..) => return,
-            SceneAct::Add(words) => {
+            SceneAct::Add(words) | SceneAct::Reminder(words) => {
                 let mut not_shown = None;
                 let result = draft.apply(note, Apply::Now, |text| {
                     add_scene(text, &words)
@@ -4069,7 +4137,7 @@ impl Sessions {
                 if let Ok(undo) | Err(ActFault::NotSaved(_, undo)) = &result {
                     let undo = undo.clone();
                     Self::mark_plan(marks, folder, Held::SceneAdded { undo, words });
-                    if let Some(field) = &mut scenes.field {
+                    if from_field && let Some(field) = &mut scenes.field {
                         field.clear();
                         field.focus = true;
                     }
@@ -4139,7 +4207,7 @@ impl Sessions {
                     into: within,
                 },
             ),
-            Held::GroupRemoved { .. } | Held::DeletedRun { .. } => return,
+            Held::DeletedRun { .. } => return,
         };
         self.scenes.fault = undo
             .undo(draft)
@@ -4177,14 +4245,10 @@ impl Sessions {
                 .is_none_or(|draft| !draft.body.same_words(&witness.body))
                 || book.events() != witness.events)
         {
-            for kind in [PlanKind::DeletedRun, PlanKind::GroupRemoved] {
-                let owner = kept::PlanOwner {
-                    root: witness.root.clone(),
-                    kind,
-                };
-                self.plan_marks.owner_changed(&owner);
-            }
-            self.removed_fight = None;
+            self.plan_marks.owner_changed(&kept::PlanOwner {
+                root: witness.root.clone(),
+                kind: PlanKind::DeletedRun,
+            });
             self.removed_event_in_plan = false;
             self.plan_notice_state = None;
         }
@@ -4559,6 +4623,7 @@ mod tests {
     /// was made is refused with its reason, and the note keeps its words.
     #[test]
     fn remove_takes_the_rows_own_link_and_refuses_a_changed_line() {
+        use crate::sessions::page::gpui_facade::PlanAct;
         let dir = tempfile::tempdir().unwrap();
         let note = plan_note(
             dir.path(),
@@ -4587,7 +4652,7 @@ mod tests {
             groups: &groups,
             ..Plan::empty(still)
         };
-        let book = Book::default();
+        let mut book = Book::default();
         let mut page = Sessions {
             selected: Some(note.id),
             notes: crate::design::memo::Revised::new(vec![note.clone()]),
@@ -4612,12 +4677,33 @@ mod tests {
             "a group link in a code block is the DM's example, not a planned group"
         );
         let before = words(&page);
-        page.remove_planned_fight((0, "Bridge Ambush".into()), &book, &projection.planned);
+        let first_row =
+            PlanAct::RemoveFight(0, "Bridge Ambush".into(), page.plan_projection.revision());
+        page.remove_planned_fight((0, "Bridge Ambush".into()), &projection.planned);
         assert_eq!(
             words(&page),
             before.replace("### [[Bridge Ambush]] at dusk", "### Bridge Ambush at dusk"),
             "Remove takes the row's own link, in the heading"
         );
+        let after = words(&page);
+        page.gv_plan_act(
+            first_row,
+            &mut book,
+            &plan,
+            None,
+            &crate::state_context::StateContext::new(),
+        );
+        assert_eq!(
+            words(&page),
+            after,
+            "a stale row cannot take the next link with the same name"
+        );
+        let undo = page
+            .gv_plan_footer(&mut book, &plan, None)
+            .into_iter()
+            .find(|line| line.words == "Removed “Bridge Ambush” from tonight.")
+            .and_then(|line| line.press_undo())
+            .expect("the removed fight has a named result and Undo");
         // The rows of the words now; then the second row's line changes before its Remove.
         let projection = page.plan_projection(&book, Some(note.id), &plan, None);
         let changed =
@@ -4625,12 +4711,14 @@ mod tests {
         let draft = page.draft.as_mut().unwrap();
         let _ = draft.body.own_words(changed.clone(), None);
         draft.edited();
-        page.remove_planned_fight((0, "Bridge Ambush".into()), &book, &projection.planned);
+        page.remove_planned_fight((0, "Bridge Ambush".into()), &projection.planned);
         assert_eq!(words(&page), changed, "a changed line keeps its words");
         assert_eq!(
             page.notice().map(|notice| notice.words.as_str()),
             Some("Bridge Ambush was not removed: its plan line changed. Try again."),
         );
+        page.follow_link_removal();
+        assert!(page.removed_links.is_empty(), "an edit ends the removal");
         page.add_link_to_plan("[[Group|the wolves]]").unwrap();
         let arrivals = page.tonight_groups(still, || plan.targets.clone());
         assert_eq!(
@@ -4654,9 +4742,23 @@ mod tests {
             "Ash Pack".into(),
             &projection.planned_groups[0],
             &plan.targets,
-            &book,
         );
         assert_eq!(words(&page), changed, "Remove takes only the group path");
+        page.gv_plan_press(undo, &mut book, &plan);
+        assert_eq!(
+            words(&page),
+            changed,
+            "a stale press cannot take back a group's removal"
+        );
+        assert!(
+            page.gv_plan_footer(&mut book, &plan, None)
+                .iter()
+                .any(|line| {
+                    line.undo
+                        .as_ref()
+                        .is_some_and(|undo| undo.label == "Undo remove Ash Pack")
+                })
+        );
         assert!(
             page.tonight_groups(still, || plan.targets.clone())
                 .is_empty(),
@@ -5126,12 +5228,11 @@ mod tests {
         );
     }
 
-    /// `Undo remove` is as on `main` when the note is renamed outside Splat: the folder scan
+    /// When a note is renamed outside Splat, the folder scan
     /// follows the one note with that ID, and the Undo's file goes with it. A copy that claims
     /// the ID, and wins by its plainer name, does not take the Undo.
     #[test]
     fn undo_remove_follows_a_moved_note_and_not_a_copy() {
-        use crate::sessions::Apply;
         for copy in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let note = plan_note(
@@ -5141,21 +5242,19 @@ mod tests {
                 "2026-11-01",
                 "## Plan for tonight\n\n- [[Bridge]]\n",
             );
-            let mut draft = Draft::open(&note.path, note.id).unwrap();
-            let undo = draft
-                .apply(note.id, Apply::WithTyping, |words| {
-                    Some(words.replace("- [[Bridge]]\n", ""))
-                })
-                .unwrap();
-            draft.save();
+            let draft = Draft::open(&note.path, note.id).unwrap();
+            let original = fs::read(&note.path).unwrap();
+            let words = draft.body.as_str();
+            let link =
+                crate::sessions::plan_links_in(words, &crate::sessions::headings(words)).remove(0);
             let mut sessions = Sessions {
                 selected: Some(note.id),
                 notes: crate::design::memo::Revised::new(vec![note.clone()]),
                 folder: Some(dir.path().to_owned()),
                 draft: Some(draft),
-                removed_fight: Some((Some(note.id), 0, "Bridge".into(), undo)),
                 ..Sessions::default()
             };
+            sessions.remove_plan_link("Bridge".into(), &link);
             let renamed = dir.path().join("Session 1, at the ford.md");
             fs::rename(&note.path, &renamed).unwrap();
             let plainer = dir.path().join("S.md");
@@ -5164,13 +5263,68 @@ mod tests {
             }
             sessions.scan_folder();
             let draft = sessions.draft.as_ref().unwrap();
-            let (owner, _, _, undo) = sessions.removed_fight.as_ref().unwrap();
-            assert_eq!(draft.path, if copy { plainer } else { renamed });
+            let owner = sessions.of_session(Some(note.id));
+            let shown = sessions.removed_links[&owner].get(&owner).unwrap();
+            let undo = &shown.value().undo;
+            assert_eq!(&draft.path, if copy { &plainer } else { &renamed });
             assert_eq!(
-                (*owner, draft.body.as_str()),
+                (shown.value().session.session, draft.body.as_str()),
                 (sessions.selected, undo.after())
             );
             assert_eq!(undo.live(draft), !copy, "a copy: {copy}");
+            let ticket = shown.ticket_for_caller_test();
+            sessions.follow_link_removal();
+            if copy {
+                assert!(
+                    sessions.removed_links.is_empty(),
+                    "a copy cannot offer Undo"
+                );
+                continue;
+            }
+            let other = plan_note(
+                dir.path(),
+                2,
+                "Two",
+                "2026-11-02",
+                "## Plan for tonight\n\n- [[Bridge]]\n",
+            );
+            sessions.refresh();
+            sessions.select(Some(other.id));
+            sessions.remove_plan_link("Bridge".into(), &link);
+            let other_file = fs::read(&other.path).unwrap();
+            assert!(!String::from_utf8_lossy(&other_file).contains("[[Bridge]]"));
+            let other_owner = sessions.of_session(Some(other.id));
+            let second = sessions.removed_links[&other_owner]
+                .get(&other_owner)
+                .unwrap()
+                .ticket_for_caller_test();
+            sessions.select(Some(note.id));
+            sessions.undo_link_remove(ticket);
+            assert_eq!(
+                fs::read(&renamed).unwrap(),
+                original,
+                "Undo followed the rename"
+            );
+            assert!(sessions.draft.as_ref().unwrap().body.contains("[[Bridge]]"));
+            assert_eq!(
+                fs::read(&other.path).unwrap(),
+                other_file,
+                "the other removal stays"
+            );
+            sessions.select(Some(other.id));
+            sessions.follow_link_removal();
+            assert!(sessions.removed_links.contains_key(&other_owner));
+            let outside = format!(
+                "{}Edited outside.\n",
+                String::from_utf8(other_file).unwrap()
+            );
+            fs::write(&other.path, &outside).unwrap();
+            sessions.undo_link_remove(second);
+            assert_eq!(fs::read_to_string(&other.path).unwrap(), outside);
+            assert!(
+                sessions.scenes.fault.is_some(),
+                "Undo explains why the outside edit stayed"
+            );
         }
     }
 
@@ -6472,9 +6626,8 @@ mod tests {
             })
         };
         let _ = footer(&mut page, &mut book, &runs);
-        with_bare_plan(&runs, runs.revision(), None, |plan| {
-            page.gv_plan_act(PlanAct::Add(Kind::LongRest), &mut book, plan, None, &ctx);
-        });
+        let id = book.add_long_rest(Some(session));
+        page.record_plan_add(&id, &mut book);
         let lines = footer(&mut page, &mut book, &runs);
         assert!(
             rest_stands(&lines) && keeps(&lines),

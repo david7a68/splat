@@ -659,9 +659,13 @@ impl Library {
             .map_or(0, |loaded| loaded.index().total(self.scope))
     }
 
-    /// The campaign scope with no entries of its own: the page shows its empty state.
+    /// An empty list keeps its reader while a draft or a file decision needs it.
     pub fn empty_scope(&self) -> bool {
-        self.loaded.is_some() && self.scope == Scope::Campaign && self.total() == 0
+        self.loaded.is_some()
+            && self.scope == Scope::Campaign
+            && self.total() == 0
+            && !self.dirty()
+            && self.disk_change.is_none()
     }
 
     /// The open draft's lock for the page's own acts (`draft_reason`), or the load's.
@@ -767,7 +771,7 @@ impl Library {
     pub fn toggle_package_form(&mut self) {
         if self.form == Form::Packages {
             self.close_package_form();
-        } else {
+        } else if self.page_locked().is_none() {
             self.form = Form::Packages;
             self.focus_package_name = true;
         }
@@ -1889,11 +1893,7 @@ impl Library {
             } else {
                 design::save_row::Changed::No
             },
-            if self.run_open {
-                design::save_row::Primary::Elsewhere
-            } else {
-                design::save_row::Primary::Draft
-            },
+            design::save_row::Primary::Draft,
         );
         if let Some(refusal) = &save_refusal {
             draft_state = draft_state.check(design::save_row::Diagnosis::refused(refusal.clone()));
@@ -2491,6 +2491,9 @@ impl Library {
 
     /// Whether Save would run now (`DraftState::can_save` for the open draft).
     pub fn save_allowed(&mut self, campaigns: &Campaigns) -> bool {
+        if self.form != Form::Closed || self.loading() || self.empty_scope() {
+            return false;
+        }
         let Some(i) = self.selected() else {
             return false;
         };
@@ -2856,7 +2859,6 @@ pub struct PackageFormView {
     pub name: String,
     pub folder: String,
     pub creation: design::layout::Creation<String>,
-    pub create_primary: bool,
     pub clear: bool,
     pub chosen: Option<bool>,
     pub registered: Vec<(Uuid, String, String)>,
@@ -2873,7 +2875,6 @@ pub struct CopyView {
     pub chosen: Option<bool>,
     pub help: &'static str,
     pub register_blocked: Option<String>,
-    pub register_primary: bool,
 }
 
 /// The unregister confirmation.
@@ -3153,7 +3154,6 @@ impl Library {
                         .is_empty()
                         .then_some(PackageReason::NoName))
                     .map(|reason| reason_words(reason).to_owned()),
-                register_primary: !self.run_open,
             }
         });
         let parent = self.package_parent(campaigns);
@@ -3175,7 +3175,6 @@ impl Library {
             name: self.package.name.clone(),
             folder: parent.display().to_string(),
             creation,
-            create_primary: !self.run_open,
             clear: self.package.new_package_changed(),
             chosen: campaign.then_some(!self.package.not_used),
             registered: campaigns

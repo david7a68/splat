@@ -129,9 +129,9 @@ fn link_and_folder() {
     assert!(shell.texts().iter().any(|(text, _)| *text == line));
     shell.click("Keep editing");
     assert!(shell.read_app(|app| app.campaign_tab() == crate::CampaignTab::Link));
-    use crate::gui::pages::settings::campaign_list::{CampaignSave, campaign_save};
+    use crate::gui::pages::settings::campaign_list::campaign_save;
     assert!(
-        shell.read(|root| campaign_save(root) == CampaignSave::SessionFolder),
+        shell.read(|root| campaign_save(root) == Some(crate::SettingsForm::SessionFolder)),
         "the folder owns Ctrl+S, and only its Save shows the key"
     );
     shell.press("ctrl-s");
@@ -643,6 +643,7 @@ fn note_folder_keys_and_repair() {
         shell.press("ctrl-a");
         shell.type_text("../Groups");
         tab_to(&mut shell, "Save group folder");
+        save_label(&mut shell, "Save group folder");
         shell.press("enter");
         shell.capture(&format!("folder-keys__01-refused__{size}"));
         assert!(
@@ -668,6 +669,7 @@ fn note_folder_keys_and_repair() {
         });
         shell.capture(&format!("folder-keys__02-conflict__{size}"));
         shell.click("Keep my changes");
+        shell.click(&format!("id:encounter_folder-{id}"));
         shell.press("ctrl-s");
         assert!(
             std::fs::read_to_string(&manifest)
@@ -788,9 +790,10 @@ fn rules_and_runs_discard_and_undo() {
     // Ctrl+S here is the run folder's while it alone holds a change. The campaign's paused run
     // stays in the old folder, so Save waits for the warning's choices (ruling M4) and the key
     // writes nothing.
-    use crate::gui::pages::settings::campaign_list::{CampaignSave, campaign_save};
+    use crate::gui::pages::settings::campaign_list::campaign_save;
     assert!(
-        shell.read(|root| campaign_save(root) == CampaignSave::CombatFolder(CombatFolder::Runs))
+        shell.read(|root| campaign_save(root)
+            == Some(crate::SettingsForm::CombatFolder(CombatFolder::Runs)))
     );
     shell.press("ctrl-s");
     assert!(
@@ -865,7 +868,8 @@ fn rules_and_runs_discard_and_undo() {
     // The new folder holds no run: the folder's change leaves none, and Ctrl+S saves it.
     shell.click("Link and folder");
     assert!(
-        shell.read(|root| campaign_save(root) == CampaignSave::CombatFolder(CombatFolder::Runs))
+        shell.read(|root| campaign_save(root)
+            == Some(crate::SettingsForm::CombatFolder(CombatFolder::Runs)))
     );
     shell.press("ctrl-s");
     run_settings_read(&mut shell);
@@ -886,6 +890,7 @@ fn rules_and_runs_discard_and_undo() {
         shell.replace_in(&format!("id:{field}-{id}"), value);
     }
     shell.capture("campaign-rules__05-note-folders__1200x800");
+    save_label(&mut shell, "Save group folder");
     let picture = shell.screenshot();
     let fill = |shell: &mut Shell, name| {
         let bounds = shell.expect_bounds(name, "both folders can be saved");
@@ -899,7 +904,23 @@ fn rules_and_runs_discard_and_undo() {
     assert_ne!(
         fill(&mut shell, "Save encounter folder"),
         fill(&mut shell, "Save group folder"),
-        "only the first changed folder owns the primary action"
+        "only the focused folder owns the primary action"
+    );
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("ctrl-s");
+    assert!(
+        shell.read_app(|app| [CombatFolder::Encounters, CombatFolder::Groups]
+            .into_iter()
+            .all(|kind| app.encounters.folder_unsaved(kind))),
+        "navigation cannot choose between pending forms"
+    );
+    shell.click(&format!("id:run_folder-{id}"));
+    shell.press("ctrl-s");
+    assert!(
+        shell.read_app(|app| [CombatFolder::Encounters, CombatFolder::Groups]
+            .into_iter()
+            .all(|kind| app.encounters.folder_unsaved(kind))),
+        "an unchanged focused folder cannot save either pending form"
     );
     shell.click("id:encounter-folder-discard");
     shell.press("ctrl-s");
@@ -1016,6 +1037,48 @@ fn packages_repair_an_invalid_note() {
         valid
     );
     assert!(open(&mut shell).is_empty(), "the repaired note reads again");
+
+    // Two visible repairs have independent targets. A blocked editor keeps its key.
+    let second = "Notes/Second.md";
+    let broken = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+    for path in [BROKEN, second] {
+        std::fs::write(active.path.join(path), broken).unwrap();
+    }
+    shell.click("Reload from disk");
+    shell.expect_campaign_content();
+    let first_field = crate::world::repair::editor_name(BROKEN);
+    let second_field = crate::world::repair::editor_name(second);
+    // The first editor was already open before the reload.
+    shell.click("Repair");
+    shell.click(&first_field);
+    shell.press("ctrl-a");
+    shell.insert_text(&valid);
+    shell.click(&second_field);
+    shell.press("ctrl-s");
+    assert_eq!(
+        std::fs::read_to_string(active.path.join(BROKEN)).unwrap(),
+        broken
+    );
+    let second_note = crate::library::note_text("Second", "rule", None);
+    shell.press("ctrl-a");
+    shell.insert_text(&second_note);
+    shell.click(&first_field);
+    shell.click(&second_field);
+    shell.press("ctrl-s");
+    assert_eq!(
+        std::fs::read_to_string(active.path.join(second)).unwrap(),
+        second_note
+    );
+    assert_eq!(
+        std::fs::read_to_string(active.path.join(BROKEN)).unwrap(),
+        broken
+    );
+    shell.click(&first_field);
+    shell.press("ctrl-s");
+    assert_eq!(
+        std::fs::read_to_string(active.path.join(BROKEN)).unwrap(),
+        valid
+    );
 }
 
 /// Wait for the campaign package check (and its Apply), which runs on a thread.

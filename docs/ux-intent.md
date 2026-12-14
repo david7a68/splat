@@ -84,8 +84,9 @@ can continue an ended fight.
 ### W5. Build an encounter
 
 Compare creature stats and the party's XP budget while building the roster.
-Try four players, two copies of a creature and a boss. Inspect a full stat
-block, adjust the count and save without losing the search or the draft.
+Try four players, two copies of a creature and a boss. Add the same creature
+twice to increase Count, or choose a separate row to change just one copy.
+Inspect a full stat block and save without losing the search or the draft.
 
 **Scenarios** T5.1 to T5.7.
 
@@ -176,9 +177,11 @@ names in view together. Find the shopkeeper in Lookup, choose where to pin
 the entry, then record what the players did. Check that the DM can return
 to the conversation without finding those references again.
 
-The **session being played** is the current session when the DM chooses
-`Play session`, a fight is open, a recording is live or the current note is
-dated today or later. Reading an older note must leave that choice intact.
+The **session being played** starts with Play, Begin combat, resuming a live
+fight or starting a recording. Dates suggest a session. Preparation, Setup,
+History and a one-off Timeline entry leave play alone. Keep the same session
+between fights and after Stop recording until End play or a deliberate switch.
+After restart, offer Resume before sending new work to that session.
 Show where the party's current numbers came from. See the
 [party bar](design-system.md#party-bar) and [DM screen](design-system.md#the-dm-screen).
 
@@ -249,7 +252,7 @@ Show the active campaign, connection problems and work that needs attention.
 |---|---|---|
 | Active campaign, page, view and chosen column widths | Keep | Restore |
 | Open fight | Keep the turn, selection, amount, scroll and Undo | Resume on the current turn with saved Undo steps |
-| Participant sync | Keep each choice | Read fresh data before syncing |
+| Combat sync | Keep one choice for Party and one per fight | Keep stopped groups off and read fresh sheets before syncing |
 | Library | Keep scope, section, search, entry and scroll | Restore scope and section |
 | Lookup and reading history | Keep the search, entry and path back | A fresh search is fine |
 | Unfinished edits | Keep with their owner through navigation and refresh | Restore the [local draft](design-system.md#keeping-a-draft) without submitting it |
@@ -388,7 +391,7 @@ for these scenarios was 960 × 640.
 | T4.2 | Cold start to the interrupted turn in ≤ 2, current participant selected | run-resume **new** | cost, state | 4; first row |
 | T4.3 | A player's initiative in ≤ 2. Rows do not move during entry | prep-to-table **new** | cost, state | 3; rows move |
 | T4.4 | Unfinished runs show their encounter, date and status, and come first | encounter-build | state | Fail |
-| T4.6 | An unfinished run appears only in In progress unless Keep in Ready is on, which blocks Start fight there. Its encounter returns to Ready when it ends. Ended runs wait under their session in a collapsed History. Opening one adds nothing to the timeline, and scrolls the list once so its row, the line under Read-only and its whole Final state are in view at 960x640 and 1200x800, also beside an open run (V31) | encounter-history | state | Fail |
+| T4.6 | An unfinished run appears only in In progress unless Keep in Ready is on, which blocks Start fight there. A played encounter leaves Ready unless the DM keeps it there. In History, `Keep in Ready…` opens that option for review before Save encounter. Ended runs wait under their session in a collapsed History. Opening one adds nothing to the timeline, and scrolls the list once so its row, the line under Read-only and its whole Final state are in view at 960x640 and 1200x800, also beside an open run (V31) | encounter-history | state | Fail |
 | T4.5 | Setup and live views differ clearly. Live has no setup controls | encounter-run | look | Partly |
 | T5.1 | Creature results show existing CR, HP, and AC | encounter-build | state | Fail |
 | T5.2 | Read a full stat block with the draft open in ≤ 2, without leaving the editor | encounter-build | cost | 5+ |
@@ -415,7 +418,7 @@ for these scenarios was 960 × 640.
 | T10.3 | Connect states: busy, error, keyring warning, connected, each with words | settings | state, look | Partly |
 | T11.1 | A titled session from a template in ≤ 4, or 2 with no title. The note holds the filled template | session-notes | cost, state | New |
 | T11.2 | A long rest on the timeline in ≤ 2, from the session's page | session-notes | cost | New |
-| T11.3 | An encounter run puts itself on the timeline, in the newest session. Reading an older note does not change that | session-notes | state | New |
+| T11.3 | Begin combat adds the fight to the Timeline of the session in play. Reading an older note or preparing a future one leaves play alone | session-notes | state | New |
 | T11.4 | An event has a reference. A note can link it, reads as its words, and the event lists the note | session-notes | state | New |
 | T11.5 | Recording needs a stated step, and its true state stays in view on every page, including a stall or a stop. Stop keeps the file | session-recording | state | New |
 | T11.6 | Process states what is missing, and where audio and words go, before anything is sent. A failure stays in view on every page | session-recording | state | New |
@@ -493,7 +496,7 @@ for these scenarios was 960 × 640.
 | T20.6 | Damage to a `Conc` row adds its save DC at the end of its second line until the next step, with no action, notice or new line, and only in the room the effects leave | run-effects | state | New |
 | T18.3 | `Carry over` shows only while the session has no event and no run, on the Last time line's one line. It adds the recap link, the plan lines (a paused fight has `Resume`) and the threads in 1, below the DM's words. A written recap is kept. After a copied draft became the embed, `Undo carry over` gives back the draft and both properties as they were. After acts on another page and another session, `Undo carry over` puts back the note's bytes. The formatted note shows the recap under `From <session>` | session-carry-over, session-plan | cost, state | New |
 | T18.4 | A note the DM did not act on does not change. A new session with no carry-over is the template, and the last session's note changes only by the DM's own acts | session-carry-over, plain-evening | state | New |
-| T19.1 | Ctrl+T opens Trackers in Lookup, and Ctrl+T again shows what Lookup showed: an entry, a found note, or nothing. `Back` returns to the entry Lookup held. Ctrl+K opens Lookup on what it showed last, also on Trackers | trackers, run-lookup, nav-state | keys, state | New |
+| T19.1 | Ctrl+T opens Trackers at its previous control and reading position. A second press restores the previous Lookup view or closes the panel if it was closed. `Back` returns to the reference Lookup held. Ctrl+K opens Lookup with its search selected, even after Trackers | trackers, run-lookup, nav-state | keys, state | New |
 | T19.2 | A quick action takes 1, also on an instance's line. `Undo` steps back through the acts of the session being played, also after a restart. The opposite action corrects a value in 1, and ends a notice the wrong press raised when nothing is recorded on it. A press that raises a Due row keeps the pressed action under the pointer. `Add to Timeline` makes a Major event with the act's label and its line, with `Undo add` | trackers | cost, state | New |
 | T19.3 | A value that passes a mark raises a Due row above the trackers and the rail's count, on every page. The Run page shows no tracker part except the rail's count. With no house rule note in play the rail says nothing | trackers, run-lookup | state | New |
 | T19.4 | Case D, beside the Session page: three notices with four rolls and the result line are in view with no scroll | trackers | view | New |

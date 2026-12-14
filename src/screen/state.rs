@@ -31,8 +31,8 @@ impl std::fmt::Display for FileName {
     }
 }
 
-/// The DM screen file of one campaign: what the page and the keys compare, and the owner of
-/// the file's Undo. It gives no path outside the model, so only the model writes the file (its
+/// The DM screen file of one campaign: what the page and the keys compare, and the scope of
+/// its Undo results. It gives no path outside the model, so only the model writes the file (its
 /// one commit, `DmScreen::commit`, and its Undo) and, in tests, the harness
 /// (`ScreenFile::outside_write`).
 ///
@@ -83,13 +83,6 @@ impl ScreenFile {
         bytes: &[u8],
     ) -> std::io::Result<()> {
         splat_campaign::file_batch::outside::write(&self.0, bytes)
-    }
-}
-
-impl crate::design::results::Owner for ScreenFile {
-    type Scope = ScreenFile;
-    fn scope(&self) -> &ScreenFile {
-        self
     }
 }
 
@@ -318,9 +311,8 @@ pub struct DmScreen {
     /// Advances each time what was read changes, so the window's state kept for its tiles is
     /// matched to it again (`DmScreen::holds`).
     revision: crate::design::memo::Revised<u64>,
-    /// The Undo of the last write. It belongs to this campaign's DM screen: a campaign switch
-    /// drops it with the rest (`follow`), so no ticket can reach another campaign's file.
-    pub(super) undos: crate::design::Results<ScreenFile, super::write::ScreenUndo>,
+    /// Each tile's last action. A campaign switch drops the whole history.
+    pub(super) history: super::write::History,
     /// The answer to the last act that did not land, until a write lands.
     pub(super) answer: Option<super::write::Answer>,
     /// A tile act's refusal, its tile's own (`DmScreen::refused`).
@@ -337,7 +329,7 @@ impl Default for DmScreen {
             bytes: None,
             follow: Follow::default(),
             revision: crate::design::memo::Revised::new(0),
-            undos: crate::design::Results::new(),
+            history: Default::default(),
             answer: None,
             refusal: None,
             said: file::FileSaid::default(),
@@ -406,9 +398,8 @@ impl DmScreen {
         if self.bytes.as_ref() == Some(&bytes) {
             return;
         }
-        // A change from outside ends the Undo of an act whose bytes the file no longer holds.
-        self.undos
-            .source_changed(|undo| undo.holds(&file, bytes.as_deref()));
+        // A transient read failure keeps the tickets. Different bytes end them together.
+        self.history.read(bytes.as_deref());
         self.take(bytes);
     }
 

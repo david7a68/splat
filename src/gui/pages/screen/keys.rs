@@ -25,6 +25,7 @@ pub(crate) enum Act {
     Tile,
     NextGrid,
     PreviousGrid,
+    Pan,
     /// Grid N, by the key's digit.
     Grid,
     /// An Arrange key: `arrange::key` moves, resizes or removes the tile, or ends Arrange.
@@ -39,6 +40,16 @@ pub(crate) const KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(Act::NextGrid, &[Chord::Ctrl("pagedown")], "Next grid"),
     KeyRow::new(Act::PreviousGrid, &[Chord::Ctrl("pageup")], "Previous grid"),
     KeyRow::new(Act::Grid, &[Chord::CtrlDigit], "Show grid N"),
+    KeyRow::new(
+        Act::Pan,
+        &[Chord::Alt("up"), Chord::Alt("down")],
+        "Pan the grid up or down, also with Alt+wheel",
+    ),
+    KeyRow::new(
+        Act::Pan,
+        &[Chord::Alt("pageup"), Chord::Alt("pagedown")],
+        "Pan the grid left or right, also with Alt+Shift+wheel",
+    ),
 ];
 
 /// The keys of the tile that holds the keyboard, in Play: the tile takes them itself, and the
@@ -134,7 +145,7 @@ pub(crate) fn key_down(
     }
     // The mode as the page is at this key (`PageMode::at`), not as the last frame left it.
     let view = super::view(root);
-    let ground = super::ground_of(root, view.as_ref(), window, cx);
+    let ground = super::ground_of(view.as_ref());
     let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
     if mode.form().is_some() {
         return;
@@ -157,6 +168,10 @@ pub(crate) fn key_down(
             None => true,
         },
         Some(Act::Grid) => show_grid(root, &shown, number.unwrap_or(1) - 1),
+        Some(Act::Pan) => {
+            root.pages.screen.grid(&shown.grid.id).pan(key, window);
+            true
+        }
         Some(Act::Arrange) => arrange_key(root, &shown, key, m.shift, window, cx),
         // In Play, any other key goes to the tile, as GPUI writes it: a plain `down`, or the
         // entry tile's `ctrl-tab` and `alt-n`. In Arrange a tile's content takes no key.
@@ -233,9 +248,8 @@ fn show_grid(root: &mut SplatRoot, shown: &ShownGrid, at: usize) -> bool {
     true
 }
 
-/// A key in Arrange mode, with the tile that holds the keyboard (`arrange::key`). A tile's
-/// content is not built in Arrange, so the only controls in a tile are its `Settings` and
-/// `Remove`. Enter is `Done` only while the keyboard is on a tile itself or on no control: a
+/// A key in Arrange mode, with the tile that holds the keyboard (`arrange::key`). Only
+/// the layout controls take focus. Enter is `Done` only while the keyboard is on a tile itself or on no control: a
 /// control's Enter is its own (a tile's `Remove`, the band's row height).
 fn arrange_key(
     root: &mut SplatRoot,

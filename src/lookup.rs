@@ -634,6 +634,20 @@ pub struct EntryFile {
     pub heading: Option<String>,
 }
 
+impl EntryFile {
+    /// A renamed entry keeps its single id. With copies, only the same file
+    /// in the same folder may take its place in the reader.
+    fn position_in(&self, index: &ContentIndex) -> Option<usize> {
+        index.at_entry_file(self).ok().or_else(|| {
+            let at = index.position(self.id)?;
+            (self.heading.is_none()
+                && index.files_with_id(self.id).len() == 1
+                && index.folder_of(at) == self.folder)
+                .then_some(at)
+        })
+    }
+}
+
 /// Every entry the active campaign can see, including all registered packages.
 #[derive(Default)]
 pub struct ContentIndex {
@@ -4198,11 +4212,33 @@ const KIND_TAGS: [&str; 5] = [
 enum Shown {
     /// Back from a rule's history returns to this tracker in the overlay.
     Tracker(Uuid, String),
-    Entry(Uuid),
-    /// A found note: where it lives and its title.
-    Written(WrittenIn, String),
+    Entry(EntryFile),
+    /// A session or event keeps its identity across title changes.
+    Written(WrittenIn),
     /// The held NPC's card, while the NPC is held.
     Card,
+}
+
+/// Back restores the search that opened the reference. Recent only needs the reference.
+struct Visit {
+    shown: Shown,
+    selected: Option<Selection>,
+}
+
+/// A row number belongs to one set of matches. Keep the address of the result
+/// instead so another reading of the files can put the keyboard on the same row.
+#[derive(Clone)]
+struct Selection {
+    query: String,
+    result: ResultAddress,
+    expanded: bool,
+    open: bool,
+}
+
+#[derive(Clone, PartialEq)]
+enum ResultAddress {
+    Entry(EntryFile),
+    Written(WrittenIn),
 }
 
 /// One of the entries this window opened last (`Lookup::recent`), by its place on Back's trail's
@@ -4278,6 +4314,16 @@ enum WaitingFor {
     Link(card::PendingLink, LinkVisit),
 }
 
+/// Trackers shares Lookup's host. Its return destination belongs to the
+/// opening command, regardless of which control takes the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum View {
+    #[default]
+    Lookup,
+    TrackersOverLookup,
+    TrackersFromClosed,
+}
+
 /// Back from a sibling Lookup tab belongs to the entry this press opened.
 /// When the press precedes the first read, the same visit gets its id later.
 #[derive(Clone, Default)]
@@ -4297,7 +4343,6 @@ pub struct Lookup {
     pub open: bool,
     /// What the page leaves Lookup. The shell sets it once a frame (`SplatRoot::place_lookup`).
     host: Host,
-    pub run_open: bool,
     query: panel_view::search_words::SearchWords,
     search_context: Option<StateContext>,
     index: Option<Arc<ContentIndex>>,
@@ -4315,14 +4360,13 @@ pub struct Lookup {
     /// which a view of a found note keys what it makes from the words by.
     written: Arc<design::memo::Revised<WrittenNotes>>,
     written_stale: bool,
-    /// Each found note's place in `written`, by where it lives and its title: Back's trail and
-    /// the recent entries find a note in one look-up.
-    written_at: HashMap<(WrittenIn, String), usize>,
+    /// Back, Recent and the current reader find a session or event by id in one lookup.
+    written_at: HashMap<WrittenIn, usize>,
     /// The note or event being read, in place of an entry.
     reading_written: Option<usize>,
     /// What was on screen, by identity, because a rebuilt index can change positions and the
     /// found notes are read again each time the panel opens.
-    trail: Trail<Shown>,
+    trail: Trail<Visit>,
     /// What is on screen is the best match of the words being typed (`show_typed`).
     typed_shown: bool,
     waiting_for: Option<WaitingFor>,
@@ -4330,7 +4374,8 @@ pub struct Lookup {
     results_open: bool,
     /// `Show all` lists every match in place. New words return to five.
     show_all: bool,
-    highlight: usize,
+    selected: Option<Selection>,
+    highlight: Option<usize>,
     /// An arrow key moved the highlight to its row, and the field still has its words: the
     /// highlighted row has the keyboard (its card, `kit::link_card`).
     arrowed: bool,
@@ -4360,12 +4405,7 @@ pub struct Lookup {
     /// The check of the files is started (at the first poll, and again each time the window gets
     /// the focus back: `check_files`).
     files_checked: bool,
-    /// The panel shows the Trackers view in place of what it held, which it keeps.
-    trackers_shown: bool,
-    /// Ctrl+T opened the panel, so Ctrl+T closes it again.
-    trackers_closes: bool,
-    /// Trackers just came into view: it shows from its top, where the Due rows are.
-    trackers_from_top: bool,
+    view: View,
     /// One focus request, consumed either in Trackers or in the rule's reader.
     tracker_focus: Option<(Uuid, String)>,
 }
@@ -4579,10 +4619,10 @@ impl Lookup {
             match rx.try_recv() {
                 Ok(result) => {
                     self.pending = None;
-                    let identity = self.current_id();
+                    let identity = self.current_file();
                     match result {
                         Ok(index) => {
-                            self.current = identity.and_then(|id| index.position(id));
+                            self.current = identity.and_then(|file| file.position_in(&index));
                             // A link's choice names places in the old index.
                             self.reader.drop_choice();
                             self.index = Some(Arc::new(index));
@@ -4666,6 +4706,10 @@ impl Lookup {
         Some(index.items.get(self.current?)?.entry.id)
     }
 
+    fn current_file(&self) -> Option<EntryFile> {
+        self.index.as_ref()?.entry_file(self.current?)
+    }
+
     pub fn link_visit(&self) -> LinkVisit {
         if let Some(WaitingFor::Link(_, visit)) = &self.waiting_for {
             return visit.clone();
@@ -4692,7 +4736,7 @@ impl Lookup {
         self.written_at = written
             .iter()
             .enumerate()
-            .map(|(at, note)| ((note.place.clone(), note.title.clone()), at))
+            .map(|(at, note)| (note.place.clone(), at))
             .collect();
         self.written = Arc::new(design::memo::Revised::new(WrittenNotes {
             notes: written,
@@ -4700,8 +4744,7 @@ impl Lookup {
         }));
         self.written_stale = false;
         self.matches = None;
-        self.reading_written =
-            reading.and_then(|place| self.written.iter().position(|note| note.place == place));
+        self.reading_written = reading.and_then(|place| self.written_at.get(&place).copied());
         self.restart_search();
     }
 
@@ -4751,62 +4794,46 @@ impl Lookup {
         }
     }
 
-    /// Ctrl+K while Lookup is drawn and the keyboard is outside it (in its tile, or the open
-    /// side panel): Lookup takes the keyboard, with the search selected unless Trackers is the
-    /// view (its keys are its own). Nothing opens or closes.
+    /// Ctrl+K and the rail both select Lookup's search, including over Trackers.
     pub fn take_keyboard(&mut self) {
-        // The field is drawn above Trackers too: Ctrl+K always reaches a search field.
+        self.leave_trackers();
+        self.typed_shown = false;
         self.focus_search = SearchFocus::Selected;
-        self.trackers_closes = false;
-        self.results_open = self.current.is_none() || !self.query.is_empty();
+        if self.current.is_none() || !self.query.is_empty() {
+            self.open_results();
+        } else {
+            self.close_results();
+        }
     }
 
     pub fn toggle(&mut self) {
-        self.cancel_pending_navigation();
-        self.written_stale = true;
-        self.open = !self.open;
-        // Lookup opens on what it showed last, also on Trackers, whose keys are its own.
-        self.focus_search = if self.open && !self.trackers_shown {
-            SearchFocus::Selected
+        if self.open && !self.on_trackers() {
+            self.close();
         } else {
-            SearchFocus::Keep
-        };
-        self.trackers_closes = false;
-        self.results_open = self.current.is_none() || !self.query.is_empty();
+            self.written_stale |= !self.open;
+            self.open = true;
+            self.take_keyboard();
+        }
     }
 
     /// Ctrl+T: show Trackers, and again go back to what Lookup showed. When Lookup was closed,
     /// the second press closes it.
     pub fn toggle_trackers(&mut self) {
-        if self.place() == Place::Arranged {
-            return;
-        }
-        if self.place() == Place::Tile {
-            // The tile is always shown: Ctrl+T shows Trackers in it and goes back.
-            if self.trackers_shown {
-                self.leave_trackers();
-            } else {
-                self.trackers_shown = true;
-                self.trackers_from_top = true;
-                self.transition(Transition::View);
+        match (self.place(), self.view) {
+            (Place::Arranged, _) => return,
+            (Place::Panel, View::TrackersFromClosed) => return self.close(),
+            (Place::Panel | Place::Tile, View::TrackersOverLookup | View::TrackersFromClosed) => {
+                return self.back_from_trackers();
             }
-            return;
-        }
-        if self.open && self.trackers_shown {
-            self.trackers_shown = false;
-            if std::mem::take(&mut self.trackers_closes) {
-                self.open = false;
+            (Place::Closed, _) => {
+                self.written_stale = true;
+                self.open = true;
+                self.view = View::TrackersFromClosed;
             }
-        } else {
-            // An open Lookup keeps what it shows under Trackers, also a found note. A closed one
-            // reads the notes again as it opens.
-            self.written_stale |= !self.open;
-            self.trackers_closes = !self.open;
-            self.open = true;
-            self.trackers_shown = true;
-            self.trackers_from_top = true;
-            self.transition(Transition::View);
+            (Place::Panel | Place::Tile, View::Lookup) => self.view = View::TrackersOverLookup,
         }
+        self.focus_search = SearchFocus::Keep;
+        self.transition(Transition::View);
     }
 
     /// Lookup's one transition out of a view or a campaign: it ends what the old one held for
@@ -4818,6 +4845,28 @@ impl Lookup {
             Transition::View => self.held.card_closed(),
             Transition::Campaign(campaign) => {
                 self.held.campaign_changed(campaign);
+                if self.scope.is_some() {
+                    // The old index and search worker can still have hits while the next
+                    // campaign loads. Retire both along with the session and event snapshot.
+                    self.index = None;
+                    self.error = None;
+                    self.waiting_for = None;
+                    self.matches = None;
+                    self.query.clear();
+                    self.trail = Trail::default();
+                    self.current = None;
+                    self.reading_written = None;
+                    self.written = Default::default();
+                    self.written_at.clear();
+                    self.written_stale = true;
+                    self.selected = None;
+                    self.highlight = None;
+                    self.typed_shown = false;
+                    self.create_error = None;
+                    self.open_written = None;
+                    self.open_in_library = None;
+                    self.open_world_repair = None;
+                }
                 // A copied note in the new campaign can have the same id. Its reader must
                 // start without the previous campaign's forms.
                 self.reader = Reader::keep_log_lines(std::mem::take(&mut self.reader));
@@ -4833,17 +4882,26 @@ impl Lookup {
     }
 
     pub fn on_trackers(&self) -> bool {
-        self.drawn() && self.trackers_shown
+        self.drawn() && self.tracker_view()
+    }
+
+    /// Arrange previews the selected view while neither live host is drawn.
+    pub fn tracker_view(&self) -> bool {
+        self.view != View::Lookup
     }
 
     /// The DM opened something in Lookup, so the panel shows it.
     fn leave_trackers(&mut self) {
-        self.trackers_shown = false;
-        self.trackers_closes = false;
+        self.view = View::Lookup;
     }
 
     pub fn close(&mut self) {
         self.cancel_pending_navigation();
+        self.focus_search = SearchFocus::Keep;
+        self.typed_shown = false;
+        if self.place() != Place::Tile {
+            self.leave_trackers();
+        }
         self.open = false;
     }
 
@@ -4856,6 +4914,8 @@ impl Lookup {
     /// Back from Trackers to what Lookup held.
     pub fn back_from_trackers(&mut self) {
         self.leave_trackers();
+        self.focus_search = SearchFocus::Selected;
+        self.typed_shown = false;
     }
 
     /// Words typed in the search field over Trackers: a new search, which leaves Trackers for
@@ -4869,11 +4929,6 @@ impl Lookup {
         // Lookup's own field takes the place of Trackers' as the DM types: it takes the keyboard
         // with the caret after the words, so the next key goes on in it.
         self.focus_search = SearchFocus::End;
-    }
-
-    /// Trackers just came into view: it shows from its top, once.
-    pub fn take_trackers_from_top(&mut self) -> bool {
-        std::mem::take(&mut self.trackers_from_top)
     }
 
     /// Recover the card without opening Lookup over the page the DM left.
@@ -5035,7 +5090,7 @@ impl Lookup {
         self.leave_trackers();
         self.set_query(words);
         self.focus_search = SearchFocus::Selected;
-        self.results_open = true;
+        self.open_results();
     }
 
     /// Follow a tracker to its rule, even if this rule is already under Trackers.
@@ -5044,7 +5099,10 @@ impl Lookup {
             return;
         };
         self.open_position(at);
-        self.trail.leave(Some(Shown::Tracker(note, key.clone())));
+        self.trail.leave(Some(Visit {
+            shown: Shown::Tracker(note, key.clone()),
+            selected: None,
+        }));
         self.tracker_focus = Some((note, key));
     }
 
@@ -5111,18 +5169,14 @@ impl Lookup {
         }
     }
 
-    /// Where a place on the trail lands now: an entry by its id, a found note by its place and
-    /// title, the card while its NPC is held. None when it is gone.
+    /// Entries follow their files, sessions and events their ids, and a card its held NPC.
+    /// A missing destination drops out of history.
     fn landing_of(&self, place: &Shown) -> Option<Landing> {
         match place {
             // Trackers is an overlay, never an entry in the reader or in Recent.
             Shown::Tracker(..) => None,
-            Shown::Entry(id) => self.index.as_ref()?.position(*id).map(Landing::Entry),
-            Shown::Written(place, title) => self
-                .written_at
-                .get(&(place.clone(), title.clone()))
-                .copied()
-                .map(Landing::Written),
+            Shown::Entry(file) => file.position_in(self.index.as_ref()?).map(Landing::Entry),
+            Shown::Written(place) => self.written_at.get(place).copied().map(Landing::Written),
             Shown::Card => self.held.is_held().then_some(Landing::Card),
         }
     }
@@ -5135,7 +5189,8 @@ impl Lookup {
     pub fn recent(&self) -> Vec<RecentRow> {
         let here = self.shown();
         let mut found: Vec<RecentRow> = Vec::new();
-        for place in self.trail.ahead(Step::Back).take(RECENT_LOOKS) {
+        for visit in self.trail.ahead(Step::Back).take(RECENT_LOOKS) {
+            let place = &visit.shown;
             if found.len() == RECENT_SHOWN {
                 break;
             }
@@ -5177,8 +5232,14 @@ impl Lookup {
     /// empty reader, the entry Back would open is that step itself, so Back goes on to the one
     /// before it.
     pub fn open_recent(&mut self, recent: &Recent) {
-        if self.shown().is_none() && self.trail.peek(Step::Back) == Some(&recent.0) {
+        if self.shown().is_none()
+            && self.trail.peek(Step::Back).map(|visit| &visit.shown) == Some(&recent.0)
+        {
             self.step(Step::Back);
+            // Unlike Back, a click in Recent leaves its search field empty.
+            self.query.clear();
+            self.selected = None;
+            self.results_open = false;
             return;
         }
         if let Some(landing) = self.landing_of(&recent.0) {
@@ -5190,34 +5251,48 @@ impl Lookup {
     /// With nothing that way, nothing changes, so a stray press keeps a written note open.
     fn step(&mut self, step: Step) {
         // Beside Trackers, Back returns to the entry that Lookup held.
-        if self.trackers_shown {
+        if self.on_trackers() {
             if step == Step::Back && self.holds_something() {
-                self.leave_trackers();
+                self.back_from_trackers();
             }
             return;
         }
-        match self.trail.peek(step) {
+        match self.trail.peek(step).map(|visit| &visit.shown) {
             // The rule stays under Trackers, as on Ctrl+T. Consume just the
             // overlay step, so Forward never lists the same rule twice.
             Some(Shown::Tracker(note, key)) => {
                 self.tracker_focus = Some((*note, key.clone()));
                 let _ = self.trail.go(step, None, |_| Some(()));
-                self.trackers_shown = true;
+                self.view = View::TrackersOverLookup;
                 return;
             }
             None => return,
             _ => {}
         }
         // What is on screen takes the step's place, so the other way returns to it.
-        let here = self.shown();
+        let here = self.visit();
         let mut trail = std::mem::take(&mut self.trail);
-        let landed = trail.go(step, here, |place| self.landing_of(place));
+        let landed = trail.go(step, here, |visit| self.landing_of(&visit.shown));
         self.trail = trail;
-        if let Some((_, landing)) = landed {
+        if let Some((visit, landing)) = landed {
             self.typed_shown = false;
             self.land(landing);
-            self.results_open = false;
+            self.matches = None;
+            self.selected = visit.selected;
+            self.results_open = self.selected.as_ref().is_some_and(|row| row.open);
+            let query = self
+                .selected
+                .as_ref()
+                .map_or_else(String::new, |row| row.query.clone());
+            self.show_query_without_opening(&query);
         }
+    }
+
+    fn visit(&self) -> Option<Visit> {
+        Some(Visit {
+            shown: self.shown()?,
+            selected: self.selected.clone(),
+        })
     }
 
     /// What is on screen, by a lasting identity, for Back's trail.
@@ -5227,8 +5302,8 @@ impl Lookup {
             Showing::Written(at) => self
                 .written
                 .get(at)
-                .map(|note| Shown::Written(note.place.clone(), note.title.clone())),
-            Showing::Entry(_) => self.current_id().map(Shown::Entry),
+                .map(|note| Shown::Written(note.place.clone())),
+            Showing::Entry(_) => self.current_file().map(Shown::Entry),
             Showing::Choice | Showing::Nothing => None,
         }
     }
@@ -5236,6 +5311,8 @@ impl Lookup {
     /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
         self.cancel_pending_navigation();
+        self.selected = None;
+        self.highlight = None;
         // Back or another explicit choice wins over a pending search.
         if let Some(job) = &mut self.query.pending {
             job.open_best = false;
@@ -5279,17 +5356,20 @@ impl Lookup {
             Landing::Entry(position) => self
                 .index
                 .as_ref()
-                .and_then(|index| index.items.get(*position))
-                .map(|item| Shown::Entry(item.entry.id)),
+                .and_then(|index| index.entry_file(*position))
+                .map(Shown::Entry),
             Landing::Written(at) => self
                 .written
                 .get(*at)
-                .map(|note| Shown::Written(note.place.clone(), note.title.clone())),
+                .map(|note| Shown::Written(note.place.clone())),
             Landing::Card => Some(Shown::Card),
         };
         let changed = here != next;
         if changed {
-            self.trail.leave(here);
+            self.trail.leave(here.map(|shown| Visit {
+                shown,
+                selected: self.selected.clone(),
+            }));
         }
         self.land(landing);
         changed
@@ -5353,7 +5433,7 @@ impl Lookup {
 
     /// An entry or a found note, which Trackers keeps while it is in view.
     fn holds_something(&self) -> bool {
-        self.current.is_some() || self.reading_written.is_some()
+        self.showing() != Showing::Nothing || !self.query.is_empty()
     }
 }
 
@@ -5639,8 +5719,9 @@ mod tests {
             Some(tonight.clone()),
             "Forward returns to the found note"
         );
-        // The notes are read again in another order: the trail finds its note by identity.
+        // A changed title and order still leave the same session on the trail.
         let mut reordered = notes();
+        reordered[0].title = "Last night".into();
         reordered.reverse();
         lookup.navigate(4);
         lookup.set_written(reordered);
@@ -5691,7 +5772,10 @@ mod tests {
         let index = lookup.index.clone().unwrap();
         lookup.open_result(&index, 5);
         assert_eq!(lookup.showing(), Showing::Entry(5));
-        assert_eq!(lookup.trail.peek(Step::Back), Some(&Shown::Card));
+        assert_eq!(
+            lookup.trail.peek(Step::Back).map(|visit| &visit.shown),
+            Some(&Shown::Card)
+        );
         // A card no longer held cannot be shown: Back drops it and stays.
         lookup.held.end(HeldEnd::Discarded);
         lookup.step(Step::Back);
@@ -5846,6 +5930,22 @@ mod tests {
             Showing::Written(0),
             "Back returns to C, where the new search started"
         );
+        // Returning to D restores its search. Ctrl+K exposes the list, so Back
+        // from a link must restore that open list as well as its selected row.
+        lookup.step(Step::Forward);
+        assert_eq!(lookup.query(), "veldrin tower");
+        lookup.refresh_matches();
+        assert_eq!(lookup.highlighted(), Some(0));
+        assert!(!lookup.results_shown());
+        lookup.take_keyboard();
+        assert!(lookup.results_shown());
+        lookup.open_position(a);
+        lookup.step(Step::Back);
+        lookup.refresh_matches();
+        assert_eq!(lookup.query(), "veldrin tower");
+        assert!(lookup.results_shown());
+        assert!(lookup.result_row(0).unwrap().selected);
+        assert_eq!(lookup.showing(), Showing::Written(1));
     }
 
     #[test]
@@ -5957,9 +6057,9 @@ mod tests {
         // Words typed in Trackers' field are the same search.
         lookup.open_words("docket");
         lookup.toggle_trackers();
-        assert!(lookup.trackers_shown);
+        assert!(lookup.on_trackers());
         lookup.search_from_trackers(MISSING);
-        assert!(!lookup.trackers_shown && lookup.results_open);
+        assert!(!lookup.on_trackers() && lookup.results_open);
         assert_eq!(lookup.query(), MISSING);
         assert_eq!(
             lookup.current, None,

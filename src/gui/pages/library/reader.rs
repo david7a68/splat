@@ -339,6 +339,7 @@ fn file_line(view: &ReaderView) -> AnyElement {
 fn save_row(
     view: &ReaderView,
     width: f32,
+    owns_key: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
@@ -351,7 +352,7 @@ fn save_row(
     let (icon, word, color) = &row.word;
     let save = kit::Button::primary_when(row.primary, "library-save", "Save")
         .density(Density::Read)
-        .key("Ctrl+S")
+        .key_when("Ctrl+S", owns_key)
         .blocked(row.save_blocked.clone())
         .on_click(kit::clicked(cx, |root| {
             let app = &mut root.app;
@@ -497,7 +498,7 @@ fn entry(
         .flex_none()
         .child(toolbar(root, &view, window, cx))
         .child(file_line(&view));
-    if let Some(row) = save_row(&view, width, window, cx) {
+    if let Some(row) = save_row(&view, width, root.pages.save.on_page(), window, cx) {
         head = head.child(row);
         if view.repair_near_save
             && let Some(reason) = view.notices.first()

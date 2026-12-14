@@ -299,6 +299,8 @@ pub(crate) fn editor_of(
 
 /// A tile's one note source now, by the file its target names ([`source`]).
 enum Source {
+    /// The live session's checked words in Arrange while Prep has another note open.
+    Played { session: Uuid, snapshot: Snapshot },
     /// The note's one draft: the Sessions draft when the file is the note open there (this
     /// session's note, or the same file by its path), World's draft for a world note of the DM's.
     Draft {
@@ -324,6 +326,10 @@ impl Source {
     /// The note and the revision of its words.
     fn of(&self) -> Option<(NoteId, Revision)> {
         match self {
+            Self::Played { session, snapshot } => Some((
+                NoteId::Draft(NoteDraft::Session(*session)),
+                Revision::Draft(snapshot.revision),
+            )),
             Self::Draft {
                 draft, snapshot, ..
             } => Some((NoteId::Draft(*draft), Revision::Draft(snapshot.revision))),
@@ -336,6 +342,7 @@ impl Source {
 
     fn choices(&self) -> Option<Rc<Choices>> {
         let choices = match self {
+            Self::Played { snapshot, .. } => Choices::of(&snapshot.headings()),
             Self::Draft { headings, .. } => Choices::of(headings),
             Self::Read { index, at, .. } => {
                 Choices::of(&crate::sessions::headings(&index.items[*at].entry.body))
@@ -374,6 +381,19 @@ enum Stop {
 /// of paths, the session notes' map of ids, the draft's headings.
 fn source(root: &mut SplatRoot, target: &Target) -> Source {
     match target {
+        Target::ThisSession if root.pages.screen.mode.last().arranging() => {
+            // Opening the live editor here would also change Prep's selection and end its Undo.
+            let Some(session) = root.app.sessions.gv_explicit_play() else {
+                return Source::Stop(Stop::NoNote);
+            };
+            if root.app.sessions.gv_selected() == Some(session) {
+                return session_source(root, session, None);
+            }
+            match root.app.sessions.gv_played_snapshot(session) {
+                Some(snapshot) => Source::Played { session, snapshot },
+                None => Source::Stop(not_opened(root, session)),
+            }
+        }
         Target::ThisSession => match root.app.sessions.gv_open_played() {
             Some(session) => session_source(root, session, None),
             None => match root.app.sessions.played_session() {
@@ -667,6 +687,11 @@ fn read_text(
 
 /// What the tile's body shows now: one state, moved only by [`body_state`].
 enum BodyState {
+    /// Show the section's words without opening an editor.
+    Preview {
+        snapshot: Snapshot,
+        range: std::ops::Range<usize>,
+    },
     /// Two sections have the same name. Open the whole note through its owner.
     Repeated {
         draft: Option<NoteDraft>,
@@ -744,6 +769,16 @@ fn body_state(
     }
     let (draft, snapshot, name, found) = match source {
         Source::Stop(stop) => return BodyState::Stop(stop),
+        Source::Played { session, snapshot } => {
+            let found = draft_found(
+                root,
+                key,
+                &section.heading,
+                (NoteDraft::Session(session), &snapshot, &snapshot.headings()),
+                cx,
+            );
+            return read_only(found, None, |range| BodyState::Preview { snapshot, range });
+        }
         Source::Read {
             id,
             name,
@@ -837,26 +872,28 @@ fn read_state(
         || resolve(body, &crate::sessions::headings(body), &section.heading),
         cx,
     );
+    read_only(found, Some(name.clone()), |range| BodyState::Read {
+        text: read_text(root, key, id, index, at, cx),
+        file: crate::lookup::NoteFile::of(&index.items[at].entry),
+        name,
+        range,
+    })
+}
+
+fn read_only(
+    found: Resolved,
+    name: Option<String>,
+    read: impl FnOnce(std::ops::Range<usize>) -> BodyState,
+) -> BodyState {
     match found {
-        Resolved::Repeated => BodyState::Repeated {
-            draft: None,
-            name: Some(name),
-        },
-        Resolved::Words(range) => BodyState::Read {
-            text: read_text(root, key, id, index, at, cx),
-            file: crate::lookup::NoteFile::of(&index.items[at].entry),
-            name,
-            range,
-        },
+        Resolved::Repeated => BodyState::Repeated { draft: None, name },
+        Resolved::Words(range) => read(range),
         Resolved::Missing { .. } => BodyState::Missing {
             draft: None,
             add: false,
-            name: Some(name),
+            name,
         },
-        Resolved::Empty { .. } => BodyState::Empty {
-            draft: None,
-            name: Some(name),
-        },
+        Resolved::Empty { .. } => BodyState::Empty { draft: None, name },
     }
 }
 
@@ -931,6 +968,9 @@ pub(super) fn current_scene(
             });
         }
     };
+    if room.arranging {
+        return View::body(Body::Content(room.preview(&section.words[section.body])));
+    }
     // A new session can start with the same template. Its rolls and folds are its own.
     let id = element(&room.key, &format!("scene-{}", section.scene.session));
     let text = reader(
@@ -959,7 +999,7 @@ pub(super) fn view(
 ) -> View {
     let state = body_state(root, &room.key, section, window, cx);
     // The editor is drawn only while the state is `Editing`: a keyboard it had goes to the tile.
-    if !matches!(state, BodyState::Editing { .. }) {
+    if !room.arranging && !matches!(state, BodyState::Editing { .. }) {
         keyboard_to_tile(root, &room.key, window, cx);
     }
     let named = |name: Option<String>, window: &mut Window| named(name, room, window);
@@ -970,7 +1010,7 @@ pub(super) fn view(
         BodyState::Repeated { draft, .. }
         | BodyState::Missing { draft, .. }
         | BodyState::Empty { draft, .. } => *draft,
-        BodyState::Stop(_) | BodyState::Read { .. } => None,
+        BodyState::Stop(_) | BodyState::Read { .. } | BodyState::Preview { .. } => None,
     };
     let mut view = match state {
         BodyState::Stop(stop) => stopped(root, &room.key, stop, cx),
@@ -1053,6 +1093,28 @@ pub(super) fn view(
                 },
             }
         }
+        BodyState::Preview { snapshot, range } => {
+            return View::body(Body::Content(room.preview(&snapshot.words[range])));
+        }
+        BodyState::Read { text, range, .. } if room.arranging => {
+            return View::body(Body::Content(room.preview(&text[range])));
+        }
+        BodyState::Editing {
+            draft,
+            snapshot,
+            heading,
+            ..
+        } if room.arranging => {
+            // Use the draft's cached section bounds. No editor, focus, history or
+            // composition is attached to the preview.
+            let words = draft.words(root).and_then(|(_, headings)| {
+                match draft_found(root, &room.key, &heading, (draft, &snapshot, &headings), cx) {
+                    Resolved::Words(range) => Some(&snapshot.words[range]),
+                    _ => None,
+                }
+            });
+            return View::body(Body::Content(room.preview(words.unwrap_or_default())));
+        }
         BodyState::Read {
             file,
             name,
@@ -1080,7 +1142,8 @@ pub(super) fn view(
             heading,
         } => editing(root, room, (draft, snapshot, name, heading), window, cx),
     };
-    if let Some(NoteDraft::Session(session)) = draft
+    if !room.arranging
+        && let Some(NoteDraft::Session(session)) = draft
         && root.app.sessions.gv_conflict()
         && let Some(note) = root.app.sessions.gv_note_of(session)
     {
@@ -1688,7 +1751,7 @@ fn offered(root: &mut SplatRoot, target: Target) -> NoteHeadings {
             name: Some(name), ..
         }
         | Source::Read { name, .. } => format!("Finds “{name}”.").into(),
-        Source::Draft { name: None, .. } => "This session’s note.".into(),
+        Source::Draft { name: None, .. } | Source::Played { .. } => "This session’s note.".into(),
         Source::Stop(Stop::WorldConflict(name)) => format!("Finds “{name}”.").into(),
         Source::Stop(Stop::NoFile(_)) => "No note at this path.".into(),
         Source::Stop(Stop::Unreadable(error)) => error.clone().into(),

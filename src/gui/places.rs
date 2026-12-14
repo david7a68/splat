@@ -104,8 +104,8 @@ pub(crate) fn history(
                 })
             };
             let button = kit::IconButton::new(id, icon, name)
-                .hint(if available { hint } else { empty })
-                .disabled(!available)
+                .hint(hint)
+                .blocked((!available).then_some(empty))
                 .on_click(go(None));
             let trigger = kit::v_flex().child(button);
             if !available {

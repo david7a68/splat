@@ -279,7 +279,7 @@ impl Section {
         }
     }
 
-    /// The one muted line that stands for the tile where its view is not built (Arrange mode):
+    /// The settings in the Arrange title hint:
     /// `This session · NPCs`, or `Gate Mechanics · Forced trips`: the note, then the heading.
     pub fn summary(&self) -> String {
         let heading = self.heading.trim();
@@ -431,10 +431,7 @@ impl Kind {
         }
     }
 
-    /// The line a tile shows under its title in Arrange mode, in place of its content: what
-    /// its settings say, in one line (a section tile: `This session · NPCs`), from the tile's
-    /// data (the kind's own view is not built in Arrange). `None` when the title says it all
-    /// (`Party`): its stand-in is its title line only. It never repeats the title.
+    /// The Arrange title hint when the settings say more than the title alone.
     pub fn summary(&self) -> Option<String> {
         match self {
             Self::Party

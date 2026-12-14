@@ -457,6 +457,19 @@ pub struct ArrivalSummary {
 pub(crate) type ArrivalWords = BTreeMap<Uuid, (crate::difficulty::Difficulty, u64)>;
 /// Each carried player's place in the roster, and HP and temporary HP from their sheet.
 type SheetValues = Vec<(usize, Option<i64>, i64)>;
+/// A fresh Setup can follow a change of session only while the player
+/// still has the values that Splat assigned. A saved Setup owns its HP.
+struct SetupHp {
+    index: usize,
+    sheet: (Option<i64>, i64),
+    assigned: (Option<i64>, i64, Option<i64>),
+}
+
+impl SetupHp {
+    fn values(p: &Participant) -> (Option<i64>, i64, Option<i64>) {
+        (p.hp(), p.temporary_hp, p.max_hp)
+    }
+}
 /// HP that came from the last fight, not from the sheets.
 pub struct CarriedHp {
     saved: bool,
@@ -532,7 +545,7 @@ pub struct Run {
     /// What put the current words in Amount.
     pub amount_source: rolling::AmountSource,
     /// An attack's damage that Amount did not take because the total was below the target's
-    /// AC (`rolling::HitOffer`): the dock offers it, `If it hits: 10`. Only
+    /// AC (`rolling::HitOffer`): the dock offers it, `10 damage if it hits`. Only
     /// `Run::move_offer` changes it.
     pub hit_offer: Option<rolling::HitOffer>,
     /// The row the keyboard reached with Ctrl+Up or Ctrl+Down, without selecting it: Space,
@@ -631,6 +644,7 @@ pub struct Run {
     pub tie_choice: Option<(String, String, crate::design::outcome::ChoiceWords)>,
     /// Never saved.
     pub carried: Option<CarriedHp>,
+    automatic_hp: Vec<SetupHp>,
     pub rest_order: u64,
     /// The armed action, until it is stopped or the turn ends. Never saved.
     pub armed: Option<rolling::Armed>,
@@ -678,7 +692,7 @@ pub struct Run {
     /// Correct's `Tag` field takes focus on its next frame.
     pub focus_tag: bool,
     pub roster_height: f32,
-    pub sync_to_restore: Vec<String>,
+    pub stopping: Option<crate::combat_sync::StopSync>,
     /// Sync starts by itself for each linked player, and again after a connection comes back.
     pub keep_party_synced: bool,
     pub connected: bool,
@@ -829,6 +843,7 @@ const REST_STEP: &str = "full HP after long rest";
 const REST_LOG: &str = "Party HP is full after the long rest.";
 /// The Undo step that puts back the HP a Setup had before the rest.
 pub(crate) const SAVED_HP_STEP: &str = "use saved HP";
+const SESSION_HP_STEP: &str = "change starting HP";
 /// Where a long rest's saved-HP offer stands on a saved Setup (`Run::saved_hp`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SavedHp {
@@ -945,7 +960,7 @@ pub(crate) const UNDO_UNREAD: &str = "Splat could not read this run’s saved Un
 /// The result of `Use the saved HP`, until the next step.
 pub const SAVED_HP_USED: &str = "Party HP set to the saved values.";
 pub const CLOSE_BLOCKED: &str =
-    "Wait for pending sync changes, resolve conflicts, or stop sync for them before closing.";
+    "Wait for pending sync changes, resolve conflicts, or stop party sync before closing.";
 /// What the one party action does when pressed.
 pub enum PartySync {
     Start(Vec<usize>),
@@ -1383,6 +1398,7 @@ impl Run {
             arrival_reasons: None,
             tie_choice: None,
             carried: None,
+            automatic_hp: Vec::new(),
             rest_order: 0,
             armed: None,
             badges: BTreeMap::new(),
@@ -1410,7 +1426,7 @@ impl Run {
             tag_fields: BTreeMap::new(),
             focus_tag: false,
             roster_height: 0.0,
-            sync_to_restore: Vec::new(),
+            stopping: None,
             keep_party_synced: false,
             connected: false,
             simulate_connection: false,
@@ -1508,6 +1524,78 @@ impl Run {
             outcome => outcome.words(&storage.path),
         }
     }
+    /// A row with explicit starting HP never enters this list, even if
+    /// that HP happens to equal the last fight's value.
+    pub(super) fn starting_hp(&mut self, rows: Vec<usize>, carry: Option<&Carry>) {
+        let mut sheets = Vec::new();
+        for index in rows {
+            let p = &mut self.state.participants[index];
+            let sheet = (p.hp(), p.temporary_hp);
+            if carry.is_some_and(|carry| p.carry_over(carry).is_some()) {
+                sheets.push((index, sheet.0, sheet.1));
+            }
+            self.automatic_hp.push(SetupHp {
+                index,
+                sheet,
+                assigned: SetupHp::values(p),
+            });
+        }
+        if let Some(carry) = carry {
+            self.note_carry(carry, sheets);
+        }
+    }
+
+    /// A change of session while preparing a fresh fight is a single
+    /// reversible step. Never write over a correction or a sheet update.
+    pub fn switch_setup_session(&mut self, carry: Option<&Carry>) {
+        if self.state.phase != Phase::Setup
+            || self.automatic_hp.is_empty()
+            || self.keep_party_synced
+        {
+            return;
+        }
+        let mut commands = Vec::new();
+        let mut sheets = Vec::new();
+        self.automatic_hp.retain(|row| {
+            let i = row.index;
+            let p = &self.state.participants[i];
+            SetupHp::values(p) == row.assigned && !self.syncs.contains_key(&i)
+        });
+        for row in &self.automatic_hp {
+            let i = row.index;
+            let mut next = self.state.participants[i].clone();
+            next.set_hp(row.sheet.0);
+            next.temporary_hp = row.sheet.1;
+            if carry.is_some_and(|carry| next.carry_over(carry).is_some()) {
+                sheets.push((i, row.sheet.0, row.sheet.1));
+            }
+            if SetupHp::values(&next) != row.assigned {
+                commands.push(Command::Health(i, next.hp(), next.max_hp));
+                commands.push(Command::TempHp(i, next.temporary_hp));
+            }
+        }
+        if !commands.is_empty() {
+            if let Err(error) = self.hp_step(
+                commands,
+                SESSION_HP_STEP,
+                "Starting HP changed with the session.",
+            ) {
+                self.error = Some(error);
+                return;
+            }
+            for row in &mut self.automatic_hp {
+                row.assigned = SetupHp::values(&self.state.participants[row.index]);
+            }
+        }
+        self.carried = carry.map(|carry| CarriedHp {
+            saved: false,
+            from: carry.from.clone(),
+            sheets,
+            missing: carry.missing.clone(),
+            used_at: None,
+        });
+    }
+
     /// HP came from the last fight, not from the sheets, and the log says so.
     pub fn note_carry(&mut self, carry: &Carry, sheets: SheetValues) {
         self.rest_order = carry.rest_order;
@@ -1787,20 +1875,25 @@ impl Run {
             commands.push(Command::Health(*index, *hp, p.max_hp));
             commands.push(Command::TempHp(*index, *temp));
         }
-        let start = self.state.log.len();
-        self.apply(Command::FromSheets(commands))?;
-        // One summary names the step before each hero's line. Undo takes the whole state back,
-        // so the summary goes with it, like the long rest's own line.
-        self.state.log.insert(start, SAVED_HP_USED.into());
-        if let Some(step) = self.history.last_mut() {
-            step.label = SAVED_HP_STEP.into();
-            step.target = None;
-        }
+        self.hp_step(commands, SAVED_HP_STEP, SAVED_HP_USED)?;
         let len = self.history.len();
         if let Some(carried) = &mut self.carried {
             carried.used_at = Some(len);
         }
-        self.state.last_change = Some(SAVED_HP_STEP.into());
+        Ok(())
+    }
+
+    fn hp_step(&mut self, commands: Vec<Command>, name: &str, summary: &str) -> Result<(), String> {
+        let start = self.state.log.len();
+        self.apply(Command::FromSheets(commands))?;
+        // One summary names the step before each hero's line. Undo takes the whole state back,
+        // so the summary goes with it, like the long rest's own line.
+        self.state.log.insert(start, summary.into());
+        if let Some(step) = self.history.last_mut() {
+            step.label = name.into();
+            step.target = None;
+        }
+        self.state.last_change = Some(name.into());
         Ok(())
     }
     /// The carried values that still differ from the sheets, as one step back to the sheets.
@@ -3658,9 +3751,6 @@ impl Run {
         {
             self.effect_open = None;
         }
-        if self.selected >= count {
-            self.selected = self.current().unwrap_or(0);
-        }
         self.syncs.retain(|index, _| *index < count);
         self.sync_shadows.retain(|index, _| *index < count);
         self.setup_inputs.retain(|index, _| *index < count);
@@ -4064,8 +4154,10 @@ impl Run {
         if self.sync_word(index) != Some(SyncState::Conflict) {
             return None;
         }
-        self.select(index);
+        // Ending an armed save returns to the caster. Select the player
+        // whose conflict was requested after that move.
         self.disarm();
+        self.select(index);
         self.amount.clear();
         self.saves.clear();
         self.reroll = None;
@@ -4107,12 +4199,12 @@ impl Run {
     }
     /// The names of characters with sync changes not yet confirmed.
     pub fn pending_sync_names(&self) -> Vec<String> {
-        self.sync_names(crate::combat_sync::CombatSync::pending_changes)
+        self.sync_names(crate::combat_sync::CombatSync::pending_work)
     }
     pub fn pending_sync(&self) -> bool {
         self.syncs
             .values()
-            .any(crate::combat_sync::CombatSync::pending_changes)
+            .any(crate::combat_sync::CombatSync::pending_work)
     }
     /// How many participants have a conflict to settle.
     pub fn conflict_count(&self) -> usize {
@@ -4151,55 +4243,18 @@ impl Run {
     pub fn path(&self) -> Option<&Path> {
         self.storage.as_ref().map(|storage| storage.path.as_path())
     }
-    /// Participants with sync on, to restore after a restart. Sync reads first.
-    pub fn synced_keys(&self) -> Vec<String> {
-        self.syncs
-            .iter()
-            .filter(|(_, sync)| sync.enabled)
-            .filter_map(|(index, _)| self.state.participants.get(*index))
-            .map(|p| p.key.clone())
-            .chain(self.sync_to_restore.iter().cloned())
-            .collect()
-    }
-    /// The session comes back after the run does, and sync without one stops itself,
-    /// so these wait for the connection.
-    pub fn restore_sync(&mut self, keys: &[String]) {
-        self.sync_to_restore = keys.to_vec();
-    }
     /// The encounter asks for the party to stay synced, or the DM asked for it in this run.
     pub fn keep_party_synced(&mut self) {
         self.keep_party_synced = true;
         self.changed();
     }
     /// A linked player with no sync starts one, and one the lost connection stopped starts
-    /// again. A sync the DM stopped for one player stays stopped. Each first read asks before it
-    /// replaces a value the DM changed.
+    /// again. Each first read asks before it replaces a value the DM changed.
     pub fn start_party_sync(&mut self, linked: Option<&str>) {
         for index in self.linked_participants() {
             let in_campaign = remote_identity(&self.state.participants[index])
                 .is_some_and(|(campaign, _)| linked == Some(campaign.as_str()));
             if in_campaign && self.syncs.get(&index).is_none_or(|s| s.session_lost()) {
-                self.syncs.entry(index).or_default().start();
-            }
-        }
-    }
-    /// Players whose sync the DM stopped. A reopened run must not start these again.
-    pub fn stopped_players(&self) -> Vec<String> {
-        self.stopped_players_in(&self.state)
-    }
-    /// The players whose sync the DM stopped, as `state` holds them.
-    fn stopped_players_in(&self, state: &State) -> Vec<String> {
-        self.syncs
-            .iter()
-            .filter(|(_, sync)| !sync.enabled && !sync.session_lost() && sync.error.is_none())
-            .filter_map(|(index, _)| state.participants.get(*index))
-            .map(|p| p.key.clone())
-            .collect()
-    }
-    pub fn resume_restored_sync(&mut self) {
-        let keys = std::mem::take(&mut self.sync_to_restore);
-        for index in self.linked_participants() {
-            if keys.contains(&self.state.participants[index].key) {
                 self.syncs.entry(index).or_default().start();
             }
         }
@@ -4515,14 +4570,15 @@ impl Run {
                 .values_mut()
                 .for_each(crate::combat_sync::CombatSync::session_ended);
         }
-        if self.connected && !self.sync_to_restore.is_empty() {
-            self.resume_restored_sync();
+        if self.stopping.is_some() {
+            return;
         }
-        if matches!(self.state.phase, Phase::Ended { .. }) {
-            // What the run recorded is its result. A later change to a sheet is not part of it.
-            // A sync with work to finish stays until it is done.
+        let ended = self.ended();
+        if ended {
+            // Keep a failed request with its character until dismissed. Its
+            // presence alone must not start another read or hold the run open.
             self.syncs
-                .retain(|_, sync| !sync.enabled || sync.pending_changes());
+                .retain(|_, sync| !sync.enabled || sync.pending_work() || sync.failed_action());
         } else if self.connected && self.keep_party_synced {
             self.start_party_sync(linked);
         }
@@ -4536,6 +4592,9 @@ impl Run {
         let mut from_panel = Vec::new();
         let mut choice_indices = Vec::new();
         for (index, sync) in &mut self.syncs {
+            if ended && sync.enabled && !sync.pending_work() {
+                continue;
+            }
             if sync.updated {
                 self.notice = None;
             }
@@ -5351,7 +5410,7 @@ impl Run {
             state: state.clone(),
             setup_details: self.setup_details.clone(),
             keep_party_synced: self.keep_party_synced,
-            stopped_players: self.stopped_players_in(state),
+            stopped_players: Vec::new(),
             spent_inspiration: self.spent_inspiration.clone(),
             undo: Some(undo::save(steps, state, UNDO_FILE_BYTES)?),
         })
@@ -5543,7 +5602,7 @@ impl Run {
         // not trap the run.
         self.syncs
             .values()
-            .any(|sync| sync.unconfirmed() && !sync.stranded())
+            .any(crate::combat_sync::CombatSync::blocks_close)
             .then_some(CLOSE_BLOCKED)
     }
     /// What `Sync party` does now. A running sync is never restarted: starting one drops
@@ -5551,7 +5610,26 @@ impl Run {
     pub fn party_sync_plan(&self) -> PartySync {
         let linked = self.linked_participants();
         let on = |i: &usize| self.syncs.get(i).is_some_and(|s| s.enabled);
+        // Disconnection, one failed sheet or a completed sheet at the end
+        // of the fight must never hide the stop control for the others.
+        if self.keep_party_synced || self.ended() {
+            return PartySync::Stop(
+                linked
+                    .into_iter()
+                    .filter(|i| {
+                        self.syncs
+                            .get(i)
+                            .is_some_and(|s| s.enabled || s.session_lost())
+                    })
+                    .collect(),
+            );
+        }
         let off: Vec<usize> = linked.iter().copied().filter(|i| !on(i)).collect();
+        // With the whole party off, Sync party retries every sheet. A read
+        // error from the last session cannot leave one player behind.
+        if off.len() == linked.len() {
+            return PartySync::Start(off);
+        }
         // A sync that stopped itself has said why. It is not started again by this action
         // while others run, or it would stop again at once.
         let startable: Vec<usize> = off
@@ -5565,10 +5643,8 @@ impl Run {
             .collect();
         if !startable.is_empty() {
             PartySync::Start(startable)
-        } else if linked.iter().any(&on) {
-            PartySync::Stop(linked.into_iter().filter(|i| on(i)).collect())
         } else {
-            PartySync::Start(off)
+            PartySync::Stop(linked.into_iter().filter(|i| on(i)).collect())
         }
     }
     /// A saved run with its Undo steps, to go on with it.
@@ -5623,14 +5699,6 @@ impl Run {
         } else {
             Panel::Reference
         };
-        let syncs = saved
-            .state
-            .participants
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| saved.stopped_players.contains(&p.key))
-            .map(|(index, _)| (index, crate::combat_sync::CombatSync::default()))
-            .collect();
         let run = Self {
             source: saved.source,
             recovery: saved.recovery,
@@ -5649,7 +5717,6 @@ impl Run {
             )),
             dirty: false,
             rest_order: saved.rest_order,
-            syncs,
             panel,
             focus_amount: true,
             keep_party_synced: saved.keep_party_synced,
@@ -5828,13 +5895,18 @@ impl Run {
         if !self.keep_party_synced {
             return Vec::new();
         }
+        self.unsent_players().map(|(_, p)| p.name.clone()).collect()
+    }
+
+    fn unsent_players(&self) -> impl Iterator<Item = (usize, &Participant)> {
         self.state
             .participants
             .iter()
-            .filter(|p| remote_identity(p).is_some())
+            .enumerate()
+            .filter(|(_, p)| remote_identity(p).is_some())
             // As a first read would judge it. Before any match, a difference from the start
             // is the DM's.
-            .filter(|p| match &p.started {
+            .filter(|(_, p)| match &p.started {
                 Some(started) if p.combat_values.is_empty() => {
                     !shadow_differences(&SheetShadow::of(p), started).is_empty()
                 }
@@ -5843,8 +5915,6 @@ impl Run {
                         && !groups_that_differ(p, &p.combat_values, p.max_hp).is_empty()
                 }
             })
-            .map(|p| p.name.clone())
-            .collect()
     }
 }
 
@@ -8681,7 +8751,44 @@ mod tests {
             assert_eq!(run.close_block(), Some(CLOSE_BLOCKED), "{phase:?}");
             assert!(!run.close_run(), "{phase:?}");
             assert_eq!(run.error.as_deref(), Some(CLOSE_BLOCKED), "{phase:?}");
-            run.syncs.clear();
+            linked(&mut run, 0, "11");
+            let mut sync =
+                crate::combat_sync::CombatSync::simulated_state(SyncState::Matching, 11, 10, 1);
+            sync.open_rest(true);
+            sync.take_rest().unwrap();
+            run.syncs.insert(0, sync);
+            run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+            assert!(
+                run.pending_sync(),
+                "the reply still belongs to this {phase:?} run"
+            );
+            assert_eq!(run.close_block(), Some(CLOSE_BLOCKED), "{phase:?}");
+            run.toggle_party_sync();
+            let review = run
+                .stopping
+                .as_ref()
+                .expect("review the action before stopping");
+            assert!(review.queued[0].contains("long rest"));
+            run.answer_stop(true);
+            assert!(!run.pending_sync());
+            if run.ended() {
+                let mut sync =
+                    crate::combat_sync::CombatSync::simulated_state(SyncState::Matching, 11, 10, 1);
+                sync.open_rest(true);
+                sync.take_rest().unwrap();
+                run.syncs.insert(0, sync);
+                run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+                run.syncs.get_mut(&0).unwrap().simulate_lost_action();
+                run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+                assert!(
+                    run.syncs.get(&0).is_some_and(|s| s.failed_action()),
+                    "the ended fight keeps the failed rest"
+                );
+                assert_eq!(run.close_block(), None);
+                run.syncs.get_mut(&0).unwrap().end_action_notice();
+                run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+                assert!(!run.syncs.contains_key(&0), "the notice was dismissed");
+            }
             run.error = None;
             assert!(run.close_run(), "{phase:?}");
         }
@@ -8741,31 +8848,47 @@ mod tests {
         assert_eq!(run.syncs[&1].state(), SyncState::FirstRead);
         assert!(!run.syncs.contains_key(&2), "a creature has no sheet");
 
-        // The DM stopped one player. A later frame does not start it again.
-        run.syncs.get_mut(&1).unwrap().stop();
-        run.tick_sync(&ctx, session(), 1, Some(&campaign));
-        assert!(!run.syncs[&1].enabled);
-
-        // A lost connection comes back, and only what it stopped starts again.
+        // A lost connection comes back. Both linked sheets start with a fresh read.
         run.tick_sync(&ctx, None, 1, Some(&campaign));
-        assert!(run.syncs[&0].session_lost());
+        assert!(run.syncs[&0].session_lost() && run.syncs[&1].session_lost());
         run.tick_sync(&ctx, session(), 2, Some(&campaign));
         assert!(run.syncs[&0].enabled && !run.syncs[&0].session_lost());
-        assert!(!run.syncs[&1].enabled);
+        assert!(run.syncs[&1].enabled && !run.syncs[&1].session_lost());
 
-        // Stop for the whole party holds, as far as a later frame goes.
-        run.syncs.get_mut(&1).unwrap().start();
+        // A stop while disconnected still applies after reconnecting.
+        run.tick_sync(&ctx, None, 2, Some(&campaign));
         run.toggle_party_sync();
         assert!(!run.keeps_party_synced());
-        run.tick_sync(&ctx, session(), 2, Some(&campaign));
+        run.tick_sync(&ctx, session(), 3, Some(&campaign));
         assert!(!run.syncs[&0].enabled && !run.syncs[&1].enabled);
+        run.toggle_party_sync();
+        assert!(run.syncs[&0].enabled && run.syncs[&1].enabled);
+
+        // A failed read for one player must not turn a group restart into
+        // a restart for the other player only.
+        run.syncs.get_mut(&0).unwrap().error = Some("Could not read the sheet.".into());
+        run.toggle_party_sync();
+        assert!(!run.syncs[&0].enabled && !run.syncs[&1].enabled);
+        run.toggle_party_sync();
+        assert_eq!(run.syncs[&0].state(), SyncState::FirstRead);
+        assert_eq!(run.syncs[&1].state(), SyncState::FirstRead);
+
+        // Damage can precede even the first read. The run already owns it.
+        let player = &mut run.state.participants[0];
+        player.started = Some(SheetShadow::of(player));
+        let name = player.shown_name();
+        run.play(Command::Damage(0, 2));
+        run.toggle_party_sync();
+        assert_eq!(run.stopping.as_ref().unwrap().changes, [name]);
+        run.answer_stop(false);
+        assert!(run.keeps_party_synced());
     }
     fn test_session() -> Option<crate::auth::Session> {
         let hour = std::time::Duration::from_secs(3600);
         Some(crate::auth::Session::for_test(hour, hour))
     }
     #[test]
-    fn a_stop_for_one_player_lasts_after_the_run_reopens() {
+    fn a_saved_individual_stop_keeps_the_fight_off_until_sync_party() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = Uuid::new_v4();
         let mut first = run();
@@ -8778,14 +8901,24 @@ mod tests {
         first.keep_party_synced();
         let ctx = StateContext::new();
         first.tick_sync(&ctx, test_session(), 1, Some(&remote));
-        first.syncs.get_mut(&1).unwrap().stop();
         first.save().unwrap();
 
         let path = first.path().unwrap().to_path_buf();
+        let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        old["stopped_players"] = serde_json::json!([first.state.participants[1].key]);
+        fs::write(&path, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
         let mut reopened = Run::open(&path, campaign).unwrap();
         reopened.tick_sync(&ctx, test_session(), 1, Some(&remote));
-        assert!(reopened.syncs[&0].enabled, "still on for the other player");
-        assert!(!reopened.syncs[&1].enabled, "the DM's stop holds");
+        assert!(!reopened.keeps_party_synced() && reopened.syncs.is_empty());
+        let mut reopened = close_and_reopen(&mut reopened, campaign);
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(saved.get("stopped_players").is_none());
+        assert_eq!(saved["keep_party_synced"], false);
+        reopened.tick_sync(&ctx, test_session(), 2, Some(&remote));
+        assert!(reopened.syncs.is_empty());
+        reopened.toggle_party_sync();
+        assert_eq!(reopened.syncs[&0].state(), SyncState::FirstRead);
+        assert_eq!(reopened.syncs[&1].state(), SyncState::FirstRead);
     }
     #[test]
     fn a_finished_run_keeps_its_results_and_undoing_the_end_syncs_again() {
@@ -9316,9 +9449,9 @@ mod tests {
         read_sheet(&mut run, max, 2);
         assert_eq!(run.sync_word(0), Some(SyncState::Conflict));
         // As last saved, with sync still on: nothing else is written at a crash.
-        let keys = run.synced_keys();
+        run.keep_party_synced();
         let mut reopened = close_and_reopen(&mut run, campaign);
-        reopened.restore_sync(&keys);
+        assert!(reopened.keeps_party_synced());
         connected_tick(&mut reopened);
         read_sheet(&mut reopened, max, 2);
         assert_eq!(reopened.state.participants[0].hp(), Some(max - 9));
@@ -10025,8 +10158,7 @@ mod tests {
         assert!(!values.is_empty(), "the run saves what it last matched");
         // As a saved run comes back: no sync yet, and it waits for a session.
         run.syncs.clear();
-        let key = run.state.participants[0].key.clone();
-        run.restore_sync(std::slice::from_ref(&key));
+        run.keep_party_synced();
         offline_tick(&mut run);
         run.play(Command::Damage(0, 4));
         offline_tick(&mut run);
@@ -10038,7 +10170,7 @@ mod tests {
         // No change while it was away: the read is the ordinary one.
         let (mut run, _, max) = matched_with_sheet(5);
         run.syncs.clear();
-        run.restore_sync(&[key]);
+        run.keep_party_synced();
         connected_tick(&mut run);
         read_sheet(&mut run, max, 8);
         assert_eq!(run.state.participants[0].hp(), Some(max - 8));

@@ -6,12 +6,11 @@
 //!   temporary file, then a rename) and only while it still holds the bytes expected. When it
 //!   holds others, Splat writes nothing, reads them, and says `DM screen.json changed outside
 //!   Splat. Your last change was not saved.` A file Splat cannot read is never replaced.
-//! - **The Undo rule.** Every write by Splat ends the Undo over the file, whatever made the
-//!   write, before it records its own: so the Undo of an older act can never put back bytes
-//!   that would lose a later change. A change of the file from outside ends it too
-//!   (`DmScreen::read_file`), as does the end of the session.
-//! - **Exact bytes.** An Undo puts back the file's bytes from before its act (no file, when the
-//!   act made it), only while the file holds the bytes the act wrote: the same checked write.
+//! - **Undo.** The last act on each tile has its own result. A split or swap belongs to both
+//!   tiles together. A change from outside ends all tickets for this file.
+//! - **Exact bytes.** Keep the original bytes until a later action replaces an Undo. When
+//!   independent actions remain, only the named tiles go back into the current file.
+mod history;
 use super::{DmScreen, GridId, ScreenFile};
 use crate::design::outcome::{
     Done, FaultMessage, KeptOutcome, Messages, PaneFrame, Sentence, Severity, Verb,
@@ -19,6 +18,7 @@ use crate::design::outcome::{
 use crate::design::results::{
     DiskChanged, Ends, FailedAct, File, Kept, Limit, OwnerChanged, Press, Refusal, Ticket,
 };
+pub(super) use history::History;
 use std::path::Path;
 
 /// Why an act does not apply.
@@ -87,6 +87,9 @@ pub(super) enum Said {
     /// The file could not be read to check it (a sync tool between its two steps): nothing was
     /// written, and the Undo or the hold stays, to try again.
     NotRead(String),
+    Occupied,
+    OtherLookup,
+    LastGrid,
 }
 
 /// A tile's act that its data's owner refused (a plan whose fights cannot start now, a run that
@@ -155,33 +158,25 @@ impl crate::design::outcome::Fault for RefusalFault<'_> {
     }
 }
 
-/// The Undo of one written act: the bytes before it and the bytes it wrote.
-pub struct ScreenUndo {
-    file: ScreenFile,
+/// The Undo of one written act, shared by all its affected tiles.
+struct ScreenUndo {
+    owner: history::Owner,
+    location: String,
+    restore: history::Restore,
     told: Told,
     shows: Shows,
-    before: Option<Vec<u8>>,
-    after: Vec<u8>,
-}
-
-impl ScreenUndo {
-    /// Whether the file now holds what its act wrote.
-    pub(super) fn holds(&self, file: &ScreenFile, bytes: Option<&[u8]>) -> bool {
-        self.file != *file || bytes == Some(self.after.as_slice())
-    }
 }
 
 impl Kept for ScreenUndo {
-    type Owner = ScreenFile;
+    type Owner = history::Owner;
     const ENDS: Ends = Ends {
-        // Every write by Splat ends it (`DmScreen::wrote`).
+        // Another action on either tile ends it.
         owner_changed: OwnerChanged::Ends,
-        // A change from outside ends it, unless the file still holds what the act wrote.
-        disk_changed: DiskChanged::Checked,
+        disk_changed: DiskChanged::Ends,
         press: Press::Undo,
     };
-    fn owner(&self) -> ScreenFile {
-        self.file.clone()
+    fn owner(&self) -> history::Owner {
+        self.owner.clone()
     }
 }
 
@@ -195,11 +190,22 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
             Said::ChangedOutside | Said::NotSaved(_) | Said::NotPutBack(_) | Said::NotRead(_) => {
                 Severity::NotSaved
             }
-            Said::NothingPutBack => Severity::NeedsFixing,
+            Said::NothingPutBack | Said::Occupied | Said::OtherLookup | Said::LastGrid => {
+                Severity::NeedsFixing
+            }
         }
     }
     fn cause(&self) -> Sentence {
         match self.0 {
+            Said::Occupied => {
+                crate::sentence!("Another tile uses this space. Move it and try Undo again.")
+            }
+            Said::OtherLookup => crate::sentence!(
+                "This grid already has Lookup. Remove that tab and try Undo again."
+            ),
+            Said::LastGrid => {
+                crate::sentence!("The DM screen needs one grid. Add a grid and try Undo again.")
+            }
             Said::ChangedOutside => crate::sentence!(
                 "DM screen.json changed outside Splat. Your last change was not saved."
             ),
@@ -314,29 +320,37 @@ pub enum Undone {
     /// The file could not be read to check it: nothing went back, and the Undo stays, to press
     /// again.
     NotRead,
+    /// Another tile occupies the place or owns Lookup. The ticket can be tried again.
+    Blocked,
     /// The ticket names no Undo now.
     Gone,
 }
 
 impl DmScreen {
-    /// A written act: the Undo over the file ends (the Undo rule), its result is kept with its
-    /// Undo, and the bytes written are what Splat read.
+    /// A written act replaces only the results of the objects it changed.
     pub(super) fn wrote(
         &mut self,
         file: ScreenFile,
         told: Told,
         shows: Shows,
-        before: Option<Vec<u8>>,
+        next: &super::Screen,
         after: Vec<u8>,
     ) {
-        self.undos.owner_changed(&file);
-        self.undos.record(ScreenUndo {
-            file,
-            told,
-            shows,
+        let before = self.read.as_ref().expect("a commit has read the file");
+        let (grid, restore) = history::Restore::between(before, next);
+        self.history.record(
+            ScreenUndo {
+                location: restore.location(&grid, before, next),
+                owner: restore.owner(file, grid),
+                restore,
+                told,
+                shows,
+            },
             before,
-            after: after.clone(),
-        });
+            self.bytes.take().expect("a checked write"),
+            next,
+        );
+        self.history.expected = after.clone();
         self.answer = None;
         self.take(Some(after));
     }
@@ -389,36 +403,54 @@ impl DmScreen {
             write_checked(file.path(), read.clone(), Some(bytes.clone())),
             Checked::Written
         ));
+        let next = super::file::read(&bytes).expect("a valid test layout");
         self.wrote(
             file,
             Told::of(Verb::Change, name),
             Shows::Nothing,
-            read,
+            &next,
             bytes,
         );
     }
 
     pub fn undo_tab(&self, ticket: &Ticket) -> Option<&super::TabSelection> {
-        match &self.undos.get_by(ticket)?.value().shows {
+        match &self.history.results.get_by(ticket)?.value().shows {
             Shows::Tab(key) | Shows::TabAdded(key) => Some(key),
             Shows::Nothing => None,
         }
     }
 
     /// The Undo its line's press names, in this DM screen's file only (a campaign switch drops
-    /// the store with the DM screen it belonged to): the file's bytes from before the act go
-    /// back by the checked write, only while the file holds the bytes the act wrote.
+    /// the store with the DM screen it belonged to). Check the latest expected bytes, even
+    /// for an older ticket. Restore into a copy so a blocked action changes nothing.
     pub fn undo(&mut self, ticket: Ticket) -> Undone {
-        let Some(shown) = self.undos.get_by(&ticket) else {
+        let Some(shown) = self.history.results.get_by(&ticket) else {
             return Undone::Gone;
         };
         let undo = shown.value();
-        let (file, shows) = (undo.file.clone(), undo.shows.clone());
-        let (before, after) = (undo.before.clone(), undo.after.clone());
+        let (file, shows) = (undo.owner.file.clone(), undo.shows.clone());
         if self.file().as_ref() != Some(&file) {
             return Undone::Gone;
         }
-        let checked = write_checked(file.path(), Some(after), before.clone());
+        let after = self.history.expected.clone();
+        let current = self
+            .read
+            .clone()
+            .unwrap_or_else(|_| super::file::read_said(&after).expect("a written layout").0);
+        let (checked, before) = match self.history.put_back(undo, current) {
+            Ok(bytes) => (
+                write_checked(file.path(), Some(after), bytes.clone()),
+                bytes,
+            ),
+            Err(said) => match on_disk(file.path(), Some(&after)) {
+                OnDisk::Same => {
+                    self.answer = Some(Answer { said });
+                    return Undone::Blocked;
+                }
+                OnDisk::Other => (Checked::ChangedSince, None),
+                OnDisk::Unread(cause) => (Checked::Unread(cause), None),
+            },
+        };
         // The one transition from the checked write's outcome: the ticket ends when the bytes
         // went back or the file holds others; a refused write or a file that could not be read
         // keeps it, with its own words.
@@ -428,35 +460,52 @@ impl DmScreen {
             Checked::Unread(cause) => (Undone::NotRead, Some(Said::NotRead(cause))),
             Checked::NotSaved(error) => (Undone::NotSaved, Some(Said::NotPutBack(error))),
         };
-        let _ = self.undos.undo_by(ticket, |_| match undone {
+        let _ = self.history.results.undo_by(ticket, |_| match undone {
             Undone::PutBack(_) | Undone::NothingPutBack => Ok(()),
-            Undone::NotSaved | Undone::NotRead | Undone::Gone => Err(()),
+            Undone::NotSaved | Undone::NotRead | Undone::Blocked | Undone::Gone => Err(()),
         });
         self.answer = said.map(|said| Answer { said });
         match undone {
-            Undone::PutBack(_) => self.take(before),
+            Undone::PutBack(_) => {
+                if self.history.results.is_empty() {
+                    self.history = History::default();
+                } else {
+                    self.history.expected = before.clone().expect("other changes remain");
+                }
+                self.take(before);
+            }
             Undone::NothingPutBack => self.read_file(),
-            Undone::NotSaved | Undone::NotRead | Undone::Gone => {}
+            Undone::NotSaved | Undone::NotRead | Undone::Blocked | Undone::Gone => {}
         }
         undone
     }
 
-    /// The file's result and its Undo, and its latest refused write.
+    /// The layout's results, newest first, and the latest refused write.
     pub fn footer<'f, A: Clone + 'static>(
         &self,
         frame: &'f PaneFrame,
         messages: &mut Messages<'f, A>,
         undo: A,
     ) {
-        if let Some(file) = self.file()
-            && let Some(shown) = self.undos.get(&file)
-        {
-            messages.kept(shown.outcome(frame, |kept| {
-                KeptOutcome::Done(Done::new(kept.told.verb, kept.told.object.clone()).undo(undo))
-            }));
-        }
         if let Some(answer) = &self.answer {
             messages.outcome(FaultMessage::new(&WriteFault(&answer.said)));
+        }
+        if let Some(file) = self.file() {
+            let mut counts = std::collections::HashMap::new();
+            for shown in self.history.results.newest_first(&file) {
+                let told = &shown.value().told;
+                *counts.entry((told.verb.word(), &told.object)).or_insert(0) += 1;
+            }
+            for shown in self.history.results.newest_first(&file) {
+                messages.kept(shown.outcome(frame, |kept| {
+                    let told = &kept.told;
+                    let mut done = Done::new(told.verb, told.object.clone());
+                    if counts[&(told.verb.word(), &told.object)] > 1 {
+                        done = done.within(kept.location.clone());
+                    }
+                    KeptOutcome::Done(done.undo(undo.clone()))
+                }));
+            }
         }
     }
 

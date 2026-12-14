@@ -243,6 +243,9 @@ fn meta(event: &mut Event, line: &Line, bad_sessions: &mut Option<usize>) {
     if let Some(order) = machine(text, "order").and_then(|raw| raw.parse().ok()) {
         event.played_order = order;
     }
+    if let Some(order) = machine(text, "hp_order").and_then(|raw| raw.parse().ok()) {
+        event.hp_order = order;
+    }
     if let (Some(journey), Some(at)) = (
         machine(text, "journey"),
         machine(text, "at").and_then(|raw| raw.parse().ok()),
@@ -539,6 +542,9 @@ fn machine_line(event: &Event) -> String {
     continuations(event, &mut terms);
     if event.played_order > 0 {
         terms.push(format!("order={}", event.played_order));
+    }
+    if event.hp_order > 0 {
+        terms.push(format!("hp_order={}", event.hp_order));
     }
     if let Some(within) = &event.within {
         terms.push(format!("journey={} at={}", within.journey, within.at));

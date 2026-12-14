@@ -737,7 +737,13 @@ fn write_new_io(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Change a note's title or date, and leave any other property the DM added.
-pub fn update_details(note: &Note, title: &str, date: &str, number: u32) -> Result<Note, String> {
+pub fn update_details(
+    note: &Note,
+    title: &str,
+    date: &str,
+    number: u32,
+    campaign: &str,
+) -> Result<Note, String> {
     let text = fs::read_to_string(&note.path).map_err(|error| not_read(&error))?;
     // A body edit can stay. A replacement session or changed details must be seen before
     // they can be edited. The guarded write below also checks for changes after this read.
@@ -749,7 +755,7 @@ pub fn update_details(note: &Note, title: &str, date: &str, number: u32) -> Resu
     }) {
         return Err(NOTE_CHANGED.to_owned());
     }
-    let patched = patch_fields(
+    let mut patched = patch_fields(
         &text,
         &[
             (
@@ -763,36 +769,21 @@ pub fn update_details(note: &Note, title: &str, date: &str, number: u32) -> Resu
             ),
         ],
     )?;
-    // A heading the DM has not changed follows the new name.
-    let old = session_heading(note.number, &note.title);
-    let new = session_heading(number, title);
-    let patched = match split_note(&patched) {
-        Some((front, body))
-            if body.lines().find(|line| !line.trim().is_empty()) == Some(old.as_str()) =>
-        {
-            format!("{front}{}", body.replacen(&old, &new, 1))
+    // Change only the same template lines that the reader omits. Replace the
+    // later range first so the heading can grow or shrink in the same edit.
+    if let Some((front, body)) = split_note(&patched)
+        && let Some(header) = template_header(body, note, campaign)
+    {
+        let offset = front.len();
+        if let Some(at) = header.date {
+            patched.replace_range(offset + at..offset + at + note.date.len(), date.trim());
         }
-        _ => patched,
-    };
-    // So does a date line near the top, as a template writes it.
-    let patched = match split_note(&patched) {
-        Some((front, body)) if !note.date.is_empty() => {
-            let head: usize = body.split_inclusive('\n').take(4).map(str::len).sum();
-            let (top, rest) = body.split_at(head);
-            let moved: String = top
-                .split_inclusive('\n')
-                .map(|line| {
-                    if line.starts_with(&note.date) {
-                        line.replacen(&note.date, date.trim(), 1)
-                    } else {
-                        line.to_owned()
-                    }
-                })
-                .collect();
-            format!("{front}{moved}{rest}")
-        }
-        _ => patched,
-    };
+        let heading = session_heading(number, title);
+        patched.replace_range(
+            offset + header.heading.start..offset + header.heading.end,
+            &heading,
+        );
+    }
     write_note_over(&note.path, &text, &patched)
         .map_err(|refusal| refusal.unwrap_or_else(|| NOTE_CHANGED.to_owned()))?;
     parse_note(&note.path, &patched).ok_or_else(|| "The note could not be read back.".to_owned())
@@ -1428,8 +1419,8 @@ pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
 
 /// Start prep under an empty plan prompt, then try the template's first empty
 /// prompt. A custom template may have only prose, or just the session title.
-fn new_note_line(body: &str, found: &Headings, note: &Note) -> FreshLine {
-    let start = body.len() - without_own_heading(body, note).len();
+fn new_note_line(body: &str, found: &Headings, note: &Note, campaign: &str) -> FreshLine {
+    let start = body.len() - without_own_heading(body, note, campaign).len();
     let plan = found
         .section(body, PLAN)
         .map(|section| section.heading.start);
@@ -1465,32 +1456,59 @@ pub fn nested_in_note(text: &str) -> String {
     nested
 }
 
-/// A note for the Reader, without the heading and date the page already shows above it.
-pub fn without_own_heading<'a>(body: &'a str, note: &Note) -> &'a str {
-    let heading = format!("# {}", note.label());
+/// The built-in templates start with the session heading. The next nonblank
+/// line can be the date on its own or the date followed by the campaign name.
+/// Dated prose belongs to the body, even when it starts with the exact date.
+struct TemplateHeader {
+    heading: Range<usize>,
+    date: Option<usize>,
+    content: usize,
+}
+
+fn template_header(body: &str, note: &Note, campaign: &str) -> Option<TemplateHeader> {
+    let heading = session_heading(note.number, &note.title);
     let mut lines = body.split_inclusive('\n').peekable();
     let mut at = 0;
     while let Some(blank) = lines.next_if(|line| line.trim().is_empty()) {
         at += blank.len();
     }
-    let Some(title) = lines.next_if(|line| line.trim_end() == heading) else {
-        return body;
-    };
+    let title = lines.next_if(|line| line.trim_end() == heading)?;
+    let heading = at..at + heading.len();
     at += title.len();
     while let Some(blank) = lines.next_if(|line| line.trim().is_empty()) {
         at += blank.len();
     }
-    if !note.date.is_empty()
-        && let Some(date) = lines.next_if(|line| line.starts_with(&note.date))
-    {
-        at += date.len();
-    }
+    let date = lines
+        .next_if(|line| {
+            let line = line.trim_end_matches(['\r', '\n']);
+            !note.date.is_empty()
+                && (line == note.date
+                    || (!campaign.is_empty()
+                        && line
+                            .strip_prefix(&note.date)
+                            .and_then(|suffix| suffix.strip_prefix(", "))
+                            == Some(campaign)))
+        })
+        .map(|line| {
+            let start = at;
+            at += line.len();
+            start
+        });
     // Keep the first line's indentation. It can be part of the Markdown.
     at += lines
         .take_while(|line| line.trim().is_empty())
         .map(str::len)
         .sum::<usize>();
-    &body[at..]
+    Some(TemplateHeader {
+        heading,
+        date,
+        content: at,
+    })
+}
+
+/// A note for the Reader, without the heading and date the page already shows above it.
+pub fn without_own_heading<'a>(body: &'a str, note: &Note, campaign: &str) -> &'a str {
+    template_header(body, note, campaign).map_or(body, |header| &body[header.content..])
 }
 
 /// Each empty heading and its following blank lines, in source order.
@@ -2751,6 +2769,16 @@ impl NoteUndo {
             && self.left_properties(&draft.prefix)
     }
 
+    /// The record both the result and its Undo rely on. A pending act can
+    /// leave only the draft that still holds it. A mixed write has no Undo.
+    fn write_in(&self, draft: &Draft) -> Result<Option<&WriteUndo>, ActFault> {
+        match self.bytes.write.written() {
+            Some(Some(saved)) => Ok(Some(saved)),
+            None if draft.holds_act(&self.bytes.write) => Ok(None),
+            _ => Err(ActFault::LineChanged),
+        }
+    }
+
     /// The properties are the ones the act left, or the act did not change them.
     fn left_properties(&self, prefix: &str) -> bool {
         self.properties
@@ -2789,13 +2817,7 @@ impl NoteUndo {
                 (prefix.to_owned(), self.act.before().to_owned())
             })
         };
-        let saved = match self.bytes.write.written() {
-            Some(Some(saved)) => Some(saved),
-            Some(None) => return Err(ActFault::LineChanged),
-            None if draft.holds_act(&self.bytes.write) => None,
-            None => return Err(ActFault::LineChanged),
-        };
-        if let Some(saved) = saved {
+        if let Some(saved) = self.write_in(draft)? {
             // The act's Undo is an act's write too; nothing keeps an Undo of it.
             // The act's words and properties are still the ones it left.
             back(&draft.prefix, &draft.body).ok_or(ActFault::LineChanged)?;
@@ -4251,7 +4273,7 @@ mod tests {
                 .find(|note| note.id == ids[9])
                 .unwrap()
                 .clone();
-            update_details(&saved, "Ford by the mill", "2026-11-02", 9).unwrap();
+            update_details(&saved, "Ford by the mill", "2026-11-02", 9, "The Marches").unwrap();
             scan(&mut folder);
             assert_eq!(
                 title(&folder, ids[9]),
@@ -4313,7 +4335,7 @@ mod tests {
         )
         .unwrap();
         let note = parse_note(&path, &fs::read_to_string(&path).unwrap()).unwrap();
-        let note = update_details(&note, " New ", "2026-02-02", 4).unwrap();
+        let note = update_details(&note, " New ", "2026-02-02", 4, "The Marches").unwrap();
         assert_eq!(
             (note.number, note.title.as_str(), note.date.as_str()),
             (4, "New", "2026-02-02")
@@ -4327,7 +4349,7 @@ mod tests {
         // system's, and leaves the file as it was.
         let before = fs::read_to_string(&path).unwrap();
         FAILING_WRITES.with(|code| code.set(Some(13)));
-        let refused = update_details(&note, "Other", "2026-02-03", 4).unwrap_err();
+        let refused = update_details(&note, "Other", "2026-02-03", 4, "The Marches").unwrap_err();
         FAILING_WRITES.with(|code| code.set(None));
         assert_eq!(
             refused,
@@ -4341,7 +4363,7 @@ mod tests {
         for outside in changed {
             fs::write(&path, &outside).unwrap();
             assert_eq!(
-                update_details(&note, "Other", "2026-02-03", 4).unwrap_err(),
+                update_details(&note, "Other", "2026-02-03", 4, "The Marches").unwrap_err(),
                 NOTE_CHANGED,
                 "an outside edit of details or another session at the path"
             );
@@ -4365,7 +4387,7 @@ mod tests {
             other.ends_with(&format!("# Session 4\n\nNote: stays.\n{kept}")),
             "a line that is no heading keeps its colon: {other}"
         );
-        let note = update_details(&note, "The Bridge", "2026-11-01", 3).unwrap();
+        let note = update_details(&note, "The Bridge", "2026-11-01", 3, "The Marches").unwrap();
         let text = fs::read_to_string(&note.path).unwrap();
         assert!(
             text.ends_with("# Session 3: The Bridge\n\nNote: stays.\n"),
@@ -4374,7 +4396,7 @@ mod tests {
         // A heading the DM wrote stays.
         let body = text.replace("# Session 3: The Bridge", "# Our own heading");
         fs::write(&note.path, body).unwrap();
-        let note = update_details(&note, "Another", "2026-11-01", 3).unwrap();
+        let note = update_details(&note, "Another", "2026-11-01", 3, "The Marches").unwrap();
         assert!(
             fs::read_to_string(&note.path)
                 .unwrap()
@@ -4388,10 +4410,35 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let template = "# Session {{number}}\n\n{{date}}, The Marches\n\nOn 2026-11-01 we met.\n";
         let note = create_note(dir.path(), &new_note(1, "", template)).unwrap();
-        update_details(&note, "", "2026-11-07", 1).unwrap();
+        let note = update_details(&note, "", "2026-11-07", 1, "The Marches").unwrap();
         let text = fs::read_to_string(&note.path).unwrap();
         assert!(text.contains("\n2026-11-07, The Marches\n"), "{text}");
         assert!(text.contains("On 2026-11-01 we met."), "{text}");
+
+        // An outside editor replaced the date line with two facts. Check the
+        // same words in the reader and after changing the date and the heading.
+        let facts = "2026-11-07 — I sent the players the map.\n2026-11-07 — Brin replied.\n";
+        let prose = "2026-11-07, The Marches met at dusk.\n";
+        for (first, read, saved_date) in [
+            ("", "", ""),
+            (prose, prose, prose),
+            ("2026-11-07\n", "", "2026-11-09\n"),
+        ] {
+            let body = format!("# Session 1\n\n{first}{facts}");
+            assert_eq!(
+                without_own_heading(&body, &note, "The Marches"),
+                format!("{read}{facts}")
+            );
+            let (front, _) = split_note(&text).unwrap();
+            fs::write(&note.path, format!("{front}{body}")).unwrap();
+            let saved = update_details(&note, "The map", "2026-11-09", 2, "The Marches").unwrap();
+            let saved_text = fs::read_to_string(&note.path).unwrap();
+            assert_eq!(saved.date, "2026-11-09");
+            assert_eq!(
+                body_of(&saved_text),
+                format!("# Session 2: The map\n\n{saved_date}{facts}")
+            );
+        }
     }
 
     #[test]
@@ -5209,15 +5256,18 @@ mod tests {
             also: Vec::new(),
         };
         let body = "# Session 2: Bridge\n\n2026-11-01, The Marches\n\n## What happened\n";
-        assert_eq!(without_own_heading(body, &note), "## What happened\n");
+        assert_eq!(
+            without_own_heading(body, &note, "The Marches"),
+            "## What happened\n"
+        );
         let indented = body.replace("## What happened", "  ## What happened");
         assert_eq!(
-            without_own_heading(&indented, &note),
+            without_own_heading(&indented, &note, "The Marches"),
             "  ## What happened\n"
         );
         // A heading the DM wrote stays, and so does a date line under it.
         let own = "# Our night\n\n2026-11-01\n";
-        assert_eq!(without_own_heading(own, &note), own);
+        assert_eq!(without_own_heading(own, &note, "The Marches"), own);
     }
 
     #[test]
@@ -5608,8 +5658,8 @@ mod tests {
                 .unwrap()
                 .contains("session_title:")
         );
-        let titled = update_details(&note, "Title", "2026-11-03", 1).unwrap();
-        let cleared = update_details(&titled, "", "2026-11-03", 1).unwrap();
+        let titled = update_details(&note, "Title", "2026-11-03", 1, "The Marches").unwrap();
+        let cleared = update_details(&titled, "", "2026-11-03", 1, "The Marches").unwrap();
         assert!(
             !fs::read_to_string(&cleared.path)
                 .unwrap()

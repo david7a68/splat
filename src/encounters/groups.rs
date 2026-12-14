@@ -1,7 +1,7 @@
 //! Encounter groups: their notes, their editor, and the overrides form they share with the
 //! roster. A group is prepared here and added to a run from the run's own panel.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::{ActFault, Creature, EditorPane, Encounters, FreshRead, Snapshot, recovery};
+use super::{ActFault, AddAs, Creature, EditorPane, Encounters, FreshRead, Snapshot, recovery};
 use crate::design::memo::Revised;
 use crate::design::text_draft::KeptCompare;
 use crate::state_context::StateContext;
@@ -787,11 +787,17 @@ impl GroupDraft {
         super::disk::write_text(self.text()?, snapshot)
     }
 
-    pub(super) fn add_result(&mut self, id: Uuid, name: &str, npc_stat: Option<Uuid>) {
+    pub(super) fn add_result(
+        &mut self,
+        id: Uuid,
+        name: &str,
+        npc_stat: Option<Uuid>,
+        how: AddAs<'_>,
+    ) {
         self.drop_refusal = None;
         match npc_stat {
             Some(stat) => self.add_named(stat, name.to_owned()),
-            None => self.add(id),
+            None => self.add_as(id, how),
         }
         self.member_new.push(MemberUndo::Added {
             member: self.setup.members.last().expect("added member").clone(),
@@ -800,17 +806,23 @@ impl GroupDraft {
     }
 
     pub(super) fn add(&mut self, id: Uuid) {
+        self.add_as(id, AddAs::More(None));
+    }
+
+    fn add_as(&mut self, id: Uuid, how: AddAs<'_>) {
         self.touch();
         self.members_saved = None;
-        // The same creature again is one more of it, unless that member has its own changes.
-        if let Some(member) = self
-            .setup
-            .members
-            .last_mut()
-            .filter(|member| member.creature.id == Some(id) && member.overrides.is_empty())
-            .filter(|member| member.count < MAX_COUNT)
+        // An unchanged member always uses the side of the group taking the Add.
+        if let Some(member) = self.setup.members.last_mut()
+            && let Some(count) = how.combined_count(
+                id,
+                &member.creature,
+                member.count,
+                &member.overrides,
+                &member.extra,
+            )
         {
-            member.count += 1;
+            member.count = count;
             return;
         }
         self.setup.members.push(MemberDraft {
@@ -2174,7 +2186,6 @@ impl Encounters {
         sources: Option<&crate::loot_editor::Sources>,
     ) -> Option<GroupView> {
         let dirty = self.draft_dirty();
-        let has_run = self.has_run();
         let refusal = self.group_refusal();
         let snapshot = self.snapshot.as_ref();
         let draft = self.group_draft.as_ref()?;
@@ -2184,11 +2195,7 @@ impl Encounters {
         } else {
             design::memo::Changed::No
         };
-        let primary = if has_run {
-            design::save_row::Primary::Elsewhere
-        } else {
-            design::save_row::Primary::Draft
-        };
+        let primary = design::save_row::Primary::Draft;
         let mut state = design::DraftState::new(draft.origin(), changed, primary).locks_campaign();
         state = state.check(save_row_diagnosis(refusal.as_ref(), empty));
         if self.message.is_some() {
@@ -2642,7 +2649,7 @@ mod tests {
         page.snapshot = Some(Snapshot::load(&active, &[]).unwrap());
         let before = page.group_draft.as_ref().unwrap().setup.clone();
         for id in [goblin, wolf] {
-            page.add_result(super::super::model::Roster::Group, id, false);
+            page.add_result(super::super::model::Roster::Group, id);
         }
         page.record_member_results();
         let mut tickets: Vec<_> = page
@@ -4730,6 +4737,61 @@ mod tests {
         draft.groups.clear();
         draft.add_chosen(scout, false);
         assert_eq!(draft.setup.roster.len(), 2);
+
+        // A finder Add has its own Undo. Moving the row and adding a different
+        // creature leave the increase reversible on its original row alone.
+        let more = |draft: &mut Draft| {
+            draft.add_participant(scout, "Scout", false, None, AddAs::More(None));
+        };
+        let before = draft.setup.roster.clone();
+        more(&mut draft);
+        assert_eq!(draft.setup.roster[1].count(), 2);
+        let undo = draft.take_new_results().pop().unwrap();
+        draft.setup.roster.swap(0, 1);
+        let guard = Uuid::new_v4();
+        draft.add_participant(guard, "Guard", false, None, AddAs::More(None));
+        assert!(undo.holds(&draft));
+        draft.undo_result(&undo);
+        assert_eq!(draft.setup.roster[0], before[1]);
+        assert_eq!(draft.setup.roster[1], before[0]);
+        assert_eq!(draft.setup.roster[2].creature, Some(EntryRef::id(guard)));
+        more(&mut draft);
+        assert_eq!(
+            draft.setup.roster.len(),
+            4,
+            "only consecutive additions combine"
+        );
+
+        let slot = draft.setup.roster.last().unwrap().clone();
+        for change in [
+            "side",
+            "initiative",
+            "starting HP",
+            "changes",
+            "role",
+            "maximum",
+        ] {
+            let mut row = slot.clone();
+            match change {
+                "side" => row.side = "watch".into(),
+                "initiative" => {
+                    row.extra.insert("initiative_group".into(), "wave".into());
+                }
+                "starting HP" => {
+                    row.initial.insert("hp".into(), 7.into());
+                }
+                "changes" => {
+                    row.overrides.insert("name".into(), "Captain".into());
+                }
+                "role" => row.controller = super::super::Slot::controller(true),
+                "maximum" => row.count = super::super::RowCount::new(MAX_COUNT),
+                _ => unreachable!(),
+            }
+            draft.setup.roster = vec![row.clone()];
+            more(&mut draft);
+            assert_eq!(draft.setup.roster.len(), 2, "{change}");
+            assert_eq!(draft.setup.roster[0], row, "{change}");
+        }
     }
 
     #[test]

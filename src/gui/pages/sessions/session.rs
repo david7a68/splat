@@ -206,6 +206,11 @@ pub(super) fn render(
                 .child(column.render(available - pad, draft, window, cx)),
         )
     };
+    // With two editors the plan is above both columns. Its Add menus can use
+    // the left editor's height, staying clear of its splitter and scroll bar.
+    // Otherwise the note column already supplies the enclosing room.
+    let shared_room =
+        paired.then(|| kit::layer::room_start(width - content_width + theme::SCROLL_BAR_WIDTH));
     let body = kit::v_flex()
         .size_full()
         .gap(XS)
@@ -216,8 +221,11 @@ pub(super) fn render(
                 .flex_1()
                 .min_h_0()
                 .gap(XS)
+                .relative()
+                .children(shared_room)
                 .children(shared_events)
-                .child(body),
+                .child(body)
+                .children(paired.then(kit::layer::room_end)),
         )
         .child(note_tools(root, window, cx).w(start + edge).pl(inset));
     let lines = with_plan(root, |sessions, settings, book, plan| {
@@ -237,14 +245,27 @@ pub(super) fn render(
 }
 
 fn note_tools(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let status = root.app.sessions.gv_note_status().map(|status| {
+    let status = root.app.sessions.gv_note_status().map(|mut status| {
         // Keep the outline and Source still through an autosave. Warnings can grow.
         use crate::design::save_row::SaveWord;
+        let saved = if root.app.sessions.gv_editing_details() {
+            "Note saved"
+        } else {
+            SaveWord::Saved.words()
+        };
+        if status.word == SaveWord::Saved.words() {
+            status.word = saved;
+        }
         let room = [SaveWord::Saving, SaveWord::Saved].map(|word| {
             let state = word.status();
+            let label = if word == SaveWord::Saved {
+                saved
+            } else {
+                state.word
+            };
             kit::measure::icon_width(window, Type::Small, state.icon)
                 + XS
-                + kit::measure::width(window, Type::Small, state.word)
+                + kit::measure::width(window, Type::Small, label)
         });
         kit::target(
             kit::status(&kit::Status::of(&status)).min_w(room[0].max(room[1])),
@@ -355,7 +376,7 @@ pub(super) fn record_control(
 
 /// The live recording's state, or the step before it.
 pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    match root.app.sessions.gv_record_line() {
+    match root.app.sessions.gv_record_line(&root.app.processing) {
         RecordLine::None => None,
         RecordLine::Live {
             status,
@@ -397,9 +418,16 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
             words,
             tone,
             play_this_one,
-            start_primary,
+            request,
+            storage,
         } => {
-            let mut message = kit::Message::new(tone, words);
+            let mut message = kit::Message::new(tone, words)
+                .detail(kit::secondary_text(storage))
+                .action(
+                    kit::Button::secondary("record-not-now", "Not now")
+                        .density(Density::Read)
+                        .on_click(kit::clicked(cx, |root| root.app.sessions.gv_not_now())),
+                );
             if play_this_one {
                 message = message.action(
                     kit::Button::secondary("record-play-this-one", "Play this one")
@@ -409,23 +437,61 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
                         })),
                 );
             }
-            let start = kit::Button::primary_when(start_primary, "record-start", "Start recording");
-            message = message
-                .action(
-                    start
+            if let Some(owner) = request.switch_from {
+                let shown = request.clone();
+                message = message.action(
+                    kit::Button::secondary("record-playing", "Record active session")
                         .density(Density::Read)
-                        .on_click(kit::clicked(cx, |root| {
+                        .blocked(
+                            root.app
+                                .sessions
+                                .gv_note_of(owner)
+                                .is_none()
+                                .then_some("Splat cannot find this note."),
+                        )
+                        .on_click(kit::clicked(cx, move |root| {
                             let app = &mut root.app;
-                            app.sessions.gv_start_recording(&app.processing);
-                        })),
-                )
-                .action(
-                    kit::Button::secondary("record-not-now", "Not now")
-                        .density(Density::Read)
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app.sessions.gv_not_now();
+                            app.sessions
+                                .gv_start_recording(&app.processing, &shown, owner);
                         })),
                 );
+            }
+            if let Some(fight) = request.fight.filter(|_| request.switch_from.is_some()) {
+                message = message.action(
+                    kit::Button::secondary("record-pause", "Pause fight")
+                        .density(Density::Read)
+                        .blocked(root.app.encounters.run().and_then(|run| run.close_block()))
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            if root
+                                .app
+                                .sessions
+                                .record_request(&root.app.processing)
+                                .as_ref()
+                                == Some(&request)
+                            {
+                                super::super::run::pause_for_recording(root, fight, cx);
+                            }
+                        })),
+                );
+            } else {
+                let label = if request.switch_from.is_some() {
+                    "Switch and record"
+                } else {
+                    "Start recording"
+                };
+                message = message.action(
+                    kit::Button::primary("record-start", label)
+                        .density(Density::Read)
+                        .on_click(kit::clicked(cx, move |root| {
+                            let app = &mut root.app;
+                            app.sessions.gv_start_recording(
+                                &app.processing,
+                                &request,
+                                request.session,
+                            );
+                        })),
+                );
+            }
             Some(div().pb(S).child(message).into_any_element())
         }
     }

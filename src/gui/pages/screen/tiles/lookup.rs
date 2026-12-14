@@ -11,9 +11,80 @@
 //! tile has no Close.
 use super::super::tile::{Body, Room, View};
 use crate::gui::pages::lookup::panel::{Host, open_action, open_action_width};
-use crate::gui::theme::{Density, L, XS};
+use crate::gui::theme::{Density, L, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use gpui::{Context, IntoElement, Window};
+use gpui::{Context, IntoElement, ParentElement, Styled, Window};
+
+/// The same selection and search results as the live host, without consuming
+/// its focus request, changing its scroll position or opening an editor.
+fn preview(root: &mut SplatRoot, room: &Room, window: &Window) -> View {
+    use crate::lookup::panel_view::{Showing, search_hint};
+    let limit = (f32::from(room.height) / f32::from(Type::Body.line_px())).ceil() as usize;
+    let line = |words: String| kit::text::one_line(Type::Body, colors().text, words);
+    let mut column = kit::v_flex().gap(XS).w_full();
+    if root.app.lookup.tracker_view() {
+        if let Some(words) = super::trackers_fault(&root.app.trackers) {
+            return View::body(Body::Missing { words, next: None });
+        }
+        let values = crate::gui::pages::trackers::preview_data(root, window, limit);
+        column = column
+            .child(kit::secondary_text("Trackers"))
+            .children(values.into_iter().map(line));
+        return View::body(Body::Content(column.into_any_element()));
+    }
+    let lookup = &root.app.lookup;
+    let query = if lookup.query().is_empty() {
+        search_hint(f32::from(room.content_width()))
+    } else {
+        lookup.query()
+    };
+    column = column.child(kit::text::one_line(
+        Type::Body,
+        colors().muted,
+        query.to_owned(),
+    ));
+    if lookup.results_shown() {
+        column = column.children(
+            (0..lookup.result_count().min(limit))
+                .filter_map(|at| Some(line(lookup.result_row(at)?.title))),
+        );
+    }
+    match lookup.showing() {
+        Showing::Entry(at) => {
+            if let Some(index) = lookup.index() {
+                column = column.child(super::entries::preview(&index, at, room));
+            }
+        }
+        Showing::Written(at) => {
+            if let Some(written) = lookup.written_at(at) {
+                column = column
+                    .child(line(written.title.clone()))
+                    .child(room.preview(&written.text));
+            }
+        }
+        Showing::Generated => {
+            if let Some(npc) = lookup.generated() {
+                column = column
+                    .child(line(npc.name.clone()))
+                    .child(room.preview(&npc.details()));
+            }
+        }
+        Showing::Choice => {
+            if let Some(index) = lookup.index() {
+                column = column.children(
+                    lookup
+                        .reader
+                        .link_choices()
+                        .iter()
+                        .take(limit)
+                        .map(|&at| line(index.shown_name(at))),
+                );
+            }
+        }
+        Showing::Nothing => {}
+    }
+    View::body(Body::Content(column.into_any_element()))
+}
 
 /// The tile.
 pub(super) fn view(
@@ -22,6 +93,9 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
+    if room.arranging {
+        return preview(root, room, window);
+    }
     if root.app.lookup.on_trackers() {
         let scope = super::super::tile::scope(&room.key);
         let body = crate::gui::pages::lookup::in_tile(root, None, (room.width, scope), window, cx);
@@ -79,7 +153,7 @@ pub(super) fn view(
 }
 
 /// Ctrl+K and the rail's `Lookup` while the grid shown has this tile: the tile takes the
-/// keyboard, with Lookup's search selected unless Trackers is its view.
+/// keyboard with Lookup's search selected.
 pub(crate) fn take_keyboard(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -97,6 +171,7 @@ pub(crate) fn take_keyboard(
     if !super::super::mode(root, window, cx).arranging()
         && super::super::tabs::choose(root, &key, window, cx)
     {
+        root.pages.screen.grid(key.grid()).reveal = Some(key.tile().clone());
         root.app.lookup.take_keyboard();
     }
     true

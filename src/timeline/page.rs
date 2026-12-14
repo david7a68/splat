@@ -397,8 +397,6 @@ pub struct TimelinePage {
     pub campaign: Option<Uuid>,
     /// The DM asked to open this session's page.
     pub open_session: Option<Uuid>,
-    /// The DM chose where new events go.
-    pub new_events_to: Option<Option<Uuid>>,
     /// The session new events go to looks like an old one, in words.
     pub dated: Option<String>,
     /// The DM is playing that session after all.
@@ -558,9 +556,9 @@ pub fn long_rest_status(restores: bool) -> Status<'static> {
             icons::LONG_REST
         },
         word: if restores {
-            "Everyone at full"
+            "Full starting HP"
         } else {
-            "Not at full"
+            "Starting HP unchanged"
         },
         color: if restores {
             colors().document.saved
@@ -590,9 +588,9 @@ pub fn ruling_line<'f, A: 'static>(
     };
     messages.kept(shown.outcome(frame, |ruling| {
         let words = if ruling.rest().restores {
-            crate::sentence!("Everyone starts the next fight at full.")
+            crate::sentence!("This long rest counts for starting HP in its session.")
         } else {
-            crate::sentence!("The next fight starts from the HP the party has now.")
+            crate::sentence!("This long rest no longer counts for starting HP.")
         };
         Said::new(words)
             .undo(UndoStep::of(Verb::Change, "ruling").pressed_as(undo))
@@ -616,7 +614,7 @@ fn timeline_removal_words(book: &Book, label: &str, mentions: usize) -> String {
     words
 }
 
-/// What a restoring rest does to the next fight. Adding a rest and marking it say the same.
+/// What a live party rest does to the next fight.
 const REST_RESTORES_WORDS: &str = "Everyone starts the next fight at full.";
 
 /// The result of every Add: the event, then the session it went to when the DM added it inside
@@ -932,8 +930,9 @@ impl TimelinePage {
             if !detail.is_empty() {
                 detail.push_str(" · ");
             }
-            let status = long_rest_status(event.restores);
-            ruling = Some((detail.len(), RowTint::Ruling(event.restores)));
+            let counts = event.own_session().is_some() && event.restores;
+            let status = long_rest_status(counts);
+            ruling = Some((detail.len(), RowTint::Ruling(counts)));
             detail.push_str(&format!("{} {}", status.icon, status.word));
         }
         // Round 26 FG4, FD7: a length the clock cannot count is a warning part, in its colour.
@@ -1203,7 +1202,11 @@ impl TimelinePage {
                     let label = at.map(|at| book.events()[at].label(book.shape().days()[at]));
                     let restores = at
                         .map(|at| &book.events()[at])
-                        .filter(|event| event.kind == Kind::LongRest && event.restores)
+                        .filter(|event| {
+                            event.kind == Kind::LongRest
+                                && event.restores
+                                && event.own_session().is_some()
+                        })
                         .map(|event| {
                             super::fights_that_keep_hp(
                                 book.events(),
@@ -1757,13 +1760,13 @@ mod tests {
     fn iter3_c_closed_long_rest_rows_show_both_rulings() {
         for restores in [false, true] {
             let mut book = Book::default();
-            book.add(Kind::LongRest, None);
+            book.add(Kind::LongRest, Some(Uuid::new_v4()));
             let mut event = book.events_mut().remove(0);
             event.restores = restores;
             let word = if restores {
-                "Everyone at full"
+                "Full starting HP"
             } else {
-                "Not at full"
+                "Starting HP unchanged"
             };
             let icon = if restores {
                 icons::OK
@@ -1781,6 +1784,9 @@ mod tests {
                 "the ruling has its own tint: {:?}",
                 words.spans
             );
+            event.set_own_session(None);
+            let words = TimelinePage::default().row_words(&event, 0, None, None, None);
+            assert!(words.name.contains("Starting HP unchanged"));
         }
     }
 
@@ -1819,7 +1825,7 @@ mod tests {
     #[test]
     fn iter1_c_rest_ruling_actions_name_the_change_and_keep_undo() {
         let mut book = Book::default();
-        book.add(Kind::LongRest, None);
+        book.add(Kind::LongRest, Some(Uuid::new_v4()));
         book.events_mut()[0].restores = true;
         let id = book.events()[0].id.clone();
         let mut page = TimelinePage::default();
@@ -1838,15 +1844,16 @@ mod tests {
             &mut page,
             &book,
             &mut notes,
-            "The next fight starts from the HP the party has now."
+            "This long rest no longer counts for starting HP."
         ));
         RestRulingAction::Set(true).apply(&mut book, &id);
         assert!(book.events()[0].restores);
-        assert!(says(&mut page, &book, &mut notes, REST_RESTORES_WORDS));
+        let counted = "This long rest counts for starting HP in its session.";
+        assert!(says(&mut page, &book, &mut notes, counted));
         assert!(
             footer(&mut page, &book, &mut notes, None)
                 .iter()
-                .all(|line| line.words != REST_RESTORES_WORDS),
+                .all(|line| line.words != counted),
             "another event open: no ruling line"
         );
         press_undo(

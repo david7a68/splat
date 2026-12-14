@@ -71,6 +71,7 @@ pub(super) fn render(
                 .h(px(super::live::FOOTER_HEIGHT))
                 .flex_none()
                 .child(super::footer::close_button(run, "run-close", false, cx))
+                .children(super::footer::sync_party(run, cx))
                 .child(div().flex_1())
                 .child(save_status(run)),
         )

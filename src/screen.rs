@@ -46,8 +46,9 @@ pub use tabs::{SelectedTab, Tab, TabId, TabMove, Tabs};
 pub use view::{GridKey, ScreenKey, ShownGrid, TabKey, TileKey, View};
 pub use write::{FooterAct, FreeWords, Shows, TileAnswer, Undone, Why};
 
-/// The room under which the grid shows as one column, every tile at the full width.
-pub const STACK_BELOW: f32 = 720.0;
+/// A two-column tile keeps 106 px at this width with the 16 px gap. Below this
+/// width the viewport scrolls, leaving the grid and its targets in place.
+pub const MIN_GRID_WIDTH: f32 = 720.0;
 
 /// A tile's box on the page, in pixels from the grid's top left corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,39 +59,16 @@ pub struct Rect {
     pub height: f32,
 }
 
-/// Where each tile stands in a room `width` wide, with rows `row_height` tall and `gap` between
-/// tiles: by its place on the 12 columns, or, `stacked`, one under another at the full width and
-/// at its own height. `tiles` come in reading order (`ShownGrid::tiles`), each with what the
-/// caller names it by; each goes out with its box, in the same order. With the grid's whole
-/// height.
+/// Where each tile stands on the 12 columns. Keep the order of the given tiles and
+/// return the height to the bottom of the last occupied row.
 pub fn lay<T>(
     tiles: Vec<(T, Place)>,
     width: f32,
     row_height: f32,
     gap: f32,
-    stacked: bool,
 ) -> (Vec<(T, Rect)>, f32) {
-    let height_of = |rows: u32| rows as f32 * row_height + rows.saturating_sub(1) as f32 * gap;
     let mut laid = Vec::with_capacity(tiles.len());
     let mut bottom = 0.0_f32;
-    if stacked {
-        let mut y = 0.0;
-        for (name, place) in tiles {
-            let height = height_of(place.span().rows);
-            laid.push((
-                name,
-                Rect {
-                    x: 0.0,
-                    y,
-                    width,
-                    height,
-                },
-            ));
-            bottom = y + height;
-            y = bottom + gap;
-        }
-        return (laid, bottom);
-    }
     let column = column_width(width, gap);
     for (name, place) in tiles {
         let rect = place_rect(place, column, row_height, gap);
@@ -102,7 +80,7 @@ pub fn lay<T>(
 
 /// One column's width in a room `width` wide, with `gap` between columns.
 pub fn column_width(width: f32, gap: f32) -> f32 {
-    ((width - gap * (COLUMNS - 1) as f32) / COLUMNS as f32).max(0.0)
+    ((width.max(MIN_GRID_WIDTH) - gap * (COLUMNS - 1) as f32) / COLUMNS as f32).max(0.0)
 }
 
 /// The box of `place` on the 12 columns: the one rule for tiles, their outlines and the cells.

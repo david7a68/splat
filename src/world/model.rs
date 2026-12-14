@@ -12,8 +12,8 @@ use crate::design::outcome::{Messages, plain};
 pub struct TitleFacts {
     pub title: String,
     pub kind_line: String,
-    /// `Edit`, and `Add to Log`: the note is editable here and no form is open.
-    pub edit: bool,
+    /// The reader can add a Log entry to this note.
+    pub add_log: bool,
     /// `Start fight`, with its fight; `start_blocked` says why it waits.
     pub start: Option<StartFight>,
     /// `Add to fight` while a run is open.
@@ -23,7 +23,6 @@ pub struct TitleFacts {
 /// A press on the title line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleAct {
-    Edit,
     StartFight,
     AddToFight,
     AddToLog,
@@ -257,6 +256,18 @@ impl Reader {
                         read(campaign.path.join(&owner.path)).ok().as_deref()
                             == Some(change.after())
                     }
+                    ReaderResult::Reloaded(_, id) => {
+                        let Some(draft) = self.edits.get(id).filter(|draft| draft.was_reloaded())
+                        else {
+                            return false;
+                        };
+                        if draft.still_reloaded(campaign) {
+                            true
+                        } else {
+                            self.edits.remove(id);
+                            false
+                        }
+                    }
                     ReaderResult::FileRename(owner, rename) => {
                         let holds = read(campaign.path.join(&owner.path)).is_ok_and(|text| {
                             splat::content::file_id(&text).whole() == Some(owner.id)
@@ -299,10 +310,9 @@ impl Reader {
             |reading| reading.title.clone(),
         );
         let editing = campaign.is_some_and(|campaign| self.editing(id, campaign));
-        let edit = campaign.is_some() && edit::editable(item, index) && !editing;
+        let add_log = campaign.is_some() && edit::editable(item, index) && !editing;
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
-        let kind = ReaderStatus::of(item, index, campaign.is_some(), self.status_editing)
-            .kind_words(item, duplicate);
+        let kind = ReaderStatus::of(item, index, campaign.is_some()).kind_words(item, duplicate);
         let kind_line = if self.compact && campaign.is_some() && duplicate {
             format!("{kind} · {} · {}", item.owner, item.entry.path)
         } else {
@@ -326,7 +336,7 @@ impl Reader {
         TitleFacts {
             title,
             kind_line,
-            edit,
+            add_log,
             start,
             add,
         }
@@ -343,11 +353,6 @@ impl Reader {
         let facts = self.title_facts(item, index, campaign);
         let id = item.entry.id;
         match act {
-            TitleAct::Edit => {
-                if let Some(campaign) = campaign.filter(|_| facts.edit) {
-                    self.begin_edit(campaign, item);
-                }
-            }
             TitleAct::StartFight => {
                 if self.start_blocked.is_none() {
                     self.start_fight = facts.start;
@@ -373,7 +378,7 @@ impl Reader {
                 }
             }
             TitleAct::AddToLog => {
-                if let Some(campaign) = campaign.filter(|_| facts.edit) {
+                if let Some(campaign) = campaign.filter(|_| facts.add_log) {
                     self.open_log(campaign.id, id, &item.entry.name, "");
                 }
             }
@@ -392,7 +397,7 @@ impl Reader {
         campaign: Option<&Campaign>,
     ) -> Option<Nav> {
         let facts = self.title_facts(item, index, campaign);
-        let campaign = campaign.filter(|_| facts.edit)?;
+        let campaign = campaign.filter(|_| facts.add_log)?;
         match act {
             crate::roll_table::TableAct::Log(words) => {
                 self.open_log(campaign.id, item.entry.id, &item.entry.name, &words);
@@ -815,7 +820,7 @@ impl Reader {
             } else {
                 index.world_target(&item.entry, key)
             };
-            if key != "creature" && reader_field(&item.entry, key).is_none_or(Value::is_null) {
+            if !edit::editable(item, index) && reader_field(&item.entry, key).is_none() {
                 continue;
             }
             let value = if let Some(at) = target {
@@ -842,9 +847,11 @@ impl Reader {
         }
         let groups = index.groups_of(&item.entry);
         let unread = self.unread_groups(item.entry.id);
-        if !groups.is_empty() || unread.is_some() {
+        if !groups.is_empty() || unread.is_some() || edit::editable(item, index) {
             let value = if unread.is_some() {
                 ValueShown::NotRead
+            } else if groups.is_empty() {
+                ValueShown::NotSet
             } else {
                 ValueShown::Groups(
                     groups
@@ -863,7 +870,7 @@ impl Reader {
                 blocked: unread,
             });
         }
-        if !self.status_editing && ReaderStatus::of(item, index, true, false) == ReaderStatus::Row {
+        if !self.status_editing && ReaderStatus::of(item, index, true) == ReaderStatus::Row {
             let value = status(&item.entry);
             rows.push(ValueRow {
                 key: "status",
@@ -910,7 +917,12 @@ impl Reader {
 
     /// `Change` on a value row: its picker opens, or the Status field with its words.
     pub fn press_change(&mut self, key: &'static str, item: &Item) {
+        let id = item.entry.id;
+        if self.edits.get(&id).is_some_and(|draft| draft.dirty()) {
+            return;
+        }
         if key == "status" {
+            self.picker = None;
             status(&item.entry).clone_into(&mut self.status);
             status(&item.entry).clone_into(&mut self.status_start);
             self.status_editing = true;
@@ -970,22 +982,13 @@ impl Reader {
         }
     }
 
-    /// The groups the picker starts from: the draft's, or the note's.
-    fn picker_groups(item: &Item, draft_groups: Option<&[Value]>) -> Vec<Value> {
-        draft_groups.map_or_else(
-            || part_of(&item.entry).into_iter().cloned().collect(),
-            <[Value]>::to_vec,
-        )
+    fn picker_groups(item: &Item) -> Vec<Value> {
+        part_of(&item.entry).into_iter().cloned().collect()
     }
 
     /// The notes the open picker leaves out: the note itself, and for Part of the groups it is
     /// already part of (a few).
-    pub fn picker_leave_out(
-        &self,
-        item: &Item,
-        index: &ContentIndex,
-        draft_groups: Option<&[Value]>,
-    ) -> Vec<Uuid> {
+    pub fn picker_leave_out(&self, item: &Item, index: &ContentIndex) -> Vec<Uuid> {
         let mut out = vec![item.entry.id];
         if self
             .picker
@@ -993,7 +996,7 @@ impl Reader {
             .is_some_and(|picker| picker.key == "part_of")
         {
             out.extend(
-                Self::picker_groups(item, draft_groups)
+                Self::picker_groups(item)
                     .iter()
                     .filter_map(|value| index.world_value_target(value))
                     .map(|at| index.items[at].entry.id),
@@ -1003,7 +1006,7 @@ impl Reader {
     }
 
     /// Part of's `Remove <group>` names, one for each group, while its picker is open.
-    pub fn picker_removes(&self, item: &Item, draft_groups: Option<&[Value]>) -> Vec<String> {
+    pub fn picker_removes(&self, item: &Item) -> Vec<String> {
         if self
             .picker
             .as_ref()
@@ -1011,7 +1014,7 @@ impl Reader {
         {
             return Vec::new();
         }
-        Self::picker_groups(item, draft_groups)
+        Self::picker_groups(item)
             .iter()
             .map(|group| format!("Remove {}", link_name(group, "group")))
             .collect()
@@ -1024,11 +1027,10 @@ impl Reader {
         act: PickAct,
         item: &Item,
         index: &ContentIndex,
-        draft_groups: Option<&[Value]>,
     ) -> Option<Chosen> {
         let picker = self.picker.as_ref()?;
         let key = picker.key;
-        let groups = Self::picker_groups(item, draft_groups);
+        let groups = Self::picker_groups(item);
         let new = |name: &str, kind: WorldType| {
             let name = name.trim();
             (!name.is_empty()).then(|| {
@@ -1069,8 +1071,7 @@ impl Reader {
     }
 
     /// A picker press in the read view: the value it chooses is written at once, with its Log
-    /// line and one Undo. A create row makes its note, then sets the field to it by the same
-    /// write; the one Undo takes back both, and a write that fails names the note it made.
+    /// line and one Undo. Plan the link here. The checked write makes its note.
     pub fn pick_and_change(
         &mut self,
         act: PickAct,
@@ -1079,27 +1080,38 @@ impl Reader {
         campaign: &Campaign,
     ) -> Option<Nav> {
         let key = self.picker.as_ref()?.key;
-        let go = match self.pick_value(act, item, index, None)? {
+        let go = match self.pick_value(act, item, index)? {
             Chosen::Value(value) => self.change(campaign, item, index, key, value.into_value()),
             Chosen::New(note) => {
-                let (value, made) = match note.make(campaign, index) {
+                let (value, plan) = match note.plan(campaign, index) {
                     Ok(made) => made,
                     Err(error) => {
+                        self.picker = Some(Picker { key, focus: false });
                         self.error = Some(error);
                         return None;
                     }
                 };
                 let value = if key == "part_of" {
-                    let mut groups = Self::picker_groups(item, None);
+                    let mut groups = Self::picker_groups(item);
                     groups.push(value);
                     Value::Sequence(groups)
                 } else {
                     value
                 };
-                self.change_making(campaign, item, index, key, value, Some(made))
+                let go = self.change_making(campaign, item, index, key, value, Some(plan));
+                if go.is_none() && self.error.is_some() {
+                    self.picker = Some(Picker { key, focus: false });
+                }
+                go
             }
         }?;
         self.settle(go)
+    }
+
+    /// The open picker shows a creation refusal beside its unchanged search.
+    pub fn take_picker_refusal(&mut self) -> Option<String> {
+        self.picker.as_ref()?;
+        self.error.take()
     }
 
     /// The open Status field's words, while it is open.
@@ -1114,11 +1126,24 @@ impl Reader {
 
     pub fn set_status_text(&mut self, words: &str) {
         words.clone_into(&mut self.status);
+        if let Some(id) = self.showing
+            && self.status_unsaved_now()
+        {
+            self.end_field_reload(id);
+        }
     }
 
-    /// The typed status differs from the note's: `Unsaved` and `Save status` show.
-    pub fn status_unsaved(&self, item: &Item) -> bool {
-        self.status_editing && self.status.trim() != status(&item.entry)
+    /// Compare against the words the DM first saw, even after an index reload.
+    pub fn status_unsaved(&self) -> bool {
+        self.status_unsaved_now()
+    }
+
+    /// Close a clean field, or discard its words after the DM chose Discard.
+    pub fn close_status(&mut self, id: Uuid) {
+        if self.showing == Some(id) {
+            self.status_editing = false;
+            self.status_select = false;
+        }
     }
 
     /// `Save status`, or Enter in its field.
@@ -1128,7 +1153,11 @@ impl Reader {
         index: &ContentIndex,
         campaign: &Campaign,
     ) -> Option<Nav> {
-        if !self.status_unsaved(item) || self.edits.contains_key(&item.entry.id) {
+        if self.showing != Some(item.entry.id)
+            || !edit::editable(item, index)
+            || !self.status_unsaved()
+            || self.edits.contains_key(&item.entry.id)
+        {
             return None;
         }
         let wanted = self.status.trim().to_owned();
@@ -1136,6 +1165,15 @@ impl Reader {
         self.status_editing = false;
         self.status_drafts.remove(&item.entry.id);
         self.settle(go)
+    }
+
+    /// A new note takes the keyboard once its own text editor appears.
+    pub fn focus_new_text(&mut self, id: Uuid) {
+        self.focus_text = Some(id);
+    }
+
+    pub fn take_text_focus(&mut self, id: Uuid) -> bool {
+        self.focus_text.take_if(|waiting| *waiting == id).is_some()
     }
 
     /// Escape in the reader: an open picker closes first.
@@ -1469,34 +1507,6 @@ pub fn duplicate_words() -> String {
         .cause()
         .as_str()
         .to_owned()
-}
-
-/// What a value row's button does, by where the row is: the one rule for a value's act, so the
-/// DM can tell from its word what a press will do. In a reader (World's or Lookup's), `Change`
-/// writes the note at once, with a Log line and Undo: an act on the note. In the Edit form,
-/// `Choose` sets the form's value only: the form is a draft, and `Save changes` writes every
-/// value together, with one Undo.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ValueAct {
-    /// A reader's row: the note changes now.
-    Now,
-    /// The Edit form's row: the draft changes.
-    Draft,
-}
-
-impl ValueAct {
-    /// The button's word.
-    pub fn word(self) -> &'static str {
-        match self {
-            ValueAct::Now => "Change",
-            ValueAct::Draft => "Choose",
-        }
-    }
-
-    /// The button's name for the value `label`: `Change Place`, `Choose Place`.
-    pub fn name(self, label: &str) -> String {
-        format!("{} {label}", self.word())
-    }
 }
 
 /// What a missing value adds after its name.

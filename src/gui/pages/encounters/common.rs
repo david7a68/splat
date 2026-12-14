@@ -74,18 +74,14 @@ pub(super) fn notes(
     })
 }
 
-pub(super) fn save_button(page: &Encounters, target: SaveTarget, primary: bool) -> kit::Button {
+pub(super) fn save_button(root: &SplatRoot, target: SaveTarget, primary: bool) -> kit::Button {
     let (id, label) = match target {
         SaveTarget::Creature => ("creature-save", "Save creature"),
         SaveTarget::Encounter => ("encounter-save", "Save encounter"),
         SaveTarget::Group => ("group-save", "Save group"),
     };
-    let button = kit::Button::primary_when(primary, id, label);
-    if page.save_target() == Some(target) {
-        button.key("Ctrl+S")
-    } else {
-        button
-    }
+    let owner = super::save_target(root) == Some(target);
+    kit::Button::primary_when(primary && owner, id, label).key_when("Ctrl+S", owner)
 }
 
 /// Check the form keys both when drawing actions and at the press. A keyboard

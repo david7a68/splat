@@ -895,7 +895,9 @@ fn send_with(transport: &mut impl Transport, action: &SheetAction) -> SentOnce {
     }
 }
 
-type Reply = Result<(Outcome, ActionResult), String>;
+/// The typed action travels back with its confirmation, so the owner can distinguish
+/// a successful long rest from a normal read or a change to another resource.
+type Reply = Result<(Outcome, Option<Result<SheetAction, String>>), String>;
 
 struct Exchange {
     baseline: Option<Remote>,
@@ -908,7 +910,8 @@ struct Exchange {
 impl Exchange {
     fn send(self, wire: &mut impl Transport) -> Reply {
         match self.action {
-            Some(action) => act(wire, &action),
+            Some(action) => act(wire, &action)
+                .map(|(outcome, result)| (outcome, result.map(|taken| taken.map(|()| action)))),
             None => exchange(
                 wire,
                 self.baseline.as_ref(),
@@ -936,6 +939,39 @@ enum ActionState {
     Queued(SheetAction),
     /// It went with the exchange in flight (its name, for the message).
     Sent(&'static str),
+}
+
+/// A snapshot for the stop dialog. Pause new exchanges until the answer.
+/// A request which has left Splat can still finish while the DM decides.
+#[derive(Default)]
+pub struct StopSync {
+    pub changes: Vec<String>,
+    pub queued: Vec<String>,
+    pub sent: Vec<String>,
+}
+
+impl StopSync {
+    pub fn review<'a>(sheets: impl Iterator<Item = (String, &'a CombatSync)>) -> Option<Self> {
+        let mut changes = Vec::new();
+        let mut queued = Vec::new();
+        let mut sent = Vec::new();
+        for (name, sync) in sheets {
+            if sync.pending_changes() {
+                changes.push(name.clone());
+            }
+            match &sync.action {
+                ActionState::Queued(action) => queued.push(format!("{name} · {}", action.name())),
+                ActionState::Sent(action) => sent.push(format!("{name} · {action}")),
+                ActionState::Idle if sync.writing() => sent.push(format!("{name} · sheet update")),
+                ActionState::Idle => {}
+            }
+        }
+        (!(changes.is_empty() && queued.is_empty() && sent.is_empty())).then_some(Self {
+            changes,
+            queued,
+            sent,
+        })
+    }
 }
 
 /// A move of the sheet action (`CombatSync::move_action`).
@@ -1203,7 +1239,7 @@ impl CombatSync {
         if let Some(gate) = &self.gate {
             gate.store(false, Ordering::SeqCst);
         }
-        if self.keeps_all_unsent && self.writing() {
+        if self.writing() {
             // The DM may already have stepped back to the old number while its
             // replacement was on the wire. Remember that last choice too.
             self.keep_unsent();
@@ -1212,9 +1248,12 @@ impl CombatSync {
         self.pending = None;
         self.gate = None;
         self.enabled = false;
-        if !self.keeps_all_unsent {
-            self.rest_form = None;
+        if self.session_lost {
+            self.session_lost = false;
+            self.error = None;
         }
+        // Keep an unfinished rest form with this character. Only a submitted
+        // action is cancelled above, and starting sync never submits the form.
     }
     /// Why a sheet action cannot go now, or `None` when it can.
     pub fn action_blocker(&self) -> Option<&'static str> {
@@ -1305,12 +1344,22 @@ impl CombatSync {
     /// Changes D&D Beyond has not confirmed: on their way, or stranded with sync off. A read
     /// with nothing to send does not count, or sync that is always on would hold a close.
     pub fn unconfirmed(&self) -> bool {
-        !self.read_only() && ((self.enabled && (self.writing() || self.dirty())) || self.stranded())
+        !self.read_only()
+            && ((self.enabled && (self.writing() || self.dirty() || !self.blocked.is_empty()))
+                || self.stranded())
     }
     /// Work that still needs attention, including values a close would lose
     /// while reconnecting or after the sheet stops accepting writes.
     pub fn pending_changes(&self) -> bool {
         self.unconfirmed() || self.unsent_only_here()
+    }
+    /// A one-time action has no edited value, but its owner must still wait
+    /// for the reply or explicitly stop the request.
+    pub fn pending_work(&self) -> bool {
+        self.awaiting_action() || self.pending_changes()
+    }
+    pub fn blocks_close(&self) -> bool {
+        self.awaiting_action() || (self.unconfirmed() && !self.stranded())
     }
     /// This session cannot edit the sheet, so a value that differs is the run's own to keep.
     pub fn read_only(&self) -> bool {
@@ -1343,24 +1392,29 @@ impl CombatSync {
     }
     fn unsent_keys(&self) -> impl Iterator<Item = &String> {
         // Losing permission to write does not save outstanding edits.
-        self.unsent
-            .values
-            .keys()
-            .chain(self.only_here().map(|(key, _)| key))
+        self.unsent.values.keys().chain(
+            self.only_here()
+                .map(|(key, _)| key)
+                .filter(|key| !self.unsent.values.contains_key(*key)),
+        )
     }
     pub fn hp_conflicts_only(&self) -> bool {
         self.blocked.keys().all(|key| key == "hp")
     }
     fn only_here(&self) -> impl Iterator<Item = (&String, &Value)> {
         self.desired.iter().filter(|(key, value)| {
-            (self.keeps_all_unsent || !KEPT_BY_THE_RUN.contains(&key.as_str()))
-                && (self.remote.as_ref().and_then(|r| r.groups.get(*key)) != Some(*value)
-                    || (self.keeps_all_unsent
-                        && (self.blocked.contains_key(*key)
-                            || self
-                                .pending
-                                .as_ref()
-                                .is_some_and(|p| p.sent.get(*key) != Some(*value)))))
+            let differs = self.remote.as_ref().and_then(|r| r.groups.get(*key)) != Some(*value);
+            // Even for a field the run saves, reverting to the last match
+            // while another value is on its way is a separate edit.
+            let reverted = !differs
+                && (self.blocked.contains_key(*key)
+                    || self
+                        .pending
+                        .as_ref()
+                        .is_some_and(|p| p.sent.get(*key) != Some(*value)));
+            reverted
+                || (differs && (self.keeps_all_unsent || !KEPT_BY_THE_RUN.contains(&key.as_str())))
+                || (self.keeps_all_unsent && self.blocked.contains_key(*key))
         })
     }
     fn keep_unsent(&mut self) {
@@ -1396,11 +1450,16 @@ impl CombatSync {
             .map(|r| r.groups.clone())
             .unwrap_or_default();
     }
-    pub(crate) fn awaiting_action(&self) -> bool {
+    pub fn awaiting_action(&self) -> bool {
         !matches!(self.action, ActionState::Idle)
     }
+    /// When the fight ends the sheet editor closes, but an uncertain action
+    /// still needs to be shown with the character who requested it.
+    pub fn failed_action(&self) -> bool {
+        matches!(self.notice(), Some(ActionNotice::Failed(_)))
+    }
     pub(crate) fn has_work(&self) -> bool {
-        self.busy() || self.awaiting_action() || self.pending_changes()
+        self.busy() || self.pending_work()
     }
     pub(crate) fn retain_for_party(&self) -> bool {
         self.has_work() || self.preparing_rest() || self.notice().is_some()
@@ -1418,9 +1477,9 @@ impl CombatSync {
         self.enabled && self.remote.is_some()
     }
     pub fn state(&self) -> SyncState {
-        if !self.blocked.is_empty() {
+        if self.enabled && !self.blocked.is_empty() {
             SyncState::Conflict
-        } else if self.stranded() {
+        } else if self.stranded() || (!self.enabled && self.unsent_only_here()) {
             SyncState::NotSent
         } else if self.session_lost {
             SyncState::Stopped
@@ -1432,7 +1491,9 @@ impl CombatSync {
             match &self.remote {
                 None => SyncState::FirstRead,
                 Some(remote) if !remote.can_edit => SyncState::ReadOnly,
-                Some(_) if self.busy() || self.dirty() => SyncState::Pending,
+                Some(_) if self.busy() || self.dirty() || self.awaiting_action() => {
+                    SyncState::Pending
+                }
                 Some(_) => SyncState::Matching,
             }
         }
@@ -1490,6 +1551,7 @@ impl CombatSync {
             self.changed = Some(Instant::now());
         }
     }
+    /// Returns true only on the tick that confirms this sheet's long rest.
     pub fn tick(
         &mut self,
         ctx: &StateContext,
@@ -1497,16 +1559,16 @@ impl CombatSync {
         epoch: u64,
         campaign: &str,
         id: &str,
-    ) {
+    ) -> bool {
         // Run fixtures set their own reads. Party tests use the real scope
         // and pending reply path, with the transport replaced below.
         #[cfg(any(test, feature = "test-support"))]
         if self.simulated || !self.keeps_all_unsent {
-            return;
+            return false;
         }
         // Its words and unsent changes stay until the DM starts it again.
         if self.session_lost {
-            return;
+            return false;
         }
         let scope = (epoch, campaign.to_owned(), id.to_owned());
         if self.scope.as_ref() != Some(&scope) {
@@ -1516,8 +1578,9 @@ impl CombatSync {
             if self.pending.is_some() || session.is_none() {
                 self.stop();
             }
-            return;
+            return false;
         }
+        let mut long_rest = false;
         if let Some(pending) = &self.pending {
             let result = match pending.receiver.try_recv() {
                 Ok(r) => Some(r),
@@ -1527,31 +1590,7 @@ impl CombatSync {
                 Err(mpsc::TryRecvError::Empty) => None,
             };
             if let Some(result) = result {
-                let Pending { sent, .. } = self.pending.take().unwrap();
-                let had_action = matches!(self.action, ActionState::Sent(_));
-                match result {
-                    Ok((outcome, taken)) => {
-                        self.accept(outcome, &sent);
-                        // A success says so until the next read. An error stays until closed.
-                        if !had_action && matches!(self.notice(), Some(ActionNotice::Taken(_))) {
-                            self.end_action_notice();
-                        }
-                        self.move_action(ActionMove::Replied(taken));
-                    }
-                    Err(error) => {
-                        self.move_action(ActionMove::Lost(error.clone()));
-                        self.error = Some(error);
-                        if let Some(remote) = &self.remote {
-                            for (key, value) in self.desired.iter() {
-                                if remote.groups.get(key) != Some(value)
-                                    || (self.keeps_all_unsent && sent.get(key) != Some(value))
-                                {
-                                    self.blocked.insert(key.clone(),"Write status is uncertain. Refresh and review before retrying.".into());
-                                }
-                            }
-                        }
-                    }
-                }
+                long_rest = self.finish_exchange(result);
                 self.next = Some(
                     Instant::now()
                         + if self.error.is_some() {
@@ -1585,7 +1624,7 @@ impl CombatSync {
                         receiver
                     });
                 }
-                return;
+                return long_rest;
             }
             let id = id.to_owned();
             let campaign = campaign.to_owned();
@@ -1615,6 +1654,51 @@ impl CombatSync {
             });
         }
         ctx.request_repaint_after(Duration::from_millis(500));
+        long_rest
+    }
+
+    /// Settle this request against both the sent value and the latest local edit.
+    /// A failed read-back does not tell us which value reached the sheet.
+    fn finish_exchange(&mut self, result: Reply) -> bool {
+        let Pending { sent, .. } = self.pending.take().unwrap();
+        let mut long_rest = false;
+        let had_action = matches!(self.action, ActionState::Sent(_));
+        match result {
+            Ok((outcome, taken)) => {
+                self.accept(outcome, &sent);
+                // A success says so until the next read. An error stays until closed.
+                if !had_action && matches!(self.notice(), Some(ActionNotice::Taken(_))) {
+                    self.end_action_notice();
+                }
+                long_rest = matches!(taken, Some(Ok(SheetAction::LongRest { .. })));
+                self.move_action(ActionMove::Replied(taken.map(|result| result.map(drop))));
+            }
+            Err(error) => {
+                self.move_action(ActionMove::Lost(error.clone()));
+                self.error = Some(error);
+                if let Some(remote) = &self.remote {
+                    for (key, value) in self.desired.iter() {
+                        if remote.groups.get(key) != Some(value) || sent.get(key) != Some(value) {
+                            self.blocked.insert(
+                                key.clone(),
+                                "Write status is uncertain. Refresh and review before retrying."
+                                    .into(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        long_rest
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_lost_action(&mut self) {
+        assert!(matches!(self.action, ActionState::Queued(_)));
+        self.dispatch(|_| mpsc::channel().1);
+        self.finish_exchange(Err(
+            "No reply about the rest. Check the sheet on D&D Beyond before trying again.".into(),
+        ));
     }
 
     /// Freeze the values once per exchange. The same owner keeps the receiver
@@ -1679,6 +1763,9 @@ impl CombatSync {
     }
     /// A change the DM recorded while sync was off. It cannot be sent yet, and it counts.
     pub fn note_while_stopped(&mut self, key: &str, local: Value) {
+        if let Some(held) = self.unsent.values.get_mut(key) {
+            *held = local.clone();
+        }
         self.desired.write().insert(key.into(), local);
     }
     pub fn use_remote(&mut self, key: &str) {
@@ -1705,6 +1792,25 @@ impl CombatSync {
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_sheet(&mut self, character: u64, max_hp: i64, sheet: &Value) {
         self.accept_read(Remote::from_raw(character, max_hp, sheet).expect("simulated sheet"));
+    }
+    /// Hold a real pending read across frames, then return the same sheet.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_read(&mut self) -> impl FnOnce(&mut Self) + use<> {
+        assert!(self.ready() && !self.busy() && !self.awaiting_action());
+        let remote = self.remote.clone().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        self.dispatch(|_| receiver);
+        move |sync| {
+            let pending = sync.pending.take().expect("the pending read");
+            drop(sender);
+            sync.accept(
+                Outcome {
+                    remote,
+                    blocked: BTreeMap::new(),
+                },
+                &pending.sent,
+            );
+        }
     }
     #[cfg(any(test, feature = "test-support"))]
     fn accept_read(&mut self, remote: Remote) {
@@ -1788,7 +1894,14 @@ impl CombatSync {
     /// values, and the two choices with their words and reasons.
     pub fn conflict_rows(&self) -> Vec<ConflictRow> {
         let max = self.max_hp().unwrap_or(0);
-        let busy = self.busy().then_some("Wait for the current sheet read.");
+        let busy = self
+            .busy()
+            .then_some("Wait for the current sheet read.")
+            .or_else(|| {
+                self.error
+                    .as_ref()
+                    .map(|_| "Wait for a fresh sheet read before choosing.")
+            });
         let read_only = self.read_only();
         self.blocked
             .iter()
@@ -2098,7 +2211,7 @@ mod tests {
             let mut party = Party::default();
             let tick = |party: &mut Party| {
                 let session = Session::for_test(INTERVAL, INTERVAL);
-                party.sync(&ctx, 1, Some(&campaign), Some(session), true);
+                party.sync(&ctx, 1, Some(&campaign), Some(session), true)
             };
             tick(&mut party);
             party.reader.wait_for_load();
@@ -2167,6 +2280,15 @@ mod tests {
             );
             let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
             party.recover(&mut drafts);
+            party.request_combat_sync(false);
+            let review = party.stopping.as_ref().unwrap();
+            assert_eq!(review.changes.len(), 2);
+            assert_eq!(review.sent.len(), 2);
+            assert!(review.queued.is_empty());
+            for id in [a, b] {
+                assert!(review.sent.iter().any(|line| line.contains(id)));
+            }
+            party.answer_stop(false);
             for id in [first, last] {
                 let wire = release(id);
                 assert_eq!(wire.writes.len(), 1);
@@ -2193,13 +2315,67 @@ mod tests {
                 assert_eq!(party.sync_holds(id), None);
             }
             assert!(!party.unconfirmed());
+            // A confirmed long rest, even after changing selection, replaces only
+            // its own character's carried HP. An uncertain reply changes neither.
+            let fight = uuid::Uuid::new_v4();
+            let (mira, ash) = (
+                party.sheet(a).unwrap().definition.splat_id,
+                party.sheet(b).unwrap().definition.splat_id,
+            );
+            let mut carry = splat_campaign::encounter_run::Carry {
+                rest_order: 0,
+                from: "Bridge".into(),
+                full: false,
+                values: BTreeMap::from([(mira, (4, 0)), (ash, (8, 1))]),
+                missing: Vec::new(),
+            };
+            let from = BTreeMap::from([(mira, fight), (ash, fight)]);
+            party.drop_rested(&mut carry, from.clone());
+            let owner = party.selected_owner().unwrap();
+            let confirmed = first == a;
+            let sync = party.editor_mut(owner).unwrap();
+            let mut wire = Fake::new(sync.remote.clone().unwrap());
+            wire.failure_after_apply = !confirmed;
+            ctx.set(NETWORK.with((REMOTE_CAMPAIGN, a)), wire);
+            sync.open_rest(true);
+            sync.take_rest().unwrap();
+            assert!(!tick(&mut party));
+            party.choose(b.to_owned());
+            let sent = release(a);
+            assert_eq!(sent.writes.len(), 1);
+            assert_eq!(sent.writes[0].route, "/character/rest/long");
+            assert_eq!(tick(&mut party), confirmed);
+            party.drop_rested(&mut carry, from);
+            assert_eq!(carry.values.contains_key(&mira), !confirmed);
+            assert_eq!(carry.values.get(&ash), Some(&(8, 1)));
+            assert!(!tick(&mut party), "a reply changes starting HP only once");
+            party.choose(a.to_owned());
             // Reopen the snapshot from before either reply. Both sheets still
             // have their old values. Even a writable sheet needs a decision.
             drafts.restart();
+            if first == b {
+                // Older copies could stop just one sheet. Either stop becomes
+                // a stop for both, including the one chosen at startup.
+                let key = "party/sheet-edits";
+                let mut old = drafts.restore::<Vec<Value>>(key).unwrap();
+                assert_eq!(old.len(), 2);
+                old[1]["stopped"] = true.into();
+                drafts.keep(key, Some(old));
+                drafts.restart();
+            }
             party.recover(&mut drafts);
             for id in [a, b] {
                 let remote = simulated_sheet(id.parse().unwrap(), 62, 2, id == a);
                 ctx.set(NETWORK.with((REMOTE_CAMPAIGN, id)), Fake::new(remote));
+            }
+            if first == b {
+                tick(&mut party);
+                assert!(!party.combat_sync());
+                for id in [a, b] {
+                    let sync = party.combat_for(id).unwrap();
+                    assert!(!sync.enabled && !sync.busy() && sync.pending_changes());
+                }
+                party.request_combat_sync(true);
             }
             tick(&mut party);
             for id in [last, first] {
@@ -2577,20 +2753,49 @@ mod tests {
     #[test]
     fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
         let old = remote();
-        let mut sync = CombatSync::default();
-        sync.enabled = true;
-        *sync.desired.write() = old.groups.clone();
-        sync.remote = Some(old.clone());
-        let (_tx, rx) = mpsc::channel();
-        sync.pending = Some(Pending {
-            receiver: rx,
-            sent: old.groups.clone(),
-        });
-        assert!(sync.busy() && !sync.unconfirmed());
-        let mut sent = old.groups.clone();
-        sent.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
-        sync.pending.as_mut().unwrap().sent = sent;
-        assert!(sync.unconfirmed(), "the DM's change is on its way");
+        for (lost_reply, restart) in [(false, true), (true, true), (true, false)] {
+            let mut sync = CombatSync::default();
+            sync.enabled = true;
+            *sync.desired.write() = old.groups.clone();
+            sync.remote = Some(old.clone());
+            let (_tx, rx) = mpsc::channel();
+            sync.pending = Some(Pending {
+                receiver: rx,
+                sent: old.groups.clone(),
+            });
+            assert!(sync.busy() && !sync.unconfirmed());
+            let mut sent = old.groups.clone();
+            sent.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
+            sent.get_mut("slots").unwrap()["level1"] = 2.into();
+            sync.pending.as_mut().unwrap().sent = sent.clone();
+            assert!(sync.unconfirmed(), "the DM's change is on its way");
+            // Both values were stepped back while the write was on its way. The
+            // earlier values reached the sheet before the fresh read.
+            if lost_reply {
+                sync.finish_exchange(Err("Read failed".into()));
+                assert_eq!(
+                    sync.conflict_keys(),
+                    ["hp", "slots"],
+                    "a failed read-back keeps both corrections"
+                );
+                assert!(sync.blocks_close(), "both values still need a fresh read");
+                assert!(
+                    sync.conflict_rows()
+                        .iter()
+                        .all(|r| r.busy.is_some() && r.keep_blocked.is_some())
+                );
+            }
+            if restart {
+                sync.stop();
+                sync.start();
+            }
+            let mut fresh = old.clone();
+            fresh.groups = sent;
+            sync.accept_read(fresh);
+            assert_eq!(sync.conflict_keys(), ["hp", "slots"]);
+            assert_eq!(sync.values()["hp"], old.groups["hp"]);
+            assert_eq!(sync.values()["slots"], old.groups["slots"]);
+        }
     }
     #[test]
     fn a_new_session_keeps_what_was_last_matched() {
@@ -2924,6 +3129,9 @@ mod tests {
         assert!(sync.request(long.clone()).is_ok());
         // One is queued, so another waits.
         assert!(sync.request(long).is_err());
+        let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
+        assert_eq!(review.queued, ["Mira · long rest"]);
+        assert!(review.sent.is_empty());
         // #1099: stopping sync drops a rest that has not gone, and the panel says so.
         sync.stop();
         assert!(matches!(sync.action, ActionState::Idle));
@@ -2941,9 +3149,14 @@ mod tests {
             sent: r.groups.clone(),
         });
         sync.action = ActionState::Sent("long rest");
+        let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
+        assert_eq!(review.sent, ["Mira · long rest"]);
+        assert!(review.queued.is_empty());
         sync.stop();
         assert!(
             matches!(sync.notice(), Some(ActionNotice::Failed(words)) if words.contains("Check the sheet"))
         );
+        sync.start();
+        assert!(!sync.awaiting_action(), "restarting never repeats the rest");
     }
 }

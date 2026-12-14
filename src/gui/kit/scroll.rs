@@ -82,6 +82,163 @@ pub fn scroll_column_with(
         .vertical_scrollbar(handle)
 }
 
+/// A two-dimensional layout with one offset. Clip before both scrollbar tracks so
+/// passing tiles, including their own controls and scrollbars, stay out of the lanes.
+pub(crate) fn plane(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    gesture: &Gesture,
+    horizontal: bool,
+    margin: Pixels,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    let (before_x, after_x) = takes_asks_with_margin(handle, gpui::Axis::Horizontal, margin);
+    let (before_y, after_y) = takes_asks_with_margin(handle, gpui::Axis::Vertical, margin);
+    let bottom = if horizontal {
+        SCROLL_BAR_WIDTH
+    } else {
+        px(0.0)
+    };
+    let viewport = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right(SCROLL_BAR_WIDTH)
+        .bottom(bottom)
+        .child(before_x)
+        .child(before_y)
+        .child(super::layer::room_start(px(0.0)))
+        .child(super::on_prepaint(|_, window, cx| {
+            super::layer::of(window, cx).grid_columns = Some(Vec::new());
+        }))
+        .child(
+            div()
+                .id(id)
+                .size_full()
+                .overflow_scroll()
+                .track_scroll(handle)
+                .child(content),
+        )
+        .child(pan_gesture(handle.clone(), gesture.clone()))
+        .child(super::layer::room_end())
+        .child(after_y)
+        .child(after_x);
+    // A bar measures its own frame to compute how far a drag can go. Exclude the
+    // other lane from that length, or a drag to the end misses the last few pixels.
+    div()
+        .relative()
+        .size_full()
+        .child(viewport)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom(bottom)
+                .vertical_scrollbar(handle),
+        )
+        .when(horizontal, |frame| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right(SCROLL_BAR_WIDTH)
+                    .bottom_0()
+                    .horizontal_scrollbar(handle),
+            )
+        })
+}
+
+/// A precise scroll stays in the view where it started, even at a boundary. Each
+/// wheel notch and each new swipe gets a fresh choice. The grid owns this state.
+#[derive(Clone, Default)]
+pub(crate) struct Gesture(std::rc::Rc<std::cell::RefCell<Option<ScrollHandle>>>);
+
+pub(super) fn grid_column(handle: &ScrollHandle, window: &Window, cx: &mut App) {
+    if let Some(columns) = &mut super::layer::of(window, cx).grid_columns {
+        columns.push(handle.clone());
+    }
+}
+
+/// GPUI moves every scroll view under the pointer. Pick the deepest vertical
+/// column with room in this direction, or the grid. Sideways strips own their
+/// own horizontal gestures. Alt always pans the grid, even over a column.
+fn pan_gesture(grid: ScrollHandle, gesture: Gesture) -> impl IntoElement {
+    super::covering_canvas(canvas(
+        |bounds, window, cx| {
+            let hitbox = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+            let columns = super::layer::of(window, cx)
+                .grid_columns
+                .take()
+                .unwrap_or_default();
+            (hitbox, columns)
+        },
+        move |_, (hitbox, columns), window, _| {
+            window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
+                use gpui::TouchPhase;
+                if phase != gpui::DispatchPhase::Capture {
+                    return;
+                }
+                let mut held = gesture.0.borrow_mut();
+                let active = match event.touch_phase {
+                    TouchPhase::Started | TouchPhase::Cancelled => {
+                        *held = None;
+                        None
+                    }
+                    TouchPhase::Ended => held.take(),
+                    TouchPhase::Moved if event.delta.precise() => held.clone(),
+                    TouchPhase::Moved => None,
+                };
+                if !hitbox.should_handle_scroll(window) {
+                    return;
+                }
+                let mut by = event.delta.pixel_delta(window.line_height());
+                if event.modifiers.alt && event.modifiers.shift && by.x == px(0.0) {
+                    by = gpui::point(by.y, px(0.0));
+                }
+                let target = if event.modifiers.alt {
+                    &grid
+                } else if let Some(owner) = &active {
+                    owner
+                } else if by.y.abs() <= by.x.abs() {
+                    return;
+                } else {
+                    columns
+                        .iter()
+                        .rev()
+                        .find(|column| {
+                            let offset = column.offset().y;
+                            let next = (offset + by.y).clamp(-column.max_offset().y, px(0.0));
+                            column.bounds().contains(&event.position) && next != offset
+                        })
+                        .unwrap_or(&grid)
+                };
+                if event.touch_phase == TouchPhase::Started {
+                    *held = Some(target.clone());
+                }
+                pan_by(target, by, window);
+                cx.stop_propagation();
+            });
+        },
+    ))
+}
+
+/// A wheel pan and a keyboard pan both stop at the last edge of the content.
+pub(crate) fn pan_by(handle: &ScrollHandle, by: gpui::Point<Pixels>, window: &mut Window) {
+    let next = handle.offset() + by;
+    let limit = handle.max_offset();
+    let clamped = gpui::point(
+        next.x.clamp(-limit.x, px(0.0)),
+        next.y.clamp(-limit.y, px(0.0)),
+    );
+    if handle.offset() != clamped {
+        handle.set_offset(clamped);
+        window.refresh();
+    }
+}
+
 /// The two halves of a scroll's part in showing what is asked (`kit::reveal`): the first goes
 /// before the scroll in its frame and the second after it. Every kit scroll takes asks through
 /// them (a column, a kept column, a layer's frame, a sideways strip, the screen's tab strip).
@@ -97,11 +254,27 @@ pub(crate) fn takes_asks(
     handle: &ScrollHandle,
     axis: gpui::Axis,
 ) -> (impl IntoElement, impl IntoElement) {
+    takes_asks_with_margin(handle, axis, px(0.0))
+}
+
+/// Keep space around an item that paints its frame outside the target, such as
+/// a tile in Arrange. Only use the margin for this scroll's own move.
+fn takes_asks_with_margin(
+    handle: &ScrollHandle,
+    axis: gpui::Axis,
+    margin: Pixels,
+) -> (impl IntoElement, impl IntoElement) {
     let aside = std::rc::Rc::new(std::cell::Cell::new(None));
     let before = {
         let aside = aside.clone();
+        let handle = handle.clone();
         canvas(
-            move |_, window: &mut Window, _| aside.set(window.take_autoscroll()),
+            move |_, window: &mut Window, cx| {
+                if axis == gpui::Axis::Vertical {
+                    grid_column(&handle, window, cx);
+                }
+                aside.set(window.take_autoscroll());
+            },
             |_, _, _, _| {},
         )
         .absolute()
@@ -128,7 +301,7 @@ pub(crate) fn takes_asks(
             // The scroll moves what it can, and passes the ask on, where its move put the part,
             // so a scroll around it shows the rest (a column in a column that does not scroll,
             // a strip across in a column).
-            let moved = show(&handle, target, align, axis, window);
+            let moved = show(&handle, target.dilate(margin), align, axis, window);
             let target = Bounds::new(target.origin + moved, target.size);
             match page {
                 // A scroll that moved placed the part: the next one only shows it whole.

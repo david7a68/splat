@@ -303,6 +303,13 @@ fn edit_details_discard_and_undo() {
         "Ctrl+S does not save a form that is not on screen"
     );
     shell.click("Account and campaigns");
+    shell.click("Paste sign-in cookie");
+    shell.press("ctrl-s");
+    assert_eq!(
+        stored(&mut shell),
+        Some(other.name.clone()),
+        "the account form does not save details of a campaign"
+    );
     shell.click(&format!("id:campaign_name-{}", other.id));
     shell.press("ctrl-s");
     assert_eq!(stored(&mut shell), Some(format!("{} Renamed", other.name)));
@@ -560,6 +567,13 @@ fn recording_tab() {
     shell.click("Transcript and summary instructions");
     shell.press("ctrl-k");
     let stacked_save = shell.expect_bounds("Save settings", "Save beside Lookup");
+    let hints_save = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, bounds)| text == "Ctrl+S" && stacked_save.contains(&bounds.center()))
+    };
+    assert!(!hints_save(&mut shell), "Lookup owns the keyboard");
     // A control that gains the keyboard by Tab comes whole into view, and the DM's own wheel
     // is not pulled back: the wheel takes the speech model's field, which has the keyboard,
     // out of view; each Tab after it brings the next control whole into view.
@@ -581,6 +595,7 @@ fn recording_tab() {
         })
     };
     shell.click("Speech model");
+    assert!(hints_save(&mut shell), "the form owns Ctrl+S again");
     shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
     assert!(
         !whole(&mut shell),
@@ -747,7 +762,14 @@ fn recording_tab() {
 #[test]
 fn recording_services_fit_the_page() {
     use crate::credentials::KeySlot;
-    for (w, h) in [(960, 640), (960, 1080), (1200, 800), (1920, 1080)] {
+    for (w, h) in [
+        (960, 640),
+        (960, 1080),
+        (1200, 800),
+        (1920, 1080),
+        (1920, 2160),
+        (3840, 2160),
+    ] {
         let mut shell = Shell::sized("settings-recording", Seed::Campaign, w as f32, h as f32);
         shell.click_through(&["Settings", "Recording and processing"]);
         shell.capture(&format!("settings-recording__05-services__{w}x{h}"));
@@ -761,6 +783,7 @@ fn recording_services_fit_the_page() {
             .visible_words()
             .filter(|words| words == "API key (optional)")
             .count();
+        assert!(!shell.shows_text("Paste a key first."));
         shell.capture(&format!("settings-recording__11-local-services__{w}x{h}"));
         shell.click("Discard");
         assert!(!shell.shows_text("API key (optional)"));
@@ -774,9 +797,10 @@ fn recording_services_fit_the_page() {
             (speech, "Speech API key"),
             (summary, "Transcript and summary API key"),
         ] {
-            let save = shell.expect_bounds(&format!("Save key: {key}"), "each key has a Save");
-            assert_eq!(service.right(), save.right());
-            assert!(save.bottom() < px(h as f32), "{key}: {save:?}");
+            shell.expect_no_target(&format!("Save key: {key}"), "the form saves both keys");
+            let input = shell.expect_bounds(key, "each key uses the service column");
+            assert_eq!(service.right(), input.right());
+            assert!(input.bottom() < px(h as f32), "{key}: {input:?}");
         }
         shell.type_in("Speech API key", "speech-fixture");
         shell.type_in("Transcript and summary API key", "text-fixture");
@@ -829,6 +853,7 @@ fn recording_services_fit_the_page() {
         shell.type_in("Speech API key", "replacement");
         shell.click_through(&[
             "Discard",
+            "Discard changes",
             "Undo discard of recording and processing changes",
         ]);
         assert_eq!(typing(&mut shell), ["", ""], "Undo cannot restore secrets");
@@ -837,7 +862,7 @@ fn recording_services_fit_the_page() {
         shell.press("ctrl-q");
         // The pasted key is outside recovery, so closing asks first.
         shell.click("Keep editing");
-        shell.click("Save key: Transcript and summary API key");
+        shell.click("Save settings");
         let remove =
             "Remove transcript and summary key (Anthropic): Transcript and summary API key";
         assert!(shell.poll_until(200, |shell| shell.has_target(remove)));
@@ -849,11 +874,21 @@ fn recording_services_fit_the_page() {
         shell.type_in("Transcript and summary API key", "second");
         let unsaved = shell.shows_text("Replacement key not saved.")
             && !shell.shows_text("Saved on this computer.");
-        shell.press("ctrl-a");
-        shell.press("backspace");
+        assert!(unsaved, "distinguish a replacement from the saved key");
+        shell.press("ctrl-s");
+        shell.expect_unclipped("Replace and save");
+        shell.expect_unclipped("Cancel");
+        assert!(
+            !shell.has_text(|words| words.contains("text-fixture") || words.contains("second"))
+        );
+        shell.capture(&format!("settings-recording__12-replace__{w}x{h}"));
+        shell.press("enter");
+        assert_eq!(typing(&mut shell), ["", "second"], "Cancel keeps the paste");
+        shell.click_through(&["Save settings", "Replace and save"]);
+        assert!(shell.poll_until(200, |shell| shell.has_target(remove)));
+        assert_eq!(typing(&mut shell), ["", ""]);
         shell.click(remove);
         let confirm = "Remove key";
-        assert!(unsaved, "distinguish a replacement from the saved key");
         assert!(shell.shows_text("Remove transcript and summary key (Anthropic)?"));
         shell.expect_unclipped(confirm);
         shell.expect_unclipped("Cancel");
@@ -895,6 +930,109 @@ fn recording_services_fit_the_page() {
         shell.click(use_file);
         assert!(shell.read_app(|app| app.processing.prompt(Prompt::Clean) == theirs));
     }
+}
+
+/// The saved list is independent of the current service selections. Each extra
+/// row in view allows inspection or removal without moving away from the form.
+#[test]
+fn saved_recording_services_layout() {
+    use crate::credentials::KeySlot::{Llm, Speech};
+    use crate::processing::settings::view::Setting;
+    let sizes = crate::gui::harness::layout(
+        "settings-recording-services",
+        Seed::Campaign,
+        |shell| {
+            shell.click_through(&["Settings", "Recording and processing"]);
+            shell.update_app(|app| {
+                let settings = &mut app.processing;
+                settings.choose_service(Llm, "Anthropic");
+                for at in 0..18 {
+                    settings.set_setting(
+                        Setting::SpeechUrl,
+                        &format!("https://speech.example.test/v1/{at}"),
+                    );
+                    settings.save_settings();
+                    settings.simulate_keys();
+                }
+                settings.choose_service(Speech, "OpenAI");
+                settings.save_settings();
+                settings.simulate_keys();
+            });
+            shell.click("Saved services");
+        },
+        |shell| {
+            let width = shell
+                .expect_bounds("Speech API key", "service field")
+                .size
+                .width;
+            let rows = shell.whole_rows("saved-service-remove-");
+            assert_eq!(
+                shell.read_app(|app| app.processing.saved_services().len()),
+                20
+            );
+            assert!(!shell.has_text(|text| text.contains("fixture")));
+            (width, rows)
+        },
+    );
+    assert!(
+        sizes.narrow.0 < sizes.desktop.0,
+        "wider fields show longer addresses"
+    );
+    assert!(sizes.compact.0 < sizes.desktop.0);
+    assert!(sizes.minimum.1 < sizes.narrow.1, "{sizes:?}");
+    assert!(sizes.desktop.1 < sizes.tall.1, "{sizes:?}");
+    assert_eq!(
+        sizes.tall, sizes.full_4k,
+        "the form columns stop at the reading width"
+    );
+}
+
+/// Read and remove an inactive service without losing a draft for another one.
+#[test]
+fn saved_recording_services_remove_one_inactive_key() {
+    use crate::credentials::KeySlot::{Llm, Speech};
+    let mut shell = settings("settings-recording-inactive", Seed::Campaign);
+    shell.click_through(&[
+        "Recording and processing",
+        "Transcript and summary service",
+        "Anthropic",
+    ]);
+    shell.type_in("Speech API key", "first-speech-fixture");
+    shell.type_in("Transcript and summary API key", "text-fixture");
+    shell.press("ctrl-s");
+    assert!(shell.poll_until(200, |shell| shell.read_app(|app| {
+        [Speech, Llm]
+            .into_iter()
+            .all(|slot| app.processing.key_view(slot).saved)
+    })));
+    shell.click_through(&["Speech service", "Groq"]);
+    shell.type_in("Speech API key", "second-speech-fixture");
+    shell.click("Save settings");
+    assert!(shell.poll_until(200, |shell| {
+        shell.read_app(|app| app.processing.key_view(Speech).saved)
+    }));
+    shell.type_in("Speech API key", "pending-fixture");
+    shell.click("Saved services");
+    let remove = "Remove speech key (OpenAI): Saved services";
+    shell.click(remove);
+    shell.expect_unclipped("Remove key");
+    assert!(shell.shows_text("Remove speech key (OpenAI)?"));
+    shell.click("Remove key");
+    assert!(shell.poll_until(200, |shell| !shell.has_target(remove)));
+    assert!(shell.read_app(|app| {
+        let settings = &app.processing;
+        settings.saved_services().len() == 2
+            && settings.has_key(Speech)
+            && settings.has_key(Llm)
+            && settings.key_view(Speech).typing == "pending-fixture"
+    }));
+    shell.click_through(&["Discard", "Discard changes"]);
+    assert!(shell.read_app(|app| {
+        let settings = &app.processing;
+        settings.key_view(Speech).typing.is_empty()
+            && settings.has_key(Speech)
+            && settings.has_key(Llm)
+    }));
 }
 
 /// Signed in, with Add from D&D Beyond's list of the account's campaigns read.

@@ -1070,6 +1070,32 @@ fn encounter_run_setup() {
         shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone())
     };
     assert_eq!(phase(&mut shell), Phase::Running);
+    // The title and the block ID belong to the DM even when the fight goes
+    // back to Setup. Redo fills in the same event on disk.
+    let fight = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let run = app.encounters.run().unwrap().id();
+            let mut events = app
+                .timeline
+                .events()
+                .iter()
+                .filter(|event| event.run == Some(run));
+            let event = events
+                .next()
+                .expect("the fight has a Timeline event")
+                .clone();
+            assert!(events.next().is_none(), "only one event for this run");
+            event
+        })
+    };
+    let id = fight(&mut shell).id;
+    shell.click("Timeline");
+    shell.click(&format!("id:timeline-row-{id}"));
+    shell.replace_in("Title", "The shrine at dusk");
+    shell.press("ctrl-s");
+    let renamed = fight(&mut shell);
+    assert_eq!(renamed.title, "The shrine at dusk");
+    shell.click("id:run-strip-back");
     // Undo of Begin combat leaves the run in Setup, and Redo is there too: by its control
     // beside Undo and by Ctrl+Shift+Z, two Redos put back the fight and the step after it.
     let fought = shell.update(|root, window, cx| {
@@ -1084,6 +1110,10 @@ fn encounter_run_setup() {
         Phase::Setup,
         "U twice undoes Begin combat"
     );
+    let kept = fight(&mut shell);
+    assert_eq!(kept.id, id);
+    assert_eq!(kept.title, renamed.title);
+    assert!(kept.result.is_empty());
     let redo = shell.read_app(|app| app.encounters.run().unwrap().redo_label());
     let redo = redo.expect("Begin combat to redo");
     shell.expect_bounds(&redo, "Setup shows Redo beside Undo");
@@ -1093,6 +1123,7 @@ fn encounter_run_setup() {
         Phase::Running,
         "Redo begins the fight again"
     );
+    assert_eq!(fight(&mut shell), renamed);
     shell.press("ctrl-shift-z");
     assert_eq!(
         shell.read(|root| serde_json::to_value(&root.app.encounters.run().unwrap().state).unwrap()),
@@ -1241,7 +1272,7 @@ fn strip_and_creation_layout() {
             shell.type_in("id:library-new", "Night heron");
         },
         |shell| {
-            shell.expect_primary("Next turn");
+            shell.expect_primary("Create entry");
             shell.expect_unclipped("Create entry");
             shell.expect_unclipped("Next turn");
             let field = shell.expect_unclipped("id:library-new-name");
@@ -1275,6 +1306,29 @@ fn run_strip_on_another_page() {
     let mut shell = Shell::new("run-long-names", Seed::Campaign);
     let nav = shell.expect_bounds("id:nav-Encounters", "the rail before opening a fight");
     open_saved(&mut shell, RUN);
+    shell.expect_primary("Next turn");
+    // Repeat a roll and correct a mistake without sending Enter to a pending amount.
+    shell.click("Ember Cultist");
+    shell.replace_in("Amount", "7");
+    let before = participant(&mut shell, "Ember Cultist").hp();
+    for dice in ["bad", "1d1+3"] {
+        shell.replace_in("Dice", dice);
+        let focus = shell.update(|_, window, cx| window.focused(cx)).unwrap();
+        let lines = shell.read_run(|run| run.state.log.len());
+        shell.press("enter enter");
+        assert!(
+            shell.update(|_, window, _| focus.is_focused(window)),
+            "repeat roll keeps Dice focused for {dice}"
+        );
+        assert_eq!(participant(&mut shell, "Ember Cultist").hp(), before);
+        assert_eq!(shell.read_run(|run| run.amount.clone()), "7");
+        assert_eq!(
+            shell.read_run(|run| run.state.log.len()) - lines,
+            if dice == "bad" { 0 } else { 2 }
+        );
+    }
+    shell.click("Amount");
+    shell.press("ctrl-a backspace");
     let turn = current_name(&mut shell);
     let round = shell.read_run(|run| run.state.round);
     for back in ["Back to Encounters", "id:nav-Encounters"] {
@@ -1312,8 +1366,14 @@ fn run_strip_on_another_page() {
         "the strip's Undo takes back only a Next turn",
     );
     let before = current_name(&mut shell);
+    let controls = ["id:run-strip-back", "id:run-strip-next-turn"];
+    let positions = controls.map(|id| shell.expect_bounds(id, "before Undo and reminders"));
     shell.click("id:run-strip-next-turn");
     assert_ne!(before, current_name(&mut shell));
+    assert_eq!(
+        positions,
+        controls.map(|id| shell.expect_bounds(id, "with Undo and reminders"))
+    );
     let reminders = shell.read_run(|run| run.turn_reminders().expect("Bless on this turn").2);
     shell.expect_unclipped(&reminders);
     shell.screen_reader();
@@ -1728,7 +1788,7 @@ fn run_sync_conflict() {
             "{name}’s row says its sync state: {words:?}"
         );
     }
-    shell.expect_bounds("Stop party sync", "sync can be stopped");
+    shell.expect_bounds("Stop sync", "sync can be stopped");
     shell.capture("run-sync-conflict__07-party-sync-on__1200x800");
 
     // 08: a sheet read takes the character's Undo step away, and the notice under the roster
@@ -1758,7 +1818,11 @@ fn run_sync_conflict() {
         !shell.shows_text(&notice),
         "the next turn clears the notice"
     );
-    shell.click("Stop party sync");
+    shell.click("Stop sync");
+    if shell.has_target("id:confirm-stop-sync") {
+        shell.click("id:confirm-stop-sync");
+    }
+    assert!(shell.read_run(|run| run.syncs.values().all(|sync| !sync.enabled)));
 
     // 09: a conflict on the current turn's row beside three reminders, with Lookup open: the
     // conflict stands whole before Undo, and the reminders give way between them.
@@ -1865,17 +1929,19 @@ fn run_sync_conflict() {
     small.click("Brannoch Vale");
     small.capture("run-sync-conflict__05-conflict-panel__960x640");
     small.click("Use D&D Beyond values");
+    small.update_app(|app| app.encounters.simulate_connection());
+    small.click("Sync party");
     // A slot edit survives a stop and a reconnect in memory only. Review must reach the
     // character even from Arrivals. Accepting the sheet's value ends the warning.
+    let sheet = serde_json::json!({
+        "id": 11, "canEdit": true, "removedHitPoints": 0, "temporaryHitPoints": 0,
+        "spellSlots": [{"level": 1, "used": 1}]
+    });
     small.update_app(|app| {
         let run = app.encounters.run_mut().unwrap();
         let row = run.selected;
         let sync = run.syncs.get_mut(&row).unwrap();
         let max = sync.max_hp().unwrap();
-        let sheet = serde_json::json!({
-            "id": 11, "canEdit": true, "removedHitPoints": 0, "temporaryHitPoints": 0,
-            "spellSlots": [{"level": 1, "used": 1}]
-        });
         sync.simulate_sheet(11, max, &sheet);
         let mut slots = sync.values()["slots"].clone();
         slots["level1"] = 2.into();
@@ -1902,13 +1968,29 @@ fn run_sync_conflict() {
     small.capture("run-sync-conflict__10-slot-loss__960x640");
     small.click("Review conflict");
     small.expect_unclipped("Use D&D Beyond values");
-    small.update_app(|app| {
-        let run = app.encounters.run_mut().unwrap();
-        run.syncs.get_mut(&run.selected).unwrap().stop();
-    });
+    small.click_through(&["Stop sync", "id:confirm-stop-sync"]);
+    assert_eq!(
+        sync_of(&mut small, "Brannoch Vale"),
+        Some(SyncState::NotSent)
+    );
     small.click_through(&["Run options", "Pause fight"]);
     assert!(small.shows_text(loss));
-    small.click_through(&["Review conflict", "Use D&D Beyond values"]);
+    small.click_through(&["Keep running", "Sync party"]);
+    assert_eq!(
+        sync_of(&mut small, "Brannoch Vale"),
+        Some(SyncState::FirstRead)
+    );
+    small.expect_no_target("Use D&D Beyond values", "wait for a fresh read");
+    small.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        let row = run.selected;
+        let max = run.state.participants[row].max_hp.unwrap();
+        run.syncs
+            .get_mut(&row)
+            .unwrap()
+            .simulate_sheet(11, max, &sheet);
+    });
+    small.click_through(&["Review conflict for Brannoch Vale", "Use D&D Beyond values"]);
     assert!(small.read_run(|run| run.unsent_only_here_names().is_empty()));
 }
 
@@ -1920,13 +2002,38 @@ fn run_correct_sync_editor() {
     use splat_party::combat_sync::SyncState;
     let mut shell = Shell::sized("run-sync-states", Seed::Campaign, 1200.0, 1600.0);
     signed_in_run(&mut shell);
+    shell.update_app(|app| app.encounters.simulate_connection());
+    shell.click("Sync party");
     shell.update_app(|app| {
-        app.encounters.simulate_connection();
         app.encounters
             .simulate_sync_state("Iselle Marrowind", SyncState::Matching);
     });
     shell.click_through(&["Iselle Marrowind", "Correct"]);
+    shell.expect_no_target(
+        "Sync this sheet with D&D Beyond",
+        "Correct follows the whole fight",
+    );
     assert_eq!(shell.read_run(|run| run.panel), Panel::Record);
+    let controls = |shell: &mut Shell| {
+        ["Check now", "Decrease Current HP", "Increase Current HP"]
+            .map(|name| shell.expect_unclipped(name))
+    };
+    let positions = controls(&mut shell);
+    let finish = shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        run.syncs.get_mut(&run.selected).unwrap().hold_read()
+    });
+    assert!(shell.shows_text("Checking…"));
+    assert_eq!(
+        controls(&mut shell),
+        positions,
+        "a timed read moved Correct"
+    );
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        finish(run.syncs.get_mut(&run.selected).unwrap());
+    });
+    assert_eq!(controls(&mut shell), positions, "a reply moved Correct");
     let before = participant(&mut shell, "Iselle Marrowind")
         .hp()
         .expect("HP");
@@ -2003,8 +2110,8 @@ fn run_correct_sync_editor() {
     shell.capture("party-from-run__03-attack-armed__1200x1600");
     shell.press("escape");
     shell.click("id:run-sheet-pages-Overview");
-    // #1099 on the run: a long rest waits for this row's sync, then the DM stops sync in
-    // Correct. Correct's footer says the rest did not go; another row's Correct does not show
+    // A long rest waits for this row's sync, then the DM stops sync for the fight.
+    // Correct's footer says the rest did not go; another row's Correct does not show
     // it; back on this row, Dismiss ends it there.
     shell.click("Correct");
     let at = shell.read_app(|app| {
@@ -2036,7 +2143,15 @@ fn run_correct_sync_editor() {
         })
     });
     assert_eq!(queued, Ok(()), "the rest waits for the next exchange");
-    shell.click("Sync this sheet with D&D Beyond");
+    assert!(!shell.close_window(), "a rest still needs its reply");
+    assert!(shell.has_text(|text| text.contains("sheet action for Iselle Marrowind")));
+    shell.click("Keep running");
+    shell.click("Stop sync");
+    assert!(shell.has_text(|text| text.contains("Iselle Marrowind") && text.contains("long rest")));
+    shell.click("id:confirm-stop-sync");
+    assert!(
+        shell.read_run(|run| run.syncs.len() == 5 && run.syncs.values().all(|sync| !sync.enabled))
+    );
     let dropped = "Sync stopped. The long rest did not go to D&D Beyond.";
     shell.expect_bounds(dropped, "Correct says the rest did not go");
     let other = shell.read_app(|app| {
@@ -2108,6 +2223,29 @@ fn run_arrivals_add_tie_and_drag() {
     open_saved(&mut shell, RUN);
     shell.click("Add to fight");
     assert_eq!(shell.read_run(|run| run.panel), Panel::Groups);
+    shell.type_text("Hill giant");
+    assert_eq!(
+        shell.read_run(|run| run.ad_hoc.query.clone()),
+        "Hill giant",
+        "Add to fight focuses creature search"
+    );
+    shell.click("Ember Cultist");
+    assert_eq!(
+        shell.read_run(|run| run.panel),
+        Panel::Reference,
+        "selecting a row restores its card"
+    );
+    shell.press("ctrl-g");
+    assert_eq!(
+        shell.read_run(|run| run.ad_hoc.query.clone()),
+        "Hill giant",
+        "the unfinished arrival survives selection"
+    );
+    shell.press("ctrl-a backspace");
+    assert!(
+        shell.read_run(|run| run.ad_hoc.query.is_empty()),
+        "Ctrl+G focuses the same search"
+    );
     let groups: Vec<(String, usize)> = shell.read_run(|run| {
         run.groups
             .iter()
@@ -2709,8 +2847,7 @@ fn run_keys_after_lookup_and_notes() {
     open_saved(&mut shell, RUN);
     shell.press("ctrl-k");
     assert!(shell.lookup_open(), "Ctrl+K opens Lookup");
-    // Beside Lookup: in its search field a letter is the search's; with the keyboard in no
-    // field, N moves the turn and Lookup stays open.
+    // Neither typing in Lookup nor pressing a letter on a Lookup control can act on the roster.
     let before = current_name(&mut shell);
     shell.press("n");
     assert_eq!(
@@ -2718,14 +2855,15 @@ fn run_keys_after_lookup_and_notes() {
         current_name(&mut shell),
         "N in Lookup's search is a word"
     );
-    // Tab leaves the search for one of Lookup's controls, outside the run's page area: N is
-    // still the run's there, through the root's side listener.
+    // Tab leaves the search for one of Lookup's controls, outside the run's page area.
     shell.press("tab");
     assert!(shell.lookup_open());
     shell.press("n");
-    let moved = current_name(&mut shell);
-    assert_ne!(before, moved, "N moves the turn from a Lookup control");
-    let before = moved;
+    assert_eq!(
+        before,
+        current_name(&mut shell),
+        "N on a Lookup control must not advance combat"
+    );
     let blank = crate::gui::pages::sessions::tests::run_blank(&mut shell);
     shell.click_at(blank);
     shell.press("n");

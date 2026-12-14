@@ -319,8 +319,10 @@ The one count of standard hours, computed from the timeline, whatever world the 
 One meeting of the table, with its notes in a Markdown file in the campaign's folder.
 
 **Session being played**:
-The current session while the DM has chosen Play session, a fight is open, a recording is live, or its note is dated today or later. The party
-bar and a World entry's Log line follow it.
+The session started by Play, Begin combat, resuming a live fight or starting a recording.
+A date suggests a session. Setup, History and preparation leave play alone. Quick notes,
+automatic World Log entries, party rests, recording and combat share this session.
+It stays active until End play or a deliberate switch. After restart, Resume restores it.
 
 **DM screen**:
 The page the DM keeps open at the table: tiles on a grid, each showing part of the session being played or the
@@ -364,13 +366,15 @@ state stays inside one session.
 
 **Carried state**:
 Each player's HP and temporary HP from the last fight of the session being played, which the next run starts
-from. A long rest the DM marks starts everyone at full instead. A long rest one player's sheet took from the DM
-screen replaces that player's value until a later fight.
+from. A long rest the DM counts for starting HP starts everyone at full instead. A long rest one player's
+sheet took from Party or the DM screen replaces that player's value until a later fight.
 
 **Party rest**:
-A short or long rest the DM takes in play, from the DM screen or the plan of the session being played. It goes to
-every sheet on D&D Beyond once, so it asks first, and it puts its event on the Timeline. A rest for one player goes
-to that sheet only.
+A short or long rest the DM takes in play, from the DM screen or the plan of the session being played.
+It adds a Timeline event and a long rest counts for starting HP. With a connection it asks before
+sending the rest once to each eligible sheet on D&D Beyond. A rest for one player goes to that sheet
+only. Planning a rest adds a scene reminder. Recording a rest adds a historical event, with a separate
+choice to count a long rest for starting HP.
 
 **Order of play**:
 The order in which fights were last played and long rests were ruled, across the campaign. Carried state follows
@@ -474,7 +478,8 @@ The applicable rules determine which choices are allowed and their outcomes.
 
 **Combat sync**:
 The background exchange of a linked character's HP, death saves, conditions, spell slots and limited
-uses with D&D Beyond. It runs from the time Splat connects. An encounter can turn it off for its run.
+uses with D&D Beyond. One switch covers all linked sheets on Party. Each fight has a separate
+choice for its linked participants. Refresh party reads sheets without changing either choice.
 
 **Controller**:
 The person or strategy that makes a participant's permitted choices. A control

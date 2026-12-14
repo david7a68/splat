@@ -28,6 +28,7 @@ actions!(
 /// This area's GPUI-only state, kept in `root.pages.lookup`.
 #[derive(Default)]
 pub struct State {
+    campaign: Option<uuid::Uuid>,
     pub(crate) keep_open: bool,
     /// The reader's scroll and its heading jump.
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
@@ -49,6 +50,7 @@ pub struct State {
     measured: usize,
     /// The found note on show (`panel::written`), kept by the note.
     pub(crate) written: Option<WrittenView>,
+    written_scrolls: Vec<(crate::lookup::WrittenIn, gpui::ScrollHandle)>,
     /// The Undo scope of the place Lookup is drawn in this frame: its tile's, or the side
     /// panel's (`render_panel`, `in_tile`). Lookup's and Trackers' results are in it.
     undo_scope: Option<kit::UndoScope>,
@@ -69,7 +71,7 @@ fn panel_scope() -> kit::UndoScope {
 /// The found note on show, by where it lives (`WrittenIn`), not by its place in the found
 /// notes: its scroll, and the lines that have the search's words. The side panel and the Lookup
 /// tile draw the one view from this state, so the note keeps its reading place when Lookup
-/// changes host. Another found note ends it.
+/// changes host. A return to a recent note also restores its scroll.
 pub(crate) struct WrittenView {
     place: crate::lookup::WrittenIn,
     pub(crate) scroll: gpui::ScrollHandle,
@@ -107,7 +109,12 @@ impl State {
         {
             self.written = Some(WrittenView {
                 place: note.place.clone(),
-                scroll: gpui::ScrollHandle::new(),
+                scroll: super::world::reader::recent(
+                    &mut self.written_scrolls,
+                    note.place.clone(),
+                    32,
+                    gpui::ScrollHandle::new,
+                ),
                 found: Default::default(),
             });
         }
@@ -185,7 +192,10 @@ pub(crate) fn has_keyboard(root: &SplatRoot, window: &Window, cx: &gpui::App) ->
 /// A step of Lookup's own history, by key inside it or by a side button over it.
 fn press_step(root: &mut SplatRoot, step: Step, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if !root.modal_open(window, cx) {
-        if !matches!(step, Step::Back) || !super::screen::return_to_tab(root, window, cx) {
+        if root.app.lookup.on_trackers()
+            || !matches!(step, Step::Back)
+            || !super::screen::return_to_tab(root, window, cx)
+        {
             root.app.lookup.go(step);
         }
         cx.stop_propagation();
@@ -199,6 +209,16 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
     // A press on a result row, or Lookup closing under its field, leaves nothing with the
     // keyboard: the root takes it back in that draw (`SplatRoot::watch_keys`).
     let app = &mut root.app;
+    let campaign = app.lookup.campaign().map(|campaign| campaign.id);
+    if campaign != root.pages.lookup.campaign {
+        // Two campaigns may use the same ids. Keep only the window's panel focus handle.
+        root.pages.lookup = State {
+            campaign,
+            panel_focus: root.pages.lookup.panel_focus.take(),
+            ..Default::default()
+        };
+        root.pages.trackers = Default::default();
+    }
     if !app.lookup.open {
         root.pages.lookup.keep_open = false;
     }

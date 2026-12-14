@@ -38,8 +38,7 @@ impl Sessions {
         }
     }
 
-    /// A live fight or recording can temporarily own the destination. Only
-    /// a deliberate choice replaces what this window keeps for next time.
+    /// Play, Begin combat and recording all leave the same offer for next time.
     pub(super) fn choose(&mut self, choice: Option<SessionPlace>) {
         let target = match &choice {
             None => EventTarget::Latest,
@@ -62,6 +61,7 @@ impl Sessions {
 
     pub(super) fn target(&mut self, target: EventTarget) {
         self.events_to = target;
+        self.next_event = None;
         self.played = None;
         if self.notes_open && self.current() != self.selected {
             self.notes_open = false;
@@ -70,13 +70,85 @@ impl Sessions {
 
     pub fn play_blocked(&mut self, session: Option<Uuid>) -> Option<&'static str> {
         let lock = self.play_lock()?;
-        (session.is_none()
-            || self.gv_list_playing() != session
-            || self
-                .live
-                .as_ref()
-                .is_some_and(|live| Some(live.session) != session))
-        .then_some(lock)
+        let owner = self.run_destination();
+        (session.is_none() || owner.is_some() && owner != session).then_some(lock)
+    }
+
+    /// A new activity in the same session keeps its live heading.
+    pub(super) fn play_for_activity(&mut self, session: Uuid, label: String) {
+        if self.explicit_play() == Some(session) {
+            return;
+        }
+        let section = self
+            .resume_offer()
+            .filter(|place| place.session == session)
+            .and_then(|place| place.section.clone());
+        self.choose(Some(SessionPlace::Resume(Resume {
+            session,
+            label,
+            section,
+        })));
+    }
+
+    /// Only a running fight can take the suggested note. A restored fight keeps
+    /// the destination of its own event while new work waits for Resume.
+    pub(super) fn follow_fight(&mut self, book: &super::Book) {
+        let reopened = self.reopened_run.take();
+        if !self.run_open {
+            if matches!(
+                self.events_to,
+                EventTarget::Interrupted(_) | EventTarget::Unassigned
+            ) {
+                self.target(self.after_play());
+            }
+            return;
+        }
+        if let Some(run) = reopened {
+            let owner = match run {
+                ReopenedRun::Saved(session) => session,
+                ReopenedRun::FromEvent(id) => book
+                    .events()
+                    .iter()
+                    .find(|event| event.run == Some(id))
+                    .and_then(|event| event.own_session()),
+            };
+            if let Some(id) = owner
+                && self.resume_offer().is_none_or(|place| place.session != id)
+            {
+                let label = self
+                    .gv_note_of(id)
+                    .map_or_else(|| "Session".into(), |note| note.label());
+                self.remember(Some(SessionPlace::Resume(Resume {
+                    session: id,
+                    label,
+                    section: None,
+                })));
+            }
+            self.target(EventTarget::Interrupted(owner));
+        } else if matches!(self.events_to, EventTarget::Latest | EventTarget::Chosen(_)) {
+            if let Some(id) = self.current()
+                && let Some(note) = self.gv_note_of(id)
+            {
+                let label = note.label();
+                self.play_for_activity(id, label);
+            } else {
+                self.target(EventTarget::Unassigned);
+            }
+        }
+    }
+
+    /// Change where play goes without replacing an open editor. A composition
+    /// stays with its own note until the editor accepts the last characters.
+    pub fn switch_play(&mut self, session: Uuid) -> bool {
+        if self.play_blocked(Some(session)).is_some() {
+            return false;
+        }
+        let Some(note) = self.gv_note_of(session) else {
+            return false;
+        };
+        let label = note.label();
+        self.play_for_activity(session, label);
+        true
     }
 
     pub(super) fn begin_play(&mut self, session: Uuid, section: Option<Section>) -> bool {
@@ -97,6 +169,17 @@ impl Sessions {
             section,
         })));
         true
+    }
+
+    /// The live place still names the session if its note is between syncs.
+    /// Only the play bar needs this. New work needs the actual note.
+    pub fn live_place(&self) -> Option<&Resume> {
+        match self.place()? {
+            SessionPlace::Resume(place) if self.explicit_play() == Some(place.session) => {
+                Some(place)
+            }
+            _ => None,
+        }
     }
 
     pub fn resume_offer(&self) -> Option<&Resume> {
@@ -193,6 +276,9 @@ impl Sessions {
     /// An open run keeps its destination even through a gap in sync. A run
     /// restored over a different file must not inherit this run's session.
     pub fn run_destination(&self) -> Option<Uuid> {
+        if let EventTarget::Interrupted(owner) = self.events_to {
+            return owner;
+        }
         self.destination().unwrap_or_else(|| self.current())
     }
 }

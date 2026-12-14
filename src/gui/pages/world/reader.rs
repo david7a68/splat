@@ -155,6 +155,22 @@ impl Host {
         }
     }
 
+    /// A Status field can be open on both surfaces. Only the field that has
+    /// the keyboard claims Ctrl+S, including when a button in it has focus.
+    fn status_context(self) -> &'static str {
+        match self {
+            Host::World => "WorldStatus",
+            Host::Lookup => "LookupStatus",
+        }
+    }
+
+    fn status_focused(self, window: &Window) -> bool {
+        window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(self.status_context()))
+    }
+
     /// The host's scroll and its heading jump.
     pub(crate) fn jump(self, root: &mut SplatRoot) -> &mut Jump {
         match self {
@@ -179,26 +195,24 @@ pub(crate) struct Jump {
     /// This reader's find in the note it shows (`kit::find`): the pane's bar and the note's
     /// documents share it.
     pub(crate) find: kit::FindHandle,
-    /// The fields of the reader that own Escape while they have the keyboard (the Log field,
-    /// the edit form's Status, the entry's text), each in a box that tracks this focus handle:
-    /// the reader asks whether one of them holds the keyboard.
+    /// The reader's Log, text and draft review controls, each with its own focus handle.
     fields: Vec<(Field, gpui::FocusHandle)>,
     /// Keep the caret when following a link back from another note. Only the
     /// current editor (last) can own the reader's keys. History belongs to the draft.
     editors: Vec<((Uuid, Uuid), kit::NoteHandle)>,
 }
 
-/// A field of the reader that owns Escape while it has the keyboard.
+/// Controls whose focus the reader checks when routing Escape or Save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Field {
+pub(super) enum Field {
     Log,
-    Status,
+    Review,
     /// The world entry's text (its `NoteEditor`).
     Text,
 }
 
 /// The last item is the one on screen. A quiet frame leaves it in place.
-fn recent<K: Eq, V: Clone>(
+pub(in crate::gui::pages) fn recent<K: Eq, V: Clone>(
     items: &mut Vec<(K, V)>,
     key: K,
     limit: usize,
@@ -236,7 +250,7 @@ impl Jump {
     }
 
     /// The focus handle of `field`'s box, made once.
-    pub(crate) fn field(&mut self, field: Field, cx: &mut gpui::App) -> gpui::FocusHandle {
+    pub(super) fn field(&mut self, field: Field, cx: &mut gpui::App) -> gpui::FocusHandle {
         if let Some((_, handle)) = self.fields.iter().find(|(kept, _)| *kept == field) {
             return handle.clone();
         }
@@ -274,48 +288,71 @@ impl Jump {
     }
 }
 
-/// Ctrl+S for Lookup's edit form, before the page's: the form takes the key while its Status
-/// or Text field has the keyboard, and saves when its Save would. True when Lookup took the key.
-pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-    if !root.app.lookup.drawn() {
+/// Ctrl+S is local to the visible reader. A clean or blocked field still takes the key.
+fn field_save_key(root: &mut SplatRoot, host: Host, window: &Window, cx: &gpui::App) -> bool {
+    let status = host.status_focused(window);
+    let review = host.jump(root).focused(&[Field::Review], window, cx);
+    if !status && !review {
         return false;
     }
-    let crate::lookup::panel_view::Showing::Entry(position) = root.app.lookup.showing() else {
-        return false;
-    };
     let Some((campaign, index)) = super::world(root) else {
-        return false;
+        return true;
     };
-    let Some(item) = index.items.get(position) else {
-        return false;
+    let at = match host {
+        Host::World => match root.app.world_page.pane(&index) {
+            crate::world::page::Pane::Note(at) => at,
+            _ => return true,
+        },
+        Host::Lookup => match root.app.lookup.showing() {
+            crate::lookup::panel_view::Showing::Entry(at) => at,
+            _ => return true,
+        },
     };
-    if !root.app.lookup.reader.editing(item.entry.id, &campaign)
-        || !root.pages.lookup.jump.focused(&[Field::Status], window, cx)
-    {
-        return false;
-    }
-    if root
-        .app
-        .lookup
-        .reader
-        .draft_can_save(item.entry.id, &campaign)
-        && let Some(nav) = root.app.lookup.reader.save_draft(item, &index, &campaign)
-    {
-        root.app.lookup.follow_nav(nav);
+    let Some(item) = index.items.get(at) else {
+        return true;
+    };
+    let reader = host.reader(root);
+    let nav = if status {
+        reader.save_status(item, &index, &campaign)
+    } else if reader.draft_can_save(item.entry.id, &campaign) {
+        reader.save_draft(item, &index, &campaign)
+    } else {
+        None
+    };
+    if let Some(nav) = nav {
+        host.take_nav(root, nav, &index);
     }
     true
 }
 
-/// Ctrl+S in a world entry's text, before Lookup's form and the page: the text is saved now.
-/// True when a reader's text editor had the keyboard.
+pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    if !root.app.lookup.drawn() {
+        return false;
+    }
+    if root.app.lookup.generated_on_screen()
+        && super::super::lookup::panel::generated_focused(window)
+    {
+        root.app
+            .lookup
+            .save_generated(&mut root.app.world_page.creations);
+        return true;
+    }
+    field_save_key(root, Host::Lookup, window, cx)
+}
+
+/// Save only the reader whose editor has the keyboard, before the rest of the page.
 pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
     for host in [Host::Lookup, Host::World] {
-        if let Some((campaign, id)) = host.jump(root).writing(window, cx) {
+        let visible = match host {
+            Host::Lookup => root.app.lookup.drawn(),
+            Host::World => root.app.page == crate::Page::World,
+        };
+        if visible && let Some((campaign, id)) = host.jump(root).writing(window, cx) {
             host.reader(root).texts().save_now(campaign, id);
             return true;
         }
     }
-    false
+    root.app.page == crate::Page::World && field_save_key(root, Host::World, window, cx)
 }
 
 /// A followed link's heading in the note `id`, as `host`'s reader keeps it: its jump asks for
@@ -388,7 +425,7 @@ pub(crate) fn render_reader(
     let landing = jump.asked.landing().clone();
     let find = jump.find.clone();
     let log_focused = jump.focused(&[Field::Log], window, cx);
-    let form_focused = jump.focused(&[Field::Status], window, cx);
+    let status_focused = host.status_focused(window);
     let text_focused = jump.focused(&[Field::Text], window, cx);
     let compact = host.reader(root).compact;
     let mut column = kit::v_flex().w_full().pb(theme::L);
@@ -407,8 +444,9 @@ pub(crate) fn render_reader(
     // field that this frame does not draw holds nothing, wherever the focus was left.
     // A world entry the DM can edit: its text is written where it is read.
     let writable = crate::world::edit::editable_text(item, index);
+    let status_active = host.reader(root).status_field().is_some() && status_focused;
     host.reader(root).set_fields_focused(
-        (log.is_some() && log_focused) || (editing && form_focused) || (writable && text_focused),
+        (log.is_some() && log_focused) || status_active || (writable && text_focused),
     );
     if let Some(log) = log {
         column = column.child(log);
@@ -424,9 +462,9 @@ pub(crate) fn render_reader(
     // plain note's starts. Lookup's compact reader keeps the reader's gap.
     let mut empty_value_block = false;
     if editing {
-        // The edit form takes the value rows' place; the text stays below it.
-        column = column.child(super::panes::edit_form(
-            root, host, item, index, campaign, window, cx,
+        // Only a conflict or recovered draft needs review. The prose stays independent.
+        column = column.child(super::panes::review_draft(
+            root, host, item, index, campaign, cx,
         ));
     } else {
         column = column.child(faults(&facts, host, item, campaign, cx));
@@ -647,6 +685,10 @@ fn text_editor(
         }
     };
     let handle = host.jump(root).editor(campaign_id, id, window, cx);
+    if host.reader(root).take_text_focus(id) {
+        handle.follow(&view.snapshot, window, cx);
+        handle.focus(window, cx);
+    }
     if handle.focused(window, cx) {
         texts.writing(campaign_id, id);
     }
@@ -748,6 +790,7 @@ fn text_editor(
         .gap(theme::S)
         .w_full()
         .children(warning)
+        .child(kit::markdown::select::editor())
         .children(write)
         .child(
             div()
@@ -764,6 +807,7 @@ fn text_editor(
                 }))
                 .child(editor),
         )
+        .child(kit::markdown::select::end())
         .into_any_element()
 }
 
@@ -850,16 +894,6 @@ fn title_line(
     if let Some(pin) = pin {
         actions.push(pin);
     }
-    if facts.edit {
-        actions.push(
-            kit::Button::quiet(host.id("world-edit"), "Edit")
-                .icon(icons::EDIT)
-                .density(theme::Density::Read)
-                .name(format!("Edit {}", item.entry.name))
-                .on_click(action(cx, TitleAct::Edit))
-                .into_any_element(),
-        );
-    }
     if let Some(start) = &facts.start {
         actions.push(
             kit::Button::quiet(host.id("world-start-fight"), "Start fight")
@@ -881,7 +915,7 @@ fn title_line(
                 .into_any_element(),
         );
     }
-    if facts.edit {
+    if facts.add_log {
         actions.push(
             kit::Button::quiet(host.id("world-add-to-log"), "Add to Log")
                 .icon(icons::ADD_TO_LOG)
@@ -1217,10 +1251,53 @@ fn values(
         .min(VALUE_COLUMN)
         + px(1.0);
     let mut column = kit::v_flex().pt(theme::L);
-    let missing_place = !rows.iter().any(|row| row.key == "in");
-    let missing_home = !rows.iter().any(|row| row.key == "home");
+    let writable = crate::world::edit::editable(item, index);
+    let picker_key = reader.picker_view().map(|view| view.key);
     for row in rows {
         let key = row.key;
+        let change = move |cx: &mut Context<SplatRoot>| {
+            on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, _, _| {
+                reader.press_change(key, item);
+                None
+            })
+        };
+        let story_status = key == "status" && crate::world::stories::is_story(item);
+        // A link and its action have separate key paths. When there is no link, the
+        // entire row opens the field, including the label and the empty prompt.
+        use kit::button::EditValue;
+        let inline = match &row.value {
+            ValueShown::NotSet => Some(EditValue::Empty(match key {
+                "creature" => "Set stat block",
+                "in" => "Set place",
+                "home" => "Set home base",
+                "part_of" => "Add to group",
+                _ => "Set status",
+            })),
+            ValueShown::Words(words) => Some(EditValue::Set(words.clone())),
+            ValueShown::NotRead => row.blocked.clone().map(|reason| EditValue::Blocked {
+                words: "not read",
+                reason,
+            }),
+            _ => None,
+        };
+        if writable
+            && !story_status
+            && let Some(inline) = inline
+        {
+            column = column.child(kit::button::edit_row(
+                change_id(host, key),
+                format!("Change {}", row.label),
+                value_label(row.label),
+                inline,
+                change(cx),
+                window,
+                cx,
+            ));
+            if picker_key == Some(key) {
+                column = column.child(picker(root, host, item, index, window, cx));
+            }
+            continue;
+        }
         let value: AnyElement = match row.value {
             ValueShown::Link(at, name) => kit::Link::object(
                 host.id((key, at)),
@@ -1264,10 +1341,10 @@ fn values(
                 }))
                 .into_any_element(),
         };
-        if key == "status" && crate::world::stories::is_story(item) && row.blocked.is_none() {
+        if writable && story_status && row.blocked.is_none() {
             let mut menu = kit::MenuButton::new(
                 host.id("story-status"),
-                kit::Button::quiet(change_id(host, key, false), "Change")
+                kit::Button::quiet(change_id(host, key), "Change")
                     .name("Change status")
                     .icon(icons::DOWN),
             );
@@ -1302,48 +1379,23 @@ fn values(
             ));
             continue;
         }
-        let act = crate::world::model::ValueAct::Now;
-        let change = kit::Button::quiet(change_id(host, key, false), act.word())
-            .name(act.name(row.label))
-            .blocked(row.blocked)
-            .on_click(on_item(cx, host, id, move |reader, item, _, _| {
-                reader.press_change(key, item);
-                None
-            }));
-        column = column.child(value_row(
-            row.label,
-            value,
-            column_width,
-            Some(change.into_any_element()),
-        ));
+        let button = writable.then(|| {
+            kit::Button::quiet(change_id(host, key), "Change")
+                .name(format!("Change {}", row.label))
+                .blocked(row.blocked)
+                .on_click(change(cx))
+                .into_any_element()
+        });
+        column = column.child(value_row(row.label, value, column_width, button));
         if key == "in" && host.reader(root).place_chooser_open(item, index) {
             column = column.child(place_chooser(host, item, index, column_width, cx));
         }
-    }
-    if (missing_place || missing_home) && !crate::world::stories::is_story(item) {
-        let mut line = kit::wrapping_row().gap(theme::S);
-        for (key, word, show) in [
-            ("in", "Set place", missing_place),
-            ("home", "Set home base", missing_home),
-        ] {
-            if show {
-                line = line.child(
-                    kit::Button::quiet(change_id(host, key, false), word)
-                        .line_start()
-                        .on_click(on_item(cx, host, id, move |reader, item, _, _| {
-                            reader.press_change(key, item);
-                            None
-                        })),
-                );
-            }
+        if picker_key == Some(key) {
+            column = column.child(picker(root, host, item, index, window, cx));
         }
-        column = column.child(line);
     }
-    let reader = &mut host.reader(root);
-    if reader.picker_view().is_some() {
-        column = column.child(picker(root, host, item, index, false, window, cx));
-    }
-    column = column.child(status_field(root, host, item, cx));
+    let focused = host.status_focused(window);
+    column = column.child(status_field(root, host, item, focused, cx));
     if crate::world::fights(&item.entry) {
         let reader = &host.reader(root);
         if let Some((arrival, initiative)) = reader.in_run_of(id) {
@@ -1373,7 +1425,11 @@ fn missing(name: &str) -> impl IntoElement {
     kit::flex_row()
         .flex_wrap()
         .items_baseline()
-        .child(kit::text(theme::Type::Body, warning, missing_text(name)))
+        .child(
+            kit::text(theme::Type::Body, warning, missing_text(name))
+                .min_w_0()
+                .max_w_full(),
+        )
         .child(kit::text(
             theme::Type::Small,
             warning,
@@ -1381,7 +1437,7 @@ fn missing(name: &str) -> impl IntoElement {
         ))
 }
 
-/// Both readers and their edit forms use the same label column.
+/// Both readers use the same label column.
 pub(super) fn value_label(label: &str) -> gpui::Div {
     div()
         .w(px(LABEL_COLUMN))
@@ -1397,12 +1453,19 @@ fn value_row(
     change: Option<AnyElement>,
 ) -> impl IntoElement {
     kit::wrapping_row()
+        .pl(theme::XS)
         .min_h(theme::Density::Scan.row())
         .child(value_label(label))
-        .child(div().flex_none().w(width).child(value))
-        .when_some(change, |row, change| {
-            row.child(div().flex_none().pl(theme::L).child(change))
-        })
+        .child(
+            kit::flex_row()
+                .items_start()
+                .min_w_0()
+                .max_w_full()
+                .child(div().w(width).min_w_0().flex_shrink(1.0).child(value))
+                .when_some(change, |row, change| {
+                    row.child(div().flex_none().pl(theme::L).child(change))
+                }),
+        )
 }
 
 /// The place link's chooser: each file it matches, with `Always use this one` in the Change
@@ -1417,7 +1480,7 @@ fn place_chooser(
     let id = item.entry.id;
     let mut column = kit::v_flex()
         .gap(theme::XS)
-        .pl(px(LABEL_COLUMN))
+        .pl(px(LABEL_COLUMN) + theme::XS)
         .child(kit::secondary_text(format!(
             "{} Choose one.",
             crate::lookup::card::LINK_MANY
@@ -1469,22 +1532,16 @@ fn place_chooser(
 /// The open picker of a value: a `kit::Picker` over the campaign's notes (Place, Part of) or
 /// creatures (Stat block), opened with it, whose first row is `Clear value` and, for Place and
 /// Part of, a last row that creates a note of the typed words. Part of also shows its
-/// `Remove <group>` and `Cancel`; the other pickers close as their search closes. `in_form`: the
-/// edit form's picker, whose choice goes to the form (its groups), not to the note.
-pub(super) fn picker(
+/// `Remove <group>` and `Cancel`; the other pickers close as their search closes.
+fn picker(
     root: &mut SplatRoot,
     host: Host,
     item: &Item,
     index: &ContentIndex,
-    in_form: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let reader = &mut host.reader(root);
-    let groups = in_form
-        .then(|| reader.draft_groups(item.entry.id))
-        .flatten();
-    let draft = groups.as_deref();
     let Some(view) = reader.picker_view() else {
         return div().into_any_element();
     };
@@ -1495,23 +1552,18 @@ pub(super) fn picker(
         kit::picker::open(picker_id.clone(), window, cx);
     } else if key != "part_of" && !kit::menu::is_open(&picker_id, window, cx) {
         // Its search closed with no choice (Escape, a press outside): so does the picker, and
-        // its trigger with it. The picker gives the keyboard back to the Change button or edit row
+        // its trigger with it. The picker gives the keyboard back to the Change button or empty row
         // that opened it.
         reader.escape();
         window.refresh();
         return div().into_any_element();
     }
-    let leave_out = reader.picker_leave_out(item, index, draft);
-    let removes = reader.picker_removes(item, draft);
+    let leave_out = reader.picker_leave_out(item, index);
+    let removes = reader.picker_removes(item);
     let id = item.entry.id;
     let pick = move |cx: &mut Context<SplatRoot>, pick: PickAct| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, index, campaign| {
-            if in_form {
-                reader.pick_into_draft(pick.clone(), item, index);
-                None
-            } else {
-                reader.pick_and_change(pick.clone(), item, index, campaign)
-            }
+            reader.pick_and_change(pick.clone(), item, index, campaign)
         })
     };
     let (trigger, placeholder) = match key {
@@ -1580,12 +1632,10 @@ pub(super) fn picker(
         };
         let item = &index.items[at];
         let reader = host.reader(root);
-        let nav = if in_form {
-            reader.pick_into_draft(act, item, &index);
-            None
-        } else {
-            reader.pick_and_change(act, item, &index, &campaign)
-        };
+        let nav = reader.pick_and_change(act, item, &index, &campaign);
+        if let Some(error) = reader.take_picker_refusal() {
+            return kit::Answer::Refused(error.into());
+        }
         if let Some(nav) = nav {
             host.take_nav(root, nav, &index);
         }
@@ -1613,17 +1663,11 @@ pub(super) fn picker(
     column.into_any_element()
 }
 
-/// A World value picker's list (`ContentIndex::world_lists`), less the notes it leaves out:
-/// the note itself, and for Part of the groups it is already part of. It reads the index the
-/// page reads, made once for each read of the notes; its revision is that index's.
-/// The id of value `key`'s Change: the reader's row, or the edit form's (`in_form`).
-pub(super) fn change_id(host: Host, key: &str, in_form: bool) -> gpui::ElementId {
-    let form = if in_form { "draft-" } else { "" };
-    host.id(gpui::ElementId::Name(
-        format!("world-{form}change-{key}").into(),
-    ))
+fn change_id(host: Host, key: &str) -> gpui::ElementId {
+    host.id(gpui::ElementId::Name(format!("world-change-{key}").into()))
 }
 
+/// The indexed choices, excluding the note itself and its existing groups.
 struct ValueChoices {
     key: &'static str,
     leave_out: Vec<Uuid>,
@@ -1730,20 +1774,21 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
     }
 }
 
-/// The Status field while it is open: its words, and while they differ from the note's, the
-/// draft's `Unsaved` and `Save status`. Enter saves.
+/// Enter, the focused shortcut and the button commit this Status only. Escape leaves
+/// unfinished words where the DM can return to them.
 fn status_field(
     root: &mut SplatRoot,
     host: Host,
     item: &Item,
+    focused: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let reader = &mut host.reader(root);
+    let reader = host.reader(root);
     let Some(words) = reader.status_field().map(str::to_owned) else {
         return div().into_any_element();
     };
     let select = reader.take_status_select();
-    let unsaved = reader.status_unsaved(item);
+    let unsaved = reader.status_unsaved();
     let id = item.entry.id;
     let save = move |cx: &mut Context<SplatRoot>| {
         on_item::<gpui::ClickEvent>(cx, host, id, |reader, item, index, campaign| {
@@ -1751,31 +1796,85 @@ fn status_field(
         })
     };
     let enter = save(cx);
+    let cancel = if unsaved {
+        let expected = words.clone();
+        super::discard_menu(
+            host.id(("world-status-confirm", id.as_u128() as u64)),
+            kit::Button::quiet(host.id("world-status-discard"), "Discard…")
+                .line_start()
+                .name("Discard status…"),
+            "Discard this status?",
+            "Discard status",
+            cx,
+            move |root| {
+                let reader = host.reader(root);
+                if reader.status_field() == Some(expected.as_str()) {
+                    reader.close_status(id);
+                }
+            },
+        )
+        .into_any_element()
+    } else {
+        kit::Button::quiet(host.id("world-status-cancel"), "Cancel")
+            .line_start()
+            .name("Cancel status")
+            .on_click(kit::clicked(cx, move |root| {
+                host.reader(root).close_status(id)
+            }))
+            .into_any_element()
+    };
     let field = kit::TextField::new(host.id(("world-status", id.as_u128() as u64)), words)
         .name("Status")
+        .placeholder(crate::world::edit::STATUS_HINT)
         .focus_selected(select)
         .on_change(on_words(cx, move |root, words| {
-            host.reader(root).set_status_text(words);
+            let reader = host.reader(root);
+            if reader.showing() == Some(id) {
+                reader.set_status_text(words);
+            }
         }))
-        .on_enter(move |window, cx| enter(&gpui::ClickEvent::default(), window, cx));
-    let mut block = kit::v_flex()
+        .on_enter(move |window, cx| enter(&gpui::ClickEvent::default(), window, cx))
+        .on_escape(on_key(cx, move |root, _, _, window, cx| {
+            let reader = host.reader(root);
+            if !reader.status_unsaved() {
+                reader.close_status(id);
+            }
+            window.focus(&root.focus, cx);
+        }));
+    let save = kit::Button::primary_when(
+        host == Host::World && focused && unsaved,
+        host.id("world-save-status"),
+        "Save status",
+    )
+    .key_when("Ctrl+S", focused)
+    .blocked((!unsaved).then_some("No changes to save."))
+    .on_click(save(cx));
+    kit::v_flex()
         .max_w(theme::FORM_WIDTH)
-        .child(kit::field("Status", None, None, field));
-    if unsaved {
-        block = block.child(
-            kit::h_flex()
-                .gap(theme::S)
-                .child(kit::status(&kit::Status::of(
-                    &crate::design::save_row::SaveWord::Unsaved.status(),
-                )))
+        .gap(theme::XS)
+        .key_context(host.status_context())
+        .child(
+            kit::wrapping_row()
+                .pl(theme::XS)
+                .gap_y(theme::XS)
+                .child(value_label("Status"))
                 .child(
-                    kit::Button::secondary(host.id("world-save-status"), "Save status")
-                        .density(theme::Density::Read)
-                        .on_click(save(cx)),
+                    div()
+                        .flex_basis(VALUE_COLUMN)
+                        .flex_grow(1.0)
+                        .min_w_0()
+                        .child(field),
                 ),
-        );
-    }
-    block.into_any_element()
+        )
+        .child(
+            kit::wrapping_row()
+                .pl(theme::S)
+                .gap(theme::S)
+                .child(cancel)
+                .child(div().flex_1())
+                .child(save),
+        )
+        .into_any_element()
 }
 
 /// The form that adds an NPC with no stat block to the run.
@@ -2319,28 +2418,21 @@ fn related(
     if view.count > 1 {
         let page = view.page;
         let count = view.count;
-        let mut bar = kit::wrapping_row()
-            .gap(theme::S)
-            .child(kit::secondary_text(format!("{} of {count}", page + 1)));
-        for (name, next) in [
-            ("Previous", page.checked_sub(1)),
-            ("Next", (page + 1 < count).then_some(page + 1)),
-        ] {
-            if let Some(next) = next {
-                bar = bar.child(
-                    kit::Button::quiet(host.id(("world-connections-page", next)), name).on_click(
-                        kit::clicked(cx, move |root| {
-                            if let Some(view) = &mut host.jump(root).connections
-                                && view.id == id
-                                && next < view.count
-                            {
-                                view.show(next);
-                            }
-                        }),
-                    ),
-                );
-            }
-        }
+        let bar = super::page_actions(
+            host,
+            page.checked_sub(1),
+            (page + 1 < count).then_some(page + 1),
+            cx,
+            move |root, next| {
+                if let Some(view) = &mut host.jump(root).connections
+                    && view.id == id
+                    && next < view.count
+                {
+                    view.show(next);
+                }
+            },
+        )
+        .child(kit::secondary_text(format!("{} of {count}", page + 1)).ml(theme::L));
         column = column.child(bar);
     }
     let page_row = |cx: &mut Context<SplatRoot>,
@@ -2663,8 +2755,8 @@ mod both_readers {
         shell.click(&format!("id:world-note-{}", rook.as_u128() as u64));
         shell.press("ctrl-k");
         shell.type_text("Rook Ambry");
-        // The Log field, then the edit form, open in both readers (the page's first).
-        for act in ["Add to Log", "Edit Rook Ambry"] {
+        // The Log and Status fields open in both readers (the page's first).
+        for act in ["Add to Log", "Change Status"] {
             let places = probe::find_all(act);
             assert_eq!(places.len(), 2, "{act} shows in both readers");
             for place in places {
@@ -2673,7 +2765,7 @@ mod both_readers {
             let fields = if act == "Add to Log" {
                 "Log line for Rook Ambry"
             } else {
-                "Text"
+                "Status"
             };
             assert_eq!(
                 probe::find_all(fields).len(),

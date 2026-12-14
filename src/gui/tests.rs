@@ -382,6 +382,10 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("ctrl-j");
     assert!(shell.read(|root| root.app.sessions.notes_open));
     shell.type_in("Note text", "Ash");
+    shell.press("f1");
+    assert!(shell.read(|root| root.keys_for_note));
+    assert!(shell.texts().iter().any(|(text, _)| text == "In a note"));
+    shell.press("escape");
     // The note's link picker takes its own Escape: the picker closes and the panel stays.
     shell.type_text(" /");
     shell.expect_bounds("Link picker", "the picker is open");
@@ -401,8 +405,7 @@ fn the_global_keys_open_and_close_panels() {
     let keys_open = |shell: &mut Shell| shell.update(|_, window, cx| super::keys::open(window, cx));
     shell.press("f1");
     assert!(keys_open(&mut shell), "F1 opens the Keys panel");
-    // The editor's shortcuts now fill the first view. The app keys come last.
-    shell.press("end");
+    // Common shortcuts are visible before scrolling past the editor reference.
     assert!(
         shell
             .texts()
@@ -555,11 +558,9 @@ fn the_keys_panel_scrolls_by_key() {
     }
 }
 
-/// Escape: the root's order (an open menu, then Lookup) runs before a page's own Escape binding.
-/// The session form binds Escape to Cancel; a drop-down open in it, or Lookup open beside it,
-/// takes the Escape first and the DM's typed words stay.
+/// Escape leaves the active form after its menu and before the panel.
 #[test]
-fn escape_takes_the_menu_and_lookup_before_the_page() {
+fn escape_takes_the_menu_then_the_form_then_lookup() {
     let mut shell = Shell::new("gpui-escape", Seed::Campaign);
     shell.block_campaign_drafts();
     shell.click_through(&["Session", "id:session-empty-new"]);
@@ -577,8 +578,15 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
     assert!(shell.lookup_open());
     shell.click("Session title");
     shell.press("escape");
+    assert!(!form_open(&mut shell), "Escape left the active form");
+    assert!(shell.lookup_open(), "Lookup stays open");
+    shell.press("escape");
     assert!(!shell.lookup_open(), "Escape closed Lookup");
-    assert!(form_open(&mut shell), "and not the form");
+    shell.click("id:session-empty-new");
+    assert_eq!(
+        shell.update_app(|app| app.sessions.gv_form().unwrap().title),
+        "Bridge night"
+    );
     // The typed title is work a close would lose: the close button asks first, and so does
     // Ctrl+Q from the title field. Escape (Keep editing) keeps it.
     let close = |shell: &mut Shell| shell.close_window();
@@ -621,10 +629,10 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
             .unwrap()
             .contains("Bridge night")
     );
-    // Nothing of the root's is open: the form's own Escape cancels it.
+    // The form can also leave the page with no panel open.
     shell.click("Session title");
     shell.press("escape");
-    assert!(!form_open(&mut shell), "Escape cancels the form");
+    assert!(!form_open(&mut shell), "Escape leaves the form");
 }
 
 /// The campaign switcher's menu opens from the rail and changes the campaign. At the smallest
@@ -1908,7 +1916,7 @@ fn a_press_long_after_the_last_frame_keeps_its_undo() {
     } else {
         shell.click("Add Day");
     }
-    let add = shell.scroll_into_view("Add Long rest");
+    let add = shell.scroll_into_view("Record long rest");
     shell.hold_and_move(add, add);
     // The last frame was long ago: the clock stands far behind the release.
     splat_design::frame_clock::set(-1000.0);
@@ -1923,7 +1931,7 @@ fn a_press_long_after_the_last_frame_keeps_its_undo() {
     // pointer gives it the keyboard (down on Add, up away from it: no press).
     let events = |shell: &mut Shell| shell.read_app(|app| app.timeline.events().len());
     let before = events(&mut shell);
-    let add = shell.scroll_into_view("Add Long rest");
+    let add = shell.scroll_into_view("Record long rest");
     shell.hold_and_move(add, point(add.x, px(5.0)));
     shell.release(point(add.x, px(5.0)));
     assert_eq!(
@@ -1984,9 +1992,8 @@ fn a_focused_field_shows_its_caret() {
     );
 }
 
-/// Ctrl+S has one owner (`SplatRoot::save`): with drafts open on two pages, it saves only the
-/// draft of the page shown, wherever the keyboard is (a rail item the DM just pressed, the
-/// Lookup field), and nothing while a menu is open over the page.
+/// Ctrl+S has one owner. A rail item can save the only draft on the page.
+/// A menu or a field in Lookup keeps both page drafts untouched.
 #[test]
 fn ctrl_s_saves_only_the_page_shown() {
     let mut shell = Shell::new("gpui-ctrl-s", Seed::Campaign);
@@ -2062,11 +2069,19 @@ fn ctrl_s_saves_only_the_page_shown() {
     shell.press("ctrl-s");
     assert!(encounter_dirty(&mut shell), "no save under an open menu");
     shell.press("escape");
-    // The keyboard in Lookup's field: Ctrl+S is still the page's.
+    // The keyboard in Lookup's field leaves both page drafts alone.
     shell.press("ctrl-k ctrl-s");
+    assert!(
+        encounter_dirty(&mut shell),
+        "Lookup kept the encounter pending"
+    );
+    assert!(
+        library_dirty(&mut shell),
+        "Lookup kept the Library draft pending"
+    );
+    shell.press("escape ctrl-s");
     assert!(!encounter_dirty(&mut shell), "Ctrl+S saved the encounter");
     assert!(library_dirty(&mut shell), "and not the Library's draft");
-    shell.press("escape");
     // The keyboard on the rail item just pressed: Ctrl+S saves the Library's draft.
     shell.click("Library");
     shell.press("ctrl-s");
@@ -2941,28 +2956,32 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
     // A footer of many kept results (a clean-up of 200 notes) makes only the newest few: the
     // older ones wait closed under `N older results`, and a quiet frame makes none of them.
     let mut shell = Shell::new("gpui-footer-quiet", Seed::Campaign);
-    shell.update(|root, _, cx| {
-        root.pages.reader.preview = Some(Rc::new(|_, _, _| {
+    let undone = Rc::new(Cell::new(None));
+    let pressed = undone.clone();
+    shell.update(move |root, _, cx| {
+        root.pages.reader.preview = Some(Rc::new(move |_, _, _| {
+            let pressed = pressed.clone();
             let lines = (1..=200u64)
                 .map(|ticket| {
                     crate::design::outcome::plain::PlainLine::for_test_undo(
                         &format!("Removed note {ticket}."),
                         ticket,
                         &format!("Undo remove note {ticket}"),
-                        (),
+                        ticket,
                     )
                 })
                 .collect();
             let scope = super::kit::UndoScope::new("footer-quiet");
-            gpui::div()
-                .flex()
-                .flex_col()
-                .children(super::kit::messages::lines(
-                    "footer-quiet",
-                    &scope,
-                    lines,
-                    |_, _, _| {},
-                ))
+            let results = super::kit::v_flex().children(super::kit::messages::lines(
+                "footer-quiet",
+                &scope,
+                lines,
+                move |press, _, _| pressed.set(Some(press.id)),
+            ));
+            scope
+                .column()
+                .size_full()
+                .child(super::kit::scroll_column("footer-scroll", results))
                 .into_any_element()
         }));
         cx.notify();
@@ -2988,6 +3007,20 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
     shell.click("197 older results");
     assert!(shows("Removed note 1."), "open, the oldest shows");
     assert_eq!(per_frame(&mut shell), 200, "open, every result is made");
+    // Leave the latest Undo outside the viewport with older actions still visible.
+    let newest = "Undo remove note 200";
+    shell.scroll_into_view("Undo remove note 185");
+    let (button, mask) = super::kit::probe::find_in_view(newest).unwrap();
+    assert!(!mask.contains(&button.center()));
+    shell.press("ctrl-z");
+    assert_eq!(
+        undone.get(),
+        None,
+        "the first press only reveals the latest result"
+    );
+    shell.expect_unclipped(newest);
+    shell.press("ctrl-z");
+    assert_eq!(undone.get(), Some(200), "scrolling never retargets Undo");
 }
 
 /// Each list keeps its place (`kit::list_place`) while the DM is on another page: the row they
@@ -3165,12 +3198,15 @@ fn a_list_keeps_its_place_after_a_visit() {
         Some(place),
         "Timeline: the list without its search is where it was"
     );
-    // Sessions, half a row in (a real column's scroll): another campaign, then back, with two
-    // sessions written meanwhile (one sorts above the row, one below). The row and the pixels into
-    // it come back: from the new layout, not the rows' old bounds.
+    // Leave the first session row partly scrolled out of view. While the DM is in another
+    // campaign, a sync adds one session above that row and another below it.
     shell.click("Session");
     let name = first(&mut shell, Page::Sessions);
-    let place = shell.bounds(&name).expect("the session row");
+    let mut place = shell.bounds(&name).expect("the session row");
+    let list = shell.expect_unclipped("id:session-list-keys");
+    let today = Some(uuid::Uuid::from_u128(0x5e55_0001));
+    assert_eq!(shell.selected_session(), today);
+    shell.expect_no_target("id:last-time-link", "today is the first session");
     let here = shell.read_app(|app| app.campaigns.active_id());
     let other = shell.read_app(|app| {
         app.campaigns
@@ -3183,8 +3219,6 @@ fn a_list_keeps_its_place_after_a_visit() {
     for campaign in [Some(other), here] {
         shell.update_and_notify(move |root| root.app.campaigns.choose(campaign));
         if campaign == Some(other) {
-            // Long titles wrap: the new rows are taller than the rest, so the rows' old bounds
-            // do not match the new layout.
             for (number, date) in [(0_u32, "2025-12-31"), (21, "2026-01-21")] {
                 std::fs::write(
                     sessions.join(format!("Session {number}.md")),
@@ -3202,13 +3236,23 @@ fn a_list_keeps_its_place_after_a_visit() {
         root.app.sessions.gv_notes().len() == 22
     });
     shell.settle();
+    // Session 0 gives today's session a Last time line. That line moves the whole list
+    // down. The same part of the same row must still be visible at the top of the list.
+    assert_eq!(shell.selected_session(), today);
+    let last = shell.expect_unclipped("id:last-time-link");
+    let shift = last.size.height + super::theme::XS;
+    assert_eq!(
+        shell.expect_unclipped("id:session-list-keys").top(),
+        list.top() + shift,
+        "only the new Last time line moves the list"
+    );
+    place.origin.y += shift;
     assert_eq!(
         shell.bounds(&name),
         Some(place),
         "Session: the row and the pixels into it come back after another campaign"
     );
-    // A quiet frame asks the place for one or two row keys, whatever the count of rows: 20
-    // sessions here.
+    // A quiet frame asks the place for one or two row keys, whatever the count of rows.
     let keys = crate::design::list_place::keys_made();
     shell.settle();
     let per_frame = (crate::design::list_place::keys_made() - keys) / 4;

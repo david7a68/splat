@@ -55,15 +55,15 @@ kit::key_table::actions! {
         Replace [Chord::Ctrl("h")] => "Find and replace in the note you are writing",
         Save [Chord::Ctrl("s")] => "Save the draft you are working on",
         Back [Chord::Alt("left")] =>
-            "Back: in Lookup while the keyboard is in it, else to the place before",
+            "Go back. In Lookup, follow its own history",
         Forward [Chord::Alt("right")] =>
-            "Forward: in Lookup while the keyboard is in it, else to the place Back left",
+            "Go forward. In Lookup, follow its own history",
         NextPane [Chord::Plain("f6")] =>
-            "The keyboard to the next pane, panel or tile, where it was in it",
-        PreviousPane [Chord::Shift("f6")] => "The keyboard to the previous pane, panel or tile",
+            "Move to the next pane and restore focus",
+        PreviousPane [Chord::Shift("f6")] => "Move to the previous pane and restore focus",
         NextTab [Chord::Ctrl("tab")] =>
-            "The next tab: of the row of tabs where the keyboard is, or over the page it is in",
-        PreviousTab [Chord::CtrlShift("tab")] => "The tab before",
+            "Go to the next tab in this pane",
+        PreviousTab [Chord::CtrlShift("tab")] => "Go to the previous tab",
         Escape [Chord::Plain("escape")] =>
             "Close the menu or dialog, then Notes, then the Lookup panel. Then step back on the page",
         Undo [Chord::Ctrl("z")] =>
@@ -157,8 +157,9 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
 /// shows them without a scroll, then the app's.
 pub(crate) fn sections(page: Page) -> Vec<Section> {
     let mut all = page_sections(page);
-    // A page list's keys (`kit::Keys`: the arrows, Enter, the row's command keys and its
-    // menu), only while the list or its search has the keyboard.
+    all.push(Section::new("On every page", APP_KEYS).orders(ORDERED));
+    // An object can have different commands from its neighbour. Its menu shows the
+    // actual shortcuts, including disabled commands and their reasons.
     if matches!(
         page,
         Page::Encounters
@@ -169,10 +170,21 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
             | Page::Library
             | Page::Campaign
     ) {
+        use kit::RowAction;
+        let shared: Vec<_> = kit::ROW_KEYS
+            .iter()
+            .copied()
+            .filter(|row| {
+                matches!(
+                    row.action,
+                    RowAction::Move | RowAction::Open | RowAction::Menu
+                )
+            })
+            .collect();
         all.push(Section::in_mode(
             "In a list",
             "the list has the keyboard",
-            kit::ROW_KEYS,
+            &shared,
         ));
     }
     // Only while a tab has the keyboard: a place of its own, as a mode is.
@@ -204,7 +216,6 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
         )
         .note("In a table, Tab moves to the next cell, Shift+Tab goes back and Enter moves down."),
     );
-    all.push(Section::new("On every page", APP_KEYS).orders(ORDERED));
     all
 }
 
@@ -226,6 +237,10 @@ pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context
         kit::menu::close_open_popup(window, cx);
     } else if !root.modal_open(window, cx) {
         root.reported = None;
+        root.keys_for_note = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("NoteEditor"));
         kit::menu::open_for_reading(layer_id(), window, cx);
     }
     cx.notify();
@@ -361,6 +376,16 @@ pub(crate) fn layer(
 /// The panel opens for reading. Tab reaches its one action, `Report a problem`.
 fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
+    let mut keys = sections(root.app.page);
+    if root.keys_for_note {
+        // The menu has focus now. Put the shortcuts for the editor it came from first.
+        if let Some(at) = keys
+            .iter()
+            .position(|section| section.heading == "In a note")
+        {
+            keys[..=at].rotate_right(1);
+        }
+    }
     kit::target(
         kit::v_flex()
             .gap(S)
@@ -368,7 +393,7 @@ fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             .w(px(520.0))
             .child(kit::text(Type::Heading, c.text, "Keys"))
             .child(report_section(root, "keys-report-problem", cx))
-            .child(key_table::panel(&sections(root.app.page))),
+            .child(key_table::panel(&keys)),
         "Keys panel",
     )
     .into_any_element()
@@ -493,6 +518,30 @@ mod tests {
                 "Move the row up in the plan",
             ),
         ];
+        for page in [
+            Page::Encounters,
+            Page::Sessions,
+            Page::Timeline,
+            Page::World,
+            Page::Party,
+            Page::Library,
+            Page::Campaign,
+        ] {
+            let all = sections(page);
+            let list = all
+                .iter()
+                .find(|s| s.heading == "In a list")
+                .expect("shared list keys");
+            assert_eq!(
+                list.lines().map(|(_, text)| text).collect::<Vec<_>>(),
+                [
+                    "Move in the list",
+                    "Open the row",
+                    "Show available actions and shortcuts, if any"
+                ],
+                "{page:?} leaves object commands to the selected row’s menu"
+            );
+        }
         for (page, heading, action) in REQUIRED {
             let all = sections(*page);
             let section = all.iter().find(|section| section.heading == *heading);
@@ -504,9 +553,10 @@ mod tests {
                 "{page:?} `{heading}` names `{action}`"
             );
             assert_eq!(
-                all.last().map(|section| section.heading),
+                all.get(super::page_sections(*page).len())
+                    .map(|section| section.heading),
                 Some("On every page"),
-                "{page:?} ends with the app's keys"
+                "{page:?} shows the app's keys immediately after its own"
             );
         }
     }

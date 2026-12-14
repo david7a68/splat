@@ -77,7 +77,11 @@ pub(super) fn view(
                     .children(link)
                     .into_any_element(),
                 act: press(format!("act {key}")),
-                act_words: parts.act.then(|| "Go".into()),
+                button: parts.act.then(|| tile::RowButton {
+                    label: "Go".into(),
+                    name: format!("Go to {key}"),
+                    act: press(format!("go {key}")),
+                }),
                 asides: (parts.asides > 0)
                     .then(|| Aside {
                         label: "Drop",

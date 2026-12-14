@@ -140,8 +140,8 @@ impl RenderOnce for SaveRow {
             Density::Scan
         };
         let save_id = SharedString::from(format!("{id}-save"));
-        let save = Button::primary_when(self.primary, save_id, self.label);
-        let save = if self.key { save.key("Ctrl+S") } else { save };
+        let save =
+            Button::primary_when(self.primary, save_id, self.label).key_when("Ctrl+S", self.key);
         let mut save = save.density(density).blocked(self.blocked.clone());
         if let Some(on_save) = self.on_save {
             save = save.on_click(move |event, window, cx| on_save(event, window, cx));

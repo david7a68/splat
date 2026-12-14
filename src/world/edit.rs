@@ -1,6 +1,5 @@
-//! Edit, for the DM's own world entries: one form for the status, the stat block, the place and
-//! the groups. Save writes them together, with one Undo. Lookup and World show the same form.
-//! The entry's text is not the form's: the DM writes it where it is read (`texts`).
+//! Field edits belong to the reader. An external change to Status or a draft recovered
+//! with pending values waits for review. The note's text has its own autosave (`texts`).
 #![warn(deprecated)] // Its old message functions are gone; the parent file still allows them.
 use super::{
     Change, ChangeKind, Go, Nav, Reader, link_name, reference, status, stored_link, world_field,
@@ -221,6 +220,13 @@ impl EditDraft {
         if let Some((_, previous)) = self.reloaded.take() {
             self.now = previous;
         }
+    }
+
+    pub(super) fn still_reloaded(&self, campaign: &Campaign) -> bool {
+        self.campaign == campaign.id
+            && self.was_reloaded()
+            && super::file_fault::read_note(&campaign.path, &self.path)
+                .is_ok_and(|file| file == self.baseline)
     }
 
     fn open(campaign: &Campaign, entry: &Entry) -> Result<Self, String> {
@@ -658,14 +664,22 @@ pub(super) fn gone_words(gone: &super::GoneLog) -> String {
 }
 
 impl Reader {
-    /// Open the form for the entry on show.
+    /// A real edit ends this note's reload backup. Opening a field leaves it alone.
+    pub(super) fn end_field_reload(&mut self, id: Uuid) {
+        if let Some(draft) = self.edits.get(&id).filter(|draft| draft.was_reloaded()) {
+            self.end(super::Slot::Reloaded(draft.campaign, id));
+            self.edits.remove(&id);
+        }
+    }
+
+    /// Seed a saved draft for the recovery tests.
+    #[cfg(test)]
     pub(super) fn begin_edit(&mut self, campaign: &Campaign, item: &Item) {
         match EditDraft::open(campaign, &item.entry) {
             Ok(draft) => {
                 self.edits.insert(item.entry.id, draft);
                 // Only this note's draft let go ends: another note's keeps its Undo.
                 self.end(super::Slot::Discarded(campaign.id, item.entry.id));
-                self.end_change_of(item, campaign);
                 self.kept = None;
                 self.picker = None;
                 self.error = None;
@@ -679,7 +693,7 @@ impl Reader {
     pub fn editing(&self, id: Uuid, campaign: &Campaign) -> bool {
         self.edits
             .get(&id)
-            .is_some_and(|draft| draft.campaign == campaign.id)
+            .is_some_and(|draft| draft.campaign == campaign.id && !draft.was_reloaded())
     }
 
     /// Whether this campaign's open form of the note would save now, as its `Save changes`
@@ -953,7 +967,11 @@ impl Reader {
     /// allocation once `out` has room.
     pub fn edit_forms_into(&self, out: &mut Vec<Uuid>) {
         out.clear();
-        out.extend(self.edits.keys().copied());
+        out.extend(
+            self.edits
+                .iter()
+                .filter_map(|(id, draft)| (!draft.was_reloaded()).then_some(*id)),
+        );
     }
 
     /// Whether this reader's save row names a waiting Log field of the note: its edit form is
@@ -961,7 +979,7 @@ impl Reader {
     pub(super) fn save_row_names_log(&self, key: super::LogKey) -> bool {
         self.edits
             .get(&key.1)
-            .is_some_and(|draft| draft.campaign == key.0)
+            .is_some_and(|draft| draft.campaign == key.0 && !draft.was_reloaded())
             && self.log_waits(key)
     }
 
@@ -975,7 +993,10 @@ impl Reader {
     pub(super) fn footer_names_log(&self, key: super::LogKey) -> bool {
         self.held.log_fields.contains_key(&key)
             && !self.save_row_names_log(key)
-            && !self.edits.contains_key(&key.1)
+            && !self
+                .edits
+                .get(&key.1)
+                .is_some_and(|draft| !draft.was_reloaded())
             && self.edited_elsewhere.contains(&key.1)
             && self.form_shown_elsewhere != Some(key.1)
     }
@@ -1005,8 +1026,7 @@ impl Reader {
         self.form_drawn = None;
     }
 
-    /// Whether a field of this reader that owns Escape (the Log field, the edit form's Status
-    /// and Text) has the keyboard, as the view found it when it drew. While one has, Escape is
+    /// Whether a field of this reader that owns Escape (Log, Status or Text) has the keyboard, as the view found it when it drew. While one has, Escape is
     /// the field's, not Lookup's (`takes_escape`).
     pub fn set_fields_focused(&mut self, focused: bool) {
         self.form_focused = focused;
@@ -2327,19 +2347,6 @@ mod tests {
     }
 }
 
-/// A value of the edit form as it reads: its words, and whether they are set (`Body` in the
-/// text colour), not set (muted `Small`) or not read (a `Small` warning).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DraftValue {
-    Set(String),
-    NotSet,
-    /// Why the value cannot change, shortened for display and in full for the repair hint.
-    NotRead {
-        reason: String,
-        whole: String,
-    },
-}
-
 /// The values on disk changed under the draft: what Overwrite would do to each.
 pub struct ConflictView {
     /// `<name> changed on disk. Your draft is safe until you choose.`
@@ -2347,8 +2354,7 @@ pub struct ConflictView {
     pub effects: Vec<(String, String)>,
 }
 
-/// The edit form as data, for the GPUI reader.
-/// What an edit form's save row offers (`EditDraft::save_offer`).
+/// What a pending draft allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveOffer {
     /// The file changed on disk: the comparison's choices stand in the save row's place.
@@ -2360,21 +2366,14 @@ pub enum SaveOffer {
 }
 
 pub struct DraftView {
-    pub path: String,
-    /// Stat block for an NPC, then Place, Home base and Part of.
-    pub creature: Option<DraftValue>,
-    pub place: DraftValue,
-    pub home: DraftValue,
-    pub groups: DraftValue,
-    pub status: String,
+    /// The values to review before applying a recovered draft.
+    pub changes: Vec<(&'static str, String)>,
     pub conflict: Option<ConflictView>,
     /// What the save row offers (`EditDraft::save_offer`): the one rule of its `Save changes`
     /// and of Ctrl+S.
     pub save: SaveOffer,
     /// A Log field of this note waits for the form.
     pub log_waits: bool,
-    /// A live run owns the screen's primary action.
-    pub live: bool,
 }
 
 impl Reader {
@@ -2397,39 +2396,50 @@ impl Reader {
         self.follow_file(&mut draft, item, campaign);
         if draft.reloaded.is_some() && !draft.now_is_start() {
             draft.reloaded = None;
-            self.end(super::Slot::Reloaded);
+            self.end(super::Slot::Reloaded(campaign.id, id));
         }
-        let slot = |slot: &Option<Value>, label: &str| match slot {
-            Some(value) if !super::empty_optional(value) => {
-                DraftValue::Set(value_name(index, value, label))
+        let mut changes = Vec::new();
+        let changed = draft.now.changed(&draft.start);
+        for (label, changed, value) in [
+            ("Stat block", changed.creature, &draft.now.creature),
+            ("Place", changed.place, &draft.now.place),
+            ("Home base", changed.home, &draft.now.home),
+        ] {
+            if changed {
+                changes.push((
+                    label,
+                    value
+                        .as_ref()
+                        .map_or_else(|| "not set".into(), |value| value_name(index, value, label)),
+                ));
             }
-            _ => DraftValue::NotSet,
-        };
-        let groups = if let Some(unread) = &draft.start.groups_unread {
-            if self
-                .picker
-                .as_ref()
-                .is_some_and(|picker| picker.key == "part_of")
-            {
-                self.picker = None;
-            }
-            DraftValue::NotRead {
-                reason: unread.reason.clone(),
-                whole: unread.whole.clone(),
-            }
-        } else if draft.now.groups.is_empty() {
-            DraftValue::NotSet
-        } else {
-            DraftValue::Set(
-                draft
-                    .now
-                    .groups
-                    .iter()
-                    .map(|value| value_name(index, value, "group"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            )
-        };
+        }
+        if changed.groups {
+            changes.push((
+                "Part of",
+                if draft.now.groups.is_empty() {
+                    "not set".into()
+                } else {
+                    draft
+                        .now
+                        .groups
+                        .iter()
+                        .map(|value| value_name(index, value, "group"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                },
+            ));
+        }
+        if changed.status {
+            changes.push((
+                "Status",
+                if draft.now.status.trim().is_empty() {
+                    "not set".into()
+                } else {
+                    draft.now.status.clone()
+                },
+            ));
+        }
         let conflict = draft.disk.as_ref().map(|(_, theirs)| {
             let effects = theirs
                 .as_ref()
@@ -2447,88 +2457,38 @@ impl Reader {
             }
         });
         let view = DraftView {
-            path: draft.path.clone(),
-            creature: super::fights(&item.entry).then(|| slot(&draft.now.creature, "Stat block")),
-            place: slot(&draft.now.place, "Place"),
-            home: slot(&draft.now.home, "Home base"),
-            groups,
-            status: draft.now.status.clone(),
+            changes,
             conflict,
             save: draft.save_offer(),
             log_waits: super::takes_log(item, index) && self.log_waits((campaign.id, id)),
-            live: self.live,
         };
         self.edits.insert(id, draft);
         Some(view)
     }
 
-    /// The form's groups, while it is open for `id`.
-    pub fn draft_groups(&self, id: Uuid) -> Option<Vec<Value>> {
-        self.edits.get(&id).map(|draft| draft.now.groups.clone())
-    }
-
-    /// The form's Status words.
-    pub fn set_draft_status(&mut self, id: Uuid, words: &str) {
+    #[cfg(test)]
+    pub(super) fn set_draft_status(&mut self, id: Uuid, words: &str) {
         if let Some(draft) = self.edits.get_mut(&id) {
             words.clone_into(&mut draft.now.status);
         }
     }
 
-    /// `Change` of a value in the form: its picker opens (Part of waits while it is not read).
-    pub fn press_draft_change(&mut self, key: &'static str) {
-        self.picker = Some(super::Picker { key, focus: true });
-    }
-
-    /// A picker press in the edit form: the value it chooses goes to the form, not the note.
-    pub fn pick_into_draft(
+    /// A recovered draft can contain several edits. Keep testing their conflict handling
+    /// through the reader even though ordinary edits now commit one field at a time.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn restore_group_draft(
         &mut self,
-        act: super::model::PickAct,
+        campaign: &Campaign,
         item: &Item,
-        index: &ContentIndex,
+        group: &str,
+        status: Option<&str>,
     ) {
-        let id = item.entry.id;
-        let Some(key) = self.picker.as_ref().map(|picker| picker.key) else {
-            return;
-        };
-        let groups = self.edits.get(&id).map(|draft| draft.now.groups.clone());
-        let Some(chosen) = self.pick_value(act, item, index, groups.as_deref()) else {
-            return;
-        };
-        let Some(draft) = self.edits.get_mut(&id) else {
-            return;
-        };
-        let value = match chosen {
-            super::model::Chosen::Value(value) => value,
-            // Nothing is made until Save: the form holds a stand-in named as the note will be.
-            super::model::Chosen::New(note) => {
-                let mut stand_in = serde_yaml_ng::Mapping::new();
-                stand_in.insert("link".into(), note.name.clone().into());
-                stand_in.insert("new".into(), crate::hermetic::new_uuid().to_string().into());
-                let stand_in = Value::Mapping(stand_in);
-                draft.new_notes.push((stand_in.clone(), note));
-                if key == "part_of" {
-                    let mut groups = draft.now.groups.clone();
-                    groups.push(stand_in);
-                    super::model::FieldValue::Notes(groups)
-                } else {
-                    super::model::FieldValue::Note(stand_in)
-                }
-            }
-        };
-        match (key, value) {
-            ("part_of", super::model::FieldValue::Notes(groups)) => draft.now.groups = groups,
-            ("part_of", _) => {}
-            (key, value) => {
-                let value = Some(value.into_value()).filter(|value| !value.is_null());
-                if key == "creature" {
-                    draft.now.creature = value;
-                } else if key == "home" {
-                    draft.now.home = value;
-                } else {
-                    draft.now.place = value;
-                }
-            }
+        let mut draft = EditDraft::open(campaign, &item.entry).expect("recoverable note");
+        draft.now.groups.push(format!("[[{group}]]").into());
+        if let Some(status) = status {
+            status.clone_into(&mut draft.now.status);
         }
+        self.edits.insert(item.entry.id, draft);
     }
 
     /// The DM's choice between the draft and the note on disk: Overwrite saves the draft's own
@@ -2551,7 +2511,9 @@ impl Reader {
             Conflict::Overwrite
         );
         if !overwrite && draft.reloaded.is_some() {
-            self.held.results.record(super::ReaderResult::Reloaded(id));
+            self.held
+                .results
+                .record(super::ReaderResult::Reloaded(campaign.id, id));
         }
         if overwrite {
             let go = self.save_taken(id, draft, campaign, index)?;

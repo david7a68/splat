@@ -4,7 +4,7 @@
 //! A drag writes only over its tile as it was held.
 //!
 //! The page reads its mode only through [`PageMode::at`], which first brings it up to date with
-//! the page's [`Ground`] (the grid shown, a stacked room, a file that cannot be read, no grid at
+//! the page's [`Ground`] (the grid shown, a file that cannot be read, no grid at
 //! all), so a handler never acts on a mode that the page's last frame left behind. While the
 //! file cannot be read, the mode keeps the open form and its words until its grid reads again.
 //!
@@ -18,6 +18,8 @@ use super::{Cell, DmScreen, GridId, Held, OnTile, Place, TileKey};
 /// these measures.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Gauge {
+    /// A panel can cover the release point even when the columns are at minimum width.
+    pub viewport: f32,
     pub column: f32,
     pub row_height: f32,
     pub gap: f32,
@@ -85,12 +87,17 @@ pub struct Dragging {
     held: Held<TileKey>,
     /// Where the pointer would put it now.
     to: Place,
-    resize: bool,
-    /// The cell of the tile the pointer grabbed, from its top left cell (a move keeps it under
-    /// the pointer).
-    grab: (u16, u32),
+    grip: Grip,
     /// The measures that made its cells.
     gauge: Gauge,
+}
+
+#[derive(Clone, Copy)]
+enum Grip {
+    /// A move keeps the grabbed cell under the pointer.
+    Body { col: u16, row: u32 },
+    /// Keep the pointer's last cell even if a neighbouring tile stops the resize short.
+    Corner(Option<Cell>),
 }
 
 impl Dragging {
@@ -108,18 +115,60 @@ impl Dragging {
     pub fn to(&self) -> Place {
         self.to
     }
+
+    fn over(&mut self, cell: Cell, screen: &DmScreen) {
+        match self.grip {
+            Grip::Body { col, row } => {
+                let span = self.from().span();
+                self.to = Place::inside(
+                    i64::from(cell.col) - i64::from(col),
+                    i64::from(cell.row) - i64::from(row),
+                    i64::from(span.cols),
+                    i64::from(span.rows),
+                    self.held.was().tabs().least(),
+                );
+            }
+            Grip::Corner(_) => {
+                self.grip = Grip::Corner(Some(cell));
+                self.resize(screen);
+            }
+        }
+    }
+
+    /// Another tile may enter or leave the requested span while the pointer stays still.
+    fn resize(&mut self, screen: &DmScreen) {
+        let Grip::Corner(Some(cell)) = self.grip else {
+            return;
+        };
+        let from = self.from();
+        self.to = screen
+            .screen()
+            .ok()
+            .and_then(|screen| {
+                screen
+                    .grids()
+                    .iter()
+                    .find(|grid| grid.id == *self.key().grid())
+            })
+            .and_then(|grid| {
+                grid.reach(
+                    self.key().tile(),
+                    i64::from(cell.col) - i64::from(from.col()) + 1,
+                    i64::from(cell.row) - i64::from(from.row()) + 1,
+                )
+            })
+            .unwrap_or(from);
+    }
 }
 
 /// A move of the mode.
 pub enum Move {
-    /// `Arrange` in the band; it does not start while the grid is `stacked`.
-    Arrange { stacked: bool },
+    /// `Arrange` in the band.
+    Arrange,
     /// `Done` or Enter.
     Done,
     /// Escape: a drag in progress drops; with none, Arrange ends.
     Escape,
-    /// The grid became stacked (a room narrower than `STACK_BELOW`): Arrange ends.
-    Stacked,
     /// The tiles left Play with the page, grid or campaign.
     LeftPlay,
     /// The page shows no grid, as no session is being played: Arrange ends.
@@ -130,7 +179,7 @@ pub enum Move {
     /// The page shows grid `0`: a drag on another grid drops; a form that waited comes back
     /// only on its own grid.
     Shown(GridId),
-    /// The file was read again: a drag whose tile changed or went drops.
+    /// A new read drops a drag whose tile changed or went, and updates a resize outline.
     Read,
     /// The pointer went down on a tile (`resize`: on its corner handle) at `cell`, a cell of
     /// `gauge`.
@@ -160,7 +209,7 @@ impl<F> Mode<F> {
     }
 
     /// Whether the mode needs the grid shown whether or not a session is played: Arrange, or
-    /// Arrange waiting for its file. Arrange draws no tile's content, so it needs no session.
+    /// Arrange waiting for its file. Arrange can show the grid without a session.
     pub fn holds_grid(&self) -> bool {
         matches!(self, Self::Arrange(_) | Self::Waiting { .. })
     }
@@ -237,16 +286,16 @@ impl<F> Mode<F> {
 impl<F: ScreenForm> Mode<F> {
     /// The one function for the mode's moves, over `screen` (the DM screen as read). A drag
     /// exists only in Arrange, and drops with no write when its ground goes (the grid shown
-    /// changed, its tile changed or went, the room stacked, the file cannot be read, the session
+    /// changed, its tile changed or went, the file cannot be read, the session
     /// stopped, Escape). The end of Arrange drops the form open with its words, and writes
     /// nothing. A file that cannot be read does not end Arrange: it waits with its form, and
-    /// comes back with it on the next grid shown; a stacked room or a stopped session then ends
+    /// comes back with it on the next grid shown; a stopped session then ends
     /// it. A release gives the hold and the act for the one commit (`DmScreen::commit`), or
     /// nothing when the tile is where it was. A move that does not apply leaves the mode as it
     /// is.
     pub fn go(&mut self, to: Move, screen: &DmScreen) -> Option<Release> {
         match (&mut *self, to) {
-            (Self::Play, Move::Arrange { stacked: false }) => {
+            (Self::Play, Move::Arrange) => {
                 *self = Self::Arrange(Arranging::new());
             }
             (Self::Editing(_) | Self::WaitingToEdit(_), Move::LeftPlay | Move::NotPlayed) => {
@@ -277,7 +326,7 @@ impl<F: ScreenForm> Mode<F> {
             (Self::Arrange(arranging), Move::Escape) if arranging.drag.is_some() => {
                 arranging.drag = None;
             }
-            (Self::Arrange(_), Move::Done | Move::Stacked | Move::NotPlayed | Move::Escape) => {
+            (Self::Arrange(_), Move::Done | Move::NotPlayed | Move::Escape) => {
                 *self = Self::Play;
             }
             // The file cannot be read: the drag drops, the form waits.
@@ -298,7 +347,7 @@ impl<F: ScreenForm> Mode<F> {
                     });
                 *self = Self::Arrange(Arranging { drag: None, form });
             }
-            (Self::Waiting { .. }, Move::Stacked | Move::NotPlayed) => {
+            (Self::Waiting { .. }, Move::NotPlayed) => {
                 *self = Self::Play;
             }
             (Self::Arrange(arranging), Move::Shown(grid))
@@ -309,13 +358,13 @@ impl<F: ScreenForm> Mode<F> {
             {
                 arranging.drag = None;
             }
-            (Self::Arrange(arranging), Move::Read)
-                if arranging
-                    .drag
-                    .as_ref()
-                    .is_some_and(|drag| !screen.still_as_held(&drag.held)) =>
-            {
-                arranging.drag = None;
+            (Self::Arrange(arranging), Move::Read) => {
+                let drag = arranging.drag.as_deref_mut()?;
+                if screen.still_as_held(&drag.held) {
+                    drag.resize(screen);
+                } else {
+                    arranging.drag = None;
+                }
             }
             // A form open takes the pointer: no drag starts under it.
             (
@@ -328,15 +377,18 @@ impl<F: ScreenForm> Mode<F> {
                 },
             ) if arranging.form.is_none() => {
                 let from = held.was().place;
-                let grab = (
-                    cell.col.saturating_sub(from.col()),
-                    cell.row.saturating_sub(from.row()),
-                );
+                let grip = if resize {
+                    Grip::Corner(None)
+                } else {
+                    Grip::Body {
+                        col: cell.col.saturating_sub(from.col()),
+                        row: cell.row.saturating_sub(from.row()),
+                    }
+                };
                 arranging.drag = Some(Box::new(Dragging {
                     held: *held,
                     to: from,
-                    resize,
-                    grab,
+                    grip,
                     gauge,
                 }));
             }
@@ -352,21 +404,22 @@ impl<F: ScreenForm> Mode<F> {
             }
             (Self::Arrange(arranging), Move::Over { cell, .. }) => {
                 if let Some(drag) = arranging.drag.as_deref_mut() {
-                    drag.to = over(drag, cell, screen);
+                    drag.over(cell, screen);
                 }
             }
             (Self::Arrange(arranging), Move::Release { .. }) => {
-                let ended = arranging.drag.take()?;
+                let mut ended = arranging.drag.take()?;
+                // A release may precede the next frame's Read.
+                ended.resize(screen);
                 if ended.to == ended.from() {
                     return None;
                 }
-                let act = if ended.resize {
-                    OnTile::Resize(ended.to.span())
-                } else {
-                    OnTile::Move {
+                let act = match ended.grip {
+                    Grip::Corner(_) => OnTile::Resize(ended.to.span()),
+                    Grip::Body { .. } => OnTile::Move {
                         col: ended.to.col(),
                         row: ended.to.row(),
-                    }
+                    },
                 };
                 return Some(Release {
                     held: ended.held,
@@ -379,55 +432,22 @@ impl<F: ScreenForm> Mode<F> {
     }
 }
 
-/// Where the pointer over `cell` would put the drag: a move keeps the grabbed cell under the
-/// pointer; a resize spans from the tile's corner to the pointer's cell, as far as it reaches
-/// (`Grid::reach`: it stops at another tile).
-fn over(drag: &Dragging, cell: Cell, screen: &DmScreen) -> Place {
-    let from = drag.from();
-    if drag.resize {
-        let grid = screen.screen().ok().and_then(|screen| {
-            screen
-                .grids()
-                .iter()
-                .find(|grid| grid.id == *drag.key().grid())
-        });
-        grid.and_then(|grid| {
-            grid.reach(
-                drag.key().tile(),
-                i64::from(cell.col) - i64::from(from.col()) + 1,
-                i64::from(cell.row) - i64::from(from.row()) + 1,
-            )
-        })
-        .unwrap_or(drag.to)
-    } else {
-        let span = from.span();
-        Place::inside(
-            i64::from(cell.col) - i64::from(drag.grab.0),
-            i64::from(cell.row) - i64::from(drag.grab.1),
-            i64::from(span.cols),
-            i64::from(span.rows),
-            drag.held.was().tabs().least(),
-        )
-    }
-}
-
-/// What the page stands on at an event: a grid (and whether its room stacks it), a file that
-/// cannot be read, or no grid at all.
+/// What the page stands on at an event: a grid, a file that cannot be read, or no grid at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ground {
     /// No grid: no campaign is open, or no session is being played.
     NoGrid,
     /// `DM screen.json` cannot be read: the page shows its fault.
     Unreadable,
-    /// The grid shown, and whether its room stacks it.
-    Grid { grid: GridId, stacked: bool },
+    /// The grid shown.
+    Grid(GridId),
 }
 
 impl Ground {
     /// The grid shown, if any.
     pub fn grid(&self) -> Option<&GridId> {
         match self {
-            Self::Grid { grid, .. } => Some(grid),
+            Self::Grid(grid) => Some(grid),
             Self::NoGrid | Self::Unreadable => None,
         }
     }
@@ -489,8 +509,8 @@ impl<F> Default for PageMode<F> {
 
 impl<F: ScreenForm> PageMode<F> {
     /// The mode on `ground`: the ground's moves go first (`Move::NotPlayed`, `Move::Unreadable`,
-    /// `Move::Stacked`, `Move::Shown`), so Arrange ends with its drag and its form when the
-    /// session stopped or the grid stacked, waits with its form while the file cannot be read,
+    /// `Move::Shown`), so Arrange ends with its drag and its form when the
+    /// session stopped, waits with its form while the file cannot be read,
     /// and a drag on another grid drops.
     pub fn at(&mut self, ground: &Ground, screen: &DmScreen) -> &mut Mode<F> {
         let waited = matches!(
@@ -500,12 +520,7 @@ impl<F: ScreenForm> PageMode<F> {
         let to = match ground {
             Ground::NoGrid => Move::NotPlayed,
             Ground::Unreadable => Move::Unreadable,
-            Ground::Grid { grid, stacked } => {
-                if *stacked {
-                    self.mode.go(Move::Stacked, screen);
-                }
-                Move::Shown(grid.clone())
-            }
+            Ground::Grid(grid) => Move::Shown(grid.clone()),
         };
         // The ground's moves never release a drag.
         let _ = self.mode.go(to, screen);

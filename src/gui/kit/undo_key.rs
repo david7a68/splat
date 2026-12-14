@@ -21,8 +21,9 @@
 //! - the page itself (no control has it): the scope of the surface the DM last pressed in, while
 //!   the press landed in one; else nothing.
 //!
-//! **The press is the button's.** An [`Undo`] registers its button as it paints: its element id,
-//! its scope, its result's order and its press, only while its middle is in view. The key calls
+//! **The press is the button's.** An [`Undo`] registers its button as it renders: its element id,
+//! its scope, its result's order and its press. Scrolling does not change their order. A press
+//! while the newest Undo is out of view brings it into view first. The next press calls
 //! that same press; the label (`Ctrl+Z` after the words) goes by the button's element id, so two
 //! views of one result never both show it. The root checks at the key that the page and the
 //! modal state are still those the frame was drawn for (`key_down`'s `view`), and a held key acts
@@ -30,7 +31,7 @@
 //!
 //! The lines, surfaces and the last press's scope are kept per window, by its handle. The search
 //! runs on the key press and once per painted frame that has an Undo, over the Undo buttons
-//! painted (a footer's few results): nothing grows with the campaign.
+//! in the layout (a footer's few results): nothing grows with the campaign.
 use super::Button;
 use crate::design::ResultOrder;
 use gpui::{
@@ -129,7 +130,7 @@ fn with(own: &str) -> KeyContext {
 /// The press of one Undo: what a click on its button does.
 pub type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// One painted Undo button.
+/// One Undo button in the layout, even when its pane clips it.
 struct Line {
     id: ElementId,
     scope: UndoScope,
@@ -137,6 +138,7 @@ struct Line {
     order: Option<ResultOrder>,
     /// Its press; `None` while it waits (the button says why).
     press: Option<Press>,
+    visible: bool,
 }
 
 /// What one window painted in its last frame, and its key state.
@@ -147,6 +149,8 @@ struct Drawn {
     regions: Vec<(UndoScope, Bounds<Pixels>)>,
     /// The Undo button that shows the key (`shows_key`), as the last paint chose it.
     labelled: Option<ElementId>,
+    /// A key asked to see this exact result. Expires after one frame.
+    reveal: Option<(ElementId, UndoScope, Option<ResultOrder>)>,
     /// Whether the window has a drawn frame: before it, where the keyboard is cannot be asked.
     rendered: bool,
     /// The scope of the innermost surface the DM's last press landed in (`end_frame`), for the
@@ -229,7 +233,7 @@ fn keyboard(page: &FocusHandle, window: &Window, cx: &mut App) -> Keyboard {
     }
 }
 
-/// The Undo Ctrl+Z presses: the newest painted Undo of the keyboard's scope.
+/// The newest Undo of the keyboard's scope. Its visibility affects the press, never the choice.
 fn target(drawn: &Drawn, keyboard: &Keyboard) -> Option<usize> {
     let Keyboard::Scope(scope) = keyboard else {
         return None;
@@ -283,6 +287,7 @@ pub fn end_frame(page: FocusHandle) -> impl IntoElement {
                 let first = !drawn.rendered && !drawn.lines.is_empty();
                 let moved = drawn.labelled != id || first;
                 drawn.labelled = id;
+                drawn.reveal = None;
                 drawn.rendered = true;
                 moved
             });
@@ -343,26 +348,48 @@ fn region(scope: UndoScope) -> impl IntoElement {
     })
 }
 
-/// An Undo button tells the window, at each paint, where it was painted, while its middle is in
-/// view (a button scrolled or clipped away is never pressed by the key).
+/// Keep the button in the order even if a scroll column skips its paint. Only a paint
+/// in view permits a press. A reveal goes through the column that contains this result.
 fn register(
     id: ElementId,
     scope: UndoScope,
     order: Option<ResultOrder>,
     press: Option<Press>,
+    window: &Window,
+    cx: &mut App,
 ) -> impl IntoElement {
-    super::on_paint(move |at, window, cx| {
-        if !window.content_mask().bounds.contains(&at.center()) {
-            return;
-        }
-        let line = Line {
-            id: id.clone(),
-            scope: scope.clone(),
+    let (index, reveal) = drawn(window, cx, |drawn| {
+        let index = drawn.lines.len();
+        let reveal = drawn
+            .reveal
+            .as_ref()
+            .is_some_and(|(button, owner, ticket)| {
+                button == &id && owner == &scope && *ticket == order
+            });
+        drawn.lines.push(Line {
+            id,
+            scope,
             order,
-            press: press.clone(),
-        };
-        drawn(window, cx, |drawn| drawn.lines.push(line));
-    })
+            press,
+            visible: false,
+        });
+        (index, reveal)
+    });
+    gpui::canvas(
+        move |bounds, window, cx| {
+            if reveal {
+                super::reveal::ask(bounds, super::reveal::Align::Least, window, cx);
+            }
+        },
+        move |at, (), window, cx| {
+            let visible = window.content_mask().bounds.contains(&at.center());
+            drawn(window, cx, |drawn| drawn.lines[index].visible = visible);
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// The Undo look: its icon before its words. Every Undo button has it, and only this part gives
@@ -450,7 +477,7 @@ impl RenderOnce for Undo {
         if let Some(press) = self.press.clone() {
             button = button.on_click(move |_, window, cx| press(window, cx));
         }
-        button.mark(register(id, self.scope, self.order, self.press))
+        button.mark(register(id, self.scope, self.order, self.press, window, cx))
     }
 }
 
@@ -486,7 +513,18 @@ pub fn key_down(
         return None;
     }
     let at = chosen(page, window, cx)?;
-    Some(drawn(window, cx, |drawn| drawn.lines[at].press.clone()))
+    let press = drawn(window, cx, |drawn| {
+        let line = &drawn.lines[at];
+        if line.visible {
+            return line.press.clone();
+        }
+        drawn.reveal = Some((line.id.clone(), line.scope.clone(), line.order));
+        None
+    });
+    if press.is_none() {
+        window.refresh();
+    }
+    Some(press)
 }
 
 /// A key comes up: Z ends a held Ctrl+Z (`key_down`).
@@ -511,6 +549,7 @@ mod tests {
             scope: UndoScope(scope.to_owned().into()),
             order: order.map(ResultOrder::numbered),
             press: None,
+            visible: true,
         }
     }
 
@@ -519,7 +558,7 @@ mod tests {
     /// scope get none.
     #[test]
     fn the_key_presses_the_newest_undo_of_the_keyboards_scope() {
-        let drawn = Drawn {
+        let mut drawn = Drawn {
             lines: vec![
                 line(Some(1), "list"),
                 line(Some(2), "detail"),
@@ -529,6 +568,8 @@ mod tests {
             ],
             ..Drawn::default()
         };
+        // Scrolling the newest result away cannot give its shortcut to an older one.
+        drawn.lines[2].visible = false;
         let pressed =
             |keyboard: Keyboard| target(&drawn, &keyboard).map(|at| drawn.lines[at].order);
         let scope = |name: &str| Keyboard::Scope(UndoScope(name.to_owned().into()));

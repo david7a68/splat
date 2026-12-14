@@ -212,12 +212,12 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .child(kit::secondary_text("Read only").flex_none())
         .child(
             kit::IconButton::new("comparison-older", icons::PREVIOUS, "Older session")
-                .disabled(older.is_none())
+                .blocked(older.is_none().then_some("This is the oldest session."))
                 .on_click(kit::clicked(cx, |root| step(root, true))),
         )
         .child(
             kit::IconButton::new("comparison-newer", icons::NEXT, "Newer session")
-                .disabled(newer.is_none())
+                .blocked(newer.is_none().then_some("This is the newest session."))
                 .on_click(kit::clicked(cx, |root| step(root, false))),
         );
     let header = kit::wrapping_row()

@@ -409,7 +409,6 @@ fn the_seat_is_the_segments_the_selection_touches() {
 
     // The first keystroke after a bare list mark supplies its separator in Source too.
     let mut doc = Doc::new("-");
-    doc.model = doc.model.with_whole_source();
     doc.model.toggle_source();
     doc.model.set_typing_caret(doc.model.byte(1));
     type_at(&mut doc, "Key");
@@ -814,6 +813,22 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         targets.replace("Jon", "Sam"),
         "Source can change destinations"
     );
+    // Find can replace a destination outside the active paragraph in Source.
+    // Even a stale set of whole-note matches cannot change another section.
+    let body = "Jon above.\n\nStart here.\n\n[Boat](Jon.md)\n\nBelow Jon.";
+    let mut section =
+        NoteModel::new(body).with_part(PartRule::Bounded(std::rc::Rc::new(|words| {
+            words.find("Start here.").unwrap()..words.find("\nBelow Jon.").unwrap_or(words.len())
+        })));
+    section.set_selection(section.caret(body.find("Start here.").unwrap()));
+    section.toggle_source();
+    let hits: Vec<_> = body.match_indices("Jon").map(|(i, _)| i..i + 3).collect();
+    let (_, changed) = section
+        .replace_matches(&hits, "Sam", |_, _| true)
+        .made
+        .unwrap();
+    assert_eq!(changed, 1);
+    assert_eq!(section.source(), body.replace("Jon.md", "Sam.md"));
     let source = "[[Ford|Mara]]\n\n| Name | Promise |\n| --- | --- |\n| Mara | [Mara](port.md) |";
     let mut table = Doc::new(source);
     let hits: Vec<_> = source
@@ -1558,7 +1573,7 @@ fn a_hold_ends_with_whole_pairs() {
     // In whole-note Source the destination itself is visible and selectable,
     // even when the input is still on a different paragraph.
     let words = format!("Start here.\n\n{source}");
-    let mut model = NoteModel::new(&words).with_whole_source();
+    let mut model = NoteModel::new(&words);
     model.open();
     model.toggle_source();
     let path = words.find("ford.md").unwrap();

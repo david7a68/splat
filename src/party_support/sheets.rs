@@ -24,12 +24,11 @@ pub struct Party {
     linked: std::collections::BTreeMap<SheetOwner, linked::Linked>,
     epoch: u64,
     connected: bool,
-    /// The campaign that `sync_turned_off` is about.
+    /// The local campaign that owns the linked sheets and the pending decision.
     campaign: Option<uuid::Uuid>,
-    /// The characters whose sheet sync the DM turned off here, by D&D Beyond ID: each stays off
-    /// until they turn it on, and the others still sync, as the checkbox's words say (one
-    /// sheet). Another campaign starts with none.
-    sync_turned_off: std::collections::BTreeSet<SheetOwner>,
+    /// One choice per local campaign, even while no sheet has edits.
+    pub sync_off: std::collections::BTreeSet<uuid::Uuid>,
+    pub stopping: Option<crate::combat_sync::StopSync>,
     /// Sync was on when the connection ended, so it stopped. The rail says so.
     pub sync_stopped: bool,
     /// Open the combat sync control when the rail links here.
@@ -39,7 +38,7 @@ pub struct Party {
     /// The fight (its run) that gave each member's value in tonight's values, as the app last
     /// built them (`drop_rested`).
     tonight_from: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
-    /// Members whose sheet took a long rest sent from the DM screen, with the fight whose value
+    /// Members whose sheet took a long rest, with the fight whose value
     /// the rest replaced (`long_rest_taken`).
     rested: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
 }
@@ -50,6 +49,7 @@ impl Party {
     }
 
     /// Keeps every sheet current, whichever page is showing. The shell calls this every frame.
+    /// Returns true if a confirmed long rest means the starting HP needs a fresh look.
     pub fn sync(
         &mut self,
         ctx: &StateContext,
@@ -57,7 +57,7 @@ impl Party {
         campaign: Option<&splat_campaign::campaign::Campaign>,
         session: Option<Session>,
         visible: bool,
-    ) {
+    ) -> bool {
         self.epoch = epoch;
         self.connected = session.is_some();
         let local = campaign.map(|c| c.id);
@@ -65,8 +65,9 @@ impl Party {
             // The window checkpoints the old campaign before leaving it.
             self.campaign = local;
             self.linked.clear();
-            self.sync_turned_off.clear();
+            self.stopping = None;
             self.sync_stopped = false;
+            self.wants_combat_sync = false;
         }
         let campaign =
             campaign.and_then(|c| Some((c.id, c.dndbeyond_campaign_id.clone()?, c.path.clone())));
@@ -79,10 +80,11 @@ impl Party {
         if before != self.reader.revision.revision() {
             self.refresh_sheet_names();
         }
-        self.tick_combat(ctx, session, visible);
+        let rested = self.tick_combat(ctx, session, visible);
         if wake {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+        rested
     }
 
     /// A sheet read outside the reader (a sync's read, the read after a rest the DM sent):
@@ -109,7 +111,7 @@ impl Party {
         self.reader.glances_changed();
     }
 
-    /// D&D Beyond took a long rest for one member, sent from the DM screen. Tonight's fights
+    /// D&D Beyond took a long rest for one member, from Party or the DM screen. Tonight's fights
     /// no longer give that member's HP: the sheet does, until a later fight gives them a value.
     /// The mark names the fight whose value the rest replaced; the app takes that value out of
     /// tonight's values where it builds them (`drop_rested`), so the Party page, the DM screen

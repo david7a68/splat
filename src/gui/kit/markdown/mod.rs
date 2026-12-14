@@ -263,7 +263,17 @@ impl SourceProbe {
         &self,
         position: gpui::Point<Pixels>,
     ) -> Option<(splat_content_ui::note_editor::table::Cell, usize)> {
-        self.0.borrow().as_ref()?.cell_at(position)
+        let (cell, at, _) = self.0.borrow().as_ref()?.cell_at(position)?;
+        Some((cell, at))
+    }
+
+    /// The same cell hit as a click, with the text position for a drop.
+    pub(crate) fn cell_caret(
+        &self,
+        position: gpui::Point<Pixels>,
+    ) -> Option<(usize, gpui::Point<Pixels>)> {
+        let (_, at, point) = self.0.borrow().as_ref()?.cell_at(position)?;
+        Some((at, point))
     }
     /// The caller's press ended without its release (a load, the window stopped being the active
     /// one, the keyboard left during a drag): the control held under it lets go, so the release
@@ -304,7 +314,6 @@ impl SourceProbe {
 
     /// Where the caret at source byte `at` of drawn words is, from the last layout (window
     /// coordinates, the top of its line).
-    #[cfg(test)]
     pub fn point(&self, at: usize) -> Option<gpui::Point<Pixels>> {
         let presses = self.0.borrow().clone()?;
         presses.point_at_source(source::SourceByte(at))

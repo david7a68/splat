@@ -12,8 +12,8 @@
 //! `Short rest for Mira` (hover and accessible name), while the table at its fullest fits beside
 //! them; else they go, and the table takes the room. Its menu (a right-click, Shift+F10, the Menu
 //! key) always holds them, and the party's rests after a rule. The foot under the rows holds the
-//! party's: `Party` and the same two icons. Rests sent to D&D Beyond ask first in the footer.
-//! Without a connection or linked players the party rest adds only the Timeline event.
+//! party's label and both icons only when the whole line fits. Rests sent to D&D Beyond ask first in the footer.
+//! Without a connection or linked players only Splat applies the rest.
 //!
 //! **Cost.** The glances, their measures and the fit are worked out once for each change of
 //! what they read (`Kept`): the party's members and sheets and tonight's fights (by revision),
@@ -77,6 +77,8 @@ struct Projection {
     conditions_fit: bool,
     /// Each row's rests stand beside it (`Short rest`, `Long rest`).
     asides: bool,
+    /// The foot's label, only when both actions fit beside it.
+    foot: Option<&'static str>,
 }
 
 /// The least room a row's conditions take: a short word. With less they are left out (they are
@@ -175,7 +177,9 @@ pub(super) fn view(
     };
     let list = projection.rows.clone();
     let asked_in = asked_in(&room.key);
-    let foot = foot(root, room, &asked_in, cx);
+    let foot = projection
+        .foot
+        .map(|label| foot(root, room, &asked_in, label, cx));
     let body = tile::rows(
         root,
         room,
@@ -188,7 +192,10 @@ pub(super) fn view(
     View {
         actions,
         warning: None,
-        body: body.foot(foot),
+        body: match foot {
+            Some(foot) => body.foot(foot),
+            None => body,
+        },
     }
 }
 
@@ -202,11 +209,8 @@ fn asked_in(key: &crate::screen::TabKey) -> AskedIn {
 
 /// The foot and row menu name the same destination.
 fn party_rest_label(root: &SplatRoot, rest: Rest) -> String {
-    if root.app.rest_on_sheets(&Who::Party) {
-        format!("{} for the party", rest.title())
-    } else {
-        format!("Add {} to Timeline", rest.title())
-    }
+    rest.party_label(root.app.rest_on_sheets(&Who::Party))
+        .to_owned()
 }
 
 /// A press of a rest in this tile (`Splat::ask_rest`).
@@ -224,6 +228,7 @@ fn foot(
     root: &mut SplatRoot,
     room: &Room,
     asked_in: &AskedIn,
+    label: &'static str,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let blocked = root.app.tile_rest_blocker(&Who::Party);
@@ -246,7 +251,7 @@ fn foot(
         .child(
             div()
                 .mr(XS)
-                .child(kit::text(Type::Small, theme::colors().muted, "Party")),
+                .child(kit::text(Type::Small, theme::colors().muted, label)),
         )
         .children(buttons)
         .into_any_element()
@@ -336,11 +341,26 @@ fn project(
                 .max()
                 .unwrap_or(0);
             let steps = party_bar::steps(most);
-            // The rests beside each row, while the table at its fullest fits beside them.
+            // The foot has no scroll bar. Measure the label, its margin, the
+            // two buttons and their gaps against the full width of the tile.
             let beside = asides_width(window);
+            let label = if app.rest_on_sheets(&Who::Party) {
+                "Rest party"
+            } else {
+                "Splat only"
+            };
+            let foot = (kit::measure::width(window, Type::Small, label) + XS + px(beside)
+                <= room.width)
+                .then_some(label);
+            // Conditions have priority over the extra shortcuts on each row.
+            let reserve = if glances.iter().any(|g| !g.conditions.is_empty()) {
+                S_F + CONDITIONS_LEAST
+            } else {
+                0.0
+            };
             let asides = inputs.wide
                 && steps.first().is_some_and(|full| {
-                    Columns::of(&measured, *full).width(*full) <= whole - beside
+                    Columns::of(&measured, *full).width(*full) + reserve <= whole - beside
                 });
             let room = if asides { whole - beside } else { whole };
             let fits = |step: Step| {
@@ -352,12 +372,22 @@ fn project(
                         .all(|item| wrapped_width(item, step) <= room)
                 }
             };
-            let step = steps
+            let mut step = steps
                 .iter()
                 .copied()
                 .find(|step| fits(*step))
                 .or_else(|| steps.last().copied())
                 .expect("at least one step");
+            // The HP line can be wider than the name line. Shortening the
+            // name would not make room there.
+            if !inputs.wide
+                && step.names == Names::Initial
+                && measured
+                    .iter()
+                    .all(|item| item.first.unwrap_or_default() + 2.0 * XS_F <= room)
+            {
+                step.names = Names::First;
+            }
             let parts = RowParts {
                 asides: if asides { Rest::BOTH.len() as u8 } else { 0 },
                 menu: true,
@@ -373,6 +403,7 @@ fn project(
                 source,
                 step,
                 asides,
+                foot,
             })
         })
         .clone()
@@ -418,7 +449,7 @@ fn item(
             hover: None,
             content: div().into_any_element(),
             act: std::rc::Rc::new(|_, _, _| {}),
-            act_words: None,
+            button: None,
             asides: Vec::new(),
             // The row declared a menu: an empty one keeps its place.
             menu: Some(RowMenu {
@@ -490,7 +521,7 @@ fn item(
         act: std::rc::Rc::new(move |root, _, cx| {
             crate::gui::pages::party::open_member(root, member.clone(), cx);
         }),
-        act_words: None,
+        button: None,
         asides,
         menu: Some(RowMenu { choices }),
     }

@@ -92,7 +92,7 @@ impl crate::design::results::Kept for Reloaded {
 pub struct Ruling {
     row: RowUndo,
     file: TimelineFile,
-    before: bool,
+    before: (bool, u64),
     after: Event,
 }
 
@@ -740,6 +740,22 @@ impl FailedRows {
 pub struct SaveError {
     pub cause: &'static str,
     pub message: String,
+}
+
+/// The two versions shown to the DM. The button keeps this snapshot so a click
+/// can approve only the file and draft the DM compared.
+#[derive(Clone)]
+pub struct Compared {
+    revision: crate::design::memo::Revision,
+    draft: std::sync::Arc<str>,
+    disk: std::sync::Arc<str>,
+}
+
+impl Compared {
+    /// Share both sources with the comparison widget across frames.
+    pub fn texts(&self) -> (&std::sync::Arc<str>, &std::sync::Arc<str>) {
+        (&self.draft, &self.disk)
+    }
 }
 
 impl From<String> for SaveError {
@@ -1909,26 +1925,49 @@ impl Book {
         self.failed_rows = Some(rows);
     }
 
-    pub fn conflict_comparison(&self) -> Result<(String, String), String> {
+    pub fn conflict_comparison(&self) -> Result<Compared, String> {
         let path = self.path.as_ref().ok_or("No campaign is open.")?;
         let disk = fs::read_to_string(path).map_err(|e| FileFault::read(FILE, &e).message())?;
-        let events = self.merged_events(&disk, true)?;
-        // Overwrite starts from the latest source, including its comments.
-        let draft = formats::patch(&disk, &events, &self.session_links, false)?;
-        Ok((draft, disk))
+        let (_, draft) = self.overwrite_draft(&disk)?;
+        Ok(Compared {
+            revision: self.revision(),
+            draft: draft.into(),
+            disk: disk.into(),
+        })
+    }
+
+    /// Both the comparison and the write preserve outside-only edits and comments.
+    fn overwrite_draft(&self, disk: &str) -> Result<(Vec<Event>, String), String> {
+        let events = self.merged_events(disk, true)?;
+        let draft = formats::patch(disk, &events, &self.session_links, false)?;
+        Ok((events, draft))
     }
 
     /// Autosave, explicit save and both repairs report a refused write the same way.
-    fn write(&mut self) {
-        if let Err(mut error) = self.try_write() {
+    fn write(&mut self, compared: Option<&Compared>) {
+        if let Err(mut error) = self.try_write(compared) {
             error.message.insert_str(0, "The timeline was not saved. ");
             self.error = Some(error);
         }
     }
 
-    fn try_write(&mut self) -> Result<(), SaveError> {
+    fn try_write(&mut self, compared: Option<&Compared>) -> Result<(), SaveError> {
         let path = &self.path.clone().ok_or("No campaign is open.")?;
         let current = fs::read(path).ok();
+        // The conditional write below checks this same read. In particular a
+        // change after comparison cannot silently become the new baseline.
+        if let Some(shown) = compared {
+            if current.as_deref() != Some(shown.disk.as_bytes()) {
+                return Err("Timeline.md changed again on disk. Compare it before saving.".into());
+            }
+            let (merged, draft) = self.overwrite_draft(&shown.disk)?;
+            if draft != shown.draft.as_ref() {
+                return Err("The draft changed. Compare it again before saving.".into());
+            }
+            self.accept_events(merged);
+            self.set_baseline(current.clone(), None);
+            self.run_write = false;
+        }
         let outside = current != self.baseline;
         let mut events = self.events.clone();
         if outside {
@@ -1949,7 +1988,10 @@ impl Book {
             .map(std::str::from_utf8)
             .transpose()
             .map_err(|e| e.to_string())?;
-        let text = self.text_for(&events, source)?;
+        let text = match compared {
+            Some(shown) => shown.draft.to_string(),
+            None => self.text_for(&events, source)?,
+        };
         let parent = path.parent().ok_or("Invalid timeline location.")?;
         if !parent.is_dir() {
             return Err(SaveError {
@@ -2028,7 +2070,7 @@ impl Book {
         {
             return;
         }
-        self.write();
+        self.write(None);
     }
 
     /// `Try to save again`, after a failed or unconfirmed write: the write that waits for it
@@ -2045,36 +2087,11 @@ impl Book {
         self.move_edits(EditsMove::Conflict);
     }
 
-    /// The file changed on disk, and the DM keeps this version.
-    pub fn overwrite(&mut self) {
-        if let Some(path) = &self.path
-            && let Ok(bytes) = fs::read(path)
-        {
-            match std::str::from_utf8(&bytes)
-                .map_err(|e| e.to_string())
-                .and_then(parse)
-            {
-                Ok(_) => {
-                    match self.merged_events(std::str::from_utf8(&bytes).unwrap(), true) {
-                        Ok(merged) => self.accept_events(merged),
-                        Err(error) => {
-                            self.error = Some(error.into());
-                            return;
-                        }
-                    }
-                    self.set_baseline(Some(bytes), None);
-                }
-                Err(error) => {
-                    self.error = Some(SaveError {
-                        cause: "File cannot be read",
-                        message: format!("Timeline.md could not be read. {error}"),
-                    });
-                    return;
-                }
-            }
+    /// An earlier comparison cannot authorize a later draft or another campaign.
+    pub fn overwrite(&mut self, shown: &Compared) {
+        if self.conflict() && self.revision() == shown.revision {
+            self.write(Some(shown));
         }
-        self.run_write = false;
-        self.write();
     }
 
     /// The file went, and the DM keeps these events: they go where it was.
@@ -2084,7 +2101,7 @@ impl Book {
         self.resume_pending();
         // The restore waits until it is written: a failed one stays for the DM's retry (`save`).
         self.move_edits(EditsMove::Requested);
-        self.write();
+        self.write(None);
     }
 
     /// An edit is waiting for its pause before it saves.
@@ -2605,7 +2622,8 @@ impl Book {
         id
     }
 
-    /// A rest added by the DM on either page includes the full-HP ruling.
+    /// A live party rest always counts for starting HP. Recorded events use `add`
+    /// and affect starting HP only if the DM chooses to count them.
     pub fn add_long_rest(&mut self, session: Option<Uuid>) -> String {
         let order = self.next_order();
         let id = self.add(Kind::LongRest, session);
@@ -2616,17 +2634,23 @@ impl Book {
     }
 
     pub fn set_restores(&mut self, id: &str, restores: bool) {
+        let order = self.next_order();
         let Some(event) = self
             .event_mut(id)
             .filter(|event| event.kind == Kind::LongRest)
         else {
             return;
         };
-        if event.restores == restores {
+        if event.restores == restores || (restores && event.own_session().is_none()) {
             return;
         }
-        let before = event.restores;
+        let before = (event.restores, event.hp_order);
         event.restores = restores;
+        // Counting a historical rest sets starting HP for its session. It never
+        // becomes a live rest. An existing ruling keeps its place across toggles.
+        if restores && event.starting_hp_order() == 0 {
+            event.hp_order = order;
+        }
         let after = event.clone();
         self.touch();
         self.results.ruling.record(Ruling {
@@ -2681,7 +2705,8 @@ impl Book {
         {
             ruling.row.restore(self, &ruling.after.id);
             let at = self.position(&ruling.after.id).expect("the unchanged rest");
-            self.events[at].restores = ruling.before;
+            let event = &mut self.events[at];
+            (event.restores, event.hp_order) = ruling.before;
             self.touch();
         }
     }
@@ -2959,10 +2984,15 @@ impl Book {
             event.run == Some(fact.id)
                 || (fact.copied_from.is_some() && event.run == fact.copied_from)
         });
-        if before.is_none() && !known && matches!(fact.state, RunState::Ended(_)) {
+        // A loot roll or Undo in History is a step, but it cannot move the
+        // old fight to today's session or add it to today's party history.
+        let history = matches!(fact.state, RunState::Ended(_))
+            && before
+                .is_none_or(|old| old.id == fact.id && matches!(old.state, RunState::Ended(_)));
+        if history && !known {
             return;
         }
-        let played = before.is_some_and(|old| fact.played_since(old));
+        let played = !history && before.is_some_and(|old| fact.played_since(old));
         self.record_run_at(fact, session, played, road);
     }
 
@@ -2991,14 +3021,30 @@ impl Book {
             .events
             .iter()
             .position(|event| event.run == Some(fact.id));
+        // Undo may remove only the automatic row Begin combat creates. Keep the
+        // comparison here so any new editable field is protected by default.
+        // The result, order and journey position come from play itself.
+        let automatic = |id, result, order, within| {
+            let mut event = Event::new(id, Kind::Encounter, session);
+            event.title = fact.name.clone();
+            event.run = Some(fact.id);
+            event.result = result;
+            event.played_order = order;
+            event.within = within;
+            event
+        };
         let result = match &fact.state {
             RunState::Setup => {
                 // Undo of Begin combat. An event the DM wrote on stays, without a result.
                 if let Some(index) = index {
                     let event = &self.events[index];
-                    if event.notes.trim().is_empty()
-                        && event.duration.trim().is_empty()
-                        && event.place.trim().is_empty()
+                    if *event
+                        == automatic(
+                            event.id.clone(),
+                            event.result.clone(),
+                            event.played_order,
+                            event.within.clone(),
+                        )
                     {
                         self.events.remove(index);
                         self.touch();
@@ -3031,16 +3077,11 @@ impl Book {
             }
             None => {
                 let order = self.next_order();
-                let id = self.add(Kind::Encounter, session);
-                let event = self
-                    .events
-                    .iter_mut()
-                    .find(|event| event.id == id)
-                    .expect("the event just added");
-                event.title = fact.name.clone();
-                event.run = Some(fact.id);
-                event.result = result;
-                event.played_order = order;
+                let id = new_id();
+                let at = self.session_end(session);
+                self.events
+                    .insert(at, automatic(id.clone(), result, order, None));
+                self.touch();
                 if let Some(within) = road {
                     self.place_in_journey(&id, within);
                 }
@@ -3233,8 +3274,9 @@ mod tests {
         fs::write(&path, &disk).unwrap();
         book.save();
         assert!(book.conflict());
-        let (draft, compared_disk) = book.conflict_comparison().unwrap();
-        assert_eq!(compared_disk, disk);
+        let shown = book.conflict_comparison().unwrap();
+        let (draft, compared_disk) = shown.texts();
+        assert_eq!(compared_disk.as_ref(), disk);
         assert_eq!(
             draft
                 .lines()
@@ -3250,7 +3292,10 @@ mod tests {
         let id = book.events[0].id.clone();
         book.edit_event(&id, |e| e.notes = "A warning on the bridge".into());
         book.recover(&mut drafts);
-        let (draft, _) = book.conflict_comparison().unwrap();
+        book.overwrite(&shown);
+        assert!(book.conflict(), "the draft changed after comparison");
+        assert_eq!(fs::read_to_string(&path).unwrap(), disk);
+        let draft = book.conflict_comparison().unwrap().draft;
         drafts.restart();
         // The campaign moved its session folder before the DM reopened it.
         let moved = tempfile::tempdir().unwrap();
@@ -3263,14 +3308,13 @@ mod tests {
         assert!(book.conflict());
         assert_eq!(book.events[0].notes, "A warning on the bridge");
         assert_eq!(book.events[1].notes, "Outside notes");
-        assert_eq!(
-            book.conflict_comparison().unwrap(),
-            (draft.clone(), disk.clone())
-        );
+        let shown = book.conflict_comparison().unwrap();
+        assert_eq!(shown.draft, draft);
+        assert_eq!(shown.disk.as_ref(), disk);
         assert_eq!(fs::read_to_string(&path).unwrap(), disk);
-        book.overwrite();
+        book.overwrite(&shown);
         assert!(!book.unsaved());
-        assert_eq!(fs::read_to_string(&path).unwrap(), draft);
+        assert_eq!(fs::read_to_string(&path).unwrap(), draft.as_ref());
         // A crash after Overwrite but before local cleanup does not restore a stale edit.
         drafts.restart();
         let mut again = self::book(dir.path());
@@ -3303,7 +3347,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let open = fs::metadata(dir.path()).unwrap().permissions();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
-        book.overwrite();
+        book.overwrite(&book.conflict_comparison().unwrap());
         fs::set_permissions(dir.path(), open).unwrap();
         assert!(book.error.is_some(), "the write after the merge failed");
         assert!(
@@ -3311,7 +3355,7 @@ mod tests {
             "A came back"
         );
         assert!(book.removed().is_none());
-        book.overwrite();
+        book.overwrite(&book.conflict_comparison().unwrap());
         assert!(!book.conflict(), "{:?}", book.error);
         assert_eq!(
             book.events.iter().find(|e| e.id == b_event).unwrap().title,
@@ -3652,6 +3696,16 @@ mod tests {
         let ended = fact(RunState::Ended("Party won".into()));
         book.record_change(None, &ended, Some(Uuid::new_v4()), None);
         assert!(book.events.is_empty(), "it was over when it opened");
+        let loot = RunFact {
+            steps: ended.steps + 1,
+            ..ended.clone()
+        };
+        let today = Some(Uuid::new_v4());
+        book.record_change(Some(&ended), &loot, today, None);
+        assert!(
+            book.events.is_empty(),
+            "rolling loot in History adds no fight"
+        );
 
         // A run that ends while open is the story.
         let running = fact(RunState::Running);
@@ -3659,6 +3713,9 @@ mod tests {
         assert_eq!(book.events.len(), 1);
         book.record_change(Some(&running), &ended, None, None);
         assert!(book.events[0].result.starts_with("Party won"));
+        let event = book.events[0].clone();
+        book.record_change(Some(&ended), &loot, today, None);
+        assert_eq!(book.events[0], event, "the fight stays in its own session");
 
         // Keep both, on a run that ended: the copy has a new ID, and it is the story too.
         let copy = RunFact {
@@ -4056,7 +4113,17 @@ mod tests {
         fs::write(&path, outside.replace("Outside edit", "Their next edit")).unwrap();
         book.save();
         assert!(book.conflict());
-        book.overwrite();
+        let shown = book.conflict_comparison().unwrap();
+        let again = shown.disk.replace("Their next edit", "Their last edit");
+        assert_ne!(again, shown.disk.as_ref());
+        fs::write(&path, &again).unwrap();
+        book.overwrite(&shown);
+        assert!(book.conflict());
+        assert_eq!(book.events[0].title, "Our next edit");
+        assert_eq!(fs::read_to_string(&path).unwrap(), again);
+        let refreshed = book.conflict_comparison().unwrap();
+        assert_eq!(refreshed.disk.as_ref(), again);
+        book.overwrite(&refreshed);
         assert!(!book.conflict());
         let saved = self::parse(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.len(), 2);
@@ -4173,7 +4240,8 @@ mod tests {
     #[test]
     fn a_run_adds_one_event_keeps_the_dms_words_and_undo_takes_it_back() {
         let session = Uuid::from_u128(1);
-        let mut book = Book::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = book(dir.path());
         book.record_run(&fact(RunState::Setup), Some(session), true);
         assert!(book.events.is_empty());
 
@@ -4183,7 +4251,17 @@ mod tests {
         assert_eq!(book.events[0].own_session(), Some(session));
         assert_eq!(book.events[0].result, "Round 3");
 
-        book.events[0].title = "The bridge at dusk".into();
+        // An untouched row leaves with Begin combat.
+        book.record_run(&fact(RunState::Setup), Some(session), true);
+        assert!(book.events.is_empty());
+        book.record_run(&fact(RunState::Running), Some(session), true);
+        let id = book.events[0].id.clone();
+        let note = dir.path().join("Session 1.md");
+        let link = format!("At the ford, see {}.\n", reference(&book.events[0], 1));
+        fs::write(&note, &link).unwrap();
+        book.save();
+        book.edit_event(&id, |event| event.title = "The bridge at dusk".into());
+        book.save();
         book.record_run(
             &fact(RunState::Ended("Party won".into())),
             Some(session),
@@ -4194,9 +4272,23 @@ mod tests {
         assert_eq!(book.events[0].result, "Party won, round 3");
 
         book.record_run(&fact(RunState::Setup), Some(session), true);
-        assert!(book.events.is_empty());
+        book.save();
+        let saved = self::book(dir.path());
+        assert_eq!(saved.events.len(), 1);
+        assert_eq!(saved.events[0].id, id);
+        assert_eq!(saved.events[0].title, "The bridge at dusk");
+        assert_eq!(saved.events[0].result, "");
 
         book.record_run(&fact(RunState::Running), Some(session), true);
+        book.save();
+        let saved = self::book(dir.path());
+        assert_eq!(saved.events.len(), 1);
+        assert_eq!(saved.events[0].title, "The bridge at dusk");
+        assert_eq!(saved.events[0].result, "Round 3");
+        assert_eq!(saved.events[0].run, Some(fact(RunState::Running).id));
+        assert_eq!(fs::read_to_string(note).unwrap(), link);
+        assert_eq!(referenced_ids(&link), [saved.events[0].id.clone()]);
+        book.events[0].title = fact(RunState::Running).name;
         book.events[0].notes = "The ogre fled.".into();
         book.record_run(&fact(RunState::Setup), Some(session), true);
         assert_eq!(book.events.len(), 1);
@@ -5115,11 +5207,49 @@ mod tests {
         assert_eq!(party_state(&book.events, session), before);
         book.remove(&id);
         assert_eq!(party_state(&book.events, session), before);
-        // A Long rest from the Add strip restores; removing it takes the ruling back.
+        // A live party rest restores. Removing it takes the ruling back.
         let added = book.add_long_rest(session);
         assert!(party_state(&book.events, session).rested);
         book.remove(&added);
         assert_eq!(party_state(&book.events, session), before);
+        // Recording history has no effect on play. The explicit ruling follows
+        // the fight, and its Undo also restores the previous starting HP order.
+        let recorded = book.add(Kind::LongRest, session);
+        let last = last_play(&book.events);
+        assert!(last.is_some());
+        assert_eq!(party_state(&book.events, session), before);
+        book.set_restores(&recorded, true);
+        assert!(party_state(&book.events, session).fights.is_empty());
+        assert_eq!(last_play(&book.events), last);
+        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Ruling);
+        assert_eq!(last_play(&book.events), last);
+        assert_eq!(party_state(&book.events, session), before);
+        let unassigned = book.add(Kind::LongRest, None);
+        book.set_restores(&unassigned, true);
+        assert!(!book.event_mut(&unassigned).unwrap().restores);
+        assert_eq!(last_play(&book.events), last);
+        let older = Some(Uuid::new_v4());
+        let history = book.add(Kind::LongRest, older);
+        let original = formats::render(&book.events, &BTreeMap::new());
+        book.set_restores(&history, true);
+        let saved = formats::patch(&original, &book.events, &BTreeMap::new(), false).unwrap();
+        let (loaded, flags) = formats::parse(&saved);
+        assert!(flags.is_empty());
+        assert_eq!(
+            last_play(&loaded),
+            last,
+            "history leaves Continue fight available"
+        );
+        assert_eq!(party_state(&loaded, session), before);
+        assert!(party_state(&loaded, older).rest_order > 0);
+        book.set_restores(&history, false);
+        assert_eq!(last_play(&book.events), last);
+        book.add_long_rest(older);
+        assert_eq!(
+            last_play(&book.events),
+            None,
+            "a live rest ends Continue fight across sessions"
+        );
     }
 
     #[test]

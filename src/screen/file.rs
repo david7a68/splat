@@ -79,11 +79,12 @@ pub fn built_in() -> Screen {
     let section = Kind::Section(super::Section::this_session(crate::sessions::WHAT_HAPPENED));
     for tabs in [
         Tabs::single(Kind::Party),
-        Tabs::single(Kind::Encounters),
+        Tabs::single(Kind::CurrentScene),
         Tabs::from_fields([
             ("view".to_owned(), section, Map::new()),
             ("rolls".to_owned(), Kind::Rolls, Map::new()),
         ]),
+        Tabs::single(Kind::Encounters),
         Tabs::single(Kind::Lookup),
     ] {
         let kind = tabs.as_slice()[0].kind();

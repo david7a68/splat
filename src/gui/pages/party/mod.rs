@@ -28,8 +28,6 @@ pub struct State {
     pub(crate) page: usize,
     /// `Filter this page`.
     pub(crate) search: String,
-    /// The Combat sync section is open.
-    pub(crate) sync_open: bool,
     /// The linked member whose filter and editor are on screen.
     reading: Option<splat_party::party::SheetOwner>,
     /// Actual room for the shared overview, after its host and scroll bar take their space.
@@ -57,7 +55,6 @@ pub struct State {
 
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
-    root.app.party_page.run_open = root.app.run_fact.is_some();
     // Follow the actual selection. A refresh can also replace the selected character.
     if root.app.page != crate::Page::Party || root.app.party.wants_combat_sync {
         inventory::close(root);
@@ -75,7 +72,6 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     if state.reading != selected {
         state.reading = selected;
         state.search.clear();
-        state.sync_open = false;
     }
 }
 
@@ -131,6 +127,23 @@ pub(crate) fn render(
         .to_owned();
     let context = kit::status(&kit::Status::new(header.icon, words, c.muted)).into_any_element();
     let mut actions = Vec::new();
+    if linked && !root.app.party.reader.members.is_empty() {
+        let live = root.app.party.combat_sync();
+        let local = root.app.party.reader.local_scope();
+        actions.push(
+            kit::Switch::new("party-combat-sync", "Combat sync", live)
+                .blocked(
+                    (!live && !connected).then_some("Connect to D&D Beyond in Settings to sync."),
+                )
+                .on_click(kit::clicked(cx, move |root| {
+                    let party = &mut root.app.party;
+                    if party.reader.local_scope() == local && party.combat_sync() == live {
+                        party.request_combat_sync(!live);
+                    }
+                }))
+                .into_any_element(),
+        );
+    }
     if header.refresh {
         if header.connect {
             actions.push(
@@ -228,6 +241,15 @@ pub(crate) fn render(
             .children(inventory::footer(root, cx))
             .children(footer),
     )
+    .children(root.app.party.stopping.as_ref().map(|pending| {
+        sync_editor::stop_dialog(
+            pending,
+            "Stop sync for all linked sheets?",
+            |root, stop| root.app.party.answer_stop(stop),
+            window,
+            cx,
+        )
+    }))
     .into_any_element()
 }
 
@@ -269,14 +291,6 @@ fn body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let run_open = root.app.party_page.run_open;
-    let button = |id: &'static str, words: &'static str| {
-        if run_open {
-            Button::secondary(id, words)
-        } else {
-            Button::primary(id, words)
-        }
-    };
     let narrow = widths.narrow();
     let inventory_open = root.app.party.reader.inventory.open();
     let by_hand = &mut root.app.party.by_hand;
@@ -295,9 +309,12 @@ fn body(
     }
     let hand = hand_members || hand_open;
     if !linked && !hand {
-        let add = button("party-empty-add", "Add a character").on_click(kit::clicked(cx, |root| {
-            root.app.party.by_hand.add();
-        }));
+        let add = Button::primary("party-empty-add", "Add a character").on_click(kit::clicked(
+            cx,
+            |root| {
+                root.app.party.by_hand.add();
+            },
+        ));
         let other = if !connected {
             Link::new("party-connect", "Connect D&D Beyond").on_click(kit::clicked(cx, |root| {
                 root.app.party_page.wants_settings = true;
@@ -372,7 +389,7 @@ fn body(
             "No characters yet",
             Some("Connect to D&D Beyond in Settings to load this party."),
             Some(
-                button("party-none-connect", "Connect D&D Beyond")
+                Button::primary("party-none-connect", "Connect D&D Beyond")
                     .on_click(kit::clicked(cx, |root| {
                         root.app.party_page.wants_settings = true;
                     }))

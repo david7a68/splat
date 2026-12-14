@@ -259,9 +259,9 @@ draft. Both follow its edits and share its Undo history. The main editor handles
 heading jumps and requests to focus the draft.
 
 **Keys.** The global keys are actions in `gui/mod.rs`: Ctrl+K Lookup, Ctrl+J notes, Ctrl+T Trackers,
-Ctrl+S, and Escape (an open menu, then the notes panel, then Lookup). When editing an
-existing session's title, number or date, Escape in a field cancels the edit before
-it closes Lookup. The new session form keeps the global order. On Session, `Ctrl+\` toggles
+Ctrl+S, and Escape (an open menu, then the notes panel, then Lookup). In a session
+or template form, Escape leaves the edit and keeps the draft before it closes
+Lookup. On Session, `Ctrl+\` toggles
 All sessions and `Ctrl+Shift+\` toggles the chosen left panel view (`sessions::bindings`). A page binds
 its own keys with `actions!` and `KeyBinding` in its `init` (`cx.bind_keys`).
 
@@ -285,11 +285,12 @@ its own keys with `actions!` and `KeyBinding` in its `init` (`cx.bind_keys`).
   `.on_key_down` or `.on_action(cx.listener(..))`. They hear a key there and from every control inside the
   page. A part's own keys (a form's Escape, a field's Enter) go on that part's element.
 
-- Ctrl+S has one owner, the root (`SplatRoot::save`). It saves nothing while a modal layer is open
-  (`modal_open`). Else it saves the Notes panel's note when that note had the keyboard. Else it saves the
-  page shown, through its area's `save_key(root, cx)` hook (`pages::save_key`). No page binds Ctrl+S, so
-  the key saves the same draft wherever the keyboard is (a rail item, the Lookup field). A page with a
-  new draft adds its save to its `save_key`, and saves exactly when its Save button can.
+- Ctrl+S has one binding at the root (`SplatRoot::save`). A modal layer blocks it.
+  A side panel keeps the key while it has focus. Other page saves go through
+  `pages::save_key`. Give each form its own `pages::save::scope` when several
+  share a page. Use the same owner for the key and the button hint. Check the
+  owner's Save conditions at the press. From navigation, only one pending form
+  can take the key.
 - Escape: a page may bind it in its own `key_context`. When it has nothing to close, it calls
   `cx.propagate()`, and the root's `Dismiss` runs.
 - Key bindings run before `on_key_down` listeners. So a menu over a text editor (the note's `/` menu)

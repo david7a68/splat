@@ -1,7 +1,9 @@
 //! Lookup's panel acts and reads, free of any toolkit, for the GPUI panel
 //! (`src/gui/pages/lookup/`).
 #![warn(deprecated)]
-use super::{Hit, Landing, Lookup, Matches, RESULTS_LISTED, rows_shown, typed_name};
+use super::{
+    Hit, Landing, Lookup, Matches, RESULTS_LISTED, ResultAddress, Selection, rows_shown, typed_name,
+};
 use crate::history::Step;
 use crate::world;
 use uuid::Uuid;
@@ -57,12 +59,14 @@ impl Lookup {
             return;
         }
         if !self.typed_shown {
-            let here = self.shown();
+            let here = self.visit();
             self.trail.leave(here);
             self.typed_shown = true;
         }
         self.current = None;
         self.reading_written = None;
+        self.selected = None;
+        self.highlight = None;
         self.reader.clear();
     }
 
@@ -72,10 +76,13 @@ impl Lookup {
         self.cancel_pending_navigation();
         // The entry or found note it takes off the screen goes on Back's trail, as a search's
         // match would leave it, so Back and the recent entries keep it.
-        if let Some(here @ (super::Shown::Entry(_) | super::Shown::Written(..))) = self.shown() {
-            self.trail.leave(Some(here));
+        if matches!(self.showing(), Showing::Entry(_) | Showing::Written(_)) {
+            let here = self.visit();
+            self.trail.leave(here);
         }
         self.query.clear();
+        self.selected = None;
+        self.highlight = None;
         self.current = None;
         self.reader.clear();
         self.reading_written = None;
@@ -153,6 +160,44 @@ impl Lookup {
     }
 
     fn keep_matches(&mut self, query: String, (hits, new_name): (Vec<Hit>, bool)) {
+        let selected = self
+            .selected
+            .as_ref()
+            .filter(|row| row.query == self.query.as_str());
+        self.highlight = selected.and_then(|row| {
+            // The current reader and the selected row must agree, including
+            // after the session list or catalogue has been rebuilt.
+            match &row.result {
+                ResultAddress::Written(place) => {
+                    let at = self.reading_written?;
+                    if self.written.get(at)?.place != *place {
+                        return None;
+                    }
+                    hits.iter().position(|hit| *hit == Hit::Written(at))
+                }
+                ResultAddress::Entry(file) => {
+                    let index = self.index.as_ref()?;
+                    let at = file.position_in(index)?;
+                    if self.reading_written.is_some() || self.current != Some(index.entry_of(at)) {
+                        return None;
+                    }
+                    hits.iter().position(|hit| match *hit {
+                        Hit::Entry(pos) => {
+                            pos == at
+                                && (file.heading.is_none() || index.target_of(at).1 == file.heading)
+                        }
+                        Hit::Heading(pos, n) => {
+                            pos == at && index.items[at].headings.get(n) == file.heading.as_ref()
+                        }
+                        Hit::Written(_) => false,
+                    })
+                }
+            }
+        });
+        self.show_all = selected.is_some_and(|row| row.expanded)
+            || self
+                .highlight
+                .is_some_and(|row| row >= rows_shown(hits.len(), false));
         self.matches = Some(Matches {
             made: super::next_made(),
             query: query.clone(),
@@ -161,9 +206,30 @@ impl Lookup {
             lines: Default::default(),
             new_name,
         });
-        self.highlight = 0;
         self.arrowed = false;
-        self.show_all = false;
+    }
+
+    /// Save the address only once, when the DM or a new search opens a row.
+    pub(super) fn remember_result(&mut self, row: usize) {
+        let Some(hit) = self.hits().get(row) else {
+            return;
+        };
+        let Some(result) = (match hit {
+            Hit::Written(at) => self
+                .written
+                .get(*at)
+                .map(|note| ResultAddress::Written(note.place.clone())),
+            _ => self.result_file(row).map(ResultAddress::Entry),
+        }) else {
+            return;
+        };
+        self.highlight = Some(row);
+        self.selected = Some(Selection {
+            query: self.query.as_str().to_owned(),
+            result,
+            expanded: self.show_all,
+            open: self.results_open,
+        });
     }
 
     fn hits(&self) -> &[Hit] {
@@ -201,11 +267,17 @@ impl Lookup {
     /// `Show N results`.
     pub fn open_results(&mut self) {
         self.results_open = true;
+        if let Some(row) = &mut self.selected {
+            row.open = true;
+        }
     }
 
     /// Enter in the field: the reader keeps the view.
     pub fn close_results(&mut self) {
         self.results_open = false;
+        if let Some(row) = &mut self.selected {
+            row.open = false;
+        }
     }
 
     /// The rows the list shows now (five, or every match after `Show all`).
@@ -246,7 +318,7 @@ impl Lookup {
         let terms = found.terms.clone();
         Some(match hit {
             Hit::Entry(position) => {
-                let selected = self.reading_written.is_none() && row == self.highlight;
+                let selected = self.reading_written.is_none() && Some(row) == self.highlight;
                 ResultRow {
                     title: index.name_of(&index.items[position]).to_owned(),
                     detail: {
@@ -275,7 +347,7 @@ impl Lookup {
             Hit::Heading(at, n) => {
                 let note = &index.items[at];
                 let title = note.headings.get(n)?.clone();
-                let selected = self.reading_written.is_none() && row == self.highlight;
+                let selected = self.reading_written.is_none() && Some(row) == self.highlight;
                 ResultRow {
                     detail: format!("Heading in {}", note.entry.path),
                     to: Some(index.object_at(at, Some(title.clone()))),
@@ -291,7 +363,7 @@ impl Lookup {
                 detail: self.written[at].detail.clone(),
                 line,
                 terms,
-                selected: self.reading_written == Some(at) && row == self.highlight,
+                selected: self.reading_written == Some(at) && Some(row) == self.highlight,
                 to: None,
                 active: false,
             },
@@ -311,6 +383,9 @@ impl Lookup {
     /// `Show all N`.
     pub fn show_all_results(&mut self) {
         self.show_all = true;
+        if let Some(row) = &mut self.selected {
+            row.expanded = true;
+        }
     }
 
     /// A press on a result row (`keep_open`: the field has the keyboard, as after an arrow key).
@@ -321,7 +396,6 @@ impl Lookup {
         let Some(index) = self.index.clone() else {
             return;
         };
-        self.highlight = row;
         self.arrowed = false;
         match hit {
             Hit::Entry(position) => self.open_result(&index, position),
@@ -337,10 +411,11 @@ impl Lookup {
         if !keep_open {
             self.results_open = false;
         }
+        self.remember_result(row);
     }
 
     /// The row an arrow key or a press chose.
-    pub fn highlighted(&self) -> usize {
+    pub fn highlighted(&self) -> Option<usize> {
         self.highlight
     }
 
@@ -478,6 +553,7 @@ impl Lookup {
                 self.results_open = false;
                 self.refresh();
                 self.waiting_for = Some(super::WaitingFor::Id(id));
+                self.reader.focus_new_text(id);
             }
             Err(error) => self.create_error = Some(error),
         }

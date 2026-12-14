@@ -4,7 +4,8 @@ use crate::gui::kit::{self, Button, Checkbox, Link, Message, Section, TextField,
 use crate::gui::theme::{Density, L, READER_MEASURE, S, Type, XS, colors};
 use crate::settings::Account;
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, RenderOnce, Styled, Window, prelude::*,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled,
+    Window, prelude::*,
 };
 
 /// The sign-in page of D&D Beyond.
@@ -50,6 +51,7 @@ pub(super) fn render(
             )
         });
     let mut column = kit::v_flex()
+        .key_context(super::super::save::scope("account"))
         .max_w(READER_MEASURE)
         .when(!first, |column| column.pt(L))
         .child(

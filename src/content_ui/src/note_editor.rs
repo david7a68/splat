@@ -1022,8 +1022,6 @@ impl std::fmt::Debug for Part {
 pub struct NoteModel {
     source: String,
     presentation: display::Presentation,
-    /// In Source, show literal Markdown in the surrounding rows as well as in the input.
-    whole_source: bool,
     /// A formatting key at a caret belongs to this view until its next input or move.
     pending_style: display::PendingStyle,
     segments: Vec<Segment>,
@@ -1075,7 +1073,6 @@ impl NoteModel {
         Self {
             source,
             presentation: display::Presentation::default(),
-            whole_source: false,
             pending_style: display::PendingStyle::default(),
             segments,
             tasks,
@@ -1391,8 +1388,7 @@ impl NoteModel {
 
     /// Where words the DM adds from outside the text (a link, an image) go: over the selection,
     /// else at the end of what this view shows (`window`: the whole note, or a section tile's
-    /// part), never in another part of the note. The one place for the link insertion, the
-    /// paste and the drop.
+    /// part), never in another part of the note. A drop has its own position.
     pub fn insert_place(&self) -> InsertPlace {
         let range = self.selection().map_or_else(
             || {
@@ -1401,6 +1397,16 @@ impl NoteModel {
             },
             Selection::range,
         );
+        self.insertion(range)
+    }
+
+    /// A drop inserts at the pointer, even when other words are selected.
+    pub fn drop_place(&self, at: NoteByte) -> InsertPlace {
+        let at = self.byte(at.get()).get();
+        self.insertion(at..at)
+    }
+
+    fn insertion(&self, range: Range<usize>) -> InsertPlace {
         let (before, then) = match self.gap() {
             Some(line) if range == (line.at..line.at) => (line.before, line.then),
             _ => ("", ""),
@@ -1582,7 +1588,7 @@ impl NoteModel {
         let previous = self.seat();
         let gap = self.gap().map(|line| NoteByte(line.at));
         self.mode = self.mode.next(to, &self.segments, window, gap);
-        if let Some(table) = table.filter(|_| !self.is_whole_source()) {
+        if let Some(table) = table.filter(|_| !self.is_source()) {
             self.fit_cell(table);
         }
         if self.seat() != previous {
@@ -2133,9 +2139,12 @@ impl NoteModel {
         let managed =
             |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
         let with = normalise_line_endings(with);
+        let window = self.window();
         let mut kept: Vec<Range<usize>> = Vec::new();
         for range in ranges {
             let fits = range.start < range.end
+                && window.holds(range.start)
+                && window.holds(range.end)
                 && self.source.get(range.clone()).is_some()
                 && kept.last().is_none_or(|last| last.end <= range.start)
                 && !managed(range.start)
@@ -2145,11 +2154,9 @@ impl NoteModel {
                 kept.push(range.clone());
             }
         }
-        let literal = if self.is_whole_source() {
-            Some(0..self.source.len())
-        } else {
-            self.seat().filter(|_| self.is_source()).map(Seat::range)
-        };
+        let literal = self
+            .is_source()
+            .then_some(window.start().get()..window.end().get());
         let kept_links = projection::adjust_matches(&self.source, &mut kept, &with, literal);
         let mut safe = Vec::with_capacity(kept.len());
         let block = |r: &Range<usize>| owner(&self.segments, r.start);
@@ -2362,10 +2369,9 @@ impl NoteModel {
     }
 
     /// The hold ends, its head at `head` (`None`: where it is): its range becomes the selection
-    /// in one move, and the seat derives from it. A range that reaches past the held seat was read
-    /// on drawn rows: it grows to take both marks of a pair or neither (`select_drawn`); one inside
-    /// the seat is the source's own selection, as the text area makes it. Nothing when no hold
-    /// goes on.
+    /// in one move, and the seat derives from it. In Formatted a range that reaches past the
+    /// held seat grows to take both marks of a pair or neither (`select_drawn`). Source keeps
+    /// the selected bytes exactly. Nothing when no hold goes on.
     pub fn end_hold(&mut self, head: Option<NoteByte>) {
         let Mode::Holding { selection, seat } = self.mode else {
             return;
@@ -2391,7 +2397,7 @@ impl NoteModel {
         head: NoteByte,
         seat: Option<Range<usize>>,
     ) -> Selection {
-        if self.is_whole_source() {
+        if self.is_source() {
             return Selection { anchor, head };
         }
         let (anchor, head) = (anchor.0, head.0);

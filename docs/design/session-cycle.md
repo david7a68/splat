@@ -77,8 +77,8 @@ Timeline` (F4).
   **Trackers** (F4).
 - **Ctrl+T shows Trackers, and Ctrl+T again goes back** (new, P9). With Lookup closed, it opens Lookup on
   Trackers, and a second press closes Lookup. With Lookup open, it shows Trackers in the panel, and a second
-  press shows what Lookup showed before: its entry, its found note or its results. Ctrl+K opens Lookup on
-  what it showed last, also on Trackers. Lookup's `Back` and its
+  press shows what Lookup showed before: its entry, its found note or its results. Ctrl+K opens Lookup
+  with the search selected, even after Trackers. Lookup's `Back` and its
   history are as today (`src/lookup.rs:1662-1666`, `:1755`).
 - **Keys beside Trackers are the keys beside any Lookup view.** A tracker's typed amount holds focus until
   Enter or Escape. `U` is the run's key.
@@ -88,62 +88,17 @@ Timeline` (F4).
 - **One repair.** While Lookup holds an unsaved generated NPC, its card hides any entry that opens
   (`src/lookup.rs:2167-2169`). Lookup takes the World page's rule: one row above the reader says
   `Unsaved NPC: <name> · Show`, and the opened entry shows below it.
-- **The reader's header** is one row: the title, and for an entry of the campaign `Edit`, one `L` after the
-  measured title (`src/world.rs:1733-1768`). It has no menu. Lookup and the World page draw this one reader
-  (`src/lookup.rs:2195-2203`); the Library page has its own header and does not change. `Start fight` (F3)
-  and `Add to Log` (F6) follow `Edit`, as quiet actions, 4 px apart; `Start fight` is next to `Edit`, so it
-  stays where it is for a DM who never adds to a Log, and `Add to Log` follows it (review of P6). The title
-  keeps the width that it has
-  today, and the row gains no line and no menu. The header shows the first of these that fits:
-  1. `Start fight` and `Add to Log`, each with its word;
-  2. `Start fight` with its word, and `Add to Log` as its icon (an `icon_button` with its name on hover, as
-     a plan row's `More actions` is, `src/sessions/plan.rs:728`);
-  3. `Start fight` with its word;
-  4. `Add to Log` as its icon;
-  5. neither.
-
-  `Start fight` is never an icon. An entry that has only `Add to Log` shows its word, then its icon, then
-  nothing.
-
-**Sums for the header** (P1a measured the titles and Lookup's room: `artifacts/dm-audit/titles.tsv`;
-T18.2 tests the rule). A title in `Display` (26 px) is 160.1, 196.5 and 229.5 px for 13, 16 and 19 letters:
-about 12.2 px for each letter. `Edit` is 61 px wide and starts 8 px after the title. `Start fight` takes
-about 104, `Add to Log` about 108, and its icon 28, each with a gap of 4 before it (estimates: these do not
-exist yet). Lookup's reader is 320 px inside at case D and 406 at case B. The room after `Edit` is the width
-inside, less the title, 8 and 61. A reader that scrolls has 8 px less (measured): then the 16-letter title
-at case B shows `Start fight` alone, and every other cell holds. In Lookup a campaign creature has no `Edit`, and its art (64 px)
-starts 8 px after the title, so it has about 3 px less room than an NPC with `Edit`. An entry that has both
-art and `Edit` (`src/world.rs:1750-1753`) has about 72 px less; the plain campaign has none.
-
-| Reader | Inside | `Captain Varra`, 13 letters (160 px) | `Oren Thistlewick`, 16 (197) | `Captain Varra Black`, 19 (230) |
-|---|---:|---|---|---|
-| Lookup at case D (measured) | 320 | 91 px: `Add to Log` as its icon | 54: the icon | 21: neither |
-| Lookup at case B (measured) | 406 | 177: `Start fight`, and the icon | 140: `Start fight`, and the icon, with 0.4 px to spare | 107: the icon |
-| The World page at 960x640 (estimate) | 512 | 272: both words | 237: both words | 202: `Start fight`, and the icon |
-
-**Measured in P3** (the plain evening and `session-plan-scenes`): `Start fight` is 100 px wide. In Lookup at case
-B it shows beside a 13-letter title and also beside `Captain Varra Black` (19 letters), so the estimate above is
-low for wide titles; at case D it does not show beside a 13-letter title, and shows beside `Rook Ambry` (10). On
-the World page at 960x640 it shows beside `Captain Varra Black`. A portrait sits at the right end of the title's
-cell, with `Edit` after it, so beside a portrait and `Edit` no room is spare and `Start fight` does not show.
-A creature with its type's art and no `Edit` (a package creature, or a campaign creature in Lookup) shows
-`Start fight` between its title and its art when that room holds it, as the app does (corrected by the lead's
-ruling after app round 1; seen with `Cultist` beside the encounter editor at 1200x800,
-`encounter-build__06-stat-block-beside-editor`); beside `Cinder Wolf` in the plain campaign's Lookup the room
-does not hold it. While the encounter editor is the page, Lookup's reader shows no `Start fight` at all: the
-editor's own primary `Start fight` is the one there (app round 1, V19).
-
-**Measured in P6** (`log-from-play`, `session-plan-scenes`, `npc-in-lookup` and the plain evening): `Add to Log`
-is 103.5 px wide with its word and 28 as its icon. In Lookup at case B a 13-letter title (`Warden Ostrel`) shows
-`Start fight` and the icon, as the table says; `Captain Varra Black` shows `Start fight` alone, and at case D
-neither. Beside a 10-letter title (`Rook Ambry`) at case D, `Start fight` shows alone. On the World page at 960x640
-and 1200x800, `Captain Varra Black` shows both words.
-
-**The routes that stay** when the header does not show an action. `Start fight` is a line of the menu of a
-scene row that links that NPC or creature: 2, at any width, on the Session page (F3). For any other NPC or
-creature the World page's reader is wider: `World`, the entry, `Start fight` is 3 or 4, **T T**. `Add to Log`
-is on a done scene's row (F3); or the DM uses `Edit`, types the line with its stamp under `## Log`, and
-saves: 1 more than F6 counts.
+- **The reader's header** in World and Lookup keeps the title and its actions together.
+  Put `Start fight` first for a creature or NPC, or `Add to fight` while a fight is open.
+  Omit `Start fight` in Lookup beside the encounter editor, which has its own control.
+  `Add to Log` follows for a campaign World entry. Start one `L` after the measured title
+  and leave `XS` between actions. If the actions need more room, wrap them below the kind
+  line. Keep the full labels and icons, including beside a portrait.
+- **World fields** are editable in the reader, including empty fields. Choose a link or
+  save a status where it appears. Each change has Undo. The note body saves independently.
+- **Other routes.** A scene that links a creature or NPC offers `Start fight` in its menu.
+  A completed scene that links one World entry offers `Add to Log`. The DM reviews the
+  words before adding them.
 
 ### 1.3 Widths, and what never hides
 
@@ -297,7 +252,7 @@ Only the steps where a feature acts, at case A. Setup and turns cost what they c
 |---|---|---|---|---|---:|---|
 | 2 | **F3.** To play the planned NPC | The scene's row | Click `Captain Varra`. Lookup opens on her page | Panel 1 | 2: Ctrl+K, type | None |
 | 3 | **F3.** The party attacks her | Lookup, her reader; then Setup | `Start fight`; close Lookup, to see her stat block | Nav 1, Panel 1 = 2, **T** | 8, **T T** | An encounter note `Fight with Captain Varra`, and the run file, as the editor's `Start fight` saves them today |
-| 4 | **F6.** She gave up, and the party holds her | Ended view; Lookup | Ctrl+K, which shows her page again; `Add to Log`; type; Enter; close Lookup | Panel 2, Do 3 = 5 | 6: Ctrl+K, `Edit`, click the text, type, `Save changes`, close | `NPCs/Captain Varra.md`: one Log line |
+| 4 | **F6.** She gave up, and the party holds her | Ended view; Lookup | Ctrl+K, which shows her page again; `Add to Log`; type; Enter; close Lookup | Panel 2, Do 3 = 5 | Type the stamped line in the note body | `NPCs/Captain Varra.md`: one Log line |
 | 5 | **F7.** To close, keep the rewards, and add loot nobody planned | Run, then the plan and the note | `Close run`; open the row (its title is long); `Add rewards`; click under the new block; type `Varra’s signet ring` | Nav 1, Find 1, Do 3 = 5, **T** | 4: Notes, type, close Notes, `Close run`. The words go under another heading | The note: the fight's block, and one line under it |
 | 6 | **F9.** Two days overland | The Travel row | `More Add actions`; `Travel`; the row's menu; `Roll for encounters`, which puts focus in **How long**; type `2 days`; `Roll all 2` | Find 2, Do 4 = 6 | 12, **T T** | `Timeline.md`: the length, the table's key and two check lines |
 | 7 | **F9.** The second day's result names Wolf Pack | The Travel row, the plan, then Run | `Plan “Wolf Pack”`; `Start fight` on the new row, which is the first to come and the primary | Do 1, Nav 1 = 2, **T** | 3, **T** | The note: `- [[Wolf Pack]]` above the skipped fight. The run file |
@@ -405,11 +360,9 @@ today and its fit rule. No row adds a line, changes a row's height or takes widt
 | 5 | A row marked `Conc` that takes damage | The row's second line ends with `Conc save DC 10` until the next step (F2) | `view.rs:6476-6486` | Only when the line keeps its lines and folds nothing that shows today. Else in the hover and accessible name only |
 | 6 | Run dock, line two | A quiet `Effect`, `L` after **Absent** (F2). P4 measured that the line is laid out from the left, so a control left of **Conditions** moved **Conditions**, **Conc** and **Absent** in every view; the spare room is after **Absent** | `dock.rs:80-172` | F2: the word, then the icon, then not shown, before the name loses a word or its size |
 | 7 | The Add strip's **More** menu | Its last line is `Scene` (F3) | `src/design/components.rs:2339`; `src/timeline/page.rs:89` | A menu line. The strip's visible actions are as today |
-| 8 | A campaign World entry's reader | `Add to Log` after `Edit`, and after `Start fight` where it shows (F6) | The header: `src/world.rs:1733-1768` | Section 1.2: its word, then its icon, then not shown |
-| 9 | A campaign creature's or NPC's reader, with no run open | A quiet `Start fight` after `Edit` (F3) | The same header | Section 1.2: with its word, or not shown |
+| 8 | A campaign World entry's reader | `Add to Log` after any fight action (F6) | The shared reader header | Section 1.2. Keep the full label |
+| 9 | A campaign creature's or NPC's reader, with no run open | A quiet `Start fight` after the title (F3) | The same header | Section 1.2. Keep the full label |
 | 10 | An ended fight's plan row | `Add rewards` (F7) | The action band: `plan.rs:692-694`; the opened row's links: `:1313-1321` | On the row only when the title keeps its lines beside the action's own width. Else the last link of the opened row, after `Timeline`. A fight whose reference an old note already has as a list line says `In notes` |
-| 8 | A campaign World entry's reader | `Add to Log` after `Edit` (F6) | The header: `src/world.rs:1733-1768` | Section 1.2: its word, then its icon, then not shown |
-| 9 | A campaign creature's or NPC's reader, with no run open | A quiet `Start fight` after `Add to Log` (F3) | The same header | Section 1.2: with its word, or not shown |
 | 10 | An ended fight's plan row | `Add rewards` (F7) | The action band: `plan.rs:692-694`; the opened row's links: `:1313-1321` | On the row only when the title keeps its width and its line breaks beside the action's own width. Else the last link of the opened row, after `Timeline`, while that line has room. Else the last line of the row's menu (measured in P7 at the page's wider gap: the links with `Add rewards` took about 326 px; with one `S` gap at each `·` (X48) they take about 286, and the plan at 330 px gives them 296, so there they are the last link). A fight whose reference an old note already has as a list item says `In notes`, also in the menu |
 | 12 | A Travel row's menu | One more line, `Roll for encounters`, when the campaign has a marked table (F9) | `plan.rs:727-735`; `src/timeline/page.rs:875-877` | A menu line |
 | 13 | A **Ready to run** row's menu, for an encounter with no saved run | One more line, `Remove…` (F3) | `src/encounters/list.rs:560-565` | A menu line |
@@ -443,7 +396,7 @@ that G7 allows.
 | 26 | History on the Encounters page, with a run opened there | Until the DM scrolls the list, the run stays at the list's top when the list's visible height changes, as at 960x640 after it opened at 1200x800 (X36); the top is a clean edge, the top of the row's own gap below the list's clip margin, and the list keeps room below its end while the run is open, so the row reaches the top also when little follows it (X37). `COMBAT LOG` is `M` below the last Final state row, so the log moves down by 6 px (X66). Otherwise only the list's scroll offset differs: items keep their place across and their size, and only the list's edges cut them | By the lead's ruling after app round 2 |
 | 27 | The encounter editor beside Lookup at 960x640 | `Save encounter` and `Start fight` keep their place across and move up to the name field's line, which ends before them (X51). Everything below the header moves straight up by the line they left, and what comes into view at the pane's bottom shows | By the lead's ruling after app round 2 |
 | 25 | The **Last time** line of a session before play, while it offers `Carry over` | `Carry over` sits `L` after the line's last word: the preview's, or the link's when no word of the preview fits (X24). It moves straight left on its line, at its size, from the pane's right edge; nothing else on the line moves, and the preview keeps its words. In the plain evening the new session's line has no preview, so the action stands `L` after its link | By the lead's ruling after app round 2 |
-| 28 | Lookup's reader of a campaign NPC | The Status row of the World page's reader, `Status`, the status and `Change`, between the kind line and the prose, where the DM changes a status in one act with its Log line and `Undo status change` (the measured journeys, J6 step 2). Every item below it moves straight down by the row's height, one height for each view; nothing moves sideways, changes size, is cut or goes. The kind line keeps the status | By the lead's ruling after app round 2 |
+| 28 | Lookup's reader of a campaign NPC | Use the same inline Status row as World, with `Save status` and `Undo change to Status`. Show the status once in its row. | By the lead's ruling after app round 2 |
 | 29 | A campaign entry's reader header, in World and in Lookup | `Add to Log` has its own glyph, a list with a plus (`icons::ADD_TO_LOG`), where its `+` was (X32): same place and size; every other `+` keeps its place | By the lead's ruling after app round 2 |
 
 Nothing else differs. A free-words effect from an encounter or an older run gives no reminder. A Travel row
@@ -460,7 +413,7 @@ The campaign's notes already use XP, and the last session's note has words under
 |---|---|---|---|---|---:|---|
 | 1 | The party searches the last fight | Run, ended view | `Roll all 2` | Do 1 | 1 | The run file |
 | 2 | Verori died here | Ended view, then Lookup | Ctrl+K; type `verori`; **Change** on Status; type `dead`; Enter | Panel 1, Find 1, Do 3 = 5 | 5 | `NPCs/Verori.md`: the status, and `- [[Session 12]], Day 3: Status alive → dead.` |
-| 3 | **F6.** He gave the gate key away first | Lookup, his reader | `Add to Log`; type `Gave the gate key to Iselle.`; Enter; close Lookup | Do 3, Panel 1 = 4 | 5: `Edit`, click the text, type, `Save changes`, close | One more Log line, with the same stamp |
+| 3 | **F6.** He gave the gate key away first | Lookup, his reader | `Add to Log`; type `Gave the gate key to Iselle.`; Enter; close Lookup | Do 3, Panel 1 = 4 | Type the stamped line in the note body | One more Log line, with the same stamp |
 | 4 | To go back to the evening | Run, then Session | `Close run` | Nav 1, **T** | 1 | None |
 | 5 | **F7.** Rewards for each of three fights | The played rows | `Add rewards` three times. Each follows the newest block, which has XP | Do 3; 1 more for each title with no room | No route | The note: three blocks, each with its XP line |
 | 6 | A week later: a new session | Session | `New session`; title; `Create session` | Do 3 | 3 | A new note |
@@ -476,8 +429,7 @@ session`: Find 1, Nav 2, Do 3 = 6, **T T**, where the way by Encounters cost 7, 
 task "Change a planned fight's roster from the plan, and come back" counts it; it is outside these totals. Today's app has no
 route for steps 5, 7 and 9; the steps that it has cost 20 and leave less record. HP carries inside one
 session, as today (`src/lib.rs:328`, `src/timeline.rs:300`): the new session's first fight starts from the
-sheets, and a paused fight that the DM resumes keeps its own HP. At 960x640, step 3 goes by `Edit` beside a
-19-letter title (1 more, section 1.2), and
+sheets, and a paused fight that the DM resumes keeps its own HP. At 960x640, step 3 keeps `Add to Log` below a long title, and
 step 8 needs `Note` and `Plan` (2 more). The counts assume the note in Write. Nothing is typed twice.
 
 ## 3. The features
@@ -1221,8 +1173,8 @@ the DM's own words.
 
 | The DM means | The act | What the file gains |
 |---|---|---|
-| A fact that a field holds: "Verori died" | **Change** on Status, as today | The status, and the line `Status alive → dead.` |
-| A fact that no field holds: "She told the party who burned the ropes" | **Add to Log**, new: a quiet action in the reader's header, after `Edit` (section 1.2) | One line, in the DM's words |
+| A fact that a field holds: "Verori died" | Select Status and save it | The status, and the line `Status alive → dead.` |
+| A fact that no field holds: "She told the party who burned the ropes" | **Add to Log** in the reader's header (section 1.2) | One line, in the DM's words |
 
 A death is a status. `Add to Log` does not change a status, and Splat proposes no "died". When the DM does
 both, the Log has two lines for two facts.
@@ -1239,27 +1191,28 @@ or by Ctrl+K and the name, and then clicks `Add to Log`.
 
 ```text
 🔍 [Search…                             ]  ← Back  ×
-Captain Varra   ✎ Edit  ＋
-NPC · Campaign · alive
+Captain Varra
+NPC · Campaign
+Add to Log
   Session 12, Day 3:
   [Told the party who burned the ropes at the ford, and  ]
 ✓ Added to Captain Varra’s Log.   ↶ Undo Log line
-Status       alive                             Change
+Status       alive
 Log
 • Session 12, Day 3: Told the party who burned the ropes
   at the ford, and asked for safe passage north.
 ```
 
 - `Add to Log` opens one add field under the kind line, with the line's stamp before it in muted text. Enter
-  adds the line and closes the field. Escape clears and closes it. At case B the stamp and the field share a
+  adds the line and closes the field. Escape closes an empty field and keeps unfinished words. At case B the stamp and the field share a
   line. The header follows section 1.2.
 - **From a done scene** the field starts with the scene's words that are outside its link, selected, so that
   typing replaces them and Enter keeps them.
-- **The typed words belong to the entry and the session.** They wait while Lookup shows another entry, and a
-  restart loses them, as it loses every held form (section 7).
+- **The typed words belong to the campaign and the entry.** They survive a change of entry or a
+  restart. Stamp the line with the session in play when the DM submits it.
 
 **Lookup.** This feature uses Lookup. When Lookup shows another entry, the click goes to the new entry, and
-Back returns. While the same entry has an edit form with changes, `Add to Log` is blocked, so that Splat never
+Back returns. While a field draft for this entry needs review, `Add to Log` is blocked, so that Splat never
 makes its own "changed on disk" warning.
 
 **Exact words.** `Add to Log`. Field's accessible name: `Log line for Captain Varra`. Placeholder: `What
@@ -1268,7 +1221,7 @@ happened?`. Result: `Added to Captain Varra’s Log.` `Undo Log line`.
 | State | What shows |
 |---|---|
 | The entry has no Log | The first line makes `## Log` as the last heading |
-| The entry's edit form has changes | Blocked: `Save or discard your edit to add a Log line.` |
+| The entry has a field draft for review | Blocked: `Save or discard your edit to add a Log line.` |
 | The entry belongs to a package | No action. Its Log would belong to every campaign that uses the package |
 | The file cannot be read | Blocked: `Splat cannot read NPCs/Captain Varra.md. Repair the file first.` |
 | The file changed on disk | Splat reads the file again and adds the line to what is there |
@@ -1289,12 +1242,12 @@ changes**, with no second copy in the session note.
 **Undo.** `Undo Log line` removes that one line, after a check that the file still holds it. It ends when the
 entry's text changes or Lookup shows another entry (section 4.1).
 
-**Keyboard.** Tab reaches `Add to Log` after `Edit`. Enter opens the field; Enter adds; Escape closes.
+**Keyboard.** Tab reaches `Add to Log`. Enter opens the field and Enter adds the line. Escape keeps unfinished input.
 
 **What stays with the DM.** The words, and whether a status changed.
 
 **Not built, and why.** A link from a fight's ended row to the entry (a new control on a plain screen). A Log
-for player characters. Editing a Log line in Splat (Edit and Obsidian do it).
+for player characters. Use the note body or Obsidian to edit an existing line.
 
 | Check | F6 |
 |---|---|
@@ -1700,7 +1653,7 @@ new, and one save is new; the table says which.
 | Path | Today | For a new act | After a restart | A failed save says |
 |---|---|---|---|---|
 | **Session note** | A plan act changes the draft (`insert_in_plan`, `src/sessions.rs:1071`); the save comes 2 seconds later (`SAVE_AFTER`, `:26`). `Draft::save` writes only when the file is as Splat last read it (`:1282`). `follow_disk` takes the file's text when Splat holds no unsaved words, on a poll each second (`:1423`) | **New in P1c: one function, `Draft::apply`.** It follows the disk, patches one fragment, saves now through `Draft::save`, and keeps the Undo. It reports a patch or a save that failed, checks that the note is still the one it read, and tells a missing file from an outside edit, before a feature says that its act is done. Every note act of this design calls it. Today's two plan acts (`add_to_plan`, `src/sessions/page.rs:3942`; the removal, `src/sessions/plan.rs:926`) keep today's behaviour under it, also with unsaved words and a changed file | The note holds what the act wrote. The DM removes it as any words | `Notes not saved`, as today. The fragment waits in the draft |
-| **World note** | A change reads the note, changes it and writes it with `write_note`, which writes only when the file still holds the text that was read (`src/world.rs:1033`) | The same call. An edit form with changes for the same entry blocks the act | The same | An error that names the file |
+| **World note** | A change reads the note, changes it and writes it with `write_note`, which writes only when the file still holds the text that was read (`src/world.rs:1033`) | The same call. A field draft awaiting review for the same entry blocks the act | The same | An error that names the file |
 | **`Timeline.md`** | `Book::save` writes the file atomically, checks for an outside change, and merges by event (`src/timeline.rs:924`, `:774`) | The act changes the lines of one event. Separate events merge with a quiet notice; the same event needs a choice, as today | The lines are in the file | `Timeline not saved`, as today |
 | **`Trackers.md`** | No code today | **Built in P9: the ledger's save** (`src/trackers/ledger.rs`). An act reads the file as it is on disk at the press, builds its entries from it, and writes with the shared atomic write and its outside-change check (`file_batch::apply`, which already served several files, so `Book` keeps its own). So nothing needs a merge: an outside edit stays. An act also reads the house rule notes in play at the press, and a definition that changed writes nothing | The entries, and so their Undo, are in the file | `Trackers.md was not saved: <reason>. Nothing was recorded.` on the result line. Nothing waits; the DM presses again (the lead's ruling after review round 2) |
 | **Run file** | The run saves after each step and has its own choices when the file changed | As today | The step and its Undo are in the file (F8) | The run's footer, as today |
@@ -1863,7 +1816,7 @@ the rule in this document is the text.
 | T17.5 | A spent recharge rolls in 1 and a use is spent in 1, on the row. A counted condition's name opens its rule |
 | T17.6 | Damage to a `Conc` row adds the save DC at the end of its second line, with no action, notice or new line. With a timed effect on the row, the DC takes only the room that is left |
 | T18.1 | A fight's loot reaches the note in 1, with its reference and one Undo, and the note shows the block. The row says `In notes`, also after the heading is renamed. The XP line follows F7's table, and no block that exists is changed. A made-up NPC at 0 HP gives an XP line that names the award that is not known; the next block still has an XP line, and the sum leaves that award out. A title that fills the row has the action as the last link of the opened row, at the same row height |
-| T18.2 | A line reaches an entry's Log in ≤ 4 from a done scene, stamped as a **Change** at that moment. The header's actions match the table of section 1.2 for titles of 13, 16 and 19 letters at cases B and D and on the World page, with and without a portrait, and every title keeps its width |
+| T18.2 | A line reaches an entry's Log in ≤ 4 from a done scene, stamped as a **Change** at that moment. The header's actions match section 1.2 for titles of 13, 16 and 19 letters at cases B and D and on the World page, with and without a portrait, and every title keeps its width |
 | T18.3 | `Carry over` shows only while the session has no event and no run. It adds the recap link, the plan lines (a paused fight has `Resume`) and the threads in 1, below the DM's words. A written recap is kept. After a copied draft became the embed, `Undo carry over` gives back the draft and both properties as they were |
 | T18.4 | A note the DM did not act on does not change. A new session with no carry-over is the template, and its first fight starts from the sheets |
 | T19.1 | Ctrl+T opens Trackers in Lookup, and Ctrl+T again shows what Lookup showed: an entry, a found note, or nothing. `Back` is as today |
@@ -1967,9 +1920,8 @@ Each is a limit that this design keeps and states, with its count.
   searched again after Lookup closed or showed an entry: 1 or 2 more (section 2.3, F3). `Back` is as today;
   P1c records these states in a test.
 - **The rewards block does not follow the fight** after it is written (F7).
-- **A reader's header at 960x640 with Lookup open** shows `Start fight` beside a title of up to about 11
-  letters (143 px, measured in P1a), and the `Add to Log` icon up to about 17 (219 px); art and `Edit`
-  together take about 72 px more. Section 1.2 counts the other routes.
+- **A reader's header at 960x640 with Lookup open** keeps its actions below the title when the
+  line is too short to fit them (section 1.2).
 - **A row's effects share its second line with today's words.** At 1200x800 it holds one counted effect and
   a count, or two counted effects with short names. At 960x640 with Lookup open it holds one long reminder,
   or one counted effect, and a count. The hover, **Conditions** and the notice line hold the whole words

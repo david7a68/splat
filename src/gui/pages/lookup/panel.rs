@@ -14,6 +14,16 @@ use gpui::{
 /// A result row's height (`RESULT_ROW`): its title line and its quiet match line.
 const RESULT_ROW: gpui::Pixels = gpui::px(40.0);
 
+const GENERATED: &str = "LookupGeneratedNpc";
+
+/// The same keyboard context controls the shortcut and the hint on the card.
+pub(crate) fn generated_focused(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(GENERATED))
+}
+
 /// Where Lookup's view is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Host {
@@ -35,7 +45,14 @@ pub(crate) fn view(
     let c = colors();
     let lookup = &mut root.app.lookup;
     let query = lookup.refresh_matches();
-    let focus = lookup.take_focus_search();
+    // Opening the side panel can coincide with a grid dialog. Let the dialog
+    // keep the keys until it closes, then take the pending request.
+    let focus =
+        if root.app.page == crate::Page::Screen && root.pages.screen.mode.last().form().is_some() {
+            crate::lookup::SearchFocus::Keep
+        } else {
+            lookup.take_focus_search()
+        };
     // The title line: Lookup, Back while there is somewhere to go back to, the open action
     // with its words, and Close.
     // The icon buttons' density, so the title line keeps one height with or without Back, and
@@ -206,7 +223,13 @@ pub(crate) fn view(
     column = column.children(creation(root, window, cx));
     let lookup = &root.app.lookup;
     if lookup.generated_on_screen() {
-        return column.child(card(root, cx)).into_any_element();
+        return column
+            .child(
+                div()
+                    .key_context(GENERATED)
+                    .child(card(root, generated_focused(window), cx)),
+            )
+            .into_any_element();
     }
     column = column.child(kit::rule());
     if host == (Host::Tile { open_line: true })
@@ -675,8 +698,7 @@ fn result_keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     if new {
         // New matches: the keys start on the match they opened, so Down goes on to the next.
         root.pages.lookup.result_keys.reset();
-        let open = root.app.lookup.highlighted();
-        if open < count {
+        if let Some(open) = root.app.lookup.highlighted().filter(|&row| row < count) {
             keys.set_active(root, open);
         }
     }
@@ -781,7 +803,7 @@ fn creation(
 }
 
 /// The held NPC's card (`generator_card`, Lookup's form: a link to use your own names).
-fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let lookup = &root.app.lookup;
     let Some(npc) = lookup.generated() else {
         return div().into_any_element();
@@ -797,7 +819,11 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             kit::on_edit(cx, |root, words: &str| {
                 root.app.lookup.set_generated_name(words);
             }),
-            None,
+            Some(crate::gui::pages::world::on_key(cx, |root, _, _, _, _| {
+                root.app
+                    .lookup
+                    .save_generated(&mut root.app.world_page.creations);
+            })),
             |part| {
                 Box::new(kit::clicked(cx, move |root| {
                     root.app.lookup.reroll_generated(part);
@@ -861,11 +887,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     if let Some(path) = lookup.generated_path() {
         column = column.child(kit::secondary_text(format!("Will save {path}")));
     }
-    let save = if lookup.run_open {
-        Button::secondary("lookup-save-npc", "Save NPC")
-    } else {
-        Button::primary("lookup-save-npc", "Save NPC")
-    };
+    let save = Button::primary("lookup-save-npc", "Save NPC").key_when("Ctrl+S", shortcut);
     // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
     // (`kit::button::line`).
     column

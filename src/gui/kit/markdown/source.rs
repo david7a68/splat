@@ -401,19 +401,28 @@ impl Presses {
     pub fn cell_at(
         &self,
         position: Point<Pixels>,
-    ) -> Option<(splat_content_ui::note_editor::table::Cell, usize)> {
+    ) -> Option<(
+        splat_content_ui::note_editor::table::Cell,
+        usize,
+        Point<Pixels>,
+    )> {
         let editable = self.editable.borrow();
         let hit = editable
             .values()
             .flatten()
             .find(|hit| hit.visible.contains(&position))?;
-        let at = if hit.words.is_empty() {
-            0
+        let (at, caret) = if hit.words.is_empty() {
+            (hit.start, hit.layout.bounds().origin)
         } else {
             let (shown, left) = closest(&hit.layout, &hit.words, position);
-            hit.map.at(shown, left).map_or(0, |at| at.0)
+            (
+                hit.map.at(shown, left).unwrap_or(hit.start),
+                hit.layout
+                    .position_for_index(shown.0)
+                    .unwrap_or(hit.layout.bounds().origin),
+            )
         };
-        Some((hit.cell, at))
+        Some((hit.cell, at.0, caret))
     }
 }
 

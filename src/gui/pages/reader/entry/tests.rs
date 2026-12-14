@@ -247,7 +247,6 @@ fn creature_stat_block_and_its_dice() {
                 link: armed,
                 occurrence: None,
                 status: "Click a target. Escape stops.".into(),
-                reserve: String::new(),
                 actions: vec![("Stop", crate::rolls::ArmedAction::Stop)],
             }),
         );

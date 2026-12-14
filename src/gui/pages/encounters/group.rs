@@ -51,6 +51,7 @@ pub(super) fn render(
     let (content, add_width) = editor::widths(root, window, cx);
     let layout = Layout::new(content, add_width, window);
     let narrow = matches!(layout, Layout::Tabs(_));
+    root.pages.encounters.saves = Some(super::SaveForms::Group);
     let head = head(root, &view, layout, focus_name, cx);
     let repairs = {
         let ctx = root.ctx.clone();
@@ -128,12 +129,11 @@ fn head(
             page.group_head_act(ctx, active, campaigns.modules(), HeadAct::Back);
         }),
     );
-    let save =
-        super::common::save_button(&root.app.encounters, SaveTarget::Group, view.save_primary)
-            .blocked(view.save_blocked.clone())
-            .on_click(on_page(cx, |page, ctx, active, campaigns| {
-                page.group_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
-            }));
+    let save = super::common::save_button(root, SaveTarget::Group, view.save_primary)
+        .blocked(view.save_blocked.clone())
+        .on_click(on_page(cx, |page, ctx, active, campaigns| {
+            page.group_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
+        }));
     let name = kit::TextField::new(
         ElementId::Name(format!("group-name:{}", view.id).into()),
         view.name.clone(),

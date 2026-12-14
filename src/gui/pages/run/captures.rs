@@ -205,7 +205,7 @@ fn run_rolls() {
     shell.click_starting("Ember Burst");
     shell.click(ATTACKER);
     shell.click(TARGET);
-    assert_eq!(shell.read_run(|run| run.save_targets().len()), 2);
+    assert_eq!(shell.read_run(|run| run.targets().len()), 2);
     let wolf = shell.expect_unclipped("Selected: Cinder Wolf 1");
     let caster = shell
         .text_bounds(|words| words == "Action by Ember Cultist")
@@ -222,16 +222,18 @@ fn run_rolls() {
         )
     });
     shell.click("Roll damage");
-    assert!(shell.has_text(|words| words.contains("Enter applies full damage")));
     let damage = shell.read_run(|run| {
         assert_eq!(run.save_on_row(target), Some(("DEX".into(), 15)));
-        assert!(run.halved.is_empty());
+        assert_eq!(run.halved, [target].into(), "the save marked half");
         run.amount.parse::<i64>().unwrap()
     });
+    shell.click("Half damage for Cinder Wolf 2");
+    assert!(shell.has_text(|words| words.contains("Enter applies full damage")));
+    assert!(shell.read_run(|run| run.halved.is_empty()));
     shell.capture("run-rolls__07b-save-full__1200x800");
     shell.click("Half for those at or above DC");
     assert_eq!(shell.read_run(|run| run.halved.clone()), [target].into());
-    assert!(shell.has_text(|words| words.contains("half damage to marked targets")));
+    assert!(shell.has_text(|words| words.contains("the damage shown for each target")));
     shell.capture("run-rolls__07c-save-half__1200x800");
     shell.press("enter");
     let after = shell.read_run(|run| {
@@ -472,6 +474,107 @@ fn run_rolls() {
     assert!(shell.lookup_open() && shell.read_run(|run| run.armed.is_none()));
 }
 
+/// A save on one player by keyboard. Only the listed participant changes, including
+/// after overriding the share by hand and after Undo restores the preview.
+#[test]
+fn save_damage_keyboard_targets() {
+    let mut shell = Shell::new("run-save-keyboard", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    let hp = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            run.state
+                .participants
+                .iter()
+                .map(|p| (p.hp(), p.temporary_hp))
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = hp(&mut shell);
+    let target = index(&mut shell, "Sable Harrowgate");
+    shell.click(CASTER);
+    shell.press("ctrl-2 ctrl-up space");
+    assert_eq!(shell.read_run(Run::targets), [target]);
+    shell.click("Roll damage");
+    let full = shell.read_run(|run| run.amount.parse::<i64>().unwrap());
+    assert_eq!(
+        shell.read_run(|run| run.row_badge(target)),
+        Some(format!("{full} damage"))
+    );
+    shell.press("h");
+    let half = full / 2;
+    let shown = format!("{half} damage (half)");
+    assert_eq!(
+        shell.read_run(|run| run.row_badge(target)).as_ref(),
+        Some(&shown)
+    );
+    assert_eq!(hp(&mut shell), before);
+    shell.press("enter");
+    let mut after = before.clone();
+    let absorbed = after[target].1.min(half);
+    after[target].1 -= absorbed;
+    after[target].0 = after[target].0.map(|hp| hp - (half - absorbed));
+    assert_eq!(hp(&mut shell), after);
+    shell.click("id:run-undo");
+    assert_eq!(hp(&mut shell), before);
+    assert_eq!(shell.read_run(Run::targets), [target]);
+    assert_eq!(shell.read_run(|run| run.row_badge(target)), Some(shown));
+}
+
+/// The controls below an armed save stay under the pointer as the hint and roll change.
+#[test]
+fn save_damage_layout() {
+    let views = crate::gui::harness::layout(
+        "run-save-damage",
+        Seed::Campaign,
+        |shell| {
+            open_saved(shell, RUN);
+            shell.click(CASTER);
+            shell.press("ctrl-2");
+            on_run(shell, |run| {
+                run.state.random = splat::execution::dice::Random::controlled([9, 10, 3, 4])
+            });
+            shell.click(ATTACKER);
+            shell.click(TARGET);
+            let controls = |shell: &mut Shell, roll: &str| {
+                [
+                    roll,
+                    "Half for those at or above DC",
+                    "Stop",
+                    "Apply",
+                    "Heal",
+                    "Replace temporary HP",
+                ]
+                .map(|name| shell.expect_unclipped(name))
+            };
+            let before = controls(shell, "Roll damage");
+            shell.click("Roll damage");
+            assert_eq!(controls(shell, "Reroll damage"), before);
+            shell.click("Half damage for Cinder Wolf 2");
+            assert_eq!(controls(shell, "Reroll damage"), before);
+            shell.click("Half for those at or above DC");
+            assert_eq!(controls(shell, "Reroll damage"), before);
+        },
+        |shell| {
+            shell.expect_unclipped("Apply");
+            shell.expect_unclipped("Half damage for Cinder Wolf 2");
+            shell.expect_unclipped("Cinder Wolf 2 · Saved · 3 damage (half)");
+            shell.expect_unclipped("Cinder Wolf 1 · Failed · 7 damage");
+            (
+                shell.expect_unclipped(TARGET).size.width,
+                shell.expect_unclipped("Roll dice").top() - shell.expect_unclipped("Stop").bottom(),
+            )
+        },
+    );
+    assert!(
+        views.desktop.0 > views.compact.0 && views.full_4k.0 >= views.desktop.0,
+        "more width for results and conditions: {views:?}"
+    );
+    assert!(
+        views.narrow.1 > views.minimum.1 && views.tall.1 > views.desktop.1,
+        "taller windows show more of the caster’s card below the controls: {views:?}"
+    );
+}
+
 fn reader_drags(shell: &mut Shell) {
     use crate::gui::harness::MouseInput::{Down, Move, Up};
     use gpui::MouseButton::{Left, Right};
@@ -587,6 +690,107 @@ fn every_sync_state(shell: &mut Shell) {
     assert!(states >= 5, "every linked row has a sync state: {states}");
 }
 
+/// The same five linked participants in setup, play and results. The control
+/// belongs to the fight even while one sheet has a conflict.
+#[test]
+fn party_sync_layout() {
+    for name in [
+        "run-sync-setup",
+        "run-sync-correct",
+        "run-sync-ended",
+        "run-sync-no-reply",
+    ] {
+        let views = crate::gui::harness::layout(
+            name,
+            Seed::Campaign,
+            |shell| {
+                if name == "run-sync-setup" {
+                    start(shell, SHRINE);
+                    shell.update_app(|app| {
+                        app.settings.simulate(crate::settings::Account::Connected);
+                        app.encounters.run_mut().unwrap().keep_party_synced();
+                        for (who, state) in SYNC_STATES {
+                            app.encounters.simulate_sync_state(who, state);
+                        }
+                    });
+                } else {
+                    every_sync_state(shell);
+                    if name == "run-sync-no-reply" {
+                        on_run(shell, |run| {
+                            let who = index_in(run, "Iselle Marrowind");
+                            run.syncs.retain(|i, _| *i == who);
+                            let sync = run.syncs.get_mut(&who).unwrap();
+                            sync.open_rest(true);
+                            sync.take_rest().unwrap();
+                        });
+                    }
+                    if matches!(name, "run-sync-ended" | "run-sync-no-reply") {
+                        shell.click_through(&[
+                            "Run options",
+                            "End encounter…",
+                            "id:run-end-confirm",
+                        ]);
+                        if name == "run-sync-no-reply" {
+                            on_run(shell, |run| {
+                                let who = index_in(run, "Iselle Marrowind");
+                                run.syncs.get_mut(&who).unwrap().simulate_lost_action();
+                            });
+                        }
+                    } else {
+                        shell.click_through(&["Iselle Marrowind", "Correct"]);
+                        // Reveal the sheet values below Check now. Scrolling to
+                        // the button alone can leave its lower half out of view.
+                        shell.scroll_into_view("Increase Temporary HP");
+                    }
+                }
+            },
+            |shell| {
+                if name == "run-sync-no-reply" {
+                    assert!(
+                        shell.has_text(|t| t.contains("No reply about the rest")),
+                        "the failed rest stays visible after End"
+                    );
+                    shell.expect_no_target("Stop sync", "the request has finished");
+                    assert_eq!(shell.read_run(|run| run.close_block()), None);
+                    return shell.expect_unclipped("run-ended-panel-body").size;
+                }
+                shell.expect_unclipped("Stop sync");
+                assert_eq!(kit::probe::find_all("Stop sync").len(), 1);
+                for (who, _) in SYNC_STATES {
+                    shell.expect_no_target(
+                        &format!("Stop sync for {who}"),
+                        "one choice for this fight",
+                    );
+                }
+                if name == "run-sync-correct" {
+                    shell.expect_no_target(
+                        "Sync this sheet with D&D Beyond",
+                        "no individual opt-in",
+                    );
+                    shell.expect_unclipped("Check now");
+                } else {
+                    shell.expect_unclipped("Use D&D Beyond values");
+                }
+                if name == "run-sync-ended" {
+                    shell.expect_unclipped("run-ended-panel-body").size
+                } else {
+                    let id =
+                        shell.read_run(|run| super::panel::body_id(run, run.panel, run.selected));
+                    shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size)
+                }
+            },
+        );
+        assert!(
+            views.narrow.height > views.minimum.height && views.tall.height > views.desktop.height,
+            "taller windows show more of the sync panel: {name} {views:?}"
+        );
+        assert!(
+            views.desktop.width >= views.compact.width && views.full_4k.width >= views.tall.width,
+            "the panel keeps its reading room as the roster grows: {name} {views:?}"
+        );
+    }
+}
+
 /// Scenario `run-sync-states`: each sync state on its row, a linked row with sync off, and the
 /// ended view with a conflict.
 #[test]
@@ -613,7 +817,7 @@ fn run_sync_states() {
     assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
     // The ended view keeps the sync's choices and a way to stop it, or the run cannot close.
     assert!(
-        shell.has_target("Stop sync for Iselle Marrowind"),
+        shell.has_target("Stop sync") && !shell.has_target("Stop sync for Iselle Marrowind"),
         "the ended view shows the unsettled sync: {:?}",
         kit::probe::names()
     );
@@ -622,12 +826,17 @@ fn run_sync_states() {
     // Keep Splat's value, stop the rest, and the ended run can close; Undo takes the end back, and
     // a new conflict shows on the strip of another page.
     shell.click("Keep Splat values and retry");
-    for (name, _) in SYNC_STATES {
-        let stop = format!("Stop sync for {name}");
-        if shell.has_target(&stop) {
-            shell.click(&stop);
-        }
-    }
+    shell.click("Stop sync");
+    shell.expect_unclipped("id:confirm-stop-sync");
+    assert!(
+        shell
+            .has_text(|text| text.contains("Kestrel Dunmoor") && text.contains("Iselle Marrowind"))
+    );
+    shell.capture("run-sync-states__06-stop-group__1200x800");
+    shell.click("id:confirm-stop-sync");
+    assert!(
+        shell.read_run(|run| !run.syncs.is_empty() && run.syncs.values().all(|sync| !sync.enabled))
+    );
     shell.click_starting("Undo: end encounter");
     assert_eq!(phase(&mut shell), Phase::Running, "Undo takes the end back");
     shell.update_app(|app| {
@@ -1425,7 +1634,7 @@ fn run_effects() {
     effects_on_its_turn(&mut shell);
     // The sync state notice stays whole on its line, clear of the roster: beside the
     // reminders it once gave way, wrapped and ran over the first row.
-    let alert = shell.expect_bounds("Sync off for the party", "the sync notice");
+    let alert = shell.expect_unclipped("Sync party");
     let roster_top = shell.read(|root| root.pages.run.roster_scroll.bounds().top());
     assert!(
         alert.bottom() <= roster_top,

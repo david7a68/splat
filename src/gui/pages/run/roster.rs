@@ -244,8 +244,8 @@ pub(super) enum Spare {
 #[derive(Default)]
 pub(super) struct PlanCache(Option<(u64, Plan)>);
 
-/// A target row's ½ mark while several rows are targets: a check, or `½` once the target
-/// saved. It acts on the mark only: the row under it must not also take the click, which would
+/// A target row's damage mark: a check for full, or `½` for half.
+/// It acts on the mark only: the row under it must not also take the click, which would
 /// select the row and clear every target and half. It takes the side mark's and the picture's
 /// slot in the row (`row`), never a place over the initiative.
 fn half_mark(
@@ -254,12 +254,12 @@ fn half_mark(
     selected: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    if !selected || run.also.is_empty() {
+    if !selected || !run.can_toggle_half(index) {
         return None;
     }
     let c = colors();
     let p = &run.state.participants[index];
-    let half = run.halved.contains(&index);
+    let half = run.takes_half(index);
     let key = p.key.clone();
     Some(
         kit::named_target(
@@ -288,7 +288,9 @@ fn half_mark(
                         cx.notify();
                     }),
                 )
-                .with_tooltip(if half {
+                .with_tooltip(if run.also.is_empty() && !half {
+                    "Press for half the roll, rounded down."
+                } else if half {
                     "Half damage, rounded down. Press for full damage."
                 } else {
                     "Full damage. Press for half damage, rounded down."
@@ -1467,7 +1469,7 @@ pub(super) fn row(
     let scale = plan.scale;
     let live = use_ == Use::Live;
     let current = turn == TurnMark::Current;
-    let selected = live && (run.selected == index || run.also.contains(&index));
+    let selected = live && run.is_target(index);
     let sync = run.row_sync_word(index);
     let narrow = plan.fit != Fit::Natural || scale.row <= theme::RUN_COMPACT.row;
     let text = if p.present {
@@ -1865,6 +1867,7 @@ pub(super) fn row(
     // The roll words: after the second line while they fit there, else on their own line.
     let detail = run.row_badge_detail(index);
     let badge = run.row_badge(index).map(|badge| {
+        let result = format!("{shown} · {badge}");
         let words = div()
             .ty(Type::Small)
             .text_color(c.accent)
@@ -1883,7 +1886,12 @@ pub(super) fn row(
                 detail,
             )
             .into_any_element(),
-            None => words.into_any_element(),
+            None => kit::named_target(
+                words.id(ElementId::Name(format!("run-row-roll-{}", p.key).into())),
+                gpui::Role::Label,
+                result,
+            )
+            .into_any_element(),
         };
         let own_line = layout.line.badge_below || !has_line;
         let top = if own_line && has_line {

@@ -376,11 +376,7 @@ impl CampaignContent {
             },
             repair,
             reload_blocked: self.repairs.iter().any(super::Repair::dirty),
-            primary: if self.run_open {
-                Primary::Elsewhere
-            } else {
-                Primary::Draft
-            },
+            primary: Primary::Draft,
         })
     }
 
@@ -876,7 +872,6 @@ impl CampaignContent {
     /// `open` says whose editor is open. While the editor is open, the message keeps the same
     /// words and the cause moves to the save row (round 25 FD1).
     pub fn repair_rows(&self, open: &dyn Fn(&str) -> bool) -> Vec<RepairRow> {
-        let owner = self.repair_owner(open);
         self.repairs
             .iter()
             .map(|repair| {
@@ -895,8 +890,7 @@ impl CampaignContent {
                 RepairRow {
                     path: repair.path.clone(),
                     words,
-                    state: open
-                        .then(|| Self::repair_state(repair, owner == Some(repair.path.as_str()))),
+                    state: open.then(|| Self::repair_state(repair)),
                     problem,
                     draft: repair.draft.as_str().to_owned(),
                     error_line: repair.error_line,
@@ -905,39 +899,9 @@ impl CampaignContent {
             .collect()
     }
 
-    /// The repair whose Save is the one primary on the screen: the active repair's, else the
-    /// last open one with changes Save would write. None while an open run owns `Next turn`.
-    fn repair_owner(&self, open: &dyn Fn(&str) -> bool) -> Option<&str> {
-        if self.run_open {
-            return None;
-        }
-        let mut owner = None;
-        for repair in &self.repairs {
-            if open(&repair.path)
-                && repair.dirty()
-                && repair.refusal.is_none()
-                && repair.failure.is_none()
-            {
-                owner = Some(repair.path.as_str());
-                if owner == self.active_repair.as_deref() {
-                    break;
-                }
-            }
-        }
-        owner
-    }
-
-    fn repair_state(repair: &super::Repair, primary: bool) -> DraftState<'static> {
-        let mut state = DraftState::new(
-            DraftOrigin::Saved,
-            repair.dirty().into(),
-            if primary {
-                Primary::Draft
-            } else {
-                Primary::Elsewhere
-            },
-        )
-        .locks_campaign();
+    fn repair_state(repair: &super::Repair) -> DraftState<'static> {
+        let mut state = DraftState::new(DraftOrigin::Saved, repair.dirty().into(), Primary::Draft)
+            .locks_campaign();
         if let Some(found) = repair.diagnosis() {
             state = state.check(found.into_owned());
         }
@@ -947,16 +911,9 @@ impl CampaignContent {
         state
     }
 
-    /// The repair at `path` became the one the DM works in (an edit, or the editor took the
-    /// keyboard).
-    pub fn focus_repair(&mut self, path: &str) {
-        self.active_repair = Some(path.to_owned());
-    }
-
     /// The repair's draft changed in its editor: Save's check runs again, a failed Save no
     /// longer describes it, and its Discard result ends.
     pub fn repair_edited(&mut self, active: &Campaign, path: &str) {
-        self.active_repair = Some(path.to_owned());
         let checks = &mut self.repair_checks;
         if let Some(repair) = self.repairs.iter_mut().find(|repair| repair.path == path) {
             repair.draft_changed(active, checks);

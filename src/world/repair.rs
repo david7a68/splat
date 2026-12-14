@@ -492,12 +492,12 @@ mod tests {
     /// The repair as its pane shows it (`Repair::view` and its footer), in the one rule of a
     /// save row (`DraftState`): whether Save is primary, and the state word and the footer's
     /// words, one per line.
-    fn painted(repair: &mut Repair, campaign: &Campaign, run_open: bool) -> (bool, String) {
+    fn painted(repair: &mut Repair, campaign: &Campaign, other_owner: bool) -> (bool, String) {
         let view = repair.view(campaign);
         let mut state = DraftState::new(
             design::save_row::DraftOrigin::Saved,
             Changed::from(view.dirty),
-            if run_open {
+            if other_owner {
                 Primary::Elsewhere
             } else {
                 Primary::Draft
@@ -523,8 +523,8 @@ mod tests {
         )
     }
 
-    fn show_with(repair: &mut Repair, campaign: &Campaign, run_open: bool) -> bool {
-        painted(repair, campaign, run_open).0
+    fn show_with(repair: &mut Repair, campaign: &Campaign, other_owner: bool) -> bool {
+        painted(repair, campaign, other_owner).0
     }
 
     fn show(repair: &mut Repair, campaign: &Campaign) {
@@ -594,7 +594,7 @@ mod tests {
             uuid::Uuid::new_v4()
         );
         // Round 22 FD3: one weight for a save row. Save is primary while the draft has changes
-        // it can save, and secondary when unchanged, still invalid, or when a run owns Next turn.
+        // it can save, and secondary when unchanged, still invalid, or when another form owns the primary action.
         // Round 23 FF2: the state word. A changed draft that still cannot be read is Invalid,
         // as in Library; Unsaved means Save would write.
         // Round 24 FD2, AC3, SC2: an unchanged draft that Save refuses is Invalid too, with
@@ -659,7 +659,10 @@ mod tests {
         }
         assert_eq!(repair.draft.as_str(), other);
         let _ = repair.draft.replace(draft.clone());
-        assert!(!show_with(&mut repair, &campaign, true), "FD3-run-open");
+        assert!(
+            !show_with(&mut repair, &campaign, true),
+            "FD3-other-primary"
+        );
         assert_eq!(repair.draft.as_str(), draft);
         // Round 23 re-check: before Save the state comes from the draft's own checks, with no
         // disk read. A Save that fails on the disk shows Save's own reason and `Not saved` in

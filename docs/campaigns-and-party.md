@@ -87,11 +87,15 @@ Manage coins, move existing items and create custom items on D&D Beyond.
 ## Read or refresh character sheets
 
 1. Open **Party** and select a character.
-2. Choose **Overview**, **Actions**, **Spells**, **Equipment** or **Features**.
+2. Choose **Sync** to see when Splat last read the sheet, whether you can
+   edit it, and which changes need review. Select **Check now** to read
+   this sheet. The tab stays open when you select another character.
 3. Select **Refresh party** for the latest sheets. If signed out, select
    **Connect to refresh** or **Connect D&D Beyond**.
 
-Splat keeps local copies for offline use and encounter building. To learn
+**Combat sync** controls all linked sheets in this campaign. When it is off,
+checking a sheet or refreshing the party leaves it off. Each fight has its own
+sync setting. Splat keeps local copies for offline use and encounter building. To learn
 which changes can go back to the sheet, see
 [D&D Beyond combat sync](encounters-and-runs.md#dd-beyond-combat-sync).
 

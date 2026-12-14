@@ -1,15 +1,20 @@
-//! Create a note or edit its header in place. Enter submits the fields, Escape cancels.
+//! Create a note or edit its header in place. Enter submits the fields. Escape keeps the draft.
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::{Panel, gpui_facade::FormField};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
-    Window, actions, div,
+    Window, actions, div, prelude::FluentBuilder,
 };
 use theme::{FORM_WIDTH, L, M, S, Type};
 
-actions!(session_form, [CancelForm]);
+actions!(session_form, [LeaveForm]);
 
 const FORM: &str = "SessionForm";
+
+/// The date lives outside the title row. Both are one details form.
+pub(super) fn owns_save(root: &SplatRoot) -> bool {
+    root.app.sessions.gv_editing_details() && root.pages.save.form() == Some(FORM)
+}
 
 pub(crate) fn editing_field(window: &Window) -> bool {
     window
@@ -19,7 +24,7 @@ pub(crate) fn editing_field(window: &Window) -> bool {
 }
 
 pub(super) fn init(cx: &mut gpui::App) {
-    cx.bind_keys([KeyBinding::new("escape", CancelForm, Some(FORM))]);
+    cx.bind_keys([KeyBinding::new("escape", LeaveForm, Some(FORM))]);
 }
 
 fn input(
@@ -44,11 +49,18 @@ fn input(
         })
 }
 
-fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
+pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
+    let mut context = super::super::save::scope(FORM);
+    context.add(FORM);
     kit::v_flex()
-        .key_context(FORM)
-        .on_action(cx.listener(|root, _: &CancelForm, _, cx| {
-            root.app.sessions.gv_form_cancel();
+        .key_context(context)
+        .on_action(cx.listener(|root, _: &LeaveForm, _, cx| {
+            let sessions = &mut root.app.sessions;
+            if sessions.gv_templates_shown() {
+                sessions.leave_template_name();
+            } else {
+                sessions.leave_form();
+            }
             cx.notify();
         }))
 }
@@ -125,7 +137,10 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .flex_none()
         .gap(S)
         .child(
-            kit::Button::primary_when(form.primary, "session-create", word)
+            kit::Button::primary("session-create", word)
+                .when(form.editing.is_some(), |button| {
+                    button.key_when("Ctrl+S", owns_save(root))
+                })
                 .name(name)
                 .blocked(form.reason)
                 .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_create())),

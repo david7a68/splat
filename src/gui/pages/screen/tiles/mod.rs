@@ -136,7 +136,7 @@ fn trackers_footer<'f>(
     // A second tile offering that action must not move it above a refusal.
     if owns
         && !matches!(trackers.result_origin(), Some(view::AskedIn::Tile { .. }))
-        && let Some(line) = view::kept(frame, trackers, view::Room::Short)
+        && let Some(line) = view::kept(frame, trackers)
     {
         lines.kept(line.map(super::tile::TileAct::Tracker));
     }
@@ -210,8 +210,7 @@ pub(super) fn view(
             let top = tab.body.offset().y >= gpui::px(0.0);
             View::body(Body::Content(crate::gui::live_rolls::history(
                 &root.app.party.reader,
-                &mut tab.kind.rolls,
-                top,
+                (!room.arranging).then_some((&mut tab.kind.rolls, top)),
                 cx,
             )))
         }

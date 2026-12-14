@@ -422,6 +422,8 @@ pub struct PastRow {
     pub delete_blocked: Option<&'static str>,
     /// Start fight and Edit for its encounter, while it exists.
     pub template: Option<(String, Option<&'static str>)>,
+    /// Only a played encounter that has left Ready can return to it.
+    pub keep_ready: Option<Uuid>,
     pub read: Option<ReadRun>,
 }
 
@@ -471,22 +473,27 @@ impl Encounters {
         })
     }
 
-    pub fn save_target(&self) -> Option<SaveTarget> {
-        if self.creature_dirty() {
-            Some(SaveTarget::Creature)
-        } else if self.group_draft.is_some() {
-            Some(SaveTarget::Group)
-        } else {
-            self.draft.as_ref().map(|_| SaveTarget::Encounter)
-        }
-    }
-
-    pub fn save_by_key_now(&mut self, ctx: &StateContext, active: &Campaign, modules: &[Module]) {
-        match self.save_target() {
-            Some(SaveTarget::Creature) => self.save_creature(active, modules),
-            Some(SaveTarget::Group) => self.save_group_draft(ctx, active, modules),
-            Some(SaveTarget::Encounter) if self.encounter_dirty() && !self.save_refused => {
-                self.save_draft(ctx, active, modules)
+    /// The view supplies the visible target. Its own checks still apply at the press.
+    pub fn save_by_key_now(
+        &mut self,
+        ctx: &StateContext,
+        active: &Campaign,
+        modules: &[Module],
+        target: SaveTarget,
+    ) {
+        match target {
+            SaveTarget::Creature if self.creature_dirty() => {
+                self.creature_act(CreatureAct::Save, active, modules)
+            }
+            SaveTarget::Group if self.group_disk().is_none() => {
+                self.group_head_act(ctx, active, modules, HeadAct::Save);
+            }
+            SaveTarget::Encounter
+                if self.encounter_dirty()
+                    && !self.save_refused
+                    && self.encounter_disk().is_none() =>
+            {
+                self.editor_head_act(ctx, active, modules, HeadAct::Save);
             }
             _ => {}
         }
@@ -1014,6 +1021,10 @@ fn history_view(
                         label: run.label.clone(),
                         detail: until.note(list::history_detail(past, now)),
                         delete_blocked: here.then_some("Close this run before deleting its save."),
+                        keep_ready: past
+                            .template
+                            .filter(|template| !template.repeatable)
+                            .map(|template| template.id),
                         template: past.template.map(|template| {
                             let start = blocked.or(template.start_blocked());
                             (template.path.clone(), start)
@@ -1224,9 +1235,9 @@ impl RosterRow {
         row_count::is_party(&self.side)
     }
 
-    /// The row's title: `1. Wolf`, or `1. 3 × Wolf` for a count, as a group's summary writes one.
+    /// The Count control already shows the number. Only a missing row has no control.
     pub fn title(&self) -> String {
-        if self.count > 1 {
+        if self.count > 1 && self.missing.is_some() {
             format!("{}. {} × {}", self.index + 1, self.count, self.name)
         } else {
             format!("{}. {}", self.index + 1, self.name)
@@ -1289,6 +1300,7 @@ pub enum PartyButton {
 pub struct ResultRow {
     pub id: Uuid,
     pub party: bool,
+    pub can_repeat: bool,
     pub name: String,
     pub detail: String,
     pub hp_missing: bool,
@@ -1302,6 +1314,7 @@ impl ResultRow {
         Self {
             id: creature.id,
             party: creature.party,
+            can_repeat: creature.can_repeat(),
             name: creature.name.clone(),
             detail: creature.detail.clone(),
             hp_missing: creature.hp_missing,
@@ -1515,11 +1528,7 @@ impl Encounters {
         } else {
             design::memo::Changed::No
         };
-        let primary = if has_run {
-            design::save_row::Primary::Elsewhere
-        } else {
-            design::save_row::Primary::Draft
-        };
+        let primary = design::save_row::Primary::Draft;
         let mut state = design::DraftState::new(origin, changed, primary)
             .locks_campaign()
             .check_when_changed(found);
@@ -1665,13 +1674,18 @@ impl Encounters {
             .map(str::to_owned)
             .collect();
         let count = draft.setup.roster.len();
+        let copy_target = self
+            .creature
+            .as_ref()
+            .and_then(|editor| editor.copy.as_ref())
+            .map(|copy| copy.destination(draft));
         let rows = draft
             .setup
             .roster
             .iter()
             .enumerate()
             .map(|(i, slot)| {
-                roster_row(
+                let mut row = roster_row(
                     ctx,
                     (i, count),
                     slot,
@@ -1684,7 +1698,12 @@ impl Encounters {
                         .filter(|fault| fault.before == i)
                         .map(RosterFault::words)
                         .collect(),
-                )
+                );
+                if copy_target == Some(CopyTarget::Row(i)) {
+                    row.parts
+                        .insert(0, ("Copy goes here".to_owned(), colors().accent, false));
+                }
+                row
             })
             .collect();
         let (form, budgets) = match difficulty.as_deref() {
@@ -1732,7 +1751,12 @@ impl Encounters {
             }
         });
         Some(RosterView {
-            count,
+            count: draft
+                .setup
+                .roster
+                .iter()
+                .map(|slot| slot.count() as usize)
+                .sum(),
             difficulty: form,
             budgets,
             rows,
@@ -1942,26 +1966,56 @@ impl Encounters {
 
     /// A result's `Add`, Enter on the best match, or a drop: to `roster` (in an encounter, to
     /// the group the DM chose or the roster).
-    pub fn add_result(&mut self, roster: Roster, id: Uuid, party: bool) {
-        let Some(creature) = self
-            .snapshot
-            .as_ref()
-            .and_then(|read| read.creature_by_id(id))
-        else {
+    pub fn add_result(&mut self, roster: Roster, id: Uuid) {
+        self.add_finder_result(roster, id, false);
+    }
+
+    /// The finder menu's explicit alternative to increasing the count.
+    pub fn add_separate_row(&mut self, roster: Roster, id: Uuid) {
+        self.add_finder_result(roster, id, true);
+    }
+
+    fn add_finder_result(&mut self, roster: Roster, id: Uuid, separate: bool) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
             return;
+        };
+        let Some(creature) = snapshot.creature_by_id(id) else {
+            return;
+        };
+        let Some(to) = self.add_to(roster) else {
+            return;
+        };
+        // A menu may still be open after a new read or an edit to the roster.
+        if to.check(creature).is_err() || separate && !creature.can_repeat() {
+            return;
+        }
+        // A Lookup drop must not make another participant receive a copy in progress.
+        let copying_last = to.roster.is_some_and(|draft| {
+            self.creature
+                .as_ref()
+                .and_then(|form| form.copy.as_ref())
+                .is_some_and(|copy| {
+                    matches!(copy.destination(draft), CopyTarget::Row(at) if at + 1 == draft.setup.roster.len())
+                })
+        });
+        let party = creature.party;
+        let how = if separate || !creature.can_repeat() || copying_last {
+            AddAs::Separate
+        } else {
+            AddAs::More(Some(&snapshot.catalogue))
         };
         match roster {
             Roster::Encounter => {
                 let Some(draft) = self.draft.as_mut() else {
                     return;
                 };
-                draft.add_participant(id, &creature.name, party, creature.npc_stat);
+                draft.add_participant(id, &creature.name, party, creature.npc_stat, how);
             }
             Roster::Group => {
                 let Some(group) = self.group_draft.as_mut() else {
                     return;
                 };
-                group.add_result(id, &creature.name, creature.npc_stat);
+                group.add_result(id, &creature.name, creature.npc_stat, how);
             }
         }
         if !party && self.recent_creatures.first() != Some(&id) {
@@ -2005,7 +2059,7 @@ impl Encounters {
         roster: Roster,
         file: &splat_content_ui::lookup::EntryFile,
     ) -> bool {
-        let Ok((id, party)) = self.drop_choice(roster, file) else {
+        let Ok((id, _)) = self.drop_choice(roster, file) else {
             let refused = RefusedDrop {
                 file: file.clone(),
                 group: self.drop_group(roster),
@@ -2016,7 +2070,7 @@ impl Encounters {
             }
             return false;
         };
-        self.add_result(roster, id, party);
+        self.add_result(roster, id);
         true
     }
 
@@ -2066,7 +2120,7 @@ impl Encounters {
             && !first.in_roster
             && first.unavailable.is_none()
         {
-            self.add_result(roster, first.id, first.party);
+            self.add_result(roster, first.id);
         }
     }
 }

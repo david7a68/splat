@@ -46,7 +46,8 @@ fn session_notes_timeline_steps() {
     shell.update_and_notify(|root| root.app.sessions.simulate_job_finished());
     shell.click_through(&[
         "Scenes and events",
-        "Long rest",
+        "Rest",
+        "Record long rest",
         "id:plan-add-more-button",
         "Travel",
         "id:plan-add-more-button",
@@ -208,7 +209,7 @@ fn session_notes_timeline_steps() {
 fn add_to_keeps_the_live_session() {
     use crate::gui::pages::sessions::tests::{new_session, new_session_on_page};
 
-    const ADD_TO: &str = "New events and runs";
+    const ADD_TO: &str = "Next Timeline entry";
     for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
         let mut shell = Shell::sized("timeline-live", Seed::Campaign, width as f32, height as f32);
         new_session_on_page(&mut shell, "Harbor");
@@ -219,13 +220,14 @@ fn add_to_keeps_the_live_session() {
         shell.click_through(&["Play session", "id:nav-Timeline"]);
         first_day(&mut shell);
 
-        // A pick queued before the lock arrived must not redirect or end play.
+        // A manual entry can belong to an earlier session, even during a recording.
         let try_switch = |shell: &mut Shell| {
             for destination in [Some(other), None] {
-                shell.update_and_notify(|root| {
-                    root.app.timeline_page.new_events_to = Some(destination);
-                });
-                assert!(shell.read_app(|app| app.timeline_page.new_events_to.is_none()));
+                shell.update_and_notify(|root| root.app.sessions.send_next_event_to(destination));
+                assert_eq!(
+                    shell.update_app(|app| app.sessions.timeline_destination()),
+                    destination
+                );
                 assert_eq!(shell.read_app(|app| app.sessions.current()), Some(playing));
                 assert_eq!(
                     shell.update_app(|app| app.sessions.gv_explicit_play()),
@@ -235,18 +237,25 @@ fn add_to_keeps_the_live_session() {
         };
         shell.type_in(ADD_TO, "harbor");
         shell.expect_bounds(
-            "New events and runs choices",
+            "Next Timeline entry choices",
             "the picker opened before recording",
         );
         shell.update_and_notify(|root| {
             let app = &mut root.app;
             app.processing.simulate_input("table.mic");
-            app.sessions.gv_start_recording(&app.processing);
+            app.sessions.gv_ask_to_record();
+            let shown = app.sessions.record_request(&app.processing).unwrap();
+            app.sessions
+                .gv_start_recording(&app.processing, &shown, playing);
         });
-        assert!(shell.shows_text("Stop recording first."));
-        assert!(!shell.has_target("New events and runs choices"));
+        assert!(shell.read_app(|app| app.sessions.recording()));
+        shell.expect_unclipped("Next Timeline entry choices");
         shell.capture(&format!("timeline-live__01-recording__{width}x{height}"));
-        shell.press("escape");
+        shell.press("enter");
+        assert_eq!(
+            shell.update_app(|app| app.sessions.timeline_destination()),
+            Some(other)
+        );
         try_switch(&mut shell);
 
         // Filing an individual event and filtering the list remain independent of Add to.
@@ -272,13 +281,16 @@ fn add_to_keeps_the_live_session() {
                 .paused_run()
                 .expect("the campaign's paused fight");
             app.sessions.wants_saved_run = Some(paused.path.clone());
-            app.timeline_page.new_events_to = Some(Some(other));
+            app.sessions.send_next_event_to(Some(other));
         });
         assert_eq!(shell.page(), crate::Page::Run);
         assert_eq!(shell.read_app(|app| app.sessions.current()), Some(playing));
         shell.click_through(&["id:nav-Timeline", ADD_TO]);
-        assert!(shell.shows_text("Pause or close the fight first."));
-        assert!(!shell.has_target("New events and runs choices"));
+        shell.expect_unclipped("Next Timeline entry choices");
+        assert_eq!(
+            shell.update_app(|app| app.sessions.timeline_destination()),
+            Some(other)
+        );
         shell.capture(&format!("timeline-live__02-fight__{width}x{height}"));
         shell.press("escape");
         try_switch(&mut shell);
@@ -298,13 +310,35 @@ fn add_to_keeps_the_live_session() {
         shell.click("id:nav-Timeline");
         shell.type_in(ADD_TO, "harbor");
         shell.press("enter");
-        assert_eq!(shell.read_app(|app| app.sessions.current()), Some(other));
+        assert_eq!(shell.read_app(|app| app.sessions.current()), Some(playing));
+        assert_eq!(
+            shell.update_app(|app| app.sessions.timeline_destination()),
+            Some(other)
+        );
+        shell.click("Fight event");
+        let id = selected(&mut shell).unwrap();
+        assert_eq!(
+            events(&mut shell)
+                .iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .own_session(),
+            Some(other)
+        );
+        assert_eq!(
+            shell.update_app(|app| app.sessions.timeline_destination()),
+            Some(playing)
+        );
         assert_eq!(
             shell.update_app(|app| app.sessions.gv_explicit_play()),
-            None
+            Some(playing)
         );
         shell.click_through(&[ADD_TO, "No session"]);
-        assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+        assert_eq!(
+            shell.update_app(|app| app.sessions.timeline_destination()),
+            None
+        );
+        assert_eq!(shell.read_app(|app| app.sessions.current()), Some(playing));
     }
 
     // Without an explicit Play, renumbering a note during a fight must not
@@ -321,7 +355,14 @@ fn add_to_keeps_the_live_session() {
     });
     shell.click("id:nav-Timeline");
     let (run, turn) = shell.read_run(|run| (run.id(), run.current()));
-    crate::sessions::update_details(&harbor, &harbor.title, &harbor.date, 30).unwrap();
+    crate::sessions::update_details(
+        &harbor,
+        &harbor.title,
+        &harbor.date,
+        30,
+        &shell.campaign().name,
+    )
+    .unwrap();
     shell.update_and_notify(|root| root.app.sessions.refresh());
     assert_eq!(
         shell.read_app(|app| app.sessions.gv_notes()[0].id),
@@ -349,9 +390,22 @@ fn add_to_keeps_the_live_session() {
     if shell.has_target("Close now") {
         shell.click("Close now");
     }
+    assert_eq!(shell.read_app(|app| app.sessions.current()), Some(watch.id));
+
+    // The same sync gap between fights must keep the owner, too.
+    fs::rename(&watch.path, &aside).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+    shell.click("DM screen");
+    shell.expect_unclipped("End play");
+    shell.press("ctrl-j");
+    assert!(!shell.read_app(|app| app.sessions.gv_panel_takes_words()));
+    shell.press("escape");
+    fs::rename(&aside, &watch.path).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
     assert_eq!(
-        shell.read_app(|app| app.sessions.current()),
-        Some(harbor.id)
+        shell.update_app(|app| app.sessions.gv_played()),
+        Some(watch.id)
     );
 
     // Recording without Play: opening tomorrow's draft must not move tonight's
@@ -363,13 +417,13 @@ fn add_to_keeps_the_live_session() {
         if unassigned {
             shell.click_through(&["id:nav-Timeline", ADD_TO, "No session", "id:nav-Session"]);
         }
-        let destination = (!unassigned).then_some(tonight);
+        let destination = Some(tonight);
         shell.update_app(|app| app.processing.simulate_input("table.mic"));
         shell.click_through(&["Record", "Start recording"]);
         assert_eq!(shell.read_app(|app| app.sessions.current()), destination);
         assert_eq!(
             shell.update_app(|app| app.sessions.gv_explicit_play()),
-            None
+            destination
         );
         new_session(&mut shell, "Tomorrow");
         assert_ne!(shell.selected_session().unwrap(), tonight);
@@ -384,14 +438,17 @@ fn add_to_keeps_the_live_session() {
             shell.read_app(|app| app.sessions.gv_panel_takes_words()),
             destination.is_some()
         );
-        if !unassigned {
-            assert_eq!(shell.selected_session(), destination);
-        }
+        assert_eq!(shell.selected_session(), destination);
         shell.update_and_notify(|root| root.app.sessions.gv_stop_recording(&root.ctx));
         assert_eq!(
+            shell.update_app(|app| app.sessions.gv_played()),
+            destination,
+            "Stop recording keeps the session in play"
+        );
+        assert_eq!(
             shell.read_app(|app| app.sessions.chosen_session()),
-            unassigned.then_some(None),
-            "making tomorrow’s note must not persist an automatic destination"
+            None,
+            "the manual Timeline choice never replaces the live destination"
         );
     }
 }
@@ -448,7 +505,7 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
     let mut shell = Shell::new("timeline-conflict", Seed::Campaign);
     shell.click("Timeline");
     first_day(&mut shell);
-    shell.type_in("Add Long rest", "Rest at the mill");
+    shell.type_in("Record long rest", "Rest at the mill");
     shell.press("ctrl-s");
     let path = shell.read_app(|app| app.timeline.path().map(|p| p.to_path_buf()));
     let path = path.expect("a Timeline file");
@@ -522,7 +579,11 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
                 .timeline
                 .comparison
                 .as_ref()
-                .and_then(|kept| kept.texts.clone().ok())
+                .and_then(|kept| kept.texts.as_ref().ok())
+                .map(|shown| {
+                    let (draft, disk) = shown.texts();
+                    (draft.to_string(), disk.to_string())
+                })
         })
     };
     assert!(
@@ -532,14 +593,28 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
             }),
         "one change, in the shared comparison"
     );
-    // The file changes again: the comparison follows it.
+    // The outside edit lands just before the click. It must not become the
+    // baseline of the Overwrite the DM pressed on the previous comparison.
+    let at = shell
+        .expect_unclipped("Overwrite with my timeline")
+        .center();
     let now = fs::read_to_string(&path).unwrap();
-    fs::write(&path, now.replace("Rest by the river", "Rest by the ford")).unwrap();
-    shell.settle();
+    let ford = now.replace("Rest by the river", "Rest by the ford");
+    assert_ne!(now, ford);
+    fs::write(&path, &ford).unwrap();
+    shell.click_at(at);
+    assert_eq!(fs::read_to_string(&path).unwrap(), ford);
+    assert!(shell.read_app(|app| app.timeline.conflict()));
     assert!(
-        texts(&mut shell).is_some_and(|(_, disk)| disk.contains("Rest by the ford")),
+        texts(&mut shell).is_some_and(|(draft, disk)| {
+            draft.contains("Rest at the old mill") && disk.contains("Rest by the ford")
+        }),
         "the comparison reads the file again once it changed"
     );
+    let (approved, _) = texts(&mut shell).unwrap();
+    shell.click("Overwrite with my timeline");
+    assert_eq!(fs::read_to_string(&path).unwrap(), approved);
+    assert!(!shell.read_app(|app| app.timeline.unsaved()));
 }
 
 /// T11.2: an event added with the buttons opens with its Title taking the keyboard; its rest
@@ -548,16 +623,24 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
 #[test]
 fn add_name_rule_remove_and_save() {
     let mut shell = Shell::new("timeline-events", Seed::Campaign);
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Camp");
     shell.click("Timeline");
     assert_eq!(shell.page(), crate::Page::Timeline);
     shell.capture("timeline__01-empty__1200x800");
     first_day(&mut shell);
     let before = events(&mut shell).len();
-    shell.click("Add Long rest");
+    shell.click_through(&["Next Timeline entry", "No session"]);
+    shell.click("Record long rest");
     let now = events(&mut shell);
     assert_eq!(now.len(), before + 1);
     let rest = now.last().unwrap().clone();
     assert_eq!(rest.kind, Kind::LongRest);
+    assert!(!rest.restores && rest.own_session().is_none());
+    shell.expect_no_target(
+        "Count for starting HP",
+        "an unassigned rest cannot supply HP",
+    );
+    assert!(!shell.has_text(|line| line.contains("Everyone starts the next fight at full.")));
     assert_eq!(
         selected(&mut shell),
         Some(rest.id.clone()),
@@ -576,6 +659,8 @@ fn add_name_rule_remove_and_save() {
         })
     };
     assert_eq!(title(&mut shell).as_deref(), Some("Rest at the mill"));
+    shell.type_in("Session of this event", "Camp");
+    shell.press("enter");
 
     // The ruling and its Undo.
     let restores = |shell: &mut Shell| {
@@ -587,8 +672,10 @@ fn add_name_rule_remove_and_save() {
                 .is_some_and(|e| e.restores)
         })
     };
+    assert!(!restores(&mut shell), "assigning a session does not opt in");
+    shell.click("Count for starting HP");
     assert!(restores(&mut shell));
-    shell.click("Mark not at full");
+    shell.click("Ignore for starting HP");
     assert!(!restores(&mut shell));
     // Its result is the list's, in the list's footer; the keyboard is in the open event's
     // column, a scope of its own: Ctrl+Z there presses no Undo of the list (`kit::undo_key`).
@@ -772,13 +859,45 @@ fn add_name_rule_remove_and_save() {
     );
 }
 
+#[test]
+fn recording_a_rest_leaves_room_to_read_its_session() {
+    let views = crate::gui::harness::layout(
+        "timeline-record-rest",
+        Seed::Campaign,
+        |shell| {
+            crate::gui::pages::sessions::tests::new_session_on_page(shell, "Camp");
+            let session = shell.selected_session().unwrap();
+            shell.update_and_notify(|root| {
+                for _ in 0..80 {
+                    root.app.timeline.add(Kind::Travel, Some(session));
+                }
+                root.app.sessions.send_next_event_to(Some(session));
+            });
+            shell.click_through(&["id:nav-Timeline", "Record long rest"]);
+            shell.scroll_into_view("Count for starting HP");
+        },
+        |shell| {
+            shell.expect_unclipped("Record long rest");
+            shell.expect_unclipped("Count for starting HP");
+            let title = shell.expect_unclipped("Title");
+            let rows = shell.whole_rows("timeline-row-t-");
+            assert!(rows > 0);
+            (title.size.width, rows)
+        },
+    );
+    assert!(views.minimum.1 < views.narrow.1);
+    assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
+    assert!(views.narrow.0 < views.desktop.0);
+    assert!(views.full_4k.0 >= views.tall.0 && views.full_4k.1 >= views.tall.1);
+}
+
 /// The open event at the smallest window: two columns still fit beside the rail.
 #[test]
 fn an_open_event_at_the_smallest_window() {
     let mut shell = Shell::small("timeline-small", Seed::Campaign);
     shell.click("Timeline");
     first_day(&mut shell);
-    shell.click("Add Long rest");
+    shell.click("Record long rest");
     shell.capture("session-notes__18-timeline-event__960x640");
     // A row's menu at the narrowest window: under its row, inside the list's column.
     let open = shell
@@ -1091,7 +1210,7 @@ fn the_add_strip_shares_more_when_short() {
     shell.click("Timeline");
     shell.press("ctrl-k");
     assert!(shell.lookup_open(), "Lookup beside the page");
-    for kept in ["Add Fight event", "Add Long rest"] {
+    for kept in ["Add Fight event", "Record long rest"] {
         shell.expect_bounds(kept, &format!("{kept} stays on the line"));
     }
     shell.expect_no_target("Add Day", "Day goes to More");
@@ -1104,8 +1223,8 @@ fn the_add_strip_shares_more_when_short() {
     let now = events(&mut shell);
     assert_eq!(now.len(), before + 1);
     assert_eq!(now.last().unwrap().kind, Kind::Day, "More adds its kind");
-    let destination = shell.expect_unclipped("New events and runs");
-    let add = shell.expect_unclipped("Add Long rest");
+    let destination = shell.expect_unclipped("Next Timeline entry");
+    let add = shell.expect_unclipped("Record long rest");
     assert_eq!(destination.center().y, add.center().y, "one Add line");
     shell.capture("timeline-add-strip__02-day-beside-lookup__960x640");
     let back = shell.expect_unclipped("All events");
@@ -1192,7 +1311,7 @@ fn the_title_line_scrolls_with_the_form_when_room_is_short() {
         let mut shell = Shell::sized("timeline-short", Seed::Campaign, 1200.0, height);
         shell.click("Timeline");
         first_day(&mut shell);
-        shell.click("Add Long rest");
+        shell.click("Record long rest");
         let title = |shell: &mut Shell| shell.expect_bounds("Title", "the Title field").top();
         let before = title(&mut shell);
         shell.update_and_notify(|root| {
@@ -1646,7 +1765,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         ("Place this event after", "01-place-after"),
         ("Session of this event", "02-session-of-the-event"),
         ("Show one session", "03-show-one-session"),
-        ("New events and runs", "04-session-for-new-events"),
+        ("Next Timeline entry", "04-session-for-new-events"),
     ] {
         shell.click(name);
         shell.expect_bounds(&format!("{name} choices"), &format!("{name} opened"));

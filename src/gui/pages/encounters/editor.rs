@@ -135,7 +135,23 @@ pub(super) fn render(
     let add_width = search.width(content, cx);
     let layout = Layout::new(content, add_width, window);
     let narrow = matches!(layout, Layout::Tabs(_));
-    let head = head(root, &view, layout, focus_name, cx);
+    let side_visible = !narrow
+        || root.app.encounters.narrow_pane()
+            == splat_encounters_ui::encounters::model::NarrowPane::Add;
+    root.pages.encounters.saves = Some(
+        if side_visible
+            && !view.reading
+            && roster.is_some()
+            && add.is_some()
+            && creature.as_ref().is_some_and(|view| view.disk.is_none())
+        {
+            super::SaveForms::WithCreature
+        } else {
+            super::SaveForms::Encounter
+        },
+    );
+    let head = head(root, &view, layout, focus_name, cx)
+        .key_context(super::super::save::scope(super::ROSTER));
     let body: AnyElement = match (roster, add, view.reading) {
         (Some(roster), Some(add), false) => {
             super::common::scroll_owner(root, false, view.draft.as_u128());
@@ -151,7 +167,8 @@ pub(super) fn render(
             }
             let (loot, picker) = loot_block(root, key, &roster, !narrow && creature.is_none(), cx);
             let roster_column =
-                roster_column(root, &view, &roster, owned, (layout, loot), window, cx);
+                roster_column(root, &view, &roster, owned, (layout, loot), window, cx)
+                    .key_context(super::super::save::scope(super::ROSTER));
             let roster_pane = kit::Pane::new(("encounter-roster", view.draft.as_u128() as u64))
                 .flush()
                 .scroll(&roster_scroll)
@@ -439,23 +456,23 @@ fn head(
             page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Back);
         }),
     );
-    let save = super::common::save_button(
-        &root.app.encounters,
-        SaveTarget::Encounter,
-        view.save_primary,
-    )
-    .blocked(view.save_blocked.clone())
-    .on_click(on_page(cx, |page, ctx, active, campaigns| {
-        page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
-    }));
-    let start = kit::Button::primary_when(view.start_primary, "encounter-start", view.start_word)
-        .icon(icons::RUN)
-        .blocked(view.start_blocked.clone())
-        .hint(view.start_hint)
+    let save = super::common::save_button(root, SaveTarget::Encounter, view.save_primary)
+        .blocked(view.save_blocked.clone())
         .on_click(on_page(cx, |page, ctx, active, campaigns| {
-            let save = page.encounter_dirty();
-            page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Start { save });
+            page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
         }));
+    let start = kit::Button::primary_when(
+        view.start_primary && super::save_target(root) != Some(SaveTarget::Creature),
+        "encounter-start",
+        view.start_word,
+    )
+    .icon(icons::RUN)
+    .blocked(view.start_blocked.clone())
+    .hint(view.start_hint)
+    .on_click(on_page(cx, |page, ctx, active, campaigns| {
+        let save = page.encounter_dirty();
+        page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Start { save });
+    }));
     let mut actions = kit::wrapping_row().items_center().gap(S).child(save);
     if view.run_open {
         actions = actions.child(
@@ -605,7 +622,7 @@ fn roster_column(
     (layout, loot): (Layout, Div),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> impl IntoElement {
+) -> Div {
     let c = colors();
     let mut column = kit::v_flex().w_full();
     let party: Vec<_> = roster.rows.iter().filter(|row| row.party()).collect();
@@ -1797,9 +1814,7 @@ fn result_keys(add: &AddView) -> kit::Keys<SplatRoot> {
                 && !result.in_roster
                 && result.unavailable.is_none()
             {
-                root.app
-                    .encounters
-                    .add_result(roster, result.id, result.party);
+                root.app.encounters.add_result(roster, result.id);
                 cx.notify();
             }
         },
@@ -1810,7 +1825,7 @@ fn result_keys(add: &AddView) -> kit::Keys<SplatRoot> {
     )
 }
 
-/// A result's menu: Add, Open in Lookup, and Open in World for one that cannot be added.
+/// The result's menu also lets a DM prepare another row for different changes.
 fn result_commands(
     root: &mut SplatRoot,
     roster: Roster,
@@ -1823,16 +1838,25 @@ fn result_commands(
     else {
         return Vec::new();
     };
-    let (id, party) = (result.id, result.party);
+    let id = result.id;
     let mut commands = Vec::new();
     if !result.in_roster {
         commands.push(
             kit::RowCommand::menu("Add", move |root: &mut SplatRoot, _, cx| {
-                root.app.encounters.add_result(roster, id, party);
+                root.app.encounters.add_result(roster, id);
                 cx.notify();
             })
             .blocked(result.unavailable.clone()),
         );
+        if result.can_repeat {
+            commands.push(kit::RowCommand::menu(
+                "Add as a separate row",
+                move |root: &mut SplatRoot, _, cx| {
+                    root.app.encounters.add_separate_row(roster, id);
+                    cx.notify();
+                },
+            ));
+        }
     }
     commands.push(kit::RowCommand::keyed(
         kit::RowAction::Beside,
@@ -1947,7 +1971,7 @@ fn result_row(
             .density(Density::Read)
             .blocked(row.unavailable.clone())
             .on_click(kit::clicked(cx, move |root| {
-                root.app.encounters.add_result(roster, id, party);
+                root.app.encounters.add_result(roster, id);
             }));
         let add = div()
             .id(ElementId::Name(format!("xp:{id}").into()))

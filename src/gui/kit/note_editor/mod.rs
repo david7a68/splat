@@ -1,6 +1,6 @@
 //! The note editor draws one document. The Reader draws the blocks outside the selection.
 //! A text area draws the selected blocks (the seat) with their styles. The model maps edits
-//! back to the original Markdown. Ctrl+E shows Markdown in the input and, on the Session page, in every row.
+//! back to the original Markdown. Ctrl+E shows Markdown in every row of this editor.
 //!
 //! ```ignore
 //! kit::NoteEditor::new(("note", id), draft.snapshot())
@@ -69,7 +69,7 @@ mod moves;
 pub(crate) mod tests;
 pub use link_source::{
     Attached, BEST, LinkSource, Made, MadeFile, MadeKind, NewImage, NewNote, NoteKey, NoteLink,
-    NoteLinks,
+    NoteLinks, NpcAction, NpcCard,
 };
 use moves::NoteState;
 #[cfg(test)]
@@ -637,7 +637,7 @@ impl RenderOnce for NoteEditor {
                         && ups.read(cx).drops_at(event.position)
                     {
                         cx.stop_active_drag(window);
-                        moves::drop_held(&ups, window, cx);
+                        moves::drop_held(&ups, event.position, window, cx);
                         cx.stop_propagation();
                         return;
                     }
@@ -669,11 +669,11 @@ impl RenderOnce for NoteEditor {
             .size_0()
         });
         // Files from another program held in the window, and dropped on the note: they go in
-        // as images at the caret; an entry dragged from a list (Library, Lookup) goes in as its
+        // as images at the pointer; an entry dragged from a list (Library, Lookup) goes in as its
         // link at the same place (`moves::drop_held`). GPUI's own drop asks for the pointer's
         // hover, which it gives no element after a key until the mouse moves, and a drag from
-        // another program sends no mouse move; so the note keeps what is held and its bounds at
-        // each move of the drag (`hold_drop`), and a release inside it takes it (`watch`).
+        // another program sends no mouse move. Each note keeps what is held
+        // (`hold_drop`). The note under the release takes the drop (`watch`).
         let held = state.clone();
         let held_entry = state.clone();
         let content = div()
@@ -688,7 +688,6 @@ impl RenderOnce for NoteEditor {
                 move |event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
                     let drop = moves::HeldDrop {
                         what: moves::Dropped::Files(event.drag(cx).clone()),
-                        bounds: event.bounds,
                         at: event.event.position,
                     };
                     held.update(cx, |state, cx| state.hold_drop(drop, cx));
@@ -698,7 +697,6 @@ impl RenderOnce for NoteEditor {
                 move |event: &gpui::DragMoveEvent<super::drag::Entry>, _, cx| {
                     let drop = moves::HeldDrop {
                         what: moves::Dropped::Entry(event.drag(cx).clone()),
-                        bounds: event.bounds,
                         at: event.event.position,
                     };
                     held_entry.update(cx, |state, cx| state.hold_drop(drop, cx));
@@ -810,6 +808,8 @@ impl RenderOnce for NoteEditor {
 gpui::actions!(
     note_editor,
     [
+        /// Ctrl+E changes only the editor on the keyboard's path.
+        ToggleNoteSource,
         /// Ctrl+Shift+[ in a note: the section the caret is in folds under its heading.
         FoldSection,
         /// Ctrl+Shift+] in a note: the folded section of the heading at the caret opens.
@@ -864,7 +864,7 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
         action: NoteKeyAct::Source,
         chords: &[super::Chord::Ctrl("e")],
-        words: "Show or hide Markdown",
+        words: "Show or hide Markdown throughout this editor",
     },
     super::KeyRow {
         action: NoteKeyAct::Insert,
@@ -915,7 +915,7 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
             let action: Box<dyn Action> = match key {
                 // The note reads the arrow to choose the insertion direction.
                 NoteKeyAct::Insert => return Vec::new(),
-                NoteKeyAct::Source => Box::new(crate::gui::ToggleNoteSource),
+                NoteKeyAct::Source => Box::new(ToggleNoteSource),
                 NoteKeyAct::TableMenu => Box::new(TableMenu),
                 NoteKeyAct::Fold => Box::new(FoldSection),
                 NoteKeyAct::Open => Box::new(OpenSection),

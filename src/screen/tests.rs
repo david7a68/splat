@@ -254,7 +254,7 @@ fn a_place_stays_inside_the_columns() {
 /// as it was just before each written commit: the commit's target was as it was held, and the
 /// file after is that file with only the act made on its target. A drag drops when the grid
 /// shown changes, when its tile changed or went, when the grid's measures changed under it (a
-/// side panel opened), and on Escape, Done or a stacked grid; a move
+/// side panel opened), and on Escape, Done or leaving the grid; a move
 /// keeps the grabbed cell (any cell of the tile, modelled apart from the mode) under the
 /// pointer, a resize keeps its corner; a release whose span the grid can reach (`Grid::reach`),
 /// or whose move is free, is written. The steps aim at drags (a grab in Arrange, the pointer and
@@ -320,17 +320,71 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
     // Two layouts of the grid: a room as wide as the window, and narrower beside a panel.
     let gauges = [
         Gauge {
+            viewport: 1376.0,
             column: 100.0,
             row_height: 72.0,
             gap: 16.0,
         },
         Gauge {
+            viewport: 1136.0,
             column: 80.0,
             row_height: 72.0,
             gap: 16.0,
         },
     ];
-    for seed in 1..=60_u64 {
+    // Keep the pointer still as Fight moves out of the way, then back into Party's
+    // resize before the next frame can draw it.
+    {
+        let (dir, mut screen) = following();
+        let path = dir.path().join(FILE);
+        fs::write(&path, first).unwrap();
+        screen.read_file();
+        let mut mode = Mode::<()>::default();
+        let gauge = gauges[0];
+        let held = screen.hold(tile_key(&screen, "party")).unwrap();
+        mode.go(Move::Arrange, &screen);
+        mode.go(
+            Move::Grab {
+                held: Box::new(held),
+                resize: true,
+                cell: Cell { col: 3, row: 2 },
+                gauge,
+            },
+            &screen,
+        );
+        mode.go(
+            Move::Over {
+                cell: Cell { col: 7, row: 3 },
+                gauge,
+            },
+            &screen,
+        );
+        let span = |cols| Span { cols, rows: 4 };
+        let move_fight = |screen: &mut DmScreen, col| {
+            assert_eq!(
+                act(
+                    screen,
+                    |s| tile_key(s, "fight"),
+                    OnTile::Move { col, row: 0 }
+                ),
+                Ok(Committed::Written)
+            );
+        };
+        assert_eq!(mode.drag().unwrap().to().span(), span(4));
+        move_fight(&mut screen, 8);
+        mode.go(Move::Read, &screen);
+        assert_eq!(mode.drag().unwrap().to().span(), span(8));
+        move_fight(&mut screen, 6);
+        let Release { held, act } = mode.go(Move::Release { gauge }, &screen).unwrap();
+        assert_eq!(act, OnTile::Resize(span(6)));
+        assert_eq!(
+            checked(&mut screen, &path, held, act, 0),
+            Ok(Committed::Written)
+        );
+    }
+    // Keep the original walks, then exercise more occupied cells. A resize
+    // that stops exactly at its starting edge produces no release to count.
+    for seed in 1..=120_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let (dir, mut screen) = following();
         let path = dir.path().join(FILE);
@@ -499,18 +553,16 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         unread = false;
                     }
                 }
-                // The mode: Arrange, Done, a grid that stacks, a grab, the pointer over a cell,
+                // The mode: Arrange, Done, a change away from the grid, a grab, the pointer over a cell,
                 // Escape, a release.
                 8 => {
-                    // During a drag `Arrange` does nothing: Done or a stacked grid, then.
+                    // During a drag `Arrange` does nothing: Done or leaving the grid, then.
                     let to = match dice.roll(if grabbed.is_some() { 2 } else { 4 }) {
                         0 => Move::Done,
-                        1 => Move::Stacked,
-                        _ => Move::Arrange {
-                            stacked: dice.roll(4) == 0,
-                        },
+                        1 => Move::NotPlayed,
+                        _ => Move::Arrange,
                     };
-                    let ends = matches!(to, Move::Done | Move::Stacked);
+                    let ends = matches!(to, Move::Done | Move::NotPlayed);
                     if ends && grabbed.is_some() {
                         ended_with_a_drag += 1;
                     }
@@ -518,7 +570,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                     if ends {
                         assert!(
                             !mode.arranging(),
-                            "seed {seed}: Done and a stacked grid end Arrange, and its drag"
+                            "seed {seed}: Done and leaving the grid end Arrange, and its drag"
                         );
                         grabbed = None;
                     }
@@ -576,8 +628,8 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         remeasured += 1;
                         continue;
                     }
-                    // Half the time over a cell of another tile of the grid shown: a resize meets
-                    // a tile in its way there (`Grid::reach` stops it), a move meets taken cells.
+                    // Aim half the first walks and all the extra walks at a neighbour
+                    // when one exists. The reach must stop the resize before it.
                     let others: Vec<Place> = mode.drag().map_or_else(Vec::new, |drag| {
                         shown
                             .tiles()
@@ -586,7 +638,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                             .map(|(_, tile)| tile.place)
                             .collect()
                     });
-                    let cell = if !others.is_empty() && dice.roll(2) == 0 {
+                    let cell = if !others.is_empty() && (seed > 60 || dice.roll(2) == 0) {
                         let place = others[dice.roll(others.len() as u64) as usize];
                         let span = place.span();
                         Cell {
@@ -716,7 +768,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
     assert!(closed > 0, "the sequences close tabs");
     assert!(
         ended_with_a_drag > 4,
-        "Done and a stacked grid meet drags: {ended_with_a_drag}"
+        "Done and leaving the grid meet drags: {ended_with_a_drag}"
     );
     assert!(
         refused_changed > 10,
@@ -885,9 +937,10 @@ fn the_built_in_screen() {
         tiles,
         [
             ("party", 0, 0),
-            ("fights-and-groups", 4, 0),
+            ("current-scene", 4, 0),
             ("what-happened", 8, 0),
-            ("lookup", 0, 3)
+            ("fights-and-groups", 0, 3),
+            ("lookup", 4, 5)
         ],
         "the built-in kinds at their first free places"
     );
@@ -903,6 +956,7 @@ fn the_built_in_screen() {
         .into_iter()
         .map(|tile| match tile.tabs().as_slice() {
             [tab] if tab.kind() == &Kind::Party => "a party tile",
+            [tab] if tab.kind() == &Kind::CurrentScene => "a Current scene tile",
             [tab] if tab.kind() == &Kind::Encounters => "an encounter tile",
             [section, rolls] => {
                 assert_eq!(section.id().as_str(), "view");
@@ -956,10 +1010,9 @@ fn settings_come_from_one_place() {
     assert_eq!(kept.shown(campaign, &screen), 0);
 }
 
-/// The layout: 12 columns share the room with the gap between tiles; stacked, every tile is at
-/// the full width and its own height, in reading order.
+/// The grid keeps its columns beside a panel, with a minimum width for small tiles.
 #[test]
-fn tiles_lay_out_on_the_columns_or_stacked() {
+fn tiles_keep_their_columns_in_a_narrow_viewport() {
     let screen = three_tiles();
     let grid = &screen.grids()[0];
     // 12 columns of 50 and 11 gaps of 16.
@@ -970,7 +1023,7 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
             .map(|tile| (tile.id.clone(), tile.place))
             .collect::<Vec<_>>()
     };
-    let (laid, height) = lay(tiles(), width, 72.0, 16.0, false);
+    let (laid, height) = lay(tiles(), width, 72.0, 16.0);
     let party = laid.iter().find(|(id, _)| id.0 == "party").unwrap().1;
     assert_eq!(
         party,
@@ -985,21 +1038,14 @@ fn tiles_lay_out_on_the_columns_or_stacked() {
     assert_eq!(fight.x, 4.0 * 66.0);
     // The grid is as tall as its tallest tile: the section tile, 5 rows.
     assert_eq!(height, 5.0 * 72.0 + 4.0 * 16.0);
-    let (stacked, height) = lay(tiles(), 400.0, 72.0, 16.0, true);
-    assert_eq!(
-        stacked[0].1.width, 400.0,
-        "stacked tiles take the full width"
-    );
-    assert_eq!(stacked[1].1.y, party.height + 16.0);
-    let section = laid
-        .iter()
-        .find(|(id, _)| id.0 == "what-happened")
-        .unwrap()
-        .1;
-    assert_eq!(
-        height,
-        party.height + 16.0 + fight.height + 16.0 + section.height
-    );
+    let compact = lay(tiles(), 400.0, 72.0, 16.0);
+    assert_eq!(compact, lay(tiles(), MIN_GRID_WIDTH, 72.0, 16.0));
+    assert_eq!(compact.1, height);
+    let narrow = &compact.0;
+    assert_eq!(narrow[0].1.y, narrow[1].1.y);
+    assert!(narrow[1].1.x >= narrow[0].1.width + 16.0);
+    assert!(narrow[0].1.width < party.width);
+    assert!(narrow[2].1.x + narrow[2].1.width > 400.0);
     // The cells the page draws are not places: a cell under the last row a place may start on
     // is still a cell, and the index of taken cells answers for it.
     let mut deep = Grid::new(GridId("deep".into()), "Deep");
@@ -1363,33 +1409,29 @@ fn act<T: super::hold::Target>(
     screen.commit(held, act).map_err(|refused| refused.reason)
 }
 
-/// Each act holds and commits through the one write: each act's bytes reach the file; the
-/// newest act's Undo puts back the exact bytes from before it (no file before the first act);
-/// an older act's Undo ended at the next write, so pressing it changes nothing and a later act
-/// stays (A, an unrelated B, Undo of A); a refused act writes nothing and keeps the Undo it
-/// found.
+/// A later change to the same tile replaces its ticket. An unrelated change stays
+/// when Undo puts a tile back. A refused act writes nothing and keeps every ticket.
 #[test]
-fn every_write_goes_through_one_path_and_ends_the_older_undo() {
+fn each_tile_keeps_its_last_undo() {
+    const LAYOUT: &[u8] = br#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+        {"id":"party","col":0,"row":0,"cols":4,"rows":3,"tabs":[{"id":"a","kind":"party"}]},
+        {"id":"fight","col":4,"row":0,"cols":4,"rows":3,"tabs":[{"id":"b","kind":"run"}]}
+    ]}]}"#;
     let (dir, mut screen) = following();
     let path = dir.path().join(FILE);
     let disk = || fs::read(&path).ok();
     assert_eq!(disk(), None, "the built-in DM screen writes no file");
+    fs::write(&path, LAYOUT).unwrap();
+    screen.read_file();
     let mut tickets = Vec::new();
-    let mut befores = Vec::new();
-    // A: remove the encounter tile. B: move the party. C: add a grid.
+    // A: remove the fight. B: move the party. C: add a grid.
     for step in 0..3 {
-        befores.push(disk());
         let made = match step {
-            0 => act(
-                &mut screen,
-                |s| tile_key(s, "fights-and-groups"),
-                OnTile::Remove,
-            ),
+            0 => act(&mut screen, |s| tile_key(s, "fight"), OnTile::Remove),
             1 => act(
                 &mut screen,
                 |s| tile_key(s, "party"),
-                // Two columns right, where the encounter tile was (the Lookup tile is under the party).
-                OnTile::Move { col: 2, row: 0 },
+                OnTile::Move { col: 2, row: 3 },
             ),
             _ => act(
                 &mut screen,
@@ -1399,7 +1441,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
         };
         assert_eq!(made, Ok(Committed::Written));
         let (words, ticket) = footer_of(&screen);
-        assert_eq!(words.len(), 1, "one result line: {words:?}");
+        assert_eq!(words.len(), step + 1, "one line per change: {words:?}");
         tickets.push(ticket.expect("its Undo"));
         assert_eq!(
             read(&disk().unwrap()).unwrap(),
@@ -1408,9 +1450,12 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
         );
     }
     let (words, _) = footer_of(&screen);
-    assert_eq!(words, ["Added “Grid 2”."]);
-    // D: a new span for the party: a column wider, up to the section tile.
-    let held = disk();
+    assert_eq!(
+        words,
+        ["Added “Grid 2”.", "Moved “Party”.", "Removed “Fight”."]
+    );
+    // D: a new span for the party, replacing B alone.
+    let before_resize = disk();
     assert_eq!(
         act(
             &mut screen,
@@ -1419,8 +1464,7 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
         ),
         Ok(Committed::Written)
     );
-    assert_ne!(disk(), held);
-    befores.push(held);
+    assert_ne!(disk(), before_resize);
     tickets.push(footer_of(&screen).1.unwrap());
     // A refused act writes nothing.
     let held = disk();
@@ -1446,29 +1490,71 @@ fn every_write_goes_through_one_path_and_ends_the_older_undo() {
         footer_of(&screen).1.is_some(),
         "and keeps the Undo it found"
     );
-    // The older acts' Undos ended at the next write: their presses change nothing.
-    for ticket in tickets.drain(..3) {
-        assert_eq!(screen.undo(ticket), Undone::Gone);
-        assert_eq!(disk(), held, "an older act's Undo puts nothing back");
-    }
-    // The newest act's Undo puts back the exact bytes from before it.
-    assert_eq!(
-        screen.undo(tickets.pop().unwrap()),
-        Undone::PutBack(Shows::Nothing)
-    );
-    assert_eq!(disk(), befores[3], "the exact bytes from before the act");
-    assert!(
-        footer_of(&screen).0.is_empty(),
-        "an Undo is the end of its line"
-    );
-    // The first act's Undo takes the file away again.
-    let (dir2, mut fresh) = following();
+    assert_eq!(footer_of(&screen).0.len(), 3);
+    let [remove, moved, added, resize] = tickets.try_into().unwrap();
+    let restored = Undone::PutBack(Shows::Nothing);
+    assert_eq!(screen.undo(moved), Undone::Gone);
+    assert_eq!(disk(), held, "the replaced ticket cannot write");
+    assert_eq!(screen.undo(resize), restored);
+    assert_eq!(disk(), before_resize, "the exact bytes from before D");
+    assert_eq!(screen.undo(remove), restored);
+    assert_eq!(footer_of(&screen).0, ["Added “Grid 2”."]);
+    assert_eq!(screen.undo(added), restored);
+    let mut expected = read(LAYOUT).unwrap();
+    expected.grids_mut()[0]
+        .apply(Change::Place {
+            tile: TileId("party".into()),
+            to: Place::new(2, 3, Span { cols: 4, rows: 3 }).unwrap(),
+        })
+        .unwrap();
+    assert_eq!(read(&disk().unwrap()).unwrap(), expected, "B stays");
+    assert!(footer_of(&screen).0.is_empty(), "each Undo ends its line");
+
+    // A blocked Undo preserves the occupying tile and can be tried after its move is undone.
+    fs::write(&path, LAYOUT).unwrap();
+    screen.read_file();
+    act(&mut screen, |s| tile_key(s, "fight"), OnTile::Remove).unwrap();
+    let remove = footer_of(&screen).1.unwrap();
     act(
-        &mut fresh,
-        |s| tile_key(s, "fights-and-groups"),
-        OnTile::Remove,
+        &mut screen,
+        |s| tile_key(s, "party"),
+        OnTile::Move { col: 4, row: 0 },
     )
     .unwrap();
+    let moved = footer_of(&screen).1.unwrap();
+    let occupied = disk();
+    assert_eq!(screen.undo(remove), Undone::Blocked);
+    assert_eq!(disk(), occupied);
+    assert!(
+        footer_of(&screen)
+            .0
+            .iter()
+            .any(|line| line.contains("Another tile uses this space"))
+    );
+    assert_eq!(screen.undo(moved), restored);
+    assert_eq!(screen.undo(footer_of(&screen).1.unwrap()), restored);
+    assert_eq!(disk().as_deref(), Some(LAYOUT), "the hand-written file");
+
+    // Two tiles with the same title can be removed and restored in either order.
+    let twins = std::str::from_utf8(LAYOUT)
+        .unwrap()
+        .replace("\"run\"", "\"party\"");
+    fs::write(&path, &twins).unwrap();
+    screen.read_file();
+    act(&mut screen, |s| tile_key(s, "party"), OnTile::Remove).unwrap();
+    let left = footer_of(&screen).1.unwrap();
+    act(&mut screen, |s| tile_key(s, "fight"), OnTile::Remove).unwrap();
+    let (lines, right) = footer_of(&screen);
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("column 5") && lines[1].contains("column 1"));
+    assert_eq!(screen.undo(left), restored);
+    assert_eq!(screen.screen().unwrap().grids()[0].tiles()[0].id.0, "party");
+    assert_eq!(screen.undo(right.unwrap()), restored);
+    assert_eq!(disk().as_deref(), Some(twins.as_bytes()));
+
+    // The first act's Undo takes the file away again.
+    let (dir2, mut fresh) = following();
+    act(&mut fresh, |s| tile_key(s, "party"), OnTile::Remove).unwrap();
     let file = dir2.path().join(FILE);
     assert!(file.exists());
     let ticket = footer_of(&fresh).1.unwrap();

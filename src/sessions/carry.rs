@@ -1251,7 +1251,7 @@ impl Sessions {
         let comments = Commented::of(body);
         let mut items = Vec::new();
         let start = open.map_or(0, |note| {
-            body.len() - super::without_own_heading(body, note).len()
+            body.len() - super::without_own_heading(body, note, self.campaign_name()).len()
         });
         if start > 0 && start < body.len() {
             items.push(NotePreview {

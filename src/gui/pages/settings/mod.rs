@@ -73,11 +73,7 @@ pub(crate) fn save_key(root: &mut SplatRoot) {
         crate::SettingsTab::Account => {
             campaign_list::save_details_key(root);
         }
-        crate::SettingsTab::Recording => {
-            if root.app.processing.settings_state().can_save() {
-                root.app.processing.save_settings();
-            }
-        }
+        crate::SettingsTab::Recording => recording::save(root),
         crate::SettingsTab::Touchpad => {}
     }
 }
@@ -171,9 +167,8 @@ pub(crate) fn render_account(
     let dialog = archives::dialog(root, window, cx)
         .or_else(|| campaign_list::remove_dialog(root, window, cx));
     let wide = root.page_width(window, cx) >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2.0 + XL;
-    let has_run = root.app.encounters.has_run();
     let list = campaign_list::list(root, session, blocked, !wide, window, cx);
-    let account = account::render(root, wide || has_run, window, cx);
+    let account = account::render(root, wide, window, cx);
     // Keep the campaign fields under the same scroll id when the account moves below them.
     let campaigns = Pane::new("settings-campaigns")
         .flush()
@@ -211,13 +206,12 @@ pub(crate) fn render_account(
             .into_any_element()
     } else {
         let lines = campaign_lines(root, true, true, None, blocked);
-        let mut column = kit::v_flex().w_full();
-        if has_run {
-            column = column.child(account).child(kit::gap(L)).child(list);
-        } else {
-            column = column.child(kit::gap(L)).child(list).child(account);
-        }
-        column = column.child(about(root, cx));
+        let column = kit::v_flex()
+            .w_full()
+            .child(kit::gap(L))
+            .child(list)
+            .child(account)
+            .child(about(root, cx));
         let scope = kit::UndoScope::new("settings-narrow");
         let mut pane = campaigns.scope(&scope).child(column.max_w(LIST_MEASURE));
         for line in footer("settings-footer", &scope, lines, cx) {

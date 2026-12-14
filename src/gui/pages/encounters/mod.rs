@@ -8,7 +8,7 @@ use crate::gui::SplatRoot;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
 };
-use splat_encounters_ui::encounters::model::{PageShown, change_loot_key, dead_keys};
+use splat_encounters_ui::encounters::model::{PageShown, SaveTarget, change_loot_key, dead_keys};
 
 mod changes;
 mod common;
@@ -50,6 +50,8 @@ pub(super) fn unread_rows(
 /// This area's GPUI-only state, kept in `root.pages.encounters`.
 #[derive(Default)]
 pub struct State {
+    /// The editors that actually have Save buttons in this frame.
+    saves: Option<SaveForms>,
     /// The ledger's one visible section, below In progress.
     section: list::Section,
     ledger_room: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
@@ -107,6 +109,12 @@ pub struct State {
 }
 
 impl State {
+    /// A group can also be drawn in a session plan. Each render must choose
+    /// its editors anew, including when that plan is hidden.
+    pub(super) fn begin_frame(&mut self) {
+        self.saves = None;
+    }
+
     /// Restore the editor before its pending fields. The keys of an effect or a roll
     /// belong to the draft that drew it, including when that draft is still clean.
     pub(crate) fn recover(
@@ -159,13 +167,50 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     }
 }
 
-/// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): the open creature
-/// while it has changes, else the encounter or group (`Encounters::save_target`). The Session
-/// page's plan calls it for a group open there.
+enum SaveForms {
+    Group,
+    Encounter,
+    WithCreature,
+}
+
+const ROSTER: &str = "encounter";
+const CREATURE: &str = "creature";
+pub(super) const GROUP: &str = "group";
+
+/// Choose by the form on screen, including the tabbed layout. A dirty creature
+/// hidden by Roster has no Save button in the layout and cannot own the key.
+fn save_target(root: &SplatRoot) -> Option<SaveTarget> {
+    let focus = &root.pages.save;
+    if !focus.on_page() {
+        return None;
+    }
+    let page = &root.app.encounters;
+    match root.pages.encounters.saves.as_ref()? {
+        SaveForms::Group => {
+            if root.app.page == crate::Page::Sessions
+                && root.app.sessions.gv_form_open()
+                && focus.form() != Some(GROUP)
+            {
+                return None;
+            }
+            Some(SaveTarget::Group)
+        }
+        SaveForms::Encounter => {
+            focus.owner([(SaveTarget::Encounter, page.encounter_dirty(), ROSTER)])
+        }
+        SaveForms::WithCreature => focus.owner([
+            (SaveTarget::Encounter, page.encounter_dirty(), ROSTER),
+            (SaveTarget::Creature, page.creature_dirty(), CREATURE),
+        ]),
+    }
+}
+
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
-    common::with_page(root, |page, ctx, active, campaigns| {
-        page.save_by_key_now(ctx, active, campaigns.modules());
-    });
+    if let Some(target) = save_target(root) {
+        common::with_page(root, |page, ctx, active, campaigns| {
+            page.save_by_key_now(ctx, active, campaigns.modules(), target);
+        });
+    }
 }
 
 /// The group editor drawn in place of a session's plan while a group is assembled there
@@ -176,8 +221,10 @@ pub(crate) fn render_group_in_plan(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let mut context = super::save::scope(GROUP);
+    context.add("Encounters");
     div()
-        .key_context("Encounters")
+        .key_context(context)
         .size_full()
         .child(group::render(root, window, cx))
         .into_any_element()

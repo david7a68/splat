@@ -259,7 +259,7 @@ impl InvalidCause {
 pub enum Primary {
     /// This draft's Save, when it would write.
     Draft,
-    /// Something else: an open run's `Next turn`, or another draft that was edited last.
+    /// Another action on the same page, such as the last draft edited.
     Elsewhere,
 }
 
@@ -916,7 +916,7 @@ mod tests {
                 None,
                 true,
             ),
-            // R22, R23: an open run's Next turn stays the only primary.
+            // The active draft takes priority over another changed draft.
             (
                 "run",
                 DraftState::new(DraftOrigin::Saved, Changed::Yes, Primary::Elsewhere),

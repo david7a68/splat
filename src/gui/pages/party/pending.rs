@@ -31,8 +31,8 @@ pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
         let mut actions = kit::wrapping_row().gap(S);
         if can_open {
             actions = actions.child(
-                kit::Button::secondary(id("open"), "Open Combat sync")
-                    .name(format!("Open Combat sync for {}", sheet.name))
+                kit::Button::secondary(id("open"), "Open Sync")
+                    .name(format!("Open Sync for {}", sheet.name))
                     .on_click(cx.listener(move |root, _, _, cx| {
                         if root.app.party.can_open(owner) {
                             super::open_member(root, owner.character.to_string(), cx);

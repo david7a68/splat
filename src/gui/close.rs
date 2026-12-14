@@ -139,7 +139,14 @@ pub fn prompt(
     };
     let loses = !background && !only_party && (!only_sync || sync_loss);
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
-    if !only_sync || conflict.is_none() || sync_loss {
+    if !only_sync
+        || conflict.is_none()
+        || sync_loss
+        || app
+            .encounters
+            .run()
+            .is_some_and(|run| run.syncs.values().any(|sync| sync.awaiting_action()))
+    {
         for (item, ..) in &items {
             dialog = dialog.child(kit::body_text(item.clone()));
         }

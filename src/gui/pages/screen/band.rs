@@ -19,7 +19,6 @@ pub(super) fn render(
     root: &mut SplatRoot,
     shown: &ShownGrid,
     grid_width: Pixels,
-    stacked: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -31,12 +30,21 @@ pub(super) fn render(
         .border_t(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline);
     if root.pages.screen.mode.last().arranging() {
-        let (left, right) = super::arrange::band(root, shown, grid_width, window, cx);
+        let (left, right, split) = super::arrange::band(root, shown, grid_width, window, cx);
         // The grid tabs' scope is the band only: a tile's own tabs keep Ctrl+Tab.
-        return kit::tabs::scope(band, "screen-grid-tabs")
-            .child(div().flex_1().min_w_0().child(left))
-            .child(right)
-            .into_any_element();
+        let band = kit::tabs::scope(band, "screen-grid-tabs");
+        return if split {
+            band.flex_col()
+                .items_start()
+                .gap_0()
+                .h(Density::Read.row() * 2.0)
+                .child(left)
+                .child(right)
+        } else {
+            band.child(div().flex_1().min_w_0().child(left))
+                .child(right)
+        }
+        .into_any_element();
     }
     let mut dots = kit::h_flex().flex_none();
     if shown.grids.len() > 1 && theme::MIN_TARGET * (shown.grids.len() as f32) < grid_width / 3.0 {
@@ -47,40 +55,91 @@ pub(super) fn render(
                 .push(cx.focus_handle().tab_stop(true));
         }
         for at in 0..shown.grids.len() {
-            dots = dots.child(dot(root, shown, at, grid_width, window, cx));
+            dots = dots.child(dot(
+                root,
+                shown,
+                at,
+                grid_width.max(px(screen::MIN_GRID_WIDTH)),
+                window,
+                cx,
+            ));
         }
     }
     let name = grid_name(shown, cx);
     let empty = shown.grid.tiles().is_empty();
+    let compact = grid_width < px(screen::MIN_GRID_WIDTH);
+    let grid = shown.grid_key();
+    let show_scene = !shown.grid.tiles().iter().any(|tile| {
+        super::selected_on(root, &shown.grid.id, tile)
+            .is_some_and(|selected| matches!(selected.tab().kind(), screen::Kind::CurrentScene))
+    });
+    let actions = kit::h_flex()
+        .gap(S)
+        .justify_end()
+        .when(compact, |end| end.flex_none())
+        .when(!compact, |end| end.flex_1().min_w_0())
+        .when(!compact && !root.app.encounters.has_run(), |end| {
+            end.children(crate::gui::live_rolls::latest(&root.app.party.reader, cx))
+        })
+        .when(show_scene, |end| {
+            end.child(
+                kit::Button::quiet("screen-show-scene", "Show scene")
+                    .density(Density::Read)
+                    .hint("Show Current scene in this grid")
+                    .on_click(cx.listener(move |root, _, window, cx| {
+                        reveal_scene(root, &grid, window, cx);
+                        cx.notify();
+                    })),
+            )
+        })
+        .when(!empty, |end| end.child(super::arrange::arrange_button(cx)));
     band.child(div().flex_1().min_w_0().child(name))
         .child(dots)
-        .child(
-            kit::h_flex()
-                .flex_1()
-                .min_w_0()
-                .justify_end()
-                .gap(S)
-                .when(!stacked && !root.app.encounters.has_run(), |end| {
-                    end.children(crate::gui::live_rolls::latest(&root.app.party.reader, cx))
-                })
-                // A blocked `Arrange` says why without a hover, whole: the end takes its width, and
-                // the dots give up the centre.
-                .when(stacked && !empty, |end| {
-                    end.flex_none()
-                        .child(div().min_w_0().child(kit::text::one_line(
-                            Type::Small,
-                            c.muted,
-                            super::arrange::stacked_reason(root, window, cx),
-                        )))
-                })
-                .when(!empty, |end| {
-                    end.child(div().flex_none().child(super::arrange::arrange_button(
-                        stacked.then(|| super::arrange::stacked_reason(root, window, cx)),
-                        cx,
-                    )))
-                }),
-        )
+        .when(compact && shown.grids.len() == 1, |band| {
+            band.child(kit::secondary_text("Alt+wheel pans"))
+        })
+        .child(actions)
         .into_any_element()
+}
+
+/// Select an existing reader, even when hidden behind another tab. Only an explicit
+/// request on a grid without a reader adds one. Recheck the grid at the press.
+fn reveal_scene(
+    root: &mut SplatRoot,
+    grid: &screen::GridKey,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if !super::tile::plays_on(root, window, cx, grid.grid()) {
+        return;
+    }
+    let Some(screen::View::Grid(shown)) = super::view(root) else {
+        return;
+    };
+    if shown.grid_key() != *grid {
+        return;
+    }
+    for (key, tile) in shown.tiles() {
+        if let Some(scene) = tile
+            .tabs()
+            .as_slice()
+            .iter()
+            .find(|tab| matches!(tab.kind(), screen::Kind::CurrentScene))
+        {
+            if super::tabs::choose(root, &key.tab_key(scene), window, cx) {
+                root.pages.screen.grid(grid.grid()).reveal = Some(tile.id.clone());
+            }
+            return;
+        }
+    }
+    if let Some(id) =
+        super::arrange::add_to_free_space(root, grid, Some(screen::Kind::CurrentScene))
+        && let Some(screen::View::Grid(now)) = super::view(root)
+        && let Some(key) = now.tile_key(&id)
+    {
+        let focus = root.pages.screen.tile(&key, cx).focus.clone();
+        window.focus(&focus, cx);
+    }
 }
 
 /// In Play, and when the grid tabs would wrap in Arrange.

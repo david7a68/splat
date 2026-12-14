@@ -8,7 +8,9 @@ use crate::gui::theme::{
     FORM_WIDTH, L, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, XL, XS, colors,
 };
 use crate::gui::{SplatRoot, icons};
-use crate::processing::settings::view::{KeyRemoval, Press, Prompt, Recorder, Setting};
+use crate::processing::settings::view::{
+    KeyRemoval, KeyReplacement, Press, Prompt, Recorder, ServiceCheck, Setting,
+};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
 /// The tab's own GPUI state.
@@ -16,10 +18,13 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div}
 pub struct State {
     /// `Transcript and summary instructions` is open.
     pub(crate) prompts_open: bool,
+    services_open: bool,
     dialog: Option<Dialog>,
 }
 
 enum Dialog {
+    Discard,
+    Replace(KeyReplacement),
     Remove(KeyRemoval),
     Compare {
         title: String,
@@ -35,17 +40,21 @@ pub(super) fn render(
     let lines = root.app.processing.footer_lines();
     let state = root.app.processing.settings_state();
     let save = kit::SaveRow::new(crate::SettingsForm::Recording, "Save settings", &state)
-        .key(true)
+        .key(root.pages.save.on_page())
         .on_save(cx.listener(|root, _, _, cx| {
-            root.app.processing.save_settings();
+            save(root);
             cx.notify();
         }))
         .on_discard(cx.listener(|root, _, _, cx| {
-            root.app.processing.discard_settings();
+            if root.app.processing.pasted_keys() {
+                root.pages.settings.recording.dialog = Some(Dialog::Discard);
+            } else {
+                root.app.processing.discard_settings();
+            }
             cx.notify();
         }));
     let privacy = kit::help(
-        "You choose when to record. Splat sends nothing until you select Process. Each API key has its own Save key.",
+        "Splat sends nothing until you select Process. Save settings includes any keys you paste.",
     );
     let header = kit::v_flex()
         .flex_none()
@@ -68,7 +77,8 @@ pub(super) fn render(
                 .child(pair(
                     service_section(root, KeySlot::Speech, window, cx),
                     service_section(root, KeySlot::Llm, window, cx),
-                )),
+                ))
+                .child(saved_services(root, cx)),
         );
     for line in kit::messages::lines(
         "recording-settings-footer",
@@ -86,6 +96,7 @@ pub(super) fn render(
                         });
             } else {
                 root.app.processing.footer_press(press);
+                show_replacement(root);
             }
             cx.notify();
         }),
@@ -109,6 +120,8 @@ fn dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let content = match root.pages.settings.recording.dialog.as_ref()? {
+        Dialog::Discard => discard_dialog(cx),
+        Dialog::Replace(replacement) => replace_dialog(replacement.clone(), cx),
         Dialog::Remove(removal) => remove_dialog(removal.clone(), cx),
         Dialog::Compare {
             title,
@@ -151,6 +164,140 @@ fn dialog(
     )
 }
 
+/// Ctrl+S and the button go through the same preflight. Repairing a missing
+/// settings file can ask for this confirmation too.
+pub(super) fn save(root: &mut SplatRoot) {
+    if root.pages.settings.recording.dialog.is_none() {
+        root.app.processing.save_settings();
+        show_replacement(root);
+    }
+}
+
+fn show_replacement(root: &mut SplatRoot) {
+    if let Some(keys) = root.app.processing.take_replacement() {
+        root.pages.settings.recording.dialog = Some(Dialog::Replace(keys));
+    }
+}
+
+fn discard_dialog(cx: &mut Context<SplatRoot>) -> kit::Dialog {
+    kit::Dialog::new("discard-processing-keys", "Discard these changes?")
+        .child(kit::body_text(
+            "You will need to paste the keys again. Saved keys stay on this computer.",
+        ))
+        .destructive(
+            Button::destructive("discard-keys-confirm", "Discard changes").on_click(kit::clicked(
+                cx,
+                |root| {
+                    if matches!(root.pages.settings.recording.dialog, Some(Dialog::Discard)) {
+                        close_dialog(root);
+                        root.app.processing.discard_settings();
+                    }
+                },
+            )),
+        )
+        .action(
+            Button::secondary("discard-keys-cancel", "Cancel")
+                .on_click(kit::clicked(cx, close_dialog)),
+        )
+}
+
+fn replace_dialog(replacement: KeyReplacement, cx: &mut Context<SplatRoot>) -> kit::Dialog {
+    let title = if replacement.keys.len() == 1 {
+        "Replace this key?"
+    } else {
+        "Replace these keys?"
+    };
+    let mut dialog = kit::Dialog::new("replace-processing-keys", title)
+        .child(kit::body_text("You cannot undo a replacement."));
+    for key in &replacement.keys {
+        dialog = dialog.child(kit::body_text(format!(
+            "{} · {}",
+            key.description, key.detail
+        )));
+    }
+    dialog.destructive(Button::destructive("replace-keys-confirm", "Replace and save")
+            .on_click(kit::clicked(cx, move |root| {
+                if matches!(&root.pages.settings.recording.dialog, Some(Dialog::Replace(pending)) if pending == &replacement) {
+                    close_dialog(root);
+                    root.app.processing.confirm_replacement(&replacement);
+                }
+            })))
+        .action(Button::secondary("replace-keys-cancel", "Cancel")
+            .on_click(kit::clicked(cx, close_dialog)))
+}
+
+/// Keep the list available even for a service that no longer has a field, such
+/// as a text service after switching to Codex. Only metadata crosses this boundary.
+fn saved_services(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
+    let open = root.pages.settings.recording.services_open;
+    let mut section = kit::QuietSection::new("saved-services", "Saved services")
+        .open(open)
+        .on_toggle(kit::on_edit(cx, |root, open: &bool| {
+            root.pages.settings.recording.services_open = *open;
+        }));
+    if !open {
+        return section;
+    }
+    let mut complete = true;
+    for (slot, name, retry) in [
+        (KeySlot::Speech, "Speech", "check-saved-speech"),
+        (KeySlot::Llm, "Transcript and summary", "check-saved-text"),
+    ] {
+        match root.app.processing.service_check(slot) {
+            ServiceCheck::Ready => continue,
+            ServiceCheck::Busy(words) => {
+                section = section.child(kit::secondary_text(format!("{name} · {words}")));
+            }
+            ServiceCheck::Unavailable(error) => {
+                section = section.child(
+                    Message::new(Tone::Error, format!("{name} · {error}"))
+                        .small()
+                        .action(
+                            Button::secondary(retry, "Check again")
+                                .name(format!("Check again: {name} saved services"))
+                                .on_click(kit::clicked(cx, move |root| {
+                                    root.app.processing.retry_key(slot)
+                                })),
+                        ),
+                );
+            }
+        }
+        complete = false;
+    }
+    let rows = root.app.processing.saved_services();
+    if rows.is_empty() && complete {
+        section = section.child(kit::help("No saved keys found."));
+    }
+    for (at, row) in rows.into_iter().enumerate() {
+        let mut detail = kit::v_flex()
+            .gap(XS)
+            .child(kit::body_text(row.description.clone()))
+            .child(kit::secondary_text(row.detail.clone()));
+        if let Some(error) = &row.error {
+            detail = detail.child(Message::new(Tone::Error, error.clone()).small());
+        }
+        if let Some(words) = row.pending {
+            detail = detail.child(kit::secondary_text(words));
+        }
+        let action = Button::quiet(
+            format!("saved-service-remove-{at}"),
+            if row.temporary {
+                "Remove temporary key"
+            } else {
+                "Remove key"
+            },
+        )
+        .name(format!("{}: Saved services", row.label))
+        .blocked(row.pending)
+        .line_start()
+        .on_click(kit::clicked(cx, move |root| {
+            root.pages.settings.recording.dialog = Some(Dialog::Remove(row.clone()));
+        }));
+        section = section.child(pair(detail, action).items_center().py(S));
+    }
+    section
+}
+
 fn remove_dialog(removal: KeyRemoval, cx: &mut Context<SplatRoot>) -> kit::Dialog {
     let detail = if removal.temporary {
         "Splat will forget the temporary key. An older saved key may become available again."
@@ -158,6 +305,7 @@ fn remove_dialog(removal: KeyRemoval, cx: &mut Context<SplatRoot>) -> kit::Dialo
         "Splat will remove this key from this computer. You will need to paste it again to use it."
     };
     kit::Dialog::new("remove-processing-key", format!("{}?", removal.label))
+            .child(kit::body_text(removal.detail.clone()))
             .child(kit::body_text(detail))
             .destructive(
                 Button::destructive("remove-key-confirm", "Remove key").on_click(kit::clicked(
@@ -165,7 +313,7 @@ fn remove_dialog(removal: KeyRemoval, cx: &mut Context<SplatRoot>) -> kit::Dialo
                     move |root| {
                         if matches!(&root.pages.settings.recording.dialog, Some(Dialog::Remove(pending)) if pending == &removal) {
                             close_dialog(root);
-                            root.app.processing.confirm_removal(&removal, &root.ctx);
+                            root.app.processing.confirm_removal(&removal);
                         }
                     },
                 )),
@@ -381,8 +529,8 @@ fn prompts(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
     prompts
 }
 
-/// An API key: its field and `Save key` on one line, the reason or the saved status under it,
-/// its faults, and `Remove … key` while one is saved or held.
+/// The masked key field shares the form's Save. A replacement is always
+/// distinguished from the service's current key.
 fn key_row(
     root: &mut SplatRoot,
     slot: KeySlot,
@@ -395,7 +543,6 @@ fn key_row(
     let focus = slot == KeySlot::Speech && root.app.processing.take_focus_speech_key();
     let key = root.app.processing.key_view(slot);
     let empty = key.typing.trim().is_empty();
-    let show_save = !empty || (!key.saved && !key.held) || !key.fits;
     let id = match slot {
         KeySlot::Speech => "speech_api_key",
         KeySlot::Llm => "llm_api_key",
@@ -415,25 +562,10 @@ fn key_row(
         .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
             root.app.processing.edit_key(slot, key.revision, words);
         }));
-    let mut line = kit::h_flex()
-        .gap(S)
-        .w_full()
-        .child(div().flex_1().min_w_0().child(field));
-    if show_save {
-        line = line.child(
-            Button::secondary(format!("{id}-save"), "Save key")
-                .name(format!("Save key: {label}"))
-                .blocked(key.blocked)
-                .on_click(kit::clicked(cx, move |root| {
-                    let SplatRoot { app, ctx, .. } = root;
-                    app.processing.save_key(slot, ctx);
-                })),
-        );
-    }
     let mut block = kit::v_flex()
         .gap(XS)
         .child(kit::secondary_text(caption))
-        .child(line);
+        .child(field);
     if key.not_kept.is_none() {
         if let Some(words) = key.pending {
             block = block.child(kit::status(&kit::Status::new(
@@ -441,15 +573,15 @@ fn key_row(
                 words,
                 c.connection.busy,
             )));
-        } else if let Some(reason) = key.blocked.filter(|_| show_save) {
-            block = block.child(kit::secondary_text(reason));
-        } else if !empty && key.saved && key.fits {
+        } else if !empty && key.fits {
             block = block.child(kit::status(&kit::Status::new(
                 icons::WARN,
                 "Replacement key not saved.",
                 c.result.warning,
             )));
-        } else if key.saved && key.fits {
+        } else if !empty {
+            block = block.child(kit::secondary_text("Save settings to keep this key."));
+        } else if key.saved {
             block = block.child(kit::status(&kit::Status::new(
                 icons::OK,
                 "Saved on this computer.",
@@ -470,7 +602,7 @@ fn key_row(
                 Button::secondary(format!("{id}-retry"), retry)
                     .name(format!("{retry}: {label}"))
                     .on_click(kit::clicked(cx, move |root| {
-                        root.app.processing.retry_key(slot, &root.ctx);
+                        root.app.processing.retry_key(slot);
                     })),
             );
         }

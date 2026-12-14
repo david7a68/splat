@@ -124,7 +124,7 @@ pub(super) fn render(
                         1..=i64::try_from(most).unwrap_or(1),
                     )
                     .grouped()
-                    .disabled(closed.is_some())
+                    .blocked(closed)
                     .on_change(kit::on_edit(cx, move |root, at: &i64| {
                         root.app
                             .encounters
@@ -140,7 +140,7 @@ pub(super) fn render(
                         1..=i64::try_from(highest).unwrap_or(1),
                     )
                     .grouped()
-                    .disabled(closed.is_some())
+                    .blocked(closed)
                     .on_change(kit::on_edit(cx, move |root, at: &i64| {
                         root.app
                             .encounters
@@ -205,7 +205,7 @@ pub(super) fn render(
             "Save run settings",
             &row.state,
         )
-        .key(true)
+        .key(root.pages.save.on_page())
         .discard_locked(closed.is_some())
         .on_save(cx.listener(move |root, _, _, cx| {
             root.app.encounters.save_run_settings(&save_active);

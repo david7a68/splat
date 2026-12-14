@@ -145,6 +145,11 @@ already forms a list of one, so existing files need no rewrite. The value
 `none` means an empty list. The list on the Result line takes precedence
 over an older comment below it.
 
+The `order` value in a Splat comment gives the order of fights and live long
+rests. When the DM counts a recorded long rest for starting HP, `hp_order`
+gives its place for that calculation only. It has no effect on **Continue
+fight**. Existing events keep their order and need no rewrite.
+
 ## Encounters and groups
 
 Saved encounters use a roster table. Encounter groups use a member table.

@@ -16,18 +16,8 @@ use gpui::{
 use std::cell::Cell;
 
 thread_local! {
-    /// The speed factor of the scroll being sent again, already at speed: the listener lets it
-    /// through, and `as_sent` takes the factor back out.
-    static RESENT: Cell<Option<f32>> = const { Cell::new(None) };
-}
-
-/// The distance of `event` as the device sent it, before the touchpad speed: for a control that
-/// counts the gesture itself (a stepper's wheel steps), not a scroll that moves content.
-pub(crate) fn as_sent(event: &ScrollEvent) -> ScrollDelta {
-    match (RESENT.get(), event.delta) {
-        (Some(factor), ScrollDelta::Pixels(delta)) => ScrollDelta::Pixels(delta * (1.0 / factor)),
-        (_, delta) => delta,
-    }
+    /// A scaled scroll is dispatched again once. Let that dispatch pass through.
+    static RESENT: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether `event` is a touchpad scroll that `speed` moves further (a scroll in pixels without
@@ -56,18 +46,12 @@ pub(super) fn listener(speed: TouchpadSpeed) -> impl IntoElement {
         |_, _, _| {},
         move |_, _, window, _| {
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture
-                    || RESENT.get().is_some()
-                    || !scales(event, speed)
-                {
+                if phase != DispatchPhase::Capture || RESENT.get() || !scales(event, speed) {
                     return;
                 }
                 cx.stop_propagation();
                 let scaled = faster(event, speed);
-                let factor = speed.factor();
-                window.defer(cx, move |window, cx: &mut App| {
-                    resend(scaled, factor, window, cx)
-                });
+                window.defer(cx, move |window, cx: &mut App| resend(scaled, window, cx));
             });
         },
     )
@@ -75,9 +59,9 @@ pub(super) fn listener(speed: TouchpadSpeed) -> impl IntoElement {
     .size_0()
 }
 
-/// Send `event` to the window as if the platform sent it, marked as already at speed `factor`.
-fn resend(event: ScrollEvent, factor: f32, window: &mut Window, cx: &mut App) {
-    RESENT.with(|resent| resent.set(Some(factor)));
+/// Send `event` to the window as if the platform sent it, marked as already scaled.
+fn resend(event: ScrollEvent, window: &mut Window, cx: &mut App) {
+    RESENT.set(true);
     window.dispatch_event(PlatformInput::Scroll(event), cx);
-    RESENT.with(|resent| resent.set(None));
+    RESENT.set(false);
 }

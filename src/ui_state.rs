@@ -46,8 +46,6 @@ impl Drop for InstanceLock {
 pub struct OpenRun {
     pub campaign: Uuid,
     pub path: PathBuf,
-    #[serde(default)]
-    pub synced: Vec<String>,
     /// The open run's ID and its destination (including an explicit No session).
     #[serde(default, deserialize_with = "or_none")]
     pub owner: Option<(Uuid, Option<Uuid>)>,
@@ -79,6 +77,9 @@ pub struct UiState {
     /// The DM showed or hid the party bar on the Session page.
     #[serde(default)]
     pub party_bar: Option<bool>,
+    /// The local campaigns where the DM stopped Combat sync on the Party page.
+    #[serde(default)]
+    pub party_sync_off: std::collections::BTreeSet<Uuid>,
     /// The DM opened the session list on the Session page.
     #[serde(default)]
     pub session_list_open: bool,
@@ -311,12 +312,12 @@ mod tests {
             open_run: Some(OpenRun {
                 campaign: Uuid::new_v4(),
                 path: "/tmp/run.json".into(),
-                synced: vec!["actor_hero_1".into()],
                 owner: Some((Uuid::new_v4(), Some(Uuid::new_v4()))),
             }),
             column_widths: BTreeMap::from([("navigation".to_owned(), 240.0)]),
             touchpad_speed: crate::touchpad::TouchpadSpeed::Twelve,
             party_bar: Some(false),
+            party_sync_off: [Uuid::new_v4()].into(),
             session_list_open: true,
             dm_screen: {
                 let mut kept = crate::screen::Kept::showing(

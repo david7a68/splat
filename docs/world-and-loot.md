@@ -8,7 +8,7 @@
 - Edit plain notes and typed entries in World or Lookup. Click a line or
   press Tab to edit the formatted words. For an empty note, select **Write**.
   Editing a plain note keeps its properties and adds no Splat fields.
-  Press Ctrl+E to edit the Markdown for the current block or selection and Ctrl+E again to return.
+  Press Ctrl+E to edit the Markdown throughout the note. Press Ctrl+E again to return.
   See how to [edit link labels and format text](sessions-and-timeline.md#edit-notes-and-templates).
   Splat saves the text
   2 seconds after you stop, when you press Ctrl+S and when you leave the note.
@@ -19,17 +19,22 @@
 - Use **Edit in Obsidian** to edit a file. Splat saves your text first, and it
   reads the changes when you return.
 - A read-only note is never changed: Splat keeps your words and says why.
-- For a typed entry, use **Edit** to change **Status**, **Stat block**, **In**
-  and **Part of**. **Save changes** offers **Undo changes**. Undo keeps the text
-  you typed.
+- Change a typed entry where you read it. Choose **Set place**, **Set home
+  base**, **Set stat block**, **Add to group** or **Set status** on an empty
+  row. For a link, select **Change** beside it. Choosing a result saves that
+  field. **Create location** or **Create faction** saves the link and makes
+  the new note. **Undo** reverses both changes.
+- Select a status to edit it. Press Enter or Ctrl+S in that field, or select
+  **Save status**. Escape closes an unchanged field and keeps unfinished
+  words. Your note text saves independently.
 - If the file changed on disk while you had unsaved words, compare your draft
   with the disk version. **Overwrite with my draft** saves your words and keeps
   the values on disk. It offers Undo. If the file changed again while you
   looked, Overwrite writes nothing and shows the new version.
   **Reload and lose my draft** uses the disk version. **Undo reload** brings
   back your draft. If its text still conflicts with the file, Splat asks you
-  to choose again before it saves. The edit form asks for your choice only
-  when a value changed on disk.
+  to choose again before it saves. If the saved status changed while you
+  edited it, Splat asks which value to keep.
   If **Part of** is invalid, fix its group links in Obsidian. You can still save
   other fields.
 
@@ -39,18 +44,22 @@ stay out of World. Unreadable notes appear under **Cannot be read**.
 
 ## Create an NPC or location
 
+- In World, open **New** and choose a kind of note. Escape puts your work
+  away. Choose the same kind again to resume it, including after a restart.
+  When Splat makes a note, you can type in its body immediately.
 - Select **New NPC** or **New location** in Lookup to use the search name.
   Splat saves the note in `NPCs/` or `Locations/`. To give a plain note a type,
-  select **Make world entry**.
+  use **Give this note a type**.
 - To start each new note of a type with your own headings, put a template
   named for the type, such as `NPC.md`, in the session folder's `Templates`.
   See [Templates](obsidian-file-layouts.md#templates).
 - Select **Generate NPC** to roll a name, look, manner and want. Select
   **Reroll** beside one part to roll only that part, or **Reroll all** to try
   again. **Undo reroll all** brings back the NPC from before. Type your own name in **Name** if you like. Check the path and select
-  **Save NPC** to write the note. If another note has the name, the card stays:
-  change the name and save again.
-- Use **Change** beside **Stat block** to give an NPC combat stats. An NPC
+  **Save NPC** to write the note. In the name field, Enter and Ctrl+S also
+  save the NPC. If another note has the name, the card stays.
+  Change the name and save again.
+- Use **Set stat block** to give an NPC combat stats. An NPC
   with a stat block can join the open fight through **Add to fight**. Splat
   uses the NPC's name and leaves the encounter template in place.
 
@@ -92,8 +101,9 @@ that journey. If a result links an encounter, you can add it to the plan.
    `implementation: splat:house_rules`, its trackers in a
    `splat:yaml path=splat_members` block. In **Campaign → Rules and runs**,
    enable the note under **House rules in play** and save.
-3. Press Ctrl+T to open **Trackers** beside any page. Press it again to return
-   to Lookup.
+3. Press Ctrl+T to open **Trackers**. Press it again to return to your
+   reference or close the panel if it was closed before. Splat remembers
+   your place in Trackers. Ctrl+K takes you to the Lookup search.
 
 Use the quick actions to change a tracker. To set a value directly, select the
 value, type the number and press Enter. A tracker with `per` has one line
@@ -107,7 +117,9 @@ are due, **Next** handles the oldest. **Dismiss all** clears the row. Splat
 pauses day notices if it cannot read the Timeline or if its file has changed
 during an unsaved edit.
 
-Tracker actions save to `Trackers.md`. Use **Undo** to reverse the latest action
+Tracker actions save to `Trackers.md`. Select **Add to Timeline** on the latest
+result in Trackers or on the DM screen to record it as a Major event.
+Use **Undo** to reverse the latest action
 in the session, even after restarting. To remove an older action, open the
 tracker's history in its house-rule note. If a later notice depends on the old
 action, remove the dependent entry first. If a save fails, resolve the error

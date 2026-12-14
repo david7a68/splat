@@ -48,14 +48,18 @@ pub(super) fn render(
     let parsed = Amount::read(&run.amount).ok();
     let act = |press| parsed.and_then(|amount| amount.act(press).ok().map(|(act, _)| act));
     let enter = act(Press::Enter);
-    let damage = kit::Button::secondary("run-damage", "Damage")
+    let save = run.save_caster().is_some();
+    let label = if save { "Apply" } else { "Damage" };
+    let damage = kit::Button::secondary("run-damage", label)
         .density(Density::Glance)
         .hint("Apply damage. Temporary HP absorbs it first.")
         .blocked(empty)
         .on_click(on_run(cx, move |run| run.use_amount(Press::Damage)));
-    let damage = damage.when(!narrow && enter == Some(Act::Damage), |button| {
-        button.key("Enter")
-    });
+    // Rolling damage fills Amount. Keep the adjacent actions still as Enter appears.
+    let damage = damage.when(
+        !narrow && (enter == Some(Act::Damage) || (save && enter.is_none())),
+        |button| button.key_when("Enter", enter == Some(Act::Damage)),
+    );
     let heal = kit::Button::secondary("run-heal", "Heal")
         .density(Density::Glance)
         .when(!narrow && enter == Some(Act::Heal), |button| {
@@ -114,7 +118,7 @@ pub(super) fn render(
             .gap(theme::S)
             .min_h(Density::Read.control())
             .child(
-                kit::Button::secondary("run-hit-offer", format!("If it hits: {damage}"))
+                kit::Button::secondary("run-hit-offer", format!("{damage} damage if it hits"))
                     .density(Density::Read)
                     .name(format!("If it hits: put {damage} damage in Amount"))
                     .hint("The total is below its AC. Put the damage in Amount if it hits.")
@@ -255,10 +259,10 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             } else {
                 run.dice.trim().to_owned()
             };
+            // Keep Enter in Dice for another roll, even if Amount still holds a number.
             if let Err(error) = run.roll_dice(&expression) {
                 run.error = Some(error);
             }
-            run.follow_with_keyboard();
         }
         cx.notify();
     };

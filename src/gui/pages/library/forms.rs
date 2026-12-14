@@ -342,13 +342,12 @@ fn package_form(
                     }),
                 ));
             }
-            let register =
-                kit::Button::primary_when(copy.register_primary, "library-register", "Register")
-                    .blocked(copy.register_blocked.clone())
-                    .on_click(kit::clicked(cx, |root| {
-                        let app = &mut root.app;
-                        app.library.register_copied_package(&mut app.campaigns);
-                    }));
+            let register = kit::Button::primary("library-register", "Register")
+                .blocked(copy.register_blocked.clone())
+                .on_click(kit::clicked(cx, |root| {
+                    let app = &mut root.app;
+                    app.library.register_copied_package(&mut app.campaigns);
+                }));
             form = form
                 .child(kit::secondary_text("New package name"))
                 .child(
@@ -399,16 +398,12 @@ fn package_form(
             );
     }
     if view.copy.as_ref().is_none_or(|copy| !copy.naming) {
-        let create = kit::Button::primary_when(
-            view.create_primary,
-            "library-create-package",
-            "Create package",
-        )
-        .blocked(view.creation.reason())
-        .on_click(kit::clicked(cx, |root| {
-            let app = &mut root.app;
-            app.library.create_package(&mut app.campaigns);
-        }));
+        let create = kit::Button::primary("library-create-package", "Create package")
+            .blocked(view.creation.reason())
+            .on_click(kit::clicked(cx, |root| {
+                let app = &mut root.app;
+                app.library.create_package(&mut app.campaigns);
+            }));
         form = form
             .child(kit::group_heading("New package", 0, false))
             .child(kit::field(

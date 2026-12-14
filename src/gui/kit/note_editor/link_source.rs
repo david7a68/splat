@@ -138,6 +138,30 @@ pub type Check = Rc<dyn Fn(&App) -> Result<(), String>>;
 /// A made note's Undo (`MadeFile::unmake`): `Err` is why it refused, in the DM's words.
 pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), String>>;
 
+/// All editors of one note share a card. Each roll, recovery or Undo
+/// starts a new draft, even if every word is the same as before.
+#[derive(Clone)]
+pub struct NpcCard {
+    pub(crate) id: uuid::Uuid,
+    pub(crate) draft: Rc<std::cell::RefCell<Generated>>,
+}
+
+impl NpcCard {
+    pub(crate) fn new(npc: Generated) -> Self {
+        Self {
+            id: crate::hermetic::new_uuid(),
+            draft: Rc::new(std::cell::RefCell::new(npc)),
+        }
+    }
+}
+
+pub enum NpcAction {
+    Rolled(NpcCard),
+    Saved(uuid::Uuid),
+    Discard(uuid::Uuid),
+    UndoDiscard(uuid::Uuid),
+}
+
 /// The campaign's notes and Timeline events as the link picker reads them. Each call reads the
 /// campaign as it is now.
 pub trait LinkSource: 'static {
@@ -219,11 +243,18 @@ pub trait LinkSource: 'static {
     ) -> Result<Attached, String>;
 
     /// One card per host, shared by its editors. Closing the layer keeps the card.
-    fn held_npc(&self) -> Option<Rc<std::cell::RefCell<Generated>>> {
+    fn held_npc(&self) -> Option<NpcCard> {
         None
     }
 
-    fn keep_npc(&self, _: Option<Rc<std::cell::RefCell<Generated>>>) {}
+    fn discarded_npc(&self) -> Option<(uuid::Uuid, Rc<Generated>)> {
+        None
+    }
+
+    /// Return the restored card only when Undo consumed this exact discard.
+    fn npc_action(&self, _: NpcAction) -> Option<NpcCard> {
+        None
+    }
 
     /// A new NPC from the campaign's tables, or why none was made.
     fn roll_npc(&self) -> Result<Generated, String>;

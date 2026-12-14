@@ -1,4 +1,4 @@
-//! A character's sheet: its name and kind line, the page tabs, the Combat sync section, and
+//! A character's sheet: its name and kind line, the page tabs (including Sync) and
 //! the page. The Run page's side panel can show the same pages (`page`).
 use crate::gui::kit::{self, FoldHeading, Link, Message, Segmented, TextField, Tone};
 use crate::gui::theme::{
@@ -45,13 +45,12 @@ pub(super) fn view(
     if let Some(error) = root.app.party.reader.errors.get(&selected) {
         column = column.child(div().pb(S).child(Message::new(Tone::Error, error.clone())));
     }
-    if connected && std::mem::take(&mut root.app.party.wants_combat_sync) {
-        root.pages.party.sync_open = true;
+    if std::mem::take(&mut root.app.party.wants_combat_sync) {
+        choose_page(root, SYNC_PAGE);
     }
-    let editing = connected && root.pages.party.sync_open;
+    let editing = root.pages.party.page == SYNC_PAGE;
     let tech = format!("party-tech-{selected}");
-    if !editing
-        && root.pages.party.page == 0
+    if root.pages.party.page == 0
         && root.pages.party.open.contains(&tech)
         && let Some(checked) = splat_party_page::most_recent_sheet(&root.app.party, &selected)
             .and_then(|record| review(root.pages.party.checked.as_ref(), record))
@@ -79,41 +78,40 @@ pub(super) fn view(
                     .small()
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             );
-        column = column
-            .child(
-                kit::h_flex()
-                    .gap(M)
-                    .child(kit::portrait(
-                        portrait.as_deref(),
-                        &record.definition.splat_name,
-                        px(SHEET_PORTRAIT),
-                    ))
-                    .child(
-                        kit::v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(kit::text(
-                                Type::Display,
-                                c.text,
-                                record.definition.splat_name.clone(),
-                            ))
-                            .child(kind),
-                    ),
-            )
-            .child(page_tabs((!editing).then_some(page), room, window, cx))
-            .child(kit::rule());
-    }
-    if connected {
-        column = column.child(sync_heading(root, cx));
-    }
-    let mut body = kit::v_flex().pt(S).pr(S).pb(L);
-    if editing && let Some(owner) = root.app.party.selected_owner() {
-        body = body.child(super::sync_editor::panel(
-            super::sync_editor::Host::Party(owner),
-            root.app.party.combat(),
-            window,
-            cx,
+        column = column.child(
+            kit::h_flex()
+                .gap(M)
+                .child(kit::portrait(
+                    portrait.as_deref(),
+                    &record.definition.splat_name,
+                    px(SHEET_PORTRAIT),
+                ))
+                .child(
+                    kit::v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(kit::text(
+                            Type::Display,
+                            c.text,
+                            record.definition.splat_name.clone(),
+                        ))
+                        .child(kind),
+                ),
+        );
+    } else {
+        column = column.child(kit::text(
+            Type::Display,
+            c.text,
+            root.app.party.reader.member_name(&selected).to_owned(),
         ));
+    }
+    column = column
+        .child(page_tabs(page, room, window, cx))
+        .child(kit::rule());
+    let mut body = kit::v_flex().pt(S).pr(S).pb(L);
+    if editing {
+        column = column.child(sync_heading(root, record, window));
+        body = body.child(sync_body(root, connected, window, cx));
     } else if let Some(record) = record {
         let entries = sheet_entries(record, page);
         let attacks = if page == 1 {
@@ -176,7 +174,7 @@ pub(super) fn view(
             "No local copy is available for this character.",
         ));
     }
-    let mut pane = kit::Pane::new(id(format!("party-sheet-{selected}-{page}-{editing}")))
+    let mut pane = kit::Pane::new(id(format!("party-sheet-{selected}-{page}")))
         .flush()
         .scope(&scope())
         .child(body);
@@ -184,7 +182,10 @@ pub(super) fn view(
         pane = pane.footer(line);
     }
     column
-        .child(div().flex_1().min_h_0().child(pane))
+        .child(kit::target(
+            div().flex_1().min_h_0().child(pane),
+            "party-sheet-body",
+        ))
         .into_any_element()
 }
 
@@ -205,37 +206,79 @@ fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -
     )
 }
 
-/// Keep the state and its toggle above the scroll. Opening the editor gives it the sheet
-/// pane until the DM closes it or chooses a page.
-fn sync_heading(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// The name stays above the tabs. These facts stay beside it as the editor scrolls.
+fn sync_heading(
+    root: &SplatRoot,
+    record: Option<&EntitySnapshot>,
+    window: &mut Window,
+) -> gpui::Div {
     use splat_party::combat_sync::SyncState;
-    let state = root
-        .app
-        .party
-        .combat()
-        .map_or(SyncState::Off, |sync| sync.state());
-    let mut status = kit::Status::of(&crate::encounter_run::view::sync_status(state));
-    let word = match state {
-        SyncState::Off => "Off",
-        SyncState::FirstRead => "Waiting for the first sheet read",
-        SyncState::Matching => "On",
-        SyncState::Pending => "Pending",
-        SyncState::ReadOnly => "Read only",
-        SyncState::Stopped => "Stopped",
-        SyncState::Error => "Error",
-        SyncState::NotSent | SyncState::Conflict => status.word.as_ref(),
+    let sync = root.app.party.combat();
+    let state = sync.map_or(SyncState::Off, |sync| sync.state());
+    let status = kit::Status::of(&crate::encounter_run::view::sync_status(state));
+    // Reserve the status width even while idle. "Sync pending" must not
+    // move the read time to another line at the start of a timed check.
+    let pending = crate::encounter_run::view::sync_status(SyncState::Pending);
+    let minimum = ICON_SLOT + XS + kit::text::width(window, Type::Small, pending.word);
+    let age = record.map_or_else(
+        || "No successful read yet".to_owned(),
+        |record| format!("Last read {}", splat_party::party::record_age(record)),
+    );
+    let permission = sync
+        .filter(|s| s.ready())
+        .and_then(|s| s.remote_writable())
+        .or_else(|| record?.source.raw["canEdit"].as_bool());
+    let access = match permission {
+        Some(true) => "Can edit",
+        Some(false) => "Read only",
+        None => "Permissions unknown",
     };
-    status.word = format!("Combat sync · {word}").into();
-    FoldHeading::new(
-        "combat_sync_header",
-        status.word.clone(),
-        root.pages.party.sync_open,
+    kit::wrapping_row()
+        .gap_x(M)
+        .pt(XS)
+        .child(kit::status(&status).min_w(minimum))
+        .child(kit::secondary_text(format!("{age} · {access}")))
+}
+
+fn sync_body(
+    root: &SplatRoot,
+    connected: bool,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let party = &root.app.party;
+    let Some(owner) = party.selected_owner() else {
+        return kit::help("Link this campaign to D&D Beyond to check the sheet.")
+            .into_any_element();
+    };
+    if !connected {
+        return kit::help("Connect in Settings to check this sheet.").into_any_element();
+    }
+    if !party.combat().is_some_and(|sync| sync.enabled) {
+        // A read with sync off goes through the read-only party reader. It has
+        // no access to pending writes, even if the selection changes mid-read.
+        return kit::v_flex().gap(S)
+            .child(kit::Button::secondary("party-check-sheet", "Check now")
+                .blocked(party.reader.loading().then_some("Wait for the current sheet read."))
+                .on_click(kit::clicked(cx, move |root| {
+                    if root.app.party.selected_owner() == Some(owner)
+                        && let Some(session) = root.app.settings.campaign_session().1
+                    {
+                        root.app.party.reader.refresh(session, &root.ctx, false);
+                    }
+                })))
+            .child(kit::help(if party.combat_sync() {
+                "Check the sheet to get a local copy."
+            } else {
+                "Checking only reads this sheet. Turn on Combat sync for the party to edit linked sheets. Each fight has its own sync setting."
+            })).into_any_element();
+    }
+    super::sync_editor::panel(
+        super::sync_editor::Host::Party(owner),
+        party.combat(),
+        window,
+        cx,
     )
-    .child(kit::status(&status))
-    .on_toggle(kit::on_edit(cx, |root, open: &bool| {
-        root.pages.party.sync_open = *open;
-    }))
-    .into_any_element()
 }
 
 /// Who reads a sheet's page: the Party page, or the run's Sheet tab.
@@ -1182,12 +1225,24 @@ fn tab_width(window: &mut Window, words: &str) -> gpui::Pixels {
     kit::text::width(window, Type::Strong, words) + S * 2.0
 }
 
+/// The run reads the same six pages. Only Party has a Sync tab.
+const SYNC_PAGE: usize = SHEET_PAGES.len();
+const PARTY_PAGES: [(usize, &str); 7] = [
+    SHEET_PAGES[0],
+    (SYNC_PAGE, "Sync"),
+    SHEET_PAGES[1],
+    SHEET_PAGES[2],
+    SHEET_PAGES[3],
+    SHEET_PAGES[4],
+    SHEET_PAGES[5],
+];
+
 /// How many of the sheet's pages keep a tab when `menu` (the menu button's words) takes room
 /// at the line's end in `room`.
 fn tabs_that_fit(window: &mut Window, room: gpui::Pixels, menu: &str) -> usize {
     let mut used = tab_width(window, menu) + kit::text::width(window, Type::Body, icons::DOWN) + L;
     let mut count = 0;
-    for (_, words) in SHEET_PAGES {
+    for (_, words) in PARTY_PAGES {
         let width = tab_width(window, words);
         if used + width > room {
             break;
@@ -1202,22 +1257,20 @@ fn tabs_that_fit(window: &mut Window, room: gpui::Pixels, menu: &str) -> usize {
 /// sheet pages`. While the chosen page is in the menu, the menu shows its name and the accent
 /// underline, so the chosen page always shows in the line.
 fn page_tabs(
-    page: Option<usize>,
+    page: usize,
     room: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // While editing, every page is a way back to reading, including the last one read.
-    let page = page.unwrap_or(usize::MAX);
-    let all: gpui::Pixels = SHEET_PAGES
+    let all: gpui::Pixels = PARTY_PAGES
         .iter()
         .map(|(_, words)| tab_width(window, words))
         .fold(px(0.0), |sum, width| sum + width);
     let count = if all <= room {
-        SHEET_PAGES.len()
+        PARTY_PAGES.len()
     } else {
         let more = tabs_that_fit(window, room, "More");
-        match SHEET_PAGES[more..].iter().find(|(at, _)| *at == page) {
+        match PARTY_PAGES[more..].iter().find(|(at, _)| *at == page) {
             // The menu names the chosen page: room for the wider of its words and More.
             Some((_, words)) => {
                 let wider = if tab_width(window, words) > tab_width(window, "More") {
@@ -1230,20 +1283,23 @@ fn page_tabs(
             None => more,
         }
     };
-    let in_menu = SHEET_PAGES[count..].iter().any(|(at, _)| *at == page);
+    let in_menu = PARTY_PAGES[count..].iter().any(|(at, _)| *at == page);
     let tabs = Segmented::new(
         "party-sheet-pages",
-        SHEET_PAGES[..count].iter().map(|(_, words)| *words),
+        PARTY_PAGES[..count].iter().map(|(_, words)| *words),
         // The chosen page is in the menu: no tab is chosen.
-        if in_menu { usize::MAX } else { page },
+        PARTY_PAGES[..count]
+            .iter()
+            .position(|(at, _)| *at == page)
+            .unwrap_or(usize::MAX),
     )
     .on_select(crate::gui::kit::on_edit(cx, |root, index: &usize| {
-        choose_page(root, *index);
+        choose_page(root, PARTY_PAGES[*index].0);
     }));
-    if count == SHEET_PAGES.len() {
+    if count == PARTY_PAGES.len() {
         return tabs.into_any_element();
     }
-    let menu_words = SHEET_PAGES[count..]
+    let menu_words = PARTY_PAGES[count..]
         .iter()
         .find(|(at, _)| *at == page)
         .map_or("More", |(_, words)| *words);
@@ -1259,7 +1315,7 @@ fn page_tabs(
                 "More sheet pages".to_owned()
             }),
     );
-    for (at, words) in &SHEET_PAGES[count..] {
+    for (at, words) in &PARTY_PAGES[count..] {
         let at = *at;
         menu = menu.item(
             kit::MenuItem::new(*words)
@@ -1287,7 +1343,6 @@ fn page_tabs(
 /// A sheet page chosen from its tab or the menu: one rule for both.
 fn choose_page(root: &mut SplatRoot, page: usize) {
     let state = &mut root.pages.party;
-    state.sync_open = false;
     if state.page != page {
         state.page = page;
         state.search.clear();

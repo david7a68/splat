@@ -151,6 +151,9 @@ fn list_and_sheet() {
         ("Features", 4, "07-page-features"),
         ("Background", 5, "08-page-background"),
     ] {
+        if !shell.has_target(tab) {
+            shell.click_starting("More sheet pages");
+        }
         shell.click(tab);
         assert_eq!(shell.read(|root| root.pages.party.page), page, "{tab}");
         shell.capture(&format!("party__{step}__1200x800"));
@@ -932,7 +935,9 @@ fn sheet_ready(root: &crate::gui::SplatRoot) -> bool {
             .as_ref()
             .is_some_and(|id| party.reader.sheets.contains_key(id))
         && (root.app.settings.campaign_session().1.is_none()
-            || party.combat().is_some_and(|sync| sync.enabled))
+            || party
+                .combat()
+                .is_some_and(|sync| sync.enabled == party.combat_sync()))
 }
 
 /// The Party page of a signed-in DM, with the first member's sheet and its combat sync open.
@@ -982,28 +987,78 @@ fn values(shell: &mut Shell, key: &str, field: &str) -> serde_json::Value {
 /// every value has − and +, and each press changes that value in the sync.
 #[test]
 fn party_sync_editor() {
-    for (w, h) in [(1200.0, 800.0), (960.0, 640.0)] {
+    let mut rooms = Vec::new();
+    for (w, h) in [
+        (960., 640.),
+        (960., 1080.),
+        (1200., 800.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+    ] {
         let size = format!("{w}x{h}");
         // Signed in: `signed_in` waits until the combat sync is on (`sheet_ready`).
         let mut shell = signed_in("signed-in", gpui::size(gpui::px(w), gpui::px(h)));
-        shell.click("Combat sync · Waiting for the first sheet read");
-        assert!(shell.has_target("Sync this sheet with D&D Beyond"));
-        assert!(shell.has_target("id:party-sync-settings"));
+        shell.expect_unclipped("Combat sync");
+        shell.expect_unclipped("Refresh party");
+        shell.expect_unclipped("Sync");
+        shell.click("Sync");
+        shell.expect_no_target(
+            "Sync this sheet with D&D Beyond",
+            "one switch for the party",
+        );
+        assert!(shell.shows_text("Reading sheet…"));
+        let owner = shell.read_app(|app| app.party.selected_owner().unwrap());
+        assert!(shell.has_target(&format!(
+            "id:party-sync-{}-{}-settings",
+            owner.campaign, owner.character
+        )));
         shell.capture(&format!("signed-in__05-party-sync-on__{size}"));
         read_sheet(&mut shell);
-        assert!(shell.has_target("Combat sync · On"));
+        shell.expect_unclipped("Check now");
+        assert!(shell.shows_text("Synced"));
+        assert!(
+            shell.has_text(|text| text.starts_with("Last read ") && text.ends_with("Can edit"))
+        );
+        rooms.push(shell.expect_unclipped("party-sheet-body").size);
         shell.capture(&format!("signed-in__07-party-sync-editable__{size}"));
+        let controls = |shell: &mut Shell| {
+            ["Check now", "Decrease Current HP", "Increase Current HP"]
+                .map(|name| shell.expect_unclipped(name))
+        };
+        let before = controls(&mut shell);
+        let finish = shell.update_app(|app| app.party.editor_mut(owner).unwrap().hold_read());
+        assert!(shell.shows_text("Checking…"));
+        assert_eq!(
+            controls(&mut shell),
+            before,
+            "the read moved a control at {size}"
+        );
+        shell.capture(&format!("signed-in__08-party-sync-checking__{size}"));
+        shell.update_app(|app| finish(app.party.editor_mut(owner).unwrap()));
+        assert!(!shell.shows_text("Checking…"));
+        assert_eq!(
+            controls(&mut shell),
+            before,
+            "the reply moved a control at {size}"
+        );
+        if !shell.has_target("Spells") {
+            shell.click("More sheet pages");
+        }
         shell.click("Spells");
-        shell.expect_bounds("Combat sync · On", "the other tab keeps the state");
+        shell.expect_bounds("Combat sync", "the other tab keeps the switch");
         shell.expect_no_target("Decrease Current HP", "the other tab closes the editor");
-        shell.click_through(&["Overview", "Combat sync · On"]);
+        shell.click_through(&["Overview", "Sync"]);
         shell.click("Short rest…");
         assert!(shell.has_target("Take short rest"));
+        assert!(shell.shows_text("This spends no Hit Dice."));
         shell.capture(&format!("signed-in__06-party-short-rest__{size}"));
+        shell.click("Increase Fighter (d10)");
+        assert!(!shell.shows_text("This spends no Hit Dice."));
         // At 960 × 640 the sheet scrolls: a wheel over a stepper whose well does not have the
         // keyboard scrolls the sheet and leaves the number.
         if h == 640.0 {
-            shell.click("Cancel");
+            shell.click_through(&["Cancel", "Overview", "Sync"]);
             let temp = values(&mut shell, "hp", "temporaryHitPoints");
             let before = shell.expect_bounds("Temporary HP", "the well");
             shell.scroll(
@@ -1043,7 +1098,7 @@ fn party_sync_editor() {
                 failures,
                 "at its limit the wheel left it"
             );
-            // A step the wheel takes does not also scroll the sheet.
+            // Scrolling in the other direction also leaves a focused number alone.
             let before = shell.expect_bounds("Death save failures", "the well");
             shell.scroll(
                 before.center(),
@@ -1051,12 +1106,15 @@ fn party_sync_editor() {
                 gpui::Modifiers::default(),
             );
             let after = shell.expect_bounds("Death save failures", "the well");
-            assert_eq!(
-                after.top(),
-                before.top(),
-                "a step left the sheet where it was"
+            assert!(
+                after.top() > before.top(),
+                "the wheel scrolled the sheet back"
             );
-            assert_ne!(saves(&mut shell), failures, "the wheel up stepped it");
+            assert_eq!(
+                saves(&mut shell),
+                failures,
+                "the wheel left the focused well alone"
+            );
         } else {
             shell.click("Take short rest");
             assert!(shell.read_app(|app| {
@@ -1067,7 +1125,23 @@ fn party_sync_editor() {
             assert!(shell.has_text(|words| words.contains("sheet action")));
         }
     }
-    // A member made by hand beside the linked ones (each row's HP source, sync per member).
+    let [minimum, narrow, compact, desktop, tall, full] = rooms.as_slice() else {
+        unreachable!()
+    };
+    assert!(
+        minimum.height < compact.height
+            && compact.height < desktop.height
+            && minimum.height < narrow.height
+            && desktop.height < tall.height,
+        "a taller Sync tab shows more of the sheet: {rooms:?}"
+    );
+    assert!(
+        minimum.width < compact.width
+            && compact.width < desktop.width
+            && desktop.width <= full.width,
+        "more room for values and permissions: {rooms:?}"
+    );
+    // A member made by hand beside the linked ones (each row's HP source).
     // At 960 px with Lookup open, a chosen linked sheet takes the list's place, as the form
     // does (finding 10 of the review of PR 1110).
     for (w, h) in [(1920.0, 1080.0), (960.0, 1080.0)] {
@@ -1240,7 +1314,7 @@ fn party_sync_editor_edits() {
         "signed-in-edits",
         gpui::size(gpui::px(1200.0), gpui::px(2400.0)),
     );
-    shell.click("Combat sync · Waiting for the first sheet read");
+    shell.click("Sync");
     read_sheet(&mut shell);
     // A short rest is set up in the panel, then cancelled: nothing goes.
     shell.click_through(&["Short rest…", "Increase Fighter (d10)"]);
@@ -1277,23 +1351,23 @@ fn party_sync_editor_edits() {
         5,
         "Down in the well stepped it down"
     );
-    // The wheel steps it while the well has the keyboard, and not once the keyboard left.
+    // Scrolling never edits, including with the well focused and repeated events in one frame.
     let well = shell.expect_bounds("Temporary HP", "the well").center();
     let notch = |y| gpui::ScrollDelta::Lines(gpui::point(0.0, y));
     shell.scroll(well, notch(1.0), gpui::Modifiers::default());
     assert_eq!(
         values(&mut shell, "hp", "temporaryHitPoints"),
-        6,
-        "the wheel up stepped it up"
+        5,
+        "the wheel up left it"
     );
     shell.scroll(well, notch(-1.0), gpui::Modifiers::default());
     shell.scroll(well, notch(-1.0), gpui::Modifiers::default());
     assert_eq!(
         values(&mut shell, "hp", "temporaryHitPoints"),
-        4,
-        "the wheel down stepped it down"
+        5,
+        "the wheel down left it"
     );
-    // Two notches before the next frame are two steps.
+    // Two notches before the next frame still leave the well alone.
     let wheel = |delta, modifiers| {
         gpui::PlatformInput::Scroll(gpui::ScrollEvent {
             position: well,
@@ -1308,10 +1382,10 @@ fn party_sync_editor_edits() {
     ]);
     assert_eq!(
         values(&mut shell, "hp", "temporaryHitPoints"),
-        6,
-        "two notches in one frame stepped it twice"
+        5,
+        "two notches in one frame left it"
     );
-    // A touchpad's control height is one step, whatever the page's touchpad speed.
+    // A touchpad is a scroll too.
     let height = crate::gui::theme::Density::Read.control();
     shell.scroll(
         well,
@@ -1320,21 +1394,21 @@ fn party_sync_editor_edits() {
     );
     assert_eq!(
         values(&mut shell, "hp", "temporaryHitPoints"),
-        7,
-        "a touchpad's control height stepped it once"
+        5,
+        "a touchpad scroll left it"
     );
     // Ctrl+wheel is a zoom, never a step.
     shell.scroll(well, notch(1.0), gpui::Modifiers::control());
     assert_eq!(
         values(&mut shell, "hp", "temporaryHitPoints"),
-        7,
+        5,
         "Ctrl+wheel left the number"
     );
     shell.press("tab");
     shell.scroll(well, notch(1.0), gpui::Modifiers::default());
     assert_eq!(
         values(&mut shell, "hp", "temporaryHitPoints"),
-        7,
+        5,
         "without the keyboard the wheel leaves the number"
     );
     shell.click("Has inspiration");
@@ -1371,11 +1445,16 @@ fn party_sync_editor_edits() {
         }
     ));
     // Turning sync off stops it, and it stays off.
-    shell.click("Sync this sheet with D&D Beyond");
+    shell.click("Combat sync");
+    let name = shell.read_app(|app| app.party.pending_sheets().next().unwrap().name);
+    assert!(shell.has_text(|text| text.contains(&name) && text.contains("keeps the edits")));
+    shell.press("escape");
+    assert!(shell.read_app(|app| app.party.combat_sync()));
+    shell.click_through(&["Combat sync", "Stop sync", "Refresh party", "Check now"]);
     assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
     shell.wait(std::time::Duration::from_millis(100));
     assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
-    // Off is this sheet's choice: another member's sheet still syncs, and this one stays off.
+    // Off is the whole party's choice. A different member stays on the Sync tab.
     let members = shell.read_app(|app| {
         let reader = &app.party.reader;
         let first = reader.selected.clone().expect("a selected character");
@@ -1390,9 +1469,11 @@ fn party_sync_editor_edits() {
     shell.click(&format!("id:party-member-{}", members.1));
     shell.wait(std::time::Duration::from_millis(100));
     assert!(
-        shell.read_app(|app| app.party.combat().is_some_and(|sync| sync.enabled)),
-        "another sheet keeps its sync"
+        shell.read_app(|app| app.party.combat().is_some_and(|sync| !sync.enabled)),
+        "the other sheet is off too"
     );
+    shell.expect_unclipped("Check now");
+    shell.expect_no_target("Decrease Current HP", "a check does not enable edits");
     assert!(
         shell.read_app(|app| app.party.unconfirmed()),
         "keep the first member’s changes"
@@ -1425,11 +1506,13 @@ fn party_sheet_review() {
         shell.update_app(|app| {
             app.sessions.gv_start_new_session();
             app.sessions.gv_form_create();
+            let id = app.sessions.selected().unwrap();
+            assert!(app.sessions.gv_start_play(id));
             app.sessions.party_bar = Some(true);
         });
         shell.click("Party");
         read_sheet(&mut shell);
-        shell.click_through(&["Combat sync · On", "Decrease Current HP", "Session"]);
+        shell.click_through(&["Sync", "Decrease Current HP", "Session"]);
         shell.click_starting(&format!("{second} · HP "));
         assert_eq!(shell.page(), Page::Party);
         assert_eq!(
@@ -1438,23 +1521,22 @@ fn party_sheet_review() {
         );
         assert!(shell.read_app(|app| app.party.combat().unwrap().values().is_empty()));
         read_sheet(&mut shell);
-        shell.click_through(&[
-            "Combat sync · On",
-            "Increase Temporary HP",
-            "Sync this sheet with D&D Beyond",
-            "DM screen",
-        ]);
+        shell.click_through(&["Increase Temporary HP", "Combat sync"]);
+        assert!(shell.has_text(|text| text.contains(&first) && text.contains(&second)));
+        shell.capture(&format!("party-sheet-review__06-stop__{w}x1080"));
+        shell.click_through(&["Stop sync", "DM screen"]);
         let hold = |shell: &mut Shell, id: &str| {
             shell.update(|root, _, _| root.app.rest_blocker(&Who::One(id.into())))
         };
-        assert!(hold(&mut shell, &a).unwrap().contains("Wait until"));
+        assert!(hold(&mut shell, &a).unwrap().contains("Turn on sync"));
         assert!(hold(&mut shell, &b).unwrap().contains("Turn on sync"));
         assert_eq!(hold(&mut shell, &c), None);
         shell.outside_change(
             br#"{"version":1,"grids":[{"id":"table","name":"Table","tiles":[
           {"id":"party","col":0,"row":0,"cols":12,"rows":6,"kind":"party"}]}]}"#,
         );
-        shell.press("alt-1 tab tab tab enter");
+        shell.expect_unclipped("tile Party");
+        shell.press("alt-1 down enter");
         assert_eq!(shell.page(), Page::Party);
         assert_eq!(
             shell.read_app(|app| app.party.reader.selected.clone()),
@@ -1469,11 +1551,11 @@ fn party_sheet_review() {
         shell.press("enter");
         assert!(shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
         assert!(shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
-        shell.expect_unclipped(&format!("Open Combat sync for {second}"));
+        shell.expect_unclipped(&format!("Open Sync for {second}"));
         assert!(!shell.has_text(|text| text.starts_with("D&D Beyond campaign ")));
         shell.capture(&format!("party-sheet-review__02-both__{w}x1080"));
-        shell.click(&format!("Open Combat sync for {second}"));
-        assert!(shell.has_target("Sync this sheet with D&D Beyond"));
+        shell.click(&format!("Open Sync for {second}"));
+        shell.expect_unclipped("Check now");
         assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
         shell.update_app(|app| app.settings.simulate(Account::NotConnected));
         shell.click("Review sheet changes");
@@ -1515,7 +1597,20 @@ fn party_sheet_review() {
         shell.wait_until("the party is available again", |root| {
             root.app.party.reader.sheets.contains_key(&a)
         });
-        shell.click(&format!("Open Combat sync for {first}"));
+        shell.click(&format!("Open Sync for {first}"));
+        assert!(
+            !shell.read_app(|app| app.party.combat_sync()),
+            "recovery must keep sync off"
+        );
+        shell.click("Combat sync");
+        assert!(
+            shell.read_app(|app| [&a, &b].iter().all(|id| {
+                app.party
+                    .combat_for(id)
+                    .is_some_and(|sync| sync.enabled && !sync.ready())
+            })),
+            "both wait for fresh reads"
+        );
         shell.update_app(|app| {
             let id = a.parse::<u64>().unwrap();
             app.party.simulate_sheet_read(
@@ -1533,7 +1628,8 @@ fn party_sheet_review() {
         assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 2);
         assert_eq!(shell.read_app(|app| app.party.pending_sheets().count()), 1);
         shell.click(&format!("id:party-member-{b}"));
-        assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
+        assert!(shell.read_app(|app| app.party.combat().unwrap().enabled));
+        shell.expect_unclipped("Check now");
         shell.update_app(|app| {
             let reader = &mut app.party.reader;
             reader.simulate_roster(
@@ -1551,7 +1647,7 @@ fn party_sheet_review() {
         );
         shell.click("Review sheet changes");
         assert!(shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
-        assert!(!shell.has_target(&format!("Open Combat sync for {second}")));
+        assert!(!shell.has_target(&format!("Open Sync for {second}")));
         shell.capture(&format!("party-sheet-review__05-removed__{w}x1080"));
         shell.click_through(&[&format!("Discard changes to {second}"), "Discard changes"]);
         assert!(!shell.read_app(|app| app.party.unconfirmed()));
@@ -1577,7 +1673,7 @@ fn party_sheet_campaigns() {
             (id.clone(), app.party.sheet(&id).unwrap().clone(), other)
         });
         read_sheet(&mut shell);
-        shell.click_through(&["Combat sync · On", "Decrease Current HP"]);
+        shell.click_through(&["Sync", "Decrease Current HP"]);
         // The same remote character can move to a second local campaign.
         // Leave the first with no link and switch before its next timer.
         shell.update_app(|app| app.campaigns.link(None).unwrap());
@@ -1600,7 +1696,7 @@ fn party_sheet_campaigns() {
         assert!(!shell.read_app(|app| app.party.unconfirmed()));
         read_sheet(&mut shell);
         shell.click_through(&[
-            "Combat sync · On",
+            "Sync",
             "Increase Temporary HP",
             "id:active-campaign",
             CAMPAIGN,

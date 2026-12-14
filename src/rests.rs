@@ -1,24 +1,26 @@
 //! Rests the DM takes in play: for the whole party (the DM screen's party tile, and the session
-//! plan's Add for the session being played) or for one player (a party tile row). One owner,
+//! plan's Rest party for the session being played) or for one player (a party tile row). One owner,
 //! [`Rests`], keeps the three things a rest has:
 //!
 //! - **The ask.** A rest sent to D&D Beyond has no Undo, so a press first asks in the
 //!   view it was pressed in (`AskedIn`): `Take a long rest for the party? It goes to 5 sheets on
-//!   D&D Beyond, which cannot undo it.` with `Cancel` and `Take long rest`. Only the press of
-//!   that line takes the rest, by its ticket.
+//!   D&D Beyond, which cannot undo it.` The question names the sheets to send to and to skip.
+//!   A change of recipients requires a new decision.
 //! - **The sending.** Each sheet gets the rest once, outside any sync
 //!   (`combat_sync::send_once`): read, send, read back. The read after it goes to the party's
 //!   copy of the sheet (`Party::take_read`).
 //! - **The result.** A party rest adds its Timeline event to the session being played (a long
-//!   rest with the full-HP ruling, as the plan's Add does) and holds the Timeline's own add
+//!   rest with the full-HP ruling) and holds the Timeline's own add
 //!   result (`Book::record_added`): its `Undo add` is the Timeline's (`Book::undo_added`), which
 //!   takes only that event off, while it is as the add left it. The result stays with what the
 //!   sheets answered, and takes the answers still to come. The sheets keep the rest, and the
-//!   words say so. In the plan, the Timeline's own Add line shows the event and its Undo. A rest for one player adds no event and has no Undo. The result says
+//!   words say so. In the plan, the Timeline's own Add line shows the event and its Undo.
+//!   A rest for one player adds no event and has no Undo. The result says
 //!   what each sheet answered, and a fault line names each sheet that did not take it.
 //!
 //! Without a connection or linked players, the party tile records only the Timeline event.
-//! The plan does the same. A single player's rest always needs their sheet.
+//! The plan does the same. A single player's rest always needs their sheet. Planning a
+//! reminder or recording a historical event never uses the sending path.
 use crate::design::outcome::{
     Choice, Fault, FaultMessage, KeptLine, KeptOutcome, Lost, MessageChoice, Offer, PaneFrame,
     Said, Sentence, Severity, UndoStep, Verb,
@@ -44,6 +46,29 @@ impl Rest {
     /// Its name on a control: `Long rest`.
     pub(crate) fn title(self) -> &'static str {
         self.kind().word()
+    }
+
+    pub(crate) fn plan_label(self) -> &'static str {
+        match self {
+            Self::Short => "Plan short rest",
+            Self::Long => "Plan long rest",
+        }
+    }
+
+    pub(crate) fn record_label(self) -> &'static str {
+        match self {
+            Self::Short => "Record short rest",
+            Self::Long => "Record long rest",
+        }
+    }
+
+    pub(crate) fn party_label(self, sends: bool) -> &'static str {
+        match (self, sends) {
+            (Self::Short, true) => "Rest party (short)…",
+            (Self::Long, true) => "Rest party (long)…",
+            (Self::Short, false) => "Rest party (short, no Hit Dice)",
+            (Self::Long, false) => "Rest party (long, full HP)",
+        }
     }
 
     /// Its icon, on a control that has no room for its name (a party tile's rests).
@@ -113,8 +138,17 @@ pub(crate) enum Who {
 pub(crate) enum AskedIn {
     /// A party tile of the DM screen.
     Tile { grid: String, tile: String },
-    /// The session plan's Add.
-    Plan,
+    /// Rest party in this session's plan.
+    Plan(uuid::Uuid),
+}
+
+impl AskedIn {
+    fn open_in(&self, plan: Option<uuid::Uuid>) -> bool {
+        match self {
+            Self::Tile { .. } => true, // The grid ends questions when it hides a tile.
+            Self::Plan(id) => plan == Some(*id),
+        }
+    }
 }
 
 /// The party of one campaign: the owner of its rests' ask and result. Another campaign hides
@@ -137,8 +171,17 @@ pub(crate) struct Ask {
     rest: Rest,
     who: Who,
     asked_in: AskedIn,
-    /// The names of those who rest, as the ask showed them.
-    names: Vec<String>,
+    /// The destination and sheets the DM saw. A later refresh cannot add a recipient.
+    session: Option<uuid::Uuid>,
+    targets: Vec<Target>,
+    local: Vec<(uuid::Uuid, String)>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Target {
+    id: String,
+    name: String,
+    destination: Result<String, &'static str>,
 }
 
 impl Kept for Ask {
@@ -187,6 +230,7 @@ struct Added {
 /// A rest taken: its Timeline event, when it was a party rest, and each sheet's answer.
 pub(crate) struct Rested {
     owner: PartyOf,
+    session: Option<uuid::Uuid>,
     rest: Rest,
     who: Who,
     event: Option<Added>,
@@ -286,16 +330,7 @@ fn names_list(names: &[String]) -> String {
     }
 }
 
-/// `Mira`, `the party`: who rests, in a sentence.
-fn whom(who: &Who, names: &[String]) -> String {
-    match who {
-        Who::One(_) => names_list(names),
-        Who::Party => "the party".to_owned(),
-    }
-}
-
-/// `Mira’s sheet`, `5 sheets`: the sheets a rest goes to, after `It goes to`. A party's
-/// members are counted, not named, so the line stays short in a small tile.
+/// `Mira’s sheet`, `5 sheets`: the sheets a rest goes to, after `It goes to`.
 fn whose_sheets(who: &Who, names: &[String]) -> String {
     match (who, names) {
         (Who::One(_), [name]) => format!("{name}’s sheet"),
@@ -329,14 +364,42 @@ impl Rests {
             && shown.value().asked_in == *asked_in
         {
             let line = shown.outcome(frame, |ask| {
-                let words = crate::sentence!(
-                    "Take a {} for {}? It goes to {} on D&D Beyond, which cannot undo it.",
+                let (eligible, held): (Vec<_>, Vec<_>) = ask
+                    .targets
+                    .iter()
+                    .partition(|sheet| sheet.destination.is_ok());
+                let names = eligible
+                    .iter()
+                    .map(|sheet| sheet.name.clone())
+                    .collect::<Vec<_>>();
+                let who = match &ask.who {
+                    Who::One(_) => names_list(&names),
+                    Who::Party => "the party".to_owned(),
+                };
+                let mut words = format!(
+                    "Take a {} for {who}? It goes to {} on D&D Beyond, which cannot undo it.",
                     ask.rest.word(),
-                    whom(&ask.who, &ask.names),
-                    whose_sheets(&ask.who, &ask.names)
+                    whose_sheets(&ask.who, &names)
                 );
+                if ask.who == Who::Party {
+                    words.push_str(&format!(" Send to {}.", names_list(&names)));
+                    let mut skipped = held
+                        .iter()
+                        .map(|sheet| sheet.name.clone())
+                        .collect::<Vec<_>>();
+                    skipped.extend(ask.local.iter().map(|(_, name)| name.clone()));
+                    if !skipped.is_empty() {
+                        words.push_str(&format!(" Skip {} on D&D Beyond.", names_list(&skipped)));
+                    }
+                    if ask.rest == Rest::Long {
+                        words.push_str(" Everyone starts the next fight at full HP in Splat.");
+                    }
+                }
+                if ask.rest == Rest::Short {
+                    words.push_str(" This spends no Hit Dice.");
+                }
                 Offer::new(
-                    words,
+                    crate::timeline::page::as_sentence(&words),
                     Choice::new(MessageChoice::Choice("Cancel"), RestPress::Cancel),
                 )
                 .choice(Choice::new(
@@ -348,7 +411,12 @@ impl Rests {
             lines.kept.push(line.map(&press));
         }
         if let Some(shown) = self.done.get(&owner)
-            && (matches!(asked_in, AskedIn::Tile { .. }) || shown.value().who == Who::Party)
+            && match asked_in {
+                AskedIn::Tile { .. } => true,
+                AskedIn::Plan(id) => {
+                    shown.value().who == Who::Party && shown.value().session == Some(*id)
+                }
+            }
         {
             // In the plan, the Timeline's own Add line shows the event and its Undo; the rests'
             // line says only what the sheets answered.
@@ -398,6 +466,9 @@ fn result_line(rested: &Rested, with_event: bool) -> Option<KeptOutcome<RestPres
             added.to.as_deref(),
             added.restores.then(Vec::new),
         ));
+        if rested.rest == Rest::Short && rested.sheets.is_empty() {
+            words.push("No Hit Dice spent.".to_owned());
+        }
     }
     let took = rested.names(|answer| *answer == Answer::Took);
     let failed = rested.names(|answer| matches!(answer, Answer::Failed(_)));
@@ -497,6 +568,46 @@ impl crate::Splat {
             .collect()
     }
 
+    /// Capture both the eligible sheets and the ones to skip. A member who becomes
+    /// eligible after the question was drawn needs fresh consent.
+    fn rest_targets(&self, who: &Who) -> Vec<Target> {
+        let members = self.resting(who);
+        let mut counts = std::collections::HashMap::new();
+        for (_, name) in &members {
+            *counts.entry(name.as_str()).or_insert(0) += 1;
+        }
+        members
+            .iter()
+            .map(|(id, name)| {
+                let destination = match self.sheet_holds(id) {
+                    Some(reason) => Err(reason),
+                    None => Ok(self.party.reader.sheets[id].source.campaign_id.clone()),
+                };
+                Target {
+                    id: id.clone(),
+                    name: if counts[name.as_str()] > 1 {
+                        format!("{name} ({id})")
+                    } else {
+                        name.clone()
+                    },
+                    destination,
+                }
+            })
+            .collect()
+    }
+
+    fn local_members(&self, who: &Who) -> Vec<(uuid::Uuid, String)> {
+        if *who != Who::Party {
+            return Vec::new();
+        }
+        self.party
+            .by_hand
+            .members()
+            .iter()
+            .map(|m| (m.id, m.facts.name.clone()))
+            .collect()
+    }
+
     /// One player's rest always needs their sheet. A party with no linked sheets
     /// or no connection can record a rest on the Timeline alone.
     pub(crate) fn rest_on_sheets(&self, who: &Who) -> bool {
@@ -563,46 +674,59 @@ impl crate::Splat {
     /// Why the rest cannot go to sheet `id` now: not read yet, or the Party page's sync of it
     /// has a change on its way, a conflict or a read running.
     fn sheet_holds(&self, id: &str) -> Option<&'static str> {
-        if !self.party.reader.sheets.contains_key(id) {
-            Some("Splat has not read it yet.")
+        let Some(sheet) = self.party.reader.sheets.get(id) else {
+            return Some("Splat has not read it yet.");
+        };
+        if sheet.source.raw["canEdit"] == false
+            || self
+                .party
+                .combat_for(id)
+                .is_some_and(|sync| sync.read_only())
+        {
+            Some("This sign-in cannot edit this character on D&D Beyond.")
         } else {
             self.party.sync_holds(id)
         }
     }
 
-    /// Whether the plan's Add of a rest is a rest the party takes (it asks, and goes to D&D
-    /// Beyond): the plan shows the session being played, the party has players, and Splat is
-    /// connected to D&D Beyond. Else the Add puts the event on the Timeline only, as for any
-    /// other session, so a rest can be planned without a connection.
-    pub(crate) fn plan_rest_asks(&mut self) -> bool {
-        let played = self.sessions.gv_played();
-        played.is_some()
-            && self.sessions.gv_selected() == played
-            && self.rest_on_sheets(&Who::Party)
+    /// Rest party belongs only to the session in play. A reminder and a historical
+    /// event always belong to the selected session.
+    pub(crate) fn plan_in_play(&mut self) -> Option<uuid::Uuid> {
+        self.sessions
+            .gv_played()
+            .filter(|id| self.sessions.gv_selected() == Some(*id))
     }
 
-    /// Why the plan's Add of a rest cannot act now: the party's rest's reason, while the Add is
-    /// a rest the party takes (`plan_rest_asks`).
-    pub(crate) fn plan_rest_blocker(&mut self) -> Option<String> {
-        if self.plan_rest_asks() {
-            self.rest_blocker(&Who::Party)
+    fn open_rest_plan(&mut self) -> Option<uuid::Uuid> {
+        if self.page == crate::Page::Sessions {
+            self.plan_in_play()
         } else {
             None
         }
     }
 
+    /// Why the plan's Rest party cannot act now.
+    pub(crate) fn plan_rest_blocker(&mut self) -> Option<String> {
+        if self.plan_in_play().is_none() {
+            return Some("Open the session in play to rest the party.".into());
+        }
+        self.tile_rest_blocker(&Who::Party)
+    }
+
     /// Ask before sending to a sheet. A Timeline event on its own has Undo.
     pub(crate) fn ask_rest(&mut self, rest: Rest, who: Who, asked_in: AskedIn) {
-        if self.tile_rest_blocker(&who).is_some() {
+        if !asked_in.open_in(self.open_rest_plan()) || self.tile_rest_blocker(&who).is_some() {
             return;
         }
         let Some(owner) = self.party_of() else {
             return;
         };
+        let session = self.sessions.gv_played();
         if !self.rest_on_sheets(&who) {
             if let Some(event) = self.add_rest_event(rest) {
                 self.rests.held = Some(self.rests.done.record_held(Rested {
                     owner,
+                    session,
                     rest,
                     who,
                     event: Some(event),
@@ -611,20 +735,16 @@ impl crate::Splat {
             }
             return;
         }
-        // The sheets the rest will go to: in a party rest, a sheet that cannot take it now is not
-        // counted (it is named in the fault line when the rest is taken).
-        let names = self
-            .resting(&who)
-            .into_iter()
-            .filter(|(id, _)| self.sheet_holds(id).is_none())
-            .map(|(_, name)| name)
-            .collect();
+        let targets = self.rest_targets(&who);
+        let local = self.local_members(&who);
         self.rests.asks.record(Ask {
             owner,
             rest,
             who,
             asked_in,
-            names,
+            session,
+            targets,
+            local,
         });
     }
 
@@ -686,7 +806,15 @@ impl crate::Splat {
     /// Take the rest the ask named: checked again, as the state may have changed since the ask
     /// showed. A party rest adds its Timeline event first, then every sheet is sent the rest.
     fn take_rest(&mut self, ask: Ask, ctx: &StateContext) {
-        if self.rest_blocker(&ask.who).is_some() {
+        if self.party_of().as_ref() != Some(&ask.owner)
+            || self.sessions.gv_played() != ask.session
+            || !ask.asked_in.open_in(self.open_rest_plan())
+            || self.rest_blocker(&ask.who).is_some()
+        {
+            return;
+        }
+        if self.rest_targets(&ask.who) != ask.targets || self.local_members(&ask.who) != ask.local {
+            self.ask_rest(ask.rest, ask.who, ask.asked_in);
             return;
         }
         // The sign-in first: nothing is added to the Timeline for a rest that cannot go.
@@ -695,28 +823,31 @@ impl crate::Splat {
             return;
         };
         let event = match ask.who {
-            Who::Party => self.add_rest_event(ask.rest),
+            Who::Party => {
+                let Some(added) = self.add_rest_event(ask.rest) else {
+                    return;
+                };
+                Some(added)
+            }
             Who::One(_) => None,
         };
         let mut sheets = Vec::new();
-        for (id, name) in self.resting(&ask.who) {
-            let campaign = self
-                .party
-                .reader
-                .sheets
-                .get(&id)
-                .map(|record| record.source.campaign_id.clone());
-            let (Some(campaign), None) = (campaign, self.sheet_holds(&id)) else {
-                // This sheet stops only itself: the others rest, and the fault line says why.
-                let why = self
-                    .sheet_holds(&id)
-                    .unwrap_or("Splat has not read it yet.");
-                sheets.push(Sheet {
-                    id,
-                    name,
-                    answer: Answer::Failed(format!("{why} The rest did not go to it.")),
-                });
-                continue;
+        for Target {
+            id,
+            name,
+            destination,
+        } in ask.targets
+        {
+            let campaign = match destination {
+                Ok(campaign) => campaign,
+                Err(why) => {
+                    sheets.push(Sheet {
+                        id,
+                        name,
+                        answer: Answer::Failed(format!("{why} The rest did not go to it.")),
+                    });
+                    continue;
+                }
             };
             let sending = splat_party::combat_sync::send_once(
                 session.clone(),
@@ -736,6 +867,7 @@ impl crate::Splat {
         }
         self.rests.held = Some(self.rests.done.record_held(Rested {
             owner: ask.owner,
+            session: ask.session,
             rest: ask.rest,
             who: ask.who,
             event,
@@ -769,8 +901,12 @@ impl crate::Splat {
     pub(crate) fn follow_rests(&mut self) {
         if !self.party.connected() {
             self.rests.end_asks(|_| true);
-        } else if self.page != crate::Page::Sessions || !self.plan_rest_asks() {
-            self.rests.end_asks(|asked_in| *asked_in == AskedIn::Plan);
+        } else if !self.rests.asks.is_empty() {
+            let played = self.sessions.gv_played();
+            let plan = self.open_rest_plan();
+            self.rests
+                .asks
+                .end_unreachable(|ask| ask.session == played && ask.asked_in.open_in(plan));
         }
         let mut answered = Vec::new();
         self.rests

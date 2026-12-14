@@ -11,12 +11,51 @@
 //! ```
 use super::markdown::Host;
 use super::{WithTooltip as _, focus, target};
-use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, colors};
+use crate::gui::theme::{
+    Density, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, TypeFace, XS, colors,
+};
+use crate::rolls::{ArmedAction, ArmedView};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div,
 };
 use splat::content::dice_text::RollLink;
+
+/// Shared by action tiles, the pinned card and the compact controls beside Lookup.
+/// A save's result can wrap. Reserve its two lines and the wider reroll button up front.
+pub fn armed_line(
+    view: &ArmedView,
+    id: impl Fn(usize) -> ElementId,
+    mut bind: impl FnMut(super::Button, ArmedAction) -> super::Button,
+) -> gpui::Div {
+    let c = colors();
+    let actions = super::button::line(view.actions.iter().enumerate().map(
+        |(at, &(words, action))| {
+            let button = if action.continues() {
+                super::Button::secondary(id(at), words).reserve_label("Reroll damage")
+            } else {
+                super::Button::quiet(id(at), words)
+            };
+            bind(button.density(Density::Read), action)
+        },
+    ));
+    super::v_flex()
+        .gap(XS)
+        .child(
+            super::flex_row()
+                .items_start()
+                .w_full()
+                .gap(XS)
+                .child(super::icon(crate::gui::icons::ARMED, Type::Small, c.accent))
+                .child(
+                    super::text(Type::Small, c.text, view.status.clone())
+                        .min_h(Type::Small.line_px() * 2.0)
+                        .flex_1()
+                        .min_w_0(),
+                ),
+        )
+        .child(actions)
+}
 
 #[derive(IntoElement)]
 pub struct RollNumber {

@@ -175,7 +175,7 @@ fn editor(
     let new_form = root.app.sessions.gv_new_template_name().map(str::to_owned);
     let focus = std::mem::take(&mut root.pages.sessions.focus_template);
     let body: AnyElement = if let Some(name) = new_form {
-        new_template(name, root.app.sessions.gv_open_run(), focus, cx)
+        new_template(name, focus, cx)
     } else if let Some(template) = template {
         let mut line = kit::h_flex()
             .gap(L)
@@ -297,12 +297,7 @@ fn editor(
 }
 
 /// `New template`: its name, Create template and Cancel.
-fn new_template(
-    name: String,
-    run_open: bool,
-    focus: bool,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn new_template(name: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let entity = cx.entity().downgrade();
     let blocked = name.trim().is_empty().then_some("Type a name first.");
     let field = kit::TextField::new("template-name", name)
@@ -317,16 +312,12 @@ fn new_template(
                 cx.notify();
             });
         });
-    let create = if run_open {
-        kit::Button::secondary("template-create", "Create template")
-    } else {
-        kit::Button::primary("template-create", "Create template")
-    }
-    .blocked(blocked)
-    .on_click(kit::clicked(cx, |root| {
-        root.app.sessions.gv_create_template();
-    }));
-    kit::v_flex()
+    let create = kit::Button::primary("template-create", "Create template")
+        .blocked(blocked)
+        .on_click(kit::clicked(cx, |root| {
+            root.app.sessions.gv_create_template();
+        }));
+    super::form::controls(cx)
         .pl(L - S)
         .w(theme::FORM_WIDTH)
         .max_w_full()

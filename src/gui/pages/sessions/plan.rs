@@ -1,5 +1,5 @@
 //! The session's plan (`Sessions::plan_pane`): its heading and count, the Add strip (Fight,
-//! Group, Long rest and the rarer kinds under `⋯`), its rows (the session's events, the planned
+//! Group, Rest and the rarer kinds under `⋯`), its rows (the session's events, the planned
 //! fights with the scenes before them, the planned groups), the Scene field, and the plan's
 //! message footer. The rows' words and acts are the plan's (`Sessions::gv_plan`,
 //! `gv_plan_act`); the open row shows the event's fields, a journey's checks or how a played
@@ -14,6 +14,7 @@ use crate::gui::pages::timeline::notes;
 use crate::gui::theme::TypeFace;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::card::Destination;
+use crate::rests::{AskedIn, Rest, Who};
 use crate::sessions::page::gpui_facade::{
     AddFile, EventRow, FightRow, GroupRow, ManyRow, PlanAct, PlanRow, PlanView, SceneRow,
     SecondLine,
@@ -158,16 +159,6 @@ fn id(words: impl std::fmt::Display) -> ElementId {
 /// Do a plan act through the page's state (the plan's controls, and the DM screen's encounter
 /// tile, whose acts are the plan's).
 pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
-    // A rest added to the session being played is the party's rest: it asks in the plan's
-    // footer, and then goes on the Timeline and to D&D Beyond (`crate::rests`).
-    if let PlanAct::Add(kind) = &act
-        && let Some(rest) = crate::rests::Rest::of_kind(*kind)
-        && root.app.plan_rest_asks()
-    {
-        root.app
-            .ask_rest(rest, crate::rests::Who::Party, crate::rests::AskedIn::Plan);
-        return;
-    }
     let ctx = root.ctx.clone();
     let index = root.app.lookup.index();
     with_plan(root, |sessions, _, book, plan| {
@@ -179,16 +170,16 @@ pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
 /// result, while the plan shows the session being played (`Rests::lines`). Their presses carry
 /// `SessionAct::Outside` back to the rests.
 fn rest_lines(root: &mut SplatRoot) -> Vec<crate::sessions::page::gpui_facade::FooterLine> {
-    if !root.app.plan_rest_asks() {
+    let Some(session) = root.app.plan_in_play() else {
         return Vec::new();
-    }
+    };
     let frame = crate::design::outcome::PaneFrame::new();
     let mut messages = crate::design::outcome::Messages::new();
     let campaign = root.app.campaigns.active_campaign().map(|c| c.path);
     let rests = root.app.rests.lines(
         &frame,
         campaign.as_deref(),
-        &crate::rests::AskedIn::Plan,
+        &AskedIn::Plan(session),
         |press| crate::sessions::page::SessionAct::Outside(press.code()),
     );
     for line in rests.kept {
@@ -337,6 +328,8 @@ pub(super) fn render(
         Strip {
             menus,
             rest_blocked,
+            session: root.app.sessions.gv_selected(),
+            sends: root.app.rest_on_sheets(&Who::Party),
             icons,
             carry,
         },
@@ -437,6 +430,7 @@ fn body(
         };
         let order = orders.get(at).and_then(Option::as_ref);
         let moves = RowMoves {
+            revision: view.revision,
             up: order.and_then(RowOrder::up),
             down: order.and_then(RowOrder::down),
             focus: focus.get(at).cloned().flatten(),
@@ -464,7 +458,7 @@ fn body(
                 window,
                 cx,
             ),
-            PlanRow::Group(row) => group_row(row, &view.group_blocked, cx),
+            PlanRow::Group(row) => group_row(row, &view.group_blocked, view.revision, cx),
             PlanRow::Many(row) => {
                 let blocked = row.remove_blocked(&view.group_blocked);
                 many_row(row, moves, blocked, cx)
@@ -561,22 +555,26 @@ fn plan_heading(view: &PlanView, cx: &mut Context<SplatRoot>) -> AnyElement {
         .into_any_element()
 }
 
-/// What the Add strip takes besides the plan's view: the Fight and Group menus, and why a rest
-/// cannot go now while the Add of a rest is the party's (`Splat::plan_rest_blocker`).
+/// What the Add strip takes besides the plan's view. A block on Rest party leaves
+/// reminders and recorded rests available.
 struct Strip {
     menus: [AnyElement; 2],
     rest_blocked: Option<String>,
+    session: Option<uuid::Uuid>,
+    sends: bool,
     icons: bool,
     carry: bool,
 }
 
-/// `Add`: Fight and Group (menus of what the campaign has), Scene, Long rest, and the rarer
+/// `Add`: Fight and Group (menus of what the campaign has), Scene, Rest, and the rarer
 /// kinds under `⋯`.
 fn add_strip(
     view: &PlanView,
     Strip {
         menus: [fight, group],
         rest_blocked,
+        session,
+        sends,
         icons,
         ..
     }: Strip,
@@ -587,15 +585,7 @@ fn add_strip(
         .name("Add a scene")
         .density(Density::Read)
         .on_click(on(cx, PlanAct::OpenScene));
-    // A rest for the session being played is the party's rest, off with its reason.
-    let rest_blocked: Option<SharedString> = blocked
-        .map(SharedString::new_static)
-        .or(rest_blocked.map(SharedString::from));
-    let rest = kit::Button::quiet("plan-add-long-rest", Kind::LongRest.word())
-        .name("Add Long rest")
-        .density(Density::Read)
-        .blocked(rest_blocked.clone())
-        .on_click(on(cx, PlanAct::Add(Kind::LongRest)));
+    let rest = kit::Button::quiet("plan-add-rest-button", "Rest").density(Density::Read);
     let (scene, rest) = if icons {
         (
             scene.icon(icons::CHECK_SQUARE),
@@ -604,6 +594,47 @@ fn add_strip(
     } else {
         (scene, rest)
     };
+    let mut rests = kit::MenuButton::new("plan-add-rest", rest);
+    let choice = |rest: Rest, label: &'static str, heading: &'static str| {
+        let item = kit::MenuItem::new(label).icon(rest.icon());
+        match rest {
+            Rest::Short => item.heading_before(heading),
+            Rest::Long => item,
+        }
+    };
+    for rest in Rest::BOTH {
+        rests = rests.item(
+            kit::MenuItem::new(rest.plan_label())
+                .icon(rest.icon())
+                .on_click(on(cx, PlanAct::PlanRest(rest.title()))),
+        );
+    }
+    for rest in Rest::BOTH {
+        rests = rests.item(
+            choice(rest, rest.record_label(), "Timeline only")
+                .blocked(blocked)
+                .on_click(on(cx, PlanAct::Add(rest.kind()))),
+        );
+    }
+    for rest in Rest::BOTH {
+        rests = rests.item(
+            choice(
+                rest,
+                rest.party_label(sends),
+                if sends {
+                    "In play · D&D Beyond"
+                } else {
+                    "In play · Splat only"
+                },
+            )
+            .blocked(rest_blocked.clone())
+            .on_click(kit::clicked(cx, move |root| {
+                if let Some(session) = session {
+                    root.app.ask_rest(rest, Who::Party, AskedIn::Plan(session));
+                }
+            })),
+        );
+    }
     let mut more = kit::MenuButton::new(
         "plan-add-more",
         kit::Button::quiet("plan-add-more-button", "")
@@ -611,12 +642,7 @@ fn add_strip(
             .name("More to add")
             .density(Density::Read),
     );
-    for kind in [Kind::Day, Kind::ShortRest, Kind::Travel, Kind::Event] {
-        let blocked = if kind == Kind::ShortRest {
-            rest_blocked.clone()
-        } else {
-            blocked.map(SharedString::new_static)
-        };
+    for kind in [Kind::Day, Kind::Travel, Kind::Event] {
         more = more.item(
             kit::MenuItem::new(kind.word())
                 .icon(bridge_icon(kind))
@@ -626,12 +652,15 @@ fn add_strip(
     }
     kit::wrapping_row()
         .py(XS)
+        .relative()
+        .child(kit::layer::body_height_start())
         .child(kit::secondary_text("Add").pr(XS))
         .child(fight)
         .child(group)
         .child(scene)
-        .child(rest)
+        .child(rests)
         .child(more)
+        .child(kit::layer::room_end())
         .into_any_element()
 }
 
@@ -1143,6 +1172,7 @@ fn ordered(
 /// `Move down`, and its menu button's keyboard, which the row keeps when it moves.
 #[derive(Default)]
 struct RowMoves {
+    revision: Option<crate::design::memo::Revision>,
     up: Option<PlanMove>,
     down: Option<PlanMove>,
     focus: Option<gpui::FocusHandle>,
@@ -1409,24 +1439,12 @@ fn event_details(
                 cx,
             ));
         if let Some(restores) = details.rest {
-            let status = crate::timeline::page::long_rest_status(restores);
-            column = column.child(
-                kit::h_flex()
-                    .gap(L)
-                    .child(kit::status(&kit::Status::of(&status)))
-                    .child(
-                        kit::Button::quiet(
-                            id(format!("plan-rest-ruling-{event}")),
-                            if restores {
-                                "Mark not at full"
-                            } else {
-                                "Mark everyone at full"
-                            },
-                        )
-                        .density(Density::Read)
-                        .on_click(on(cx, PlanAct::RestRuling(event.to_owned(), !restores))),
-                    ),
-            );
+            column = column.child(crate::gui::pages::timeline::detail::rest_ruling(
+                id(format!("plan-rest-ruling-{event}")),
+                restores,
+                true,
+                on(cx, PlanAct::RestRuling(event.to_owned(), !restores)),
+            ));
         }
     }
     // A played fight's block has its own `Timeline` among its links.
@@ -1643,10 +1661,10 @@ fn fight_row(
         open,
         ..
     } = row;
-    let mut items = vec![
-        kit::MenuItem::new("Remove from tonight")
-            .on_click(on(cx, PlanAct::RemoveFight(position, name.clone()))),
-    ];
+    let mut items = vec![kit::MenuItem::new("Remove from tonight").on_click(on(
+        cx,
+        PlanAct::RemoveFight(position, name.clone(), moves.revision),
+    ))];
     if let Some(saved) = &saved {
         items.push(
             kit::MenuItem::new("Start a new run")
@@ -1719,7 +1737,12 @@ impl SmallText for Div {
     }
 }
 
-fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn group_row(
+    row: GroupRow,
+    blocked: &Option<String>,
+    revision: Option<crate::design::memo::Revision>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let second_words = row.second();
     let GroupRow {
         position,
@@ -1748,7 +1771,10 @@ fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot
     let mut items = vec![
         kit::MenuItem::new("Remove from tonight")
             .blocked(blocked.clone())
-            .on_click(on(cx, PlanAct::RemoveGroup(position, name.clone()))),
+            .on_click(on(
+                cx,
+                PlanAct::RemoveGroup(position, name.clone(), revision),
+            )),
     ];
     if joins_fight && edit_word == "Edit group" {
         items.push(
@@ -1807,9 +1833,9 @@ fn many_row(
         second = second.child(small(path.clone()));
     }
     let remove = if row.group {
-        PlanAct::RemoveGroup(row.position, row.name.clone())
+        PlanAct::RemoveGroup(row.position, row.name.clone(), moves.revision)
     } else {
-        PlanAct::RemoveFight(row.position, row.name.clone())
+        PlanAct::RemoveFight(row.position, row.name.clone(), moves.revision)
     };
     let items = vec![
         kit::MenuItem::new("Remove from tonight")

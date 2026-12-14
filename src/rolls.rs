@@ -993,9 +993,6 @@ pub struct ArmedView {
     pub occurrence: Option<SpellOccurrence>,
     /// What to do next, such as `Click a target. Escape stops.`
     pub status: String,
-    /// The longest words `status` can say for any armed action and roll mode. The hint keeps
-    /// the lines these take, so `Stop` below it keeps its y in every mode (FK4).
-    pub reserve: String,
     pub actions: Vec<(&'static str, ArmedAction)>,
 }
 

@@ -67,40 +67,17 @@ pub fn tile_row(
     let refs: Vec<&Chip> = chips.iter().collect();
     if let Some(ctx) = ctx {
         if let Some(view) = plain::armed_under(ctx, &refs) {
-            // What to do now, then what can follow, each on its own line.
-            block = block
-                .child(
-                    kit::flex_row()
-                        .items_start()
-                        .gap(XS)
-                        .child(kit::icon(crate::gui::icons::ARMED, Type::Body, c.accent))
-                        // The status wraps in the room left of the icon.
-                        .child(div().flex_1().min_w_0().child(kit::text(
-                            Type::Small,
-                            c.text,
-                            view.status.clone(),
-                        ))),
-                )
-                .child(kit::button::line(view.actions.iter().enumerate().map(
-                    |(at, (word, action))| {
-                        let ctx = ctx.clone();
-                        let action = *action;
-                        let id = super::parts::child(id, format!("armed-{at}"));
-                        // FI9: the step that continues the task is framed; a quiet one that
-                        // starts a line hangs its padding in the gutter (`button::line`).
-                        let button = if action.continues() {
-                            kit::Button::secondary(id, *word)
-                        } else {
-                            kit::Button::quiet(id, *word)
-                        };
-                        button.density(crate::gui::theme::Density::Read).on_click(
-                            move |_, window, _| {
-                                plain::send_armed_action(&ctx, action);
-                                window.refresh();
-                            },
-                        )
-                    },
-                )));
+            block = block.child(kit::roll_link::armed_line(
+                &view,
+                |at| super::parts::child(id, format!("armed-{at}")),
+                |button, action| {
+                    let ctx = ctx.clone();
+                    button.on_click(move |_, window, _| {
+                        plain::send_armed_action(&ctx, action);
+                        window.refresh();
+                    })
+                },
+            ));
         } else {
             let links: Vec<&RollLink> = chips.iter().map(|chip| &chip.link).collect();
             if let Some(parts) = plain::preview_parts(ctx, entry, &links) {

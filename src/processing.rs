@@ -168,7 +168,7 @@ pub struct Config {
     pub provider: Provider,
     pub llm_url: String,
     pub llm_model: String,
-    /// The addresses of the last Save key presses. Only the keyring entry can
+    /// The addresses of the last keys submitted with the form. Only the keyring entry can
     /// tell us which service owns the key that actually made it to disk.
     pub speech_key_for: String,
     pub llm_key_for: String,
@@ -258,7 +258,7 @@ fn same_service(saved_for: &str, url: &str) -> bool {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct KeyService {
     pub slot: KeySlot,
     provider: Provider,
@@ -266,6 +266,20 @@ pub(crate) struct KeyService {
 }
 
 impl KeyService {
+    /// The same address that endpoint() will use, including any port and base path.
+    /// A spelling change such as an added trailing slash cannot create a second key.
+    pub(crate) fn normalized(mut self) -> Option<Self> {
+        if self.provider == Provider::CodexCli {
+            return None;
+        }
+        self.address = service_url(&self.address)
+            .ok()?
+            .as_str()
+            .trim_end_matches('/')
+            .into();
+        Some(self)
+    }
+
     pub fn matches(&self, slot: KeySlot, config: &Config) -> bool {
         let (provider, address) = config.service(slot);
         self.slot == slot
@@ -291,11 +305,12 @@ impl Config {
 
     pub(crate) fn key_service(&self, slot: KeySlot) -> Option<KeyService> {
         let (provider, address) = self.service(slot);
-        (provider != Provider::CodexCli && service_url(address).is_ok()).then(|| KeyService {
+        KeyService {
             slot,
             provider,
             address: address.to_owned(),
-        })
+        }
+        .normalized()
     }
 
     /// These compare settings only. They cannot authorize use of a secret.

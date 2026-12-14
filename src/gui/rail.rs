@@ -561,19 +561,7 @@ fn lower_group(
                 app.lookup.drawn() && !trackers,
             )
             .hint("Search everything, beside this page (Ctrl+K)")
-            .on_click(cx.listener(move |root, _, window, cx| {
-                // The rail names a view. Ctrl+K still focuses or closes the current panel.
-                let lookup = &mut root.app.lookup;
-                if lookup.place() != crate::lookup::Place::Arranged {
-                    lookup.back_from_trackers();
-                }
-                if lookup.place() == crate::lookup::Place::Panel && trackers {
-                    lookup.take_keyboard();
-                    cx.notify();
-                } else {
-                    root.lookup_key(window, cx);
-                }
-            })),
+            .on_click(cx.listener(|root, _, window, cx| root.lookup_key(window, cx))),
         )
         .child(
             kit::NavToggle::new(
