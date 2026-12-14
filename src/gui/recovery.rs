@@ -99,7 +99,7 @@ impl SplatRoot {
         ));
     }
 
-    pub(super) fn checkpoint(&mut self) {
+    pub(crate) fn checkpoint(&mut self) {
         self.collect_drafts(false);
     }
 

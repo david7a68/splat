@@ -20,7 +20,7 @@ impl CloseReview {
         let saved_party = app.recovery.campaign_saved()
             && items
                 .iter()
-                .any(|(_, work)| matches!(work, CloseWork::PartySync));
+                .any(|(_, work)| work.effect == Effect::Sheet);
         Some(Self {
             opening,
             campaign: app.campaigns.active_id(),
@@ -29,20 +29,13 @@ impl CloseReview {
         })
     }
 
-    pub fn items(&self) -> &[(String, CloseWork)] {
-        &self.items
-    }
-
-    pub fn saved_party(&self) -> bool {
-        self.saved_party
-    }
-
-    pub fn resume(&self) -> Option<CloseWork> {
+    pub(crate) fn len(&self) -> usize { self.items.len() }
+    fn resume(&self) -> Option<CloseWork> {
         self.items
             .iter()
-            .map(|(_, work)| *work)
+            .map(|(_, work)| work.clone())
             .find(|work| work.loses_on_close(self.saved_party))
-            .or_else(|| self.items.first().map(|(_, work)| *work))
+            .or_else(|| self.items.first().map(|(_, work)| work.clone()))
     }
 
     pub fn current(&self, app: &Splat) -> bool {
@@ -76,105 +69,139 @@ impl CloseReview {
     }
 }
 
-impl CloseWork {
-    pub(crate) fn place(self) -> Option<&'static str> {
-        Some(match self {
-            Self::AddCampaign => "Add campaign in Settings",
-            Self::Entry | Self::Packages | Self::Library => "Library",
-            Self::Settings(form) => form.place().page().name(),
-            Self::RecordingKey => crate::SettingsForm::Recording.place().page().name(),
-            Self::Session(_) | Self::SessionFiles => Page::Sessions.name(),
-            Self::WorldNpc | Self::World(_) | Self::WorldRepair => Page::World.name(),
-            Self::LookupNpc | Self::Lookup(_) => "Lookup",
-            Self::CampaignRepair => Page::Campaign.name(),
-            Self::EncounterDraft => Page::Encounters.name(),
-            Self::Timeline => Page::Timeline.name(),
-            Self::Run | Self::Sync { .. } => Page::Run.name(),
-            Self::Character | Self::PartyInventory | Self::PartyAction | Self::PartySync => {
-                Page::Party.name()
-            }
-            Self::Background | Self::Recovery => return None,
-        })
+
+use std::rc::Rc;
+
+/// Effects that can change the choices for a whole group of rows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Effect {
+    Edit,
+    Job,
+    Pending,
+    Sheet,
+    Sync { loses: bool },
+    Copy,
+    Warning,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Write {
+    pub editor: Editor,
+    pub details: bool,
+    pub save: fn(&mut Splat, bool) -> bool,
+}
+
+/// A line carries its own return action. Nothing needs to look its owner up again.
+#[derive(Clone)]
+pub(crate) struct CloseWork {
+    place: Option<&'static str>,
+    open: Rc<dyn Fn(&mut SplatRoot)>,
+    protection: Protection,
+    pub(super) effect: Effect,
+    pub(super) write: Option<Write>,
+    pub(crate) link: Link,
+}
+
+// A review compares destinations and risks, never the allocation of a callback.
+impl PartialEq for CloseWork {
+    fn eq(&self, other: &Self) -> bool {
+        (self.place,self.protection,self.effect,self.link) == (other.place,other.protection,other.effect,other.link)
+    }
+}
+impl Eq for CloseWork {}
+impl std::fmt::Debug for CloseWork {
+    fn fmt(&self, f:&mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (self.place,self.protection,self.effect,self.link).fmt(f)
     }
 }
 
-
-use crate::sessions::page::CloseWork as Session;
-
 impl CloseWork {
-    pub(crate) fn loses_on_close(self, saved_party: bool) -> bool {
-        match self {
-            Self::Background | Self::PartyInventory | Self::PartyAction => false,
-            Self::PartySync => !saved_party,
-            Self::Sync { loses } => loses,
-            _ => true,
+    pub(crate) fn place(&self) -> Option<&'static str> {self.place}
+    #[cfg(test)]
+    pub(crate) fn credential(&self) -> bool { self.protection == Protection::Credential }
+
+    pub(super) fn new(place: &'static str, protection: Protection, open: impl Fn(&mut SplatRoot) + 'static) -> Self {
+        Self { place: Some(place), protection, open: Rc::new(open), effect: Effect::Edit, write: None, link: Link::Plain }
+    }
+    pub(super) fn page(page: Page, protection: Protection) -> Self {
+        Self::new(page.name(), protection, move |root| root.app.page = page).link(Link::Page(page))
+    }
+    pub(super) fn stay(effect: Effect) -> Self {
+        Self {place: None, effect, ..Self::new("", Protection::Decision, |_| {})}
+    }
+    pub(super) fn link(mut self, link: Link) -> Self { self.link = link; self }
+    pub(super) fn effect(mut self, effect: Effect) -> Self { self.effect = effect; self }
+
+    fn loses_on_close(&self, saved_party: bool) -> bool {
+        match self.effect {
+            Effect::Job | Effect::Pending => false,
+            Effect::Sheet => !saved_party,
+            Effect::Sync { loses } => loses,
+            Effect::Edit | Effect::Copy | Effect::Warning => true,
         }
     }
 
-    pub(crate) fn fallback(self) -> Option<&'static str> {
-        match self {
-            Self::Session(Session::Note) => Some(key::SESSION_NOTE),
-            Self::Session(Session::Template) => Some(key::TEMPLATE_BODY),
-            Self::Timeline => Some(key::TIMELINE_FAILED),
-            Self::World(_) | Self::Lookup(_) => Some(key::WORLD_TEXT),
-            _ => None,
+    pub(crate) fn fallback(&self) -> Option<&'static str> {
+        match self.protection {
+            Protection::Backup(key) => Some(key),
+            Protection::Reader(..) => Some(key::WORLD_TEXT),
+            Protection::Draft(_) | Protection::Decision | Protection::Credential => None,
         }
     }
+}
 
-    /// A failed direct write, a running operation or unconfirmed sync still needs a decision.
-    pub(crate) fn owns(self, key: &str) -> bool {
-        match self {
-            Self::AddCampaign => key == key::CAMPAIGN_ADD,
-            Self::Library => key.starts_with(key::LIBRARY_SOURCE),
-            Self::Settings(form) => match form {
-                SettingsForm::CampaignDetails => key.starts_with(key::CAMPAIGN_DETAILS),
-                SettingsForm::Recording => key == key::RECORDING,
-                SettingsForm::Packages => key == key::PACKAGE_CHOICES,
-                SettingsForm::RunSettings | SettingsForm::CombatFolder(_) => {
-                    key == key::RUN_SETTINGS
-                }
-                SettingsForm::SessionFolder => key == key::SESSION_FOLDER,
-            },
-            Self::Session(Session::Form) => key == key::SESSION_FORM,
-            Self::Session(Session::NewTemplate) => key == key::SESSION_TEMPLATE,
-            Self::Session(Session::Scene) => key == key::SESSION_SCENES,
-            Self::WorldNpc => key == key::WORLD_NPC,
-            Self::LookupNpc => key == key::LOOKUP_NPC,
-            Self::World(_) => key == key::WORLD_READER,
-            Self::Lookup(_) => key == key::LOOKUP_READER,
-            Self::Character => key == key::PARTY_CHARACTER,
-            Self::WorldRepair => key == key::WORLD_REPAIRS,
-            Self::CampaignRepair => key == key::PACKAGE_REPAIRS,
-            Self::EncounterDraft => key == key::ENCOUNTERS,
-            Self::Session(Session::Note | Session::Template)
-            | Self::SessionFiles
-            | Self::Entry
-            | Self::Packages
-            | Self::RecordingKey
-            | Self::Run
-            | Self::Sync { .. }
-            | Self::Timeline
-            | Self::PartyAction
-            | Self::PartyInventory
-            | Self::PartySync
-            | Self::Recovery
-            | Self::Background => false,
-        }
-    }
+pub(crate) fn resume(root: &mut SplatRoot, work: &CloseWork) {
+    (work.open)(root);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Protection {
+    Credential,
+    Draft(&'static str),
+    Backup(&'static str),
+    Reader(&'static str, uuid::Uuid, Place),
+    Decision,
 }
 
 pub(super) fn matches_key(name: &str, key: &str) -> bool {
     key == name || (name.ends_with('/') && key.starts_with(name))
 }
 
+impl Protection {
+    fn owns(&self, key: &str) -> bool {
+        match self {
+            Self::Draft(name) | Self::Reader(name, ..) => matches_key(name, key),
+            Self::Backup(_) | Self::Decision | Self::Credential => false,
+        }
+    }
+
+    fn direct(&self, app: &Splat) -> bool {
+        match self {
+            Self::Reader(_, id, Place::World) => {
+                app.world_page.reader.texts().unsaved_at(*id, Place::World)
+            }
+            Self::Reader(_, id, Place::Lookup) => {
+                app.lookup.reader.texts().unsaved_at(*id, Place::Lookup)
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Splat {
-    pub(crate) fn check_recovery(&self, items: &mut Vec<(String, CloseWork)>) {
+    pub(crate) fn unsaved_items(&self) -> Lines {
+        let mut items = self.close_rows().finish();
+        self.check_recovery(&mut items);
+        items
+    }
+
+    fn check_recovery(&self, items: &mut Vec<(String, CloseWork)>) {
         for file in self.recovery.files() {
-            if let Some((error,writing)) = file.failure() {
+            if let Some((error, writing)) = file.failure() {
                 if file.drafts.changed() && file.drafts.is_open(key::CAMPAIGN_ADD) {
                     items.push((
                         "The new campaign name or folder is not saved.".to_owned(),
-                        CloseWork::AddCampaign,
+                        add_campaign(),
                     ));
                 }
                 if (file.drafts.changed() || writing)
@@ -182,145 +209,241 @@ impl Splat {
                         || file
                             .drafts
                             .open_keys()
-                            .any(|key| !items.iter().any(|(_, work)| work.owns(key))))
+                            .any(|key| !items.iter().any(|(_, work)| work.protection.owns(key))))
                     || file.drafts.invalid()
                 {
-                    items.push((error.to_owned(), CloseWork::Recovery));
+                    items.push((error.to_owned(), CloseWork::stay(Effect::Warning)));
                 }
                 continue;
             }
             items.retain(|(_, work)| {
-                use crate::world::texts::Place;
-                let direct = match work {
-                    CloseWork::World(id) => {
-                        self.world_page.reader.texts().unsaved_at(*id, Place::World)
-                    }
-                    CloseWork::Lookup(id) => {
-                        self.lookup.reader.texts().unsaved_at(*id, Place::Lookup)
-                    }
-                    _ => false,
-                };
-                direct || !file.drafts.open_keys().any(|key| work.owns(key))
+                let protection = work.protection;
+                protection.direct(self) || !file.drafts.open_keys().any(|key| protection.owns(key))
             });
         }
     }
 }
 
-impl Splat {
-    pub(crate) fn can_save_on_close(&self, items: &[(String, CloseWork)]) -> bool {
-        !items.is_empty()
-            && items.iter().all(|(_, work)| match work {
-                CloseWork::Library => self.library.can_save_and_close(),
-                CloseWork::Session(item) => self.sessions.can_save_on_close(*item),
-                _ => false,
-            })
-    }
+/// A request to open a draft is always separate from the safe default.
+pub(crate) enum Keep {
+    Stay(&'static str),
+    Review(&'static str),
+    Edit(&'static str),
+}
 
-    /// Check again at the press. A failed write leaves the window open and the
-    /// prompt reads the remaining work on its next draw.
-    pub(crate) fn save_for_close(&mut self) -> bool {
-        let items = self.unsaved_items();
-        if !self.can_save_on_close(&items) {
-            return false;
-        }
-        if items
+pub(crate) enum Save {
+    Copy,
+    Edits,
+    None,
+}
+
+pub(crate) struct ClosePlan {
+    pub title: String,
+    pub first: CloseWork,
+    pub discard_label: &'static str,
+    pub advice: &'static str,
+    pub lines: Vec<String>,
+    pub keep: Keep,
+    pub failure: Option<String>,
+    pub loses: bool,
+    pub review: bool,
+    pub connect: bool,
+    pub save: Save,
+}
+impl CloseReview {
+    pub(crate) fn plan(&self, app: &Splat) -> Option<ClosePlan> {
+        let items = &self.items;
+        let first = self.resume()?;
+        let saved_party = self.saved_party;
+        let only_party = saved_party
+            && items
+                .iter()
+                .all(|(_, work)| work.effect == Effect::Sheet);
+        let only_sync = items.len() == 1 && matches!(first.effect, Effect::Sync { .. });
+
+        let only_run_unsaved = items.len() == 1 && first.effect == Effect::Copy;
+        let sync_loss = items
             .iter()
-            .any(|(_, work)| matches!(work, CloseWork::Library))
-            && !self.library.save_for_close()
-        {
-            return false;
-        }
-        if items
+            .any(|(_, work)| matches!(work.effect, Effect::Sync { loses: true }));
+        let background = items
             .iter()
-            .any(|(_, work)| matches!(work, CloseWork::Session(_)))
-            && !self.sessions.save_for_close(items.iter().any(|(_, work)| {
-                matches!(work, CloseWork::Session(sessions::page::CloseWork::Form))
-            }))
-        {
-            return false;
-        }
-        true
+            .all(|(_, work)| work.effect == Effect::Job);
+        let stops = items
+            .iter()
+            .any(|(_, work)| work.effect == Effect::Job);
+        let loses = items
+            .iter()
+            .any(|(_, work)| work.loses_on_close(saved_party));
+        let can_save = items.iter().all(|(_,work)| work.write.is_some());
+        let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
+    let signed_out = app.settings.signed_out();
+    let (title, keep, discard_label, advice) = if background {
+        (
+            if app.sessions.recording() {
+                "Recording has not finished"
+            } else {
+                "Processing has not finished"
+            },
+            if app.sessions.recording() {
+                Keep::Stay("Keep recording")
+            } else {
+                Keep::Stay("Keep processing")
+            },
+            "Stop and close",
+            "",
+        )
+    } else if only_party {
+        (
+            splat_party::combat_sync::UNSENT_SHEET_CHANGES,
+            Keep::Review("Review sheet changes"),
+            "Close now",
+            "Closing keeps these changes on this computer. Splat will ask before sending them when you return.",
+        )
+    } else if only_run_unsaved {
+        (
+            "This run could not be saved",
+            Keep::Review("Keep running"),
+            "Close and lose changes",
+            "Closing loses changes since the last save.",
+        )
+    } else if only_sync {
+        (
+            if conflict.is_some() {
+                "Sync conflict"
+            } else if signed_out {
+                "Changes not sent to D&D Beyond"
+            } else {
+                "Sync has not finished"
+            },
+            Keep::Review("Keep running"),
+            if sync_loss {
+                "Close and lose changes"
+            } else {
+                "Close now"
+            },
+            if sync_loss && conflict.is_some() {
+                "Review the conflict. Wait for D&D Beyond to confirm your changes before closing."
+            } else if sync_loss && signed_out {
+                "Connect and finish sync before closing to keep these changes."
+            } else if sync_loss {
+                "Keep running and finish sync before closing to keep these changes."
+            } else if conflict.is_some()
+                && let Some(advice) = app
+                    .encounters
+                    .run()
+                    .and_then(|run| run.conflict_advice(false))
+            {
+                advice
+            } else if signed_out {
+                "Connect to send these changes. Closing keeps the saved run."
+            } else {
+                "Keep running to finish sync. Closing keeps the saved run."
+            },
+        )
+    } else {
+        (
+            if loses {
+                "Unsaved changes"
+            } else {
+                "Before you close"
+            },
+            if loses && let Some(place) = first.place() {
+                Keep::Edit(place)
+            } else {
+                Keep::Stay("Stay open")
+            },
+            if loses {
+                "Close and lose changes"
+            } else if stops {
+                "Stop and close"
+            } else {
+                "Close now"
+            },
+            if saved_party {
+                "Splat keeps unsent sheet changes on this computer and asks before sending them when you return."
+            } else if sync_loss {
+                "Finish sync before closing to keep your changes to the sheet."
+            } else {
+                ""
+            },
+        )
+    };
+    let title = if background {
+        app.sessions
+            .recording_label()
+            .map(|label| format!("“{label}” is recording"))
+            .or_else(|| {
+                app.sessions
+                    .processing_label()
+                    .map(|label| format!("“{label}” is processing"))
+            })
+            .unwrap_or_else(|| title.to_owned())
+    } else if only_sync && let Some(name) = &conflict {
+        format!("{name} has a sync conflict")
+    } else {
+        title.to_owned()
+    };
+        let (review, connect) = (
+            (only_sync || sync_loss) && conflict.is_some(),
+            (only_party || only_sync || sync_loss) && signed_out,
+        );
+        let show = !only_sync
+            || conflict.is_none()
+            || sync_loss
+            || app
+                .encounters
+                .run()
+                .is_some_and(|run| run.syncs.values().any(|sync| sync.awaiting_action()));
+
+        let failure = if only_run_unsaved {
+            app.encounters
+                .run()
+                .and_then(|run| run.copy_failure.as_deref())
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        let lines = items
+            .iter()
+            .filter_map(|(line, work)| {
+                (show && work.effect != Effect::Warning).then(||line.clone())
+            })
+            .collect();
+        Some(ClosePlan {
+            title,
+            first,
+            discard_label,
+            advice,
+            lines,
+            keep,
+            failure,
+            loses,
+            review,
+            connect,
+            save: if only_run_unsaved {
+                Save::Copy
+            } else if can_save {
+                Save::Edits
+            } else {
+                Save::None
+            },
+        })
     }
 }
-/// The rail and Keep editing lead to the same reader, note or form.
-pub(crate) fn resume(root: &mut SplatRoot, work: CloseWork) {
-    let app = &mut root.app;
-    match work {
-        CloseWork::AddCampaign => {
-            app.campaigns.focus_add();
-            app.settings_tab = SettingsTab::Account;
-            app.page = Page::Settings;
-        }
-        CloseWork::Entry => {
-            app.page = Page::Library;
-            app.library.open_new_entry();
-        }
-        CloseWork::Packages => {
-            app.page = Page::Library;
-            if !app.library.forms().0 {
-                app.library.toggle_package_form();
+impl Splat {
+    /// Rebuild the rows at the press. Check every row before writing the
+    /// first file. Each editor writes once, in display order.
+    pub(crate) fn save_for_close(&mut self) -> bool {
+        let mut writes: Vec<Write> = Vec::new();
+        for (_, work) in self.unsaved_items() {
+            let Some(write) = work.write else { return false };
+            if let Some(batch) = writes.iter_mut().find(|batch| batch.editor == write.editor) {
+                batch.details |= write.details;
+            } else {
+                writes.push(write);
             }
         }
-        CloseWork::Library => {
-            app.page = Page::Library;
-            app.library.refocus_draft();
-        }
-        CloseWork::Settings(crate::SettingsForm::Recording) | CloseWork::RecordingKey => {
-            app.open_tab(crate::SettingsForm::Recording.place());
-            if app.processing.key_close_warning().is_some() {
-                app.processing.clear_focus();
-                root.pages.settings.recording.resume_key();
-            }
-        }
-        CloseWork::Settings(form) => {
-            app.open_tab(form.place());
-        }
-        CloseWork::Session(item) => {
-            app.page = Page::Sessions;
-            app.sessions.keep_editing(item);
-            root.pages.sessions.focus_template = app.sessions.gv_templates_shown();
-        }
-        CloseWork::WorldNpc => {
-            app.page = Page::World;
-            app.world_page.open_held();
-        }
-        CloseWork::World(id) => {
-            app.page = Page::World;
-            app.world_page.press_note(id);
-        }
-        CloseWork::LookupNpc => {
-            app.notes_give_way();
-            app.lookup.show_generated();
-        }
-        CloseWork::Lookup(id) => app.open_in_lookup(id),
-        CloseWork::CampaignRepair => {
-            let path = app
-                .campaign_content
-                .dirty_repairs()
-                .next()
-                .map(str::to_owned);
-            if let Some(path) = path {
-                resume_campaign_repair(root, &path);
-            }
-        }
-        CloseWork::WorldRepair => {
-            let path = app.world_page.dirty_repairs().next().map(str::to_owned);
-            if let Some(path) = path {
-                resume_repair(root, &path);
-            }
-        }
-        CloseWork::EncounterDraft => {
-            app.page = Page::Encounters;
-            app.encounters.refocus_draft();
-        }
-        CloseWork::Timeline => app.page = Page::Timeline,
-        CloseWork::SessionFiles => app.page = Page::Sessions,
-        CloseWork::Run | CloseWork::Sync { .. } => app.page = Page::Run,
-        CloseWork::Character | CloseWork::PartyInventory | CloseWork::PartyAction => {
-            app.page = Page::Party
-        }
-        CloseWork::PartySync => pages::party::review_changes(root),
-        CloseWork::Background | CloseWork::Recovery => {}
+        !writes.is_empty() && writes.into_iter().all(|write| (write.save)(self, write.details))
     }
 }
 
@@ -352,6 +475,8 @@ pub(crate) fn resume_repair(root: &mut SplatRoot, path: &str) {
 mod tests {
     use super::*;
     use crate::ui_state::Store;
+
+
     #[test]
     fn character_recovery_only_clears_its_own_close_warning() {
         let dir = tempfile::tempdir().unwrap();
@@ -370,39 +495,27 @@ mod tests {
         file.drafts.keep(key::WORLD_NPC, Some("Mae"));
         file.save(None);
         assert_eq!(app.recovery.status().unwrap().word, "Drafts saved locally");
-        use CloseWork::{Background, Character, PartyAction, PartyInventory, PartySync};
-        let mut items = vec![
-            (String::new(), Character),
-            (String::new(), PartyInventory),
-            (String::new(), PartyAction),
-            (String::new(), PartySync),
-            (String::new(), Background),
-        ];
+        let mut items = [character(), pending(), pending(), review_sheet(), CloseWork::stay(Effect::Job)]
+            .map(|work| (String::new(), work)).to_vec();
         app.check_recovery(&mut items);
-        assert!(matches!(
-            items.as_slice(),
-            [
-                (_, PartyInventory),
-                (_, PartyAction),
-                (_, PartySync),
-                (_, Background)
-            ]
-        ));
+        assert_eq!(items.iter().map(|(_,work)| work.effect).collect::<Vec<_>>(),
+           [Effect::Pending, Effect::Pending, Effect::Sheet, Effect::Job]);
         assert!(!items.iter().any(|(_, work)| work.loses_on_close(true)));
         assert!(items.iter().any(|(_, work)| work.loses_on_close(false)));
-        assert!(Character.loses_on_close(true));
+        assert!(character().loses_on_close(true));
         app.close_state = CloseState::Prompt(crate::design::memo::Revised::new(()).revision());
         let mut shown = CloseReview::read(&app).unwrap();
         shown.saved_party = true;
         shown.items = items;
-        shown.items.push((String::new(), CloseWork::Timeline));
+        shown.items.push((String::new(), timeline_file()));
         assert!(
-            matches!(shown.resume(), Some(CloseWork::Timeline)),
+            shown.resume() == Some(timeline_file()),
             "Keep editing leads to the draft at risk before a saved sheet"
         );
         assert!(
             !shown.current(&app),
             "a change in the warnings ends the decision"
         );
+
     }
 }

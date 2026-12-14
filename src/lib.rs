@@ -260,7 +260,7 @@ impl Default for Splat {
 pub(crate) const NO_FIGHT_OPEN: &str = "No fight open";
 
 /// Run has its own keyboard and layout within the Encounters section.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 enum Page {
     /// The DM screen: tiles on a grid, for play (`screen`).
     Screen,

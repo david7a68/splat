@@ -1,28 +1,55 @@
 use super::*;
 use crate::CombatFolder;
 
-/// The same form identifies its save row, rail link, close row and destination.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SettingsForm {
-    /// Campaign → Packages: the package selections, with Reload from disk.
-    Packages,
-    /// Campaign → Rules and runs.
-    RunSettings,
-    /// Campaign → Link and folder: the Session folder.
-    SessionFolder,
-    /// Campaign → Link and folder: one destination for combat files.
-    CombatFolder(CombatFolder),
-    /// The campaign details form (name and folder), on Settings → Account and Link and folder.
-    CampaignDetails,
-    /// Settings → Recording and processing.
-    Recording,
+// Declare the save rows in display order. A folder has one row per destination.
+macro_rules! forms {
+    ($($before:ident => $first:ident,)* ; $folder:ident($kind:ident) => $owner:ident; $($after:ident => $last:ident,)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        pub(crate) enum SettingsForm { $($before,)* $folder($kind), $($after,)* }
+
+        impl SettingsForm {
+            pub(super) fn all() -> impl Iterator<Item = Self> {
+                [$(Self::$before,)*].into_iter()
+                    .chain($kind::ALL.map(Self::$folder))
+                    .chain([$(Self::$after,)*])
+            }
+
+            #[deny(clippy::wildcard_enum_match_arm)]
+            pub(super) fn editor(self) -> Editor {
+                match self {
+                    $(Self::$before => Editor::$first,)*
+                    Self::$folder(_) => Editor::$owner,
+                    $(Self::$after => Editor::$last,)*
+                }
+            }
+        }
+    };
 }
 
+forms! {
+    Packages => Packages,
+    RunSettings => RunSettings,
+    SessionFolder => Sessions,
+    ; CombatFolder(CombatFolder) => RunSettings;
+    CampaignDetails => Campaigns,
+    Recording => Recording,
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
 impl SettingsForm {
     pub(crate) fn for_key(key: &str) -> Option<Self> {
-        registrations()
-            .flat_map(|editor| editor.settings)
-            .find_map(|&(_, form)| super::close::matches_key(form.key(), key).then_some(form))
+        Self::all().find(|form| super::close::matches_key(form.key(), key))
+    }
+    pub(super) fn destination(self, protection: Protection) -> CloseWork {
+        let tab = self.place();
+        CloseWork::new(tab.page().name(), protection, move |root| {
+            let app = &mut root.app;
+            app.open_tab(tab);
+            if self == Self::Recording && app.processing.key_close_warning().is_some() {
+                app.processing.clear_focus();
+                root.pages.settings.recording.resume_key();
+            }
+        }).link(Link::Settings(self))
     }
 
     pub(super) fn key(self) -> &'static str {

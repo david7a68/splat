@@ -2,7 +2,7 @@
 use super::{SplatRoot, pages};
 use crate::{Splat, Page, design::icons, unsaved::*};
 use crate::gui::{kit, rail::rail_status, theme};
-use gpui::{Context, Div, ParentElement, Styled, Window};
+use gpui::{Context, Div, IntoElement, ParentElement, Styled, Window};
 use kit::v_flex;
 use theme::{RAIL_ITEM_GAP, colors};
 
@@ -17,21 +17,19 @@ pub(in crate::gui) fn switch_drafts(
     let resume = |label: String, action: RailAction| {
         kit::MenuItem::new(format!("Resume {label}")).on_click(cx.listener(
             move |root, _, _, cx| {
-                follow_status(root, action, cx);
+                follow_status(root, action.clone(), cx);
                 cx.notify();
             },
         ))
     };
-    for (owner, word, _) in app.pending_forms(true) {
-        entries.push(resume(word.to_owned(), Resume(owner)));
-    }
     for (state, action) in app.statuses() {
         let Some(action) = action.filter(|_| state.icon == icons::DRAFT) else {
             continue;
         };
-        let label = match action {
-            Resume(CloseWork::Settings(crate::SettingsForm::Recording)) => continue,
-            Resume(CloseWork::CampaignRepair) => {
+        if matches!(action, RailAction::Readers(_) | RailAction::Sheet) { continue; }
+        let label = match action.link() {
+            Link::Settings(crate::SettingsForm::Recording) => continue,
+            Link::CampaignRepair => {
                 entries.extend(
                     app.campaign_content
                         .dirty_repairs()
@@ -39,7 +37,7 @@ pub(in crate::gui) fn switch_drafts(
                 );
                 continue;
             }
-            Resume(CloseWork::WorldRepair) => {
+            Link::WorldRepair => {
                 entries.extend(
                     app.world_page
                         .dirty_repairs()
@@ -47,41 +45,22 @@ pub(in crate::gui) fn switch_drafts(
                 );
                 continue;
             }
-            Resume(CloseWork::WorldNpc) => {
+            Link::WorldNpc => {
                 format!("{} · World", app.world_page.held_npc().unwrap_or_default())
             }
-            Resume(CloseWork::LookupNpc) => format!(
+            Link::LookupNpc => format!(
                 "{} · Lookup",
                 app.lookup.generated_name().unwrap_or_default()
             ),
-            _ => state.word.to_owned(),
+            Link::Plain | Link::Page(_) | Link::Settings(_) => state.word.to_owned(),
         };
         entries.push(resume(label, action));
     }
     for edit in app.world_edits() {
         entries.push(world_item(edit, cx));
     }
-    for (owner, draft) in app
-        .sessions
-        .edited_files()
-        .filter(|(_, draft)| draft.unsaved())
-    {
-        let kind = if matches!(owner, crate::sessions::page::CloseWork::Template) {
-            "Template"
-        } else {
-            "Notes"
-        };
-        let file = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-        entries.push(resume(
-            format!("{kind} · {file}"),
-            Resume(CloseWork::Session(owner)),
-        ));
-    }
-    if app.timeline.unsaved() || app.timeline.not_saved() {
-        entries.push(resume(
-            "Timeline".to_owned(),
-            Resume(CloseWork::Timeline),
-        ));
+    for (label, work) in app.switch_files() {
+        entries.push(resume(label, Resume(work)));
     }
     entries
 }
@@ -101,29 +80,27 @@ fn repair_item(path: &str, cx: &Context<SplatRoot>) -> kit::MenuItem {
 }
 
 /// Open a lone draft directly. Name the reader when there is a choice.
-fn world_drafts(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
+fn world_drafts(root:&SplatRoot, work:Option<CloseWork>, window:&Window, cx:&mut Context<SplatRoot>) -> Option<gpui::AnyElement> {
     const MENU: &str = "rail-world-drafts";
     let status = kit::Status::new(icons::DRAFT, WORLD_DRAFT, colors().document.unsaved);
-    let link = kit::status_link("rail-world", status)
-        .hint("Return to your unsaved World notes")
-        .on_click(cx.listener(|root, _, window, cx| {
-            match root.app.world_edits().as_slice() {
-                [] => return,
-                [edit] => resume(root, edit.owner),
-                _ => kit::menu::open_popup(MENU, window, cx),
-            }
-            cx.notify();
-        }));
-    let id = gpui::ElementId::from(MENU);
-    let column = v_flex().child(link);
-    if !kit::menu::is_open(&id, window, cx) {
-        return column;
+    if let Some(work) = work {
+        let place = work.place()?;
+        return Some(
+            kit::status_link("rail-world", status)
+                .hint(format!("Resume editing the note in {place}."))
+                .on_click(kit::clicked(cx, move |root| {
+                    resume(root, &work)
+                }))
+                .into_any_element(),
+        );
     }
-    let mut menu = kit::LayerMenu::new(id);
-    for edit in root.app.world_edits() {
-        menu = menu.item(world_item(edit, cx));
+    let mut menu = kit::StatusMenu::new(MENU, status).hint("Choose a World note to keep editing.");
+    if kit::menu::is_open(&MENU.into(), window, cx) {
+        for edit in root.app.world_edits() {
+            menu = menu.item(world_item(edit, cx));
+        }
     }
-    column.child(kit::layer::in_window(menu))
+    Some(kit::layer::in_window(menu).into_any_element())
 }
 
 fn world_item(edit: Edit, cx: &Context<SplatRoot>) -> kit::MenuItem {
@@ -134,7 +111,7 @@ fn world_item(edit: Edit, cx: &Context<SplatRoot>) -> kit::MenuItem {
         owner,
     } = edit;
     kit::MenuItem::keyed(format!("{reader}-{id}"), format!("{name} · {reader}"))
-        .on_click(kit::clicked(cx, move |root| resume(root, owner)))
+        .on_click(kit::clicked(cx, move |root| resume(root, &owner)))
 }
 
 pub(in crate::gui) fn follow_status(
@@ -145,7 +122,9 @@ pub(in crate::gui) fn follow_status(
     use RailAction::{Encounter, Resume, SyncConflict, SyncStopped};
     let app = &mut root.app;
     match action {
-        Resume(work) => resume(root, work),
+        Resume(work) | RailAction::Form(work) => resume(root, &work),
+        RailAction::Sheet => pages::party::review_changes(root),
+        RailAction::Readers(_) => {} ,
         Encounter if app.encounters.group_open_in_plan() => {
             app.page = Page::Sessions;
             app.sessions.show_group_plan();
@@ -175,38 +154,34 @@ pub(in crate::gui) fn draft_links(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> (Div, Div) {
-    let app = &root.app;
     let mut waiting = v_flex().gap(RAIL_ITEM_GAP);
-    for (owner, word, _) in app.pending_forms(true) {
-        let status = kit::Status::new(icons::DRAFT, word, colors().document.unsaved);
-        waiting = waiting.child(
-            kit::status_link(word, status)
-                .hint(format!("Resume editing. {word}"))
-                .on_click(kit::clicked(cx, move |root| {
-                    resume(root, owner);
-                })),
-        );
-    }
-    // On an offline restart there was no connection to lose, so no Sync stopped notice.
-    if !app.party.connected() && !app.party.sync_stopped && app.party.unconfirmed() {
-        let status = kit::Status::new(
-            icons::DRAFT,
-            splat_party::combat_sync::UNSENT_SHEET_CHANGES,
-            colors().document.unsaved,
-        );
-        waiting = waiting.child(
-            kit::status_link("rail-sheet-changes", status)
-                .hint("Review unsent sheet changes in Party")
-                .on_click(kit::clicked(cx, pages::party::review_changes)),
-        );
-    }
-    if app.any_unsaved_edits() {
-        waiting = waiting.child(world_drafts(root, window, cx));
-    }
-    for (index, (state, action)) in root.app.statuses().into_iter().enumerate() {
-        if let Some(RailAction::Resume(owner)) = action {
-            match owner {
-                CloseWork::CampaignRepair => {
+    let mut index = 0usize;
+    for (state, action) in root.app.statuses() {
+        match &action {
+            Some(RailAction::Form(owner)) => {
+                let owner = owner.clone();
+                waiting = waiting.child(kit::status_link(state.word, kit::Status::of(&state))
+                    .hint(format!("Resume editing. {}", state.word))
+                    .on_click(kit::clicked(cx, move |root| resume(root, &owner))));
+                continue;
+            }
+            Some(RailAction::Sheet) => {
+                waiting = waiting.child(kit::status_link("rail-sheet-changes", kit::Status::of(&state))
+                    .hint("Review unsent sheet changes in Party")
+                    .on_click(kit::clicked(cx, pages::party::review_changes)));
+                continue;
+            }
+            Some(RailAction::Readers(work)) => {
+                waiting = waiting.children(world_drafts(root, work.clone(), window, cx));
+                continue;
+            }
+            Some(RailAction::Resume(_) | RailAction::Creature | RailAction::Encounter | RailAction::SyncConflict(_) | RailAction::SyncStopped) | None => {}
+        }
+        let id = ("rail-status", index);
+        index += 1;
+        if let Some(RailAction::Resume(owner)) = &action {
+            match owner.link {
+                Link::CampaignRepair => {
                     let mut repairs = root.app.campaign_content.dirty_repairs();
                     let Some(path) = repairs.next() else { continue };
                     let id = "rail-campaign-repairs";
@@ -240,7 +215,7 @@ pub(in crate::gui) fn draft_links(
                     }
                     continue;
                 }
-                CloseWork::WorldRepair
+                Link::WorldRepair
                     if root.app.world_page.dirty_repairs().nth(1).is_some() =>
                 {
                     let id = "rail-repairs";
@@ -254,32 +229,32 @@ pub(in crate::gui) fn draft_links(
                     waiting = waiting.child(kit::layer::in_window(menu));
                     continue;
                 }
-                CloseWork::WorldNpc | CloseWork::LookupNpc
+                Link::WorldNpc | Link::LookupNpc
                     if let (Some(world), Some(lookup)) = (
                         root.app.world_page.held_npc(),
                         root.app.lookup.generated_name(),
                     ) =>
                 {
-                    if matches!(owner, CloseWork::WorldNpc) {
+                    if matches!(owner.link, Link::WorldNpc) {
                         let mut menu = kit::StatusMenu::new("rail-npcs", kit::Status::of(&state))
                             .hint("Choose a generated character to review.");
                         for (name, place, work) in [
-                            (world, "World", CloseWork::WorldNpc),
-                            (lookup, "Lookup", CloseWork::LookupNpc),
+                            (world, "World", world_npc()),
+                            (lookup, "Lookup", lookup_npc()),
                         ] {
                             menu = menu.item(
                                 kit::MenuItem::keyed(place, format!("{name} · {place}"))
-                                    .on_click(kit::clicked(cx, move |root| resume(root, work))),
+                                    .on_click(kit::clicked(cx, move |root| resume(root, &work))),
                             );
                         }
                         waiting = waiting.child(kit::layer::in_window(menu));
                     }
                     continue;
                 }
-                _ => {}
+                Link::WorldRepair | Link::WorldNpc | Link::LookupNpc | Link::Page(_) | Link::Plain | Link::Settings(_) => {}
             }
         }
-        let line = rail_status(root, ("rail-status", index), state, action, None, cx);
+        let line = rail_status(root, id, state, action, None, cx);
         if state.icon == icons::DRAFT {
             waiting = waiting.child(line);
         } else {
@@ -289,63 +264,38 @@ pub(in crate::gui) fn draft_links(
     (slot, waiting)
 }
 pub(in crate::gui) fn file_links(root: &SplatRoot, mut slot: Div, cx: &Context<SplatRoot>) -> Div {
-    let app = &root.app;
-    for (owner, attention, word, hint) in app.sessions.attention_files() {
-        let template = matches!(owner, crate::sessions::page::CloseWork::Template);
-        let status = kit::Status::new(attention.icon, word, theme::color(attention.color));
-        slot = slot.child(
-            kit::status_link(
-                if template {
-                    "rail-lost-template"
-                } else {
-                    "rail-lost-Session"
-                },
-                status,
-            )
-            .hint(format!("{hint}. Open it in Session."))
-            .on_click(kit::clicked(cx, move |root| {
-                resume(root, CloseWork::Session(owner));
-            })),
-        );
-    }
-    if app.timeline.not_saved() {
-        let attention = app.timeline.attention_status();
-        let word = app.timeline.rail_word();
-        let status = kit::Status::new(
-            attention.map_or(icons::ERROR, |state| state.icon),
-            word,
-            attention.map_or(colors().document.invalid, |state| theme::color(state.color)),
-        );
-        slot = slot.child(
-            kit::status_link("rail-lost-Timeline", status)
-                .hint(format!(
-                    "{}. Open Timeline to review the file.",
-                    attention.map_or(word, |state| state.word)
-                ))
-                .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Timeline, cx))),
-        );
+    for file in root.app.file_links() {
+        let link = kit::status_link(file.id, kit::Status::of(&file.status)).hint(file.hint);
+        slot = slot.child(match file.action {
+            FileAction::Resume(work) => link.on_click(kit::clicked(cx, move |root| resume(root, &work))),
+            FileAction::Open(page) => link.on_click(cx.listener(move |root, _, _, cx| root.show_page(page, cx))),
+        });
     }
     slot
 }
 impl RailAction {
-    pub(in crate::gui) fn hint(self, app: &Splat, word: &str) -> Option<String> {
-        use RailAction::{Resume, SyncConflict, SyncStopped};
+    fn link(&self) -> Link {
         match self {
-            Resume(CloseWork::WorldNpc) => app
-                .world_page
-                .held_npc()
-                .map(|name| format!("{word}: {name}. Show its card on World.")),
-            Resume(CloseWork::LookupNpc) => app
-                .lookup
-                .generated_name()
-                .map(|name| format!("{word}: {name}. Show it in Lookup.")),
-            SyncStopped => Some(splat_party::party::SyncStopped::hover().to_owned()),
-            SyncConflict(_) => Some("Review conflicting sheet changes in Party.".to_owned()),
-            Resume(work @ (CloseWork::WorldRepair | CloseWork::CampaignRepair | CloseWork::EncounterDraft | CloseWork::SessionFiles | CloseWork::Timeline)) => work.place().map(|place| format!("{word}. Open {place} to review it.")),
-            Resume(CloseWork::Settings(form)) if app.recovery.sole_saved_form() == Some(form) => {
-                Some(format!("{word} saved locally. Return to your edits."))
+            Self::Resume(work) | Self::Form(work) => work.link,
+            Self::Sheet | Self::Readers(_) | Self::Encounter | Self::Creature | Self::SyncStopped | Self::SyncConflict(_) => Link::Plain,
+        }
+    }
+    pub(in crate::gui) fn hint(&self, app: &Splat, word: &str) -> Option<String> {
+        let page = |page: Page| Some(format!("{word}. Open {} to review it.", page.name()));
+        match self {
+            Self::SyncStopped => Some(splat_party::party::SyncStopped::hover().to_owned()),
+            Self::SyncConflict(_) => Some("Review conflicting sheet changes in Party.".to_owned()),
+            Self::Resume(_) | Self::Form(_) | Self::Sheet | Self::Readers(_) | Self::Encounter | Self::Creature => match self.link() {
+                Link::WorldNpc => app.world_page.held_npc().map(|name| format!("{word}: {name}. Show its card on World.")),
+                Link::LookupNpc => app.lookup.generated_name().map(|name| format!("{word}: {name}. Show it in Lookup.")),
+                Link::Page(target) => page(target),
+                Link::CampaignRepair => page(Page::Campaign),
+                Link::WorldRepair => page(Page::World),
+                Link::Settings(form) if app.recovery.sole_saved_form() == Some(form) => {
+                    Some(format!("{word} saved locally. Return to your edits."))
+                }
+                Link::Plain | Link::Settings(_) => Some(format!("{word}. Return to your edits.")),
             }
-            _ => Some(format!("{word}. Return to your edits.")),
         }
     }
 }

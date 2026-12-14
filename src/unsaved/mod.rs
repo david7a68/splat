@@ -4,47 +4,51 @@ mod close;
 mod settings;
 
 use crate::gui::{SplatRoot, pages};
+use splat_campaign::campaign::Campaign;
 use crate::{
-    PageTab, CampaignTab, Page, SettingsTab, Splat, StateContext,
+    CampaignTab, Page, PageTab, SettingsTab, Splat, StateContext,
     copy_dialog::CopyDialog,
     design::{Status, colors, icons},
     encounters, party, sessions, timeline, world,
 };
-pub(super) use close::resume;
-pub(crate) use close::{CloseReview, resume_campaign_repair, resume_repair};
-pub(crate) use settings::{SettingsForm};
-use splat_campaign::campaign::Campaign;
-use splat_content::recovery::{Drafts, Editor, key};
+pub(crate) use close::{ClosePlan, CloseReview, Keep, Save, resume};
+pub(crate) use close::{resume_campaign_repair, resume_repair};
+pub(crate) use settings::SettingsForm;
+
+use splat_content::recovery::key;
+use close::Protection;
+use close::{Effect, Write};
+use Protection::{Decision, Draft, Backup};
+use crate::sessions::page::CloseWork as Session;
+use crate::world::texts::Place;
 use std::collections::BTreeMap;
 
-/// Owner of one line of the close prompt. A page alone cannot distinguish a
-/// Library draft from a Lookup draft beside the Library, or a scene from a note.
+macro_rules! editors {
+    ($($name:ident),* $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Editor { $($name),* }
+        impl Editor {
+            const ALL: &[Self] = &[$(Self::$name),*];
+        }
+    }
+}
+
+editors! {
+    Campaigns, Recording, Library, Copy, Sessions, Timeline, World, Threads, Lookup,
+    SlashNpcs, Packages, RunSettings, Encounters, Run, Party, Screen, Trackers,
+}
+
+pub(crate) use close::CloseWork;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CloseWork {
-    AddCampaign,
-    Library,
-    Entry,
-    Packages,
+pub(crate) enum Link {
+    Plain,
+    Page(Page),
     Settings(SettingsForm),
-    Session(sessions::page::CloseWork),
-    WorldNpc,
-    LookupNpc,
-    Lookup(uuid::Uuid),
-    World(uuid::Uuid),
     CampaignRepair,
     WorldRepair,
-    EncounterDraft,
-    SessionFiles,
-    Timeline,
-    RecordingKey,
-    Run,
-    Sync { loses: bool },
-    Character,
-    PartyInventory,
-    PartyAction,
-    PartySync,
-    Recovery,
-    Background,
+    WorldNpc,
+    LookupNpc,
 }
 
 pub(crate) struct Edit {
@@ -53,12 +57,19 @@ pub(crate) struct Edit {
     pub(crate) name: String,
     pub(crate) owner: CloseWork,
 }
-type ReaderOwner = fn(uuid::Uuid) -> CloseWork;
+struct Reader<'a> {
+    source: &'a world::Reader,
+    name: &'static str,
+    open: fn(uuid::Uuid) -> CloseWork,
+}
 
 /// The action belongs to the owner that supplied a rail line. Its displayed
 /// words can change without redirecting a click to another draft.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum RailAction {
+    Form(CloseWork),
+    Sheet,
+    Readers(Option<CloseWork>),
     Resume(CloseWork),
     Encounter,
     Creature,
@@ -75,10 +86,32 @@ type Lines = Vec<(String, CloseWork)>;
 type Form = (CloseWork, &'static str, &'static str);
 type StatusLine = (Status<'static>, Option<RailAction>);
 
-enum Storage {
-    Global(fn(&mut Splat, &mut Drafts)),
-    ActiveOrGlobal(fn(&mut Splat, &mut Drafts, &StateContext)),
-    Campaign(fn(&mut Splat, &mut pages::States, &mut Drafts, &Campaign)),
+// Expand each visit at the field borrow. The adapter cannot read or replace
+// recovery while it holds the draft file.
+macro_rules! checkpoint {
+    (Global(|$app:ident, $d:ident| $visit:expr)) => {
+        |$app, _, _, _| if let Some(file) = &mut $app.recovery.global {
+            let $d = &mut file.drafts;
+            $visit
+        }
+    };
+    (ActiveOrGlobal(|$app:ident, $d:ident, $ctx:tt| $visit:expr)) => {
+        |$app, _, $ctx, _| if let Some(file) = $app.recovery.campaign.as_mut().or($app.recovery.global.as_mut()) {
+            let $d = &mut file.drafts;
+            $visit
+        }
+    };
+    (Campaign(|$app:tt, $pages:tt, $d:ident, $active:tt| $visit:expr)) => {
+        |app, $pages, _, active| {
+            let $app = &mut *app;
+            if let (Some(file), Some(campaign)) = (&mut $app.recovery.campaign, active)
+                && file.drafts.campaign() == Some(campaign.id) {
+                let $active = campaign;
+                let $d = &mut file.drafts;
+                $visit
+            }
+        }
+    };
 }
 
 // The order of warnings differs from the order in which editors must restore.
@@ -109,40 +142,25 @@ fn changes(dirty: bool) -> Lock {
 /// Restore order must not dictate which edit Keep editing opens. Within a
 /// section keep the order the editor supplied (for example, party members).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Section {
-    Source,
-    Settings(u8),
-    CampaignRepair,
-    Repairs,
-    Cards,
-    Edits,
-    Prep,
-    Sync,
-    Party,
-    Run,
-    Sessions,
-    Character,
-    LibraryForms,
-    Timeline,
-    Jobs,
-    Credentials,
-    RailSettings(u8),
-    Warnings,
-    SheetWarnings,
+enum Close {
+    Source, Settings(SettingsForm), CampaignRepair, Repairs, Cards, Edits, Prep, Sync, Party, Run,
+    Sessions, Timeline, Jobs,
 }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rail {
+    Forms, Sheet, Readers, Source, CampaignRepair, Repairs, Cards, Prep, Settings(SettingsForm), Warnings, SheetWarnings,
+}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Forms { Sessions, Character, LibraryForms }
 
-struct Rows<T>(BTreeMap<Section, Vec<T>>);
+struct Rows<K,T>(BTreeMap<K, Vec<T>>);
 
-impl<T> Rows<T> {
-    fn new() -> Self {
-        Self(BTreeMap::new())
-    }
-    fn at(&mut self, section: Section) -> &mut Vec<T> {
+impl<K: Ord,T> Rows<K,T> {
+    fn new() -> Self { Self(BTreeMap::new()) }
+    fn at(&mut self, section: K) -> &mut Vec<T> {
         self.0.entry(section).or_default()
     }
-    fn finish(self) -> Vec<T> {
-        self.0.into_values().flatten().collect()
-    }
+    fn finish(self) -> Vec<T> { self.0.into_values().flatten().collect() }
 }
 
 fn draft(word: &'static str, action: RailAction) -> StatusLine {
@@ -156,76 +174,82 @@ fn draft(word: &'static str, action: RailAction) -> StatusLine {
     )
 }
 
-type Flush = (u8, fn(&mut Splat));
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Flush { Sessions, World, Timeline }
 
+pub(crate) enum FileAction {
+    Resume(CloseWork),
+    Open(Page),
+}
+pub(crate) struct FileLink {
+    pub id: &'static str,
+    pub status: Status<'static>,
+    pub hint: String,
+    pub action: FileAction,
+}
 struct Registration {
-    recover: Storage,
-    flush: Option<Flush>,
+    files: Option<fn(&Splat) -> Vec<FileLink>>,
+    switch: Option<fn(&Splat) -> Vec<(String, CloseWork)>>,
+    recover: fn(&mut Splat, &mut pages::States, &StateContext, Option<&Campaign>),
+    flush: Option<(Flush, fn(&mut Splat))>,
     lock: fn(&Splat, bool) -> Lock,
-    forms: fn(&Splat, bool, &mut Rows<Form>),
-    settings: &'static [(u8, SettingsForm)],
-    close: fn(&Splat, &mut Rows<(String, CloseWork)>),
-    rail: fn(&Splat, &mut Rows<StatusLine>),
+    forms: fn(&Splat, bool, &mut Rows<Forms,Form>),
+    close: fn(&Splat, &mut Rows<Close,(String, CloseWork)>),
+    rail: fn(&Splat, &mut Rows<Rail, StatusLine>),
+    reader: Option<fn(&Splat) -> Reader<'_>>,
 }
 
-impl Registration {
-    /// The local copy alone protects these fields. A failed write always gets
-    /// the file warning, even when no editor has its own close row.
-    fn local(recover: Storage, settings: &'static [(u8, SettingsForm)]) -> Self {
-        Self {
-            recover,
-            settings,
-            flush: None,
-            lock: |_, _| None,
-            forms: |_, _, _| {},
-            close: |_, _| {},
-            rail: |_, _| {},
-        }
-    }
-}
-
+#[deny(clippy::wildcard_enum_match_arm)]
 fn register(editor: Editor) -> Registration {
-    use crate::CombatFolder;
     use Editor::*;
     use RailAction::{Encounter, Resume, SyncConflict, SyncStopped};
-    use SettingsForm as Form;
-    use Storage::{ActiveOrGlobal, Campaign, Global};
+
     match editor {
-        Campaigns => Registration::local(
-            Global(|app, d| app.campaigns.recover(d, &app.dndbeyond)),
-            &[(6, Form::CampaignDetails)],
-        ),
+        Campaigns => Registration {
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Global(|app, d| app.campaigns.recover(d, &app.dndbeyond))),
+            flush: None, lock: |_, _| None, forms: |_, _, _| {}, close: |_, _| {}, rail: |_, _| {},
+        },
         Recording => Registration {
-            settings: &[(7, Form::Recording)],
-            recover: Global(|app, d| app.processing.recover(d)),
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Global(|app, d| app.processing.recover(d))),
             flush: None,
             lock: |_, _| None,
             forms: |_, _, _| {},
             close: |app, rows| {
                 // Credentials never go into the local copy.
                 if let Some(words) = app.processing.key_close_warning() {
-                    rows.at(Section::Credentials)
-                        .push((words, CloseWork::RecordingKey));
+                    rows.at(Close::Settings(SettingsForm::Recording))
+                        .push((words, SettingsForm::Recording.destination(Protection::Credential)));
                 }
             },
             rail: |_, _| {},
         },
         Library => Registration {
-            settings: &[],
-            recover: ActiveOrGlobal(|app, d, _| app.library.recover(d, &app.campaigns)),
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(ActiveOrGlobal(|app, d, _| app.library.recover(d, &app.campaigns))),
             flush: None,
             lock: |app, _| changes(app.library.dirty()),
             forms: |app, _, forms| {
                 if app.library.package_draft() {
-                    forms.at(Section::LibraryForms).push((
-                        CloseWork::Packages,
+                    forms.at(Forms::LibraryForms).push((
+                        CloseWork::new("Library", Decision, |root| {
+                            root.app.page = Page::Library;
+                            if !root.app.library.forms().0 {root.app.library.toggle_package_form();}
+                        }),
                         "Package draft",
                         "Finish the package form before changing campaigns.",
                     ));
                 }
                 if app.library.entry_draft() {
-                    forms.at(Section::LibraryForms).push((
-                        CloseWork::Entry,
+                    forms.at(Forms::LibraryForms).push((
+                        CloseWork::new("Library", Decision, |root| {
+                            root.app.page = Page::Library;
+                            root.app.library.open_new_entry();
+                        }),
                         "Entry draft",
                         "Finish the new entry before changing campaigns.",
                     ));
@@ -233,29 +257,40 @@ fn register(editor: Editor) -> Registration {
             },
             close: |app, rows| {
                 if let Some((name, owner)) = app.library.draft_place() {
-                    rows.at(Section::Source).push((
+                    rows.at(Close::Source).push((
                         format!("\u{201c}{name}\u{201d} in {owner} has unsaved changes."),
-                        CloseWork::Library,
+                        library(app),
                     ));
                 }
             },
             rail: |app, rail| {
                 if app.library.dirty() {
-                    rail.at(Section::Source)
-                        .push(draft(LIBRARY_DRAFT, Resume(CloseWork::Library)));
+                    rail.at(Rail::Source)
+                        .push(draft(LIBRARY_DRAFT, Resume(library(app))));
                 }
             },
         },
-        Copy => Registration::local(
-            ActiveOrGlobal(|app, d, ctx| {
+        Copy => Registration {
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(ActiveOrGlobal(|app, d, ctx| {
                 CopyDialog::recover(&mut app.copy_dialog, d, &app.campaigns, ctx)
-            }),
-            &[],
-        ),
+            })),
+            flush: None, lock: |_, _| None, forms: |_, _, _| {}, close: |_, _| {}, rail: |_, _| {},
+        },
         Sessions => Registration {
-            settings: &[(2, Form::SessionFolder)],
-            recover: Campaign(|app, _, d, _| app.sessions.recover(d)),
-            flush: Some((0, |app| app.sessions.flush())),
+            files: Some(|app| app.sessions.attention_files().map(|(owner, status, word, hint)| FileLink {
+                id: if matches!(owner, Session::Template) {"rail-lost-template"} else {"rail-lost-Session"},
+                status: Status {word, ..status}, hint: format!("{hint}. Open it in Session."), action: FileAction::Resume(session(app,owner)),
+            }).collect()),
+            switch: Some(|app| app.sessions.edited_files().filter(|(_, draft)| draft.unsaved()).map(|(owner,draft)| {
+                let kind = if matches!(owner, Session::Template) {"Template"} else {"Notes"};
+                let file = draft.path.file_stem().unwrap_or_default().to_string_lossy();
+                (format!("{kind} · {file}"),session(app,owner))
+            }).collect()),
+            reader: None,
+            recover: checkpoint!(Campaign(|app, _, d, _| app.sessions.recover(d))),
+            flush: Some((Flush::Sessions, |app| app.sessions.flush())),
             lock: |app, switching| {
                 if app.sessions.recording() {
                     Some((Block::Recording, "Stop the recording to change campaigns."))
@@ -279,7 +314,7 @@ fn register(editor: Editor) -> Registration {
                 }
                 use sessions::page::{CampaignForm, CloseWork as Session};
                 forms
-                    .at(Section::Sessions)
+                    .at(Forms::Sessions)
                     .extend(app.sessions.campaign_forms().map(|form| {
                         let (target, word, reason) = match form {
                             CampaignForm::Session => (
@@ -298,47 +333,52 @@ fn register(editor: Editor) -> Registration {
                                 "Finish the new scene before changing campaigns.",
                             ),
                         };
-                        (CloseWork::Session(target), word, reason)
+                        (session(app, target), word, reason)
                     }));
             },
             close: |app, rows| {
-                rows.at(Section::Sessions).extend(
+                rows.at(Close::Sessions).extend(
                     app.sessions
                         .close_items()
                         .into_iter()
-                        .map(|(line, work)| (line, CloseWork::Session(work))),
+                        .map(|(line, work)| (line, session(app, work))),
                 );
                 if app.sessions.recording() {
-                    rows.at(Section::Jobs).push((
+                    rows.at(Close::Jobs).push((
                         "Closing stops the recording. What is recorded so far is kept.".to_owned(),
-                        CloseWork::Background,
+                        CloseWork::stay(Effect::Job),
                     ));
                 }
                 if app.sessions.processing() {
-                    rows.at(Section::Jobs).push((
+                    rows.at(Close::Jobs).push((
                         "Closing stops processing. What is done is kept. Continue processing goes on from there.".to_owned(),
-                        CloseWork::Background,
+                        CloseWork::stay(Effect::Job),
                     ));
                 }
             },
             rail: |app, rail| {
                 let c = colors();
                 if app.sessions.folder_missing() {
-                    rail.at(Section::Warnings).push((
+                    rail.at(Rail::Warnings).push((
                         Status {
                             icon: icons::WARN,
                             word: "Session folder not found",
                             color: c.result.warning,
                         },
-                        Some(Resume(CloseWork::SessionFiles)),
+                        Some(Resume(CloseWork::page(Page::Sessions, Decision))),
                     ));
                 }
             },
         },
         Timeline => Registration {
-            settings: &[],
-            recover: Campaign(|app, _, d, _| app.timeline.recover(d)),
-            flush: Some((2, |app| {
+            files: Some(|app| app.timeline.attention_status().map(|status| FileLink {
+                id: "rail-lost-Timeline", hint: format!("{}. Open Timeline to review the file.", status.word),
+                status: Status {word: app.timeline.rail_word(), ..status}, action: FileAction::Open(Page::Timeline),
+            }).into_iter().collect()),
+            switch: Some(|app| (app.timeline.unsaved() || app.timeline.not_saved()).then(|| ("Timeline".to_owned(), timeline_file())).into_iter().collect()),
+            reader: None,
+            recover: checkpoint!(Campaign(|app, _, d, _| app.timeline.recover(d))),
+            flush: Some((Flush::Timeline, |app| {
                 crate::timeline::checks::settle_length(&mut app.timeline, None);
                 app.timeline.run_open = app.encounters.has_run();
                 app.timeline.save();
@@ -356,22 +396,22 @@ fn register(editor: Editor) -> Registration {
             forms: |_, _, _| {},
             close: |app, rows| {
                 if app.timeline.not_saved() {
-                    rows.at(Section::Timeline).push((
+                    rows.at(Close::Timeline).push((
                         "The timeline is not saved.".to_owned(),
-                        CloseWork::Timeline,
+                        timeline_file(),
                     ));
                 }
             },
             rail: |app, rail| {
                 let c = colors();
                 if app.timeline.unreadable().is_some() {
-                    rail.at(Section::Warnings).push((
+                    rail.at(Rail::Warnings).push((
                         Status {
                             icon: icons::ERROR,
                             word: "Timeline not readable",
                             color: c.document.invalid,
                         },
-                        Some(Resume(CloseWork::Timeline)),
+                        Some(Resume(timeline_file())),
                     ));
                 }
                 let filing = app
@@ -379,20 +419,25 @@ fn register(editor: Editor) -> Registration {
                     .as_ref()
                     .is_some_and(|fact| !matches!(fact.state, timeline::RunState::Ended(_)));
                 if filing && app.old_session {
-                    rail.at(Section::Warnings).push((
+                    rail.at(Rail::Warnings).push((
                         sessions::page::NotTonight::rail(),
-                        Some(Resume(CloseWork::SessionFiles)),
+                        Some(Resume(CloseWork::page(Page::Sessions, Decision))),
                     ));
                 }
             },
         },
         World => Registration {
-            settings: &[],
-            recover: Campaign(|app, _, d, active| {
+            files: None, switch: None,
+            reader: Some(|app| Reader {
+                source: &app.world_page.reader,
+                name: "World",
+                open: |id| CloseWork::new("World", Protection::Reader(key::WORLD_READER, id, Place::World), move |root| {root.app.page = Page::World; root.app.world_page.press_note(id);}),
+            }),
+            recover: checkpoint!(Campaign(|app, _, d, active| {
                 app.world_page
                     .recover(d, active, app.lookup.index().as_deref())
-            }),
-            flush: Some((1, |app| app.world_page.reader.texts().save_pending())),
+            })),
+            flush: Some((Flush::World, |app| app.world_page.reader.texts().save_pending())),
             lock: |app, _| {
                 changes(
                     app.world_page.dirty()
@@ -403,20 +448,20 @@ fn register(editor: Editor) -> Registration {
             forms: |_, _, _| {},
             close: |app, rows| {
                 if app.world_page.dirty() {
-                    rows.at(Section::Repairs).push((
+                    rows.at(Close::Repairs).push((
                         "A World note repair has unsaved changes.".into(),
-                        CloseWork::WorldRepair,
+                        world_repair(),
                     ));
                 }
                 if let Some(name) = app.world_page.held_npc() {
-                    rows.at(Section::Cards).push((
+                    rows.at(Close::Cards).push((
                         format!("The generated NPC \u{201c}{name}\u{201d} is not saved."),
-                        CloseWork::WorldNpc,
+                        world_npc(),
                     ));
                 }
 
                 for Edit { name, owner, .. } in app.world_edits() {
-                    rows.at(Section::Edits).push((
+                    rows.at(Close::Edits).push((
                         format!("Edits to \u{201c}{name}\u{201d} are not saved."),
                         owner,
                     ));
@@ -424,24 +469,31 @@ fn register(editor: Editor) -> Registration {
             },
             rail: |app, rail| {
                 if app.world_page.dirty() {
-                    rail.at(Section::Repairs).push(draft(
+                    rail.at(Rail::Repairs).push(draft(
                         WORLD_REPAIR_DRAFT,
-                        Resume(CloseWork::WorldRepair),
+                        Resume(world_repair()),
                     ));
                 }
                 if app.world_page.has_generated() {
-                    rail.at(Section::Cards)
-                        .push(draft(world::page::UNSAVED_NPC, Resume(CloseWork::WorldNpc)));
+                    rail.at(Rail::Cards)
+                        .push(draft(world::page::UNSAVED_NPC, Resume(world_npc())));
                 }
             },
         },
-        Threads => Registration::local(
-            Campaign(|_, pages, d, active| pages.world.recover_threads(d, active.id)),
-            &[],
-        ),
+        Threads => Registration {
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Campaign(|app, pages, d, active| pages.world.recover_threads(d, active.id))),
+            flush: None, lock: |_, _| None, forms: |_, _, _| {}, close: |_, _| {}, rail: |_, _| {},
+        },
         Lookup => Registration {
-            settings: &[],
-            recover: Campaign(|app, _, d, _| app.lookup.recover(d)),
+            files: None, switch: None,
+            reader: Some(|app| Reader {
+                source: &app.lookup.reader,
+                name: "Lookup",
+                open: |id| CloseWork::new("Lookup", Protection::Reader(key::LOOKUP_READER, id, Place::Lookup), move |root| root.app.open_in_lookup(id)),
+            }),
+            recover: checkpoint!(Campaign(|app, _, d, _| app.lookup.recover(d))),
             flush: None,
             lock: |app, _| {
                 changes(
@@ -451,27 +503,31 @@ fn register(editor: Editor) -> Registration {
             forms: |_, _, _| {},
             close: |app, rows| {
                 if let Some(name) = app.lookup.generated_name() {
-                    rows.at(Section::Cards).push((
+                    rows.at(Close::Cards).push((
                         format!("The generated NPC \u{201c}{name}\u{201d} is not saved."),
-                        CloseWork::LookupNpc,
+                        lookup_npc(),
                     ));
                 }
             },
             rail: |app, rail| {
                 if app.lookup.generated_name().is_some() {
-                    rail.at(Section::Cards).push(draft(
+                    rail.at(Rail::Cards).push(draft(
                         world::page::UNSAVED_NPC,
-                        Resume(CloseWork::LookupNpc),
+                        Resume(lookup_npc()),
                     ));
                 }
             },
         },
-        SlashNpcs => {
-            Registration::local(Campaign(|_, pages, d, _| pages.slash_npcs.recover(d)), &[])
-        }
+        SlashNpcs => Registration {
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Campaign(|app, pages, d, _| pages.slash_npcs.recover(d))),
+            flush: None, lock: |_, _| None, forms: |_, _, _| {}, close: |_, _| {}, rail: |_, _| {},
+        },
         Packages => Registration {
-            settings: &[(0, Form::Packages)],
-            recover: Campaign(|app, _, d, _| app.campaign_content.recover(d)),
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Campaign(|app, _, d, _| app.campaign_content.recover(d))),
             flush: None,
             lock: |app, _| {
                 if app.campaign_content.applying() {
@@ -483,33 +539,31 @@ fn register(editor: Editor) -> Registration {
             forms: |_, _, _| {},
             close: |app, rows| {
                 if let Some(path) = app.campaign_content.dirty_repairs().next() {
-                    rows.at(Section::CampaignRepair).push((
+                    rows.at(Close::CampaignRepair).push((
                         format!("The repair of {path} has unsaved changes."),
-                        CloseWork::CampaignRepair,
+                        campaign_repair(),
                     ));
                 }
             },
             rail: |app, rail| {
                 if app.campaign_content.dirty_repairs().next().is_some() {
-                    rail.at(Section::CampaignRepair).push(draft(
+                    rail.at(Rail::CampaignRepair).push(draft(
                         "Repair drafts",
-                        Resume(CloseWork::CampaignRepair),
+                        Resume(campaign_repair()),
                     ));
                 }
             },
         },
-        RunSettings => Registration::local(
-            Campaign(|app, _, d, _| app.encounters.recover_settings(d)),
-            &[
-                (1, Form::RunSettings),
-                (3, Form::CombatFolder(CombatFolder::Runs)),
-                (4, Form::CombatFolder(CombatFolder::Encounters)),
-                (5, Form::CombatFolder(CombatFolder::Groups)),
-            ],
-        ),
+        RunSettings => Registration {
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Campaign(|app, _, d, _| app.encounters.recover_settings(d))),
+            flush: None, lock: |_, _| None, forms: |_, _, _| {}, close: |_, _| {}, rail: |_, _| {},
+        },
         Encounters => Registration {
-            settings: &[],
-            recover: Campaign(|app, pages, d, _| pages.encounters.recover(&mut app.encounters, d)),
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Campaign(|app, pages, d, _| pages.encounters.recover(&mut app.encounters, d))),
             flush: None,
             lock: |app, switching| {
                 changes(if switching {
@@ -522,39 +576,40 @@ fn register(editor: Editor) -> Registration {
             close: |app, rows| {
                 let name = app.encounters.draft_name().unwrap_or_default();
                 if app.encounters.encounter_dirty() {
-                    rows.at(Section::Prep).push((
+                    rows.at(Close::Prep).push((
                         format!(
                             "{} \u{201c}{name}\u{201d} has unsaved changes.",
                             app.encounters.draft_kind()
                         ),
-                        CloseWork::EncounterDraft,
+                        encounter(),
                     ));
                 }
                 if app.encounters.creature_dirty() {
-                    rows.at(Section::Prep).push((
+                    rows.at(Close::Prep).push((
                         format!("A creature in \u{201c}{name}\u{201d} has unsaved changes."),
-                        CloseWork::EncounterDraft,
+                        encounter(),
                     ));
                 }
             },
             rail: |app, rail| {
                 if app.encounters.encounter_dirty() {
-                    rail.at(Section::Prep)
+                    rail.at(Rail::Prep)
                         .push(draft(app.encounters.draft_word(), Encounter));
                 }
                 if app.encounters.creature_dirty() {
-                    rail.at(Section::Prep)
+                    rail.at(Rail::Prep)
                         .push(draft(encounters::CREATURE_DRAFT, RailAction::Creature));
                 }
             },
         },
         Run => Registration {
-            settings: &[],
-            recover: Campaign(|app, _, d, _| {
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Campaign(|app, _, d, _| {
                 if let Some(run) = app.encounters.run_mut() {
                     run.recover(d);
                 }
-            }),
+            })),
             flush: None,
             lock: |app, _| {
                 app.encounters
@@ -588,21 +643,22 @@ fn register(editor: Editor) -> Registration {
                             actions.join(", ")
                         ));
                     }
-                    rows.at(Section::Sync)
-                        .push((words, CloseWork::Sync { loses }));
+                    rows.at(Close::Sync)
+                        .push((words, CloseWork::page(Page::Run, Decision).effect(Effect::Sync { loses })));
                 }
                 if let Some(name) = app.encounters.run_not_saved() {
-                    rows.at(Section::Run).push((
+                    rows.at(Close::Run).push((
                         format!("Run \u{201c}{name}\u{201d} could not be saved."),
-                        CloseWork::Run,
+                        CloseWork::page(Page::Run, Decision).effect(Effect::Copy),
                     ));
                 }
             },
             rail: |_, _| {},
         },
         Party => Registration {
-            settings: &[],
-            recover: Campaign(|app, _, d, _| app.party.recover(d)),
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Campaign(|app, _, d, _| app.party.recover(d))),
             flush: None,
             lock: |app, _| {
                 if app.party.unconfirmed() && app.recovery.campaign.is_none() {
@@ -629,8 +685,8 @@ fn register(editor: Editor) -> Registration {
             },
             forms: |app, _, forms| {
                 if app.party.by_hand.dirty() {
-                    forms.at(Section::Character).push((
-                        CloseWork::Character,
+                    forms.at(Forms::Character).push((
+                        character(),
                         "Character draft",
                         "Save or discard the character before changing campaigns.",
                     ));
@@ -638,40 +694,43 @@ fn register(editor: Editor) -> Registration {
             },
             close: |app, rows| {
                 if app.party.by_hand.dirty() {
-                    rows.at(Section::Party).push((
+                    rows.at(Close::Party).push((
                         "A character on the Party page has unsaved changes.".to_owned(),
-                        CloseWork::Character,
+                        character(),
                     ));
                 }
                 if app.party.reader.inventory.writing() {
-                    rows.at(Section::Party).push(("D&D Beyond has not confirmed the party inventory change. If you close now, check the inventory before trying again.".to_owned(), CloseWork::PartyInventory));
+                    rows.at(Close::Party).push(("D&D Beyond has not confirmed the party inventory change. If you close now, check the inventory before trying again.".to_owned(), pending()));
                 }
                 for name in app.party.sheet_actions() {
-                    rows.at(Section::Party).push((
+                    rows.at(Close::Party).push((
                         format!("D&D Beyond has not confirmed the sheet action for {name}. If you close now, check the sheet before trying again."),
-                        CloseWork::PartyAction,
+                        pending(),
                     ));
                 }
                 for sheet in app.party.pending_sheets() {
-                    rows.at(Section::Party).push((
+                    rows.at(Close::Party).push((
                         format!(
                             "{} · {}. {}",
                             sheet.name,
                             sheet.values.join(" · "),
                             sheet.advice
                         ),
-                        CloseWork::PartySync,
+                        review_sheet(),
                     ));
                 }
             },
             rail: |app, rail| {
                 let c = colors();
+                if !app.party.connected() && !app.party.sync_stopped && app.party.unconfirmed() {
+                    rail.at(Rail::Sheet).push(draft(splat_party::combat_sync::UNSENT_SHEET_CHANGES, RailAction::Sheet));
+                }
                 if app.party.sync_stopped {
-                    rail.at(Section::SheetWarnings)
+                    rail.at(Rail::SheetWarnings)
                         .push((party::SyncStopped::rail(), Some(SyncStopped)));
                 }
                 if let Some(owner) = app.party.conflicted_sheet() {
-                    rail.at(Section::SheetWarnings).push((
+                    rail.at(Rail::SheetWarnings).push((
                         Status {
                             icon: icons::WARN,
                             word: if app.party.unconfirmed() {
@@ -686,8 +745,104 @@ fn register(editor: Editor) -> Registration {
                 }
             },
         },
-        Screen => Registration::local(Campaign(|_, pages, d, _| pages.screen.recover(d)), &[]),
-        Trackers => Registration::local(Campaign(|app, _, d, _| app.trackers.recover(d)), &[]),
+        Screen => Registration {
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Campaign(|app, pages, d, _| pages.screen.recover(d))),
+            flush: None, lock: |_, _| None, forms: |_, _, _| {}, close: |_, _| {}, rail: |_, _| {},
+        },
+        Trackers => Registration {
+            files: None, switch: None,
+            reader: None,
+            recover: checkpoint!(Campaign(|app, _, d, _| app.trackers.recover(d))),
+            flush: None, lock: |_, _| None, forms: |_, _, _| {}, close: |_, _| {}, rail: |_, _| {},
+        },
+    }
+}
+
+fn timeline_file() -> CloseWork {CloseWork::page(Page::Timeline, Backup(key::TIMELINE_FAILED))}
+
+fn add_campaign() -> CloseWork {
+    CloseWork::new("Add campaign in Settings", Draft(key::CAMPAIGN_ADD), |root| {
+        root.app.campaigns.focus_add();
+        root.app.settings_tab = SettingsTab::Account;
+        root.app.page = Page::Settings;
+    })
+}
+
+fn library(app: &Splat) -> CloseWork {
+    let mut work = CloseWork::new("Library", Draft(key::LIBRARY_SOURCE), |root| {
+        root.app.page = Page::Library;
+        root.app.library.refocus_draft();
+    });
+    work.write = app.library.can_save_and_close().then_some(Write {
+        editor: Editor::Library, details: false, save: |app, _| app.library.save_for_close(),
+    });
+    work
+}
+
+fn session(app: &Splat, item: Session) -> CloseWork {
+    let protection = match item {
+        Session::Form => Draft(key::SESSION_FORM),
+        Session::NewTemplate => Draft(key::SESSION_TEMPLATE),
+        Session::Scene => Draft(key::SESSION_SCENES),
+        Session::Note => Backup(key::SESSION_NOTE),
+        Session::Template => Backup(key::TEMPLATE_BODY),
+    };
+    let mut work = CloseWork::new(Page::Sessions.name(), protection, move |root| {
+        root.app.page = Page::Sessions;
+        root.app.sessions.keep_editing(item);
+        root.pages.sessions.focus_template = root.app.sessions.gv_templates_shown();
+    });
+    work.write = app.sessions.can_save_on_close(item).then_some(Write {
+        editor: Editor::Sessions, details: matches!(item, Session::Form),
+        save: |app, details| app.sessions.save_for_close(details),
+    });
+    work
+}
+
+fn campaign_repair() -> CloseWork {
+    CloseWork::new(Page::Campaign.name(), Draft(key::PACKAGE_REPAIRS), |root| {
+        let path = root.app.campaign_content.dirty_repairs().next().map(str::to_owned);
+        if let Some(path) = path { resume_campaign_repair(root, &path); }
+    }).link(Link::CampaignRepair)
+}
+
+fn world_repair() -> CloseWork {
+    CloseWork::new(Page::World.name(), Draft(key::WORLD_REPAIRS), |root| {
+        let path = root.app.world_page.dirty_repairs().next().map(str::to_owned);
+        if let Some(path) = path { resume_repair(root, &path); }
+    }).link(Link::WorldRepair)
+}
+
+pub(crate) fn world_npc() -> CloseWork {
+    CloseWork::new(Page::World.name(), Draft(key::WORLD_NPC), |root| {
+        root.app.page = Page::World;
+        root.app.world_page.open_held();
+    }).link(Link::WorldNpc)
+}
+
+pub(crate) fn lookup_npc() -> CloseWork {
+    CloseWork::new("Lookup", Draft(key::LOOKUP_NPC), |root| {
+        root.app.notes_give_way();
+        root.app.lookup.show_generated();
+    }).link(Link::LookupNpc)
+}
+
+fn encounter() -> CloseWork {
+    CloseWork::new(Page::Encounters.name(), Draft(key::ENCOUNTERS), |root| {
+        root.app.page = Page::Encounters;
+        root.app.encounters.refocus_draft();
+    })
+}
+
+fn character() -> CloseWork { CloseWork::page(Page::Party, Draft(key::PARTY_CHARACTER)) }
+fn pending() -> CloseWork { CloseWork::page(Page::Party, Decision).effect(Effect::Pending) }
+fn review_sheet() -> CloseWork { CloseWork::new(Page::Party.name(), Decision, pages::party::review_changes).effect(Effect::Sheet) }
+
+impl Editor {
+    fn settings(self, app: &Splat) -> impl Iterator<Item = SettingsForm> {
+        SettingsForm::all().filter(move |form| form.editor() == self && form.unsaved(app))
     }
 }
 
@@ -697,41 +852,21 @@ fn registrations() -> impl Iterator<Item = Registration> {
 
 impl Splat {
     pub(super) fn collect_drafts(&mut self, pages: &mut pages::States, ctx: &StateContext) {
-        let mut recovery = std::mem::take(&mut self.recovery);
         let active = self.campaigns.active_campaign();
         for editor in registrations() {
-            match editor.recover {
-                Storage::Global(visit) => {
-                    if let Some(file) = &mut recovery.global {
-                        visit(self, &mut file.drafts);
-                    }
-                }
-                Storage::ActiveOrGlobal(visit) => {
-                    if let Some(file) = recovery.campaign.as_mut().or(recovery.global.as_mut()) {
-                        visit(self, &mut file.drafts, ctx);
-                    }
-                }
-                Storage::Campaign(visit) => {
-                    if let (Some(file), Some(campaign)) = (&mut recovery.campaign, &active)
-                        && file.drafts.campaign() == Some(campaign.id)
-                    {
-                        visit(self, pages, &mut file.drafts, campaign);
-                    }
-                }
-            }
+            (editor.recover)(self, pages, ctx, active.as_ref());
         }
-        self.recovery = recovery;
     }
 
     pub(super) fn flush_for_close(&mut self) {
         let mut writes: Vec<_> = registrations().filter_map(|editor| editor.flush).collect();
-        writes.sort_by_key(|(order, _)| *order);
+        writes.sort_by(|a,b| a.0.cmp(&b.0));
         for (_, flush) in writes {
             flush(self);
         }
     }
 
-    pub(crate) fn pending_forms(&self, switching: bool) -> Vec<Form> {
+    fn pending_forms(&self, switching: bool) -> Vec<Form> {
         let mut forms = Rows::new();
         for editor in registrations() {
             (editor.forms)(self, switching, &mut forms);
@@ -755,57 +890,51 @@ impl Splat {
             .or_else(|| block.map(|(_, words)| words))
     }
 
-    pub(super) fn unsaved_items(&self) -> Lines {
+    fn close_rows(&self) -> Rows<Close,(String, CloseWork)> {
         let mut rows = Rows::new();
         let campaign = self
             .campaigns
             .active_campaign()
             .map_or_else(|| "this campaign".to_owned(), |c| c.name);
-        for editor in registrations() {
-            (editor.close)(self, &mut rows);
-            for &(order, form) in editor.settings {
-                if form.unsaved(self) {
-                    rows.at(Section::Settings(order))
-                        .push((form.close_line(&campaign), CloseWork::Settings(form)));
-                }
+        for &editor in Editor::ALL {
+            (register(editor).close)(self, &mut rows);
+            for form in editor.settings(self).filter(|form| *form != SettingsForm::Recording || self.processing.settings_draft()) {
+                rows.at(Close::Settings(form)).push((form.close_line(&campaign), form.destination(Draft(form.key()))));
             }
         }
-        // A credential is never part of a settings receipt.
-        let credentials = rows.0.remove(&Section::Credentials);
-        let mut items = rows.finish();
-        self.check_recovery(&mut items);
-        items.extend(credentials.into_iter().flatten());
-        items
+        rows
     }
 
     pub(crate) fn statuses(&self) -> Vec<StatusLine> {
         let mut rail = Rows::new();
-        for editor in registrations() {
-            (editor.rail)(self, &mut rail);
-            for &(order, form) in editor.settings {
-                if form.unsaved(self) {
-                    rail.at(Section::RailSettings(order)).push(draft(
-                        form.draft_word(),
-                        RailAction::Resume(CloseWork::Settings(form)),
-                    ));
-                }
+        for &editor in Editor::ALL {
+            (register(editor).rail)(self, &mut rail);
+            for form in editor.settings(self) {
+                rail.at(Rail::Settings(form)).push(draft(form.draft_word(), RailAction::Resume(form.destination(Draft(form.key())))));
             }
+        }
+        let mut first = None;
+        let many = self.world_readers().any(|reader| reader.source.any_edit_in_reader(|id,_| {
+            let work = (reader.open)(id);
+            *first.get_or_insert_with(|| work.clone()) != work
+        }));
+        if let Some(work) = first {
+            rail.at(Rail::Readers).push(draft(WORLD_DRAFT, RailAction::Readers((!many).then_some(work))));
+        }
+        for (owner, word, _) in self.pending_forms(true) {
+            rail.at(Rail::Forms).push(draft(word,RailAction::Form(owner)));
         }
         rail.finish()
     }
 
-    /// The two readers of World notes, with the way back to each one's edit.
-    fn world_readers(&self) -> [(&crate::world::Reader, &'static str, ReaderOwner); 2] {
-        [
-            (&self.world_page.reader, "World", CloseWork::World),
-            (&self.lookup.reader, "Lookup", CloseWork::Lookup),
-        ]
+    fn world_readers(&self) -> impl Iterator<Item=Reader<'_>> {
+        registrations().filter_map(|editor| editor.reader.map(|read| read(self)))
     }
 
     /// Resolve names only for an explicit request, never to paint a closed rail link.
     pub(crate) fn world_edits(&self) -> Vec<Edit> {
         let mut edits = Vec::new();
-        for (reader, place, owner) in self.world_readers() {
+        for Reader {source: reader, name: place, open: owner} in self.world_readers() {
             // A field and the prose can remember different names after a rename.
             // A reader has only one destination for the two edits.
             let mut seen = std::collections::HashSet::new();
@@ -828,73 +957,17 @@ impl Splat {
     /// question (`unsaved_items`) names the same sources.
     pub(crate) fn world_note_unsaved(&self, id: uuid::Uuid) -> bool {
         self.world_readers()
-            .into_iter()
-            .any(|(reader, ..)| reader.unsaved(id))
+            .any(|reader| reader.source.unsaved(id))
     }
 
-    /// A World entry form with changes, in World or Lookup.
-    pub(crate) fn any_unsaved_edits(&self) -> bool {
-        self.world_readers()
-            .into_iter()
-            .any(|(reader, ..)| reader.has_unsaved_edits())
+    pub(crate) fn file_links(&self) -> impl Iterator<Item=FileLink> {
+        registrations().filter_map(|editor| editor.files).flat_map(|files| files(self))
+    }
+
+    pub(crate) fn switch_files(&self) -> impl Iterator<Item=(String, CloseWork)> {
+        registrations().filter_map(|editor| editor.switch).flat_map(|files| files(self))
     }
 }
 
-#[test]
-fn an_unfinished_template_follows_the_campaign() {
-    use crate::fixtures::{Seed, World};
-    use sessions::page::CloseWork::NewTemplate;
-    let dir = tempfile::tempdir().unwrap();
-    let world = World::build(
-        dir.path(),
-        &dir.path().join("cache"),
-        "unfinished-template",
-        Seed::Campaign,
-    )
-    .unwrap();
-    let ctx = StateContext::new();
-    let open = || {
-        let mut app = world.app();
-        let campaign = app.campaigns.active_campaign();
-        app.sessions
-            .poll(&ctx, campaign.as_ref(), &mut app.timeline);
-        app.recovery.open(&app.ui_store, campaign.as_ref());
-        app
-    };
-    let mut app = open();
-    app.sessions.gv_new_template();
-    app.sessions.gv_set_new_template_name("Winter");
-    assert_eq!(
-        app.blocked_switch(),
-        Some("Finish the new template before changing campaigns."),
-        "the switch explains the unfinished template"
-    );
-    assert!(
-        matches!(
-            app.pending_forms(true).as_slice(),
-            [(CloseWork::Session(NewTemplate), "Template draft", _)]
-        ),
-        "the rail links to the template"
-    );
-    assert!(
-        matches!(
-            app.close_plan(),
-            Some(ClosePlan { lines, keep:Some(CloseWork::Session(NewTemplate)), .. })
-                if lines == ["The new template is not made yet."]
-        ),
-        "close names the unfinished template"
-    );
-    app.collect_drafts(&mut pages::States::default(), &ctx);
-    app.recovery.campaign.as_mut().unwrap().save(None);
-    assert!(
-        app.close_plan().is_none(),
-        "a local copy clears the close warning"
-    );
-    let mut reopened = open();
-    reopened.collect_drafts(&mut pages::States::default(), &ctx);
-    assert_eq!(
-        reopened.sessions.gv_new_template_name(),
-        Some("Winter"),
-        "restore the unfinished template"
-    );
-}
+#[cfg(test)]
+mod tests;

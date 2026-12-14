@@ -41,7 +41,7 @@ a button, pick a winner in a conflict or append a second Log line.
 ## Register an editor
 
 The [registry](../src/unsaved/mod.rs) visits each editor once per checkpoint.
-Declare its shared keys with its `Editor` variant in [recovery](../crates/content/src/recovery.rs).
+Add an `Editor` variant and give its rows the keys that the page adapter uses.
 Keep keys that must restore together in one editor. For example, Session restores forms
 before files so that opening a form cannot flush a restored note.
 

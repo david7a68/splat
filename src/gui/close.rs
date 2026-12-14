@@ -1,13 +1,13 @@
 //! The close prompt (`Splat::close_prompt`): what closing would lose, by name, and the ways on.
 //! Its words and choices: the title and actions depend on whether only a
 //! recording or processing runs, only the run could not be saved, or only sync has not finished.
-use crate::unsaved::resume;
 use super::{SplatRoot, kit, theme};
 use crate::gui::kit::flex_row;
-use crate::{CloseState, CloseWork, Page, SettingsTab};
+use crate::{CloseState, Page, SettingsTab};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use theme::S;
 
+use crate::unsaved::{resume, ClosePlan, Save, Keep};
 /// Keep the original focus through retries and the move from Apply to the close prompt.
 /// The handle goes away with this window's prompt.
 fn cancel_close(window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::OnAct {
@@ -41,13 +41,6 @@ pub fn waiting(window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
         .present(window, cx)
 }
 
-/// A request to open a draft is always separate from the safe default.
-enum Keep {
-    Stay(&'static str),
-    Review(&'static str),
-    Edit(&'static str),
-}
-
 /// Draw the prompt, or end it when nothing is left to lose.
 pub fn prompt(
     root: &mut SplatRoot,
@@ -58,161 +51,24 @@ pub fn prompt(
     let Some(shown) = crate::recovery::CloseReview::read(app).map(std::rc::Rc::new) else {
         return div().into_any_element();
     };
-    let items = shown.items();
+    let count = shown.len();
     // Sync finished, or a draft was saved, while the prompt was open.
-    let Some(first) = shown.resume() else {
+    let Some(ClosePlan {title,keep,first,discard_label,advice,lines,review,connect,loses,failure,save}) = shown.plan(app) else {
         app.close_state = CloseState::Open;
         // The rest of the window was drawn for an open prompt: draw it again. GPUI drops a
         // `notify` asked for while it draws; a next-frame callback it keeps.
         crate::gui::kit::refresh_next_frame(window);
         return div().into_any_element();
     };
-    let saved_party = shown.saved_party();
-    let only_party = saved_party
-        && items
-            .iter()
-            .all(|(_, work)| matches!(work, CloseWork::PartySync));
-    let only_sync = matches!(items, [(_, CloseWork::Sync { .. })]);
-    let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
-    let only_run_unsaved = matches!(items, [(_, CloseWork::Run)]);
-    let sync_loss = items
-        .iter()
-        .any(|(_, work)| matches!(work, CloseWork::Sync { loses: true }));
-    let background = items
-        .iter()
-        .all(|(_, work)| matches!(work, CloseWork::Background));
-    let stops = items
-        .iter()
-        .any(|(_, work)| matches!(work, CloseWork::Background));
-    let loses = items
-        .iter()
-        .any(|(_, work)| work.loses_on_close(saved_party));
-    let can_save = app.can_save_on_close(items);
-    let signed_out = app.settings.signed_out();
-    let (title, keep, discard_label, advice) = if background {
-        (
-            if app.sessions.recording() {
-                "Recording has not finished"
-            } else {
-                "Processing has not finished"
-            },
-            if app.sessions.recording() {
-                Keep::Stay("Keep recording")
-            } else {
-                Keep::Stay("Keep processing")
-            },
-            "Stop and close",
-            "",
-        )
-    } else if only_party {
-        (
-            splat_party::combat_sync::UNSENT_SHEET_CHANGES,
-            Keep::Review("Review sheet changes"),
-            "Close now",
-            "Closing keeps these changes on this computer. Splat will ask before sending them when you return.",
-        )
-    } else if only_run_unsaved {
-        (
-            "This run could not be saved",
-            Keep::Review("Keep running"),
-            "Close and lose changes",
-            "Closing loses changes since the last save.",
-        )
-    } else if only_sync {
-        (
-            if conflict.is_some() {
-                "Sync conflict"
-            } else if signed_out {
-                "Changes not sent to D&D Beyond"
-            } else {
-                "Sync has not finished"
-            },
-            Keep::Review("Keep running"),
-            if sync_loss {
-                "Close and lose changes"
-            } else {
-                "Close now"
-            },
-            if sync_loss && conflict.is_some() {
-                "Review the conflict. Wait for D&D Beyond to confirm your changes before closing."
-            } else if sync_loss && signed_out {
-                "Connect and finish sync before closing to keep these changes."
-            } else if sync_loss {
-                "Keep running and finish sync before closing to keep these changes."
-            } else if conflict.is_some()
-                && let Some(advice) = app
-                    .encounters
-                    .run()
-                    .and_then(|run| run.conflict_advice(false))
-            {
-                advice
-            } else if signed_out {
-                "Connect to send these changes. Closing keeps the saved run."
-            } else {
-                "Keep running to finish sync. Closing keeps the saved run."
-            },
-        )
-    } else {
-        (
-            if loses {
-                "Unsaved changes"
-            } else {
-                "Before you close"
-            },
-            if loses && let Some(place) = first.place() {
-                Keep::Edit(place)
-            } else {
-                Keep::Stay("Stay open")
-            },
-            if loses {
-                "Close and lose changes"
-            } else if stops {
-                "Stop and close"
-            } else {
-                "Close now"
-            },
-            if saved_party {
-                "Splat keeps unsent sheet changes on this computer and asks before sending them when you return."
-            } else if sync_loss {
-                "Finish sync before closing to keep your changes to the sheet."
-            } else {
-                ""
-            },
-        )
-    };
-    let title = if background {
-        app.sessions
-            .recording_label()
-            .map(|label| format!("“{label}” is recording"))
-            .or_else(|| {
-                app.sessions
-                    .processing_label()
-                    .map(|label| format!("“{label}” is processing"))
-            })
-            .unwrap_or_else(|| title.to_owned())
-    } else if only_sync && let Some(name) = &conflict {
-        format!("{name} has a sync conflict")
-    } else {
-        title.to_owned()
-    };
+    let can_save = matches!(save, Save::Edits);
+    let only_run_unsaved = matches!(save, Save::Copy);
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
     if can_save {
         // Keep room for four actions even with a wider system font.
         dialog = dialog.wide(theme::FORM_WIDTH + theme::XXL);
     }
-    if !only_sync
-        || conflict.is_none()
-        || sync_loss
-        || app
-            .encounters
-            .run()
-            .is_some_and(|run| run.syncs.values().any(|sync| sync.awaiting_action()))
-    {
-        for (item, work) in items {
-            if !matches!(work, CloseWork::Recovery) {
-                dialog = dialog.child(kit::body_text(item.clone()));
-            }
-        }
+    for line in lines {
+        dialog = dialog.child(kit::body_text(line));
     }
     for saved in &root.close_saved {
         dialog = dialog.child(kit::secondary_text(format!("Saved “{saved}”.")));
@@ -229,20 +85,7 @@ pub fn prompt(
     if !advice.is_empty() {
         dialog = dialog.child(kit::secondary_text(advice));
     }
-    if only_run_unsaved
-        && let Some(failure) = app
-            .encounters
-            .run()
-            .and_then(|run| run.copy_failure.as_ref())
-    {
-        dialog = dialog.child(kit::body_text(failure.clone()));
-    }
-    // The recovery actions above the line (`close_recovery_actions`): Open Settings before
-    // Review conflict.
-    let (review, connect) = (
-        (only_sync || sync_loss) && conflict.is_some(),
-        (only_party || only_sync || sync_loss) && signed_out,
-    );
+    if let Some(failure) = failure {dialog = dialog.child(kit::body_text(failure));}
     if review || connect {
         let mut recovery = flex_row().gap(S).pt(S);
         if connect {
@@ -294,7 +137,7 @@ pub fn prompt(
         button.on_click(cx.listener(move |root, _, _, cx| {
             if reviewed.current(&root.app) {
                 root.app.close_state = CloseState::Open;
-                resume(root, first);
+                resume(root, &first);
             }
             cx.notify();
         }))
@@ -305,7 +148,7 @@ pub fn prompt(
             dialog.action(resume_button(kit::Button::secondary("close-keep", label)))
         }
         Keep::Edit(place) => {
-            let next = if items.len() == 1 {
+            let next = if count == 1 {
                 format!("Keep editing opens {place}.")
             } else {
                 format!("Keep editing opens the first item at risk in {place}.")

@@ -5,98 +5,30 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-// A checkpoint visits each editor once, even when several keys share its restore
-// order. Generate the traversal and key constants from the same declaration.
-macro_rules! editors {
-    ($($editor:ident { $($key:ident = $value:literal),* $(,)? })*) => {
-        /// A visitor must handle every editor, even one that has no close row.
-        ///
-        /// ```
-        /// use splat_content::recovery::Editor::*;
-        /// for editor in splat_content::recovery::Editor::ALL {
-        ///     match editor {
-        ///         Campaigns | Recording | Library | Copy | Sessions | Timeline | World | Threads |
-        ///         Lookup | SlashNpcs | Packages | RunSettings | Encounters | Run | Party | Screen => (),
-        ///         Trackers => (),
-        ///     }
-        /// }
-        /// ```
-        ///
-        /// ```compile_fail
-        /// use splat_content::recovery::Editor::*;
-        /// for editor in splat_content::recovery::Editor::ALL {
-        ///     match editor {
-        ///         Campaigns | Recording | Library | Copy | Sessions | Timeline | World | Threads |
-        ///         Lookup | SlashNpcs | Packages | RunSettings | Encounters | Run | Party | Screen => (),
-        ///         // Missing Trackers.
-        ///     }
-        /// }
-        /// ```
-        #[derive(Clone, Copy)]
-        pub enum Editor { $($editor),* }
-
-        impl Editor {
-            pub const ALL: &[Self] = &[$(Self::$editor),*];
-        }
-
-        /// Shared with the close prompt. A trailing slash starts a family of owners.
-        pub mod key {
-            $($(pub const $key: &str = $value;)*)*
-        }
-    };
-}
-
-editors! {
-    Campaigns {
-        CAMPAIGN_ADD = "campaign-add",
-        CAMPAIGN_DETAILS = "campaign-details/",
-    }
-    Recording {
-        RECORDING = "recording",
-    }
-    Library {
-        LIBRARY_SOURCE = "library-source/",
-    }
-    Copy {}
-    Sessions {
-        SESSION_FOLDER = "session-folder",
-        SESSION_FORM = "session-form",
-        SESSION_NOTE = "session-note",
-        SESSION_SCENES = "session-scenes",
-        SESSION_TEMPLATE = "session-template",
-        TEMPLATE_BODY = "template-body",
-    }
-    Timeline {
-        TIMELINE_FAILED = "timeline-failed",
-    }
-    World {
-        WORLD_NPC = "world-npc",
-        WORLD_READER = "world-reader",
-        WORLD_REPAIRS = "world-repairs",
-        WORLD_TEXT = "world-text",
-    }
-    Threads {}
-    Lookup {
-        LOOKUP_NPC = "lookup-npc",
-        LOOKUP_READER = "lookup-reader",
-    }
-    SlashNpcs {}
-    Packages {
-        PACKAGE_CHOICES = "package-choices",
-        PACKAGE_REPAIRS = "package-repairs",
-    }
-    RunSettings {
-        RUN_SETTINGS = "run-settings",
-    }
-    Encounters {
-        ENCOUNTERS = "encounters",
-    }
-    Run {}
-    Party {
-        PARTY_CHARACTER = "party/character",
-    }
-    Screen {}
-    Trackers {}
+/// Shared by the editors and the close prompt. A trailing slash starts a family of owners.
+pub mod key {
+    pub const CAMPAIGN_ADD: &str = "campaign-add";
+    pub const CAMPAIGN_DETAILS: &str = "campaign-details/";
+    pub const ENCOUNTERS: &str = "encounters";
+    pub const LIBRARY_SOURCE: &str = "library-source/";
+    pub const LOOKUP_NPC: &str = "lookup-npc";
+    pub const LOOKUP_READER: &str = "lookup-reader";
+    pub const PACKAGE_CHOICES: &str = "package-choices";
+    pub const PACKAGE_REPAIRS: &str = "package-repairs";
+    pub const PARTY_CHARACTER: &str = "party/character";
+    pub const RECORDING: &str = "recording";
+    pub const RUN_SETTINGS: &str = "run-settings";
+    pub const SESSION_FOLDER: &str = "session-folder";
+    pub const SESSION_FORM: &str = "session-form";
+    pub const SESSION_NOTE: &str = "session-note";
+    pub const SESSION_SCENES: &str = "session-scenes";
+    pub const SESSION_TEMPLATE: &str = "session-template";
+    pub const TEMPLATE_BODY: &str = "template-body";
+    pub const TIMELINE_FAILED: &str = "timeline-failed";
+    pub const WORLD_NPC: &str = "world-npc";
+    pub const WORLD_READER: &str = "world-reader";
+    pub const WORLD_REPAIRS: &str = "world-repairs";
+    pub const WORLD_TEXT: &str = "world-text";
 }
 
 #[derive(Default, Serialize, Deserialize)]

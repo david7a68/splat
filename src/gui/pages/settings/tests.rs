@@ -1224,7 +1224,7 @@ fn recording_services_fit_the_page() {
         assert!(
             shell.read_app(|app| matches!(
                 app.unsaved_items().as_slice(),
-                [(_, crate::CloseWork::RecordingKey)]
+                [(_, work)] if work.credential()
             )),
             "a key alone must not create a second settings warning"
         );

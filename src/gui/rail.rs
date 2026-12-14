@@ -382,7 +382,7 @@ pub(super) fn rail_status(
     let app = &root.app;
 
     let word = state.word;
-    let full = match (action, account) {
+    let full = match (&action, account) {
         (Some(action), _) => action.hint(app, word),
         (_, Some(Account::Failed)) if app.settings.signed_out() => Some("Signed out of D&D Beyond".to_owned()),
         (_, Some(Account::NotConnected)) => Some("Not connected to D&D Beyond. Splat works without it. Connect in Settings to read a party.".to_owned()),
@@ -463,7 +463,7 @@ pub(super) fn rail_status(
     kit::status_link(id, status)
         .hint(full)
         .on_click(cx.listener(move |root, _, _, cx| {
-            follow_status(root, action, cx);
+            follow_status(root, action.clone(), cx);
             cx.notify();
         }))
         .into_any_element()
