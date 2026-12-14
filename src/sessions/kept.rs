@@ -153,7 +153,7 @@ impl Kept for Overwritten {
 /// `<file> is now a separate session.` and its Undo. The copy's file holds the new identity
 /// until the Undo writes the old one back.
 pub(super) struct Separate {
-    pub page: Page,
+    pub root: PathBuf,
     pub undo: crate::sessions::WriteUndo,
 }
 
@@ -162,7 +162,7 @@ impl Kept for Separate {
     const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> FolderFile {
         FolderFile {
-            root: self.page.root.clone(),
+            root: self.root.clone(),
             path: self.undo.path().into(),
         }
     }
@@ -201,6 +201,7 @@ pub(super) struct FolderFile {
 
 result_scope!(FolderFile, root: Path);
 
+/// A deleted template and the guarded removal that can restore it.
 pub(super) struct DeletedTemplate {
     pub template: FolderFile,
     pub name: String,

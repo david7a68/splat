@@ -799,6 +799,15 @@ fn history_opens_a_run_in_place() {
     narrow.click("More actions for Goblin Crossing");
     narrow.expect_no_target("Keep in Ready", "already in Ready");
     narrow.expect_unclipped("Edit encounter");
+    narrow.press("escape");
+    let edited = std::fs::read_to_string(&note).unwrap() + "\nNew notes.\n";
+    std::fs::write(&note, edited).unwrap();
+    reload(&mut narrow);
+    reads_done(&mut narrow);
+    assert!(
+        !shown(&mut narrow, "Kept “Goblin Crossing” in Ready."),
+        "A change to the saved plan ends Ready"
+    );
 }
 
 /// A sync tool removes the file after the row is drawn. Restoration alone never opens it.
@@ -1232,12 +1241,14 @@ fn a_new_encounter_is_built_saved_and_removed() {
         assert!(!ashfall.exists(), "Remove takes the file away");
     };
     remove_ashfall(&mut shell);
-    std::fs::write(&ashfall, &synced).unwrap();
+    std::fs::write(&ashfall, "Another note without an encounter ID.").unwrap();
     reload(&mut shell);
     assert!(
         !shown(&mut shell, "Deleted encounter “Ashfall Crossing”."),
-        "a note put back at its path ends its removal's result"
+        "An occupied path ends the removal even without an encounter ID"
     );
+    std::fs::write(&ashfall, &synced).unwrap();
+    reload(&mut shell);
     remove_ashfall(&mut shell);
     shell.click("Undo delete encounter Ashfall Crossing");
     assert_eq!(
@@ -1434,6 +1445,20 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     std::fs::remove_file(&second).unwrap();
     reload(&mut shell);
+    ready(&mut shell);
+    duplicate(&mut shell);
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    std::fs::remove_file(encounters.join("Shrine of Cinders copy.md")).unwrap();
+    reload(&mut shell);
+    ready(&mut shell);
+    assert!(
+        !shown(
+            &mut shell,
+            "Made “Shrine of Cinders copy” from “Shrine of Cinders”."
+        ),
+        "A missing copy ends its result"
+    );
     assert_eq!(shell.read(|root| root.app.encounters.saved_names()), saved);
     // The editor of the encounter whose run is open says what is true, and offers the next
     // step: Back to fight, not `Pause or close the open fight first.`.
@@ -5405,6 +5430,18 @@ fn an_npc_is_found_and_added_by_its_name() {
         std::fs::read_to_string(&copy).unwrap(),
         text,
         "Undo writes the copy back"
+    );
+    reads_done(&mut shell);
+    shell.click_starting("Make Rook copy.md a separate note");
+    std::fs::write(&copy, text).unwrap();
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    reads_done(&mut shell);
+    assert!(
+        !footer(&mut shell)
+            .iter()
+            .any(|words| words == "Rook copy.md is now a separate note."),
+        "Reload ends a changed Rook separation"
     );
 }
 

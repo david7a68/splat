@@ -265,7 +265,6 @@ pub trait Kept {
 /// A kept result that depends on every byte its act left on disk.
 /// The sweep requires a kind that checks the disk on reload.
 ///
-///
 /// ```
 /// # use splat_design::ownership::{Ends, Kept, Owner, Results, FileResult};
 /// # use splat_campaign::file_batch::FileAct;
@@ -1056,12 +1055,41 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 
     /// A mark and its side data must end together. Take the data here, before the
     /// caller can show it without a mark.
+    ///
+    /// ```
+    /// # use splat_design::ownership::{Ends, Kept, Owner, OwnerChanged, Results};
+    /// # use splat_campaign::file_batch::FileAct;
+    /// # #[derive(Clone, PartialEq, Eq)] struct Note;
+    /// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
+    /// # struct Mark;
+    /// # impl Kept for Mark {
+    /// #     type Owner = Note;
+    ///     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
+    /// #     fn owner(&self) -> Note { Note }
+    /// # }
+    /// Results::<Note, Mark>::new().sweep_slot(&Note, &mut None::<FileAct>, |act| act);
+    /// ```
+    ///
+    /// ```compile_fail
+    /// # use splat_design::ownership::{Ends, Kept, Owner, OwnerChanged, Results};
+    /// # use splat_campaign::file_batch::FileAct;
+    /// # #[derive(Clone, PartialEq, Eq)] struct Note;
+    /// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
+    /// # struct Mark;
+    /// # impl Kept for Mark {
+    /// #     type Owner = Note;
+    ///     const ENDS: Ends = Ends { owner_changed: OwnerChanged::Stays, ..Ends::UNDO_UNTIL_OWNER_CHANGE };
+    /// #     fn owner(&self) -> Note { Note }
+    /// # }
+    /// Results::<Note, Mark>::new().sweep_slot(&Note, &mut None::<FileAct>, |act| act);
+    /// ```
     pub fn sweep_slot<V, B: FileBytes, A: FileBytes>(
         &mut self,
         owner: &O,
         slot: &mut Option<V>,
         act: impl Fn(&V) -> &FileAct<B, A>,
     ) {
+        const { assert!(matches!(T::ENDS.owner_changed, OwnerChanged::Ends)) };
         if slot
             .take_if(|value| act(value).changed_file().is_some())
             .is_some()
@@ -1153,36 +1181,10 @@ pub(crate) type Staged = (&'static str, &'static str, &'static [(&'static str, u
 #[cfg(test)]
 pub(crate) const STAGED: &[Staged] = &[
     (
-        "fn write_note(",
-        "Save a content entry through file_act::save_entry. Only the fixture builder writes fixture notes.",
-        &[("src/fixtures.rs", 1)],
-    ),
-    (
-        "fn write_note_bytes(",
-        "Take the receipt returned by file_act::save_entry.",
-        &[],
-    ),
-    (
-        "fn apply_checked(",
-        "Use FileAct::write_with. The batch checks the files and rolls back.",
-        &[],
-    ),
-    (
-        "fn write_guarded(",
-        "The note writer belongs to file_act.",
-        &[("src/content_ui/src/file_act.rs", 1)],
-    ),
-    (
         "FileAct::save(",
         "Only file_act maps the typed note outcome.",
         &[("src/content_ui/src/file_act.rs", 1)],
     ),
-    (
-        "fn write_page_note(",
-        "Keep the result of file_act::save_entry.",
-        &[],
-    ),
-    ("fn undo_made_rule(", "Undo the completed FileAct.", &[]),
     (
         "Outcome::Refused(",
         "Answer a refused act with a typed `Refusal` on its entry (`Results::undo_or_refuse`): it names the thing, the cause and a next step, and ranks as an act (M1).",

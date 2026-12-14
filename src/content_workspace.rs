@@ -475,6 +475,10 @@ impl ManifestWrite {
     }
 
     fn save(root: &Path, path: &str, before: Option<&str>, after: &str) -> Result<Self, String> {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "repair a campaign or package manifest"
+        )]
         let (_, wrote) = save_entry(root, path, before, after)?;
         Ok(Self {
             root: root.into(),
@@ -2608,6 +2612,10 @@ impl CampaignDocument {
             return Err(save_lock_words(path));
         }
         let text = self.text_with(&self.selections)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "write the campaign manifest after checking package choices"
+        )]
         let (_, wrote) = save_entry(
             &self.campaign.path,
             &self.path,
@@ -2906,6 +2914,8 @@ enum CopyMode {
     Sharing,
 }
 
+type SavedCopy = (Entry, FileAct<Option<String>, String>);
+
 impl CopyPlan {
     fn requirements(entry: &Entry, catalogue: &Catalogue) -> Result<Vec<Reference>, String> {
         let mut entry = entry.clone();
@@ -3180,10 +3190,10 @@ impl CopyPlan {
         Ok(())
     }
     pub fn save(&self) -> Result<Entry, String> {
-        self.save_with_undo().map(|(entry, _)| entry)
+        self.save_act().map(|(entry, _)| entry)
     }
 
-    pub fn save_with_undo(&self) -> Result<(Entry, Made), String> {
+    pub fn save_act(&self) -> Result<SavedCopy, String> {
         self.save_together(None)
     }
 
@@ -3192,10 +3202,13 @@ impl CopyPlan {
         let copy = Entry::parse(&self.relative, &self.text)?;
         let after = redirect_reference(before, source, copy.id)?;
         self.save_together(Some((path, before, &after)))
-            .map(|(_, made)| made)
+            .map(|(_, act)| Made {
+                act,
+                scope: EntryScope::Library,
+            })
     }
 
-    fn save_together(&self, link: Option<(&str, &str, &str)>) -> Result<(Entry, Made), String> {
+    fn save_together(&self, link: Option<(&str, &str, &str)>) -> Result<SavedCopy, String> {
         self.validate()?;
         let mut changes = Vec::new();
         let entry = self.prepare_files(&mut changes)?;
@@ -3213,13 +3226,7 @@ impl CopyPlan {
             let relative = path.strip_prefix(&self.root).unwrap_or(path);
             crate::file_act::entry_fault(error, relative)
         })?;
-        Ok((
-            entry,
-            Made {
-                act,
-                scope: EntryScope::Library,
-            },
-        ))
+        Ok((entry, act))
     }
 
     fn prepare_files(
@@ -3329,7 +3336,10 @@ mod tests {
         );
         let repaired_wolf = fs::read_to_string(temp.path().join("Wolf.md")).unwrap();
         fs::write(temp.path().join("Rule.md"), "Later edit").unwrap();
-        assert!(edits.undo().is_err());
+        assert!(
+            edits.undo().unwrap_err().contains("Rule.md"),
+            "Name the second file in the original batch"
+        );
         assert_eq!(
             fs::read_to_string(temp.path().join("Wolf.md")).unwrap(),
             repaired_wolf
@@ -3404,6 +3414,32 @@ mod tests {
         fs::write(temp.path().join("Package.md"), &manifest).unwrap();
         fs::write(temp.path().join("Broken.md"), "---\nsplat_id: [\n---\n").unwrap();
         assert!(PackageCopy::write(temp.path(), "Copy").is_err());
+        let path = temp.path().join("Broken.md");
+        let broken = fs::read_to_string(&path).unwrap();
+        let fixed = note_text("Fixed", "rule", None);
+        let repair = ContentEdits::write(vec![(
+            temp.path().into(),
+            "Broken.md".into(),
+            broken.clone(),
+            fixed,
+        )])
+        .unwrap();
+        let writable = fs::metadata(&path).unwrap().permissions();
+        let mut locked = writable.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked).unwrap();
+        let copy = PackageCopy::write(temp.path(), "Copy");
+        fs::set_permissions(&path, writable).unwrap();
+        assert!(
+            copy.err().is_some_and(|why| why.contains("read only")),
+            "Do not rewrite a read-only package member"
+        );
+        repair.undo().unwrap();
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            broken,
+            "Undo restores the broken text without parsing it"
+        );
         assert_eq!(
             fs::read_to_string(temp.path().join("Package.md")).unwrap(),
             manifest
@@ -3837,7 +3873,7 @@ mod tests {
         assert!(!destination.join("Watch/Watch Orders.md").exists());
         assert!(!destination.join("Watch/Captain Varra.md").exists());
         fs::write(source_root.join(&dependency.path), &dependency_text).unwrap();
-        let copied = plan.save().unwrap();
+        let (copied, act) = plan.save_act().unwrap();
         let copied_dependency = Entry::parse(
             "Watch/Captain Varra.md",
             &fs::read_to_string(destination.join("Watch/Captain Varra.md")).unwrap(),
@@ -3856,6 +3892,26 @@ mod tests {
         assert_eq!(
             fs::read_to_string(source_root.join(&dependency.path)).unwrap(),
             dependency_text
+        );
+        let other = destination.join("Other.md");
+        fs::write(&other, "Other words").unwrap();
+        let dependency_file = destination.join("Watch/Captain Varra.md");
+        let saved = fs::read(&dependency_file).unwrap();
+        fs::write(&dependency_file, "Updated outside").unwrap();
+        assert!(
+            act.undo().unwrap_err().contains("Captain Varra.md"),
+            "Name the changed dependency"
+        );
+        fs::write(&dependency_file, saved).unwrap();
+        act.undo().unwrap();
+        assert!(
+            !destination.join("Watch/Watch Orders.md").exists() && !dependency_file.exists(),
+            "Undo removes the whole shared copy"
+        );
+        assert_eq!(
+            fs::read_to_string(other).unwrap(),
+            "Other words",
+            "Undo leaves the unrelated note"
         );
     }
 
@@ -4758,11 +4814,11 @@ impl Made {
         &self.act
     }
 
-    pub fn new(wrote: Wrote) -> Self {
-        Self {
-            act: wrote.into_act(),
-            scope: EntryScope::Library,
-        }
+    pub fn new(act: FileAct<Option<String>, String>, campaigns: &Campaigns) -> Self {
+        let scope = campaigns
+            .active_campaign()
+            .map_or(EntryScope::Library, |c| EntryScope::Campaign(c.id, c.path));
+        Self { act, scope }
     }
 
     pub fn undo_linked(&self, root: &Path, path: &str) -> Result<Option<String>, String> {
@@ -4783,13 +4839,6 @@ impl Made {
                     )
             }
         })
-    }
-
-    pub fn in_campaign(mut self, campaigns: &Campaigns) -> Self {
-        self.scope = campaigns
-            .active_campaign()
-            .map_or(EntryScope::Library, |c| EntryScope::Campaign(c.id, c.path));
-        self
     }
 
     pub fn choice(choice: ChoiceWrite) -> Self {

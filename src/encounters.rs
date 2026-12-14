@@ -2116,15 +2116,15 @@ impl CreatureEditor {
     fn save(
         &mut self,
         root: &std::path::Path,
-    ) -> Result<splat_content_ui::content_workspace::Made, String> {
-        use splat_content_ui::{content_workspace::Made, file_act::save_entry};
+    ) -> Result<splat_campaign::file_batch::FileAct<Option<String>, String>, String> {
+        use splat_content_ui::file_act::save_entry;
         let text = self.text()?;
         if let Some(copy) = self.copy.as_mut() {
             // A copy's first Save: the reviewed copy, with the DM's changes, checked again
             // against its source and its place (`CopyPlan::save`).
             Entry::parse(&copy.plan.relative, &text)?;
             copy.plan.text = text.clone();
-            let (_, made) = copy.plan.save_with_undo()?;
+            let (_, made) = copy.plan.save_act()?;
             self.path = copy.plan.relative.clone();
             self.copy = None;
             self.origin = design::save_row::DraftOrigin::Saved;
@@ -2135,12 +2135,16 @@ impl CreatureEditor {
         if self.origin == design::save_row::DraftOrigin::New {
             // Its first Save: a free file name from its name, in the made-up folder.
             let path = named_note_path(root, MADE_UP_FOLDER, &self.fields.name, &BTreeSet::new())?;
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "create a creature in a free file"
+            )]
             let (_, wrote) = save_entry(root, &path, None, &text)?;
             self.path = path;
             self.origin = design::save_row::DraftOrigin::Saved;
             self.baseline = text;
             self.saved = self.fields.clone();
-            return Ok(Made::new(wrote));
+            return Ok(wrote.into_act());
         }
         let folder = splat::content::read_folder(root)?;
         self.recovery.check(
@@ -2150,13 +2154,17 @@ impl CreatureEditor {
             ("creature", &self.fields.name),
         )?;
         let text = self.text()?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the creature editor owns this draft"
+        )]
         let (entry, wrote) = save_entry(root, &self.path, Some(&self.baseline), &text)?;
         let body = entry.body.trim().to_owned();
         let _ = self.fields.body.replace(body);
         self.baseline = text;
         self.saved = self.fields.clone();
         self.recovery = Default::default();
-        Ok(Made::new(wrote))
+        Ok(wrote.into_act())
     }
 }
 
@@ -3728,7 +3736,7 @@ struct KeptReady {
 struct Duplicated {
     group: bool,
     path: String,
-    made: splat_content_ui::content_workspace::Made,
+    made: splat_campaign::file_batch::FileAct<Option<String>, String>,
     name: String,
     from: String,
     groups_left: usize,
@@ -3736,8 +3744,16 @@ struct Duplicated {
 
 impl Duplicated {
     fn undo(&self, root: &std::path::Path) -> Result<Option<String>, String> {
-        note_path(root, &self.path)?;
-        self.made.act().undo_with(|_, error, path| {
+        let file = note_path(root, &self.path)?;
+        if self
+            .made
+            .files()
+            .last()
+            .is_none_or(|change| change.path != file)
+        {
+            return Err("The campaign changed. Nothing was undone.".into());
+        }
+        self.made.undo_with(|_, error, path| {
             error.fault(path).map_or_else(
                 || {
                     format!(
@@ -6320,7 +6336,7 @@ impl Encounters {
         };
         match editor.save(&active.path) {
             Ok(made) => {
-                let warning = made.act().warning().map(str::to_owned);
+                let warning = made.warning().map(str::to_owned);
                 let made = Duplicated {
                     group: false,
                     path: editor.path.clone(),
@@ -7002,43 +7018,17 @@ impl Encounters {
                 row.path == kept.path && row.repeatable && kept.act.changed_file().is_none()
             })
         });
-        if !self.duplicated.is_empty() {
-            // A duplicate whose note a read no longer finds (removed, or moved outside Splat)
-            // has nothing left for its Undo to remove.
-            let found: std::collections::HashSet<Uuid> = snapshot
-                .templates
-                .iter()
-                .map(|template| template.id)
-                .chain(snapshot.groups.iter().map(|group| group.id))
-                .collect();
-            self.duplicated.retain(|id, copy| {
-                found.contains(&id.0) && copy.made.act().changed_file().is_none()
-            });
-        }
-        // A made creature whose note a read no longer finds has nothing left for its Undo.
-        let entries = &snapshot.catalogue.entries;
+        // A sync copy can take an ID out of the index without changing the original file.
+        let listed = |id| {
+            snapshot.templates.first_with_id(id).is_some() || snapshot.groups.by_id(id).is_some()
+        };
+        self.duplicated
+            .retain(|id, copy| listed(id.0) && copy.made.changed_file().is_none());
         self.made_creatures.retain(|id, copy| {
-            entries.contains_key(&id.0) && copy.made.act().changed_file().is_none()
+            snapshot.catalogue.entries.contains_key(&id.0) && copy.made.changed_file().is_none()
         });
-        if self.removed.is_empty() {
-            self.end_gone_removals();
-            return;
-        }
-        let mut ids = std::collections::HashSet::new();
-        let mut paths = std::collections::HashSet::new();
-        for template in snapshot.templates.iter() {
-            ids.insert(template.id);
-            paths.insert(template.path.as_str());
-        }
-        for group in snapshot.groups.iter() {
-            ids.insert(group.id);
-            paths.insert(group.path.as_str());
-        }
-        self.removed.retain(|_, removed| {
-            !(ids.contains(&removed.id)
-                || paths.contains(removed.shown_path.as_str())
-                || removed.act.changed_file().is_some())
-        });
+        self.removed
+            .retain(|_, removed| !listed(removed.id) && removed.act.changed_file().is_none());
         self.end_gone_removals();
     }
 
@@ -7720,6 +7710,10 @@ impl Encounters {
                 if parsed.id != id || parsed.name != name {
                     return Err("Splat could not give the copy its own id and name.".into());
                 }
+                #[allow(
+                    clippy::disallowed_methods,
+                    reason = "create the duplicate in a free file"
+                )]
                 match splat_content_ui::file_act::save_entry(&active.path, &new_path, None, &copy) {
                     Ok((_, wrote)) => {
                         return Ok((
@@ -7727,7 +7721,7 @@ impl Encounters {
                             Duplicated {
                                 group,
                                 path: new_path,
-                                made: splat_content_ui::content_workspace::Made::new(wrote),
+                                made: wrote.into_act(),
                                 name,
                                 from: source.name.clone(),
                                 groups_left: snapshot.groups.for_encounter(source.id).count(),
@@ -7742,7 +7736,7 @@ impl Encounters {
         })();
         match made {
             Ok((id, made)) => {
-                let warning = made.made.act().warning().map(str::to_owned);
+                let warning = made.made.warning().map(str::to_owned);
                 let path = made.path.clone();
                 let group = made.group;
                 self.duplicated.insert(id, made);

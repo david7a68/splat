@@ -798,19 +798,6 @@ impl<B: FileBytes> FileAct<B, String> {
 }
 
 impl FileAct<Option<String>, String> {
-    /// A plain note with no entry header. Keep the creation error for the caller's file name.
-    pub fn create(path: PathBuf, text: String) -> io::Result<Self> {
-        create(&path, text.as_bytes())?;
-        Ok(Self {
-            files: vec![Change {
-                path,
-                before: None,
-                after: text,
-            }],
-            warning: None,
-        })
-    }
-
     pub fn replacement(&self) -> Option<FileAct<String, String>> {
         let [change] = self.files.as_slice() else {
             return None;
@@ -1935,7 +1922,23 @@ mod tests {
 
         fail_folder_sync(true);
         let outcome = write(&run, None, b"new");
+        let unsynced = |file: &Path| {
+            FileAct::write(vec![Change::text(file.into(), None, Some("words"))]).unwrap()
+        };
+        let mut joined = unsynced(&new);
+        let another = unsynced(&other);
         fail_folder_sync(false);
+        let expected = format!(
+            "{} {}",
+            joined.warning().unwrap(),
+            another.warning().unwrap()
+        );
+        joined.join(another);
+        assert_eq!(
+            joined.warning(),
+            Some(expected.as_str()),
+            "Joining keeps both folder warnings"
+        );
         assert!(matches!(outcome, Written::Unsynced((), _)), "{outcome:?}");
         assert_eq!(
             fs::read_to_string(&run).unwrap(),

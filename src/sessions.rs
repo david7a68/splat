@@ -3,15 +3,16 @@
 //! purpose: the catalogue treats any such note as a Library entry.
 // An act's Undo (`ActUndo`, `NoteUndo`) is `#[must_use]`: no act may drop it with `let _ =`.
 #![deny(clippy::let_underscore_must_use)]
+use splat_content_ui::file_act::Refusal;
+pub use splat_content_ui::file_act::WriteUndo;
 /// Where a draft stands against its file, shared with a world entry's text.
 pub use splat_content_ui::note_draft::DraftState;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use splat_content_ui::note_draft::FAILING_WRITES;
-pub use splat_content_ui::note_draft::WriteUndo;
 /// A note's words and their three writes, shared with a world entry's text.
 pub use splat_content_ui::note_draft::body as note_body;
 use splat_content_ui::note_draft::{
-    ActWrite, FileDraft, NoteFile, Own, Refusal, Refused, ReloadUndo, UndoRefused, not_saved,
+    ActWrite, FileDraft, NoteFile, Own, Refused, ReloadUndo, UndoRefused, not_saved,
     replace_owned_io,
 };
 #[path = "sessions/folder_read.rs"]
@@ -76,6 +77,10 @@ fn write_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
         &document.text,
         &[(FOLDER_FIELD, Some(Value::Mapping(map)))],
     )?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "set the session folder in the campaign manifest"
+    )]
     splat_content_ui::file_act::save_entry(
         &campaign.path,
         &document.path,
@@ -752,10 +757,14 @@ pub fn note_identity(path: &Path, text: &str) -> Option<Uuid> {
 }
 
 /// A session note's file written whole while it still holds `expected`, through the one guarded
-/// writer (`note_draft::write_guarded`). `Err(None)`: the file holds other bytes, and nothing was
+/// writer (`file_act::write_guarded`). `Err(None)`: the file holds other bytes, and nothing was
 /// written; `Err(Some(words))`: the write failed, in plain words.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "save a session note against its baseline"
+)]
 fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option<String>> {
-    use splat_content_ui::note_draft::write_guarded;
+    use splat_content_ui::file_act::write_guarded;
     write_guarded(None, path, Some(expected), text)
         .map(|_| ())
         .map_err(Refusal::save_words)

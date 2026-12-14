@@ -26,7 +26,9 @@ struct Written {
 }
 
 struct Planned {
-    source: Linking,
+    root: PathBuf,
+    path: String,
+    before: String,
     after: String,
 }
 
@@ -84,7 +86,7 @@ pub struct PlannedEdits {
 
 impl PlannedEdits {
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
-        self.changes.iter().map(|file| file.source.path.as_str())
+        self.changes.iter().map(|file| file.path.as_str())
     }
 
     /// A note that changes title takes its own link edits in the title write.
@@ -92,7 +94,7 @@ impl PlannedEdits {
         let at = self
             .changes
             .iter()
-            .position(|file| file.source.root == root && file.source.path == path)?;
+            .position(|file| file.root == root && file.path == path)?;
         Some(self.changes.remove(at).after)
     }
 
@@ -106,11 +108,9 @@ impl PlannedEdits {
     ) {
         match edit {
             Ok(Some((before, after))) => self.changes.push(Planned {
-                source: Linking {
-                    root: root.to_owned(),
-                    path,
-                    text: before,
-                },
+                root: root.to_owned(),
+                path,
+                before,
                 after,
             }),
             Ok(None) => {}
@@ -134,19 +134,14 @@ impl PlannedEdits {
         };
         check()?;
         for change in self.changes {
-            match write(
-                &change.source.root,
-                &change.source.path,
-                &change.source.text,
-                &change.after,
-            ) {
+            match write(&change.root, &change.path, &change.before, &change.after) {
                 Ok(undo) => edits.written.push(Written {
-                    root: change.source.root,
-                    path: change.source.path,
+                    root: change.root,
+                    path: change.path,
                     undo,
                 }),
                 Err(reason) => edits.kept.push(Kept {
-                    path: change.source.path,
+                    path: change.path,
                     reason,
                 }),
             }
@@ -341,7 +336,9 @@ impl LinkEdits {
             }
             if renamed.count > 0 {
                 planned.changes.push(Planned {
-                    source: file,
+                    root: file.root,
+                    path: file.path,
+                    before: file.text,
                     after: renamed.text,
                 });
             }
@@ -366,11 +363,9 @@ impl LinkEdits {
             changes: files
                 .into_iter()
                 .map(|(root, path, before, after)| Planned {
-                    source: Linking {
-                        root,
-                        path,
-                        text: before,
-                    },
+                    root,
+                    path,
+                    before,
                     after,
                 })
                 .collect(),

@@ -164,6 +164,7 @@ impl<S: ?Sized, F: Fn(&mut S) -> Counts> CachedWork<S, F> {
 /// Write a test's fixture note, before the app reads it: the one reviewed use of
 /// `file_act::save_entry` in tests (the app's own world notes are written through
 /// `world::texts::Texts::write`).
+#[allow(clippy::disallowed_methods, reason = "make a fixture in a test folder")]
 pub fn write_note_fixture(
     root: &std::path::Path,
     relative: &str,

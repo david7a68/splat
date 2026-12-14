@@ -1871,19 +1871,25 @@ fn made_changed(made: &MadeNote) -> String {
 /// Whether the made note's file still holds the bytes Splat wrote: the check before its Undo
 /// acts. It reads and changes nothing else.
 pub fn made_unchanged(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
-    let path = note_path(campaign_root, &made.relative)?;
-    if path != made.act.files()[0].path || made.act.changed_file().is_some() {
+    if !made_here(campaign_root, &made.relative, &made.act)? || made.act.changed_file().is_some() {
         return Err(made_changed(made));
     }
     Ok(())
+}
+
+fn made_here(
+    root: &Path,
+    relative: &str,
+    act: &batch::FileAct<Option<String>, String>,
+) -> Result<bool, String> {
+    Ok(note_path(root, relative)? == act.files()[0].path)
 }
 
 /// Undo of a made note: the file goes only while it holds the bytes Splat wrote; else it stays,
 /// and the reason says why.
 pub fn unmake(campaign: &Campaign, made: &MadeNote, texts: &texts::Texts) -> Result<(), String> {
     texts.guard_rename(campaign.id, made.id)?;
-    let path = note_path(&campaign.path, &made.relative)?;
-    if path != made.act.files()[0].path {
+    if !made_here(&campaign.path, &made.relative, &made.act)? {
         return Err(made_changed(made));
     }
     made.act
@@ -2020,8 +2026,19 @@ fn create_at(
     }
     let failed = file_fault::write_error(&relative);
     fs::create_dir_all(path.parent().ok_or("The note has no folder.")?).map_err(&failed)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "create a new World note at a free path"
+    )]
     let act = if kind.is_none() {
-        batch::FileAct::create(path, text).map_err(&failed)?
+        batch::FileAct::write_with(
+            vec![batch::Change {
+                path,
+                before: None,
+                after: text,
+            }],
+            |_, refusal, _| refusal.words(Path::new(&relative)),
+        )?
     } else {
         crate::file_act::save_entry(&campaign.path, &relative, None, &text)?
             .1
@@ -2191,8 +2208,8 @@ impl Created {
 
     /// Why Undo cannot remove the file now, or none.
     fn changed(&self, campaign: &Campaign) -> Option<String> {
-        match file_fault::read_note(&campaign.path, &self.path) {
-            Ok(text) if text == self.act.files()[0].after => None,
+        match made_here(&campaign.path, &self.path, &self.act) {
+            Ok(true) if self.act.changed_file().is_none() => None,
             Ok(_) => Some(format!(
                 "{} changed since it was made, so nothing was undone.",
                 self.path
@@ -2202,8 +2219,7 @@ impl Created {
     }
 
     fn remove(&self, campaign: &Campaign) -> Result<(), String> {
-        let path = campaign.path.join(&self.path);
-        if path != self.act.files()[0].path {
+        if !made_here(&campaign.path, &self.path, &self.act)? {
             return Err(format!("Splat could not remove {}.", self.path));
         }
         self.act.undo().map(drop)
@@ -2440,7 +2456,7 @@ pub struct Change {
     path: String,
     /// What the guarded writer did: the bytes it replaced and wrote (`WriteUndo::of`, made only
     /// from the writer's record).
-    undo: crate::note_draft::WriteUndo,
+    undo: crate::file_act::WriteUndo,
     word: String,
     kind: ChangeKind,
     /// The notes the act made for its value (a create row): its Undo removes them too.
@@ -6494,6 +6510,20 @@ mod tests {
         assert_eq!(
             scan(dir.path(), &dir.path().join("Sessions")).notes.len(),
             1
+        );
+        let created = create_made(&campaign, "Gate", &WorldType::NONE, "").unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let moved = sample_campaign(other.path());
+        let copy = moved.path.join(&created.relative);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::write(&copy, created.text()).unwrap();
+        let file = Created {
+            path: created.relative,
+            act: created.act,
+        };
+        assert!(
+            file.remove(&moved).is_err(),
+            "A copied folder cannot remove the original note"
         );
         // A typed note starts from the template named for its type, filled when it is made. Its
         // own properties stay; a type with no template starts with its heading alone.

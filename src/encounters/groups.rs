@@ -1193,6 +1193,10 @@ impl GroupDraft {
         let path = note_path(&campaign.path, &self.path)?;
         let folder = path.parent().ok_or("Missing group folder")?;
         fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the encounter group editor owns this draft"
+        )]
         splat_content_ui::file_act::save_entry(
             &campaign.path,
             &self.path,
@@ -1696,10 +1700,8 @@ impl Shown {
 /// encounter are removed alike.
 pub(super) struct RemovedNote {
     pub(super) act: splat_campaign::file_batch::FileAct,
-    /// The note's id and its path in the campaign, as the list showed them: what owns the
-    /// result, and what ends it when it is used again.
+    /// Reusing the note's ID in a different file also ends this result.
     pub(super) id: Uuid,
-    pub(super) shown_path: String,
     /// A group (`encounter_group`) or an encounter, for its result's words.
     group: bool,
     pub(super) name: String,
@@ -1727,7 +1729,6 @@ impl RemovedNote {
         Ok(Self {
             act,
             id: shown.id,
-            shown_path: shown.path.clone(),
             group: kind == "encounter_group",
             name: shown.name.clone(),
         })

@@ -1788,6 +1788,10 @@ impl ByHand {
             if baseline.as_deref() == Some(text.as_str()) {
                 return Entry::parse(&path, &text).map(|entry| entry.id);
             }
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "the party form owns this member draft"
+            )]
             let wrote =
                 splat_content_ui::file_act::save_entry(&root, &path, baseline.as_deref(), &text);
             match wrote {

@@ -1617,7 +1617,7 @@ impl Sessions {
             BannerAct::Separate(copy) => match crate::sessions::new_identity(&copy) {
                 Ok(undo) => {
                     self.separate.record(super::kept::Separate {
-                        page: self.page(),
+                        root: self.page().root,
                         undo,
                     });
                     self.refresh();

@@ -26,33 +26,43 @@ src/world/lines.rs fact-owner 1
 # campaign. The harness streams each PNG and the layout probe writes captures.jsonl.
 # `markdown_events::offset_events` is the one offset parse of Markdown: it corrects the start of a
 # tab-indented list item that pulldown-cmark puts on the line before.
+# A World note with an open draft goes through Texts. Other writers name the draft or file they own.
 crates/campaign/src/file_batch.rs ban-allow 9
 crates/campaign/src/file_batch/owned.rs ban-allow 2
 crates/campaign/src/file_batch/trash.rs ban-allow 3
 crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 3
 crates/content/src/markdown_events.rs ban-allow 1
-src/campaign_content.rs ban-allow 4
+src/campaign_content.rs ban-allow 5
 src/campaigns.rs ban-allow 2
 src/combat_sync.rs ban-allow 1
+src/content_ui/src/file_act.rs ban-allow 2
 src/content_ui/src/roster.rs ban-allow 1
 src/content_ui/src/session_notes.rs ban-allow 1
+src/content_workspace.rs ban-allow 2
 src/encounter_run/view.rs ban-allow 1
-src/encounters.rs ban-allow 3
+src/encounters.rs ban-allow 6
+src/encounters/groups.rs ban-allow 1
 src/gui/harness.rs ban-allow 3
 src/gui/kit/probe/layout.rs ban-allow 1
 src/hermetic.rs ban-allow 1
-src/library.rs ban-allow 1
-src/library/catalogue.rs ban-allow 1
+src/library.rs ban-allow 3
+src/library/catalogue.rs ban-allow 2
+src/library/model.rs ban-allow 1
+src/note_draft.rs ban-allow 3
 src/party.rs ban-allow 1
+src/party_support/members.rs ban-allow 1
 src/processing/settings.rs ban-allow 2
+src/sessions.rs ban-allow 2
 src/sessions/page.rs ban-allow 1
 src/sessions/plan.rs ban-allow 1
+src/test_support.rs ban-allow 1
 src/timeline/page.rs ban-allow 1
 src/trackers.rs ban-allow 2
 src/ui_state.rs ban-allow 2
-src/world.rs ban-allow 1
+src/world.rs ban-allow 2
 src/world/repair.rs ban-allow 1
+src/world/texts.rs ban-allow 1
 # Raw file writes by their spelling (`raw-write`, #1028): only the files of `file_batch` (its
 # swaps, moves, creations and the test builds' outside write; the owned list; the WAV lengths; the
 # system Trash: its new records, a record that a refused move takes back, its probe's own file) and

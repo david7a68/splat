@@ -772,11 +772,19 @@ impl<F: NoteFile> FileDraft<F> {
     /// any other write ends it. A recorded act's write that fails waits with its exact bytes.
     fn write_over(&mut self, expected: &Own, text: String, writer: Writer<F::Record>) {
         #[cfg(any(test, feature = "test-support"))]
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "save the open draft with its test fault hook"
+        )]
         let written = match self.failing_write {
             Some(code) => Err(Refusal::failed(code)),
             None => write_guarded(self.root.as_deref(), &self.path, Some(&expected.0), &text),
         };
         #[cfg(not(any(test, feature = "test-support")))]
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "save the open draft against its own baseline"
+        )]
         let written = write_guarded(self.root.as_deref(), &self.path, Some(&expected.0), &text);
         match written {
             Ok(wrote) => {
@@ -1043,6 +1051,10 @@ impl<F: NoteFile> FileDraft<F> {
         let text =
             crate::note_editor::normalise_line_endings(&self.file.join(prefix, self.body.as_str()))
                 .into_owned();
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "save a missing draft in a free file"
+        )]
         let wrote = write_guarded(self.root.as_deref(), &self.path, None, &text)?;
         let mut made = Self::of_own(self.path.clone(), self.file.clone(), owner, Own(text));
         std::mem::swap(&mut made.body, &mut self.body);
@@ -1059,7 +1071,7 @@ impl<F: NoteFile> FileDraft<F> {
     }
 }
 
-pub use crate::file_act::{Refusal, WriteUndo, Wrote, write_guarded};
+use crate::file_act::{Refusal, WriteUndo, Wrote, write_guarded};
 
 /// Why a write's Undo did nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

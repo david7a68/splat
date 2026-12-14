@@ -5350,6 +5350,11 @@ fn template_delete_and_undo() {
     std::fs::write(&path, "Another computer’s template.").expect("a new file");
     shell.click("Undo delete Downtime");
     assert_eq!(file(), "Another computer’s template.");
+    shell.update_app(|app| app.sessions.refresh());
+    shell.expect_no_target(
+        "Undo delete Downtime",
+        "Reload ends Undo when a template returns",
+    );
 
     // A template whose name was made by hand (two spaces, which a new template's name folds)
     // comes back at its own path with its own bytes. Its Undo is its own: an edit of another

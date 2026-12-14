@@ -1493,6 +1493,7 @@ impl Library {
                     .ticket
                     .as_ref()
                     .and_then(|ticket| self.kept.identity_at(ticket))
+                    && self.kept.separated()[at].current(campaigns)
                     && let Err(error) = self.undo_new_identity(at)
                 {
                     self.error = Some(error.into());
@@ -3206,6 +3207,7 @@ impl Library {
         let path = relative;
         let text = note_text(name, &self.new_entry.kind, None);
         let root = owner.root().expect("a writable owner").to_path_buf();
+        #[allow(clippy::disallowed_methods, reason = "create an entry in a free file")]
         let result = loaded
             .whole
             .create(owner.key(), !self.new_entry.not_used, campaigns, || {
@@ -3216,7 +3218,7 @@ impl Library {
                 let active = matches!(usage, crate::content_workspace::EntryUse::Active(..));
                 let used = Self::entry_choice(usage);
                 // What Create entry made, for its Undo: the note, then the choice.
-                let made = crate::content_workspace::Made::new(wrote).in_campaign(campaigns);
+                let made = crate::content_workspace::Made::new(wrote.into_act(), campaigns);
                 self.kept.set_made((
                     match used.as_ref().ok().cloned().flatten() {
                         Some(choice) => made.with_choice(choice),

@@ -1316,7 +1316,6 @@ pub struct Sessions {
     same_moved: design::text_draft::KeptCompare,
     new_template: Option<String>,
     template_error: Option<String>,
-    /// A deleted template's words, for its `Undo delete`.
     /// Each deleted template's result and Undo, by its file.
     deleted_templates: design::Results<kept::FolderFile, kept::DeletedTemplate>,
     /// Each deleted session's result and Undo, by the session (`kept::DeletedSession`).
@@ -2979,6 +2978,10 @@ impl Sessions {
         let path = draft.path.clone();
         self.followed_write = Some((path.clone(), writes));
         if writes > 0 {
+            self.separate.owner_changed(&kept::FolderFile {
+                root: self.page().root,
+                path: path.clone(),
+            });
             self.read_file_again(&path);
         }
     }
@@ -7758,11 +7761,11 @@ mod tests {
         let first = dir.path().join("First.md");
         fs::write(&first, &before).unwrap();
         let ticket = sessions.separate.record_ticketed(kept::Separate {
-            page: sessions.page(),
+            root: sessions.page().root,
             undo: super::super::new_identity(&first).unwrap(),
         });
         sessions.separate.record(kept::Separate {
-            page: sessions.page(),
+            root: sessions.page().root,
             undo,
         });
         let _ = sessions.kept_press(
@@ -7778,6 +7781,30 @@ mod tests {
             "Undo reaches the first copy"
         );
         let here = sessions.page();
+        let edit = dir.path().join("Edit.md");
+        fs::write(&edit, &before).unwrap();
+        let undo = super::super::new_identity(&edit).unwrap();
+        let note = super::super::note_identity(&edit, undo.written()).unwrap();
+        sessions.separate.record(kept::Separate {
+            root: here.root.clone(),
+            undo,
+        });
+        let mut draft = Draft::open(&edit, note).unwrap();
+        draft.body.own(|words| words.push_str("Saved work"));
+        draft.edited();
+        sessions.draft = Some(draft);
+        sessions.gv_save_note();
+        sessions.follow_own_write();
+        assert!(
+            sessions
+                .separate
+                .get(&kept::FolderFile {
+                    root: here.root.clone(),
+                    path: edit
+                })
+                .is_none(),
+            "Saving ends the separation before a refresh"
+        );
         sessions.open_campaign(None);
         // Another campaign shows none of it; the file keeps the new identity.
         assert!(

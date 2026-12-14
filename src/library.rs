@@ -73,9 +73,17 @@ struct DependencyUndo {
 }
 
 struct IdentityUndo {
+    campaign: Option<Uuid>,
     root: PathBuf,
     previous: Entry,
     write: splat_content_ui::file_act::WriteUndo,
+}
+
+impl IdentityUndo {
+    fn current(&self, campaigns: &Campaigns) -> bool {
+        self.campaign
+            .is_none_or(|id| campaigns.original_campaign(id, &self.root).is_ok())
+    }
 }
 
 /// The draft as parsed, with the revision of that parse: a new parse (new draft text) is a new
@@ -829,7 +837,12 @@ impl Library {
             }
         }
         if results.identity {
-            for undo in self.kept.separated() {
+            for undo in self
+                .kept
+                .separated()
+                .iter()
+                .filter(|undo| undo.current(campaigns))
+            {
                 if let Some(line) = self.kept.identity_line(frame, undo, || {
                     let file = undo.write.file_name();
                     Said::new(crate::sentence!("{} is now a separate entry.", file))
@@ -1334,9 +1347,17 @@ impl Library {
         let before = note.text.to_string();
         let id = crate::hermetic::new_uuid();
         let after = crate::content_workspace::new_note_identity(&before, &note.path, id)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "separate one Library entry with the bytes the reader holds"
+        )]
         let (updated, write) =
             splat_content_ui::file_act::replace_entry(&root, &note.path, &before, &after)?;
         self.kept.set_identity(IdentityUndo {
+            campaign: match &note.owner {
+                Owner::Campaign(c) => Some(c.id),
+                _ => None,
+            },
             root: root.clone(),
             previous: previous.clone(),
             write,
@@ -2643,6 +2664,10 @@ impl Library {
         // The write check reads the identity index, which `Loaded::apply` keeps.
         let root = note.owner.root().expect("an editable note").to_path_buf();
         let refused = loaded.draft_refusal(i, &Entry::parse(&note.path, &self.draft));
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the Library editor owns this entry draft"
+        )]
         let result = match &refused {
             Some(error) => Err(error.clone()),
             None => {
@@ -4522,6 +4547,19 @@ mod tests {
         assert_eq!(
             fs::read_to_string(module.path.join("Wolf.md")).unwrap(),
             original
+        );
+        fs::write(module.path.join("Wolf copy.md"), "---\nsplat_id: [\n---\n").unwrap();
+        let broken = load(Some(&module)).unwrap();
+        let index = broken
+            .notes
+            .iter()
+            .position(|note| note.path == "Wolf copy.md")
+            .unwrap();
+        library.loaded = Some(broken);
+        library.set_open(Some(index));
+        assert_eq!(
+            library.give_new_identity().unwrap_err(),
+            "Repair this entry first."
         );
     }
 
@@ -6555,6 +6593,48 @@ mod tests {
             library.draft.as_str(),
             brand,
             "Brand stays open after undoing Ash"
+        );
+        assert!(
+            reader_words(&mut library, &campaigns)
+                .iter()
+                .any(|line| line.contains("Brand.md is now a separate entry.")),
+            "Brand keeps its result line"
+        );
+        let mut other = Library::default();
+        let local = campaign.path.join("Local.md");
+        fs::write(&local, note_text("Local", "rule", None)).unwrap();
+        other.loaded = Some(load_all(&[], Some(&campaign)).unwrap());
+        other.set_open(Some(at(&other, "Local")));
+        other.give_new_identity().unwrap();
+        let ticket = other.kept.ticket_of(KeptKind::Identity).unwrap();
+        let separated = fs::read(&local).unwrap();
+        let second = sd1_campaign(&temp.path().join("second"));
+        campaigns.open_for_test(&second);
+        assert!(
+            !reader_words(&mut other, &campaigns)
+                .iter()
+                .any(|line| line.contains("Local.md is now a separate entry.")),
+            "Hide a separation owned by another campaign"
+        );
+        other.press_footer(
+            Press {
+                id: LibraryPress::Undo,
+                ticket: Some(ticket),
+            },
+            &crate::state_context::StateContext::new(),
+            &mut campaigns,
+        );
+        assert_eq!(
+            fs::read(&local).unwrap(),
+            separated,
+            "A stale press cannot reach the other campaign"
+        );
+        campaigns.open_for_test(&campaign);
+        assert!(
+            reader_words(&mut other, &campaigns)
+                .iter()
+                .any(|line| line.contains("Local.md is now a separate entry.")),
+            "Show the separation in its campaign"
         );
         // Discarded, by `reload_note_from_disk` of a changed file under a draft (twice), then by
         // the editor's Discard (twice); Removed, by the reload of a file that has gone under a

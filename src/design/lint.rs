@@ -1659,21 +1659,6 @@ fn scan(key: &str, text: &str, counts: &mut BTreeMap<String, usize>) {
         count("popup-marker-owner", markers);
         return;
     }
-    // The guarded write supplies the record. A page cannot assemble a file Undo
-    // from a path and two unrelated snapshots.
-    for item in &file.items {
-        if key.starts_with("src/")
-            && let syn::Item::Struct(record) = item
-            && ["path", "before", "after"].iter().all(|name| {
-                record
-                    .fields
-                    .iter()
-                    .any(|field| field.ident.as_ref().is_some_and(|id| id == name))
-            })
-        {
-            count("file-undo-outside-file-act", 1);
-        }
-    }
     let theme = key == "src/gui/theme.rs";
     if theme {
         let tokens = fs::read_to_string(crate::workspace().join("src/design/tokens.rs"))

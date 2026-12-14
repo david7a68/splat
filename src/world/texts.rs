@@ -22,8 +22,9 @@
 //! - **The index follows at the end.** An autosave does not reload the content index. The
 //!   notes saved since the last reload wait until the DM leaves them (`Texts::poll`).
 use super::Change;
+use crate::file_act::WriteUndo;
 use crate::lookup::Item;
-use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo, WriteUndo};
+use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo};
 use crate::persistence::Campaign;
 use std::cell::RefCell;
 use std::path::Path;
@@ -1004,6 +1005,10 @@ impl Texts {
         let after = patch(&before)?;
         let mut undo = None;
         if after != before {
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "Texts has already checked both readers and the open draft"
+            )]
             let (_, wrote) =
                 crate::file_act::save_entry(&campaign.path, relative, Some(&before), &after)?;
             undo = WriteUndo::of(&wrote);

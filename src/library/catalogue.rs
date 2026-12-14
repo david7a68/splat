@@ -3467,6 +3467,10 @@ pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module,
 fn write_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
     fs::create_dir(path).map_err(splat_content::file_fault::on_make_folder(path))?;
     let text = note_text(name.trim(), "package", Some(namespace));
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "create the manifest of a new package"
+    )]
     let result = crate::file_act::save_entry(path, "Package.md", None, &text);
     if let Err(error) = result {
         let _ = fs::remove_dir(path);

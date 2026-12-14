@@ -104,6 +104,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     // `Undo separate entry`: one file.
     let text = fs::read_to_string(root.join(&paths[1])).unwrap();
     library.kept.set_identity(IdentityUndo {
+        campaign: None,
         root: root.clone(),
         previous: Entry::parse(&paths[1], &text).unwrap(),
         write: splat_content_ui::file_act::replace_entry(&root, &paths[1], &text, &text)
@@ -130,7 +131,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     library.kept.push_copy(DependencyUndo {
         root: root.clone(),
         path: paths[0].clone(),
-        made: crate::content_workspace::Made::new(wrote(1)),
+        made: crate::content_workspace::Made::new(wrote(1).into_act(), campaigns),
         copied_path: paths[1].clone(),
         name: "Copied".into(),
         package: "Package".into(),

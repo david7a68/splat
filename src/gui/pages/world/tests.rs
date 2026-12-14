@@ -5362,10 +5362,36 @@ fn world_note_deleted() {
         chosen.ends_with(" Ferry words.") && !chosen.contains("The toll from the other map."),
         "Z3: Overwrite writes the chosen words: {chosen}"
     );
-    // Y4: a reload of a second note keeps the first note's `Undo reload`.
-    let verb = crate::design::outcome::Verb::Reload;
     let tide = entry(&mut shell, "NPCs/Tidekeeper.md", "Tidekeeper", "npc", "");
     let lamp = entry(&mut shell, "NPCs/Lampkeeper.md", "Lampkeeper", "npc", "");
+    let root = shell.campaign().path;
+    let first = root.join("NPCs/Tidekeeper.md");
+    let other = root.join("NPCs/Lampkeeper.md");
+    shell.reload_index(Some(tide));
+    shell.update_app(|app| app.world_page.press_note(tide));
+    let saved = std::fs::read(&first).unwrap();
+    shell.click_through(&["More actions for Tidekeeper", "Delete note"]);
+    shell.wait_until("Delete removes Tidekeeper", |_| !first.exists());
+    let updated = std::fs::read_to_string(&other).unwrap() + "New words.\n";
+    std::fs::write(&other, &updated).unwrap();
+    shell.reload_index(Some(lamp));
+    shell.click(&undo_words(
+        crate::design::outcome::Verb::Delete,
+        "Tidekeeper",
+    ));
+    shell.wait_until("Undo restores Tidekeeper", |_| first.exists());
+    assert_eq!(
+        std::fs::read(&first).unwrap(),
+        saved,
+        "Undo restores the deleted World note"
+    );
+    assert_eq!(
+        std::fs::read_to_string(other).unwrap(),
+        updated,
+        "Undo leaves Lampkeeper changed"
+    );
+    // Y4: a reload of a second note keeps the first note's `Undo reload`.
+    let verb = crate::design::outcome::Verb::Reload;
     shell.reload_index(None);
     for (id, path) in [(tide, "NPCs/Tidekeeper.md"), (lamp, "NPCs/Lampkeeper.md")] {
         type_in(&mut shell, id, " Mine.");

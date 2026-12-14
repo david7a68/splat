@@ -409,6 +409,10 @@ impl Repair {
             self.failure = None;
             return false;
         }
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the campaign content editor owns this entry draft"
+        )]
         let result = splat_content_ui::file_act::save_entry(
             &campaign.path,
             &self.path,

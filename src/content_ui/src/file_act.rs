@@ -64,6 +64,10 @@ impl WriteUndo {
             .into_owned()
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "put back a draft overwrite with its guarded baseline"
+    )]
     pub fn write_back(&self, root: Option<&Path>, path: &Path) -> Result<Wrote, Refusal> {
         write_guarded(root, path, Some(self.written()), self.replaced())
     }
@@ -238,6 +242,10 @@ pub fn save_entry(
 ) -> Result<(Entry, Wrote), String> {
     let entry = Entry::parse(relative, text)?;
     let path = note_path(root, relative)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the entry adapter has parsed the note and resolved its path"
+    )]
     let wrote = write_guarded(Some(root), &path, baseline, text)
         .map_err(|error| error.note_words(relative))?;
     Ok((entry, wrote))
