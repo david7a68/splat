@@ -1454,7 +1454,7 @@ A setting that cannot wait for a Save says so beside it, in the words of `kit::A
 scrolling speed (the DM feels it while scrolling) and the D&D Beyond campaign link (an act on the campaign with its
 own result and Undo). A form whose setting saves elsewhere is not a fourth way: it is a bug.
 
-Register each `SettingsForm` with its [editor](unsaved-work.md#register-an-editor).
+Declare each `SettingsForm` in display order in [the registry](../src/unsaved/settings.rs).
 The form gives its save row's ids, its rail words, its page and tab, whether it holds changes and its line
 for the close prompt if recovery fails. Only a `SettingsForm` can have a `SaveRow`.
 The rail and close prompt read the same registration. Keep editing opens the tab that holds the draft.

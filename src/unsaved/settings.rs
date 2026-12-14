@@ -3,7 +3,7 @@ use crate::CombatFolder;
 
 // Declare the save rows in display order. A folder has one row per destination.
 macro_rules! forms {
-    ($($before:ident => $first:ident,)* ; $folder:ident($kind:ident) => $owner:ident; $($after:ident => $last:ident,)*) => {
+    ($($before:ident),* ; $folder:ident($kind:ident); $($after:ident,)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
         pub(crate) enum SettingsForm { $($before,)* $folder($kind), $($after,)* }
 
@@ -13,26 +13,14 @@ macro_rules! forms {
                     .chain($kind::ALL.map(Self::$folder))
                     .chain([$(Self::$after,)*])
             }
-
-            #[deny(clippy::wildcard_enum_match_arm)]
-            pub(super) fn editor(self) -> Editor {
-                match self {
-                    $(Self::$before => Editor::$first,)*
-                    Self::$folder(_) => Editor::$owner,
-                    $(Self::$after => Editor::$last,)*
-                }
-            }
         }
     };
 }
 
 forms! {
-    Packages => Packages,
-    RunSettings => RunSettings,
-    SessionFolder => Sessions,
-    ; CombatFolder(CombatFolder) => RunSettings;
-    CampaignDetails => Campaigns,
-    Recording => Recording,
+    Packages, RunSettings, SessionFolder;
+    CombatFolder(CombatFolder);
+    CampaignDetails, Recording,
 }
 
 #[deny(clippy::wildcard_enum_match_arm)]

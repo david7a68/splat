@@ -1069,12 +1069,6 @@ fn review_sheet() -> CloseWork {
     CloseWork::new(Page::Party.name(), Decision, pages::party::review_changes).effect(Effect::Sheet)
 }
 
-impl Editor {
-    fn settings(self, app: &Splat) -> impl Iterator<Item = SettingsForm> {
-        SettingsForm::all().filter(move |form| form.editor() == self && form.unsaved(app))
-    }
-}
-
 fn registrations() -> impl Iterator<Item = Registration> {
     Editor::ALL.iter().copied().map(register)
 }
@@ -1129,13 +1123,13 @@ impl Splat {
             .campaigns
             .active_campaign()
             .map_or_else(|| "this campaign".to_owned(), |c| c.name);
-        for &editor in Editor::ALL {
-            (register(editor).close)(self, &mut rows);
-            for form in editor.settings(self) {
-                if let Some(line) = form.close_line(self, &campaign) {
-                    rows.at(Close::Settings(form))
-                        .push((line, form.destination(Draft(form.key()))));
-                }
+        for editor in registrations() {
+            (editor.close)(self, &mut rows);
+        }
+        for form in SettingsForm::all().filter(|form| form.unsaved(self)) {
+            if let Some(line) = form.close_line(self, &campaign) {
+                rows.at(Close::Settings(form))
+                    .push((line, form.destination(Draft(form.key()))));
             }
         }
         rows
@@ -1143,14 +1137,14 @@ impl Splat {
 
     pub(crate) fn statuses(&self) -> Vec<StatusLine> {
         let mut rail = Rows::new();
-        for &editor in Editor::ALL {
-            (register(editor).rail)(self, &mut rail);
-            for form in editor.settings(self) {
-                rail.at(Rail::Settings(form)).push(draft(
-                    form.draft_word(),
-                    RailAction::Resume(form.destination(Draft(form.key()))),
-                ));
-            }
+        for editor in registrations() {
+            (editor.rail)(self, &mut rail);
+        }
+        for form in SettingsForm::all().filter(|form| form.unsaved(self)) {
+            rail.at(Rail::Settings(form)).push(draft(
+                form.draft_word(),
+                RailAction::Resume(form.destination(Draft(form.key()))),
+            ));
         }
         let mut first = None;
         let many = self.world_readers().any(|reader| {
