@@ -4467,6 +4467,14 @@ impl Run {
     pub fn pending_sync_names(&self) -> Vec<String> {
         self.sync_names(crate::combat_sync::CombatSync::pending_work)
     }
+    pub fn copy_failure(&self) -> Option<&str> {
+        self.copy_failure.as_deref()
+    }
+
+    pub fn awaiting_sheet_action(&self) -> bool {
+        self.syncs.values().any(|sync| sync.awaiting_action())
+    }
+
     pub fn pending_sync(&self) -> bool {
         self.syncs
             .values()

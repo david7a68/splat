@@ -412,11 +412,7 @@ impl SplatRoot {
             return false;
         }
         let app = &mut self.app;
-        app.sessions.flush();
-        app.world_page.reader.texts().save_pending();
-        crate::timeline::checks::settle_length(&mut app.timeline, None);
-        app.timeline.run_open = app.encounters.has_run();
-        app.timeline.save();
+        app.flush_for_close();
         self.checkpoint();
         let app = &mut self.app;
         if !app.unsaved_items().is_empty() {

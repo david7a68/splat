@@ -38,6 +38,23 @@ An unloaded editor leaves its draft in place. Save and Discard clear the corresp
 A draft for a missing object can wait for that object to return. Restoring a draft does not press
 a button, pick a winner in a conflict or append a second Log line.
 
+## Register an editor
+
+The [registry](../src/gui/unsaved/mod.rs) visits each editor once per checkpoint.
+Declare its shared keys with its `Editor` variant in [recovery](../crates/content/src/recovery.rs).
+Keep keys that must restore together in one editor. For example, Session restores forms
+before files so that opening a form cannot flush a restored note.
+
+Give the editor a storage scope and a recovery function in `register`. State when it
+blocks a campaign change, what it shows in the rail and at close, and what to flush
+before closing. A local draft alone can protect work that needs no link or warning of
+its own. For a link, give its destination in `CloseWork`. The rail, switcher and
+Keep editing use the same destination. The order of the close rows is independent
+of the order in which editors restore.
+
+On each visit, an open editor calls `keep` or `unchanged` for the entries it holds.
+Leave a missing owner alone so its draft waits for the editor to return.
+
 ## How to check recovery
 
 The [restart tests](../src/gui/recovery_tests.rs) open a fresh window on the same files after

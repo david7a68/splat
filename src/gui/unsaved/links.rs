@@ -1,7 +1,8 @@
 //! GPUI controls for the registry's actions. Menu choices resolve names only when open.
 use super::*;
 use crate::gui::{kit, rail::rail_status, theme};
-use gpui::{Context, Div, IntoElement, ParentElement, Styled, Window};
+use close::{resume_campaign_repair, resume_repair};
+use gpui::{Context, Div, ParentElement, Styled, Window};
 use kit::v_flex;
 use theme::{RAIL_ITEM_GAP, colors};
 
@@ -21,7 +22,7 @@ pub(in crate::gui) fn switch_drafts(
             },
         ))
     };
-    for (owner, word, _) in app.pending_forms() {
+    for (owner, word, _) in app.pending_forms(true) {
         entries.push(resume(word.to_owned(), Resume(owner)));
     }
     for (state, action) in app.statuses() {
@@ -57,8 +58,8 @@ pub(in crate::gui) fn switch_drafts(
         };
         entries.push(resume(label, action));
     }
-    for (name,owner) in app.world_edits() {
-        entries.push(world_item(name,owner,cx));
+    for edit in app.world_edits() {
+        entries.push(world_item(edit, cx));
     }
     for (owner, draft) in app
         .sessions
@@ -100,50 +101,40 @@ fn repair_item(path: &str, cx: &Context<SplatRoot>) -> kit::MenuItem {
 }
 
 /// Open a lone draft directly. Name the reader when there is a choice.
-fn world_drafts(
-    root: &SplatRoot,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<gpui::AnyElement> {
+fn world_drafts(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
     const MENU: &str = "rail-world-drafts";
-    let mut first = None;
-    let many = root.app.world_readers().into_iter().any(|(reader, owner)| {
-        reader.any_edit_in_reader(|id, _| {
-            let work = owner(id);
-            *first.get_or_insert(work) != work
-        })
-    });
-    let work = first?;
     let status = kit::Status::new(icons::DRAFT, WORLD_DRAFT, colors().document.unsaved);
-    if !many {
-        let place = work.place()?;
-        return Some(
-            kit::status_link("rail-world", status)
-                .hint(format!("Resume editing the note in {place}."))
-                .on_click(kit::clicked(cx, move |root| {
-                    resume(root, work)
-                }))
-                .into_any_element(),
-        );
+    let link = kit::status_link("rail-world", status)
+        .hint("Return to your unsaved World notes")
+        .on_click(cx.listener(|root, _, window, cx| {
+            match root.app.world_edits().as_slice() {
+                [] => return,
+                [edit] => resume(root, edit.owner),
+                _ => kit::menu::open_popup(MENU, window, cx),
+            }
+            cx.notify();
+        }));
+    let id = gpui::ElementId::from(MENU);
+    let column = v_flex().child(link);
+    if !kit::menu::is_open(&id, window, cx) {
+        return column;
     }
-    let mut menu = kit::StatusMenu::new(MENU, status).hint("Choose a World note to keep editing.");
-    if kit::menu::is_open(&MENU.into(), window, cx) {
-        for (name, owner) in root.app.world_edits() {
-            menu = menu.item(world_item(name, owner, cx));
-        }
+    let mut menu = kit::LayerMenu::new(id);
+    for edit in root.app.world_edits() {
+        menu = menu.item(world_item(edit, cx));
     }
-    Some(kit::layer::in_window(menu).into_any_element())
+    column.child(kit::layer::in_window(menu))
 }
 
-fn world_item(name: String, owner: CloseWork, cx: &Context<SplatRoot>) -> kit::MenuItem {
-    let (reader, id) = match owner {
-        CloseWork::World(id) => ("World", id),
-        CloseWork::Lookup(id) => ("Lookup", id),
-        _ => unreachable!("only note edits are listed"),
-    };
-    kit::MenuItem::keyed(format!("{reader}-{id}"), format!("{name} · {reader}")).on_click(
-        kit::clicked(cx, move |root| resume(root, owner)),
-    )
+fn world_item(edit: Edit, cx: &Context<SplatRoot>) -> kit::MenuItem {
+    let Edit {
+        reader,
+        name,
+        id,
+        owner,
+    } = edit;
+    kit::MenuItem::keyed(format!("{reader}-{id}"), format!("{name} · {reader}"))
+        .on_click(kit::clicked(cx, move |root| resume(root, owner)))
 }
 
 pub(in crate::gui) fn follow_status(
@@ -186,7 +177,7 @@ pub(in crate::gui) fn draft_links(
 ) -> (Div, Div) {
     let app = &root.app;
     let mut waiting = v_flex().gap(RAIL_ITEM_GAP);
-    for (owner, word, _) in app.pending_forms() {
+    for (owner, word, _) in app.pending_forms(true) {
         let status = kit::Status::new(icons::DRAFT, word, colors().document.unsaved);
         waiting = waiting.child(
             kit::status_link(word, status)

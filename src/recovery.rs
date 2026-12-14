@@ -1,13 +1,15 @@
 //! The two local files a window can change. Editors own the values and their
 //! baselines. The window owns the timer, the checked writes and the close decision.
-use crate::StateContext;
+use crate::{SettingsForm, StateContext, CloseWork, CloseState, Splat};
 use crate::{
     design::{Status, colors, icons},
     ui_state::Store,
 };
 use splat_campaign::campaign::Campaign;
 use splat_campaign::file_batch::{self, Written};
-use splat_content::recovery::{Drafts, key};
+use splat_content::recovery::Drafts;
+#[cfg(test)]
+use splat_content::recovery::key;
 use std::{
     fs,
     path::PathBuf,
@@ -43,11 +45,12 @@ impl Receipt {
     fn for_drafts(drafts: &Drafts) -> Self {
         match drafts.len() {
             0 => Self::Empty,
-            1 => Self::One(drafts.keys("").first().and_then(|key| {
-                SettingsForm::ALL
-                    .into_iter()
-                    .find(|form| CloseWork::Settings(*form).owns(key))
-            })),
+            1 => Self::One(
+                drafts
+                    .keys("")
+                    .first()
+                    .and_then(|key| SettingsForm::for_key(key)),
+            ),
             _ => Self::Several,
         }
     }
@@ -92,6 +95,12 @@ pub(crate) struct File {
 }
 
 impl File {
+    pub(crate) fn failure(&self) -> Option<(&str, bool)> {
+        self.error
+            .as_ref()
+            .map(|error| (error.words(), self.writing.is_some()))
+    }
+
     fn read(store: &Store, campaign: Option<Uuid>) -> Option<Self> {
         let path = store.draft_path(campaign)?;
         let mut file = Self {
@@ -261,7 +270,7 @@ impl Recovery {
 
     /// The close prompt lists direct writes still awaiting a decision. End
     /// only their fallback copies. Successfully kept forms stay recoverable.
-    fn discard_failed_writes(&mut self, items: &[(String, CloseWork)]) {
+    pub fn discard_failed_writes(&mut self, items: &[(String, CloseWork)]) {
         let Some(file) = &mut self.campaign else {
             return;
         };
@@ -319,7 +328,7 @@ impl Recovery {
         }
     }
 
-    fn files(&self) -> impl Iterator<Item = &File> {
+    pub(crate) fn files(&self) -> impl Iterator<Item = &File> {
         self.global.iter().chain(&self.campaign)
     }
 
@@ -376,8 +385,6 @@ impl Recovery {
         }
     }
 }
-
-use crate::{CloseState, CloseWork, SettingsForm, Splat};
 
 /// Only a decision on the current prompt can retire fallback copies. No
 /// approval follows a campaign switch or a change of warnings during Apply.
@@ -454,48 +461,10 @@ impl CloseReview {
     }
 }
 
-impl Splat {
-    pub(crate) fn check_recovery(&self, items: &mut Vec<(String, CloseWork)>) {
-        for file in self.recovery.files() {
-            if let Some(error) = &file.error {
-                if file.drafts.changed() && file.drafts.is_open(key::CAMPAIGN_ADD) {
-                    items.push((
-                        "The new campaign name or folder is not saved.".to_owned(),
-                        CloseWork::AddCampaign,
-                    ));
-                }
-                if (file.drafts.changed() || file.writing.is_some())
-                    && (file.drafts.open_keys().next().is_none()
-                        || file
-                            .drafts
-                            .open_keys()
-                            .any(|key| !items.iter().any(|(_, work)| work.owns(key))))
-                    || file.drafts.invalid()
-                {
-                    items.push((error.words().to_owned(), CloseWork::Recovery));
-                }
-                continue;
-            }
-            items.retain(|(_, work)| {
-                use crate::world::texts::Place;
-                let direct = match work {
-                    CloseWork::World(id) => {
-                        self.world_page.reader.texts().unsaved_at(*id, Place::World)
-                    }
-                    CloseWork::Lookup(id) => {
-                        self.lookup.reader.texts().unsaved_at(*id, Place::Lookup)
-                    }
-                    _ => false,
-                };
-                direct || !file.drafts.open_keys().any(|key| work.owns(key))
-            });
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Splat;
 
     #[test]
     fn draft_progress_waits_for_a_slow_write_and_never_promises_the_first_save() {

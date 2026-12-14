@@ -1,9 +1,7 @@
 use super::*;
 use crate::CombatFolder;
-/// A settings form, the one registration of its draft (`docs/design-system.md`, How settings
-/// apply). Its save row (`kit::SaveRow`, built only for a form here), the rail's draft status,
-/// the close guard, the close prompt's line and its Keep editing all read this one list, so a
-/// form cannot be in one of them and missing from another, and each goes back to its own tab.
+
+/// The same form identifies its save row, rail link, close row and destination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsForm {
     /// Campaign → Packages: the package selections, with Reload from disk.
@@ -21,16 +19,21 @@ pub(crate) enum SettingsForm {
 }
 
 impl SettingsForm {
-    pub(crate) const ALL: [Self; 8] = [
-        Self::Packages,
-        Self::RunSettings,
-        Self::SessionFolder,
-        Self::CombatFolder(CombatFolder::Runs),
-        Self::CombatFolder(CombatFolder::Encounters),
-        Self::CombatFolder(CombatFolder::Groups),
-        Self::CampaignDetails,
-        Self::Recording,
-    ];
+    pub(crate) fn for_key(key: &str) -> Option<Self> {
+        registrations()
+            .flat_map(|editor| editor.settings)
+            .find_map(|&(_, form)| super::close::matches_key(form.key(), key).then_some(form))
+    }
+
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::CampaignDetails => key::CAMPAIGN_DETAILS,
+            Self::Recording => key::RECORDING,
+            Self::Packages => key::PACKAGE_CHOICES,
+            Self::RunSettings | Self::CombatFolder(_) => key::RUN_SETTINGS,
+            Self::SessionFolder => key::SESSION_FOLDER,
+        }
+    }
 
     /// The ids of its save row's controls: `{id}-save`, `{id}-discard`, `{id}-cancel`.
     pub(crate) fn id(self) -> &'static str {
