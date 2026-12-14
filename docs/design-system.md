@@ -315,13 +315,35 @@ Only sizes without a token (`MARK_WIDTH`, `LINE_GAP`) use numbers in the theme. 
 
 ### The kit
 
+Start with the layout that matches the task. The [interactive kit gallery](development.md#kit-gallery)
+shows working controls, a list with its editor and preview, and settings with a save row.
+The examples use sample data and the same parts as the app.
+
+- Supply the title, context and actions to a page header. Pass each control with `.into()` so the
+  header can align the first visible mark and move actions together when the width changes.
+- Use `ListDetail` for one or more lists beside a reader or editor. Each list has a `ListSize` with a
+  saved column ID, its preferred width and limits. The kit owns the splitter, gutters and focus order.
+  The detail gets the rest of the width. Use `inset_detail` when the form provides its own inset.
+- Use `Pane::form` for a scrolling form and `Pane::editor` for a header above an editor with its own
+  scroll. Give the pane the Undo scope for its content and the messages that belong to that scope.
+- Use `FormLayout` for groups of fields or settings. The page supplies each group in reading order.
+  The kit decides when groups can stand side by side and which scroll and Undo scope each uses.
+- Give a message or dialog each action with `.action(control)`. Use `Button::destructive` for a
+  choice that loses data. The kit places it last, keeps the gap when the actions share a line,
+  and keeps help with its choice. A dialog gives the keyboard to a safe choice.
+
+The design lint catches direct imports of the underlying widget libraries in pages, hand-built
+overflow triggers, copies of the page header rule, empty headings and wrapping rows of buttons.
+Keep the layout decision in the kit when a new case needs it.
+
 Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 `Fn(&ClickEvent, &mut Window, &mut App)` unless the row says otherwise (`cx.listener` makes them).
 
 | Part | Call | Use |
 | --- | --- | --- |
 | Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::as_written(Type, Hsla, words)` (the DM's own words in a role, never in capitals), `text::lines(Type, Hsla, words, n)` (at most `n` lines, the last cut with `…`), `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | All words. `Label` is set in capitals for you, with its tracking |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.line_start()`, `.fit()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.key_before(Option<key>, shown)`, `.on_click(f)`; `button::line(buttons)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise the current page owns it. On the live Run page it belongs to Next turn. Other candidates use a secondary border. `button::line` for actions on one line that wraps: each action that starts a line stands at the text edge, and words wider than a line are cut with `…` (`fit`: the whole words are its name and, once cut, its hover). `key_before` shows a key that presses it among buttons pressed by number (a quick-action tile's digit), `Small` before its words, muted while that key presses it and faint at other times, so nothing moves; `hang()` is how far a `line_start` button stands left of its place. `line_start` for a quiet action that starts a line, unless the line starts beside a splitter (the frame would touch it). A primary's key is in its words' colour, so it reads on the accent. With `focus_handle` (a dialog's safe default) it shows the focus ring whenever it has the keyboard, also when a press opened the dialog. Found by its words, its `.name`, or `id:<id>` (`button::element_name`). See [Buttons and actions](#buttons-and-actions) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.plain()`, `.fit()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.key_before(Option<key>, shown)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise the current page owns it. On the live Run page it belongs to Next turn. Other candidates use a secondary border. A primary's key matches the colour of its words. `key_before` puts a number key before the words in `Small`, muted while the key works and faint otherwise. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. Find it by its words, its `.name`, or `id:<id>` (`button::element_name`). |
+| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. See [Buttons and actions](#buttons-and-actions). |
 | Icon button | `IconButton::new(id, glyph, name).hint(words).toggled(bool).blocked(Option<reason>).on_click(f)` | `⋯`, `×`, a view toggle; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, just like a text button |
 | File link (`file`) | `OpenFile::Show(path).link(id)` or `OpenFile::Edit(path).link(id)` | Open a file in its usual app or in Obsidian. Pass the path through to the window so it can check the file when the DM presses the link. |
 | Link (`link`) | `Link::new(id, words)` or `link(id, words)` for a move to a place or a web address; `Link::object(id, words, to)` for a link to a campaign or Library object; then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row). A link to an object is a `Link::object`: `to` is its `lookup::card::Destination`, where its press goes, found once by its host, and the link has its card. A middle click on a link to an object opens the object beside, in Lookup, as a page's "open beside" does; `kit::Link` does it for every page, from that one place. A link to a place or a web address has no second place to open in: a middle click on it does nothing |
@@ -343,7 +365,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words). Tab stops once on the chosen segment, or the first when none is chosen. With the keyboard on a segment, Left and Right choose the one after or before it and wrap (`tabs::KEYS`, listed in the Keys panel); a field in the page keeps its own Left and Right. Ctrl+Tab and Ctrl+Shift+Tab (the app's keys, `tabs::step`) step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page `kit::tabs::scope(element, row_id)` (`scope_with` when the element has a key context of its own), so they work from the tab's page and not from a pane beside it. A step starts where Left and Right start: the tab with the keyboard, else the chosen one. A small exclusive choice gets no scope, so it heads nothing |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).focus_handle(&FocusHandle).mixed(bool).name(words).hint(words).blocked(..).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. Supply `focus_handle` to give a checkbox the keyboard and show its ring when jumping to a notice. `mixed` draws a dash and reports a mixed state. Use `hint` to explain the count and what a press does. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
-| Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().key(words).detail(words).on_click(f))` | A row's `⋯`, `New ▾`. `MenuItem::detail(words)`: one muted `Small` line under its words that says what the choice is (a tile kind's `about`), inside the item's one target, read as part of its name; a blocked reason takes its place. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). `items_when_open(f)`: items made from data (a note's headings in the Outline) are made only in a frame that draws the menu open. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
+| Menu (`menu`) | `MenuButton::more(menu_id, trigger_id, subject)`, `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().key(words).detail(words).on_click(f))` | Use `more` for a row’s `⋯`. For a tracked or blocked trigger use `IconButton::more`. Use `IconButton::overflow` for a named group. Reserve `IconButton::SIZE`. A keyboard row menu uses `row_menu` to announce the same popup whether opened by click or Shift+F10. `MenuItem::detail(words)`: one muted `Small` line under its words that says what the choice is (a tile kind's `about`), inside the item's one target, read as part of its name; a blocked reason takes its place. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). `items_when_open(f)`: items made from data (a note's headings in the Outline) are made only in a frame that draws the menu open. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, static_words, chosen)` or `Dropdown::keyed(id, name, rows, chosen).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&key, window, cx\|)` | Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs. The selected value, keyboard focus, locks and press follow the key. Give equal package and campaign names distinct folder labels. Choose one value from a list that stays small (kinds, sides, a campaign's settings); a list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices are not a fixed set (an array or a constant, or one through a method that keeps its size: `map`, `iter`, `collect`) against its file (`dropdown-from-data`): a new one is a reviewed raise with what its list grows with. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button. As it opens, its first Tab stop takes the keyboard (unless its content takes it, a search field); Down and Up move between its Tab stops and wrap (not in a text field or a key list, which keep their own); a popover taller than its room scrolls by key (not in a text field or a key list): Down and Up by a line when it holds no other Tab stop to move to, Page Down and Page Up by its view less a line, Home and End to its ends, and Tab brings the control with the keyboard back into view; Enter or Space acts on the control; Escape closes it and gives the keyboard back to its button. Each control in it is a Tab stop |
@@ -354,20 +376,21 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Layer menu | `LayerMenu::new(id).top(element).item(MenuItem::keyed(id, words).heading_before(words))` | A menu of choices that code opens (a row's right-click or Shift+F10, a question after a roll): draw it while `is_open(&id)`. It has the kit's keys, outside press and Escape. `top` is a line over the choices; `heading_before` starts a section with a muted heading |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open). `.children_when_open(\|window, cx\| ..)` makes a costly body only while it is open, with the section's own state |
-| Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(safe).action(commit).destructive(Button).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. Leave `L` before each destructive action at the end. The title and actions stay visible while long content scrolls. Use `.wide(width)` for comparisons within the window insets. Keep platform dialogs native. A picker can give its list the keyboard with `.initial_focus(handle)`. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).destructive(element).after(element)` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Safe action first, `L` before the destructive one; `after` is a line under the actions at the words (a blocked Undo’s reason). `action` takes a `MessageAction` (a `Button`, a `kit::Undo`, a `Link`, …), and the first one's hang is the message's: a `line_start` control (a quiet Undo) that wraps under the words starts its words at the text edge, and beside the words it still stands `L` after them. No caller sets the hang apart from its control. |
+| Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(safe).action(commit).action(Button::destructive(..)).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. Leave `L` before each destructive action at the end. The title and actions stay visible while long content scrolls. Use `.wide(width)` for comparisons within the window insets. Keep platform dialogs native. A picker can give its list the keyboard with `.initial_focus(handle)`. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
+| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element)` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Give `action` a control such as a button, Undo, link or menu. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. Use `after` for the reason an action is blocked. |
 | Footer messages (`messages`) | `kit::messages::lines(id, scope, lines, kit::messages::handler(cx, \|root, press, window, cx\| { … }))`, `kit::messages::message(id, scope, line, on_press, small)`; use `lines_in(id, scope, lines, Room { width, widths }, window, cx, on_press)` to fit Undo labels to the footer. Keep `UndoWidths` in the window state to reuse measurements | Every pane footer's and save row's messages, from `design::outcome`'s plain lines. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max, current: Type, max: Type)`, `hp::readout_in_slot(.., slot)` (the maximum's slot as measured, for a line fitted by measured widths), `hp::bar(hp, max, temp, width)`, `hp::word(hp, max) -> Option<(icon, word, Hsla)>`, `hp::temp(temp, Type)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)` | HP at a glance. Colour is never the only sign |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size) -> Div` | A round picture, or the name's initial on a quiet disc |
-| Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. It starts at one y on every page. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`, one line per page), and the no-campaign state uses the same line |
-| Page header (`title`) | `page_header(title, Option<context>, Vec<AnyElement>)`, `page_header_with(title, Option<AnyElement>, Vec<AnyElement>)`, `title::actions(items)` | A page's first line, rule and `L`. `_with` for a context that is an element (a status). See [Title lines](#title-lines) |
+| Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Keep punctuation with a link. Omit the invitation to create while the creation form is open. Separate first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`, one line per page), and the no-campaign state uses the same line |
+| Page header (`title`) | `page_header(title, Option<context>, Vec<title::Action>)`, `page_header_with(title, Option<AnyElement>, actions)`, `title::page_header_for(heading, actions, last_column)` | Use a text context, a status or a custom heading such as the session picker. The header includes the rule and `L` below it. See [Title lines](#title-lines) |
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (Packages' column, the run's arrivals; a page list of such rows is a key list's `keys.measured`; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state, and give it to `ListPlaces::keep` with the rows' ids |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey::new(list, campaign).view(&view), &handle, count, \|row\| Some(RowKey::of(&id)))`, `kept_column(&mut root.pages.lists, &key, gap, rows, \|row\| id, window)` | The row at a list's top, kept by the window for each list, campaign and view (Lists and rows). `kept_column` is a scroll column whose scroll the window keeps; a row's id is asked for only when the place needs it |
 | Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, \|root, row, window, cx\| Option<Row>, cx)` (it marks each row `listed`; the row says whether it is `selected`), `keys.list_of(id, name, root, row_height, rows, cx)` (rows the caller makes whole, such as a package's entries with their boxes), `keys.active(root)`, `keys.act(root, row, window, cx)`; a page's list adds `.rows(|root| Rc<RowIndex>, |root, id| commands)` (its rows' objects as a `RowIndex`, built once when its rows change, or kept for an `Arc` of rows by a `KeptIndex`; and the commands of an object by its id: `RowCommand::keyed(RowAction, words, act)` or `RowCommand::menu(words, act)`) and `.start_at(open_id)`, and draws with `keys.fill(…)` (it fills its column), `keys.measured(id, name, root, &list_state, row, cx)` (rows of their own heights) or `keys.column(id, name, root, rows, window, cx)` (a few rows made whole, as tall as they are: Lookup's recent entries, the Library's sections); `.opens_as_it_moves(\|root, row, window, cx\| …)` opens each row as the arrows reach it (Lookup's results); `keys.set_active(root, row)` makes a row active from outside (a new search's opened match); `keys.page_key(root, keystroke, window, cx)` gives the list a key the page heard while nothing had the keyboard (the Library's page area); `.rows` takes any `RowIds` (a page's own index of its rows, such as the Library's `ListRows`); the page keeps a `KeyList` in its GPUI state and calls `reset()` when the rows change | Every list of a page (World, Timeline, Party, the Encounters ledger, Sessions and its templates, Library and its sections, Lookup's results and recent entries, Packages and a package's entries, the run's creature search, the encounter creature search), and a long list with a search (an Add menu's names, Packages' needed entries). A row is `listed` only with the mark a key list gives (`keys.listed()`, a `kit::Listed`), so a list of listed rows is a key list. The design lint counts the ways around it (`list-row-by-hand`): a page's pressed `Row` that is not `listed`, the mark made by hand (`Listed::by_hand`, for a list whose keys another part owns), and a page's own column of rows (`uniform_column`, `measured_column`); the allowlist names each exception. One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. The active row comes into view. Tab leaves the list. Its rows are `Row::listed(keys.listed())`, which take no focus of their own. With `.rows`, the active row belongs to its object: when the rows change it follows the object, and goes when the object went; a row with no object (a heading) is no stop. A command reaches its object by id, never by a row number, so it cannot reach an object that moved into the row; the page offers nothing for an object that went. A page finds an object's row only in its `RowIndex`, never by a scan. The row keys are one table (`ROW_KEYS`): Ctrl+C copies a `[[link]]`, Delete removes (with its Undo or its question), each where the row has that command. Shift+F10 or the Menu key (from the list, or from its search on the active row) and a right-click open one menu under the row, with the row's commands and their keys; a row with no commands opens none. Ctrl+click or a middle click opens the row's object beside, in Lookup, where it has that command. A control inside a row (a link, a button) keeps its own Enter and Space: the list's keys act only while the list itself, or its search, has the keyboard. While the list or its search has the keyboard, the active row has the focus ring inside its edge and the list has none |
 | Key table (`key_table`) | Use `kit::key_table::actions! { pub(super) Action, KEYS { Next [Chord::Plain("n")] => "Next turn", } }` for one row per action. For several rows per action use `KeyRow::new(action, chords, words)` in a constant slice. Use `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| vec![(Box::new(…), Some("Context"))], cx)` for GPUI actions; `Section::new(heading, KEYS)` (or `Section::in_mode`; `Section::in_field` for a text field's own keys) in the page's `key_sections` | Keys as tables: each row an action, its chords (`Plain`, `Shift`, `Ctrl`, `CtrlShift`, `Alt`, `CtrlAlt`, `Digit`, `CtrlDigit`, `AltDigit`, `Arrows`, `ShiftArrows`, `OneToNine`, `CtrlAltArrows`, or listed-only `Click`) and its words. A key exists only as a row: the dispatch or GPUI's bindings and the Keys panel read the same rows; a part that dispatches its own keys (a DM screen tile) still names their real chords. The design lint refuses a hand-made `KeyBinding::new` outside a part's own context, and `KeyBinding::load` outside `key_table`. `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections; a test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`: rows of two modes, or two places of the keyboard, never are; a text field's own rows, bound in its own deepest context, meet only that field's other rows; the app's Escape and Ctrl+Z rows are the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash, and two page rows are) |
-| Panes (`panes`) | `Pane::new(id).header(..).footer(element).flush().scope(&UndoScope).child(..)`. Use `.fixed()` when the body owns its scroll or `.scroll(&ScrollHandle)` for a tracked column. Use `.scroll_ruled(&ScrollHandle)` for a tracked column with a foot rule. `Columns::new(id).column(width, min..max, pane).saved(ColumnId).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. Every `Pane`, every column of `Columns` and `EdgeColumn` (`pane_step::column`; the design lint keeps the split primitives in `panes`) and every Undo scope's surface is a pane for F6 and Shift+F6 (`kit::pane_step`: the panes go in the Tab order of their first stops; F6 gives back the control it left in a pane while it is still a Tab stop there, else the pane's own focus, else its first stop, never a splitter). F6 waits while a raised layer shows: every raised layer starts from `menu::raised`, which marks the window (`layer::raised_drawn`), and the design lint keeps the layer's shadow there. See [Panes and footers](#panes-and-footers) |
+| Panes (`panes`) | `Pane::new(id).header(..).footer(element).flush().child(..)`, `Pane::form(id, &scope).child(..).messages(lines)`, `Pane::editor(id, &scope, header, body).messages(lines)`. Use `.fixed()` when the body owns its scroll or `.scroll(&ScrollHandle)` for a tracked column. Use `.scroll_ruled(&ScrollHandle)` for a tracked column with a foot rule. `ListDetail::new(id, ListSize::new(key, width, min..max), list).detail(reader)` | Task columns with splitters; messages in the footer. `ListSize` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. Every `Pane`, every column of `ListDetail` and `EdgeColumn` (`pane_step::column`; the design lint keeps the split primitives in `panes`) and every Undo scope's surface is a pane for F6 and Shift+F6 (`kit::pane_step`: the panes go in the Tab order of their first stops; F6 gives back the control it left in a pane while it is still a Tab stop there, else the pane's own focus, else its first stop, never a splitter). F6 waits while a raised layer shows: every raised layer starts from `menu::raised`, which marks the window (`layer::raised_drawn`), and the design lint keeps the layer's shadow there. See [Panes and footers](#panes-and-footers) |
+| Form layout (`panes`) | `FormLayout::new(width)`, `.groups(first, second)`, `FormLayout::pair(first, second)`, `.with_instructions(fields, instructions)`, `.settings(first, second, together, scroll)` | Use groups for a single scroll, pairs for related fields and settings for two groups that can scroll separately. Pass the settings layout’s scopes to the groups before calling `.draw(first, second)`. |
 | Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`, `scope.surface_claimed(element, "Context", claims)`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope, with `Ctrl+Z` after its words while the key presses it. A kept result's Undo comes from `kit::messages`, which makes one. See [Messages and results](#messages-and-results) (Ctrl+Z) |
 | Edge column (`edge`) | `EdgeColumn::new(ColumnId, Side, natural, min..=max).page_keeps(px)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`), the session draft (`session_note_frame`). See [Columns and side panels](#columns-and-side-panels) |
 | Layer (`layer`) | `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::room_start(lane)` / `room_end()` | Where a raised layer opens (menus, drop-downs and popovers use it). A part that owns a room other than `Pane` and `EdgeColumn` wraps its children in `room_start`/`room_end` |
@@ -407,15 +430,32 @@ window's state does not go in one.
   `Small` at the row's end, as a button's key.
 
 - A layer opens under its trigger, or above it when it does not fit below and there is more room above.
-  It stays inside the pane body (above the footer, clear of the scroll bar's lane) or the side column that
-  holds the trigger, else inside the window. The rail's campaign menu can extend across the page.
-  Other menus stay clear of splitters and scroll bars. A long layer
-  scrolls inside itself, and in narrow room its words wrap.
+  It stays inside the pane body (above a pinned footer, clear of the scroll bar's lane) or the side column
+  that holds the trigger, else inside the window. When a form does not scroll, a menu can open over results in the spare
+  space below the last field. The rail's campaign menu can extend across the page.
+  Other menus stay clear of splitters and scroll bars. For a header above a scrolling column,
+  use `kit::layer::scroll_room` around both. It reserves the bar plus the column’s inset. A column
+  with its own layout can bracket its triggers with `scroll_room_start` and `room_end`.
+  A long layer scrolls inside itself, and in narrow room its words wrap.
 - In Keys (F1) and D&D Beyond roll history (Alt+R), show a scroll bar only when the rows
   do not all fit. Use the existing right padding so the text and controls stay in place.
 - Plan menus can use the draft below the scroll view. With two editors, keep
   Add menus over the left editor and row actions over the right editor
   (`kit::layer::body_height_start`). Stay clear of both scroll bars and the splitter.
+- On Session, keep the title picker and the view selector over the first column. Align Record and
+  its consent with the draft, even on a second line. The comparison picker stays in its reader.
+  During recording, the clock and Stop use the page header. Reserve a second line before
+  recording when the header has less than three minimum panel widths available. If the DM
+  hid the party bar, first set aside the width of Show party and its gap. Otherwise, starting
+  play can remove that button. Longer titles, elapsed times and warnings can still wrap.
+  With two lines, put Templates, Show party and Play beside the title to leave the second line
+  for recording controls and More. Give the title editor a full line. On a page narrower than
+  two panels, keep the actions below the picker until recording starts. Then drop their leading
+  icons beside the title and shorten Return to play and Stop recording to Return and Stop.
+  Keep their full names for hover and keyboard focus. Open the
+  live More menu over the column under its button (`kit::layer::column_menu`). Over a gutter or a
+  strip narrower than the session list minimum, use the nearest column clear of its scrollbar.
+  In a wider strip, let the menu text wrap.
 - A menu is never wider than its room. A menu that opens at a place rather than a control (the note
   editor's link picker at `[[` or `/`) keeps the same room, side, width, keys and close rules. Its owner
   opens and closes it, and it opens above the place when there is no room below.
@@ -484,19 +524,27 @@ window's state does not go in one.
 
 ### Buttons and actions
 
-- A button is never wider than the room it is given. A `line_start` button may also hang its padding and
-  icon in the gutter. For a quiet action without an icon where the clip starts at the text edge,
-  use `Button::flush_start`. It leaves off the leading padding so the entire target fits.
-  In less room a button gives up its keyboard hint, then its words (its icon alone,
-  centred), then its icon. Nothing it holds paints outside its rect.
-- Actions on one line that may wrap (Lookup's `New NPC` and `New location`, World's `Make NPC`
-  and `Make location`, a generated NPC's `Save NPC`, `Reroll all` and `Discard`, the run's armed action's
-  choices) are one `button::line`. Every action that starts a line, the first line or one it
-  wrapped to, stands at the text edge (a quiet one with its words there, its padding in the gutter), and
-  actions on one line stand at least `S` apart. Where a line wraps is the layout's: no caller marks an
-  action `line_start` by its place in the list. An action wider than a whole line (a long typed name)
-  ends at the line's end with its words cut by `…` (`Button::fit`, which the line gives every action); its
-  accessible name keeps the whole words, and once a frame has cut them, so does its hover.
+- A button is never wider than the room it is given. In less room it gives up its keyboard
+  hint, then its words (its icon alone, centred), then its icon. Nothing paints outside its frame.
+- Put one or more actions at the text edge in `button::line`. The row aligns each new line as it
+  wraps. A bordered button starts with its frame. A quiet button starts with its words and keeps
+  its padding and icon in the gutter. Actions on the same line stand at least `S` apart.
+  Use this for World's `Make NPC` and `Make location` and the choices for an armed action in a run.
+- Where a splitter or scroll area leaves no gutter, use `button::flush_line`. It removes the
+  leading padding of quiet buttons so each target fits. Use words alone there, as in Lookup's
+  `New NPC` and `New location`. After a field or at the right edge, use `button::inline_line` to
+  keep the buttons inside the group with their usual padding.
+- All three rows give each action `Button::fit`. A label wider than a whole line ends with `…`.
+  Its accessible name keeps the whole label. Once a frame cuts it, the hover also shows the
+  whole label unless it already gives a hint or a blocked reason.
+- Start a row of actions and other content with `button::toolbar(first)`. Add fields, counts or
+  status after it. Use `button::inset_toolbar(first)` to reserve space inside a clip for a quiet
+  button's padding and icon. Use `Button::leading_width(window)` to measure the space that the
+  first button takes after the text edge.
+- End a form with `button::form_actions(cancel, commit)`. Use `inline_form_actions` to keep
+  the pair together beside a field. A destructive choice comes last, `L` after safe choices on
+  the same line. For a reason or preview between the actions use `form_with_hint` as described
+  in [Inline creation](#inline-creation).
 - An action whose words must all show (a repair that names a file, World's
   `Make <file> a separate note`) wraps its words in its room and grows taller, with its own padding,
   border and target. Words that fit stay on one line.
@@ -723,28 +771,23 @@ save row in place through the first write so that it stays in reach on long form
 In Settings, put Add or Save and the way to leave above the campaign fields.
 Use the following order for Add folder, Create package and Register a copy in Manage packages.
 
-- Fields and choices come first, each field with its help. The named Create follows the last field on
-  that field's line (after its side action, such as `Browse…`), centred on it. Choices
-  (`Choose for this campaign`) come before that last field. A field may hold its hint in place of its
-  caption; its label is then its accessible name.
-- Under the last field and its help is one kept line, as tall as the tallest reason that can block
-  Create, and kept when empty, so typing moves nothing: quiet Cancel or Clear at its start when there is
-  something to cancel, then the `Small` blocked reason, or, once nothing blocks the action, its preview
-  (`Will create …`). A preview keeps one line: a preview that does not fit gives way at its start
-  (`Will create …/modules/copper_coast`), and its hover and accessible name keep it whole. A resize may
-  change the line's height.
-- A form that ends with a drop-down has an action line under it: `Create`, then quiet `Cancel` at the text
-  edge, then the kept line. So neither the chosen value nor a preview's length moves Create. A form may
-  put Create and Cancel on that action line for a field too, so the field keeps the whole room.
+- Give each field its help. Put choices such as `Choose for this campaign` before the last field.
+  Keep a side action such as `Browse…` with its field. A field may hold its hint in place of its
+  caption. Its label is then its accessible name.
+- Under the last field and its help, use `button::form_with_hint`. Put quiet Cancel or Clear at
+  the text edge when there is something to cancel. Keep the named action at the right edge.
+  Between them show the `Small` reason the action is blocked or its preview (`Will create …`).
+  Reserve room for the tallest reason at this width even when the reason is empty, so typing
+  moves neither button. Keep the preview on one line. Shorten a long path at its start
+  (`Will create …/modules/copper_coast`) and keep the whole path on hover and in its accessible name.
 - In Library's `New entry` form, give Folder the full line. Follow its help with the reason
   creation is blocked or a preview (`Will create …`). Shorten the path from the front and keep
   the whole destination on hover. Put quiet `Cancel` or `Discard draft` and primary `Create entry` together on the
   final line, in that order.
-- A side action locks only with its reason: disabled, with the reason as its description and hover, and
-  its words on the kept line.
-- The form takes the width of its column, never past the clip. A side action and Create that do not fit
-  beside a field go under it, in rows of whole actions. Cancel that starts a line holds its words at the
-  text edge.
+- Disable a side action only with its reason. Use the reason for its description and hover
+  and show it on the action line.
+- The form takes the width of its column, never past the clip. A side action that does not fit
+  beside a field goes under it. Cancel that starts a line holds its words at the text edge.
 - A text field may offer suggestions: while it has the keyboard or its words change, a menu under it holds
   those that contain its words, and a press fills the field. The DM may still type anything. Escape closes
   a chosen suggestion first.
@@ -877,12 +920,13 @@ It has a raised background, a hairline above it, `M` at the sides and `XS` above
   not in a footer. The footer is absent when it holds nothing.
 - The body's top never moves. Below short content the footer sits `S` under it and is as tall as what it
   holds, up to the pane's end. Else it is pinned at the pane's bottom and holds up to one third of the pane
-  (ruling Q-c). Only the body's room comes up while the footer holds a message.
+  (ruling Q-c). A foldable repair section with consequences for each choice (`Pane::review`) can
+  use up to half the pane. Folding it gives the room back to the body.
 - When content goes on below the room, a hairline marks the footer's top edge, so a cut line reads as a
   list that goes on. A footer below a short body has no hairline. Nothing in the body takes a press under
   the footer or in the `S` above it.
 - Beyond its room the footer's words scroll inside it, beside a lane kept for its scroll bar. It is one
-  focusable group named with every message in its order. Tab reaches each control in it, scrolled into
+  focusable group named **Results**. Its children give the messages in order. Tab reaches each control in it, scrolled into
   view, and then the group. The arrows and Page Up or Page Down scroll it while it has focus, and the wheel
   scrolls it. Its words sit `PART_INSET` (the focus ring's width and a hairline) inside its edge, so the
   focus ring never crosses a letter.
@@ -905,10 +949,9 @@ It has a raised background, a hairline above it, `M` at the sides and `XS` above
   (`L`, a Log heading, `S` and two prose lines), plus `S` and two `Read` controls for a result line and
   its Undo. When the keyboard comes to the field, the field, that room and the growth come into view
   above the footer together. So nothing moves at the act.
-- A `line_start` action hangs its padding (8 px), and its icon slot if it has one, left of the text edge.
-  It is always whole in its own clip: where the room is shorter than its hang, it first gives up its left
-  padding, so its words stay at the text edge. A press on a splitter or a scroll lane belongs to that
-  control (ruling R19).
+- Give a leading quiet action room in the gutter for its padding (`S`) and any icon.
+  Where there is no gutter, keep the target inside the clip with `button::flush_line`.
+  A press on a splitter or a scroll lane belongs to that control (ruling R19).
 - The pressed control stays under the pointer through the one change its press makes to the content
   above it (Trackers).
 - A header that must not scroll is drawn before the pane.
@@ -1348,8 +1391,8 @@ settings keep their full save actions on a second line at the right edge, so nei
 A quiet action that ends a line of text is 24 px high (`XL`), like a link. The Last time line
 already has a `Read` control, so `Carry over` matches it.
 
-A quiet action at the start of a line uses `Button::line_start` when the gutter can hold
-its `S` padding. In Lookup, which also appears in a tile without a gutter, use `Button::flush_start`.
+Use `button::line` when the gutter can hold a quiet action's `S` padding. In Lookup, which
+also appears in a tile without a gutter, use `button::flush_line`.
 A back link at the start of a line is the back link of
 [Buttons and actions](#buttons-and-actions), never a quiet action with a back icon. Outside a message, such an
 action has no icon (Lookup's `Show N results`, `New NPC`, `New location` and
@@ -1362,7 +1405,7 @@ choice without an icon on its own line below a result message (`Use the copy in
 encounters` below a package's registration message, and `Build an encounter` below a copied campaign's) has
 the secondary border, as the same choice beside a plain result has. It sits below the result and its Undo,
 and its border starts at the message's words. On a result, only Undo is quiet. In a
-wrapping row, the first action uses it, and a later one uses it only when it wraps to a line of its own. Lookup's
+wrapping row the kit aligns whichever action starts each line. Lookup's
 `Show all N`, `Show N results`, `New NPC`, `New location` and `Generate NPC`, Arrivals' `Show all`, and
 World's type choices, `Make <type>`, Part of's actions (`Remove <group>`, `Cancel`) and message choices
 (`Copy text`, `Cancel`) start at the text edge above them. UI text that names a thing uses curly quotation marks
@@ -1393,8 +1436,7 @@ A pane that can hold such an action at its text edge keeps a gutter at least `L`
 reaches a column splitter. The World page's centre has an `L` left gutter for this.
 Other message actions use a secondary border. An Undo is a quiet action with the undo icon on the message
 line, or below only when it is wider than the room after the words, where its words start at the message's
-text edge (`line_start`) (the line is measured
-as it is drawn: the inset, the words, one gap and the action). An Undo never stands alone: its result is a short message
+text edge. Measure the inset, the words, one gap and the action as drawn. An Undo never stands alone: its result is a short message
 that it follows (`Links now say “<name>”.` with `Undo link update`, after the offer `Change links from “<old>” to
 “<new>”.` with `Update N links`, `The first heading now says <name>.` with
 `Undo heading change`, `Encounters now use the copy.` with `Undo source change`, `The stat
@@ -2215,7 +2257,7 @@ across section changes. Reserve the lock for read-only files.
 Offer `Open in World` for a World note, typed or plain,
 and `Open in Library` for a Library entry. A session note has neither action. Use the icon and
 words on the title line if they fit with an `L` gap. Otherwise put just the words on their own
-line at the text edge (`flush_start`), below the results rule and above the entry. When an unsaved
+line at the text edge (`button::flush_line`), below the results rule and above the entry. When an unsaved
 Library draft blocks the action, show `To open this in Library, save or discard the Library draft
 first.` once in muted text above the entry. Omit that line when the action is available. Use
 the Reader's prose role (`ProseCompact` in the panel) for found notes and rules.
@@ -2318,7 +2360,7 @@ The results sit in the view's message footer (`Footer::outcome`), pinned at the 
 under a hairline while the scroll area fills the panel: the last act of the session being played as a success message in sentences
 (`Seals for Party changed to 1. First seal for Party is due.`; two notices with one name say their marks, `Bell at
 20 and Bell at 40 are due.`; an act on a notice says what happened: `Bell is done.`, `Rolled 5 on Rival Track for Old
-Guard: Moves one room on.`), then `Undo: <label>` (`line_start`: its words at the message's words, its icon in the
+Guard: Moves one room on.`), then `Undo: <label>` (its words at the message's words, its icon in the
 message's icon column), which names the act.
 A value change offers `Show notice` beside Undo while any notice it raised is still due. This includes
 earlier typed values with their own Undo. Check the result and the session being played again on
@@ -4187,7 +4229,7 @@ For the only target, the row's menu offers `Use 6 in Amount`; the DM decides. A 
 (`Piercing damage from magic weapons`; in a group such as `Bludgeoning, Piercing, and Slashing from nonmagical
 attacks` the last words limit each piece) says them and both numbers, `· Resists piercing from magic weapons: 10 or
 20`, and the menu offers `Use 10 in Amount: it holds` and `Use 20 in Amount: it does not`, never one number as fact.
-The Log tab's `Copy log` (quiet, `line_start`) copies the run's name and its whole Log, oldest first, as plain text,
+The Log tab's `Copy log` (quiet, at the text edge) copies the run's name and its whole Log, oldest first, as plain text,
 made at the press. Copy log and Copy loot each show Copied in the button for two seconds.
 Another step, Undo or copy ends this feedback. A new Log line also ends it for Copy log.
 
@@ -4330,7 +4372,7 @@ Say that a click on an underlined number rolls it separately.
 Keep the buttons still as the results change. Give advantage or disadvantage once in the hint.
 When Lookup or Notes takes Escape, point to Stop instead. Put the actions on their own line.
 `Roll damage` is secondary. Use quiet buttons for `Half on save`, `Roll for them` and `Stop` (last).
-Start a line of quiet buttons with `line_start`. Show a rolled save immediately as `Saved (15)` or
+Put these actions in `button::line`. Show a rolled save immediately as `Saved (15)` or
 `Failed (4)`. For attacks, show the chance to hit on each possible target (`51% to hit`), then the
 result against it, a plain comparison with no hit or miss verdict (`17 vs AC 13 · 10 damage`). A total at or
 above the AC puts the damage in Amount. A total below it, or a natural 1 that is not also a natural 20, leaves Amount
@@ -4617,8 +4659,8 @@ or just `Session 18` for an untitled note). Use that same name in search
 results, Notes panel, warnings and confirmations. Keep the pencil and the quiet **New…** action beside the title.
 Put **Templates**, **Show party** when needed, **Play session**, **Record** and **More actions for this session**
 after the title controls. Keep the picker and actions above the panes so switching views leaves
-them in place. On a narrow page, start the actions on a second line so the clock and
-**Stop recording** have room when recording starts. A save failure or file conflict leaves
+them in place. On a narrow page, reserve a second line for the recording controls and
+**More actions for this session**. A save failure or file conflict leaves
 the title, notebook panel and open plan in place. Explain why changing sessions must wait.
 Use **New session** as the heading when creating a note. Show the previous selection’s title
 and date above the form. With room for two columns, keep the session list beside the form.
@@ -5497,7 +5539,7 @@ long** changes the event on each key. One check at each whole interval from the 
 empty or unread length gives one line, `This journey`; a length of zero gives none. A line is its clock name (`Day 3`, or `Day 3, 08:00` for
 a watch or hours), then a secondary `Roll` with the dice icon and an `Enter a roll` number field; `Roll all N`
 follows when two or more wait. A result shows its number and words, a quiet `Clear` at the line's end, and,
-for each encounter or group it links (at most three), a quiet `Plan “<name>”` with `line_start`, or the status
+for each encounter or group it links (at most three), a quiet `Plan “<name>”` at the text edge, or the status
 `In the plan` while the plan has a row still to come for it. A result whose offset is no longer a line stays under
 the muted `Outside this journey now` until cleared. The table menu lists the tables by name, then `No checks`,
 which waits with `Clear the results first.` while a result stands. With several tables the block starts on the
@@ -6276,7 +6318,7 @@ a change it did not see.
     comes into view with the keyboard. `Add tab` puts the choice in the original tile.
   - **Grids.** In Arrange, show grid names as tabs while they fit in the band. Otherwise use
     Play's menu with the current grid checked. Keep Ctrl+Tab in the band. Follow with `Add grid`
-    and a `⋯` for the shown grid (a 24 px icon button named `More actions for grid “<name>”`) with `Rename…` (a
+    and a `⋯` for the shown grid (a square `Read` icon button named `More actions for grid “<name>”`) with `Rename…` (a
     small dialog) and `Remove grid`. A new grid is named
     `Grid N`. Show it empty and open Rename at once. Offer `Keep Grid N` and `Rename`.
     F2 opens Rename for the current grid. Cancel there leaves the grid alone.
@@ -7177,8 +7219,8 @@ for rules not yet read or supported.
 
 ## Recording and processing
 
-Keep the party bar below the Session page. On a narrow page, give header actions their own
-line before recording starts so the note stays in place when Stop recording and the clock appear.
+Keep the party bar below the Session page. On a narrow page, give recording controls their own
+line before recording starts so the note stays in place when Stop and the clock appear.
 Record opens a popover over the page without moving the draft. Name the session and microphone,
 remind the DM to tell the table and explain that audio stays local until Process. Put the folder
 path on its own line with `Copy recording folder`. Offer `Not now` first. Escape closes the popover.
@@ -7559,7 +7601,7 @@ count of effects and the notice line's reminders.
   (the config and cache folders, Cargo's `OUT_DIR`) allows the ban with its reason. A test module that
   writes fixtures and outside changes allows it once, as the first line inside `mod tests`.
 - The GUI tests (`devenv shell -- gui-test`, [Development](development.md#gui-tests)) drive each page
-  through the harness and write captures. The kit gallery shows every kit part, its menu and its dialog. No
+  through the harness and write captures. The [kit gallery](development.md#kit-gallery) shows controls and complete layouts. No
   test compares the captures: look at each capture that a change can affect, at each size it is taken.
 - An app control or text over a scroll bar or a column splitter is an app fault, because the press there
   belongs to the bar or splitter. Fix the clearance; no review may accept it.

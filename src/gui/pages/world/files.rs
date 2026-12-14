@@ -85,11 +85,10 @@ pub(super) fn title_menu(
     cx: &Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let commands = choices(root, id)?;
-    let mut menu = kit::MenuButton::new(
+    let mut menu = kit::MenuButton::more(
         ("world-file-menu", id.as_u128() as u64),
-        kit::Button::quiet("world-file-more", "")
-            .icon(crate::gui::icons::EXPAND)
-            .name(format!("More actions for {}", commands[0].note.name)),
+        "world-file-more",
+        &commands[0].note.name,
     );
     for command in commands {
         let mut item = kit::MenuItem::new(command.label).blocked(command.reason);

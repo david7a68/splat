@@ -1,7 +1,7 @@
 //! The draft picker stays above the panes, even when the left pane is closed.
 use super::{comparison, planner, session};
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{Density, L, LINE_GAP, S, Type, XS, colors};
+use crate::gui::theme::{Density, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::sessions::Note;
 use gpui::{
@@ -9,6 +9,8 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use uuid::Uuid;
+
+pub(super) const PICKER: &str = "draft-session";
 
 pub(super) fn label(note: &Note) -> String {
     note.label()
@@ -20,7 +22,7 @@ fn picker(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let mut picker = kit::Picker::new(
-        "draft-session",
+        PICKER,
         "Session picker",
         comparison::choices(root, None),
         cx,
@@ -58,13 +60,10 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
     } else {
         None
     };
-    let mut menu = kit::MenuButton::icon(
+    let mut menu = kit::MenuButton::more(
         gpui::ElementId::Name(format!("session-actions-{id}").into()),
-        kit::IconButton::new(
-            "session-actions-button",
-            icons::EXPAND,
-            "More actions for this session",
-        ),
+        "session-actions-button",
+        "this session",
     );
     if root
         .app
@@ -111,11 +110,14 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
 pub(super) fn render(
     root: &mut SplatRoot,
     width: Pixels,
+    columns: &super::Columns,
+    page: Pixels,
     folder_missing: bool,
     window: &mut gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let sessions = &mut root.app.sessions;
+    let live = sessions.recording();
     let templates = sessions.gv_templates_shown();
     let form = sessions.gv_form_heading();
     let editing = !templates && sessions.gv_editing_details();
@@ -131,16 +133,17 @@ pub(super) fn render(
         .map(|note| (note.id, label(note)));
     let id = selected.as_ref().map(|(id, _)| *id);
     let can_play = browsing && sessions.gv_has_draft();
-    // On a narrow page the live clock and Stop need a second line. Keep the
-    // action row there from the start, so recording never nudges the note.
-    let split = browsing && id.is_some() && width < crate::gui::theme::PANEL_MIN_WIDTH * 3.;
     // Keep the action menu with Record when Lookup narrows the header.
     let compact = width < crate::gui::theme::PANEL_MIN_WIDTH * 2.;
+    let narrow_page = page < crate::gui::theme::PANEL_MIN_WIDTH * 2.;
+    // Keep the draft number visible beside Lookup while another session records.
+    let words_only = narrow_page && live;
 
     let new = (browsing && !title_edit).then(|| {
         kit::Button::quiet("session-new", "New")
             .opens_form()
-            .icon(icons::ADD)
+            .when(!words_only, |button| button.icon(icons::ADD))
+            .when(words_only, |button| button.compact())
             .name("New session")
             .hint("New session")
             .blocked(locked.then_some(super::SWITCH_BLOCKED))
@@ -153,7 +156,7 @@ pub(super) fn render(
                 .opens_form()
                 .icon(icons::ADD)
                 .on_click(kit::clicked(cx, super::new_item))
-                .into_any_element(),
+                .into(),
         );
     }
     if !templates {
@@ -163,22 +166,32 @@ pub(super) fn render(
                 .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_show_templates();
                 }))
-                .into_any_element(),
+                .into(),
         );
     }
+    // Reserve the recording line before the clock and Stop appear. Show party
+    // stays on the live header only if the DM explicitly hid the party bar.
+    let mut single_line = crate::gui::theme::PANEL_MIN_WIDTH * 3.;
     if sessions.party_hidden {
-        actions.push(
-            kit::Button::quiet("session-show-party", "Show party")
-                .when(compact, |button| button.compact())
-                .icon(icons::PARTY)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.party_bar = Some(true);
-                }))
-                .into_any_element(),
-        );
+        let show = kit::Button::quiet("session-show-party", "Show party")
+            .when(compact, |button| button.compact())
+            .when(!words_only, |button| button.icon(icons::PARTY))
+            .on_click(kit::clicked(cx, |root| {
+                root.app.sessions.party_bar = Some(true);
+            }));
+        if sessions.party_bar == Some(false) {
+            single_line += show.width(window) + gpui::px(crate::design::ACTION_GAP);
+        }
+        actions.push(show.into());
     }
-    let record = if sessions.recording() || (browsing && id.is_some()) {
-        Some(session::record_control(root, window, cx))
+    let split = browsing && id.is_some() && width < single_line;
+    let record = if live || (browsing && id.is_some()) {
+        Some(kit::title::Action::from(session::record_control(
+            root,
+            narrow_page,
+            window,
+            cx,
+        )))
     } else {
         None
     };
@@ -191,15 +204,24 @@ pub(super) fn render(
     }
     if let Some(id) = id.filter(|_| can_play) {
         actions.push(
-            planner::play_button(root, id, cx)
+            planner::play_button(root, id, words_only, cx)
                 .when(compact, |button| button.compact())
-                .into_any_element(),
+                .into(),
         );
     }
+    // Let the title editor use its full line. Beside Lookup, leave room
+    // for the picker until the microphone needs the second line.
+    let beside_title = (split && !title_edit && (live || !narrow_page))
+        .then(|| kit::title::action_group(std::mem::take(&mut actions)));
     actions.extend(record);
     let editable = id.filter(|_| browsing);
     if let Some(id) = editable {
-        actions.push(action_menu(root, id, cx).into_any_element());
+        let menu = action_menu(root, id, cx);
+        actions.push(if live {
+            kit::layer::column_menu(menu, columns.menu_columns(page)).into()
+        } else {
+            menu.into()
+        });
     }
 
     let title = if title_edit {
@@ -215,12 +237,6 @@ pub(super) fn render(
             .with_tooltip(words)
             .into_any_element()
     };
-    let actions = kit::wrapping_row()
-        .max_w(width)
-        .flex_none()
-        .justify_end()
-        .gap(if compact { XS } else { S })
-        .children(actions);
     let heading = kit::h_flex()
         .min_h(Density::Glance.control())
         .min_w_0()
@@ -237,25 +253,15 @@ pub(super) fn render(
                 .blocked(locked.then_some(super::SWITCH_BLOCKED))
                 .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_details()))
         }))
-        .children(new);
-    let row = kit::wrapping_row()
-        .min_h(Density::Scan.control())
-        .gap_x(S)
-        .child(
-            heading
-                .when(split, |line| line.w_full())
-                .when(title_edit, |line| {
-                    line.flex_1()
-                        .min_w(crate::gui::theme::PANEL_MIN_WIDTH.min(width))
-                })
-                .max_w(width),
-        )
-        .child(actions);
-    kit::v_flex()
-        .w_full()
-        .flex_none()
-        .child(row)
-        .child(kit::rule().mt(LINE_GAP))
-        .child(kit::gap(L))
-        .into_any_element()
+        .children(new)
+        .children(beside_title)
+        .when(split, |line| line.w_full())
+        .when(title_edit, |line| {
+            line.flex_1()
+                .min_w(crate::gui::theme::PANEL_MIN_WIDTH.min(width))
+        })
+        .max_w_full();
+    let draft = (!live && columns.draft.start > gpui::px(0.))
+        .then_some(columns.draft.end - columns.draft.start);
+    kit::title::page_header_for(heading, actions, draft).into_any_element()
 }

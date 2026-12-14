@@ -1342,16 +1342,16 @@ pub(crate) const STAGED: &[Staged] = &[
             ("src/gui/kit/undo_key.rs", 1),
         ],
     ),
-    // A page splits into columns only through `kit::Columns` or `kit::EdgeColumn`, which mark
+    // A page splits into columns only through `kit::ListDetail` or `kit::EdgeColumn`, which mark
     // each column as a pane for F6 (`kit::pane_step::column`).
     (
         "h_resizable(",
-        "Split a page with `kit::Columns` or `kit::EdgeColumn`: each column is then a pane for F6 (`kit::pane_step::column`).",
+        "Split a page with `kit::ListDetail` or `kit::EdgeColumn`: each column is then a pane for F6 (`kit::pane_step::column`).",
         &[("src/gui/kit/panes.rs", 1)],
     ),
     (
         "resizable_panel(",
-        "Split a page with `kit::Columns` or `kit::EdgeColumn`: each column is then a pane for F6 (`kit::pane_step::column`).",
+        "Split a page with `kit::ListDetail` or `kit::EdgeColumn`: each column is then a pane for F6 (`kit::pane_step::column`).",
         &[("src/gui/kit/panes.rs", 1)],
     ),
     // `key_table::bindings` is the one place that makes a binding from a row.

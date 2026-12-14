@@ -1826,6 +1826,32 @@ fn inline_world_fields_layout() {
                     .visible_words()
                     .filter(|words| words.starts_with("Watch "))
                     .count();
+                // The saved spelling is narrower than the displayed stage.
+                let story = entry(
+                    shell,
+                    "Storylines/The seal.md",
+                    "The seal",
+                    "storyline",
+                    "  status: resolved\n",
+                );
+                shell.reload_index(Some(story));
+                if lookup {
+                    shell.update_and_notify(|root| root.app.lookup.open_id(story));
+                } else {
+                    shell.update_app(|app| app.world_page.press_note(story));
+                }
+                shell.settle();
+                let size = shell.size();
+                let (w, h) = (f32::from(size.width), f32::from(size.height));
+                shell.capture(&format!("{scenario}__story-status__{w}x{h}"));
+                assert!(
+                    shell
+                        .text_bounds(|words| words == "Resolved")
+                        .is_some_and(
+                            |status| status.size.height == crate::gui::theme::Type::Body.line_px()
+                        ),
+                    "{scenario} keeps the displayed story status on one line"
+                );
                 (home.size.width, rows)
             },
         );

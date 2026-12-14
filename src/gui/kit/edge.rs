@@ -6,8 +6,8 @@
 //! The DM's widths, by column id (`navigation`, `lookup`, `library_sections`, …), live in one
 //! GPUI global (`ColumnWidths`), so a column deep in a page
 //! needs no path back to the root. The root restores them at the start and saves them with
-//! `ui_state` when they change. `kit::Columns` keeps its splitters' widths there too
-//! (`Columns::saved`).
+//! `ui_state` when they change. `kit::ListDetail` keeps its splitters' widths there too
+//! (`ListSize::new`).
 //!
 //! The splitter on the column's inner edge drags it; with the keyboard on it, Left and Right move
 //! the edge by `L` and Home gives back the natural width; so does a double-click on it

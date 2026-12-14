@@ -216,14 +216,19 @@ pub(super) fn view(
                 .items_start()
                 .gap(S)
                 .child(tile::missing_words(words))
-                .child(
-                    kit::Button::quiet(id(key.tile_key(), "replace-missing"), "Replace entry")
-                        .line_start()
-                        .on_click(tile::on(root, &room.key, cx, move |root, _, _, cx| {
-                            open_replacement(root, &key, cx);
-                            cx.notify();
-                        })),
+                .child(kit::button::line([kit::Button::quiet(
+                    id(key.tile_key(), "replace-missing"),
+                    "Replace entry",
                 )
+                .on_click(tile::on(
+                    root,
+                    &room.key,
+                    cx,
+                    move |root, _, _, cx| {
+                        open_replacement(root, &key, cx);
+                        cx.notify();
+                    },
+                ))]))
                 .into_any_element()
         }
         _ => kit::h_flex()

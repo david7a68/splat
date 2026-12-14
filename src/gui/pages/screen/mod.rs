@@ -1057,7 +1057,8 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let waits = fault.is_some().then_some(ARRANGE_WAITS_FOR_FILE);
     let resume = resume_button(root, true, cx);
     let resumes = resume.is_some();
-    let mut steps = kit::wrapping_row().gap(S).children(resume);
+    let mut steps = Vec::with_capacity(4);
+    steps.extend(resume);
     let prepared = root.app.sessions.gv_list_playing().and_then(|id| {
         let note = root.app.sessions.gv_note_of(id)?;
         Some((id, note.label(), note.date.clone()))
@@ -1069,7 +1070,7 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     )
     .opens_form();
     let rule = if let Some((id, name, date)) = prepared {
-        steps = steps.child(
+        steps.push(
             kit::Button::primary_when(!resumes, "screen-play", "Play session")
                 .icon(icons::RUN)
                 .name(format!("Play {name}"))
@@ -1088,28 +1089,25 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     } else {
         NOT_PLAYED_RULE.to_owned()
     };
-    steps = steps
-        .child(
-            new.icon(icons::ADD)
-                .blocked(
-                    root.app
-                        .sessions
-                        .gv_locked()
-                        .then_some("Other sessions wait until you choose what to keep."),
-                )
-                .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.sessions.gv_start_new_session();
-                    root.show_page(crate::Page::Sessions, cx);
-                })),
-        )
-        .child(
-            kit::Button::secondary("screen-empty-state-arrange", "Arrange")
-                .name("Arrange the DM screen")
-                .blocked(waits)
-                .on_click(cx.listener(|root, _, window, cx| {
-                    arrange::go(root, screen::Move::Arrange, window, cx);
-                })),
-        );
+    steps.extend([
+        new.icon(icons::ADD)
+            .blocked(
+                root.app
+                    .sessions
+                    .gv_locked()
+                    .then_some("Other sessions wait until you choose what to keep."),
+            )
+            .on_click(cx.listener(|root, _, _, cx| {
+                root.app.sessions.gv_start_new_session();
+                root.show_page(crate::Page::Sessions, cx);
+            })),
+        kit::Button::secondary("screen-empty-state-arrange", "Arrange")
+            .name("Arrange the DM screen")
+            .blocked(waits)
+            .on_click(cx.listener(|root, _, window, cx| {
+                arrange::go(root, screen::Move::Arrange, window, cx);
+            })),
+    ]);
     kit::v_flex()
         .size_full()
         .child(crate::gui::pages::page_empty(
@@ -1119,7 +1117,7 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             Some(&rule),
             kit::v_flex()
                 .gap(S)
-                .child(steps)
+                .child(kit::empty::steps(steps))
                 .children(waits.map(kit::secondary_text)),
         ))
         .children(fault.map(|fault| {

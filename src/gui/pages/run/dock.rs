@@ -342,7 +342,6 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
     let p = &run.state().participants[index];
     let keys = !run.page.lookup_open;
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
-        .line_start()
         .icon(icons::OUTLINE)
         .density(Density::Read)
         .name("Conditions for this participant")
@@ -398,14 +397,8 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
         })
         .when(keys && width >= px(320.0), |button| button.key("E"))
         .on_click(on_run(cx, Run::open_effect_field));
-    kit::h_flex()
-        .gap(theme::XS)
-        .flex_wrap()
-        // Put the leading glyph on the text edge, clear of the splitter.
-        .pl(theme::ICON_SLOT)
-        .child(conditions)
-        .child(conc)
-        .child(effect)
+    // Leave room for the glyph of every action that can start a line.
+    kit::button::line([conditions, conc, effect]).pl(theme::ICON_SLOT)
 }
 
 /// A quiet two-state action: its icon and word, filled while on (`view::toggle`).

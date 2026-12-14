@@ -146,9 +146,10 @@ Apply the rules below to the code and checks your trace reaches.
 - **A ban is a list, not a proof.** `clippy.toml` holds the paths that a design part replaces (kept results,
   checked words). A path that goes around a part and is not listed is found by review: add it in
   the same PR.
-- **Layout rules that keep getting broken:** every target at least 24 px and clear of splitters; a quiet action
-  that starts a line uses `line_start`; choices after a message start at its text, safe first, with exactly
-  16 px (`L`) before a destructive one; nothing that grows with the content runs every frame.
+- **Layout rules that keep getting broken.** Keep every target at least 24 px and clear of splitters.
+  Use `kit::button::line` for one or more actions at the text edge and `flush_line` where there is no gutter.
+  Choices after a message start at its text, safe first, with exactly 16 px (`L`) before a destructive one.
+  Nothing that grows with the content runs every frame.
 - **A raised lint count is a decision.** `src/design/lint_allowlist.txt` counts can only shrink on their own, but a
   change that raises a count and its allowance together passes the test. Say in the PR why each raised line is
   needed (a straight apostrophe in file content, a phrase outside its owner), or remove the use.

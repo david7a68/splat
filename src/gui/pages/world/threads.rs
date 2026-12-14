@@ -235,7 +235,7 @@ pub(super) fn render(
         column = column
             .child(kit::secondary_text(format!("Draft · {label}")))
             .child(kit::body_text(words.clone()))
-            .child(kit::wrapping_row().gap(theme::L).child(copy).child(discard));
+            .child(kit::button::line([copy, discard]));
     }
     let Some(threads) = threads else {
         return Some(column.into_any_element());
@@ -278,16 +278,17 @@ pub(super) fn render(
         let untouched = words.trim().is_empty() || words.trim() == link;
         let discard = if untouched {
             let expected = words.clone();
-            kit::Button::quiet("world-thread-cancel", "Cancel")
-                .on_click(kit::clicked(cx, move |root| {
+            kit::Button::quiet("world-thread-cancel", "Cancel").on_click(kit::clicked(
+                cx,
+                move |root| {
                     let drafts = &mut root.pages.world.threads.drafts;
                     if drafts.get(&key) == Some(&expected) {
                         drafts.remove(&key);
                     }
-                }))
-                .into_any_element()
+                },
+            ))
         } else {
-            discard_thread(key, words, &threads.label, cx).into_any_element()
+            discard_thread(key, words, &threads.label, cx)
         };
         column = column
             .child(
@@ -323,33 +324,33 @@ pub(super) fn render(
         let link = index.link_to(at);
         if crate::world::stories::is_story(item) && open.is_empty() {
             let label = format!("Add to {}", threads.label);
-            column = column.child(
-                kit::Button::quiet("world-thread-story", label)
-                    .line_start()
-                    .on_click(act(cx, move |root, _, index, _, _| {
-                        change(root, index, key, Edit::Add(link.clone()));
-                    })),
-            );
+            column = column.child(kit::button::line([kit::Button::quiet(
+                "world-thread-story",
+                label,
+            )
+            .on_click(act(cx, move |root, _, index, _, _| {
+                change(root, index, key, Edit::Add(link.clone()));
+            }))]));
             return Some(column.into_any_element());
         }
-        column = column.child(
-            kit::Button::quiet("world-thread-add", "Add thread…")
-                .line_start()
-                .on_click(kit::clicked(cx, move |root| {
-                    root.pages
-                        .world
-                        .threads
-                        .discarded
-                        .owner_changed(&key.into());
-                    root.pages
-                        .world
-                        .threads
-                        .drafts
-                        .insert(key, format!("{link} "));
-                    root.pages.world.threads.copied = None;
-                    root.pages.world.threads.focus = Some(key);
-                })),
-        );
+        column = column.child(kit::button::line([kit::Button::quiet(
+            "world-thread-add",
+            "Add thread…",
+        )
+        .on_click(kit::clicked(cx, move |root| {
+            root.pages
+                .world
+                .threads
+                .discarded
+                .owner_changed(&key.into());
+            root.pages
+                .world
+                .threads
+                .drafts
+                .insert(key, format!("{link} "));
+            root.pages.world.threads.copied = None;
+            root.pages.world.threads.focus = Some(key);
+        }))]));
     }
     Some(column.into_any_element())
 }

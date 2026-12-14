@@ -116,6 +116,7 @@ mod world {
     pub use splat_world_page::page;
 }
 
+pub use gui::gallery::run as run_gallery;
 pub use splat_design::{choice, create_reasons, lead, sentence, word};
 
 /// Start Splat: a command when there are arguments, else the app's window.

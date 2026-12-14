@@ -29,6 +29,7 @@ pub struct Link {
     fit: Fit,
     hint: Option<SharedString>,
     name: Option<SharedString>,
+    expanded: Option<bool>,
     /// Where an object link goes (`Link::object`): its card (`kit::link_card`).
     opens: Option<super::link_card::Destination>,
     on_click: Option<OnClick>,
@@ -66,6 +67,7 @@ impl Link {
             fit: Fit::Whole,
             hint: None,
             name: None,
+            expanded: None,
             opens: None,
             on_click: None,
             keyboard: None,
@@ -120,6 +122,12 @@ impl Link {
         self
     }
 
+    /// A link that opens a choice of next steps (`MenuButton::link`).
+    pub(super) fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
+        self
+    }
+
     /// A link whose keyboard its reader keeps: `focus` is its tab stop (in place of the
     /// link's own), `reveal` brings it into the reader's view in the frame it takes the keyboard,
     /// and `ring` names it for the harness while it shows the ring.
@@ -153,6 +161,7 @@ impl RenderOnce for Link {
             .cursor_pointer()
             .hover(|s| s.text_color(c.focus))
             .role(gpui::Role::Link)
+            .when_some(self.expanded, super::menu::trigger)
             .aria_label(name.clone());
         let mut ring = None;
         let mut card = None;

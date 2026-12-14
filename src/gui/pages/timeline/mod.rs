@@ -322,14 +322,8 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // Menus above the panes (and above a single open event) stay clear of Lookup.
-    div()
-        .relative()
-        .size_full()
-        .child(kit::layer::room_start(px(0.0)))
-        .child(page(root, window, cx))
-        .child(kit::layer::room_end())
-        .into_any_element()
+    // The Add strip sits above the panes, beside Lookup.
+    kit::layer::scroll_room(page(root, window, cx), px(0.)).into_any_element()
 }
 
 fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -376,7 +370,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let header = kit::page_header(
         "Timeline",
         (!context.is_empty()).then(|| context.into()),
-        top.map(|words| kit::secondary_text(words).truncate().into_any_element())
+        top.map(|words| kit::secondary_text(words).truncate().into())
             .into_iter()
             .collect(),
     );
@@ -487,7 +481,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let back = kit::Button::quiet("timeline-back", "Events")
             .name("All events")
             .icon(icons::HISTORY_BACK)
-            .line_start()
             .density(Density::Read)
             .on_click(cx.listener(|root, _, window, cx| close_details(root, window, cx)));
         let form = detail::render(root, id, page_width, window, cx);
@@ -497,7 +490,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         footer.extend(notes::footer(root, id, window, cx));
         footer.extend(list);
         return page
-            .child(kit::h_flex().pl(back.hang()).child(back))
+            .child(kit::button::inset_toolbar(back))
             .child(pane("timeline-detail-pane", &scope, form, None, footer))
             .into_any_element();
     }
@@ -589,17 +582,7 @@ fn pane(
                 .when_some(body_height, |area, height| area.max_h(height))
                 .child(body),
         )
-        .when(!footer.is_empty(), |pane| {
-            pane.child(
-                kit::v_flex()
-                    .gap(S)
-                    .pt(S)
-                    .pb(S)
-                    .border_t(HAIRLINE_WIDTH)
-                    .border_color(colors().hairline)
-                    .children(footer),
-            )
-        })
+        .children(kit::panes::message_footer(id, footer))
 }
 
 /// Put results in the same keyboard scope as the controls that produced them.
@@ -969,8 +952,7 @@ fn add_controls(
     if focus_add {
         window.focus(&day, cx);
     }
-    let menu = |name: &'static str, trigger, kinds: Vec<Kind>| {
-        let mut menu = kit::MenuButton::new(name, trigger);
+    let menu = |mut menu: kit::MenuButton, kinds: Vec<Kind>| {
         for kind in kinds {
             menu = menu.item(
                 kit::MenuItem::new(kind.word())
@@ -988,8 +970,10 @@ fn add_controls(
             .track(&day)
             .on_click(kit::clicked(cx, |root| add_kind(root, Kind::Day)));
         let other = menu(
-            "timeline-first-kinds",
-            kit::Button::quiet("timeline-first-other", "Other events").icon_after(icons::DOWN),
+            kit::MenuButton::new(
+                "timeline-first-kinds",
+                kit::Button::quiet("timeline-first-other", "Other events").icon_after(icons::DOWN),
+            ),
             ADD_KINDS
                 .into_iter()
                 .filter(|&kind| kind != Kind::Day)
@@ -1003,7 +987,7 @@ fn add_controls(
             kit::v_flex()
                 .items_start()
                 .gap(S)
-                .child(kit::wrapping_row().gap(S).child(first).child(other))
+                .child(kit::empty::steps([first]).child(other))
                 .child(destination(root, back, cx)),
         );
     }
@@ -1044,11 +1028,7 @@ fn add_controls(
     });
     let room = page_width - destination_width - return_width - M;
     let fits = buttons_width <= room;
-    let more_width = kit::Button::quiet("timeline-add-more-button", "")
-        .icon(icons::EXPAND)
-        .density(Density::Read)
-        .width(window);
-    let mut remaining = room - more_width;
+    let mut remaining = room - kit::IconButton::SIZE;
     let mut visible = Vec::new();
     for kind in [
         Kind::Day,
@@ -1094,12 +1074,10 @@ fn add_controls(
             .collect::<Vec<_>>()
             .join(", ");
         strip = strip.child(menu(
-            "timeline-add-more",
-            kit::Button::quiet("timeline-add-more-button", "")
-                .icon(icons::EXPAND)
-                .name("More actions for adding events")
-                .hint(hint)
-                .density(Density::Read),
+            kit::MenuButton::icon(
+                "timeline-add-more",
+                kit::IconButton::more("timeline-add-more-button", "adding events").hint(hint),
+            ),
             rest,
         ));
     }

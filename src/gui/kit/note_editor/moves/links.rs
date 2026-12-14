@@ -1678,9 +1678,7 @@ pub(super) fn made_lines(
     }
     let scope = kit::UndoScope::new(id.clone());
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
-    // A message centres its 28 px actions on the words. Give their top
-    // edges room to clear the editor and any result on the previous line.
-    let mut column = crate::gui::kit::v_flex().gap(S).pt(S);
+    let mut column = crate::gui::kit::v_flex().gap(S);
     let hide = |reminder| {
         let editor = state.clone();
         kit::IconButton::new(
@@ -1702,8 +1700,7 @@ pub(super) fn made_lines(
         let label = UndoStep::of(Verb::Discard, name).label();
         let state = state.clone();
         let button = kit::Button::quiet(child("npc-undo-discard".into()), label)
-            .density(theme::Density::Read)
-            .line_start();
+            .density(theme::Density::Read);
         column = column.child(
             kit::Message::new(
                 kit::Tone::Info,
@@ -1766,17 +1763,17 @@ pub(super) fn made_lines(
     if lines.len() > 1 {
         let editor = state.clone();
         let label = format!("Earlier additions ({})", lines.len() - 1);
-        column = column.child(
-            kit::Button::quiet(child("earlier".into()), label)
-                .line_start()
-                .expanded(expanded)
-                .on_click(move |_, _, cx| {
-                    editor.update(cx, |state, cx| {
-                        state.links_state.earlier = !expanded;
-                        cx.notify();
-                    })
-                }),
-        );
+        column = column.child(kit::button::line([kit::Button::quiet(
+            child("earlier".into()),
+            label,
+        )
+        .expanded(expanded)
+        .on_click(move |_, _, cx| {
+            editor.update(cx, |state, cx| {
+                state.links_state.earlier = !expanded;
+                cx.notify();
+            })
+        })]));
     }
     let message = |line: &MadeLink| {
         let serial = line.serial;
@@ -1808,8 +1805,7 @@ pub(super) fn made_lines(
             // its first action).
             let button = kit::undo_key::look(
                 kit::Button::quiet(child(format!("made-undo-{serial}")), label)
-                    .density(theme::Density::Read)
-                    .line_start(),
+                    .density(theme::Density::Read),
             );
             message = message.action(kit::Undo::new(&scope, None, button, move |window, cx| {
                 undoes.update(cx, |state, cx| state.links_unmake(serial, window, cx));

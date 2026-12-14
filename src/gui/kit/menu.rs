@@ -1234,10 +1234,39 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
     v_flex().children(elements)
 }
 
+impl super::IconButton {
+    /// Overflow with its own name (e.g. "More suggestions" or a tab's commands).
+    /// For actions on an object, use `more` so the name always includes the object.
+    pub fn overflow(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
+        Self::new(id, icons::EXPAND, name)
+    }
+
+    /// The same name on hover, on keyboard focus and in the accessibility tree.
+    pub fn more(id: impl Into<ElementId>, subject: &str) -> Self {
+        let subject = if subject.trim().is_empty() {
+            "the unnamed item"
+        } else {
+            subject
+        };
+        Self::overflow(id, format!("More actions for {subject}"))
+    }
+
+    /// A row that anchors its own `LayerMenu` also opens it by Shift+F10.
+    /// Announce the actual layer state and allow switching from another open menu.
+    pub fn row_menu(self, menu: &ElementId, window: &Window, cx: &App) -> Self {
+        self.expanded(is_open(menu, window, cx)).row_shortcut()
+    }
+
+    /// For a menu anchored to its button but also available from the row's keys.
+    pub fn row_shortcut(self) -> Self {
+        self.hint("More actions (Shift+F10)")
+    }
+}
+
 /// A button that opens a menu under it.
 ///
 /// ```ignore
-/// kit::MenuButton::new(("row-menu", id), kit::Button::quiet(("row-more", id), "⋯").name("More actions for X"))
+/// kit::MenuButton::more(("row-menu", id), ("row-more", id), "Ash Tower")
 ///     .item(kit::MenuItem::new("Rename").on_click(...))
 /// ```
 #[derive(IntoElement)]
@@ -1283,6 +1312,26 @@ impl MenuButton {
     /// `trigger` is a kit button; its own `on_click` is replaced by the toggle.
     pub fn new(id: impl Into<ElementId>, trigger: super::Button) -> Self {
         Self::from_trigger(id, MenuTrigger::Button(trigger))
+    }
+
+    /// An object's actions. Keep the layer id separate from its button's focus id.
+    pub fn more(id: impl Into<ElementId>, button: impl Into<ElementId>, subject: &str) -> Self {
+        Self::icon(id, super::IconButton::more(button, subject))
+    }
+
+    pub(super) fn button_trigger(&self) -> Option<&super::Button> {
+        match &self.trigger {
+            MenuTrigger::Button(button) => Some(button),
+            MenuTrigger::Icon(_) | MenuTrigger::Link(_) => None,
+        }
+    }
+
+    /// Only a text button has padding to hang in the gutter.
+    pub(super) fn at_text_edge(mut self) -> Self {
+        if let MenuTrigger::Button(button) = self.trigger {
+            self.trigger = MenuTrigger::Button(button.at_text_edge());
+        }
+        self
     }
 
     /// A link under an empty-state message can open a choice of next steps.
@@ -1343,7 +1392,7 @@ impl RenderOnce for MenuButton {
         let toggle =
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
         let trigger = match self.trigger {
-            MenuTrigger::Link(link) => link.on_click(toggle).into_any_element(),
+            MenuTrigger::Link(link) => link.expanded(open).on_click(toggle).into_any_element(),
             MenuTrigger::Button(button) => {
                 button.expanded(open).on_click(toggle).into_any_element()
             }

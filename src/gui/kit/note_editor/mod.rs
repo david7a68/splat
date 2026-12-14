@@ -826,6 +826,8 @@ impl RenderOnce for NoteEditor {
             None
         } else {
             let (lines, spelling) = NoteHandle(state.clone()).result_lines(&self.id, window, cx);
+            // A separate pane footer already supplies the first action’s inset.
+            let lines = lines.map(|lines| div().pt(S).child(lines));
             (lines.is_some() || spelling.is_some())
                 .then(|| super::v_flex().w_full().children(lines).children(spelling))
         };

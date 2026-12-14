@@ -1,0 +1,308 @@
+//! Working layouts, built with the same templates as the campaign pages.
+use super::{Gallery, Host, Sample, kit, theme};
+use crate::design::save_row::{DraftOrigin, DraftState, Primary};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, div, px};
+use theme::{Density, FORM_WIDTH, L, LIST_MEASURE, READER_MEASURE, S};
+
+struct Note {
+    title: String,
+    words: gpui::SharedString,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Settings {
+    party: String,
+    players: i64,
+    reminders: bool,
+    instruction: String,
+}
+
+pub(super) struct Samples {
+    notes: Vec<Note>,
+    query: String,
+    matches: Vec<usize>,
+    list: kit::KeyList,
+    selected: usize,
+    saved: Settings,
+    draft: Settings,
+}
+
+impl Default for Samples {
+    fn default() -> Self {
+        let places = [
+            "Quiet Harbor",
+            "The ferry",
+            "Sunken gate",
+            "Old watchtower",
+            "Hollow Keep",
+            "The north road",
+        ];
+        let notes = (0..96).map(|at| {
+            let place = places[at % places.len()];
+            let next = places[(at + 1) % places.len()];
+            Note {
+                title: format!("Session {} · {place}", at + 1),
+                words: format!(
+                    "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow belongs to an old friend.\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.",
+                ).into(),
+            }
+        }).collect::<Vec<_>>();
+        let saved = Settings {
+            party: "The Emberfall Marches".into(),
+            players: 4,
+            reminders: true,
+            instruction: "Check the marching order.\nAsk who is carrying the silver key.".into(),
+        };
+        Self {
+            matches: (0..notes.len()).collect(),
+            notes,
+            query: String::new(),
+            list: kit::KeyList::default(),
+            selected: 0,
+            draft: saved.clone(),
+            saved,
+        }
+    }
+}
+
+impl Samples {
+    fn filter(&mut self, words: &str) {
+        self.query = words.to_owned();
+        let search = words.trim().to_lowercase();
+        self.matches = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| note.title.to_lowercase().contains(&search))
+            .map(|(at, _)| at)
+            .collect();
+        self.list.reset();
+        if !self.matches.is_empty() {
+            self.list.select(0);
+        }
+    }
+
+    fn state(&self) -> DraftState<'static> {
+        DraftState::new(
+            DraftOrigin::Saved,
+            (self.saved != self.draft).into(),
+            Primary::Draft,
+        )
+    }
+
+    pub(super) fn save(&mut self) {
+        if self.state().can_save() {
+            self.saved.clone_from(&self.draft);
+        }
+    }
+
+    fn discard(&mut self) {
+        self.draft.clone_from(&self.saved);
+    }
+}
+
+pub(super) fn editor<V: Host>(root: &mut V, width: Pixels, cx: &mut Context<V>) -> AnyElement {
+    let samples = &root.gallery().layouts;
+    let count = samples.matches.len();
+    let keys = kit::Keys::new(
+        count,
+        samples.list.page(Density::Scan.row(), 10),
+        |root: &mut V| &mut root.gallery_mut().layouts.list,
+        |root, at, _, cx| {
+            let samples = &mut root.gallery_mut().layouts;
+            if let Some(&index) = samples.matches.get(at) {
+                samples.selected = index;
+                cx.notify();
+            }
+        },
+    );
+    let search = kit::TextField::search_for(
+        "g-find",
+        samples.query.clone(),
+        "Find a session",
+        "Find a session",
+        cx,
+        |root, words| {
+            root.gallery_mut().layouts.filter(words);
+        },
+    )
+    .clearable("g-clear", "Clear search");
+    let search = keys.field(search, cx);
+    let rows = if count == 0 {
+        kit::secondary_text("No sessions match.").into_any_element()
+    } else {
+        let row_keys = keys.clone();
+        let rows = kit::virtual_list::visible_rows(cx, move |root, at, _, cx| {
+            let samples = &root.gallery().layouts;
+            let &index = samples.matches.get(at)?;
+            let title = samples.notes[index].title.clone();
+            let keys = row_keys.clone();
+            Some(
+                kit::Row::new(
+                    gpui::ElementId::Name(format!("g-session-{index}").into()),
+                    title.clone(),
+                )
+                .listed(keys.listed())
+                .selected(samples.selected == index)
+                .child(kit::body_text(title).truncate())
+                .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx))),
+            )
+        });
+        keys.fill("g-sessions", "Sample sessions", root, rows, cx)
+    };
+
+    let list = kit::Pane::new("g-list")
+        .flush()
+        .fixed()
+        .header(
+            kit::v_flex()
+                .child(kit::group_heading("Sessions", count, true))
+                .child(search)
+                .child(kit::gap(S)),
+        )
+        .child(div().flex_1().min_h_0().child(rows));
+    let samples = &root.gallery().layouts;
+    let index = samples.selected;
+    let note = &samples.notes[index];
+    let source = kit::TextEditor::new(("g-draft", index), note.words.clone())
+        .name("Session notes")
+        .markdown_source()
+        .fill()
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
+            root.gallery_mut().layouts.notes[index].words = words.to_owned().into();
+        }));
+    let editor = kit::Pane::editor(
+        "g-editor",
+        &kit::UndoScope::new("g-editor"),
+        kit::heading(kit::Heading::Panel(&note.title), true),
+        source,
+    );
+    // The preview never takes space from the editor at a narrow width. Account
+    // for the list at its widest, including both gutters and the scrollbar.
+    let wide = width >= READER_MEASURE + FORM_WIDTH * 2.0 + theme::XL;
+    let mut detail = kit::flex_row().size_full().gap(L).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .max_w(LIST_MEASURE)
+            .child(editor),
+    );
+    if wide {
+        let reader = kit::Pane::form("g-preview", &kit::UndoScope::new("g-preview"))
+            .header(kit::heading(kit::Heading::Panel("Preview"), true))
+            .child(kit::markdown(("g-read", index), note.words.clone()));
+        detail = detail.child(div().w(FORM_WIDTH).h_full().child(reader));
+    }
+    kit::ListDetail::preview(
+        Sample(()),
+        "gallery-columns",
+        px(320.),
+        px(240.)..READER_MEASURE,
+        list,
+    )
+    .detail(detail)
+    .into_any_element()
+}
+
+pub(super) fn settings<V: Host>(
+    gallery: &Gallery,
+    width: Pixels,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let sample = &gallery.layouts;
+    let draft = &sample.draft;
+    let save = kit::SaveRow::new(
+        crate::SettingsForm::RunSettings,
+        "Save sample",
+        &sample.state(),
+    )
+    .key(true)
+    .on_save(kit::clicked(cx, |root| root.gallery_mut().layouts.save()))
+    .on_discard(kit::clicked(cx, |root| {
+        root.gallery_mut().layouts.discard()
+    }));
+    let party = kit::v_flex()
+        .child(kit::heading(kit::Heading::Panel("Party"), true))
+        .child(
+            kit::TextField::new("g-party", draft.party.clone())
+                .on_change(kit::on_edit(cx, |root, name: &str| {
+                    root.gallery_mut().layouts.draft.party = name.to_owned();
+                }))
+                .field("Party name", None, None),
+        )
+        .child(kit::field(
+            "Players",
+            None,
+            None,
+            kit::Stepper::new("g-players", "Players", draft.players, 1..=12).on_change(
+                kit::on_edit(cx, |root, count: &i64| {
+                    root.gallery_mut().layouts.draft.players = *count
+                }),
+            ),
+        ));
+    let reminders = kit::v_flex()
+        .child(kit::heading(kit::Heading::Panel("At the table"), true))
+        .child(kit::Switch::new("g-reminders", "Show a reminder", draft.reminders)
+            .on_click(kit::clicked(cx, |root| {
+                let draft = &mut root.gallery_mut().layouts.draft;
+                draft.reminders = !draft.reminders;
+            })))
+        .child(kit::gap(S))
+        .child(kit::field("Opening reminder", None, None,
+            kit::TextEditor::new("g-instruction", draft.instruction.clone()).name("Opening reminder")
+                .on_change(kit::on_edit(cx, |root, words: &str| root.gallery_mut().layouts.draft.instruction = words.to_owned()))))
+        .child(kit::Section::new("g-about", "About this example", false)
+            .child(kit::help("Resize the window to see the groups move. Save and Discard affect only this sample.")));
+    kit::Pane::form("g-settings", &kit::UndoScope::new("g-settings"))
+        .header(
+            kit::v_flex()
+                .max_w(FORM_WIDTH * 2.0 + theme::XXL)
+                .child(save)
+                .child(kit::rule())
+                .child(kit::gap(L)),
+        )
+        .child(kit::FormLayout::new(width).groups(party, reminders))
+        .footer(kit::Message::new(
+            kit::Tone::Info,
+            "These settings last until you close the gallery.",
+        ))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Gallery, Host};
+    use crate::fixtures::Seed;
+    use crate::gui::harness::Shell;
+
+    #[test]
+    fn edits_follow_the_sample_across_search_and_settings() {
+        let mut shell = Shell::new("gallery-edit", Seed::Campaign);
+        shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
+        shell.click("List and editor");
+        shell.replace_in("Session notes", "A note about the key.");
+        shell.type_in("Find a session", "ferry");
+        shell.press("enter");
+        assert!(shell.shows_text("Session 2 · The ferry"));
+        assert_eq!(shell.read(|root| root.gallery().layouts.selected), 1);
+        shell.replace_in("Session notes", "A note about the river.");
+        shell.press("ctrl-tab");
+        shell.replace_in("Party name", "The travelers");
+        shell.press("ctrl-s");
+        shell.replace_in("Party name", "Another party");
+        shell.click("id:run-settings-discard");
+        shell.click("List and editor");
+        shell.click("Clear search");
+        shell.click("id:g-session-0");
+        assert!(shell.shows_text("Session 1 · Quiet Harbor"));
+        shell.read(|root| {
+            let samples = &root.gallery().layouts;
+            assert_eq!(samples.selected, 0);
+            assert_eq!(&*samples.notes[0].words, "A note about the key.");
+            assert_eq!(&*samples.notes[1].words, "A note about the river.");
+            assert_eq!(samples.saved.party, "The travelers");
+            assert_eq!(samples.draft.party, samples.saved.party);
+        });
+    }
+}

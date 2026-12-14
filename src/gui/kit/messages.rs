@@ -13,7 +13,7 @@
 //!         list_press(root, press);
 //!         cx.notify();
 //!     }));
-//! kit::Pane::new("timeline-list").scope(&scope).footer_all(lines)
+//! kit::Pane::form("timeline-list", &scope).messages(lines)
 //! ```
 //!
 //! Each line's Undo is a `kit::Undo` in the given scope (`kit::undo_key`): Ctrl+Z presses it
@@ -305,7 +305,7 @@ fn undo_button(id: ElementId, words: &str, visible: &str, label: UndoLabel) -> B
             .hint(words.to_owned()),
     })
     .density(Density::Read)
-    .line_start()
+    .at_text_edge()
 }
 
 /// Use the whole label if its button fits on a line at the message's text edge. `keyed`: it
@@ -552,18 +552,6 @@ fn message_in<A: Clone + 'static>(
     if helped {
         message = message.helped();
     }
-    let with_help = |control: AnyElement, help: &Option<String>| -> AnyElement {
-        if !helped {
-            return control;
-        }
-        super::v_flex()
-            .w_full()
-            .items_start()
-            .gap(crate::gui::theme::XS)
-            .child(control)
-            .children(help.clone().map(super::field::help))
-            .into_any_element()
-    };
     for (at, choice) in line.choices.iter().enumerate() {
         let press = {
             let (line, on_press) = (line.clone(), on_press.clone());
@@ -576,27 +564,24 @@ fn message_in<A: Clone + 'static>(
         let id = child(&format!("choice-{at}"));
         match choice.form {
             ChoiceForm::Choice if layout == FooterLayout::Compact && !helped => {
-                let menu = super::MenuButton::new(
+                let menu = super::MenuButton::icon(
                     id,
-                    Button::quiet(child(&format!("more-{at}")), "")
-                        .icon(icons::EXPAND)
-                        .name("More result actions")
-                        .hint(choice.words.clone())
-                        .density(Density::Read),
+                    IconButton::overflow(child(&format!("more-{at}")), "More result actions")
+                        .hint(choice.words.clone()),
                 )
                 .item(
                     super::MenuItem::new(choice.words.clone())
                         .blocked(choice.lock.reason().map(str::to_owned))
                         .on_click(press),
                 );
-                message = message.action(menu.into_any_element());
+                message = message.action(menu);
             }
             ChoiceForm::Link => {
                 let mut link = Link::new(id, choice.words.clone()).on_click(press);
                 if let Some(hover) = choice.help.as_ref().or(choice.hover.as_ref()) {
                     link = link.hint(hover.clone());
                 }
-                message = message.action(with_help(link.into_any_element(), &choice.help));
+                message = message.choice(link, choice.help.clone());
             }
             ChoiceForm::Dismiss => {
                 message = message.dismiss(
@@ -626,12 +611,7 @@ fn message_in<A: Clone + 'static>(
                     Some(hover) if choice.lock.reason().is_none() => button.hint(hover.clone()),
                     _ => button,
                 };
-                let button = with_help(button.into_any_element(), &choice.help);
-                message = if form == ChoiceForm::Lose {
-                    message.destructive(button)
-                } else {
-                    message.action(button)
-                };
+                message = message.choice(button, choice.help.clone());
             }
         }
     }

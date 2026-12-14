@@ -55,7 +55,7 @@ pub(super) fn render(
         .h_full()
         .w(width)
         .flex_none()
-        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
+        .child(kit::layer::scroll_room_start(px(0.)))
         .child(header(
             run,
             root.pages.run.begin_focus.as_ref(),
@@ -76,7 +76,10 @@ pub(super) fn render(
                             rows(run, width >= px(theme::RUN_LARGE.max_width), cx),
                         )),
                 )
-                .children(message_footer(run, cx)),
+                .children(kit::panes::message_footer(
+                    "run-setup-rows",
+                    super::footer::messages(run, true, cx),
+                )),
         )
         .child(kit::layer::room_end());
     let mut page = kit::flex_row().size_full().child(main);
@@ -102,18 +105,6 @@ pub(super) fn render(
         }
     }
     page.into_any_element()
-}
-
-fn message_footer(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let messages = super::footer::messages(run, true, cx);
-    (!messages.is_empty()).then(|| {
-        kit::v_flex()
-            .flex_none()
-            .gap(theme::S)
-            .py(theme::S)
-            .children(messages)
-            .into_any_element()
-    })
 }
 
 /// The header keeps ties on the readiness line so they cannot change the title height.
@@ -236,10 +227,11 @@ fn header(
         add
     };
     let sync = super::footer::sync_party(run, cx);
-    let action_width =
-        |button: &kit::Button| button.width(window).ceil() - button.hang() + theme::XS;
-    let actions =
-        action_width(&close) + action_width(&add) + sync.as_ref().map_or(px(0.), action_width);
+    let action_width = |button: &kit::Button| button.width(window).ceil() + theme::XS;
+    let actions = close.leading_width(window).ceil()
+        + theme::XS
+        + action_width(&add)
+        + sync.as_ref().map_or(px(0.), action_width);
     let redo = super::header::redo_width(window);
     let minimum = super::header::empty_undo_min_width(run, window) + redo;
     let room = if width - actions >= minimum {
@@ -260,9 +252,9 @@ fn header(
         .child(first)
         .child(ready)
         .child(
-            kit::wrapping_row()
+            kit::button::toolbar(close)
+                .flex_wrap()
                 .gap(theme::XS)
-                .child(close)
                 .child(add)
                 .children(sync)
                 .child(undo),
@@ -292,7 +284,7 @@ fn roster_faults(run: &Run) -> Vec<AnyElement> {
 fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
     // Two tie arrows and the menu each take one square icon button.
-    let buttons = Density::Read.control() * 3.0;
+    let buttons = kit::IconButton::SIZE * 3.0;
     let slots = roster::INITIATIVE_FIELD + buttons + place_width(run) + HERE;
     let mut column = kit::v_flex().w_full().child(
         kit::flex_row()
@@ -534,7 +526,7 @@ fn row(
     });
     let initiative = initiative_field(run, index, cx);
     let tie = div()
-        .w(Density::Read.control() * 2.0)
+        .w(kit::IconButton::SIZE * 2.0)
         .flex_none()
         .flex()
         .flex_row()
@@ -550,11 +542,11 @@ fn row(
     .on_click(on_command(cx, Command::Presence(index, !present)));
     let mut menu = kit::MenuButton::icon(
         row_menu_id(&p.key),
-        kit::IconButton::new(
+        kit::IconButton::more(
             ElementId::Name(format!("run-setup-more-{}", p.key).into()),
-            icons::EXPAND,
-            format!("More actions for {name}"),
-        ),
+            &name,
+        )
+        .row_shortcut(),
     )
     .item(
         kit::MenuItem::new("Correct").on_click(on_run(cx, move |run| {
@@ -828,7 +820,7 @@ fn tie_controls(
         } else {
             controls.push(
                 div()
-                    .size(Density::Read.control())
+                    .size(kit::IconButton::SIZE)
                     .flex_none()
                     .into_any_element(),
             );

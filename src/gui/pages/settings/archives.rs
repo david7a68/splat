@@ -356,7 +356,7 @@ pub(super) fn dialog(
                 frame = frame
                     .child(kit::gap(XS))
                     .child(Message::new(Tone::Warning, warning))
-                    .destructive(
+                    .action(
                         Button::destructive("archives-delete", label)
                             .on_click(kit::clicked(cx, delete)),
                     );
@@ -441,25 +441,23 @@ fn rows(
             })
         };
         heading = heading.child(
-            kit::h_flex()
-                .gap(XS)
-                .child(
-                    Button::quiet("archives-prev", "Previous")
-                        .density(Density::Read)
-                        .blocked((first == 0).then_some("First page."))
-                        .on_click(go(page.saturating_sub(1))),
-                )
-                .child(kit::secondary_text(format!(
-                    "Page {} of {}",
-                    page + 1,
-                    total.div_ceil(per_page)
-                )))
-                .child(
-                    Button::quiet("archives-next", "Next")
-                        .density(Density::Read)
-                        .blocked((end == total).then_some("Last page."))
-                        .on_click(go(page + 1)),
-                ),
+            kit::button::toolbar(
+                Button::quiet("archives-prev", "Previous")
+                    .density(Density::Read)
+                    .blocked((first == 0).then_some("First page."))
+                    .on_click(go(page.saturating_sub(1))),
+            )
+            .child(kit::secondary_text(format!(
+                "Page {} of {}",
+                page + 1,
+                total.div_ceil(per_page)
+            )))
+            .child(
+                Button::quiet("archives-next", "Next")
+                    .density(Density::Read)
+                    .blocked((end == total).then_some("Last page."))
+                    .on_click(go(page + 1)),
+            ),
         );
     }
     frame = frame.child(heading);

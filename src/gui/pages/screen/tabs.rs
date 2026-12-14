@@ -171,7 +171,7 @@ pub(super) fn tab_actions(
     } else {
         kit::MenuButton::icon(
             menu_id,
-            kit::IconButton::new(trigger, icons::EXPAND, label).hint("Tab actions"),
+            kit::IconButton::overflow(trigger, label).hint("Tab actions"),
         )
     };
     if hidden > 0 {
@@ -488,7 +488,7 @@ pub(super) fn key(
 }
 
 pub(super) fn preferred_width(list: &Tabs, window: &mut Window) -> Pixels {
-    let control = Density::Read.control();
+    let control = kit::IconButton::SIZE;
     let labels: Pixels = list
         .as_slice()
         .iter()
@@ -501,7 +501,7 @@ pub(super) fn preferred_width(list: &Tabs, window: &mut Window) -> Pixels {
 }
 
 pub(super) fn minimum_width() -> Pixels {
-    Density::Read.control() * 3.0 + MIN_TARGET + S + XS
+    kit::IconButton::SIZE * 3.0 + MIN_TARGET + S + XS
 }
 
 /// The tabs, in their sideways scroll, with `‹` `›` at the ends while there is more that way.
@@ -522,7 +522,7 @@ pub(super) fn strip(
     let handle = state.scroll.clone();
     let outer_width = state.width.clone();
     let measured = outer_width.get();
-    let control = Density::Read.control();
+    let control = kit::IconButton::SIZE;
     let room = if measured > px(0.0) { measured } else { width };
     let count = tabs.len();
     let marks = tabs

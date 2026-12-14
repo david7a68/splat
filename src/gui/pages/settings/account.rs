@@ -306,7 +306,7 @@ pub(super) fn dialog(
             .child(kit::body_text("Splat signs out and removes its saved sign-in from this computer. Your browser stays signed in."))
             .action(keep.button("disconnect-cancel")
                 .on_click(kit::clicked(cx, |root| root.pages.settings.disconnect = false)))
-            .destructive(Button::destructive("disconnect-confirm", "Disconnect")
+            .action(Button::destructive("disconnect-confirm", "Disconnect")
                 .on_click(kit::clicked(cx, |root| {
                     root.pages.settings.disconnect = false;
                     close_sign_in(root);

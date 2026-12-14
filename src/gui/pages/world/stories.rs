@@ -8,7 +8,7 @@ use crate::{
         stories::{Cue, INLINE, Reminder, cues, is_story},
     },
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, prelude::FluentBuilder as _};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -56,7 +56,6 @@ impl Scene {
             "story-next",
             format!("Next · {} of {count}", self.selected + 1),
         )
-        .line_start()
         .density(theme::Density::Read)
         .on_click(kit::clicked(cx, move |root| {
             let scene = &mut root.pages.world.scene;
@@ -65,11 +64,10 @@ impl Scene {
             }
         }));
         Some(
-            kit::wrapping_row()
+            kit::button::inset_toolbar(advance)
+                .flex_wrap()
                 .items_start()
-                .pl(advance.hang())
-                .gap_x(theme::S)
-                .child(advance)
+                .gap_y(gpui::px(0.))
                 .child(line.min_w_0().max_w_full())
                 .into_any_element(),
         )
@@ -141,15 +139,17 @@ fn reminder(
     let prompt = cue.describe();
     let label = action(&name, &prompt);
     let prompt = kit::body_text(prompt).min_w_0().max_w_full();
-    line = line.child(prompt).child(
-        kit::Button::quiet(key("story-record"), "Log outcome…")
-            .line_start()
-            .name(label)
-            .density(theme::Density::Read)
-            .on_click(kit::clicked(cx, move |root| {
-                record(root, host, id, &cue, from)
-            })),
-    );
+    line = line
+        .child(prompt)
+        .child(kit::button::line([kit::Button::quiet(
+            key("story-record"),
+            "Log outcome…",
+        )
+        .name(label)
+        .density(theme::Density::Read)
+        .on_click(kit::clicked(cx, move |root| {
+            record(root, host, id, &cue, from)
+        }))]));
     if let Some(warning) = index.stories.warning((at, i)) {
         line = line.child(kit::secondary_text(warning.to_owned()).w_full());
     }
@@ -176,54 +176,53 @@ pub(super) fn for_note(
     }
     if shown.peek().is_some() {
         let index = Arc::clone(index);
-        column = column.child(
-            kit::MenuButton::new(
-                host.id("story-more"),
-                kit::Button::quiet(
-                    host.id("story-more-button"),
-                    if story {
-                        "Log outcome…"
-                    } else {
-                        "More reminders"
-                    },
-                )
-                .density(theme::Density::Read)
-                .when(!story, kit::Button::line_start),
+        let menu = kit::MenuButton::new(
+            host.id("story-more"),
+            kit::Button::quiet(
+                host.id("story-more-button"),
+                if story {
+                    "Log outcome…"
+                } else {
+                    "More reminders"
+                },
             )
-            .items_when_open({
-                let entity = cx.weak_entity();
-                move || {
-                    let mut previous = None;
-                    cues(&index, at)
-                        .skip(inline)
-                        .map(|(j, n)| {
-                            let entity = entity.clone();
-                            let item = &index.items[j];
-                            let id = item.entry.id;
-                            let reminder = item.reminders[n].clone();
-                            let mut choice =
-                                kit::MenuItem::keyed(format!("story-{j}-{n}"), reminder.describe())
-                                    .accessible_name(action(
-                                        &item.entry.name,
-                                        &reminder.describe(),
-                                    ));
-                            if previous.replace(j) != Some(j) {
-                                choice = choice.heading_before(item.entry.name.clone());
-                            }
-                            if let Some(warning) = index.stories.warning((j, n)) {
-                                choice = choice.detail(warning.to_owned());
-                            }
-                            choice.on_click(move |_, _, cx| {
-                                let _ = entity.update(cx, |root, cx| {
-                                    record(root, host, id, &reminder, Some(from));
-                                    cx.notify();
-                                });
-                            })
+            .density(theme::Density::Read),
+        )
+        .items_when_open({
+            let entity = cx.weak_entity();
+            move || {
+                let mut previous = None;
+                cues(&index, at)
+                    .skip(inline)
+                    .map(|(j, n)| {
+                        let entity = entity.clone();
+                        let item = &index.items[j];
+                        let id = item.entry.id;
+                        let reminder = item.reminders[n].clone();
+                        let mut choice =
+                            kit::MenuItem::keyed(format!("story-{j}-{n}"), reminder.describe())
+                                .accessible_name(action(&item.entry.name, &reminder.describe()));
+                        if previous.replace(j) != Some(j) {
+                            choice = choice.heading_before(item.entry.name.clone());
+                        }
+                        if let Some(warning) = index.stories.warning((j, n)) {
+                            choice = choice.detail(warning.to_owned());
+                        }
+                        choice.on_click(move |_, _, cx| {
+                            let _ = entity.update(cx, |root, cx| {
+                                record(root, host, id, &reminder, Some(from));
+                                cx.notify();
+                            });
                         })
-                        .collect()
-                }
-            }),
-        );
+                    })
+                    .collect()
+            }
+        });
+        column = if story {
+            column.child(menu)
+        } else {
+            column.child(kit::button::toolbar(menu))
+        };
     }
     Some(column.into_any_element())
 }

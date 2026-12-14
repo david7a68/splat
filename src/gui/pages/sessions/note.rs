@@ -800,7 +800,6 @@ fn with_comparison(
             "Hide comparison"
         },
     )
-    .line_start()
     .density(theme::Density::Read)
     .on_click(cx.listener(move |root, _, _, cx| {
         if root
@@ -837,14 +836,10 @@ fn with_comparison(
         handle.reveal_caret(cx);
         cx.notify();
     }));
-    let tools = kit::h_flex()
-        .gap(S)
-        .flex_none()
-        .child(toggle)
-        .child(kit::label(
-            if stale { "Out of date" } else { "Local draft" },
-            0,
-        ));
+    let tools = kit::button::toolbar(toggle).flex_none().child(kit::label(
+        if stale { "Out of date" } else { "Local draft" },
+        0,
+    ));
     let column = kit::v_flex().size_full().gap(theme::XS);
     let draft = div().flex_1().min_h_0().child(editor);
     if panel {

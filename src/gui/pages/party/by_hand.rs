@@ -265,7 +265,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
                             }),
                         ),
                     )
-                    .destructive(
+                    .action(
                         kit::Button::destructive("party-hand-confirm", "Discard anyway").on_click(
                             kit::clicked(cx, move |root| {
                                 root.app.party.by_hand.answer_discard(owner, true);

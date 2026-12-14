@@ -175,11 +175,7 @@ impl Layout {
         let shown = parts(due, below);
         let width = room.content_width() - S * 2.0 - XS;
         let aside = if shown.menu {
-            kit::Button::quiet("measure", "")
-                .icon(crate::gui::icons::EXPAND)
-                .density(Density::Read)
-                .width(window)
-                + XS
+            kit::IconButton::SIZE + XS
         } else if shown.asides > 0 {
             control(window, "Dismiss") + crate::gui::theme::L
         } else {
@@ -398,12 +394,13 @@ fn row(
     });
     let asides = (controls_shown.asides > 0)
         .then(|| Aside {
-            label: if menu.is_some() { "" } else { "Dismiss" },
-            icon: menu.is_some().then_some(crate::gui::icons::EXPAND),
-            name: if menu.is_some() {
-                format!("More actions for {}", parts.short)
+            control: if menu.is_some() {
+                tile::AsideControl::More(parts.short.clone())
             } else {
-                format!("Dismiss {} without applying changes", parts.short)
+                tile::AsideControl::Text {
+                    label: "Dismiss",
+                    name: format!("Dismiss {} without applying changes", parts.short),
+                }
             },
             key: checks.then_some("delete"),
             blocked: None,

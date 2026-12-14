@@ -91,7 +91,6 @@ pub(super) fn metadata(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let sessions = &mut root.app.sessions;
-    let mut row = kit::wrapping_row().flex_1().min_w_0().gap(S);
     if let Some(id) = sessions.gv_selected()
         && let Some((words, focus)) = sessions.gv_date_field()
     {
@@ -104,7 +103,11 @@ pub(super) fn metadata(
         )
         .placeholder("YYYY-MM-DD")
         .focus_selected(focus);
-        row = row.child(controls(cx).w(L * 9.).max_w_full().child(date));
+        let mut row = kit::wrapping_row()
+            .flex_1()
+            .min_w_0()
+            .gap(S)
+            .child(controls(cx).w(L * 9.).max_w_full().child(date));
         if sessions.gv_date_only() {
             row = row.child(fields(root, cx));
         }
@@ -115,31 +118,29 @@ pub(super) fn metadata(
     } else {
         date
     };
-    row = row.child(
-        kit::Button::quiet("session-date", date)
-            .density(theme::Density::Read)
-            .icon_after(icons::DAY)
-            .name("Edit date")
-            .hint("Edit date")
-            .blocked(sessions.gv_locked().then_some(super::SWITCH_BLOCKED))
-            .line_start()
-            .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_date())),
-    );
+    let date = kit::Button::quiet("session-date", date)
+        .density(theme::Density::Read)
+        .icon_after(icons::DAY)
+        .name("Edit date")
+        .hint("Edit date")
+        .blocked(sessions.gv_locked().then_some(super::SWITCH_BLOCKED))
+        .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_date()));
     let count = sessions.gv_recording_count();
-    if count > 0 {
-        row = row.child(
-            kit::Button::quiet(
-                "open-recordings",
-                crate::design::count(count, "recording", "recordings"),
-            )
-            .hint("Open recordings")
-            .density(theme::Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.gv_close_reading();
-                root.app.sessions.gv_choose_panel(Panel::Recordings)
-            })),
-        );
-    }
+    let recordings = (count > 0).then(|| {
+        kit::Button::quiet(
+            "open-recordings",
+            crate::design::count(count, "recording", "recordings"),
+        )
+        .hint("Open recordings")
+        .density(theme::Density::Read)
+        .on_click(kit::clicked(cx, |root| {
+            root.app.sessions.gv_close_reading();
+            root.app.sessions.gv_choose_panel(Panel::Recordings)
+        }))
+    });
+    let row = kit::button::line(std::iter::once(date).chain(recordings))
+        .flex_1()
+        .min_w_0();
     row.into_any_element()
 }
 
@@ -170,11 +171,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             "Cancel"
         },
     )
-    .when_else(
-        form.editing.is_none(),
-        |button| button.line_start(),
-        |button| button.compact(),
-    )
+    .when(form.editing.is_some(), |button| button.compact())
     .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel()));
     let commit = kit::Button::primary("session-create", word)
         .when(form.editing.is_some(), |button| button.compact())
@@ -183,15 +180,15 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let reason = form.creation.reason();
     let kept = reason.map(kit::secondary_text);
     let buttons = if form.editing.is_some() {
-        kit::button::form_actions(cancel, commit.blocked(reason))
+        kit::button::inline_form_actions(cancel, commit.blocked(reason))
     } else {
         kit::button::create_actions(
             cancel,
             commit,
             form.creation.destination("Choose a session folder first."),
         )
-    }
-    .flex_none();
+        .flex_none()
+    };
     let error = form
         .error
         .map(|words| kit::Message::new(kit::Tone::Error, words));
@@ -299,36 +296,36 @@ pub(super) fn delete_dialog(
         if at > 0 {
             let path = path.clone();
             let expected = ask.id;
-            file = file.child(
-                kit::Button::quiet(("session-separate-copy", at), "Separate copy")
-                    .name(format!("Separate copy {name}"))
-                    .line_start()
-                    .on_click(kit::clicked(cx, move |root| {
-                        let app = &mut root.app;
-                        if app.sessions.keep_session(question)
-                            && app
-                                .sessions
-                                .gv_selected_note()
-                                .is_some_and(|note| note.also.contains(&path))
-                        {
-                            app.sessions.gv_banner_act(
-                                crate::sessions::page::gpui_facade::BannerAct::Separate {
-                                    copy: path.clone(),
-                                    expected,
-                                },
-                                &root.ctx,
-                                &app.processing,
-                                &app.timeline,
-                            );
-                        }
-                    })),
-            );
+            file = file.child(kit::button::line([kit::Button::quiet(
+                ("session-separate-copy", at),
+                "Separate copy",
+            )
+            .name(format!("Separate copy {name}"))
+            .on_click(kit::clicked(cx, move |root| {
+                let app = &mut root.app;
+                if app.sessions.keep_session(question)
+                    && app
+                        .sessions
+                        .gv_selected_note()
+                        .is_some_and(|note| note.also.contains(&path))
+                {
+                    app.sessions.gv_banner_act(
+                        crate::sessions::page::gpui_facade::BannerAct::Separate {
+                            copy: path.clone(),
+                            expected,
+                        },
+                        &root.ctx,
+                        &app.processing,
+                        &app.timeline,
+                    );
+                }
+            }))]));
         }
         dialog = dialog.child(file);
     }
     Some(
         dialog
-            .destructive(
+            .action(
                 kit::Button::destructive("delete-session-confirm", confirm).on_click(cx.listener(
                     move |root, _, _, cx| {
                         root.app

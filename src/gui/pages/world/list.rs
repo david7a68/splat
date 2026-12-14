@@ -448,16 +448,16 @@ pub(super) fn render(
                         })),
                     );
             } else if let Some(place) = page.selected().filter(|&id| index.has_contents(id)) {
-                bar = bar.child(
-                    kit::Button::quiet("world-here", "Only here")
-                        .line_start()
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.app.world_page.show_list(Layout::Directory(Some(Scope {
-                                place,
-                                nested: false,
-                            })))
-                        })),
-                );
+                bar = bar.child(kit::button::line([kit::Button::quiet(
+                    "world-here",
+                    "Only here",
+                )
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app.world_page.show_list(Layout::Directory(Some(Scope {
+                        place,
+                        nested: false,
+                    })))
+                }))]));
             }
             bar.into_any_element()
         }
@@ -478,8 +478,6 @@ pub(super) fn render(
     };
     kit::v_flex()
         .size_full()
-        .relative()
-        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
         .child(
             // The clear button takes the same space from the first character.
             kit::h_flex()
@@ -523,7 +521,6 @@ pub(super) fn render(
                 cx,
             )
         }))
-        .child(kit::layer::room_end())
         .into_any_element()
 }
 

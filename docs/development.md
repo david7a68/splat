@@ -221,7 +221,7 @@ opens the GPUI app (`gui::run`). The code is in `src/gui/`:
 | `src/gui/kit/` | The shared parts, one file for each part ([design system: Widgets](design-system.md#widgets)) |
 | `src/gui/pages/<area>/` | One folder for each page area |
 | `src/gui/harness.rs` | Headless test windows (`#[cfg(test)]`) |
-| `src/gui/gallery.rs` | The kit gallery (tests only) |
+| `src/gui/gallery.rs` | The interactive [kit gallery](#kit-gallery), also used by GUI tests |
 
 **The root.** `gui::SplatRoot` is the root view. `root.app` is the app's state (`crate::Splat`, with
 `app.sessions`, `app.encounters`, `app.lookup` and the rest). The private items of the crate root are
@@ -335,6 +335,27 @@ either filter. Each test runs once even if both filters match.
 For a full run on an idle machine, you can set the worker count to match the available
 cores. For example, use `devenv shell -- gui-test gui:: -- --test-threads 16` on a machine
 with 16 free cores. Keep the assigned worker count when other jobs share the machine.
+
+### Kit gallery
+
+Open a separate GPUI window with the real kit and sample data.
+
+```sh
+devenv shell -- cargo run --locked -p splat --example kit_gallery
+```
+
+It uses no campaign, account, saved window state or draft store. Close the
+window to clear the samples. You can leave Splat running.
+
+- **Controls** shows actions, fields, choices, messages, menus, a dialog and Markdown.
+  Try Tab, Space and Escape. The action label shows which sample you pressed.
+- **List and editor** lets you search, choose a session with the arrows and Enter,
+  edit its Markdown and move the splitter. At desktop width a live preview appears.
+- **Sample settings** lets you edit, save with Ctrl+S and discard. Resize the
+  window to see the groups stack while the save row stays in view.
+
+Ctrl+Tab and Ctrl+Shift+Tab step through the tabs in the current group. The
+gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the_kit_parts_work`.
 
 ### Test a layout
 
@@ -513,7 +534,8 @@ fn library_browse() {
 - A shell's ids and dice come from a hash of its name (`first_uuid` in `src/gui/harness.rs`), so a run
   repeats. Renaming a shell gives it new ids and dice. App code that makes a new identity on the screen
   thread takes it from `crate::hermetic::new_uuid`, which follows that seed.
-- The kit gallery (`src/gui/gallery.rs`) shows every kit part on one page:
+- The [kit gallery](#kit-gallery) captures its controls, list and editor, and settings at six sizes
+  (`gallery-*__layout__*`). Its interaction tests also capture
   `artifacts/screenshots/gpui/gpui-kit__01-gallery__1200x800.png`, `__02-menu` and `__03-dialog`. A test
   sets `root.gallery = Some(Gallery::default())` to show it in place of the page. A test sets
   `root.pages.reader.preview = Some(Rc::new(|root, window, cx| element))` to show one part on its own

@@ -86,16 +86,14 @@ pub(super) fn render(
         cx,
     );
     let find = root.pages.lookup.jump.find.clone();
-    let mut pane = kit::Pane::new(("lookup-entry", id.as_u128() as u64))
+    kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
         .scroll_ruled(&root.pages.lookup.jump.scroll(id))
         .find_in_header(&find)
         .children(lock)
-        .child(body);
-    for line in footer {
-        pane = pane.footer(line);
-    }
-    pane.into_any_element()
+        .child(body)
+        .messages(footer)
+        .into_any_element()
 }
 
 /// An entry read with no campaign open (a built-in spell, a package's creature): its title and

@@ -753,11 +753,10 @@ fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile) {
         let entry = out.text.rolls.clone();
         let key = format!("{id}-arm");
 
-        rolls = rolls.child(
+        rolls = kit::button::toolbar(
             out.keyboard(&key)
                 .quiet(parts::child(&out.id, key), &label)
                 .density(Density::Read)
-                .line_start()
                 .hint(rolls::hint(&adjusted))
                 .on_click(move |_, window, _| {
                     let keys = window.modifiers();
@@ -771,7 +770,9 @@ fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile) {
                     );
                     window.refresh();
                 }),
-        );
+        )
+        .gap(XS)
+        .flex_wrap();
         match &adjusted {
             RollLink::SaveDc {
                 ability, damage, ..

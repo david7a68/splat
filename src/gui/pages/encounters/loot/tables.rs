@@ -280,18 +280,17 @@ impl List {
             let list = self.clone();
             let selected = active == row - start;
             panel = panel.child(kit::reveal::revealed(
-                kit::Button::quiet(
+                kit::button::line([kit::Button::quiet(
                     self.id(&format!("choice:{key}")),
                     format!("{key} · {} · {}", table.dice, table.path),
                 )
                 .name(format!("Choose {key}"))
-                .line_start()
                 .density(Density::Read)
                 .fit()
                 .selected(selected)
                 .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                     list.choose_table(root, &key)
-                })),
+                }))]),
                 (selected && root.pages.encounters.reveal_choice.take())
                     .then_some(kit::reveal::Align::Least),
             ));
@@ -318,7 +317,7 @@ impl List {
             ))
         });
         let Some(sel) = &tables.selected else {
-            let panel = panel.children(clear.map(|button| button.line_start()));
+            let panel = panel.children(clear.map(|button| kit::button::line([button])));
             if catalog.sources.tables.is_empty() {
                 return panel.child(kit::help(loot_editor::NO_TABLES));
             }
@@ -326,19 +325,13 @@ impl List {
         };
         if tables.browsing {
             return panel
-                .child(
-                    kit::h_flex()
-                        .gap(S)
-                        .child(
-                            kit::Button::quiet(self.id("cancel-table"), "Cancel")
-                                .line_start()
-                                .on_click(kit::clicked(
-                                    cx,
-                                    self.update(|s| s.tables.browsing = false),
-                                )),
-                        )
-                        .children(clear),
-                )
+                .child(kit::button::line(
+                    std::iter::once(
+                        kit::Button::quiet(self.id("cancel-table"), "Cancel")
+                            .on_click(kit::clicked(cx, self.update(|s| s.tables.browsing = false))),
+                    )
+                    .chain(clear),
+                ))
                 .child(self.pick(root, state, catalog, cx));
         }
         let table = &sel.table;
@@ -404,12 +397,10 @@ impl List {
                 .gap(S)
                 .child(kit::secondary_text("Rolls"))
                 .child(times)
-                .child(
+                .child(kit::button::inline_line([
                     kit::Button::secondary(self.id("roll"), roll)
                         .icon(icons::DICE)
                         .on_click(kit::clicked(cx, self.draw(None))),
-                )
-                .child(
                     kit::Button::quiet(
                         self.id("later"),
                         if tables.replace.is_some() {
@@ -419,7 +410,7 @@ impl List {
                         },
                     )
                     .on_click(kit::clicked(cx, self.accept(true))),
-                ),
+                ])),
         );
         if !results.is_empty() {
             panel = panel

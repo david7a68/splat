@@ -605,8 +605,7 @@ pub(super) fn list(
                     kit::Button::quiet(list.id("undo"), "Undo")
                         .name(undo.action)
                         .hint(undo.action)
-                        .density(Density::Read)
-                        .line_start(),
+                        .density(Density::Read),
                     move |window, cx| press(&(), window, cx),
                 ))
                 .into_any_element()
@@ -664,9 +663,7 @@ pub(super) fn list(
                 .name("Back to participants")
                 .on_click(kit::clicked(cx, list.update(LootState::close_picker))),
         );
-    let pane = kit::Pane::new(list.id("picker"))
-        .scope(&scope)
-        .flush()
+    let pane = kit::Pane::form(list.id("picker"), &scope)
         .header(header.pb(S))
         .child(picker);
     let pane = match pager {

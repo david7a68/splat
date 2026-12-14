@@ -15,12 +15,11 @@ pub(super) fn close_button(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Butto
     } else {
         kit::Button::quiet("run-close", "Close fight").blocked(run.close_reason())
     };
-    button
-        .line_start()
-        .density(Density::Read)
-        .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+    button.density(Density::Read).on_click(cx.listener(
+        |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
             request_close(root, cx);
-        }))
+        },
+    ))
 }
 
 pub(super) fn request_close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
@@ -286,7 +285,7 @@ pub(super) fn close_dialog(
     }
     dialog = dialog.children(block.clone().map(kit::secondary_text));
     if cannot_save || loss.is_some() || loses_draft {
-        dialog = dialog.destructive(
+        dialog = dialog.action(
             kit::Button::destructive(
                 "run-close-lose",
                 if pausing {

@@ -1586,12 +1586,11 @@ pub(super) fn row(
                 .flex_none()
                 .justify_center()
                 .child(
-                    kit::IconButton::new(
+                    kit::IconButton::more(
                         ElementId::Name(format!("run-row-more-{}", p.key).into()),
-                        icons::EXPAND,
-                        format!("More actions for {shown}"),
+                        &shown,
                     )
-                    .hint("More actions (Shift+F10)")
+                    .row_menu(&opener, window, cx)
                     .on_click(move |_, window, cx| {
                         kit::menu::open_popup(opener.clone(), window, cx);
                         cx.stop_propagation();

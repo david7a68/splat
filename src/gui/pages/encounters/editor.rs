@@ -296,16 +296,13 @@ pub(super) fn back_line(
 ) -> Div {
     let link = kit::Button::quiet(id, word)
         .icon(icons::HISTORY_BACK)
-        .line_start()
         .name(name)
         .blocked(held.map(|(long, _)| long))
         .on_click(on_back);
-    kit::wrapping_row()
-        .items_center()
-        .pl(crate::gui::theme::ICON_SLOT + S)
+    kit::button::inset_toolbar(link)
+        .flex_wrap()
         .gap_x(L)
         .min_h(Density::Read.control())
-        .child(link)
 }
 
 /// A wide editor puts the writing beside the roster. Use the room left by the
@@ -498,15 +495,14 @@ fn head(
             let save = page.encounter_dirty();
             page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Start { save });
         }));
-    let mut actions = kit::wrapping_row().items_center().gap(S).child(save);
-    actions = actions.child(start);
+    let mut actions = vec![save, start];
     if let Some(blocked) = view.start_another.clone() {
         let label = if root.app.encounters.encounter_dirty() {
             "Save and start another fight"
         } else {
             crate::encounters::START_ANOTHER_FIGHT
         };
-        actions = actions.child(
+        actions.push(
             kit::Button::quiet("encounter-start-another", label)
                 .reserve_label("Save and start another fight")
                 .blocked(blocked)
@@ -557,7 +553,7 @@ fn head(
                 c.muted,
             )));
     }
-    layout.header(back, name, row, actions)
+    layout.header(back, name, row, kit::button::inline_line(actions))
 }
 
 pub(super) const PARTY_OPEN: Slot<bool> = Slot::new("encounter_party_open");
@@ -646,24 +642,21 @@ fn roster_column(
     let pending = super::common::pending(root);
     if !party.is_empty() {
         let label = party_label(&party);
-        column = column.child(
-            kit::h_flex().pl(crate::gui::theme::ICON_SLOT + S).child(
-                kit::Button::quiet("roster-party", label.clone())
-                    .line_start()
-                    .icon(if open {
-                        icons::DOWN
-                    } else {
-                        icons::phosphor::CARET_RIGHT
-                    })
-                    .name(format!(
-                        "{} {label}",
-                        if open { "Collapse" } else { "Expand" }
-                    ))
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.ctx.set(PARTY_OPEN, !open);
-                    })),
-            ),
-        );
+        column = column.child(kit::button::inset_toolbar(
+            kit::Button::quiet("roster-party", label.clone())
+                .icon(if open {
+                    icons::DOWN
+                } else {
+                    icons::phosphor::CARET_RIGHT
+                })
+                .name(format!(
+                    "{} {label}",
+                    if open { "Collapse" } else { "Expand" }
+                ))
+                .on_click(kit::clicked(cx, move |root| {
+                    root.ctx.set(PARTY_OPEN, !open);
+                })),
+        ));
     }
     // Let facts fill the remaining width. Only the aligned action needs measuring.
     let key = roster_columns_key(&roster.rows);
@@ -1748,45 +1741,31 @@ pub(super) fn results(
     (root, columns): (&mut SplatRoot, ResultColumns),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     // A copied note's repairs, or `Use it`, are said instead: the search found it.
     if add.results.is_empty() && offered {
         return div().into_any_element();
     }
     if add.results.is_empty() {
+        let title = crate::design::no_matches!(heading "creatures");
         let words = if add.filter.is_empty() {
-            "Check the spelling, or check"
+            concat!(
+                crate::design::no_matches!(advice),
+                " Check the spelling or choose"
+            )
         } else {
-            "Remove a filter, or check"
+            concat!(
+                crate::design::no_matches!(advice),
+                " Remove a filter or choose"
+            )
         };
-        // One sentence in one size: the link is a Body link inside it, and the full stop
-        // follows its last word.
-        let body = kit::flex_row()
-            .flex_wrap()
-            .justify_center()
-            .items_baseline()
-            .gap(XS)
-            .child(kit::text(Type::Body, c.muted, words))
-            .child(
-                kit::flex_row()
-                    .items_baseline()
-                    .child(
-                        kit::Link::new("encounter-packages", "Open Campaign packages").on_click(
-                            kit::clicked(cx, |root| {
-                                root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
-                            }),
-                        ),
-                    )
-                    .child(kit::text(Type::Body, c.muted, ".")),
-            );
+        let link = kit::Link::new("encounter-packages", "Open Campaign packages").on_click(
+            kit::clicked(cx, |root| {
+                root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
+            }),
+        );
         return kit::target(
-            kit::empty_state(
-                icons::SEARCH,
-                crate::design::no_matches!("creatures"),
-                "",
-                Some(body),
-            ),
-            "No creatures match",
+            kit::empty::with_link(icons::SEARCH, title, (words, link, "."), None::<AnyElement>),
+            title,
         )
         .into_any_element();
     }

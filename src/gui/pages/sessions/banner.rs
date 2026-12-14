@@ -140,7 +140,7 @@ fn message(
                 dismiss = Some(kit::IconButton::new(id, icons::CLOSE, label).on_click(click));
             }
             (Kind::Lose, _) => {
-                shown = shown.destructive(
+                shown = shown.action(
                     kit::Button::destructive(id, label)
                         .density(theme::Density::Read)
                         .blocked(blocked)

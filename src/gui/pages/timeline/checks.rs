@@ -75,7 +75,6 @@ pub(crate) fn result_message(
     let undo = line.undo.as_ref()?;
     let button = kit::Button::quiet(part(host, id, &format!("undo-{order:?}")), short)
         .name(undo.label.clone())
-        .line_start()
         .density(Density::Read);
     let message = kit::Message::new(line.tone, line.words.clone());
     let locked = undo.lock.reason().map(str::to_owned);
@@ -190,9 +189,7 @@ pub(crate) fn render_in(
     // The table trigger starts the line in either host's scroll view.
     let mut column = scope.column().pb(L).gap(XS);
     // The label, then the table menu and the dice words.
-    let trigger = kit::Button::quiet(part(host, id, "table-button"), word)
-        .line_start()
-        .density(Density::Read);
+    let trigger = kit::Button::quiet(part(host, id, "table-button"), word).density(Density::Read);
     let trigger = trigger.icon_after(icons::DOWN).fit();
     let mut menu = kit::MenuButton::new(part(host, id, "table"), trigger);
     let mut names: Vec<_> = tables.iter().zip(logic::table_labels(&tables)).collect();
@@ -216,7 +213,7 @@ pub(crate) fn render_in(
                 cx.listener(move |root, _, _, cx| act(root, host, &owner, Act::Choose(None), cx)),
             ),
     );
-    let mut line = kit::wrapping_row().gap(S).pl(S).child(menu);
+    let mut line = kit::button::toolbar(menu).flex_wrap().pl(S);
     if let Some(dice) = dice {
         line = line.child(kit::secondary_text(format!("· {dice}")));
     }
@@ -462,17 +459,14 @@ fn result(
                 name: name.clone(),
                 check: (check.label.clone(), check.words.clone()),
             };
-            words = words.child(
-                kit::Button::quiet(
-                    part(host, id, &format!("plan-{name}-{}", check.label)),
-                    format!("Plan “{name}”"),
-                )
-                .line_start()
-                .density(Density::Read)
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    act(root, host, &owner, Act::Plan(planned.clone()), cx);
-                })),
-            );
+            words = words.child(kit::button::line([kit::Button::quiet(
+                part(host, id, &format!("plan-{name}-{}", check.label)),
+                format!("Plan “{name}”"),
+            )
+            .density(Density::Read)
+            .on_click(cx.listener(move |root, _, _, cx| {
+                act(root, host, &owner, Act::Plan(planned.clone()), cx);
+            }))]));
         }
     }
     let owner = id.to_owned();

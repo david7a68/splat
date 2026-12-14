@@ -49,7 +49,7 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     super::layer::get(window, cx).is_some_and(|layers| layers.dialog.is_some())
 }
 
-/// `Dialog::new("unsaved-on-close", "Unsaved changes").child(...).destructive(...).action(keep)
+/// `Dialog::new("unsaved-on-close", "Unsaved changes").child(...).action(keep)
 ///     .action(commit).on_escape(...).present(window, cx)`.
 pub struct Dialog {
     id: ElementId,
@@ -57,8 +57,7 @@ pub struct Dialog {
     width: gpui::Pixels,
     review_height: Option<gpui::Pixels>,
     body: Vec<AnyElement>,
-    destructive: Vec<super::Button>,
-    actions: Vec<super::Button>,
+    choices: super::outcome::Choices<super::Button>,
     on_escape: Option<super::OnAct>,
     on_save: Option<super::OnAct>,
     initial_focus: Option<FocusHandle>,
@@ -72,8 +71,7 @@ impl Dialog {
             width: FORM_WIDTH,
             review_height: None,
             body: Vec::new(),
-            destructive: Vec::new(),
-            actions: Vec::new(),
+            choices: super::outcome::Choices::new(),
             on_escape: None,
             on_save: None,
             initial_focus: None,
@@ -84,7 +82,8 @@ impl Dialog {
     /// opened by a page or by the shell. Only the last (topmost) one owns it.
     pub fn present(self, window: &Window, cx: &mut App) -> AnyElement {
         super::layer::of(window, cx).primary = self
-            .actions
+            .choices
+            .safe
             .iter()
             .rev()
             .find(|action| action.is_primary())
@@ -107,18 +106,9 @@ impl Dialog {
         self
     }
 
-    /// The action that loses data, last with a separate gap.
-    pub fn destructive(mut self, action: super::Button) -> Self {
-        self.destructive.push(action);
-        self
-    }
-
-    /// An action in reading order, safe action first and then the commit.
+    /// A destructive button always follows the safe actions and the commit.
     pub fn action(mut self, action: super::Button) -> Self {
-        if action.is_destructive() {
-            return self.destructive(action);
-        }
-        self.actions.push(action);
+        self.choices.push(action, std::convert::identity);
         self
     }
 
@@ -173,9 +163,10 @@ impl Dialog {
         let focus = keyboard.read(cx).focus.clone();
         let safe = keyboard.read(cx).safe.clone();
         // Give the keyboard to the first safe action.
-        let safe_at = self.actions.iter().position(|action| !action.is_primary());
-        let actions: Vec<super::Button> = self
-            .actions
+        let mut choices = self.choices;
+        let safe_at = choices.safe.iter().position(|action| !action.is_primary());
+        choices.safe = choices
+            .safe
             .into_iter()
             .enumerate()
             .map(|(at, action)| {
@@ -210,7 +201,8 @@ impl Dialog {
                 .clone()
                 .unwrap_or_else(|| std::rc::Rc::new(|_: &mut Window, _: &mut App| {})),
         );
-        let line = super::outcome::choices(actions, self.destructive)
+        let line = choices
+            .row()
             .flex_none()
             .pt(S)
             .when(self.review_height.is_none(), |line| line.justify_end());

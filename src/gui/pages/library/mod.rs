@@ -172,9 +172,12 @@ pub(crate) fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> f
 }
 
 const SECTIONS_WIDTH: f32 = 900.;
-// At 960 with Lookup open the source editor alone gets 444 px.
-// Showing the list beside it at 1200 must not shrink that editor.
-const READER_MIN: f32 = 448.;
+// Keep the width the editor has on its own beside Lookup in the smallest
+// window. Only a visible list needs a splitter gutter beside the editor.
+const READER_MIN: f32 = crate::gui::WINDOW_MIN_SIZE.0
+    - crate::design::RAIL_WIDTH
+    - crate::design::PANEL_MIN_WIDTH
+    - crate::design::M * 2.;
 
 /// Keep the two readers side by side. Give the Library room for its
 /// sections when Lookup can keep at least its minimum width.
@@ -211,14 +214,15 @@ pub(crate) fn render(
         let draft = root.app.encounters.draft_name()?;
         Some(
             kit::Message::new(kit::Tone::Success, format!("Added “{name}” to “{draft}”.")).action(
-                kit::Button::quiet("library-open-draft", "Open draft")
-                    .line_start()
-                    .on_click(kit::clicked(cx, move |root| {
+                kit::Button::quiet("library-open-draft", "Open draft").on_click(kit::clicked(
+                    cx,
+                    move |root| {
                         if root.app.encounters.editor_key() == Some(key) {
                             root.app.page = Page::Encounters;
                             root.app.encounters.refocus_draft();
                         }
-                    })),
+                    },
+                )),
             ),
         )
     });
@@ -370,7 +374,7 @@ fn body(
     }
     let compact = width < SECTIONS_WIDTH || root.app.library.disk_changed();
     let lane = theme::SCROLL_BAR_WIDTH;
-    let sections_width = f32::from(px(166.0) + lane + theme::S);
+    let sections_width = f32::from(px(166.0) + lane + kit::ListDetail::LIST_GUTTER);
     // The list takes a share of the room the sections column leaves (`entries_column`).
     let rest = if compact {
         width
@@ -380,13 +384,14 @@ fn body(
     // A narrow comparison still needs a usable entry beside the two lists.
     // Do not write these temporary limits back to the DM's saved splitters.
     let list_min = 220.;
+    let gutter = f32::from(kit::ListDetail::DETAIL_GUTTER);
     let reader_min = if root.side_width(window, cx).is_some() {
-        READER_MIN + f32::from(theme::L)
+        READER_MIN + gutter
     } else {
         260.
     }
     .min(rest - list_min);
-    let two_columns = reader::measure() + theme::L;
+    let two_columns = reader::measure() + kit::ListDetail::DETAIL_GUTTER;
     let list_limit = (rest - f32::from(two_columns)).clamp(420., 560.);
     let list_width = (rest * 0.38)
         .clamp(list_min, list_limit)
@@ -394,60 +399,57 @@ fn body(
     let sections_max = if compact {
         0.
     } else {
-        (width - list_width - reader_min)
-            .clamp(sections_width, f32::from(px(280.) + lane + theme::S))
+        (width - list_width - reader_min).clamp(
+            sections_width,
+            f32::from(px(280.) + lane + kit::ListDetail::LIST_GUTTER),
+        )
     };
     let list_max = (width - sections_max - reader_min).clamp(list_min, 560.);
     let list = {
+        // The list and the editor can share only the room outside the gutter.
         let app = &mut root.app;
         app.library
-            .list_view(&app.campaigns, index.as_deref(), compact, rest)
+            .list_view(&app.campaigns, index.as_deref(), compact, rest - gutter)
     };
     let Some(list) = list else {
         return div().into_any_element();
     };
-    // The reader's room: what the columns before it leave.
-    let reader_width = rest - if list.list_hidden { 0.0 } else { list_width } - f32::from(theme::L);
-    let reader = reader::pane(root, index, reader_width, window, cx);
-    let sections = (!compact).then(|| list::sections_column(root, &list, window, cx));
-    let entries =
-        (!list.list_hidden).then(|| list::entries_column(root, &list, index, compact, window, cx));
-    let reader = div()
-        .size_full()
-        .pl(if root.app.library.disk_changed() {
-            px(0.0)
-        } else {
-            theme::L
-        })
-        .child(reader);
-    let layout = match (&sections, &entries) {
-        (Some(_), Some(_)) => "library-columns-3",
-        (None, Some(_)) => "library-columns-list",
-        (Some(_), None) => "library-columns-sections",
-        (None, None) => "library-columns-1",
+    let sections = (!compact).then(|| {
+        let size = kit::ListSize::new(
+            kit::edge::CATEGORIES,
+            px(sections_width),
+            px(150.0) + lane + kit::ListDetail::LIST_GUTTER..px(sections_max),
+        );
+        (size, list::sections_column(root, &list, window, cx))
+    });
+    let entries = (!list.list_hidden).then(|| {
+        let size = kit::ListSize::new(
+            kit::edge::ENTRIES,
+            px(list_width),
+            px(list_min)..px(list_max),
+        );
+        (
+            size,
+            list::entries_column(root, &list, index, compact, window, cx),
+        )
+    });
+    let columns = match (sections, entries) {
+        (Some((first, sections)), Some((second, entries))) => {
+            kit::ListDetail::new("library-columns-3", first, sections).list(second, entries)
+        }
+        (None, Some((size, entries))) => {
+            kit::ListDetail::new("library-columns-list", size, entries)
+        }
+        (Some((size, sections)), None) => {
+            kit::ListDetail::new("library-columns-sections", size, sections)
+        }
+        (None, None) => return reader::pane(root, index, width, window, cx),
     };
-    let mut columns = kit::Columns::new(layout);
-    if let Some(sections) = sections {
-        columns = columns
-            .column(
-                px(166.0) + lane + theme::S,
-                px(150.0) + lane + theme::S..px(sections_max),
-                div().size_full().pr(theme::S).child(sections),
-            )
-            .saved(kit::edge::CATEGORIES);
-    }
-    if let Some(entries) = entries {
-        columns = columns
-            .column(
-                px(list_width),
-                px(list_min)..px(list_max),
-                div().size_full().px(theme::S).child(entries),
-            )
-            .saved(kit::edge::ENTRIES);
-    }
+    let room = columns.detail_width(px(width), cx);
+    let reader = reader::pane(root, index, f32::from(room), window, cx);
     // The splitter group always has the full page width. Constrain only the
     // reader so opening a wide table cannot resize the other two columns.
-    columns.rest(reader).into_any_element()
+    columns.detail(reader).into_any_element()
 }
 
 /// A handler with no event (a field's Enter, a dialog's Escape) that acts on the root.

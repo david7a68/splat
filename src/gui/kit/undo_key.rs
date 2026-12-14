@@ -497,9 +497,13 @@ impl Undo {
     }
 }
 
-impl super::outcome::MessageAction for Undo {
-    /// Its button's hang (a `line_start` Undo's), so a message beside it keeps `L` to its
-    /// words.
+impl super::outcome::Placement for Undo {
+    fn at_text_edge(mut self) -> Self {
+        self.button = self.button.at_text_edge();
+        self
+    }
+
+    /// Leave the same gap beside a message as for the button alone.
     fn hang(&self) -> gpui::Pixels {
         self.button.hang()
     }

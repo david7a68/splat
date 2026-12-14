@@ -208,15 +208,10 @@ pub(crate) fn render(
                 });
                 let menu_id =
                     ElementId::Name(format!("tracker-history-{}-menu", row.entry.id).into());
-                let mut menu = kit::MenuButton::new(
+                let mut menu = kit::MenuButton::more(
                     menu_id.clone(),
-                    kit::Button::quiet(
-                        ElementId::Name(format!("tracker-history-{}-more", row.entry.id).into()),
-                        "",
-                    )
-                    .icon(crate::gui::icons::EXPAND)
-                    .name(format!("More actions for {}", row.words))
-                    .density(Density::Read),
+                    ElementId::Name(format!("tracker-history-{}-more", row.entry.id).into()),
+                    &row.words,
                 );
                 if kit::menu::is_open(&menu_id, window, cx) {
                     let cache = &mut root.pages.trackers.history_menu;

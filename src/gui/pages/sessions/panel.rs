@@ -96,7 +96,7 @@ pub(super) fn render(
         .children(text.as_ref().map(|_| {
             super::session::note_tools(root, super::NoteView::Panel, window, cx).pt(theme::XS)
         }))
-        .children(footer::section(footer))
+        .children(kit::panes::message_footer("notes-panel", footer))
         .into_any_element();
     (panel, text)
 }

@@ -2,6 +2,8 @@
 //! words; phrases and facts have one owner. The scan reads every Rust file of the app and the
 //! logic crates, the GPUI pages (`src/gui/`) too. The allowlist can only shrink: a count above
 //! it fails, and a count below it asks you to lower it.
+mod kit;
+
 use std::{collections::BTreeMap, fs};
 
 const ALLOWLIST: &str = include_str!("lint_allowlist.txt");
@@ -1709,6 +1711,7 @@ fn scan(key: &str, text: &str, counts: &mut BTreeMap<String, usize>) {
         message_rules(key, text, &file, last_line),
         format_rules(key, &file, last_line),
         list_row_rules(key, &file, last_line),
+        kit::rules(key, &file, last_line),
         allow_rules(&file, last_line),
         raw_write_rules(&file, last_line),
         raw_io_error_rules(&file, last_line),
@@ -1746,6 +1749,17 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
         let limit = allowed.get(key).copied().unwrap_or(0);
         if *count > limit {
             let fix = match key.rsplit_once(' ').map_or("", |(_, rule)| rule) {
+                "page-widget" => "Build page controls from gui::kit and put new widgets in the kit",
+                "more-menu" => {
+                    "Use MenuButton::more or IconButton::more for a row and IconButton::overflow for a named group"
+                }
+                "page-header" => {
+                    "Use kit::page_header or kit::title::page_header_for for the title, actions and rule"
+                }
+                "empty-state" => "Use kit::empty_state or kit::empty::beside_form for an open form",
+                "button-row" => {
+                    "Use kit::button::line or kit::button::form_actions so wrapped actions align and keep their spacing"
+                }
                 "straight-apostrophe" => "Use ’ in UI words",
                 "tile-prose" => "Use kit::TileProse or the pinned reader for DM screen prose",
                 "reason-end-mark" => "End a blocked reason with `.`, `?` or `!`",
@@ -1984,6 +1998,52 @@ fn the_message_rules_find_what_they_should() {
 
 #[test]
 fn the_lint_finds_what_it_should() {
+    let page = "src/gui/pages/library/mod.rs";
+    let rules = |path, source| kit::rules(path, &syntax(source), source.lines().count());
+    for (rule, source) in [
+        (
+            "page-widget",
+            "use gpui_component::button::Button as Other;",
+        ),
+        ("page-widget", "fn page() { gpui_base::h_flex(); }"),
+        ("more-menu", "use crate::gui::icons::{EXPAND as CUSTOM};"),
+        (
+            "more-menu",
+            r#"fn page() { format!("More actions for {row}"); }"#,
+        ),
+        (
+            "page-header",
+            "fn page() { kit::rule().mt(theme::LINE_GAP); }",
+        ),
+        (
+            "empty-state",
+            r#"fn page() { kit::text(Type::Title, c.text, format!("No entries in {name} yet")); }"#,
+        ),
+        (
+            "empty-state",
+            r#"fn page() { kit::empty_state(icon, title, "", Some(link)); }"#,
+        ),
+        (
+            "button-row",
+            r#"fn page() { kit::wrapping_row().gap(S).child(kit::Button::quiet(id, "Back").fit()).child(Button::primary(save, "Save")); }"#,
+        ),
+    ] {
+        assert_eq!(rules(page, source), [rule], "kit owner for {source}");
+    }
+    assert!(rules("src/gui/kit/menu.rs", "fn more(){ icon(icons::EXPAND); }").is_empty());
+    assert!(
+        rules(
+            page,
+            r#"fn page() {
+        kit::button::line(actions);
+        kit::wrapping_row().child(kit::Button::primary(id, "Add")).child(status);
+        kit::rule().mt(S);
+        kit::MenuButton::more(menu, id, title);
+    }"#
+        )
+        .is_empty()
+    );
+
     for raw in [
         "div().bg(rgb(0x1B1815))",
         "div().text_color(gpui::rgba(0x0000_0080))",

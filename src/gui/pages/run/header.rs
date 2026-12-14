@@ -390,18 +390,14 @@ pub(super) fn path(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let back = kit::Button::quiet("run-view-encounters", "View encounters")
-        .line_start()
         .density(Density::Scan)
         .hint("View encounters and keep this fight open")
         .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
             root.show_page(crate::Page::Encounters, cx);
         }));
-    kit::h_flex()
+    kit::button::inset_toolbar(back)
         .flex_none()
-        .pl(back.hang())
-        .gap(theme::S)
         .flex_wrap()
-        .child(back)
         .child(
             div()
                 .id("run-encounter")
@@ -499,13 +495,15 @@ pub(super) fn live(
         .child(round)
         .child(next);
     let sync = super::footer::sync_party(run, cx);
-    let actions = kit::h_flex()
-        .gap(theme::XS)
-        .flex_wrap()
-        .child(super::footer::close_button(run, cx))
-        .child(super::footer::end_fight(cx))
-        .child(add)
-        .children(sync);
+    let actions = kit::button::line(
+        [
+            super::footer::close_button(run, cx),
+            super::footer::end_fight(cx),
+            add,
+        ]
+        .into_iter()
+        .chain(sync),
+    );
     // Keep the roster and Undo in place when a reminder or a sync notice arrives.
     kit::v_flex()
         .flex_none()

@@ -1,6 +1,6 @@
 //! Where a raised layer opens: under its trigger, or
 //! above it when it does not fit below and there is more room above, `XS` from the trigger, and
-//! always inside the room that owns the trigger: a pane's body above its footer and clear of its
+//! always inside the room that owns the trigger: a pane's body above its pinned footer and clear of its
 //! scroll bar's lane (`kit::Pane`), a side column (`kit::EdgeColumn`: the rail, Lookup, the notes
 //! panel), else the window one `S` inside its edges. A layer taller than its room scrolls; one
 //! wider than its room is as wide as the room. While the trigger is scrolled out of its room, the
@@ -74,12 +74,62 @@ pub(super) fn get<'a>(window: &Window, cx: &'a App) -> Option<&'a Layers> {
     cx.try_global::<Windows>()?.0.get(&window.window_handle())
 }
 
+/// A header can open a menu over its scrolling column. Reserve the bar even
+/// when the trigger sits outside the scroll view. Its frame may have an inset.
+pub fn scroll_room(column: impl IntoElement, inset: Pixels) -> Div {
+    gpui::div()
+        .relative()
+        .size_full()
+        .child(scroll_room_start(inset))
+        .child(column)
+        .child(room_end())
+}
+
+/// For a column with its own layout, end the room after the last trigger.
+pub fn scroll_room_start(inset: Pixels) -> impl IntoElement {
+    room_start(inset + crate::gui::theme::SCROLL_BAR_WIDTH)
+}
+
+/// A header that spans several columns can move a menu button between them.
+/// Use the column under the button after wrapping, clear of the gutters.
+pub fn column_menu<const N: usize>(
+    menu: super::MenuButton,
+    columns: [std::ops::Range<Pixels>; N],
+) -> Div {
+    gpui::div()
+        .relative()
+        .child(super::on_prepaint(move |trigger, window, _| {
+            ROOMS.with(|rooms| {
+                let mut rooms = rooms.borrow_mut();
+                let mut room = rooms.last().copied().unwrap_or_else(|| window_room(window));
+                let x = trigger.center().x - room.left();
+                if let Some(column) = columns
+                    .into_iter()
+                    .filter(|column| !column.is_empty())
+                    .min_by_key(|column| (x - x.clamp(column.start, column.end)).abs())
+                {
+                    room.origin.x += column.start;
+                    room.size.width = column.end - column.start;
+                }
+                rooms.push(room);
+            });
+        }))
+        .child(menu)
+        .child(room_end())
+}
+
 /// Starts an owner's room: an invisible first child as large as the owner (which must be
 /// `relative`), less `right` at its right edge (a scroll bar's lane).
 pub fn room_start(right: Pixels) -> impl IntoElement {
+    body_room_start(right, px(0.))
+}
+
+/// Include the spare height a short form lends to results.
+pub(super) fn body_room_start(right: Pixels, below: Pixels) -> impl IntoElement {
     super::on_prepaint(move |bounds, _, _| {
         let mut room = bounds;
         room.size.width = (room.size.width - right).max(px(0.0));
+        room.size.height += below;
         ROOMS.with(|rooms| rooms.borrow_mut().push(room));
     })
 }

@@ -84,6 +84,12 @@ struct Line {
 }
 
 impl KeyList {
+    /// A menu in a list or its header can use the whole column's height.
+    /// The scroll bar sits inside the list's focus border, even without focus.
+    pub fn menu_room(column: impl IntoElement) -> Div {
+        super::layer::scroll_room(column, FOCUS_WIDTH)
+    }
+
     /// A full set of rows needs room for the list's focus ring on both edges.
     pub fn height_for_rows(height: Pixels, rows: usize) -> Pixels {
         height * rows as f32 + FOCUS_WIDTH * 2.0
@@ -1248,21 +1254,17 @@ impl<V: 'static> Keys<V> {
                             let menu = gesture(id, RowGesture::Menu);
                             let menu_id = menu_id(&list_id, id);
                             let expanded = super::menu::is_open(&menu_id, window, cx);
-                            let button = super::IconButton::new(
-                                ElementId::NamedChild(
-                                    std::sync::Arc::new(menu_id),
-                                    "actions".into(),
-                                ),
-                                crate::gui::icons::EXPAND,
-                                if active == Some(at) {
-                                    "More actions for the selected row"
-                                } else {
-                                    "More row actions"
-                                },
-                            )
+                            let button = ElementId::NamedChild(
+                                std::sync::Arc::new(menu_id.clone()),
+                                "actions".into(),
+                            );
+                            let button = if active == Some(at) {
+                                super::IconButton::more(button, "the selected row")
+                            } else {
+                                super::IconButton::overflow(button, "More row actions")
+                            }
                             .listed(keys.listed())
-                            .expanded(expanded)
-                            .hint("More actions (Shift+F10)")
+                            .row_menu(&menu_id, window, cx)
                             .on_click(move |_, window, cx| {
                                 menu(window, cx);
                                 cx.stop_propagation();

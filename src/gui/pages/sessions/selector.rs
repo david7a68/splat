@@ -3,6 +3,8 @@ use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::Panel;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
 
+pub(super) const MENU: &str = "left-panel-menu";
+
 fn label(panel: Panel) -> &'static str {
     match panel {
         Panel::Compare => "Compare",
@@ -33,7 +35,7 @@ pub(super) fn render(
     let recordings = root.app.sessions.gv_recording_count();
     let entity = cx.weak_entity();
     let menu = kit::MenuButton::new(
-        "left-panel-menu",
+        MENU,
         kit::Button::quiet("left-panel-view", label(selected))
             .density(theme::Density::Read)
             .name("Left panel view")

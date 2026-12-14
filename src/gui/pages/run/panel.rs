@@ -310,18 +310,10 @@ pub(super) fn render(
                     .into_any_element()
             }
         }))
-        .when(!footer.is_empty(), |panel| {
-            panel.child(
-                kit::v_flex()
-                    .flex_none()
-                    .gap(theme::S)
-                    .pt(theme::S)
-                    .pb(theme::S)
-                    .border_t(theme::HAIRLINE_WIDTH)
-                    .border_color(c.hairline)
-                    .children(footer),
-            )
-        })
+        .children(kit::panes::message_footer(
+            ElementId::Name(body_id(run, panel, index).into()),
+            footer,
+        ))
         .when(live && panel != Panel::Groups, |panel| {
             panel.child(super::dock::dice(run, cx))
         })
@@ -448,7 +440,7 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
                     c.text,
                     view::death_save_words(successes, failures),
                 )))
-                .child(
+                .child(kit::button::inline_line([
                     kit::Button::quiet("run-death-success", "+ Success")
                         .name("Add a death save success")
                         .density(Density::Read)
@@ -457,8 +449,6 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
                             cx,
                             Command::DeathSaves(index, successes + 1, failures),
                         )),
-                )
-                .child(
                     kit::Button::quiet("run-death-failure", "+ Failure")
                         .name("Add a death save failure")
                         .density(Density::Read)
@@ -467,8 +457,6 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
                             cx,
                             Command::DeathSaves(index, successes, failures + 1),
                         )),
-                )
-                .child(
                     kit::Button::quiet("run-death-roll", "Roll")
                         .icon(icons::DICE)
                         .name("Roll a death save")
@@ -488,7 +476,7 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
                                 inspired: false,
                             });
                         })),
-                ),
+                ])),
         )
         .child(kit::help(
             "Roll records the die only. Mark the result yourself. Use Correct to change a count.",
@@ -1055,11 +1043,10 @@ pub(super) fn compact_actions(
         .flex_none();
     if death_saves {
         let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
-            .line_start()
             .density(Density::Read)
             .on_click(on_run(cx, |run| run.page.close_lookup = true));
-        room -= saves.width(window) - saves.hang() + theme::XS;
-        line = line.child(saves);
+        room -= saves.leading_width(window) + theme::XS;
+        line = line.child(kit::button::toolbar(saves));
     }
     // Keep the longest prefix of whole buttons that leaves room for the menu, if needed.
     let width = |label: &str| super::measure::button_width(window, label, true, None).ceil();
@@ -1862,9 +1849,8 @@ pub(super) fn reading_column(
 pub(super) fn log(page: &super::State, run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
     let button = page
         .copy_button(run, super::CopyOf::Log(run.state().log.len()), cx)
-        .line_start()
         .hint("Copy the whole Log as text, oldest first.");
-    let copy = kit::h_flex().pl(button.hang()).child(button);
+    let copy = kit::button::inset_toolbar(button);
     log_lines(run, run.state().log.len(), Some(copy.into_any_element()))
 }
 
@@ -1905,17 +1891,17 @@ pub(super) fn prep(
         kit::v_flex()
             .when(!prep.is_empty(), |column| column.pl(theme::S))
             .items_start()
-            .child(
-                kit::Button::quiet("run-edit-encounter", "Open in Encounters")
-                    .hint("Edit the encounter. Press Alt+Left to return to the fight.")
-                    .line_start()
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.ctx.set(crate::requests::EDIT_RUN_ENCOUNTER, id);
-                        if let Some(run) = root.app.encounters.run_mut() {
-                            run.prep_refusal = None;
-                        }
-                    })),
+            .child(kit::button::line([kit::Button::quiet(
+                "run-edit-encounter",
+                "Open in Encounters",
             )
+            .hint("Edit the encounter. Press Alt+Left to return to the fight.")
+            .on_click(kit::clicked(cx, move |root| {
+                root.ctx.set(crate::requests::EDIT_RUN_ENCOUNTER, id);
+                if let Some(run) = root.app.encounters.run_mut() {
+                    run.prep_refusal = None;
+                }
+            }))]))
             .children(
                 run.prep_refusal
                     .as_ref()
@@ -2591,18 +2577,14 @@ fn creature_form(
                 .search()
                 .placeholder("Find or name a creature…")
                 .name("Find or name a creature")
-                .trailing(
-                    div()
-                        .w(Density::Read.control())
-                        .children(typed_any.then(|| {
-                            kit::IconButton::new(
-                                "run-creature-clear",
-                                icons::CLOSE,
-                                "Clear the creature search",
-                            )
-                            .on_click(on_run(cx, |run| run.ad_hoc.change_creature()))
-                        })),
-                )
+                .trailing(div().w(kit::IconButton::SIZE).children(typed_any.then(|| {
+                    kit::IconButton::new(
+                        "run-creature-clear",
+                        icons::CLOSE,
+                        "Clear the creature search",
+                    )
+                    .on_click(on_run(cx, |run| run.ad_hoc.change_creature()))
+                })))
                 .focus(focus == Some(ArrivalFocus::Search))
                 .on_escape(escape_arrival(cx, |run| {
                     if run.ad_hoc.query.is_empty() {

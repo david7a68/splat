@@ -3,23 +3,28 @@
 //! - `Pane`: one task's column: an optional header that stays, a body that scrolls (with the bar's
 //!   lane kept), and an optional footer under the scroll for the pane's results, reasons and
 //!   notices (`kit::Message`s), so a message never moves the form the DM works in.
-//! - `Columns`: panes side by side with a drag handle (splitter) between them. Each fixed column
-//!   has a default width and a range; the last column takes the rest. The widths live in
-//!   gpui-component's `ResizableState`, kept under the columns' id. A column `saved` under its
-//!   id keeps the DM's width after a restart (`kit::edge::ColumnWidths`, `ui_state`). Each
+//! - `ListDetail`: one or more lists beside their detail with a splitter between each pair.
+//!   The detail fills the room the lists leave. Every list names its saved width when it is
+//!   added, so the splitter always has a name and keeps the DM's width after a restart. Each
 //!   splitter is a tab stop too: with the keyboard on it, it shows the focus colour, Left and Right
 //!   move it by `L`, and Home gives the column back its default width; so does a double-click on
 //!   it (`reset_column`).
 //!
-//! Keep targets clear of a splitter: a pane's content has `M` padding at its sides.
+//! - `FormLayout`: settings that stack in reading order or share the available width.
+mod forms;
+mod results;
+#[cfg(test)]
+mod tests;
 use crate::gui::kit::v_flex;
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, L, M, S, SPLITTER_WIDTH, colors};
+pub use forms::FormLayout;
 use gpui::{
     AnyElement, App, DispatchPhase, ElementId, Entity, FocusHandle, IntoElement, MouseDownEvent,
     ParentElement, Pixels, RenderOnce, Role, ScrollHandle, SharedString, Styled, Window, canvas,
     div, prelude::*, px,
 };
 use gpui_component::{ResizableState, h_resizable, resizable_panel};
+pub use results::{footer_width, message_footer};
 use std::ops::Range;
 
 /// A nested editor or list owns its own scroll. A kit column either keeps
@@ -39,6 +44,7 @@ pub struct Pane {
     id: ElementId,
     header: Option<AnyElement>,
     body: Vec<AnyElement>,
+    review: Option<super::QuietSection>,
     footer: Vec<AnyElement>,
     scroll: BodyScroll,
     padded: bool,
@@ -55,6 +61,7 @@ impl Pane {
             id: id.into(),
             header: None,
             body: Vec::new(),
+            review: None,
             footer: Vec::new(),
             scroll: BodyScroll::default(),
             padded: true,
@@ -63,10 +70,30 @@ impl Pane {
         }
     }
 
+    /// A form in the room its page has already inset. One scope owns the controls
+    /// and the results. A long form scrolls between its fixed header and footer.
+    pub fn form(id: impl Into<ElementId>, scope: &super::UndoScope) -> Self {
+        Self::new(id).flush().scope(scope)
+    }
+
+    /// The editor owns its scroll. Its heading and actions stay above it, and
+    /// its messages take space only from the body. Keep one Undo scope for all three.
+    pub fn editor(
+        id: impl Into<ElementId>,
+        scope: &super::UndoScope,
+        header: impl IntoElement,
+        body: impl IntoElement,
+    ) -> Self {
+        Self::form(id, scope)
+            .fixed()
+            .header(header)
+            .child(div().flex_1().min_h_0().child(body))
+    }
+
     /// The pane is the focus surface of `scope` (`kit::undo_key`): with the keyboard on a
     /// control in it, or after a press on its blank room, Ctrl+Z presses the newest Undo of that
     /// scope, its own footer's or one drawn elsewhere for it.
-    pub fn scope(mut self, scope: &super::UndoScope) -> Self {
+    fn scope(mut self, scope: &super::UndoScope) -> Self {
         self.scope = Some(scope.clone());
         self
     }
@@ -113,9 +140,28 @@ impl Pane {
         self
     }
 
+    /// An open repair section includes the consequence under each choice.
+    /// It folds away to give the room back to the reader or editor.
+    pub fn review(mut self, section: super::QuietSection) -> Self {
+        self.review = Some(section);
+        self
+    }
+
+    /// A complete set of results (`kit::messages::lines`) in reading order.
+    pub fn messages(mut self, messages: Vec<AnyElement>) -> Self {
+        self.footer.extend(messages);
+        self
+    }
+
     /// A body that does not scroll (it fills the pane and scrolls inside itself).
     pub fn fixed(mut self) -> Self {
         self.scroll = BodyScroll::Fixed;
+        self
+    }
+
+    /// A standalone form outside a page's own gutters.
+    pub fn padded(mut self) -> Self {
+        self.padded = true;
         self
     }
 
@@ -139,24 +185,47 @@ impl RenderOnce for Pane {
             std::sync::Arc::new(self.id.clone()),
             SharedString::new_static("body"),
         );
-        // The room a menu in the body keeps inside: the body above the footer, clear of the
-        // scroll bar's lane (`kit::layer`).
+        let mut lines = self.footer;
+        let share = if let Some(section) = self.review {
+            lines.insert(0, section.into_any_element());
+            0.5
+        } else {
+            results::SHARE
+        };
         let lane = if matches!(self.scroll, BodyScroll::Fixed) {
             gpui::px(0.0)
         } else {
             crate::gui::theme::SCROLL_BAR_WIDTH
         };
-        let rule = match &self.scroll {
-            BodyScroll::Ruled(handle) if self.footer.is_empty() => {
-                Some(super::scroll::foot_rule(handle))
-            }
-            _ => None,
+        let fit = !lines.is_empty() && !matches!(self.scroll, BodyScroll::Fixed);
+        let handle = match &self.scroll {
+            BodyScroll::Fixed => None,
+            BodyScroll::Column => Some(super::scroll::offset(&body_id, window, cx)),
+            BodyScroll::Tracked(handle) | BodyScroll::Ruled(handle) => Some(handle.clone()),
         };
-        let body = match self.scroll {
-            BodyScroll::Fixed => body.size_full().into_any_element(),
-            BodyScroll::Column => super::scroll::scroll_column(body_id, body).into_any_element(),
-            BodyScroll::Tracked(handle) | BodyScroll::Ruled(handle) => {
-                super::scroll::reading(body_id, &handle, body, true, window, cx).into_any_element()
+        let rule = handle
+            .as_ref()
+            .filter(|_| fit || matches!(self.scroll, BodyScroll::Ruled(_)))
+            .map(super::scroll::foot_rule);
+        let room = handle
+            .as_ref()
+            .filter(|_| fit)
+            .map(|handle| results::Room::new(&self.id, handle, window, cx));
+        let below = room
+            .as_ref()
+            .map(results::Room::below_form)
+            .unwrap_or_default();
+        let body = match &handle {
+            None => body.size_full().into_any_element(),
+            Some(handle) if matches!(self.scroll, BodyScroll::Column) => {
+                if fit {
+                    super::scroll::fitting_column_with(body_id, handle, body).into_any_element()
+                } else {
+                    super::scroll::scroll_column_with(body_id, handle, body).into_any_element()
+                }
+            }
+            Some(handle) => {
+                super::scroll::reading(body_id, handle, body, !fit, window, cx).into_any_element()
             }
         };
         let (find, bar, reader) = match self.find {
@@ -184,6 +253,7 @@ impl RenderOnce for Pane {
         };
         pane.flex()
             .flex_col()
+            .relative()
             .size_full()
             .min_h_0()
             .when(self.padded, |pane| pane.px(M))
@@ -199,91 +269,176 @@ impl RenderOnce for Pane {
             .child(
                 div()
                     .relative()
-                    .flex_1()
+                    .when(fit, |frame| frame.flex().flex_col().flex_shrink(1.))
+                    .when(!fit, |frame| frame.flex_1())
                     .min_h_0()
-                    .child(super::layer::room_start(lane))
+                    .child(super::layer::body_room_start(lane, below))
                     .child(body)
                     .children(rule)
                     .child(super::layer::room_end()),
             )
-            .when(!self.footer.is_empty(), |pane| {
-                pane.child(
-                    v_flex()
-                        .gap(S)
-                        .pt(S)
-                        .pb(S)
-                        .border_t(HAIRLINE_WIDTH)
-                        .border_color(colors().hairline)
-                        .children(self.footer),
-                )
-            })
+            .children(results::footer(self.id, lines, share, room.as_ref()))
+            .children(room.map(|room| room.watch(share)))
     }
 }
 
-/// One column of `Columns`.
-struct Column {
+/// A list's splitter and the width available to its contents always use the
+/// same saved width, including when a side panel temporarily limits the range.
+#[derive(Clone)]
+pub struct ListSize {
     key: Option<super::edge::ColumnId>,
-    width: Option<Pixels>,
-    range: Option<Range<Pixels>>,
-    content: AnyElement,
+    natural: Pixels,
+    range: Range<Pixels>,
 }
 
-/// Columns side by side with splitters (`design::PaneColumns`, `Column::left`).
-///
-/// ```ignore
-/// kit::Columns::new("library-columns")
-///     .column(px(320.0), px(240.0)..px(480.0), list_pane)
-///     .rest(reader_pane)
-/// ```
-#[derive(IntoElement)]
-pub struct Columns {
+impl ListSize {
+    pub fn new(key: super::edge::ColumnId, natural: Pixels, range: Range<Pixels>) -> Self {
+        Self {
+            key: Some(key),
+            natural,
+            range,
+        }
+    }
+
+    pub fn width(&self, cx: &App) -> Pixels {
+        self.key
+            .and_then(|key| super::edge::column_width(key.key, cx))
+            .map_or(self.natural, px)
+            .clamp(self.range.start, self.range.end)
+    }
+}
+
+/// A splitter group cannot be drawn until the detail has been supplied. Only
+/// the detail grows to fill the remaining space. Lists keep their scroll bars
+/// clear of the splitter and the detail has room for a quiet action at its edge.
+pub struct ListDetail {
     id: ElementId,
     columns: Vec<Column>,
 }
 
-impl Columns {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+impl ListDetail {
+    pub const LIST_GUTTER: Pixels = S;
+    pub const DETAIL_GUTTER: Pixels = L;
+
+    pub fn new(id: impl Into<ElementId>, size: ListSize, list: impl IntoElement) -> Self {
         Self {
             id: id.into(),
             columns: Vec::new(),
         }
+        .list(size, list)
     }
 
-    /// A column of a default width that the DM can drag within `range`.
-    pub fn column(
-        mut self,
-        width: Pixels,
+    /// Add the lists in reading order, for example categories, then entries.
+    pub fn list(mut self, size: ListSize, content: impl IntoElement) -> Self {
+        let list = div()
+            .size_full()
+            .pr(Self::LIST_GUTTER)
+            .when(!self.columns.is_empty(), |list| list.pl(Self::LIST_GUTTER))
+            .child(super::KeyList::menu_room(content));
+        self.columns.push(Column {
+            size: Some(size),
+            content: list.into_any_element(),
+        });
+        self
+    }
+
+    /// The gallery can exercise its splitter without changing campaign settings.
+    pub fn preview(
+        _sample: crate::gui::gallery::Sample,
+        id: impl Into<ElementId>,
+        natural: Pixels,
         range: Range<Pixels>,
-        content: impl IntoElement,
+        list: impl IntoElement,
     ) -> Self {
-        self.columns.push(Column {
-            key: None,
-            width: Some(width),
-            range: Some(range),
-            content: content.into_any_element(),
-        });
-        self
+        Self::new(
+            id,
+            ListSize {
+                key: None,
+                natural,
+                range,
+            },
+            list,
+        )
     }
 
-    /// Keep the last column's width, as the DM drags it, under `key` (the column id:
-    /// `library_sections`, `world_list_panel`, …), here and after a restart.
-    pub fn saved(mut self, key: super::edge::ColumnId) -> Self {
-        if let Some(column) = self.columns.last_mut() {
-            column.key = Some(key);
+    /// Width available to the detail, including the effect of saved splitters.
+    pub fn detail_width(&self, room: Pixels, cx: &App) -> Pixels {
+        self.columns
+            .iter()
+            .filter_map(|column| column.size.as_ref())
+            .fold(room - Self::DETAIL_GUTTER, |room, list| {
+                room - list.width(cx)
+            })
+    }
+
+    pub fn detail(self, content: impl IntoElement) -> impl IntoElement {
+        self.finish(Self::DETAIL_GUTTER, content)
+    }
+
+    /// An inset form already holds the first button's padding inside its scroll clip.
+    pub fn inset_detail(self, content: impl IntoElement) -> impl IntoElement {
+        self.finish(Self::DETAIL_GUTTER - S, content)
+    }
+
+    fn finish(mut self, gutter: Pixels, content: impl IntoElement) -> Columns {
+        let detail = div().size_full().pl(gutter).child(content);
+        self.columns.push(Column {
+            size: None,
+            content: detail.into_any_element(),
+        });
+        Columns {
+            id: self.id,
+            columns: self.columns,
         }
-        self
     }
 
-    /// The column that takes the room the others leave.
-    pub fn rest(mut self, content: impl IntoElement) -> Self {
-        self.columns.push(Column {
-            key: None,
-            width: None,
-            range: None,
-            content: content.into_any_element(),
-        });
-        self
+    /// A temporary context panel sits after the detail. It has the same
+    /// splitter clearance as a list and detail in the other direction.
+    pub fn with_aside(
+        id: impl Into<ElementId>,
+        detail: impl IntoElement,
+        natural: Pixels,
+        range: Range<Pixels>,
+        aside: impl IntoElement,
+    ) -> impl IntoElement {
+        Columns {
+            id: id.into(),
+            columns: vec![
+                Column {
+                    size: None,
+                    content: div()
+                        .size_full()
+                        .pr(Self::LIST_GUTTER)
+                        .child(detail)
+                        .into_any_element(),
+                },
+                Column {
+                    size: Some(ListSize {
+                        key: None,
+                        natural,
+                        range,
+                    }),
+                    content: div()
+                        .size_full()
+                        .pl(Self::DETAIL_GUTTER)
+                        .child(aside)
+                        .into_any_element(),
+                },
+            ],
+        }
     }
+}
+
+/// A missing size means this is the detail.
+struct Column {
+    size: Option<ListSize>,
+    content: AnyElement,
+}
+
+#[derive(IntoElement)]
+struct Columns {
+    id: ElementId,
+    columns: Vec<Column>,
 }
 
 impl RenderOnce for Columns {
@@ -298,18 +453,20 @@ impl RenderOnce for Columns {
         );
         // A width the DM gave back with Home (or dragged to the default) is forgotten, so the
         // column follows its default again.
-        let keys: Vec<Option<(&'static str, Option<Pixels>)>> = self
+        let keys: Vec<Option<(&'static str, Pixels)>> = self
             .columns
             .iter()
-            .map(|c| c.key.map(|key| (key.key, c.width)))
+            .map(|column| {
+                let size = column.size.as_ref()?;
+                Some((size.key?.key, size.natural))
+            })
             .collect();
         let save: SaveWidths = std::rc::Rc::new(move |state, cx| {
             let sizes = state.read(cx).sizes().clone();
             for (key, size) in keys.iter().zip(sizes) {
                 if let Some((key, default)) = key {
                     let width = f32::from(size).round();
-                    let kept =
-                        (default.map(|d| f32::from(d).round()) != Some(width)).then_some(width);
+                    let kept = (f32::from(*default).round() != width).then_some(width);
                     super::edge::set_column_width(key, kept, cx);
                 }
             }
@@ -329,19 +486,16 @@ impl RenderOnce for Columns {
                     return None;
                 }
                 let (left, right) = (&self.columns[at - 1], &self.columns[at]);
-                let (column, sign, fixed) = if left.width.is_some() {
-                    (at - 1, 1.0, left)
-                } else if right.width.is_some() {
-                    (at, -1.0, right)
-                } else {
-                    return None;
+                let (column, sign, fixed) = match left.size.as_ref() {
+                    Some(left) => (at - 1, 1.0, left),
+                    None => (at, -1.0, right.size.as_ref()?),
                 };
                 Some(Splitter {
                     column,
                     key: fixed.key.map(|column| column.key),
                     sign,
-                    default: fixed.width?,
-                    range: fixed.range.clone()?,
+                    default: fixed.natural,
+                    range: fixed.range.clone(),
                     name: format!(
                         "Resize {} column",
                         fixed.key.map_or("side panel", |column| column.words)
@@ -355,7 +509,7 @@ impl RenderOnce for Columns {
         let mut presses: Vec<(Band, FocusHandle, ElementId, Reset)> = Vec::new();
         for (at, (column, splitter)) in self.columns.into_iter().zip(splitters).enumerate() {
             // A saved column is a harness target by its key (`column world_list_panel`).
-            let content = match column.key {
+            let content = match column.size.as_ref().and_then(|size| size.key) {
                 Some(key) => super::target(
                     div().size_full().child(column.content),
                     format!("column {}", key.key),
@@ -392,19 +546,8 @@ impl RenderOnce for Columns {
                 None => content,
             };
             let mut panel = resizable_panel().child(content);
-            let saved = column
-                .key
-                .and_then(|key| super::edge::column_width(key.key, cx))
-                .map(gpui::px);
-            if let Some(width) = saved.or(column.width) {
-                let width = match &column.range {
-                    Some(range) => width.clamp(range.start, range.end),
-                    None => width,
-                };
-                panel = panel.size(width);
-            }
-            if let Some(range) = column.range {
-                panel = panel.size_range(range);
+            if let Some(size) = column.size {
+                panel = panel.size(size.width(cx)).size_range(size.range);
             }
             group = group.child(panel);
         }

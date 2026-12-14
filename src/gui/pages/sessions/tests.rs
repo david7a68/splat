@@ -1468,23 +1468,138 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             "the consent step leaves the draft in place"
         );
     }
+    fn check_consent(shell: &mut Shell) -> gpui::Pixels {
+        for choice in ["Not now", "Record active session", "Pause fight"] {
+            shell.expect_unclipped(choice);
+        }
+        shell.expect_no_target("Switch and record", "a fight is still running");
+        assert!(shell.has_text(|text| text.contains("table.mic")));
+        assert!(shell.has_text(|text| text.contains("Ferry")));
+        assert!(shell.has_text(|text| text.contains("Tower")));
+        let note = shell.expect_unclipped("Note text");
+        shell.expect_unclipped("Copy recording folder");
+        let consent = crate::gui::kit::probe::layout::menu_bounds().expect("recording consent");
+        let record = shell.bounds("Record this session");
+        assert!(
+            record.is_some_and(|button| {
+                consent.left() <= button.center().x && button.center().x <= consent.right()
+            }),
+            "the consent layer {consent:?} opens under Record {record:?}"
+        );
+        let editor = note_handle(shell);
+        let scroll = shell.inspect(|cx| editor.scroll(cx).bounds());
+        assert!(
+            consent.left() >= note.left()
+                && consent.right() <= scroll.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+            "the consent layer {consent:?} stays inside the draft and clear of its bar {scroll:?}"
+        );
+        note.size.height
+    }
+    fn check_recording(shell: &mut Shell, view: &str) {
+        if matches!(view, "compare" | "wider-panel" | "lookup") {
+            shell.expect_unclipped("Comparison session");
+        }
+        let check_number = |shell: &mut Shell| {
+            let title = shell.expect_unclipped("Session picker value");
+            let number = shell.in_window(|window, _| {
+                crate::gui::kit::measure::width(
+                    window,
+                    crate::gui::theme::Type::Title,
+                    "Session 2…",
+                )
+            });
+            assert!(
+                title.size.width >= number,
+                "keep the draft number in {view}"
+            );
+        };
+        check_number(shell);
+        shell.click("Record");
+        let size = shell.size();
+        let (w, h) = (f32::from(size.width), f32::from(size.height));
+        shell.capture(&format!("record-other-session__{view}__{w}x{h}"));
+        check_consent(shell);
+        let top = shell.expect_unclipped("Note text").top();
+        shell.click("Record active session");
+        assert_eq!(
+            shell.expect_unclipped("Note text").top(),
+            top,
+            "starting in {view}"
+        );
+        check_number(shell);
+        let more = "More actions for this session";
+        let button = shell.expect_unclipped(more);
+        shell.click(more);
+        shell.capture(&format!("record-other-session__{view}-live__{w}x{h}"));
+        let menu = crate::gui::kit::probe::layout::menu_bounds().expect("live session actions");
+        let editor = note_handle(shell);
+        let scroll = shell.inspect(|cx| editor.scroll(cx).bounds());
+        let bar = scroll.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
+        assert!(
+            menu.right() <= bar || menu.left() >= scroll.right(),
+            "in {view}, the session menu {menu:?} clears the draft scrollbar {scroll:?}"
+        );
+        if view == "default" {
+            assert!(
+                button.left() > scroll.right(),
+                "More is over the narrow strip"
+            );
+            assert_eq!(menu.right(), bar, "use the nearest edge of the draft");
+        } else {
+            assert!(
+                menu.left() <= button.center().x && button.center().x <= menu.right(),
+                "in {view}, the session menu {menu:?} opens under More {button:?}"
+            );
+        }
+        shell.press("escape");
+        shell.click("id:session-stop-recording");
+        assert_eq!(
+            shell.expect_unclipped("Note text").top(),
+            top,
+            "stopping in {view}"
+        );
+    }
     let views =
         crate::gui::harness::layout("record-other-session", Seed::Campaign, prepare, |shell| {
-            for choice in ["Not now", "Record active session", "Pause fight"] {
-                shell.expect_unclipped(choice);
-            }
-            shell.expect_no_target("Switch and record", "a fight is still running");
-            assert!(shell.has_text(|text| text.contains("table.mic")));
-            assert!(shell.has_text(|text| text.contains("Ferry")));
-            assert!(shell.has_text(|text| text.contains("Tower")));
-            let note = shell.expect_unclipped("Note text");
-            shell.expect_unclipped("Copy recording folder");
+            let height = check_consent(shell);
             let lines = shell
                 .visible_words()
                 .filter(|text| text.starts_with("Lantern line"))
                 .count();
             assert!(lines > 0);
-            (note.size.height, lines)
+            shell.click_through(&["Not now", "Left panel view", "Compare"]);
+            check_recording(shell, "compare");
+            if shell.size() == gpui::size(px(960.), px(640.)) {
+                shell.click_through(&["Hide left panel", "Hide the party"]);
+                shell.press("ctrl-k");
+                shell.expect_unclipped("Resize Lookup column");
+                check_recording(shell, "compact-lookup");
+            }
+            if shell.size().width == px(1200.) {
+                let split = shell.expect_unclipped("Resize sessions column").center();
+                shell.drag(split, gpui::point(split.x + px(220.), split.y));
+                assert!(shell.expect_unclipped("Resize sessions column").center().x > split.x);
+                check_recording(shell, "wider-panel");
+                shell.press("ctrl-k");
+                shell.expect_unclipped("Resize Lookup column");
+                check_recording(shell, "lookup");
+                shell.click_through(&["Close Lookup", "Hide left panel"]);
+                check_recording(shell, "default");
+                shell.click("Hide the party");
+                check_recording(shell, "default-hidden-party");
+                shell.click("Show party");
+                let edge = shell.expect_unclipped("Resize note column").center();
+                shell.drag(edge, gpui::point(edge.x - px(600.), edge.y));
+                assert!(
+                    shell.expect_unclipped("Note text").size.width
+                        <= crate::gui::theme::PANEL_MIN_WIDTH
+                );
+                check_recording(shell, "narrow-draft");
+                shell.click("Hide the party");
+                shell.expect_unclipped("Show party");
+                check_recording(shell, "hidden-party");
+            }
+            (height, lines)
         });
     assert!(views.minimum.0 < views.narrow.0 && views.compact.0 < views.desktop.0);
     assert!(views.desktop.0 < views.tall.0 && views.tall.0 <= views.full_4k.0);
@@ -7891,6 +8006,15 @@ fn plan_add_menu_layout() {
             );
             shell.press("escape");
             assert_eq!(shell.expect_unclipped("Note text"), note);
+            // The Add strip and an object row use the same square, even next to a wide editor.
+            let side = crate::gui::theme::Density::Read.control();
+            for trigger in ["More to add", "More actions for Bridge Ambush"] {
+                assert_eq!(
+                    shell.expect_unclipped(trigger).size,
+                    gpui::size(side, side),
+                    "overflow trigger {trigger} at {dims}"
+                );
+            }
             shell.click("Rest");
             shell.expect_unclipped("Plan short rest");
             shell.expect_unclipped("Rest party (long, full HP)");
@@ -12426,6 +12550,16 @@ fn resize_notebook(shell: &mut Shell, width: f32) {
 
 #[test]
 fn notebook_navigation() {
+    fn expect_left_picker(shell: &mut Shell) {
+        let picker = crate::gui::kit::probe::layout::menu_bounds().expect("session choices");
+        let split = shell.expect_unclipped("Resize sessions column");
+        let edge = split.center().x - crate::gui::theme::S - crate::gui::theme::SCROLL_BAR_WIDTH;
+        assert!(
+            picker.right() <= edge,
+            "the picker {picker:?} stays clear of the reader’s scroll bar before {split:?}"
+        );
+    }
+
     for width in [960., 1440., 1920., 2560.] {
         let mut shell = Shell::sized("notebook-navigation", Seed::Campaign, width, 1080.);
         new_session_on_page(&mut shell, "Reeds");
@@ -12450,6 +12584,7 @@ fn notebook_navigation() {
         shell.click("Note text");
         shell.press("ctrl-shift-p");
         shell.expect_unclipped("Find a session to compare");
+        expect_left_picker(&mut shell);
         shell.capture(&format!("session-notebook__compare__{width}x1080"));
         shell.type_text("ivory");
         assert!(shell.shows_text("An ivory ring."));
@@ -12561,6 +12696,7 @@ fn notebook_navigation() {
         }
         shell.press("ctrl-shift-o");
         shell.expect_unclipped("Find a session");
+        expect_left_picker(&mut shell);
         shell.capture(&format!("session-notebook__picker__{width}x1080"));
         // Both earlier titles match "reeds" in their title or body. Pick the unique phrase.
         shell.type_text("ivory ring");

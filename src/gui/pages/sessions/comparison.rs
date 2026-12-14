@@ -325,7 +325,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .flush()
         .scroll(&scroll)
         .child(body);
-    kit::v_flex()
+    let column = kit::v_flex()
         .size_full()
         .gap(S)
         .relative()
@@ -338,6 +338,6 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             kit::FindBar::new("compare-find", &find)
                 .stacked(true)
                 .placeholder("Find in compared session")
-        }))
-        .into_any_element()
+        }));
+    kit::layer::scroll_room(column, gpui::px(0.)).into_any_element()
 }

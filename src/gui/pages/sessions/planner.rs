@@ -410,17 +410,26 @@ pub(super) fn enter_screen(root: &mut SplatRoot, id: Uuid, cx: &mut Context<Spla
 pub(super) fn play_button(
     root: &mut SplatRoot,
     id: Uuid,
+    words_only: bool,
     cx: &mut Context<SplatRoot>,
 ) -> kit::Button {
     let sessions = &mut root.app.sessions;
     let returning = sessions.gv_explicit_play().is_some();
-    let button = if returning {
+    let button = if words_only && returning {
+        kit::Button::quiet("session-play", "Return")
+            .name("Return to play")
+            .hint("Return to play")
+    } else if returning {
         kit::Button::quiet("session-play", "Return to play")
     } else {
         kit::Button::quiet("session-play", "Play session").hint("Start play on the DM screen")
     };
+    let button = if words_only {
+        button
+    } else {
+        button.icon(icons::RUN)
+    };
     button
-        .icon(icons::RUN)
         .density(Density::Read)
         .blocked(if sessions.gv_locked() {
             Some("Choose what to keep before playing.")
@@ -904,7 +913,6 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
         sessions::Note::label,
     );
     let prep = kit::Button::quiet("play-prep", "Prep")
-        .line_start()
         .icon(icons::HISTORY_BACK)
         .density(Density::Read)
         .on_click(cx.listener(move |root, _, _, cx| {
@@ -915,7 +923,7 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
             }
             root.show_page(crate::Page::Sessions, cx);
         }));
-    let mut bar = kit::wrapping_row().pl(prep.hang()).gap(S).child(prep);
+    let mut bar = kit::button::inset_toolbar(prep).flex_wrap();
     let current = live_outline(root).ok();
     let title = current
         .as_ref()
@@ -975,23 +983,18 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
         }
     }
     // Keep End play with the other live controls when a long section warning wraps.
-    let mut actions = kit::wrapping_row()
-        .gap(S)
-        .ml_auto()
-        .max_w_full()
-        .justify_end()
-        .child(
-            kit::Button::quiet("play-notes", "Notes")
-                .key("Ctrl+J")
-                .density(Density::Read)
-                .selected(root.app.sessions.notes_open)
-                .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx))),
-        );
+    let mut actions = vec![
+        kit::Button::quiet("play-notes", "Notes")
+            .key("Ctrl+J")
+            .density(Density::Read)
+            .selected(root.app.sessions.notes_open)
+            .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx))),
+    ];
     if let Some(resume) = super::super::screen::resume_button(root, false, cx) {
-        actions = actions.child(resume.density(Density::Read));
+        actions.push(resume.density(Density::Read));
     }
     if root.app.sessions.recording() {
-        actions = actions.child(
+        actions.push(
             kit::Button::secondary("play-stop", "Stop recording")
                 .icon(icons::STOP_RECORDING)
                 .density(Density::Read)
@@ -1000,7 +1003,7 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                 })),
         );
     }
-    actions = actions.child(
+    actions.push(
         kit::Button::quiet("play-end", "End play")
             .density(Density::Read)
             .hint("Return to prep and clear the session in play")
@@ -1011,5 +1014,9 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                 }
             })),
     );
+    let actions = kit::button::inline_line(actions)
+        .ml_auto()
+        .max_w_full()
+        .justify_end();
     Some(play_line(bar.child(actions), None))
 }

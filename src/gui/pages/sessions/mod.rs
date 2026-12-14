@@ -33,6 +33,7 @@ use crate::processing::settings::ProcessingSettings;
 use crate::sessions::page::{Plan, Sessions};
 use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
+use std::ops::Range;
 
 // The DM screen's encounter tile reads the plan as the plan does and acts through its acts.
 pub(crate) use plan::act as plan_act;
@@ -318,6 +319,47 @@ fn choose_draft(root: &mut SplatRoot, id: uuid::Uuid) {
     }
 }
 
+/// The heading and its menus use the same columns, even as a picker opens.
+struct Columns {
+    first: Pixels,
+    draft: Range<Pixels>,
+}
+
+impl Columns {
+    fn single(width: Pixels) -> Self {
+        Self {
+            first: width,
+            draft: px(0.)..width,
+        }
+    }
+
+    /// Reserve the clock's line before recording starts, including when
+    /// the DM drags a single draft narrower than its usual reading width.
+    fn header_width(&self, page: Pixels) -> Pixels {
+        if self.draft.start > px(0.) || self.draft.end < theme::PANEL_MIN_WIDTH * 2. {
+            self.draft.end
+        } else {
+            page
+        }
+    }
+
+    fn menu_columns(&self, width: Pixels) -> [Range<Pixels>; 4] {
+        let lane = plan::menu_lane();
+        let draft = &self.draft;
+        // A sliver left beside a resized editor cannot hold a list of choices.
+        let mut after = draft.end + note::splitter_gutter() + theme::L..width - lane;
+        if after.end - after.start < LIST_MIN {
+            after.end = after.start;
+        }
+        [
+            px(0.)..self.first.min(draft.start) - lane,
+            self.first + theme::S + theme::L..draft.start - theme::L - lane,
+            draft.start..draft.end - lane,
+            after,
+        ]
+    }
+}
+
 /// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
@@ -338,24 +380,56 @@ pub(crate) fn render(
         px(0.)
     };
     let width = width - inset;
-    let header = header::render(root, width - inset, folder_missing, window, cx);
-    let body = if folder_missing {
-        folder_fault(root, cx)
+    let (body, columns) = if folder_missing {
+        (folder_fault(root, cx), Columns::single(width))
     } else if templates {
-        templates::render(root, window, cx)
+        (templates::render(root, window, cx), Columns::single(width))
     } else {
         notes_view(root, width, window, cx)
     };
+    // Keep the live clock and Stop in the page header, independent of the
+    // panel below. The line break always comes from the same draft width.
+    let page = width - inset;
+    let wrap = columns.header_width(page);
+    let live = root.app.sessions.recording();
+    // With no left panel, Record starts at the draft's left edge on its
+    // own line. The title can use the full page even above a narrow draft.
+    let right = if !live && columns.draft.start > px(0.) {
+        width - wrap
+    } else {
+        inset
+    };
+    let header = header::render(root, wrap, &columns, page, folder_missing, window, cx);
+    let column = if kit::menu::is_open(&header::PICKER.into(), window, cx)
+        || kit::menu::is_open(&selector::MENU.into(), window, cx)
+    {
+        px(0.)..columns.first
+    } else if live {
+        px(0.)..page
+    } else {
+        columns.draft
+    };
     let dialog = recordings::delete_dialog(root, window, cx)
         .or_else(|| form::delete_dialog(root, window, cx));
-    // The header's menus can use the full page height, up to Lookup's splitter.
+    // The page and notebook headers sit above the columns. Their menus may
+    // use the full page height, but only the width of the column below.
     kit::v_flex()
         .relative()
         .size_full()
-        .child(kit::layer::room_start(px(0.0)))
-        .child(kit::v_flex().flex_none().px(inset).child(header))
-        .child(kit::layer::room_end())
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .left(inset + column.start)
+                .w(column.end - column.start)
+                .child(kit::layer::scroll_room_start(
+                    kit::note_editor::frame_inset(),
+                )),
+        )
+        .child(kit::v_flex().flex_none().pl(inset).pr(right).child(header))
         .child(div().pl(inset).flex_1().min_h_0().child(body))
+        .child(kit::layer::room_end())
         .children(dialog)
         .into_any_element()
 }
@@ -383,7 +457,7 @@ fn notes_view(
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, Columns) {
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
     if !sessions.gv_form_open()
@@ -416,14 +490,11 @@ fn notes_view(
             std::rc::Rc::new(|root, press, _, _| root.app.sessions.gv_deleted_press(press)),
             cx,
         );
-        return scope
-            .surface(div())
-            .flex()
-            .flex_col()
-            .size_full()
+        let pane = kit::Pane::form("session-empty", &scope)
+            .fixed()
             .child(div().flex_1().min_h_0().child(content))
-            .children(footer)
-            .into_any_element();
+            .messages(footer);
+        return (pane.into_any_element(), Columns::single(width));
     }
     if sessions.gv_form_open() && !sessions.gv_editing_details() {
         let has_notes = !sessions.gv_notes().is_empty();
@@ -439,11 +510,11 @@ fn notes_view(
                 .child(form::fields(root, cx)),
         ));
         if !has_notes || width < TWO_COLUMNS_FROM {
-            return form.into_any_element();
+            return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
         let list = list::render(root, left.width(width, cx) - theme::S, cx);
-        return kit::flex_row()
+        let body = kit::flex_row()
             .size_full()
             .gap(theme::L)
             .child(left.render(
@@ -452,8 +523,8 @@ fn notes_view(
                 window,
                 cx,
             ))
-            .child(div().flex_1().min_w_0().h_full().child(form))
-            .into_any_element();
+            .child(div().flex_1().min_w_0().h_full().child(form));
+        return (body.into_any_element(), Columns::single(width));
     }
     session::render(root, width, window, cx)
 }

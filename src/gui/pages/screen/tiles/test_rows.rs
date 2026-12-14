@@ -87,9 +87,10 @@ pub(super) fn view(
                 }),
                 asides: (parts.asides > 0)
                     .then(|| Aside {
-                        label: "Drop",
-                        icon: None,
-                        name: format!("Drop: {key}"),
+                        control: tile::AsideControl::Text {
+                            label: "Drop",
+                            name: format!("Drop: {key}"),
+                        },
                         key: Some("delete"),
                         blocked: None,
                         act: press(format!("aside {key}")),

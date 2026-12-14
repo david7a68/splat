@@ -45,15 +45,19 @@ impl ScrollColumn {
 
 impl RenderOnce for ScrollColumn {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let key = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "offset".into());
-        let handle = window
-            .use_keyed_state(key, cx, |_, _| ScrollHandle::new())
-            .read(cx)
-            .clone();
+        let handle = offset(&self.id, window, cx);
         column(self.id, &handle, self.content, self.fill)
             .vertical_scrollbar(&handle)
             .into_any_element()
     }
+}
+
+pub(super) fn offset(id: &ElementId, window: &mut Window, cx: &mut App) -> ScrollHandle {
+    let key = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "offset".into());
+    window
+        .use_keyed_state(key, cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone()
 }
 
 /// A scroll column whose offset the page keeps and moves (`handle.scroll_to_item`,
@@ -103,7 +107,7 @@ fn column(
         .child(before)
         // A short dialog lets its menus extend into the surrounding window.
         .when(fill, |frame| {
-            frame.child(super::layer::room_start(SCROLL_BAR_WIDTH))
+            frame.child(super::layer::scroll_room_start(px(0.)))
         })
         .child(
             div()
@@ -129,7 +133,26 @@ pub(super) fn reading(
     cx: &mut App,
 ) -> impl IntoElement {
     let frame = column(id.clone(), handle, content, fill);
-    keys(frame, &id, handle, gpui::Axis::Vertical, window, cx).vertical_scrollbar(handle)
+    keys(frame, &id, handle, Area::Reading, window, cx).vertical_scrollbar(handle)
+}
+
+/// A results group shares the reader's scroll keys. Its own actions come first.
+pub(super) fn results(
+    id: ElementId,
+    content: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let handle = offset(&id, window, cx);
+    let frame = column(id.clone(), &handle, content, false);
+    keys(frame, &id, &handle, Area::Results, window, cx).vertical_scrollbar(&handle)
+}
+
+#[derive(PartialEq)]
+enum Area {
+    Table,
+    Reading,
+    Results,
 }
 
 /// A stop only for overflow. A field, list or link inside keeps its own keys.
@@ -137,11 +160,11 @@ fn keys(
     frame: gpui::Stateful<gpui::Div>,
     id: &ElementId,
     handle: &ScrollHandle,
-    axis: gpui::Axis,
+    area: Area,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Stateful<gpui::Div> {
-    let sideways = axis == gpui::Axis::Horizontal;
+    let sideways = area == Area::Table;
     let overflows = move |handle: &ScrollHandle| {
         let most = handle.max_offset();
         (if sideways { most.x } else { most.y }) > px(0.5)
@@ -154,14 +177,16 @@ fn keys(
         }
     }));
     if !needed {
-        return frame;
+        return frame.when(area == Area::Results, |frame| {
+            frame.role(gpui::Role::Group).aria_label("Results")
+        });
     }
     let focus = super::focus::own_stop(id, window, cx);
     let handle = handle.clone();
-    let name = if sideways {
-        "Table columns"
-    } else {
-        "Reading area"
+    let (frame, focus, name) = match area {
+        Area::Table => (frame, focus, "Table columns"),
+        Area::Reading => (frame, focus, "Reading area"),
+        Area::Results => (frame.tab_group(), focus.tab_index(1), "Results"),
     };
     let frame = super::focus::tab_stop(frame, &focus, super::focus::Ring::Border, window, cx)
         .role(gpui::Role::Group)
@@ -186,7 +211,15 @@ fn keys(
             }
             cx.stop_propagation();
         });
-    super::target(frame, name)
+    // Lookup and Encounters have a separate list called Results.
+    super::target(
+        frame,
+        if area == Area::Results {
+            "Pane results"
+        } else {
+            name
+        },
+    )
 }
 
 /// A two-dimensional layout with one offset. Clip before both scrollbar tracks so
@@ -624,7 +657,7 @@ impl RenderOnce for Sideways {
             .w_full()
             .min_w_0()
             .overflow_x_hidden()
-            .map(|frame| keys(frame, &self.id, &handle, gpui::Axis::Horizontal, window, cx))
+            .map(|frame| keys(frame, &self.id, &handle, Area::Table, window, cx))
             .child(before)
             .child(
                 super::flex_row()
