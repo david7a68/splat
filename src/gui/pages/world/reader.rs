@@ -1337,7 +1337,7 @@ fn values(
             })
         };
         let story_status = key == "status" && crate::world::stories::is_story(item);
-        if writable && !story_status && row.value == ValueShown::NotSet {
+        if writable && row.value == ValueShown::NotSet {
             let label = if key == "part_of" { "Group" } else { row.label };
             add.push(
                 kit::Button::quiet(change_id(host, key), label)
@@ -1350,9 +1350,6 @@ fn values(
             continue;
         }
         let value: AnyElement = match row.value {
-            ValueShown::Words(_) | ValueShown::NotSet if story_status => {
-                kit::body_text(crate::world::stories::group(item).1).into_any_element()
-            }
             ValueShown::Link(at, name) => kit::Link::object(
                 host.id((key, at)),
                 name,
@@ -1399,7 +1396,7 @@ fn values(
             let mut menu = kit::MenuButton::new(
                 host.id("story-status"),
                 kit::Button::quiet(change_id(host, key), "Change")
-                    .name("Change Party status")
+                    .name(format!("Change {}", row.label))
                     .icon(icons::DOWN),
             );
             for stage in crate::world::stories::STAGES {
@@ -1426,7 +1423,7 @@ fn values(
                 },
             )));
             column = column.child(value_row(
-                "Party status",
+                row.label,
                 value,
                 column_width,
                 Some(menu.into_any_element()),

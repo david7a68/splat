@@ -906,6 +906,8 @@ impl Reader {
                 label: status_label(item),
                 value: if status_unread(&item.entry) {
                     ValueShown::NotRead
+                } else if stories::is_story(item) {
+                    ValueShown::Words(stories::group(item).1)
                 } else if value.is_empty() {
                     ValueShown::NotSet
                 } else {
