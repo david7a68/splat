@@ -2435,12 +2435,13 @@ The duplicate repair has one form on Library, World and Encounters (`world::Dupl
 `duplicate_consequence`): the warning, then one repair per file, each with what it leaves its users (the encounters
 that use the entry, or the note's existing links) as its help line under it (M8). Library says it in its footer (a
 `Notice` with its choices); World's reader and the encounter search say it in their body (`BodyFault`).
-Sessions use “session” for their repair and Undo actions. World rows say `Same note in two files`, including in Lookup. Other rows say `Same entry in two files`. World repairs say `Make <file> a separate note` and offer `Undo separate note`. Other bordered secondary repairs say `Make <file> a separate entry`. Their result
-names the file and keeps `Undo separate entry` on the message line. Library, Sessions and the encounter
-and group editors keep one result and Undo per separated file. Show the newest first. For one repair,
-the message gives the file name. Undo names the entry, session or, in the encounter and group editors,
-the file. For several repairs, both the message and Undo give the path from the folder. Use full paths
-when two folders have the same relative path. A successful Undo, a new action on
+Sessions use “session” for their repair and Undo actions. World rows say `Same note in two files`, including in Lookup. Other rows say `Same entry in two files`. World repairs say `Make <file> a separate note` and offer `Undo separate note`. Other bordered secondary repairs say `Make <file> a separate entry`. Library, Sessions and the encounter
+and group editors keep one result and Undo per separated file. Show the newest first. The footer button
+says `Undo`. Its hint and accessible name give the full action. For one repair, the message gives the file
+name. The full action is `Undo separate entry` in Library, `Undo separate session` in Sessions and
+`Undo separate <file>` in the encounter and group editors. For several repairs, the message and the
+full action give the path from the folder. Use full paths when two folders have the same relative path.
+A successful Undo, a new action on
 that file, a save of that file or a reload that confirms a change ends its result. A failed Undo
 keeps the result and says why. In the encounter and group editors, the creature search shows the
 campaign’s repairs and any failure in the editor’s footer. Folder repairs use `separate

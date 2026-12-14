@@ -7903,6 +7903,13 @@ mod tests {
             "A stale press leaves the first campaign untouched"
         );
         sessions.folder = Some(dir.path().into());
+        sessions.refresh();
+        sessions.select(Some(id));
+        let saved_draft = sessions.draft.clone();
+        let draft = sessions.draft.as_mut().unwrap();
+        draft.body.own(|words| words.push_str("Unsaved work"));
+        draft.edited();
+        let unsaved = draft.body.as_str().to_owned();
         splat_campaign::file_batch::fail_folder_sync(true);
         let _ = sessions.kept_press(
             Press {
@@ -7927,6 +7934,16 @@ mod tests {
             sessions.separate.get_by(&later).is_some() && fs::read(&path).unwrap() == after,
             "Undo of the earlier copy leaves the other copy and its ticket"
         );
+        assert_eq!(
+            (
+                sessions.selected,
+                sessions.draft.as_ref().map(|draft| draft.body.as_str())
+            ),
+            (Some(id), Some(unsaved.as_str())),
+            "Undo of the earlier copy keeps the later selection and unsaved words"
+        );
+        // Leave the later file unchanged when the next selection flushes the draft.
+        sessions.draft = saved_draft;
         for (filename, direct) in [("Direct.md", true), ("Switch.md", false)] {
             let edit = dir.path().join(filename);
             fs::write(&edit, &before).unwrap();
