@@ -230,7 +230,7 @@ macro_rules! keyed {
         ) -> Option<KeptLine<'f, A>> {
             let shown = self
                 .marks
-                .get(&KeptOwner::file(KeptKind::$kind, $key(value)))?;
+                .get_indexed(&KeptOwner::file(KeptKind::$kind, $key(value)))?;
             Some(shown.outcome(frame, |_| make()))
         }
     )*};
@@ -347,7 +347,7 @@ impl LibraryKept {
         kind: KeptKind,
         make: impl FnOnce() -> Option<KeptOutcome<A>>,
     ) -> Option<KeptLine<'f, A>> {
-        let shown = self.marks.get(&KeptOwner::of(kind))?;
+        let shown = self.marks.get_indexed(&KeptOwner::of(kind))?;
         let outcome = make()?;
         Some(shown.outcome(frame, |_| outcome))
     }
@@ -359,7 +359,7 @@ impl LibraryKept {
         undo: &DependencyUndo,
         make: impl FnOnce() -> KeptOutcome<A>,
     ) -> Option<KeptLine<'f, A>> {
-        let shown = self.marks.get(&KeptOwner::copy(undo))?;
+        let shown = self.marks.get_indexed(&KeptOwner::copy(undo))?;
         Some(shown.outcome(frame, |_| make()))
     }
 
@@ -391,7 +391,7 @@ impl LibraryKept {
     #[cfg(test)]
     pub(super) fn copy_ticket_for_test(&self, undo: &DependencyUndo) -> Option<Ticket> {
         self.marks
-            .get(&KeptOwner::copy(undo))
+            .get_indexed(&KeptOwner::copy(undo))
             .map(|shown| shown.ticket_for_caller_test())
     }
 

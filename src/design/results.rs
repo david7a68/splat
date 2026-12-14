@@ -539,6 +539,27 @@ pub enum ByTicket<E> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Gone;
 
+/// Equality on an owner alone can omit its scope.
+struct Scoped<O>(O);
+
+impl<O: Owner + std::hash::Hash> std::hash::Hash for Scoped<O>
+where
+    O::Scope: std::hash::Hash,
+{
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.scope().hash(state);
+        self.0.hash(state);
+    }
+}
+
+impl<O: Owner> PartialEq for Scoped<O> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.scope() == other.0.scope() && self.0 == other.0
+    }
+}
+
+impl<O: Owner> Eq for Scoped<O> {}
+
 struct Entry<O, T> {
     owner: O,
     order: ResultOrder,
@@ -574,6 +595,7 @@ impl<O: Owner, T: Kept> Entry<O, T> {
 /// refusal or a lock changes the words of an entry that keeps its ticket.
 pub struct Results<O, T> {
     entries: Vec<Entry<O, T>>,
+    by_owner: std::sync::OnceLock<std::collections::HashMap<Scoped<O>, usize>>,
     revision: Revision,
     /// For a kind with a life: when its oldest entry's act was done (`None`: no entry), as
     /// worked out at a revision. Valid while that revision stands, so `expire` visits no entry
@@ -585,6 +607,7 @@ impl<O, T> Default for Results<O, T> {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            by_owner: Default::default(),
             revision: Revision::next(),
             oldest: None,
         }
@@ -603,6 +626,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 
     /// Something a projection reads changed.
     fn changed(&mut self) {
+        self.by_owner.take();
         self.revision = Revision::next();
     }
 
@@ -772,6 +796,27 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
             .inspect(|_| projection::count(|work| work.looked += 1))
             .find(|entry| entry.is(owner))
             .map(Self::shown)
+    }
+
+    /// Build the index once after a change. Looking up every owner in a footer
+    /// then visits each result once, independent of the order of the lines.
+    pub fn get_indexed(&self, owner: &O) -> Option<Shown<'_, T>>
+    where
+        O: std::hash::Hash,
+        O::Scope: std::hash::Hash,
+    {
+        let index = self.by_owner.get_or_init(|| {
+            projection::count(|work| work.looked += self.entries.len());
+            self.entries
+                .iter()
+                .enumerate()
+                .map(|(at, entry)| (Scoped(entry.owner.clone()), at))
+                .collect()
+        });
+        projection::count(|work| work.looked += 1);
+        index
+            .get(&Scoped(owner.clone()))
+            .map(|&at| Self::shown(&self.entries[at]))
     }
 
     /// The entry `ticket` names, if it still stands.
@@ -1367,7 +1412,7 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
-    #[derive(Clone, Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     struct Note {
         id: u32,
         campaign: &'static str,
@@ -1731,6 +1776,11 @@ mod tests {
             }
         }
         impl Eq for ById {}
+        impl std::hash::Hash for ById {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                std::hash::Hash::hash(&self.id, state);
+            }
+        }
         impl Owner for ById {
             type Scope = str;
             fn scope(&self) -> &str {
@@ -1810,8 +1860,8 @@ mod tests {
         }
         let mut links = Results::new();
         links.record(Linked(a.clone(), "A."));
-        let a_order = links.get(&a).unwrap().order();
-        assert!(links.get(&b).is_none(), "B reads A");
+        let a_order = links.get_indexed(&a).unwrap().order();
+        assert!(links.get_indexed(&b).is_none(), "B reads A");
         #[allow(
             clippy::disallowed_methods,
             reason = "the test of the by-owner Undo, staged until its callers use `undo_by`"
@@ -1821,20 +1871,24 @@ mod tests {
         // B's saved edit leaves A: A's entry keeps its order below.
         links.owner_changed(&b);
         links.record(Linked(b.clone(), "B."));
-        let a_shown = links.get(&a).unwrap();
+        let a_shown = links.get_indexed(&a).unwrap();
         assert_eq!(
             (a_shown.value().1, a_shown.order()),
             ("A.", a_order),
             "B's result replaces A's"
         );
-        assert_eq!(links.get(&b).unwrap().value().1, "B.");
+        assert_eq!(links.get_indexed(&b).unwrap().value().1, "B.");
         #[allow(
             clippy::disallowed_methods,
             reason = "the test of the by-owner Undo, staged until its callers use `undo_by`"
         )]
         let undone = links.undo(&b, |_| Ok::<(), ()>(()));
         assert!(matches!(undone, Some(Ok(_))));
-        assert_eq!(links.get(&a).unwrap().value().1, "A.", "B's Undo takes A");
+        assert_eq!(
+            links.get_indexed(&a).unwrap().value().1,
+            "A.",
+            "B's Undo takes A"
+        );
     }
 
     /// A ticket names one entry: after its owner's later action replaced it, or an end event
@@ -2145,6 +2199,17 @@ mod tests {
             };
             results.record_timed(Timed(hidden, "Hidden.".into()), &ctx);
         }
+        let start = projection_work().looked;
+        for id in 0..200 {
+            let _ = results.get_indexed(&Note {
+                id: 100 + id,
+                campaign: "Ashfall",
+            });
+        }
+        assert!(
+            projection_work().looked - start <= results.entries.len() * 2,
+            "A footer indexes the owners once and looks up each line once"
+        );
         let long = "Bridge keeps its saved HP. ".repeat(40);
         let long = long.trim_end();
         results.record_timed(Timed(A, long.to_owned()), &ctx);
