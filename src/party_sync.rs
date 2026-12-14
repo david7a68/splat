@@ -2,7 +2,7 @@
 //! whichever page is showing, from the time Splat connects to D&D Beyond.
 #[path = "party_support/live_rolls.rs"]
 pub mod live_rolls;
-use crate::auth::Session;
+use crate::auth::{Login, Session};
 use crate::state_context::StateContext;
 use reqwest::{
     blocking::{Client, Response},
@@ -297,6 +297,8 @@ enum Event {
     Cache(Result<Vec<(Member, StoredSheet)>, String>),
     Roster(Result<Vec<Member>, Failure>),
     Sheet(String, Box<Result<EntitySnapshot, Failure>>),
+    /// A newer sheet arrived before the requested replacement had written anything.
+    RetryReplacement(String),
     CampaignCopy(String, Result<Vec<PathBuf>, CampaignCopyError>),
     Stored(Stored, Result<(), String>),
     Writer(crate::sheet_writer::Turn),
@@ -468,6 +470,16 @@ pub(crate) struct Gate {
     superseded: BTreeSet<String>,
 }
 impl Gate {
+    fn superseded_read(&self, id: &str, forced: bool, tx: &mpsc::Sender<Event>) -> bool {
+        if !self.superseded.contains(id) {
+            return false;
+        }
+        if forced {
+            let _ = tx.send(Event::RetryReplacement(id.to_owned()));
+        }
+        true
+    }
+
     pub(crate) fn opened() -> Self {
         Self {
             open: true,
@@ -543,13 +555,13 @@ impl Reader {
     pub(crate) fn sync(
         &mut self,
         ctx: &StateContext,
-        session: Option<Session>,
+        login: Option<&Login>,
         campaign: Option<(Uuid, String, std::path::PathBuf)>,
         preferred: Option<&str>,
         visible: bool,
     ) {
         let scope = campaign.map(|(local, remote, path)| Scope {
-            epoch: session.as_ref().map(Session::epoch),
+            epoch: login.map(Login::epoch),
             local,
             remote,
             path,
@@ -564,8 +576,17 @@ impl Reader {
             self.load_cache(ctx);
         }
         self.on_page = visible;
-        self.tick(session, ctx);
+        self.tick(login.and_then(Login::session), ctx);
     }
+    /// A live read from any source can establish permission to edit the inventory.
+    pub(crate) fn accept_live(&mut self, record: EntitySnapshot) {
+        let id = record.source.character_id.clone();
+        self.errors.remove(&id);
+        self.online_ids.insert(id.clone());
+        self.sheets.insert(id, StoredSheet::live(record));
+        self.glances_changed();
+    }
+
     pub fn local_scope(&self) -> Option<Uuid> {
         self.scope.as_ref().map(|s| s.local)
     }
@@ -878,7 +899,8 @@ impl Reader {
                         }
                         // Keep the check and both saves together. A correction
                         // arriving during this write publishes after it.
-                        if active.superseded.contains(&id) {
+                        let forced = force.contains(&id);
+                        if active.superseded_read(&id, forced, &tx) {
                             continue;
                         }
                         if let Ok(record) = &result {
@@ -886,7 +908,6 @@ impl Reader {
                                 .and_then(|c| c.save(scope.local, record))
                                 .map(|_| ());
                             let _ = tx.send(Event::Stored(Stored::Sheet(id.clone()), saved));
-                            let forced = force.contains(&id);
                             let allowed = by_hand
                                 || forced
                                 || match may_save(&scope.path, &tx) {
@@ -998,16 +1019,14 @@ impl Reader {
                     self.error = Some(e.message);
                     self.loaded = true;
                 }
+                Ok(Event::RetryReplacement(id)) => self.force_read_character(&id),
                 Ok(Event::Sheet(id, _)) if self.superseded(&id) => {}
                 Ok(Event::Sheet(id, result)) => match *result {
                     Ok(record) => {
-                        self.glances_changed();
-                        self.errors.remove(&id);
-                        self.online_ids.insert(id.clone());
                         if let Some(m) = self.members.iter_mut().find(|m| m.id == id) {
                             *m = member(&record);
                         }
-                        self.sheets.insert(id, StoredSheet::live(record));
+                        self.accept_live(record);
                         self.backoff = 0;
                     }
                     Err(e) => {
@@ -1248,7 +1267,10 @@ mod tests {
         reader.pending = Some(rx);
         reader.sync(
             &ctx,
-            Some(Session::for_test(INTERVAL, SAFETY_READ)),
+            Some(&Login::new(
+                1,
+                crate::auth::Credentials::for_test(INTERVAL, SAFETY_READ),
+            )),
             Some((id, "13".into(), "/unused".into())),
             None,
             true,
@@ -1261,7 +1283,7 @@ mod tests {
     }
     #[test]
     fn a_delayed_roll_cannot_cross_sign_ins_on_the_same_campaign() {
-        use crate::auth::{Credentials, Login};
+        use crate::auth::Credentials;
         use crate::party_stream::{Event, Roll};
         let mut reader = Reader::default();
         let ctx = StateContext::new();
@@ -1269,7 +1291,7 @@ mod tests {
         let sync = |reader: &mut Reader, login: &Login| {
             reader.sync(
                 &ctx,
-                login.session(),
+                Some(login),
                 Some((local, "12".into(), "/unused".into())),
                 None,
                 true,
@@ -1295,11 +1317,30 @@ mod tests {
                 },
             )
         };
-        let (a, old) = open(&mut reader, 1);
+        let (mut a, old) = open(&mut reader, 1);
         let _ = old.send(roll("A"));
         sync(&mut reader, &a);
         let mut pinned = live_rolls::Reading::default();
         pinned.rows(&reader.rolls, false);
+
+        reader.inventory.simulate(&["Rope"]);
+        reader.inventory.visit(crate::inventory::Visit::Resume);
+        sync(&mut reader, &a);
+        sync(&mut reader, &a);
+        let Some(crate::inventory::Change::Remove(rope, _)) = reader.inventory.row(0) else {
+            panic!("expected a rope stack");
+        };
+        reader.inventory.review_stack(rope.clone(), &Ok(7));
+        a.renew(Credentials::for_test(Duration::ZERO, Duration::ZERO));
+        assert!(a.session().is_none());
+        sync(&mut reader, &a);
+        a.renew(Credentials::for_test(INTERVAL, SAFETY_READ));
+        sync(&mut reader, &a);
+        assert_eq!(
+            reader.inventory.adjustment(),
+            Some((&rope, 7)),
+            "renewing the same login keeps the inventory visit"
+        );
         drop(a);
         let (b, current) = open(&mut reader, 2);
         current.send(roll("B")).unwrap();
@@ -1350,6 +1391,10 @@ mod tests {
                 .as_str()),
             ["Corrected", other.as_str()],
             "a delayed batch updates only the other sheet"
+        );
+        assert!(
+            party.reader.online_ids.contains(HEROES[0].id),
+            "a live correction counts for inventory access"
         );
     }
 
@@ -1493,6 +1538,27 @@ mod tests {
             ["12"]
         );
         assert!(reader.conflicts.contains_key("13"));
+
+        reader.forcing = std::mem::take(&mut reader.force);
+        reader.refresh_requested = false;
+        let (tx, rx) = mpsc::channel();
+        reader.pending = Some(rx);
+        for id in ["12", "13"] {
+            reader.supersede(id);
+            reader
+                .gate
+                .lock()
+                .unwrap()
+                .superseded_read(id, reader.forcing.contains(id), &tx);
+        }
+        drop(tx);
+        reader.poll();
+        assert_eq!(
+            reader.forced(),
+            ["12"],
+            "only the interrupted replacement needs a fresh read"
+        );
+        assert!(reader.wants_refresh(Instant::now()));
     }
 
     #[test]

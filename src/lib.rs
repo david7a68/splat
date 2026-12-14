@@ -1869,7 +1869,7 @@ impl Splat {
         let rested = self.party.sync(
             ctx,
             active.as_ref(),
-            session.clone(),
+            self.settings.login(),
             self.page == Page::Party,
         );
         if rested {

@@ -57,6 +57,11 @@ impl Login {
         self.0.credentials = Arc::new(credentials);
     }
 
+    /// Renewal can outlast the old token. Its owner stays until Settings ends the login.
+    pub fn epoch(&self) -> u64 {
+        self.0.epoch()
+    }
+
     pub fn session(&self) -> Option<Session> {
         (!self.expired()).then(|| self.0.clone())
     }

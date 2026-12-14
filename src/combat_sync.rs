@@ -2345,10 +2345,9 @@ mod tests {
         for (first, last) in [(a, b), (b, a)] {
             let ctx = StateContext::new();
             let mut party = Party::default();
-            let tick = |party: &mut Party| {
-                let session = Session::for_test(INTERVAL, INTERVAL);
-                party.sync(&ctx, Some(&campaign), Some(session), true)
-            };
+            let login =
+                crate::auth::Login::new(1, crate::auth::Credentials::for_test(INTERVAL, INTERVAL));
+            let tick = |party: &mut Party| party.sync(&ctx, Some(&campaign), Some(&login), true);
             tick(&mut party);
             party.reader.wait_for_load();
             tick(&mut party);

@@ -222,11 +222,12 @@ impl Settings {
         self.request != Request::Idle
     }
 
+    pub(crate) fn login(&self) -> Option<&Login> {
+        self.session.as_ref()
+    }
+
     pub fn campaign_session(&self) -> (u64, Option<Session>) {
-        (
-            self.account_epoch,
-            self.session.as_ref().and_then(Login::session),
-        )
+        (self.account_epoch, self.login().and_then(Login::session))
     }
 
     /// Ending a live session does not remove its saved sign-in.

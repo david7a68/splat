@@ -3,7 +3,7 @@ use crate::party_bar::HpFrom;
 use crate::rolls::Chip;
 use crate::state_context::StateContext;
 use crate::{
-    auth::Session,
+    auth::Login,
     design::{self, Status, colors, icons},
     party_sync::{Reader, Stored},
 };
@@ -123,9 +123,10 @@ impl Party {
         &mut self,
         ctx: &StateContext,
         campaign: Option<&splat_campaign::campaign::Campaign>,
-        session: Option<Session>,
+        login: Option<&Login>,
         visible: bool,
     ) -> bool {
+        let session = login.and_then(Login::session);
         self.connected = session.is_some();
         let local = campaign.map(|c| c.id);
         if local != self.campaign {
@@ -152,10 +153,13 @@ impl Party {
         let preferred = local
             .and_then(|local| self.opened.get(&local))
             .map(String::as_str);
-        self.reader
-            .sync(ctx, session.clone(), campaign, preferred, visible);
+        self.reader.sync(ctx, login, campaign, preferred, visible);
         if before != self.reader.revision.revision() {
             self.refresh_sheet_names();
+        }
+        // A renewal can still answer. Keep pending sheet work until it does.
+        if login.is_some() && session.is_none() {
+            return false;
         }
         let rested = self.tick_combat(ctx, session, visible);
         if wake {
@@ -172,7 +176,6 @@ impl Party {
         // A worker may have saved a different sheet without publishing
         // its answer yet. In that case restore the disk copy as well.
         let raced = self.reader.supersede(&id);
-        self.reader.errors.remove(&id);
         let same = self
             .reader
             .sheets
@@ -187,10 +190,7 @@ impl Party {
             }
             self.reader.save_campaign_copy(&id, &record);
         }
-        self.reader
-            .sheets
-            .insert(id, crate::party_sync::StoredSheet::live(record));
-        self.reader.glances_changed();
+        self.reader.accept_live(record);
     }
 
     /// D&D Beyond took a long rest for one member, from Party or the DM screen. Tonight's fights
