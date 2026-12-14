@@ -6,26 +6,38 @@ use kit::{IconButton, Message, OpenFile, Tone, WithTooltip};
 /// The last file link that failed in this window. Dropping the warning cancels its check.
 pub(crate) struct Warning {
     file: OpenFile,
-    words: String,
-    missing_copy: bool,
-    _watch: gpui::Task<()>,
+    issue: Issue,
+}
+
+enum Issue {
+    Link {
+        words: String,
+        missing_copy: bool,
+        _watch: gpui::Task<()>,
+    },
+    Draft(crate::world::texts::ExternalEdit),
 }
 
 impl SplatRoot {
     pub(crate) fn open_file(&mut self, file: &OpenFile, cx: &mut Context<Self>) {
-        match file.url() {
+        let issue = match file.url() {
             Ok(url) => {
-                if self
-                    .file_warning
-                    .as_ref()
-                    .is_some_and(|w| w.file.path() == file.path())
-                {
+                let draft = match file {
+                    OpenFile::Edit(path) => {
+                        self.app.world_notes.texts().prepare_external_edit(path)
+                    }
+                    OpenFile::Show(_) => None,
+                };
+                if self.file_warning.as_ref().is_some_and(|w| {
+                    matches!(w.issue, Issue::Link { .. }) && w.file.path() == file.path()
+                }) {
                     self.file_warning = None;
                 }
                 #[cfg(not(test))]
                 cx.open_url(&url);
                 #[cfg(test)]
                 self.opened_files.push(url);
+                draft.map(Issue::Draft)
             }
             Err(words) => {
                 let missing_copy = self.app.timeline.missing_copy(file.path());
@@ -39,8 +51,7 @@ impl SplatRoot {
                 } else {
                     words
                 };
-                // Check just this file while the warning is up. Its return clears the warning
-                // without opening anything. A fresh press always checks again immediately.
+                // Only a failed link needs a timer. Draft changes already redraw the window.
                 let watch = cx.spawn(async move |root, cx| {
                     loop {
                         cx.background_executor()
@@ -51,13 +62,18 @@ impl SplatRoot {
                         }
                     }
                 });
-                self.file_warning = Some(Warning {
-                    file: file.clone(),
-                    missing_copy,
+                Some(Issue::Link {
                     words,
+                    missing_copy,
                     _watch: watch,
-                });
+                })
             }
+        };
+        if let Some(issue) = issue {
+            self.file_warning = Some(Warning {
+                file: file.clone(),
+                issue,
+            });
         }
         cx.notify();
     }
@@ -66,22 +82,38 @@ impl SplatRoot {
         let Some(warning) = &mut self.file_warning else {
             return;
         };
+        let Issue::Link {
+            words,
+            missing_copy,
+            ..
+        } = &mut warning.issue
+        else {
+            return;
+        };
         match warning.file.url() {
             Ok(_) => self.file_warning = None,
-            Err(_)
-                if warning.missing_copy
-                    && matches!(warning.file.path().try_exists(), Ok(false)) =>
-            {
+            Err(_) if *missing_copy && matches!(warning.file.path().try_exists(), Ok(false)) => {
                 return;
             }
-            Err(words) if words == warning.words => return,
-            Err(words) => warning.words = words,
+            Err(reason) if reason == *words => return,
+            Err(reason) => *words = reason,
         }
         cx.notify();
     }
 
-    pub(crate) fn file_notice(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(crate) fn file_notice(&mut self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let warning = self.file_warning.as_ref()?;
+        let words = match &warning.issue {
+            Issue::Link { words, .. } => words.clone(),
+            Issue::Draft(edit) => {
+                let Some(words) = edit.words(self.app.world_notes.texts(), warning.file.path())
+                else {
+                    self.file_warning = None;
+                    return None;
+                };
+                words
+            }
+        };
         let path = warning.file.path().display().to_string();
         let line = kit::text::path_line(theme::Type::Small, theme::colors().muted, path.clone())
             .id("file-warning-path")
@@ -90,7 +122,7 @@ impl SplatRoot {
             .on_click(kit::clicked(cx, |root| root.file_warning = None));
         Some(
             kit::status::page_notice().child(
-                Message::new(Tone::Warning, warning.words.clone())
+                Message::new(Tone::Warning, words)
                     .detail(line)
                     .dismiss(close),
             ),

@@ -338,6 +338,36 @@ impl Store {
     }
 }
 
+/// The owner of a file warning. The link holds the path. A save, discard or
+/// move ends the warning, and a new fault replaces the reason on the next draw.
+pub struct ExternalEdit {
+    campaign: Uuid,
+    id: Uuid,
+}
+
+impl ExternalEdit {
+    pub fn words(&self, texts: &Texts, path: &Path) -> Option<String> {
+        let store = texts.store.borrow();
+        let text = store.texts.iter().find(|text| {
+            text.campaign == self.campaign && text.id == self.id && text.draft.path == path
+        })?;
+        match &text.draft.state {
+            DraftState::Conflict { .. } => {
+                Some("Splat kept your draft because the file changed outside Splat.".into())
+            }
+            DraftState::Missing { .. } => {
+                Some("Splat kept your draft because it could not find the note.".into())
+            }
+            // Keep the writer’s complete diagnosis, including both file names
+            // when a displaced file could not be restored.
+            DraftState::Failed(reason) if text.draft.has_unwritten_changes() => Some(format!(
+                "Splat could not save before opening Obsidian.\n{reason}"
+            )),
+            _ => None,
+        }
+    }
+}
+
 /// One window's World drafts and file renames, kept across campaign changes.
 pub struct WorldNotes {
     texts: Texts,
@@ -626,7 +656,30 @@ impl Texts {
         self.store.borrow_mut().draw += 1;
     }
 
-    /// Save the note's words now (Ctrl+S, `Edit in Obsidian`, leaving the note).
+    /// A file link names a path, not a note. A duplicate can share the ID, and a
+    /// different note can take over the path. Only inspect the linked file.
+    pub fn prepare_external_edit(&self, path: &Path) -> Option<ExternalEdit> {
+        let mut store = self.store.borrow_mut();
+        let file = std::cell::LazyCell::new(|| std::fs::read_to_string(path).ok());
+        let text = store.texts.iter_mut().find(|text| {
+            text.draft.path == path
+                && text.draft.unsaved()
+                && file
+                    .as_deref()
+                    .and_then(|words| file_id(&text.relative, words))
+                    .is_none_or(|id| id == text.id)
+        })?;
+        if text.save() {
+            store.writes += 1;
+            return None;
+        }
+        text.draft.has_unwritten_changes().then_some(ExternalEdit {
+            campaign: text.campaign,
+            id: text.id,
+        })
+    }
+
+    /// Save the note's words now (Ctrl+S, leaving the note).
     pub fn save_now(&self, campaign: Uuid, id: Uuid) {
         let mut store = self.store.borrow_mut();
         if let Some(text) = store.find(campaign, id)
