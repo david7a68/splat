@@ -32,9 +32,10 @@ use crate::gui::pages::sessions::planner;
 use crate::gui::pages::world::reader::{text_edited, text_stepped};
 use crate::gui::theme::Type;
 use crate::gui::{SplatRoot, kit, theme};
+use crate::lookup::NoteFile;
 use crate::screen::{Section, TabKey, Target, Tile, TileKey};
 use crate::sessions::{HeadingKey, Headings};
-use crate::world::texts::Place;
+use crate::world::texts::{Place, TextState};
 use gpui::{Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use std::collections::HashMap;
@@ -131,12 +132,11 @@ impl NoteDraft {
     }
 }
 
-/// A note a tile shows, by what holds its words: its one draft, or the index (a note Splat does
-/// not write).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A reader follows the exact file, even when a sync copy shares its ID.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum NoteId {
     Draft(NoteDraft),
-    Read(Uuid),
+    Read(NoteFile),
 }
 
 /// A pinned heading and a live choice have different identities. In particular,
@@ -175,9 +175,11 @@ crate::view_state! {
         /// What the heading finds in the note's words ([`Resolved`]): read once per revision of
         /// the words and heading, never per frame.
         resolved: Option<Stamped<Of, Resolved>>,
-        /// A read note's words, as the index read them: made once per load of the index, and
+        /// A read note's words, made once per draft revision or index load and
         /// shared with each frame's draw.
-        text: Option<Stamped<(Uuid, u64), SharedString>>,
+        text: Option<Stamped<(NoteFile, Revision), SharedString>>,
+        /// Receipt for copying a missing note's held words, until the next edit.
+        copied: Option<kit::Copied<BodyRevision>>,
         /// The note and heading the body's scroll place belongs to: another starts at the top.
         scroll: Option<Stamped<Reading, ()>>,
     }
@@ -187,8 +189,9 @@ crate::view_state! {
 impl super::super::ViewState for Option<Stamped<(NoteDraft, String), kit::NoteHandle>> {}
 /// What the heading finds in the note's words.
 impl super::super::ViewState for Option<Stamped<Of, Resolved>> {}
-/// A read note's words, by its load.
-impl super::super::ViewState for Option<Stamped<(Uuid, u64), SharedString>> {}
+impl super::super::ViewState for Option<kit::Copied<BodyRevision>> {}
+/// A read note's words, by their revision.
+impl super::super::ViewState for Option<Stamped<(NoteFile, Revision), SharedString>> {}
 /// The note and heading the scroll place belongs to.
 impl super::super::ViewState for Option<Stamped<Reading, ()>> {}
 
@@ -287,34 +290,63 @@ enum Source {
         headings: Arc<Headings>,
         /// The note's name, for a tile on a note by its path.
         name: Option<String>,
+        failed: Option<String>,
     },
-    /// A note with no draft: Splat writes only the DM's own world notes
-    /// (`world::edit::editable`) and the open session note, so the tile reads it from the index.
+    /// Plain campaign notes can have a live draft, but only a reader edits it.
     Read {
-        id: Uuid,
+        file: NoteFile,
         name: String,
+        words: ReadWords,
+        failed: Option<String>,
+    },
+    /// No note to show: what is wrong, by name, with recovery actions.
+    Stop(Stop),
+}
+
+enum ReadWords {
+    Live(Snapshot),
+    Indexed {
         index: Arc<crate::lookup::ContentIndex>,
         at: usize,
     },
-    /// No note to show: what is wrong, by name, with at most one way on.
-    Stop(Stop),
+}
+
+impl ReadWords {
+    fn revision(&self) -> Revision {
+        match self {
+            Self::Live(snapshot) => Revision::Draft(snapshot.revision),
+            Self::Indexed { index, .. } => Revision::Read(index.generation()),
+        }
+    }
+
+    fn body(&self) -> &str {
+        match self {
+            Self::Live(snapshot) => &snapshot.words,
+            Self::Indexed { index, at } => &index.items[*at].entry.body,
+        }
+    }
+
+    fn headings(&self) -> Arc<Headings> {
+        match self {
+            Self::Live(snapshot) => snapshot.headings(),
+            Self::Indexed { .. } => Arc::new(crate::sessions::headings(self.body())),
+        }
+    }
 }
 
 impl Source {
     /// The note and the revision of its words.
-    fn of(&self) -> Option<(NoteId, Revision)> {
+    fn of(&self) -> Result<(NoteId, Revision), Stop> {
         match self {
-            Self::Played { session, snapshot } => Some((
+            Self::Played { session, snapshot } => Ok((
                 NoteId::Draft(NoteDraft::Session(*session)),
                 Revision::Draft(snapshot.revision),
             )),
             Self::Draft {
                 draft, snapshot, ..
-            } => Some((NoteId::Draft(*draft), Revision::Draft(snapshot.revision))),
-            Self::Read { id, index, .. } => {
-                Some((NoteId::Read(*id), Revision::Read(index.generation())))
-            }
-            Self::Stop(_) => None,
+            } => Ok((NoteId::Draft(*draft), Revision::Draft(snapshot.revision))),
+            Self::Read { file, words, .. } => Ok((NoteId::Read(file.clone()), words.revision())),
+            Self::Stop(stop) => Err(stop.clone()),
         }
     }
 
@@ -322,9 +354,7 @@ impl Source {
         let choices = match self {
             Self::Played { snapshot, .. } => Choices::of(&snapshot.headings()),
             Self::Draft { headings, .. } => Choices::of(headings),
-            Self::Read { index, at, .. } => {
-                Choices::of(&crate::sessions::headings(&index.items[*at].entry.body))
-            }
+            Self::Read { words, .. } => Choices::of(&words.headings()),
             Self::Stop(_) => return None,
         };
         Some(Rc::new(choices))
@@ -332,6 +362,7 @@ impl Source {
 }
 
 /// Why a section tile shows no note.
+#[derive(Clone, PartialEq)]
 enum Stop {
     /// No session's note is played (a fight is open, or a recording is live, with no note).
     NoNote,
@@ -345,7 +376,7 @@ enum Stop {
         path: std::path::PathBuf,
     },
     /// A World note awaits the DM's choice in Lookup.
-    WorldConflict(String),
+    WorldConflict(NoteFile, String),
     /// No note at the tile's path.
     NoFile(String),
     /// The note cannot be read.
@@ -417,38 +448,50 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
             };
             let item = &index.items[at];
             let name = item.entry.name.clone();
-            if !crate::world::edit::editable(item, &index) {
+            let texts = root.app.world_notes.texts();
+            let editable = crate::world::edit::editable(item, &index);
+            let file = NoteFile::of(&item.entry);
+            let view = if editable {
+                match texts.view(&campaign, item, Place::World) {
+                    Ok(view) => Some(view),
+                    Err(error) => return Source::Stop(Stop::Unreadable(error)),
+                }
+            } else if crate::world::edit::editable_text(item, &index) {
+                texts.held_view(&campaign, &file)
+            } else {
+                None
+            };
+            let Some(view) = view else {
                 return Source::Read {
-                    id: item.entry.id,
+                    file,
                     name,
-                    index: index.clone(),
-                    at,
+                    words: ReadWords::Indexed { index, at },
+                    failed: None,
+                };
+            };
+            let failed = match view.state {
+                TextState::Conflict { .. } => return Source::Stop(Stop::WorldConflict(file, name)),
+                TextState::Missing => return Source::Stop(Stop::NoFile(file.path().to_owned())),
+                TextState::Failed(reason) => Some(reason),
+                TextState::Writing => None,
+            };
+            if !editable {
+                return Source::Read {
+                    file,
+                    name,
+                    words: ReadWords::Live(view.snapshot),
+                    failed,
                 };
             }
-            let view = match root
-                .app
-                .world_notes
-                .texts()
-                .view(&campaign, item, Place::World)
-            {
-                Ok(view) => view,
-                Err(error) => return Source::Stop(Stop::Unreadable(error)),
-            };
-            if let crate::world::texts::TextState::Conflict { .. } = view.state {
-                return Source::Stop(Stop::WorldConflict(name));
-            }
-            let draft = NoteDraft::World {
-                campaign: campaign.id,
-                id: item.entry.id,
-            };
-            match draft.words(root) {
-                Some((snapshot, headings)) => Source::Draft {
-                    draft,
-                    snapshot,
-                    headings,
-                    name: Some(name),
+            Source::Draft {
+                draft: NoteDraft::World {
+                    campaign: campaign.id,
+                    id: file.id(),
                 },
-                None => Source::Stop(Stop::NoFile(path.clone())),
+                headings: view.snapshot.headings(),
+                snapshot: view.snapshot,
+                name: Some(name),
+                failed,
             }
         }
     }
@@ -474,6 +517,7 @@ fn session_source(root: &mut SplatRoot, session: Uuid, name: Option<String>) -> 
             snapshot,
             headings,
             name,
+            failed: None,
         },
         None => Source::Stop(Stop::NoNote),
     }
@@ -610,6 +654,7 @@ fn draft_resolved(
         snapshot,
         headings,
         name,
+        ..
     } = source(root, &section.target)
     else {
         return None;
@@ -645,26 +690,6 @@ fn draft_found(
         || resolve(&snapshot.words, headings, heading),
         cx,
     )
-}
-
-/// A read note's words, as the index read them: tile `key`'s kept text while the index's load
-/// is the one it was made from, else made once, and kept.
-fn read_text(
-    root: &mut SplatRoot,
-    key: &TabKey,
-    id: Uuid,
-    index: &crate::lookup::ContentIndex,
-    at: usize,
-    cx: &mut gpui::App,
-) -> SharedString {
-    let of = (id, index.generation());
-    let kept = &mut root.pages.screen.tab(key, cx).kind.section;
-    if let Some(text) = kept.text.as_ref().and_then(|kept| kept.get(&of)) {
-        return text.clone();
-    }
-    let text = SharedString::from(index.items[at].entry.body.as_str());
-    kept.text = Some(Stamped::new(of, text.clone()));
-    text
 }
 
 /// What the tile's body shows now: one state, moved only by [`body_state`].
@@ -712,12 +737,12 @@ enum BodyState {
 /// composition stays until it ends.
 fn body_state(
     root: &mut SplatRoot,
+    source: Source,
     key: &TabKey,
     section: &Section,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> BodyState {
-    let source = source(root, &section.target);
     // A composition in this tile's editor holds it on its draft and heading, whatever the
     // source or the settings now name ([`Composing`]), while that draft answers.
     if let Some(held) = root
@@ -756,16 +781,14 @@ fn body_state(
             return read_only(found, None, |range| BodyState::Preview { snapshot, range });
         }
         Source::Read {
-            id,
-            name,
-            index,
-            at,
-        } => return read_state(root, key, section, (id, name, &index, at), cx),
+            file, name, words, ..
+        } => return read_state(root, key, section, (file, name, words), cx),
         Source::Draft {
             draft,
             snapshot,
             headings,
             name,
+            ..
         } => {
             let found = draft_found(
                 root,
@@ -821,32 +844,44 @@ fn body_state(
     }
 }
 
-/// The body state of a note with no draft: its words under the heading, read.
+/// Resolve and draw from the same revision, including after an edit or Undo.
 fn read_state(
     root: &mut SplatRoot,
     key: &TabKey,
     section: &Section,
-    (id, name, index, at): (Uuid, String, &crate::lookup::ContentIndex, usize),
+    (file, name, words): (NoteFile, String, ReadWords),
     cx: &mut gpui::App,
 ) -> BodyState {
+    let revision = words.revision();
     let of = Of {
-        note: NoteId::Read(id),
-        revision: Revision::Read(index.generation()),
+        note: NoteId::Read(file.clone()),
+        revision,
         heading: section.heading.clone(),
     };
-    let body = &index.items[at].entry.body;
     let found = resolved(
         root,
         key,
         of,
-        || resolve(body, &crate::sessions::headings(body), &section.heading),
+        || resolve(words.body(), &words.headings(), &section.heading),
         cx,
     );
-    read_only(found, Some(name.clone()), |range| BodyState::Read {
-        text: read_text(root, key, id, index, at, cx),
-        file: crate::lookup::NoteFile::of(&index.items[at].entry),
-        name,
-        range,
+    read_only(found, Some(name.clone()), |range| {
+        let stamp = (file.clone(), revision);
+        let kept = &mut root.pages.screen.tab(key, cx).kind.section.text;
+        let text = match kept.as_ref().and_then(|kept| kept.get(&stamp)) {
+            Some(text) => text.clone(),
+            None => {
+                let text = SharedString::from(words.body());
+                *kept = Some(Stamped::new(stamp, text.clone()));
+                text
+            }
+        };
+        BodyState::Read {
+            text,
+            file,
+            name,
+            range,
+        }
     })
 }
 
@@ -974,7 +1009,18 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let state = body_state(root, &room.key, section, window, cx);
+    let mut current = source(root, &section.target);
+    // A composition still shows the preceding note until it lands.
+    let held_elsewhere = root.pages.screen.composing.as_ref().is_some_and(|held| {
+        held.key == room.key
+            && !matches!(&current, Source::Draft { draft, .. } if *draft == held.draft)
+    });
+    let failed = match &mut current {
+        _ if held_elsewhere => None,
+        Source::Draft { failed, .. } | Source::Read { failed, .. } => failed.take(),
+        _ => None,
+    };
+    let state = body_state(root, current, &room.key, section, window, cx);
     // The editor is drawn only while the state is `Editing`: a keyboard it had goes to the tile.
     if !room.arranging && !matches!(state, BodyState::Editing { .. }) {
         keyboard_to_tile(root, &room.key, window, cx);
@@ -1107,7 +1153,7 @@ pub(super) fn view(
             let text = reader(
                 root,
                 &room.key,
-                Reading::Pin(NoteId::Read(file.id()), section.heading.clone()),
+                Reading::Pin(NoteId::Read(file.clone()), section.heading.clone()),
                 kit::TileProse::new(element(&room.key, "text"), text).note(name.clone(), file),
                 range,
                 cx,
@@ -1159,11 +1205,15 @@ pub(super) fn view(
                                     root.show_page(crate::Page::Sessions, cx);
                                 }
                             }
-                            Source::Read { id, .. }
-                            | Source::Draft {
-                                draft: NoteDraft::World { id, .. },
-                                ..
-                            } => {
+                            other => {
+                                let id = match other {
+                                    Source::Read { file, .. } => file.id(),
+                                    Source::Draft {
+                                        draft: NoteDraft::World { id, .. },
+                                        ..
+                                    } => id,
+                                    _ => return,
+                                };
                                 if let Target::Note(path) = &target.target
                                     && let Some(index) = root.app.lookup.index()
                                     && let Some(at) = index.at_path(path)
@@ -1185,11 +1235,27 @@ pub(super) fn view(
                                     );
                                 }
                             }
-                            _ => {}
                         }
                         cx.notify();
                     },
                 ))
+                .into_any_element(),
+        );
+    }
+    if !room.arranging
+        && let Some(reason) = failed
+    {
+        let retry = if populated && draft.is_some() {
+            "Retry with Ctrl+S in the note."
+        } else {
+            "Retry with Ctrl+S in World or Lookup."
+        };
+        let words: SharedString = format!("{reason} {retry}").into();
+        view.warning = Some(words.clone());
+        view.body = Body::Content(
+            kit::v_flex()
+                .child(kit::Message::new(kit::Tone::Error, words).small())
+                .child(super::super::tile::body(view.body))
                 .into_any_element(),
         );
     }
@@ -1486,15 +1552,22 @@ fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot
             words: UNSAVED_NOTE.into(),
             action: Some(open_session(root, id, cx)),
         },
-        Stop::WorldConflict(name) => {
-            let target = name.clone();
+        Stop::WorldConflict(file, name) => {
+            let from = id.clone();
+            let to = crate::lookup::card::Destination::Object {
+                id: file.id(),
+                path: file.path().to_owned(),
+                heading: None,
+            };
             let action = kit::Link::new(at("choose"), "Choose in Lookup")
                 .on_click(super::super::tile::on(
                     root,
                     id,
                     cx,
-                    move |root, _, _, cx| {
-                        root.app.lookup.open_note_link(&target, None, &root.ctx);
+                    move |root, _, window, cx| {
+                        super::super::lookup_for_link(root, &from, window, cx, |root| {
+                            root.app.lookup.open_destination(&to);
+                        });
                         cx.notify();
                     },
                 ))
@@ -1506,9 +1579,52 @@ fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot
         }
         Stop::NoFile(path) => {
             let words: SharedString = format!("No note at “{path}”.").into();
+            let change = change_section(root, id, cx);
+            let action = if let Some(campaign) = root.app.campaigns.active_id()
+                && let Some(held) = root.app.world_notes.texts().waiting_at(campaign, &path)
+            {
+                let revision = held.revision;
+                let copied = root
+                    .pages
+                    .screen
+                    .tab_if(id)
+                    .and_then(|tab| tab.kind.section.copied.as_ref()?.owner())
+                    == Some(&revision);
+                let key = id.clone();
+                let copy = kit::Button::quiet(
+                    at("copy-draft"),
+                    if copied { "Copied" } else { "Copy draft text" },
+                )
+                .on_click(super::super::tile::on(
+                    root,
+                    id,
+                    cx,
+                    move |root, _, window, cx| {
+                        if root.app.campaigns.active_id() == Some(campaign)
+                            && let Some(now) =
+                                root.app.world_notes.texts().waiting_at(campaign, &path)
+                            && now.revision == revision
+                        {
+                            let receipt =
+                                kit::Copied::write(revision, now.words.to_string(), window, cx);
+                            root.pages.screen.tab(&key, cx).kind.section.copied = Some(receipt);
+                            cx.notify();
+                        }
+                    },
+                ));
+                Some(
+                    kit::v_flex()
+                        .items_start()
+                        .child(kit::button::line([copy]))
+                        .children(change)
+                        .into_any_element(),
+                )
+            } else {
+                change
+            };
             return View::body(Body::Empty {
                 words: words.clone(),
-                action: change_section(root, id, cx),
+                action,
             })
             .warning(words);
         }
@@ -1708,7 +1824,7 @@ pub(crate) struct Offered(Option<Stamped<OfTarget, NoteHeadings>>);
 #[derive(PartialEq)]
 struct OfTarget {
     target: Target,
-    note: Option<(NoteId, Revision)>,
+    note: Result<(NoteId, Revision), Stop>,
     index: Option<u64>,
 }
 
@@ -1886,7 +2002,9 @@ fn offered(root: &mut SplatRoot, target: Target) -> NoteHeadings {
         }
         | Source::Read { name, .. } => format!("Finds “{name}”.").into(),
         Source::Draft { name: None, .. } | Source::Played { .. } => "This session’s note.".into(),
-        Source::Stop(Stop::WorldConflict(name)) => format!("Finds “{name}”.").into(),
+        Source::Stop(Stop::WorldConflict(_, name)) => {
+            format!("“{name}” changed on disk. Choose in Lookup.").into()
+        }
         Source::Stop(Stop::NoFile(_)) => "No note at this path.".into(),
         Source::Stop(Stop::Unreadable(error)) => error.clone().into(),
         Source::Stop(Stop::NoNote) => NO_NOTE.into(),

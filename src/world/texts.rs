@@ -194,6 +194,22 @@ impl Text {
         }
     }
 
+    fn view(&self) -> TextView {
+        let snapshot = self.draft.body.snapshot();
+        TextView {
+            words: snapshot.words.clone(),
+            snapshot,
+            state: self.state(),
+        }
+    }
+
+    /// An editor can have unsaved words or a fault, or have saved before `poll` asks the
+    /// index to read the file. After that the index is the source, and it takes in the write
+    /// a moment later. A clean note kept for Undo cannot override the index.
+    fn ahead_of_index(&self) -> bool {
+        self.draft.unsaved() || (self.stale && self.draft.state == DraftState::Saved)
+    }
+
     fn state(&self) -> TextState {
         match &self.draft.state {
             DraftState::Conflict { words, .. } => TextState::Conflict {
@@ -506,12 +522,44 @@ impl Texts {
         text.drawn_in = draw;
         // The index sees the note again: a draft whose file went looks at it now.
         text.recheck();
-        let snapshot = text.draft.body.snapshot();
-        Ok(TextView {
-            words: snapshot.words.clone(),
-            snapshot,
-            state: text.state(),
-        })
+        Ok(text.view())
+    }
+
+    /// A read-only view must neither open a draft nor keep an editor alive.
+    /// A sync copy can share an ID, and a different note can take over the path.
+    pub fn held_view(
+        &self,
+        campaign: &Campaign,
+        file: &crate::lookup::NoteFile,
+    ) -> Option<TextView> {
+        self.store
+            .borrow()
+            .texts
+            .iter()
+            .find(|text| {
+                text.campaign == campaign.id
+                    && text.id == file.id()
+                    && text.draft.path == campaign.path.join(file.path())
+                    && text.ahead_of_index()
+            })
+            .map(Text::view)
+    }
+
+    /// A missing tile can still offer the words held for its path. A path
+    /// alone cannot choose between two drafts left by a file replacement.
+    pub fn waiting_at(
+        &self,
+        campaign: Uuid,
+        path: &str,
+    ) -> Option<crate::note_editor::history::Snapshot> {
+        let store = self.store.borrow();
+        let mut held = store.texts.iter().filter(|text| {
+            text.campaign == campaign
+                && text.draft.unsaved()
+                && (text.relative == path || text.relative.strip_suffix(".md") == Some(path))
+        });
+        let text = held.next()?;
+        held.next().is_none().then(|| text.draft.body.snapshot())
     }
 
     /// World, Lookup and screen tiles all check the same draft before removing a linked file.
@@ -1288,6 +1336,15 @@ mod tests {
         let edited = format!("{words}At low tide.");
         texts.edited(campaign.id, id, Place::Lookup, &edited);
         texts.save_pending();
+        let file = crate::lookup::NoteFile::new(id, relative);
+        assert_eq!(
+            texts
+                .held_view(&campaign, &file)
+                .as_ref()
+                .map(|view| &*view.words),
+            Some(edited.as_str()),
+            "the tile keeps a save until poll asks the index to read it"
+        );
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             format!("\u{feff}{edited}")
@@ -1317,6 +1374,72 @@ mod tests {
             Some("From disk.")
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+
+        // A read-only tile observes the draft without postponing the save on leave.
+        let observing = Texts::new();
+        observing.view(&campaign, item, Place::Lookup).unwrap();
+        observing.edited(campaign.id, id, Place::Lookup, "Leaving.");
+        observing.begin_draw();
+        let other = Campaign::local(Uuid::new_v4(), "Other", dir.path());
+        for (owner, note, name, matches) in [
+            (&campaign, id, relative, true),
+            (&other, id, relative, false),
+            (&campaign, Uuid::new_v4(), relative, false),
+            (&campaign, id, "Notes/Copy.md", false),
+        ] {
+            let file = crate::lookup::NoteFile::new(note, name);
+            let view = observing.held_view(owner, &file);
+            assert_eq!(
+                view.as_ref().map(|view| &*view.words),
+                matches.then_some("Leaving."),
+                "a plain tile requires the same campaign, ID and path: {note} {name}"
+            );
+        }
+        observing.poll(Instant::now());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{head}Leaving."),
+            "a read-only tile does not delay the last editor's save"
+        );
+        fs::write(&path, &outside).unwrap();
+
+        // A missing tile knows only its path. A replacement can leave two drafts there.
+        let saved = Texts::new();
+        let single = Texts::new();
+        let pair = Texts::new();
+        for store in [&saved, &single, &pair] {
+            store.view(&campaign, item, Place::Lookup).unwrap();
+        }
+        for store in [&single, &pair] {
+            store.edited(campaign.id, id, Place::Lookup, &edited);
+        }
+        let replacement = Uuid::new_v4();
+        fs::write(
+            &path,
+            format!("---\nsplat_schema: 2\nsplat_id: {replacement}\nsplat_kind: world\nsplat_name: Ash Cove\n---\nNew note."),
+        )
+        .unwrap();
+        let replaced = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let new_item = &replaced.items[replaced.position(replacement).unwrap()];
+        pair.view(&campaign, new_item, Place::World).unwrap();
+        pair.edited(campaign.id, replacement, Place::World, "New draft.");
+        fs::remove_file(&path).unwrap();
+        for (case, store, owner, expected) in [
+            ("one draft", &single, campaign.id, Some(edited.as_str())),
+            ("two drafts", &pair, campaign.id, None),
+            ("saved", &saved, campaign.id, None),
+            ("another campaign", &single, other.id, None),
+        ] {
+            for name in [relative, "Notes/Ash Cove"] {
+                let held = store.waiting_at(owner, name);
+                assert_eq!(
+                    held.as_ref().map(|snapshot| &*snapshot.words),
+                    expected,
+                    "copy needs one unsaved draft: {case} at {name}"
+                );
+            }
+        }
+        fs::write(&path, &outside).unwrap();
 
         let file = WorldFile {
             root: dir.path().to_owned(),

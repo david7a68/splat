@@ -5999,6 +5999,160 @@ fn a_section_tile_keeps_a_composition_and_names_a_note_not_opened() {
     );
 }
 
+/// A plain note stays read-only even when the DM is editing it in Lookup.
+#[test]
+fn world_section_draft_layout() {
+    use crate::world::texts::Place;
+    let views = crate::gui::harness::layout(
+        "screen-world-draft",
+        Seed::World,
+        |shell| {
+            playing(shell);
+            shell.expect_index();
+            write_screen(
+                shell,
+                &sections_file(&[
+                    (
+                        "trips",
+                        0,
+                        0,
+                        4,
+                        7,
+                        r#""note": "Gate Mechanics", "heading": "Forced trips""#,
+                    ),
+                    (
+                        "rules",
+                        4,
+                        0,
+                        8,
+                        7,
+                        r#""note": "Gate Mechanics.md", "heading": "New rules""#,
+                    ),
+                ]),
+            );
+            shell.update_and_notify(|root| {
+                let campaign = root.app.campaigns.active_campaign().unwrap();
+                let index = root.app.lookup.index().unwrap();
+                let item = &index.items[index.at_path("Gate Mechanics.md").unwrap()];
+                let texts = root.app.world_notes.texts();
+                texts.view(&campaign, item, Place::Lookup).unwrap();
+                let id = item.entry.id;
+                texts.edited(
+                    campaign.id,
+                    id,
+                    Place::Lookup,
+                    "## Forced trips\n\nCross at dusk.\n\n## New rules\n\nBring a lantern.\n",
+                );
+                texts.fail_writes(campaign.id, id, Some(28));
+                texts.save_now(campaign.id, id);
+            });
+        },
+        |shell| {
+            let trips = painted_in(shell, "Forced trips");
+            let rules = painted_in(shell, "New rules");
+            assert!(
+                trips.contains("Cross at dusk.")
+                    && !trips.contains("Every forced trip")
+                    && rules.contains("Bring a lantern.")
+                    && section_editor(shell, "trips").is_none(),
+                "plain tiles read the live body and the new heading without an editor: {trips} / {rules}"
+            );
+            assert!(
+                trips.contains("Disk is full")
+                    && trips.contains("Ctrl+S")
+                    && rules.contains("Disk is full"),
+                "a failed write shows the reason and retry beside the live words: {trips} / {rules}"
+            );
+            let offered = |shell: &mut Shell, undo| {
+                shell.update(|root, _, cx| {
+                    let settings = super::tiles::section::Settings::of(&crate::screen::Section {
+                        target: crate::screen::Target::Note("Gate Mechanics.md".into()),
+                        heading: "New rules".into(),
+                    });
+                    if undo {
+                        let index = root.app.lookup.index().unwrap();
+                        let gate = &index.items[index.at_path("Gate Mechanics.md").unwrap()];
+                        root.app.world_notes.texts().step(
+                            root.app.campaigns.active_id().unwrap(),
+                            gate.entry.id,
+                            Place::Lookup,
+                            true,
+                        );
+                        cx.notify();
+                    }
+                    settings
+                        .offered(root)
+                        .unwrap()
+                        .headings
+                        .unwrap()
+                        .names
+                        .clone()
+                })
+            };
+            let before = offered(shell, false);
+            let after = offered(shell, true);
+            assert!(
+                before == ["Forced trips", "New rules"]
+                    && after == ["Forced trips", "Reliability"]
+                    && painted_in(shell, "Forced trips").contains("Every forced trip"),
+                "the picker and the tile follow the same live edit and Undo: {before:?} / {after:?}"
+            );
+            // Reload leaves a clean note in the store for Undo after Lookup closes.
+            let campaign = shell.campaign();
+            let path = campaign.path.join("Gate Mechanics.md");
+            let texts = shell.read_app(|app| app.world_notes.texts().clone());
+            let index = shell.read_app(|app| app.lookup.index().unwrap());
+            let gate = &index.items[index.at_path("Gate Mechanics.md").unwrap()];
+            let id = gate.entry.id;
+            texts.fail_writes(campaign.id, id, None);
+            texts.view(&campaign, gate, Place::Lookup).unwrap();
+            texts.edited(campaign.id, id, Place::Lookup, "My draft.");
+            fs::write(&path, "## Forced trips\n\nFirst change.\n").unwrap();
+            texts.save_now(campaign.id, id);
+            let conflict = texts.disk(campaign.id, id).is_some();
+            texts.reload(campaign.id, id).unwrap();
+            shell.update_and_notify(|_| {});
+            fs::write(&path, "## Forced trips\n\nSecond change.\n\n## Floods\n").unwrap();
+            shell.reload_index(Some(id));
+            let headings = offered(shell, false);
+            let trips = painted_in(shell, "Forced trips");
+            assert!(
+                conflict
+                    && texts.reloaded(campaign.id, id)
+                    && trips.contains("Second change.")
+                    && headings == ["Forced trips", "Floods"],
+                "the tile and picker follow the next outside edit after reload: {trips} / {headings:?}"
+            );
+
+            // Open the current bytes, type and leave Lookup with only the tile showing.
+            texts.reload(campaign.id, id).unwrap();
+            texts.view(&campaign, gate, Place::Lookup).unwrap();
+            let leaving = "## Forced trips\n\nOn leaving.\n";
+            texts.edited(campaign.id, id, Place::Lookup, leaving);
+            shell.update_and_notify(|_| {});
+            shell.update_and_notify(|_| {});
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                leaving,
+                "the plain tile does not delay saving on leave after reload"
+            );
+            let width = tile(shell, "Forced trips").size.width;
+            let height = shell
+                .expect_bounds("screen-grid", "room for tiles")
+                .size
+                .height;
+            (width, height)
+        },
+    );
+    assert!(
+        views.minimum.1 < views.narrow.1
+            && views.compact.0 < views.desktop.0
+            && views.desktop.0 < views.full_4k.0
+            && views.desktop.1 < views.tall.1,
+        "the live section gains width and the grid gains height"
+    );
+}
+
 /// A, an unrelated B, and Undo of A across two tiles on two notes (this session's, and a world
 /// note of the DM's): B's words stay, and A's go back on screen with its data. A note Splat does
 /// not write (a plain note) is read in the tile: two tiles on one roll table keep two results,
@@ -6022,6 +6176,10 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
     )
     .unwrap();
     shell.reload_index(Some(ferryman));
+    let ferry_file = root.join("NPCs/Ferryman.md");
+    let original = fs::read(&ferry_file).unwrap();
+    // The index knows the file but the first read can no longer open it.
+    fs::write(&ferry_file, [0xff]).unwrap();
     write_screen(
         &mut shell,
         &sections_file(&[
@@ -6052,6 +6210,14 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
             ),
         ]),
     );
+    let unreadable = painted_in(&mut shell, "Crossings");
+    assert!(
+        unreadable.contains("NPCs/Ferryman.md")
+            && unreadable.contains("cannot read")
+            && section_editor(&mut shell, "crossings").is_none(),
+        "a failed first read names the file and stops the tile: {unreadable}"
+    );
+    fs::write(&ferry_file, original).unwrap();
     load_session(&mut shell, SESSION_WORDS);
     assert!(
         painted_in(&mut shell, "Crossings").contains("The ferry runs at dawn."),
@@ -6184,9 +6350,75 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
     );
     shell.capture("screen-section-notes__01-two-notes-two-rolls__1920x1080");
 
+    // A save fault keeps the editor. Losing the file or meeting another version
+    // stops only this tile, and restoring the file lets the same words save.
+    let campaign = shell.campaign();
+    let texts = shell.read_app(|app| app.world_notes.texts().clone());
+    shell.press("alt-2 enter");
+    shell.type_text("Beacon.");
+    texts.fail_writes(campaign.id, ferryman, Some(28));
+    shell.press("ctrl-s");
+    shell.capture("screen-section-notes__03-failed__1920x1080");
+    let failed = painted_in(&mut shell, "Crossings") + &open_in(&mut shell, "crossings");
+    texts.fail_writes(campaign.id, ferryman, None);
+    shell.press("ctrl-s");
+    assert!(
+        failed.contains("Disk is full")
+            && failed.contains("Beacon.")
+            && !painted_in(&mut shell, "Crossings").contains("Disk is full")
+            && fs::read_to_string(&ferry_file).unwrap().contains("Beacon."),
+        "a failed World tile keeps the words and Ctrl+S retries: {failed}"
+    );
+    let saved = fs::read_to_string(&ferry_file).unwrap();
+    shell.reload_index(Some(ferryman));
+    for (outside, choice) in [
+        (None, "Copy draft text"),
+        (Some("Changed."), "Choose in Lookup"),
+    ] {
+        let held = format!("## Crossings\n\nHeld for {choice}.\n");
+        texts.edited(
+            campaign.id,
+            ferryman,
+            crate::world::texts::Place::World,
+            &held,
+        );
+        match outside {
+            None => fs::remove_file(&ferry_file).unwrap(),
+            Some(words) => fs::write(&ferry_file, format!("{saved}{words}")).unwrap(),
+        }
+        texts.save_now(campaign.id, ferryman);
+        shell.update_and_notify(|_| {});
+        let state = if outside.is_none() {
+            "missing"
+        } else {
+            "conflict"
+        };
+        shell.capture(&format!("screen-section-notes__04-{state}__1920x1080"));
+        let stopped = painted_in(&mut shell, "Crossings");
+        assert!(
+            shell
+                .bounds(choice)
+                .is_some_and(|at| tile(&mut shell, "Crossings").contains(&at.center()))
+                && !stopped.contains("Held for")
+                && section_editor(&mut shell, "crossings").is_none()
+                && painted_in(&mut shell, "Forced trips").contains("Every forced trip"),
+            "only the affected World tile stops and offers recovery: {choice} / {stopped}"
+        );
+        if outside.is_none() {
+            shell.click(choice);
+            assert_eq!(
+                shell.clipboard_text().as_deref(),
+                Some(held.as_str()),
+                "copy returns the entire missing note draft"
+            );
+        }
+        fs::write(&ferry_file, &saved).unwrap();
+        texts.reload(campaign.id, ferryman).unwrap();
+        shell.reload_index(Some(ferryman));
+    }
+
     // A sync leaves repeated headings in an editable world note and a plain note. Both
     // spellings of the table's path must lead to the actual file, including its extension.
-    let ferry_file = root.join("NPCs/Ferryman.md");
     for (file, heading) in [(&ferry_file, "Crossings"), (&gate, "Forced trips")] {
         let words = fs::read_to_string(file).unwrap();
         fs::write(file, format!("{words}\n\n## {heading}\n\nAnother place.\n")).unwrap();

@@ -112,7 +112,7 @@ src/gui/pages/screen/tiles/entries.rs hand-view-state 1
 src/gui/pages/screen/tiles/mod.rs hand-view-state 1
 src/gui/pages/screen/tiles/party.rs hand-view-state 2
 src/gui/pages/screen/tiles/quick.rs hand-view-state 1
-src/gui/pages/screen/tiles/section.rs hand-view-state 4
+src/gui/pages/screen/tiles/section.rs hand-view-state 5
 # DM screen: the band's grid dots (Tab stops), each tile's box and its rows' parts (the tile
 # contract's focus rule), and the shared strip's unselected tabs (Tab stops).
 src/gui/pages/screen/band.rs page-focus 2
