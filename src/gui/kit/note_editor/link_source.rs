@@ -43,12 +43,15 @@ impl NoteLink {
 #[derive(Clone, Debug)]
 pub enum Made {
     /// `Create “words”`: a plain World note of that name.
-    Note(String),
+    Note {
+        name: String,
+        shown: Option<String>,
+    },
     Storyline {
         name: String,
         summary: String,
     },
-    /// `Save to World` on a rolled NPC.
+    /// `Save NPC` on a rolled NPC.
     Npc(Generated),
 }
 
@@ -255,6 +258,9 @@ pub trait LinkSource: 'static {
     fn npc_action(&self, _: NpcAction) -> Option<NpcCard> {
         None
     }
+
+    /// The indexed destination shown on a generated NPC card. Does no file I/O.
+    fn npc_destination(&self, name: &str) -> Result<String, String>;
 
     /// A new NPC from the campaign's tables, or why none was made.
     fn roll_npc(&self) -> Result<Generated, String>;

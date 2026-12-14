@@ -60,6 +60,7 @@ pub struct Cast {
 enum BadgeSource<'a> {
     Badge(&'a Badge),
     Words(String),
+    Chance(i64),
 }
 
 /// What a row shows from the current action, and, for a rolled attack, the dice and run change
@@ -300,6 +301,7 @@ impl Run {
     pub fn edit_amount(&mut self, words: String) {
         if self.amount != words {
             self.amount = words;
+            self.amount_refused = None;
             self.amount_source = AmountSource::Typed;
             self.move_offer(OfferMove::AmountEdited);
         }
@@ -308,7 +310,7 @@ impl Run {
     /// Only damage can be copied. Checks, attack totals and
     /// recharge rolls do not describe an amount of damage.
     pub fn copyable_roll(&self) -> Option<i64> {
-        let roll = self.dock_roll.as_ref()?;
+        let roll = self.card_roll()?;
         (self.amount.is_empty()
             && self.armed.is_none()
             && roll.total > 0
@@ -344,6 +346,7 @@ impl Run {
     pub fn take_hit_offer(&mut self) {
         if let Some(damage) = self.hit_offer().map(|offer| offer.damage) {
             self.amount = damage.to_string();
+            self.amount_source = AmountSource::Action;
             self.move_offer(OfferMove::Taken);
             self.focus_amount = true;
         }
@@ -567,7 +570,10 @@ impl Run {
             self.spend_inspiration(actor);
         }
         if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
-            self.dock_roll = Some(first.clone());
+            self.standalone = Some(super::dock::StandaloneRoll::Card {
+                key: self.state.participants[actor].key.clone(),
+                roll: first.clone(),
+            });
             self.badges.insert(actor, first.headline().into());
         }
         self.keep_for_reroll(actor, actor, outcome, None);
@@ -706,10 +712,11 @@ impl Run {
         } else if kept.shown != kept.actor {
             self.show_attack(kept.shown, &outcome);
         } else if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
-            if self.dock_roll.as_ref()
-                == kept.outcome.first.as_ref().or(kept.outcome.damage.as_ref())
+            if let Some(super::dock::StandaloneRoll::Card { key, roll }) = &mut self.standalone
+                && *key == self.state.participants[kept.actor].key
+                && Some(&*roll) == kept.outcome.first.as_ref().or(kept.outcome.damage.as_ref())
             {
-                self.dock_roll = Some(first.clone());
+                *roll = first.clone();
             }
             self.badges.insert(kept.shown, first.headline().into());
         }
@@ -847,7 +854,10 @@ impl Run {
             }
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
             RowChoice::Defended(damage) => {
-                self.edit_amount(damage.to_string());
+                self.amount = damage.to_string();
+                self.amount_source = AmountSource::Action;
+                self.amount_refused = None;
+                self.move_offer(OfferMove::AmountEdited);
                 self.focus_amount = true;
                 return;
             }
@@ -1169,6 +1179,8 @@ impl Run {
         self.also.clear();
         self.halved.clear();
         self.amount.clear();
+        self.amount_source = AmountSource::Action;
+        self.amount_refused = None;
         self.focus_amount = true;
     }
 
@@ -1291,7 +1303,7 @@ impl Run {
     pub fn row_badge_detail(&self, row: usize) -> Option<String> {
         match self.row_badge_source(row)? {
             BadgeSource::Badge(badge) => badge.detail.clone(),
-            BadgeSource::Words(_) => None,
+            BadgeSource::Words(_) | BadgeSource::Chance(_) => None,
         }
     }
 
@@ -1503,6 +1515,11 @@ impl Run {
                 "Below AC. If it hits, press I to fill Amount, then Enter to apply damage."
             }
             .to_owned()
+        } else {
+            status
+        };
+        let status = if self.lookup_open || self.notes_open {
+            status.replace("Escape stops.", "Choose Stop to finish.")
         } else {
             status
         };
@@ -1835,6 +1852,7 @@ impl Run {
         let words = self.row_badge_source(row).map(|source| match source {
             BadgeSource::Badge(badge) => badge.words.clone(),
             BadgeSource::Words(words) => words,
+            BadgeSource::Chance(chance) => format!("{chance}% to hit"),
         })?;
         Some(match self.defence(row) {
             Some(defended) => format!("{words} · {}: {}", defended.words, defended.amounts()),
@@ -1872,6 +1890,14 @@ impl Run {
         defended(&p.definition, &self.badges.get(&row)?.kinds)
     }
 
+    /// While aiming, the roster has a column for the odds. A result takes their place.
+    pub fn row_chance(&self, row: usize) -> Option<i64> {
+        match self.row_badge_source(row)? {
+            BadgeSource::Chance(chance) => Some(chance),
+            _ => None,
+        }
+    }
+
     /// Where the row's roll words come from: a badge of the current action, or other words.
     fn row_badge_source(&self, row: usize) -> Option<BadgeSource<'_>> {
         // A save's rolled damage that waits for Enter comes first for its targets: the row
@@ -1904,10 +1930,20 @@ impl Run {
         }
         let bonus = bonus + self.changes(armed.actor).0;
         let chance = hit_chance(bonus, p.armor_class?, armed.mode);
-        Some(BadgeSource::Words(match mode_words(armed.mode) {
-            Some(mode) => format!("{chance}% to hit · {mode}"),
-            None => format!("{chance}% to hit"),
-        }))
+        Some(BadgeSource::Chance(chance))
+    }
+
+    /// Show the decision with the total as soon as a target has rolled.
+    pub fn save_outcome(&self, row: usize) -> Option<String> {
+        let total = *self.saves.get(&row)?;
+        let RollLink::SaveDc { dc, .. } = self.armed.as_ref()?.link else {
+            return None;
+        };
+        Some(if total >= dc {
+            format!("Saved ({total})")
+        } else {
+            format!("Failed ({total})")
+        })
     }
 
     /// A save result in place of AC on a row, such as `DEX` and 19.
@@ -3669,7 +3705,7 @@ mod tests {
     }
 
     #[test]
-    fn an_attack_armed_with_advantage_says_so_in_its_hint_and_on_each_row() {
+    fn an_attack_armed_with_advantage_states_its_mode_once_in_the_hint() {
         let (mut run, actor) = live_actor();
         let target = (0..3).find(|row| *row != actor).unwrap();
         let mut advantage = ask(attack(), actor);
@@ -3681,11 +3717,7 @@ mod tests {
             "iter-19-R-FT2: {}",
             view.status
         );
-        assert!(
-            run.row_badge(target)
-                .unwrap()
-                .ends_with("% to hit · advantage")
-        );
+        assert!(run.row_badge(target).unwrap().ends_with("% to hit"));
         let mut disadvantage = ask(attack(), actor);
         disadvantage.mode = Mode::Disadvantage;
         run.roll_link(disadvantage);
@@ -3695,11 +3727,7 @@ mod tests {
                 .status
                 .starts_with("With disadvantage. ")
         );
-        assert!(
-            run.row_badge(target)
-                .unwrap()
-                .ends_with("% to hit · disadvantage")
-        );
+        assert!(run.row_badge(target).unwrap().ends_with("% to hit"));
         // A plain roll names no mode.
         run.roll_link(ask(attack(), actor));
         assert!(

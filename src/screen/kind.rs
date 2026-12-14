@@ -143,6 +143,22 @@ impl Nine {
         self.0.len() != before
     }
 
+    /// Move a chosen action by one key. A late press uses the reference, not
+    /// the old place. Entries beyond the ninth are outside this list.
+    pub fn move_action(&mut self, action: &crate::trackers::ActionRef, earlier: bool) {
+        let Some(at) = self.0.iter().position(|held| held == action) else {
+            return;
+        };
+        let next = if earlier {
+            at.saturating_sub(1)
+        } else {
+            at + 1
+        };
+        if next < self.0.len() {
+            self.0.swap(at, next);
+        }
+    }
+
     pub fn is_full(&self) -> bool {
         self.0.len() >= QUICK_MOST
     }
@@ -376,7 +392,7 @@ impl Kind {
                 default: span(4, 4),
             },
             Self::CurrentScene => Spec {
-                title: "Current scene",
+                title: "Current section",
                 about: "The section you choose in the play bar.",
                 least: span(3, 2),
                 default: span(4, 5),

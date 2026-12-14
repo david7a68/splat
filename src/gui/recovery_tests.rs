@@ -80,7 +80,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.settle();
     shell.update_app(|app| app.recovery.finish_writes(true));
     let mut shell = shell.restart(NAME, Exit::Crash);
-    shell.click_through(&["DM screen", "Resume"]);
+    shell.click_through(&["DM screen", "Resume session"]);
     show(&mut shell, ira);
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
@@ -95,7 +95,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
             .contains("- [ ] [[Ira]] owes a chart.")
     );
     let mut shell = shell.reopen(NAME);
-    shell.click_through(&["DM screen", "Resume"]);
+    shell.click_through(&["DM screen", "Resume session"]);
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
     show(&mut shell, esen);
@@ -129,7 +129,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
         "id:library-scope",
         "Ashen Marches",
         "Ash Exposure · Rule",
-        "Edit Markdown",
+        "Edit",
         "Markdown editor",
     ]);
     let file = shell.read_app(|app| app.library.open_file().unwrap());

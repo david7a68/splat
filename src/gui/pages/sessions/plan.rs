@@ -1,6 +1,6 @@
-//! The session's plan (`Sessions::plan_pane`): its heading and count, the Add strip (Fight,
-//! Group, Rest and the rarer kinds under `⋯`), its rows (the session's events, the planned
-//! fights with the scenes before them, the planned groups), the Scene field, and the plan's
+//! The session's plan. Its heading and count, the Add strip (Fight, Group, Scene,
+//! Rest and other choices under `⋯`), its rows (session events followed by
+//! fights, scenes and groups in note order), the Scene field, and the plan's
 //! message footer. The rows' words and acts are the plan's (`Sessions::gv_plan`,
 //! `gv_plan_act`); the open row shows the event's fields, a journey's checks or how a played
 //! fight ended.
@@ -27,12 +27,19 @@ use gpui::{
 };
 use std::cell::RefCell;
 use std::rc::Rc;
-use theme::{Density, L, M, S, Type, XS, colors};
+use theme::{Density, L, S, Type, XS, colors};
+
+/// A menu over the draft stops before the editor's scroll bar.
+pub(super) fn menu_lane() -> Pixels {
+    theme::SCROLL_BAR_WIDTH + kit::note_editor::frame_inset()
+}
 
 /// The plan's GPUI state: its scroll column and what its last frame measured.
 #[derive(Default)]
 pub(crate) struct State {
     pub(super) scroll: ScrollHandle,
+    /// The DM can put more height into the draft while copying event details.
+    pub(super) more_note: bool,
     probes: Rc<RefCell<Probes>>,
     /// Each moving row's menu button keyboard, by the row (`RowId`): a moved row keeps it at
     /// its new place.
@@ -53,9 +60,10 @@ type DetailsProbe<'a> = (&'a Rc<RefCell<Probes>>, usize);
 /// the rows' width, each row's height and kind, and each open row's details.
 #[derive(Clone, Default, PartialEq)]
 struct Probe {
-    pane: Option<Pixels>,
+    available: Option<Pixels>,
     content: Option<Pixels>,
     header: Option<Pixels>,
+    footer: Pixels,
     width: Option<Pixels>,
     rows: Vec<Option<(RowKind, Pixels)>>,
     details: Vec<Pixels>,
@@ -65,35 +73,24 @@ struct Probe {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum RowKind {
     Scene,
-    /// The next fight still to come: the plan's first planned fight.
-    NextFight,
     Other,
 }
 
 impl Probe {
-    /// The fold's measure (`fold::Measure`): the rows' room, the closed rows without the scenes,
-    /// the scenes, the opened rows' details, and the next fight's bottom with the details and
-    /// scenes above it. `None` until a whole frame was measured.
-    #[allow(clippy::type_complexity)]
-    fn fold(&self) -> Option<(f32, (f32, f32, f32), Option<(f32, f32, f32)>)> {
-        let viewport = f32::from(self.pane? - self.header?);
-        let (mut closed, mut scenes, mut details) = (0.0, 0.0, 0.0);
-        let mut next = None;
+    /// A row counts at its closed height. Reading a Log must not hide the scenes.
+    fn fold(&self) -> Option<(f32, f32, f32)> {
+        let viewport = f32::from(self.available? * SHARE - self.header?);
+        let (mut closed, mut scenes) = (0.0, 0.0);
         for (at, row) in self.rows.iter().enumerate() {
             let (kind, height) = (*row)?;
-            let height = f32::from(height);
-            let opened = f32::from(self.details.get(at).copied().unwrap_or_default());
-            if kind == RowKind::NextFight && next.is_none() {
-                next = Some((closed + height, details, scenes));
-            }
+            let opened = self.details.get(at).copied().unwrap_or_default();
             if kind == RowKind::Scene {
-                scenes += height;
+                scenes += f32::from(height);
             } else {
-                closed += height - opened;
-                details += opened;
+                closed += f32::from(height - opened);
             }
         }
-        Some((viewport, (closed, scenes, details), next))
+        Some((viewport, closed, scenes))
     }
 }
 
@@ -104,6 +101,16 @@ fn probe(
 ) -> impl IntoElement {
     let probes = probes.clone();
     kit::on_prepaint(move |bounds, _, _| write(&mut probes.borrow_mut().now, bounds))
+}
+
+/// Room above the draft, before the content cap. Folding always uses
+/// the usual split, even when the DM opens details or asks for more writing room.
+pub(super) const SHARE: f32 = 0.62;
+pub(super) fn available(state: &State) -> impl IntoElement + use<> {
+    let probes = state.probes.clone();
+    kit::on_prepaint(move |bounds, _, _| {
+        probes.borrow_mut().now.available = Some(bounds.size.height)
+    })
 }
 
 /// A reveal of row `at`'s closed part, its title line and second line, not the open details under
@@ -169,7 +176,10 @@ pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
 /// The rests' lines in the plan's footer: the ask pressed in the plan, and the party's rest's
 /// result, while the plan shows the session being played (`Rests::lines`). Their presses carry
 /// `SessionAct::Outside` back to the rests.
-fn rest_lines(root: &mut SplatRoot) -> Vec<crate::sessions::page::gpui_facade::FooterLine> {
+fn rest_lines(
+    root: &mut SplatRoot,
+    footer: &mut Vec<crate::sessions::page::gpui_facade::FooterLine>,
+) -> Vec<crate::sessions::page::gpui_facade::FooterLine> {
     let Some(session) = root.app.plan_in_play() else {
         return Vec::new();
     };
@@ -181,6 +191,14 @@ fn rest_lines(root: &mut SplatRoot) -> Vec<crate::sessions::page::gpui_facade::F
         campaign.as_deref(),
         &AskedIn::Plan(session),
         |press| crate::sessions::page::SessionAct::Outside(press.code()),
+        |ticket| {
+            // Only this rest's own Add line moves to the result. Keep its
+            // warning about fights with saved HP and leave other events alone.
+            let at = footer.iter().position(|line| {
+                line.press_undo().and_then(|press| press.ticket).as_ref() == Some(ticket)
+            })?;
+            Some(footer.remove(at).words)
+        },
     );
     for line in rests.kept {
         messages.kept(line);
@@ -225,11 +243,11 @@ pub(super) fn render(
         probes.then = std::mem::take(&mut probes.now);
         probes.then.clone()
     };
-    if let Some((viewport, rows, next)) = last.fold() {
+    if let Some((viewport, closed, scenes)) = last.fold() {
         let changed = root
             .app
             .sessions
-            .gv_fold_measure(last.folded, viewport, rows, next);
+            .gv_fold_measure(last.folded, viewport, closed, scenes);
         if changed {
             cx.notify();
         }
@@ -267,13 +285,10 @@ pub(super) fn render(
         probes.now.details = vec![px(0.0); view.rows.len()];
         probes.now.folded = view.folded;
     }
-    let mut lines = rest_lines(root);
-    lines.extend(
-        with_plan(root, |sessions, _, book, plan| {
-            sessions.gv_plan_footer(book, plan, index.as_deref())
-        })
-        .unwrap_or_default(),
-    );
+    let mut lines = with_plan(root, |sessions, _, book, plan| {
+        sessions.gv_plan_footer(book, plan, index.as_deref())
+    })
+    .unwrap_or_default();
     let on_press: footer::OnPress = Rc::new(|root, press, _, _| {
         if let crate::sessions::page::SessionAct::Outside(code) = press.id {
             if let Some(pressed) = crate::rests::RestPress::from_code(code) {
@@ -287,6 +302,13 @@ pub(super) fn render(
         });
     });
     let rest_blocked = root.app.plan_rest_blocker();
+    let rests = footer::lines(
+        "plan-rest",
+        &plan_scope(),
+        rest_lines(root, &mut lines),
+        on_press.clone(),
+        cx,
+    );
     let footer = footer::lines("plan-footer", &plan_scope(), lines, on_press, cx);
     let scroll = root.pages.sessions.plan.scroll.clone();
     // A new session is for prep: the keyboard starts at the Add strip's Fight.
@@ -299,7 +321,7 @@ pub(super) fn render(
     if root.app.sessions.gv_take_plan_focus() {
         window.focus(&fight_focus, cx);
     }
-    // At the minimum plan width the four labels fit without their icons.
+    // Narrow plans keep all four labels. Use compact buttons without icons.
     const ICONS_FROM: Pixels = px(380.0);
     let icons = last.width.is_some_and(|width| width >= ICONS_FROM);
     let menus = [
@@ -314,14 +336,19 @@ pub(super) fn render(
         ),
         add_menu(root, AddMenu::GROUP, &view, None, icons, window, cx),
     ];
-    // A short list only takes the space it needs. Give a changed list,
-    // a folded list or a form the whole viewport to lay out and reveal rows.
-    let compact = footer.is_empty()
-        && !view.folded
-        && !last.folded
-        && view.rows.len() == last.rows.len()
+    // Count the strip, rows, open fields and Undo when sharing space with the note.
+    let empty = (view.rows.is_empty()
         && view.scene_field.is_none()
-        && !root.app.sessions.gv_event_open();
+        && footer.is_empty()
+        && rests.is_empty())
+    .then_some(if carry {
+        "Choose Carry over to bring in last time’s notes."
+    } else {
+        "Nothing planned yet."
+    });
+    // On opening a row, give the reveal its actual room. The last measurement
+    // still holds the closed row and would scroll away the day above it.
+    let same_rows = view.rows.len() == last.rows.len() && view.reveal_open.is_none();
     let body = body(
         view,
         (orders, focus),
@@ -331,7 +358,8 @@ pub(super) fn render(
             session: root.app.sessions.gv_selected(),
             sends: root.app.rest_on_sheets(&Who::Party),
             icons,
-            carry,
+            rests,
+            empty,
         },
         root,
         Measures {
@@ -343,8 +371,8 @@ pub(super) fn render(
         cx,
     );
     let mut section = div().child(pane(body, footer, Some(&probes)));
-    if compact && let Some(height) = last.content {
-        section = section.max_h(height + S);
+    if same_rows && let (Some(header), Some(content)) = (last.header, last.content) {
+        section = section.max_h(header + content + last.footer + XS);
     }
     section
 }
@@ -365,13 +393,18 @@ fn pane(
     // other heights or another width than the last asks for one more (until the fold settles).
     let pane_probe = probes.map(|probes| {
         let probes = probes.clone();
-        kit::on_prepaint(move |bounds, window, _| {
-            let mut probes = probes.borrow_mut();
-            probes.now.pane = Some(bounds.size.height);
+        kit::on_prepaint(move |_, window, _| {
+            let probes = probes.borrow();
             if probes.now != probes.then {
                 window.refresh();
             }
         })
+    });
+    let footer = footer::section(footer).map(|section| match probes {
+        Some(probes) => probed(section.flex_none(), probes, |probe, bounds| {
+            probe.footer = bounds.size.height;
+        }),
+        None => section.into_any_element(),
     });
     plan_scope()
         .surface(div())
@@ -379,7 +412,7 @@ fn pane(
         .flex_col()
         .size_full()
         .child(div().flex_1().min_h_0().child(body))
-        .children(footer::section(footer))
+        .children(footer)
         .children(pane_probe)
         .into_any_element()
 }
@@ -394,7 +427,7 @@ struct Measures<'a> {
 fn body(
     view: PlanView,
     (orders, focus): (Vec<Option<RowOrder>>, Vec<Option<gpui::FocusHandle>>),
-    strip: Strip,
+    mut strip: Strip,
     root: &mut SplatRoot,
     measures: Measures<'_>,
     window: &mut Window,
@@ -403,12 +436,28 @@ fn body(
     let mut travel = travel_block(root, window, cx);
     let mut fight = fight_block(root, measures.width, window, cx);
     let probes = measures.probes;
-    let heading = plan_heading(&view, cx);
-    let carry = strip.carry;
+    let split = root.app.sessions.gv_event_open().then(|| {
+        let more = root.pages.sessions.plan.more_note;
+        let label = if more {
+            "More plan space"
+        } else {
+            "More note space"
+        };
+        kit::Button::quiet("plan-share", label)
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, move |root| {
+                root.pages.sessions.plan.more_note = !more
+            }))
+    });
+    let heading = kit::h_flex()
+        .justify_between()
+        .child(plan_heading(&view, cx))
+        .children(split);
+    let empty = strip.empty;
+    let rests = std::mem::take(&mut strip.rests);
     let strip = add_strip(&view, strip, cx);
     let primary_free = std::cell::Cell::new(view.primary_free);
     let mut rows: Vec<AnyElement> = Vec::new();
-    let any = !view.rows.is_empty();
     // The reveal after an add or an act: the row after its target, or the target when it is
     // the last (`Reveal`); and the start of an event just opened.
     let count = view.rows.len();
@@ -421,7 +470,6 @@ fn body(
     for (at, row) in view.rows.into_iter().enumerate() {
         let (kind, opening) = match &row {
             PlanRow::Scene(_) => (RowKind::Scene, false),
-            PlanRow::Fight(fight) if fight.position == 0 => (RowKind::NextFight, false),
             PlanRow::Event(event) => (
                 RowKind::Other,
                 view.reveal_open.as_deref() == Some(event.id.as_str()),
@@ -458,14 +506,12 @@ fn body(
                 window,
                 cx,
             ),
-            PlanRow::Group(row) => group_row(row, &view.group_blocked, view.revision, cx),
+            PlanRow::Group(row) => group_row(row, moves, &view.group_blocked, (probes, at), cx),
             PlanRow::Many(row) => {
                 let blocked = row.remove_blocked(&view.group_blocked);
                 many_row(row, moves, blocked, cx)
             }
-            PlanRow::Scene(row) => {
-                scene_row(row, moves, &view.fight_blocked, measures.width, window, cx)
-            }
+            PlanRow::Scene(row) => scene_row(row, moves, &view.fight_blocked, cx),
         };
         let element = ordered(element, at, order, cx);
         let element = probed(element, probes, move |probe, bounds| {
@@ -473,34 +519,25 @@ fn body(
                 *row = Some((kind, bounds.size.height));
             }
         });
-        rows.push(if opening || target == Some(at) {
-            div()
-                .relative()
-                .w_full()
-                .child(element)
-                .child(reveal_head(probes, at, opening))
-                .into_any_element()
-        } else {
-            element
-        });
-    }
-    let empty = (!any).then(|| {
-        kit::empty_state(
-            icons::SESSIONS,
-            "Nothing planned yet",
-            if carry {
-                "Choose Carry over to bring in notes from last time. Use Add for fights, groups, scenes and events."
+        rows.push(
+            if opening || target == Some(at) || view.reveal_added == Some(at) {
+                div()
+                    .relative()
+                    .w_full()
+                    .child(element)
+                    .child(reveal_head(probes, at, opening))
+                    .into_any_element()
             } else {
-                "A plan holds tonight’s fights, groups, scenes and events. Use Add to plan one."
+                element
             },
-            None::<Div>,
-        )
-    });
+        );
+    }
+    let empty = empty.map(kit::secondary_text);
     let scene = view
         .scene_field
         .map(|words| scene_field(words, view.scene_focus, view.scene_link_error, cx));
     let header = probed(
-        kit::v_flex().child(heading).child(strip),
+        kit::v_flex().child(heading).child(strip).children(rests),
         probes,
         |probe, bounds| probe.header = Some(bounds.size.height),
     );
@@ -509,13 +546,11 @@ fn body(
         probes,
         |probe, bounds| probe.width = Some(bounds.size.width),
     );
-    kit::scroll::scroll_column_with(
+    let scroll = kit::scroll::scroll_column_with(
         "session-plan",
         measures.scroll,
         kit::v_flex()
             .w_full()
-            .pr(M)
-            .child(header)
             .child(rows)
             .children(empty)
             .children(scene)
@@ -523,15 +558,21 @@ fn body(
             .child(probe(probes, |probe, bounds| {
                 probe.content = Some(bounds.size.height)
             })),
-    )
-    .into_any_element()
+    );
+    kit::v_flex()
+        .size_full()
+        .child(div().flex_none().child(header))
+        .child(div().flex_1().min_h_0().child(scroll))
+        .into_any_element()
 }
 
-/// `Tonight 3`, and `N scenes` in the room after it while the scenes fold or the DM opened them:
+/// `Plan 3`, and `N scenes` in the room after it while the scenes fold or the DM opened them:
 /// the section caret and a link that opens the folded scenes in place and closes them again.
 fn plan_heading(view: &PlanView, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    let heading = kit::label(view.heading, view.count);
+    let heading = kit::h_flex()
+        .min_h(Density::Read.control())
+        .child(kit::label(view.heading, view.count));
     let Some((count, folded)) = view.fold else {
         return heading.into_any_element();
     };
@@ -563,7 +604,8 @@ struct Strip {
     session: Option<uuid::Uuid>,
     sends: bool,
     icons: bool,
-    carry: bool,
+    rests: Vec<AnyElement>,
+    empty: Option<&'static str>,
 }
 
 /// `Add`: Fight and Group (menus of what the campaign has), Scene, Rest, and the rarer
@@ -592,7 +634,7 @@ fn add_strip(
             rest.icon(bridge_icon(Kind::LongRest)),
         )
     } else {
-        (scene, rest)
+        (scene.compact(), rest.compact())
     };
     let mut rests = kit::MenuButton::new("plan-add-rest", rest);
     let choice = |rest: Rest, label: &'static str, heading: &'static str| {
@@ -650,17 +692,14 @@ fn add_strip(
                 .on_click(on(cx, PlanAct::Add(kind))),
         );
     }
-    kit::wrapping_row()
+    kit::h_flex()
         .py(XS)
-        .relative()
-        .child(kit::layer::body_height_start())
-        .child(kit::secondary_text("Add").pr(XS))
+        .children(icons.then(|| kit::secondary_text("Add").pr(XS)))
         .child(fight)
         .child(group)
         .child(scene)
         .child(rests)
         .child(more)
-        .child(kit::layer::room_end())
         .into_any_element()
 }
 
@@ -728,6 +767,8 @@ fn add_menu(
         .density(Density::Read);
     if icons {
         trigger = trigger.icon(menu.icon);
+    } else {
+        trigger = trigger.compact();
     }
     if let Some(focus) = focus {
         trigger = trigger.focus_handle(focus);
@@ -797,7 +838,15 @@ fn add_menu(
     };
     let mut content = kit::v_flex().min_w(MENU_WIDTH).child(
         kit::Button::quiet(id(format!("{}-new", menu.id)), menu.new)
-            .icon(icons::ADD)
+            .when_else(
+                group,
+                |button| button.icon(icons::ADD),
+                |button| {
+                    button
+                        .icon_after(icons::NEXT)
+                        .hint("Open Encounters to create a fight")
+                },
+            )
             .density(Density::Read)
             .blocked(blocked.clone())
             .on_click(cx.listener(move |root, _, window, cx| {
@@ -921,15 +970,15 @@ fn row_frame(
         .child(
             kit::flex_row()
                 .items_start()
-                .child(
+                .children(lead.map(|lead| {
                     div()
                         .w(LEAD)
                         .flex_none()
                         .flex()
                         .justify_center()
                         .pt(XS)
-                        .children(lead),
-                )
+                        .child(lead)
+                }))
                 .child(div().flex_1().min_w_0().mr(S).child(title))
                 .child(kit::h_flex().gap(S).flex_none().children(actions)),
         )
@@ -949,15 +998,21 @@ fn row_frame(
         .into_any_element()
 }
 
-/// A row's title as a link that opens or reads it.
-fn title_link(
-    id_words: String,
+/// The arrow and title together are one key stop and one toggle. Leave
+/// the same space for the arrow as a scene leaves for its checkbox.
+fn row_title(
+    key: String,
     words: String,
-    click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    open: bool,
+    toggle: PlanAct,
+    cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    kit::Link::new(id(id_words), words)
-        .wrap()
-        .on_click(click)
+    kit::FoldHeading::new(id(key), words.clone(), open)
+        .child(kit::body_text(words).min_w_0().pl(LEAD - theme::ICON_SLOT))
+        .on_toggle(cx.listener(move |root, _, _, cx| {
+            act(root, toggle.clone());
+            cx.notify();
+        }))
         .into_any_element()
 }
 
@@ -1029,6 +1084,7 @@ fn row_menu(
     key: &str,
     name: &str,
     mut items: Vec<kit::MenuItem>,
+    edit: Option<kit::MenuItem>,
     moves: &RowMoves,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -1039,64 +1095,30 @@ fn row_menu(
     if let Some(focus) = &moves.focus {
         button = button.track(focus);
     }
-    // `Move up` and `Move down` before the row's removal, which stays last.
-    let at = items.len().saturating_sub(1);
-    let move_items = [
-        (moves.up.clone(), "Move up", icons::UP),
-        (moves.down.clone(), "Move down", icons::DOWN),
-    ]
-    .into_iter()
-    .filter_map(|(plan_move, words, icon)| {
-        let plan_move = plan_move?;
-        Some(
-            kit::MenuItem::new(words)
-                .icon(icon)
-                .key(order_key_words(if plan_move.up() {
-                    OrderKey::Up
-                } else {
-                    OrderKey::Down
-                }))
-                .on_click(on(cx, PlanAct::Move(plan_move))),
-        )
-    })
-    .collect::<Vec<_>>();
-    items.splice(at..at, move_items);
+    // The menu puts every removal last, including Delete the saved run.
+    let move_items = [moves.up.clone(), moves.down.clone()]
+        .into_iter()
+        .flatten()
+        .map(|plan_move| {
+            kit::key_list::move_item(plan_move.up()).on_click(on(cx, PlanAct::Move(plan_move)))
+        });
+    items.extend(move_items);
+    items.extend(edit);
     let mut menu = kit::MenuButton::new(id(format!("plan-menu-{key}")), button);
     for item in items {
         menu = menu.item(item);
     }
-    menu.into_any_element()
-}
-
-/// What a key of a plan row does: it moves the row (`Sessions::move_plan_row`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OrderKey {
-    Up,
-    Down,
-}
-
-/// The keys of a plan row while it holds the keyboard (its menu button, its links, its box):
-/// the Keys panel lists them, the row acts on them (`ordered`), and its menu shows them.
-pub(crate) const ORDER_KEYS: &[kit::KeyRow<OrderKey>] = &[
-    kit::KeyRow {
-        action: OrderKey::Up,
-        chords: &[kit::Chord::Alt("up")],
-        words: "Move the row up in the plan",
-    },
-    kit::KeyRow {
-        action: OrderKey::Down,
-        chords: &[kit::Chord::Alt("down")],
-        words: "Move the row down in the plan",
-    },
-];
-
-/// A row key's words, as its menu item shows them.
-fn order_key_words(key: OrderKey) -> String {
-    ORDER_KEYS
-        .iter()
-        .find(|row| row.action == key)
-        .map(kit::KeyRow::keys)
-        .unwrap_or_default()
+    // A short, scrolling plan may have only one row. Its actions can use the
+    // draft below that row, including the right draft in a pair of editors.
+    div()
+        .relative()
+        .child(kit::layer::body_height_start_inset(
+            S + L + menu_lane(),
+            kit::note_editor::frame_inset(),
+        ))
+        .child(menu)
+        .child(kit::layer::room_end())
+        .into_any_element()
 }
 
 /// What a drag of a plan row carries: its order (its identity and its place in its part).
@@ -1122,14 +1144,11 @@ fn ordered(
         .id(id(format!("plan-order-{at}")))
         .w_full()
         .on_key_down(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
-            let keystroke = &event.keystroke;
-            let ctrl = keystroke.modifiers.secondary(cx);
-            let plan_move =
-                match kit::key_table::find(ORDER_KEYS, &keystroke.key, keystroke.modifiers, ctrl) {
-                    Some(OrderKey::Up) => keys.up(),
-                    Some(OrderKey::Down) => keys.down(),
-                    None => return,
-                };
+            let plan_move = match kit::key_list::move_up(event, cx) {
+                Some(true) => keys.up(),
+                Some(false) => keys.down(),
+                None => return,
+            };
             cx.stop_propagation();
             if let Some(plan_move) = plan_move {
                 act(root, PlanAct::Move(plan_move));
@@ -1196,6 +1215,7 @@ fn event_row(
     let c = colors();
     let EventRow {
         id: event,
+        kind,
         icon: _,
         label,
         facts,
@@ -1213,17 +1233,12 @@ fn event_row(
         rolls,
         details: _,
     } = row;
-    let lead = kit::IconButton::new(
-        id(format!("plan-event-open-{event}")),
-        if open { icons::DOWN } else { icons::NEXT },
-        if open { "Close" } else { "Open" },
-    )
-    .on_click(on(cx, PlanAct::ToggleEvent(event.clone())))
-    .into_any_element();
-    let title = title_link(
+    let title = row_title(
         format!("plan-event-{event}"),
         label.clone(),
-        on(cx, PlanAct::ToggleEvent(event.clone())),
+        open,
+        PlanAct::ToggleEvent(event.clone()),
+        cx,
     );
     let second = {
         let mut line = kit::flex_row().flex_wrap().items_baseline().gap_x(XS);
@@ -1271,17 +1286,21 @@ fn event_row(
         let mut items = Vec::new();
         if let Some(path) = saved_fight {
             items.push(
-                kit::MenuItem::new("Start a new run").on_click(on(cx, PlanAct::StartFight(path))),
+                kit::MenuItem::new("Start another fight")
+                    .icon(icons::RUN)
+                    .on_click(on(cx, PlanAct::StartFight(path))),
             );
         }
         if let Some(run) = saved.id {
             items.push(
                 kit::MenuItem::new("Delete the saved run")
+                    .removal()
                     .on_click(on(cx, PlanAct::DeleteRun(run))),
             );
         }
         items.push(
             kit::MenuItem::new("Delete event")
+                .removal()
                 .on_click(on(cx, PlanAct::RemoveEvent(event.clone()))),
         );
         actions.push(
@@ -1296,6 +1315,7 @@ fn event_row(
             &format!("event-{event}"),
             &label,
             items,
+            None,
             &moves,
             cx,
         ));
@@ -1311,38 +1331,59 @@ fn event_row(
                     .into_any_element()
             });
         }
-        if let Some(link) = reference {
-            actions.push(if linked {
-                in_notes()
-            } else {
-                kit::Button::quiet(id(format!("plan-add-notes-{event}")), "Add to notes")
-                    .name(format!("Add to notes: {label}"))
-                    .density(Density::Read)
-                    .on_click(on(cx, PlanAct::AddToNotes(link)))
-                    .into_any_element()
-            });
-        }
         let mut items = Vec::new();
+        if let Some(link) = reference {
+            if matches!(kind, Kind::Day | Kind::Travel) {
+                items.push(
+                    kit::MenuItem::new("Add to notes")
+                        .icon(icons::ADD)
+                        .blocked(linked.then_some("Already in the notes."))
+                        .on_click(on(cx, PlanAct::AddToNotes(link, label.clone()))),
+                );
+            } else {
+                actions.push(if linked {
+                    in_notes()
+                } else {
+                    kit::Button::quiet(id(format!("plan-add-notes-{event}")), "Add to notes")
+                        .name(format!("Add to notes: {label}"))
+                        .density(Density::Read)
+                        .on_click(on(cx, PlanAct::AddToNotes(link, label.clone())))
+                        .into_any_element()
+                });
+            }
+        }
         if rolls {
-            items.push(
-                kit::MenuItem::new("Roll for encounters")
-                    .on_click(on(cx, PlanAct::RollForEncounters(event.clone()))),
+            actions.push(
+                kit::Button::quiet(id(format!("plan-roll-{event}")), "Roll for encounters")
+                    .density(Density::Read)
+                    .on_click(on(cx, PlanAct::RollForEncounters(event.clone())))
+                    .into_any_element(),
             );
         }
         items.push(
             kit::MenuItem::new("Delete event")
-                .blocked(running.then_some("This run is open. Close it first."))
+                .removal()
+                .blocked(running.then_some("This fight is open. Close it first."))
                 .on_click(on(cx, PlanAct::RemoveEvent(event.clone()))),
         );
         actions.push(row_menu(
             &format!("event-{event}"),
             &label,
             items,
+            None,
             &moves,
             cx,
         ));
     }
-    row_frame(Some(lead), title, Some(second), actions, details)
+    if kind == Kind::Day && !open && facts.is_empty() && summary.is_empty() {
+        return kit::h_flex()
+            .gap(S)
+            .child(title)
+            .child(kit::rule().flex_1())
+            .children(actions)
+            .into_any_element();
+    }
+    row_frame(None, title, Some(second), actions, details)
 }
 
 /// The open journey's checks block (`travel_block`): **How long** with its range or help, then
@@ -1477,7 +1518,7 @@ fn fight_block(
             let lines = kit::messages::lines(
                 id(format!("plan-fight-fault-{event}")),
                 &plan_scope(),
-                vec![line],
+                vec![*line],
                 |_, _, _| {},
             );
             return Some((event, kit::v_flex().children(lines).into_any_element()));
@@ -1535,8 +1576,12 @@ fn fight_block(
     let mut links = kit::wrapping_row()
         .gap_x(XS)
         .child(
-            kit::Link::new(id(format!("plan-fight-log-{event}")), "Log")
-                .on_click(on(cx, PlanAct::FightLog)),
+            kit::FoldHeading::new(id(format!("plan-fight-log-{event}")), "Log", log.is_some())
+                .child(kit::body_text("Log"))
+                .on_toggle(cx.listener(|root, _, _, cx| {
+                    act(root, PlanAct::FightLog);
+                    cx.notify();
+                })),
         )
         .child(dot());
     let whole = kit::Link::new(id(format!("plan-fight-run-{event}")), "Whole run");
@@ -1595,17 +1640,12 @@ fn fight_row(
 ) -> AnyElement {
     let c = colors();
     let (position, path, row_id) = (row.position, row.path.clone(), row.id);
-    let lead = kit::IconButton::new(
-        id(format!("plan-fight-open-{path}-{position}")),
-        if row.open { icons::DOWN } else { icons::NEXT },
-        if row.open { "Close" } else { "Open" },
-    )
-    .on_click(on(cx, PlanAct::TogglePlanned(path.clone())))
-    .into_any_element();
-    let title = title_link(
-        format!("plan-fight-{path}-{position}"),
+    let title = row_title(
+        format!("plan-fight-open-{path}-{position}"),
         row.name.clone(),
-        on(cx, PlanAct::TogglePlanned(path.clone())),
+        row.open,
+        PlanAct::TogglePlanned(path.clone()),
+        cx,
     );
     // The roster and the difficulty as one line that wraps between words, its word strong
     // (`FightRow::second`, the encounter tile's too). The form never adds a line to the
@@ -1661,26 +1701,33 @@ fn fight_row(
         open,
         ..
     } = row;
-    let mut items = vec![kit::MenuItem::new("Remove from tonight").on_click(on(
-        cx,
-        PlanAct::RemoveFight(position, name.clone(), moves.revision),
-    ))];
+    let mut items = Vec::new();
     if let Some(saved) = &saved {
         items.push(
-            kit::MenuItem::new("Start a new run")
+            kit::MenuItem::new("Start another fight")
+                .icon(icons::RUN)
                 .blocked(blocked.clone())
                 .on_click(on(cx, PlanAct::StartFight(path.clone()))),
         );
         if let Some(run) = saved.id {
             items.push(
                 kit::MenuItem::new("Delete the saved run")
+                    .removal()
                     .blocked(blocked.clone())
                     .on_click(on(cx, PlanAct::DeleteRun(run))),
             );
         }
     }
+    let edit = kit::MenuItem::new("Edit encounter")
+        .icon(icons::EDIT)
+        .on_click(on(cx, PlanAct::EditEncounter(encounter)));
     items.push(
-        kit::MenuItem::new("Edit encounter").on_click(on(cx, PlanAct::EditEncounter(encounter))),
+        kit::MenuItem::new("Remove from plan")
+            .removal()
+            .on_click(on(
+                cx,
+                PlanAct::RemoveFight(position, name.clone(), moves.revision),
+            )),
     );
     let mut actions = Vec::new();
     if !running {
@@ -1702,14 +1749,14 @@ fn fight_row(
         &format!("fight-{position}"),
         &name,
         items,
+        Some(edit),
         &moves,
         cx,
     ));
     let details = open.then(|| {
         (
-            // A link under the open row: it opens the encounter in Lookup.
-            div()
-                .flex()
+            kit::v_flex()
+                .children(row.members.into_iter().map(kit::body_text))
                 .child(
                     kit::Link::object(
                         id(format!("plan-read-encounter-{path}")),
@@ -1723,7 +1770,7 @@ fn fight_row(
             (probes, at),
         )
     });
-    row_frame(Some(lead), title, Some(second), actions, details)
+    row_frame(None, title, Some(second), actions, details)
 }
 
 trait SmallText {
@@ -1739,12 +1786,16 @@ impl SmallText for Div {
 
 fn group_row(
     row: GroupRow,
+    moves: RowMoves,
     blocked: &Option<String>,
-    revision: Option<crate::design::memo::Revision>,
+    probe: DetailsProbe<'_>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let second_words = row.second();
     let GroupRow {
+        id: group_id,
+        join_blocked,
+        members,
         position,
         name,
         path,
@@ -1755,12 +1806,25 @@ fn group_row(
         problems,
         refused,
     } = row;
-    let lead = kit::icon(icons::GROUP, Type::Body, colors().muted).into_any_element();
-    let title = title_link(
+    let title = row_title(
         format!("plan-group-{path}"),
         name.clone(),
-        on(cx, PlanAct::ReadGroup(path.clone())),
+        members.is_some(),
+        PlanAct::TogglePlanned(path.clone()),
+        cx,
     );
+    let details = members.map(|members| {
+        let mut roster = kit::v_flex();
+        if members.is_empty() {
+            roster = roster.child(kit::secondary_text("No available members."));
+        }
+        (
+            roster
+                .children(members.into_iter().map(kit::body_text))
+                .into_any_element(),
+            probe,
+        )
+    });
     let mut second = kit::v_flex().gap(XS).child(small(second_words));
     for words in warnings.into_iter().chain(problems) {
         second = second.child(kit::Message::new(kit::Tone::Warning, words).small());
@@ -1768,27 +1832,31 @@ fn group_row(
     if let Some(reason) = refused {
         second = second.child(kit::Message::new(kit::Tone::Warning, reason).small());
     }
-    let mut items = vec![
-        kit::MenuItem::new("Remove from tonight")
+    let items = vec![
+        kit::MenuItem::new("Remove from plan")
+            .removal()
             .blocked(blocked.clone())
             .on_click(on(
                 cx,
-                PlanAct::RemoveGroup(position, name.clone(), revision),
+                PlanAct::RemoveGroup(position, name.clone(), moves.revision),
             )),
     ];
-    if joins_fight && edit_word == "Edit group" {
-        items.push(
-            kit::MenuItem::new("Edit group")
-                .blocked(blocked.clone())
-                .on_click(on(cx, PlanAct::EditGroup(path.clone()))),
-        );
+    if joins_fight && let Some(why) = join_blocked {
+        second = second.child(kit::secondary_text(why));
     }
+    let edit = joins_fight.then(|| {
+        kit::MenuItem::new("Edit group")
+            .icon(icons::EDIT)
+            .blocked(blocked.clone())
+            .on_click(on(cx, PlanAct::EditGroup(path.clone())))
+    });
     let action = if joins_fight {
         kit::Button::quiet(id(format!("plan-group-join-{path}")), "Add to fight…")
             .icon(icons::ADD)
             .name(format!("Add {name} to fight"))
             .density(Density::Read)
-            .on_click(on(cx, PlanAct::AddToFight))
+            .blocked(join_blocked)
+            .on_click(on(cx, PlanAct::AddToFight(group_id)))
     } else {
         kit::Button::quiet(id(format!("plan-group-edit-{path}")), edit_word)
             .name(format!("Edit group {name}"))
@@ -1797,20 +1865,14 @@ fn group_row(
             .on_click(on(cx, PlanAct::EditGroup(path.clone())))
     };
     row_frame(
-        Some(lead),
+        None,
         title,
         Some(second.into_any_element()),
         vec![
             action.into_any_element(),
-            row_menu(
-                &format!("group-{position}"),
-                &name,
-                items,
-                &RowMoves::default(),
-                cx,
-            ),
+            row_menu(&format!("group-{position}"), &name, items, edit, &moves, cx),
         ],
-        None,
+        details,
     )
 }
 
@@ -1838,7 +1900,8 @@ fn many_row(
         PlanAct::RemoveFight(row.position, row.name.clone(), moves.revision)
     };
     let items = vec![
-        kit::MenuItem::new("Remove from tonight")
+        kit::MenuItem::new("Remove from plan")
+            .removal()
             .blocked(blocked)
             .on_click(on(cx, remove)),
     ];
@@ -1850,6 +1913,7 @@ fn many_row(
             &format!("many-{}-{}", row.group, row.position),
             &row.name,
             items,
+            None,
             &moves,
             cx,
         )],
@@ -1861,8 +1925,6 @@ fn scene_row(
     row: SceneRow,
     moves: RowMoves,
     blocked: &Option<String>,
-    width: Option<Pixels>,
-    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -1878,8 +1940,8 @@ fn scene_row(
         ..
     } = row;
     let plain = crate::sessions::plain_links(&words);
-    // Its name says the scene's state and words (`Open: …`, `Done: …`).
-    let state = if done { "Done" } else { "Open" };
+    // Its name says the scene's state and words (`Not done: …`, `Done: …`).
+    let state = if done { "Done" } else { "Not done" };
     let lead = kit::Checkbox::new(id(format!("plan-scene-box-{line}-{plain}")), "", done)
         .name(format!("{state}: {plain}"))
         .on_click(on(cx, PlanAct::SceneTick(line)))
@@ -1902,11 +1964,8 @@ fn scene_row(
         );
     }
     let mut actions = Vec::new();
-    // A done scene's `Add to Log` stands on its row while the scene's words keep their line
-    // breaks beside it, else it is a line of the row's menu (`log_keeps_rows`): no word moves for
-    // it.
-    let on_row = log && log_keeps_rows(window, &plain, width);
-    if on_row {
+    // Keep the action in one place, even when a longer scene needs another line.
+    if log {
         actions.push(
             kit::Button::quiet(id(format!("plan-scene-log-{line}")), "Add to Log")
                 .name(format!("Add to Log: {plain}"))
@@ -1914,45 +1973,47 @@ fn scene_row(
                 .on_click(on(cx, PlanAct::SceneLog(line)))
                 .into_any_element(),
         );
-    } else if log {
-        items.push(
-            kit::MenuItem::new("Add to Log")
-                .icon(icons::ADD)
-                .on_click(on(cx, PlanAct::SceneLog(line))),
-        );
     }
+    let task = row.task;
+    let revision = moves.revision;
+    let edit = Some(
+        kit::MenuItem::new("Edit scene")
+            .icon(icons::EDIT)
+            .on_click(cx.listener(move |root, _, window, cx| {
+                let Some(snapshot) = root.app.sessions.gv_note_snapshot() else {
+                    return;
+                };
+                let Some(note) = super::note::page_editor(root) else {
+                    return;
+                };
+                if root.app.sessions.gv_plan_revision() != revision {
+                    return;
+                }
+                let Some(words) = task.edit_in(&snapshot.words) else {
+                    return;
+                };
+                note.focus(window, cx);
+                note.select(words, window, cx);
+                cx.notify();
+            })),
+    );
     items.push(
-        kit::MenuItem::new("Remove from tonight")
-            .icon(icons::REMOVE)
+        kit::MenuItem::new("Remove from plan")
+            .removal()
             .on_click(on(cx, PlanAct::SceneRemove(line))),
     );
     actions.push(row_menu(
         &format!("scene-{}-{}", slot.0, slot.1),
         &plain,
         items,
+        edit,
         &moves,
         cx,
     ));
     row_frame(Some(lead), title, second, actions, None)
 }
 
-/// Whether a done scene's words keep their line breaks with `Add to Log` beside the row's
-/// menu, as they break beside the menu alone. Before the rows' width is measured it stays off
-/// the row.
-fn log_keeps_rows(window: &Window, plain: &str, width: Option<Pixels>) -> bool {
-    use crate::gui::pages::trackers::measure;
-    let Some(width) = width else {
-        return false;
-    };
-    // Leave room for the lead and the gap before the actions.
-    let room = width - LEAD - S;
-    let menu = Density::Read.control();
-    let log = measure::width(window, Type::Strong, "Add to Log") + S * 2.0;
-    let breaks = |action: Pixels| measure::breaks(window, Type::Body, plain, room - action);
-    breaks(menu + S + log) == breaks(menu)
-}
-
-/// The Scene field: `Plan a scene`, with Add and Cancel; and `Link a person or a place`, the
+/// The Scene field: `Plan a scene`, with Add and Close; and `Link a note`, the
 /// note editor's link picker over the same notes (`links::Notes`): a pick puts the note's link
 /// at the end of the scene's words, so the scene's row links it.
 fn scene_field(
@@ -1962,14 +2023,16 @@ fn scene_field(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let entity = cx.entity().downgrade();
+    let close = entity.clone();
+    let blocked = words.trim().is_empty().then_some("Type the scene first.");
     let typed = words.clone();
     let link = kit::Picker::new(
         "plan-scene-link",
-        "Link a person or a place",
+        "Link a note",
         crate::gui::links::Notes,
         cx,
     )
-    .placeholder("Link a person or a place")
+    .placeholder("Link a note")
     .search_name("Find a note")
     .create("Create")
     .on_pick(move |root, pick, _, cx| {
@@ -1992,6 +2055,12 @@ fn scene_field(
         .focus(focus)
         .name("Plan a scene: words, a person or a place")
         .placeholder("Plan a scene")
+        .on_escape(move |_, cx| {
+            let _ = close.update(cx, |root, cx| {
+                act(root, PlanAct::SceneCancel);
+                cx.notify();
+            });
+        })
         .on_change(kit::on_edit(cx, |root, words: &str| {
             act(root, PlanAct::SceneWords(words.to_owned()));
         }))
@@ -2011,14 +2080,16 @@ fn scene_field(
             kit::flex_row()
                 .gap(S)
                 .child(
-                    kit::Button::secondary("plan-scene-add", "Add")
-                        .density(Density::Read)
-                        .on_click(on(cx, PlanAct::SceneAdd)),
-                )
-                .child(
-                    kit::Button::quiet("plan-scene-cancel", "Cancel")
+                    kit::Button::quiet("plan-scene-cancel", "Close")
+                        .line_start()
                         .density(Density::Read)
                         .on_click(on(cx, PlanAct::SceneCancel)),
+                )
+                .child(
+                    kit::Button::secondary("plan-scene-add", "Add")
+                        .blocked(blocked)
+                        .density(Density::Read)
+                        .on_click(on(cx, PlanAct::SceneAdd)),
                 ),
         )
         .into_any_element()

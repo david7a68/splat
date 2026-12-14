@@ -84,21 +84,33 @@ pub fn room_start(right: Pixels) -> impl IntoElement {
     })
 }
 
-/// A strip inside a short scroll view may open menus over the rest of the enclosing
-/// body. Keep both owners' horizontal limits, including the scroll bar lane. Once
-/// the strip scrolls away, use the scroll view again so its menus close.
-pub fn body_height_start() -> impl IntoElement {
-    super::on_prepaint(|strip, window, _| {
+/// A visible row inside a short scroll view may open its menu over the body
+/// below. When the body has two columns, its first room ends before the
+/// splitter and the second starts after `gap`. Keep clear of both scroll bars.
+pub fn body_height_start(gap: Pixels) -> impl IntoElement {
+    body_height_start_inset(gap, px(0.))
+}
+
+/// If the second column's scroll bar sits farther inside its frame than the
+/// row's scroll bar, reserve that extra space at the right edge.
+pub fn body_height_start_inset(gap: Pixels, right: Pixels) -> impl IntoElement {
+    super::on_prepaint(move |trigger, window, _| {
         ROOMS.with(|rooms| {
             let mut rooms = rooms.borrow_mut();
             let mut room = rooms.last().copied().unwrap_or_else(|| window_room(window));
             if let [.., body, _] = rooms.as_slice()
-                && strip.top() < room.bottom()
-                && strip.bottom() > room.top()
+                && trigger.top() < room.bottom()
+                && trigger.bottom() > room.top()
             {
                 room.origin.y = body.origin.y;
                 room.size.height = body.size.height;
-                room = room.intersect(body);
+                if trigger.left() >= body.right() + gap {
+                    let left = body.right() + gap;
+                    room.size.width = (room.right() - left - right).max(px(0.));
+                    room.origin.x = left;
+                } else {
+                    room = room.intersect(body);
+                }
             }
             rooms.push(room);
         });

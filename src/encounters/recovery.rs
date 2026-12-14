@@ -99,7 +99,7 @@ impl CreatureEditor {
 }
 
 impl Encounters {
-    fn editor_key(&self) -> Option<Uuid> {
+    pub fn editor_key(&self) -> Option<Uuid> {
         self.group_draft
             .as_ref()
             .map(GroupDraft::results_key)
@@ -115,7 +115,7 @@ impl Encounters {
     pub fn recover(
         &mut self,
         drafts: &mut Drafts,
-        staged: impl FnOnce(&Self, &mut Drafts) -> bool,
+        staged: impl FnOnce(&Self, &mut Drafts) -> model::DraftChoices,
     ) {
         use splat_content::recovery::key::ENCOUNTERS as KEY;
         let (Some(active), Some(snapshot)) = (&self.active, &self.snapshot) else {
@@ -155,8 +155,10 @@ impl Encounters {
             }
         }
         let pending = staged(self, drafts);
-        self.staged = self.editor_key().filter(|_| pending);
-        let keep = self.draft_dirty() || self.staged.is_some();
+        self.staged = self
+            .editor_key()
+            .filter(|_| pending == model::DraftChoices::Editing);
+        let keep = self.draft_dirty() || pending != model::DraftChoices::None;
         drafts.keep(
             KEY,
             keep.then(|| Editor {

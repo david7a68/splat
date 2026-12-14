@@ -138,6 +138,7 @@ pub(super) fn tab_actions(
     key: &TabKey,
     name: &str,
     tabs: &Tabs,
+    compact: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     use crate::screen::TabMove;
@@ -151,16 +152,23 @@ pub(super) fn tab_actions(
     });
     let menu_id = id(key.tile_key(), "tab-actions");
     let trigger = id(key.tile_key(), "tab-actions-button");
-    let mut menu = if hidden > 0 {
+    let mut menu = if hidden > 0 && !compact {
         kit::MenuButton::new(
             menu_id,
-            kit::Button::quiet(trigger, format!("+{hidden}"))
+            kit::Button::quiet(trigger, format!("{hidden} more"))
                 .density(Density::Read)
                 .name(label)
                 .hint("All tabs and tab actions"),
         )
     } else {
-        kit::MenuButton::icon(menu_id, kit::IconButton::new(trigger, icons::EXPAND, label))
+        kit::MenuButton::icon(
+            menu_id,
+            kit::IconButton::new(trigger, icons::EXPAND, label.clone()).hint(if hidden > 0 {
+                format!("{hidden} more tabs and tab actions")
+            } else {
+                label
+            }),
+        )
     };
     if hidden > 0 {
         let select = Rc::new(tile::on(
@@ -172,28 +180,37 @@ pub(super) fn tab_actions(
                 cx.notify();
             },
         ));
+        let names = super::tab_names(root, tabs);
         let tabs = tabs.clone();
         let active = key.clone();
         menu = menu.items_when_open(move || {
             tabs.as_slice()
                 .iter()
-                .map(|tab| {
+                .enumerate()
+                .map(|(at, tab)| {
                     let target = active.tile_key().tab_key(tab);
                     let select = select.clone();
-                    kit::MenuItem::keyed(
-                        format!("show-{}", tab.id().as_str()),
-                        tab.kind().title().to_string(),
-                    )
-                    .checked(target == active)
-                    .on_click(move |_, window, cx| select(&target, window, cx))
+                    kit::MenuItem::keyed(format!("show-{}", tab.id().as_str()), names[at].1.clone())
+                        .checked(target == active)
+                        .on_click(move |_, window, cx| select(&target, window, cx))
                 })
                 .collect()
         });
+    }
+    if compact
+        && tabs.has_strip()
+        && let Some(Kind::Entry(pin)) = root.app.screen.tab(key).map(|tab| tab.kind())
+        && let Some(open) = entries::open_in_lookup(root, key, pin, cx)
+    {
+        menu = menu.item(kit::MenuItem::new("Open in Lookup").on_click(open));
     }
     for (direction, words) in [
         (TabMove::Earlier, "Move left"),
         (TabMove::Later, "Move right"),
     ] {
+        if !tabs.has_strip() {
+            break;
+        }
         let target = key.clone();
         menu = menu.item(
             kit::MenuItem::new(words)
@@ -212,22 +229,26 @@ pub(super) fn tab_actions(
         .is_some_and(|tab| matches!(tab.kind(), Kind::QuickActions(_)))
     {
         menu = menu.item(
-            kit::MenuItem::new("Change actions")
+            kit::MenuItem::new("Change actions…")
                 .on_click(super::settings::quick_settings(root, key, cx)),
         );
     }
     let target = key.clone();
+    let mut remove = kit::MenuItem::new("Remove tab").removal();
+    if let Some(kind @ Kind::Section(_)) = root.app.screen.tab(key).map(|tab| tab.kind())
+        && let Some(source) = super::source_name(root, kind)
+    {
+        remove = remove.detail(format!("{name} · {source}"));
+    }
     menu.item(
-        kit::MenuItem::new("Remove tab")
-            .destructive()
-            .on_click(tile::on(root, key, cx, move |root, _, window, cx| {
-                act(root, &target, OnTab::Remove, window, cx);
-            })),
+        remove.on_click(tile::on(root, key, cx, move |root, _, window, cx| {
+            act(root, &target, OnTab::Remove, window, cx);
+        })),
     )
     .into_any_element()
 }
 
-fn act(
+pub(super) fn act(
     root: &mut SplatRoot,
     key: &TabKey,
     act: OnTab,
@@ -237,7 +258,11 @@ fn act(
     if can_leave(root, key.tile_key(), window, cx)
         && let Some(held) = root.app.screen.hold(key.clone())
     {
-        let result = root.app.screen.commit(held, act);
+        let name = super::live_title(root, held.was().kind());
+        let result = root
+            .app
+            .screen
+            .commit_as(held, act, Some(format!("tab “{name}”")));
         super::tab_changed(root, result, window, cx);
         let focus = root.pages.screen.tile(key.tile_key(), cx).focus.clone();
         window.focus(&focus, cx);
@@ -245,18 +270,61 @@ fn act(
     }
 }
 
+/// The Arrange menu has its own gate. A button left on screen from Play carries
+/// its original presentation and cannot edit the new layout.
+pub(super) fn arrange_actions(
+    mut menu: kit::MenuButton,
+    key: &TabKey,
+    tabs: &Tabs,
+    revision: Revision,
+    cx: &mut Context<SplatRoot>,
+) -> kit::MenuButton {
+    use crate::screen::TabMove;
+    let on = |action: OnTab| {
+        let key = key.clone();
+        cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
+            if super::arrange::acts_on(root, window, cx, key.grid())
+                && root.app.screen.revision() == revision
+                && super::current_tab(root, key.tile_key()).as_ref() == Some(&key)
+            {
+                act(root, &key, action.clone(), window, cx);
+            }
+        })
+    };
+    if tabs.has_strip() {
+        for (direction, label) in [
+            (TabMove::Earlier, "Move left"),
+            (TabMove::Later, "Move right"),
+        ] {
+            menu = menu.item(
+                kit::MenuItem::new(label)
+                    .blocked(
+                        (!tabs.can_move(key.tab(), direction)).then_some("The tab is at this end."),
+                    )
+                    .on_click(on(OnTab::Move(direction))),
+            );
+        }
+    }
+    menu.item(
+        kit::MenuItem::new("Remove tab")
+            .removal()
+            .on_click(on(OnTab::Remove)),
+    )
+}
+
 pub(super) fn add_menu(
     key: &TileKey,
     data: &Tile,
     has_lookup: bool,
+    arranging: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let menu_id = id(key, "add-menu");
-    let menu = if data.tabs().as_slice().is_empty() {
+    let menu = if !arranging && data.tabs().as_slice().is_empty() {
         kit::MenuButton::new(
             menu_id,
-            kit::Button::secondary(id(key, "add"), "Add tab")
-                .icon(icons::ADD)
+            kit::Button::quiet(id(key, "add"), "Add tab")
+                .line_start()
                 .density(Density::Read),
         )
     } else {
@@ -267,7 +335,7 @@ pub(super) fn add_menu(
     };
     catalog(
         menu,
-        Destination::Tile(key.clone()),
+        Destination::Tile(key.clone(), arranging),
         Some(data),
         has_lookup,
         cx,
@@ -277,7 +345,7 @@ pub(super) fn add_menu(
 
 #[derive(Clone)]
 pub(super) enum Destination {
-    Tile(TileKey),
+    Tile(TileKey, bool),
     Arrange(crate::screen::GridKey),
 }
 
@@ -293,10 +361,13 @@ pub(super) fn catalog(
     for make in super::arrange::ADDABLE {
         let kind = make();
         let blocked = if kind.is_lookup() && has_lookup {
-            Some(match target {
-                Destination::Tile(_) => "This grid has the Lookup tab.",
-                Destination::Arrange(_) => super::arrange::ONE_LOOKUP,
-            })
+            Some(
+                match target {
+                    Destination::Tile(_, _) => "This grid has the Lookup tab.",
+                    Destination::Arrange(_) => super::arrange::ONE_LOOKUP,
+                }
+                .to_owned(),
+            )
         } else {
             data.and_then(|t| too_small(t, kind.spec().least))
         };
@@ -310,7 +381,13 @@ pub(super) fn catalog(
                         Destination::Arrange(grid) => {
                             super::arrange::add(root, grid, Some(make()), window, cx)
                         }
-                        Destination::Tile(key) if tile::plays_on(root, window, cx, key.grid()) => {
+                        Destination::Tile(key, arranging)
+                            if if *arranging {
+                                super::arrange::acts_on(root, window, cx, key.grid())
+                            } else {
+                                tile::plays_on(root, window, cx, key.grid())
+                            } =>
+                        {
                             let kind = make();
                             if matches!(kind, Kind::Section(_)) {
                                 super::settings::choose_section(
@@ -335,8 +412,18 @@ pub(super) fn catalog(
             .blocked(data.and_then(|t| too_small(t, crate::screen::ENTRY.least)))
             .on_click(cx.listener(move |root, _, window, cx| {
                 match &target {
-                    Destination::Tile(key) if tile::plays_on(root, window, cx, key.grid()) => {
+                    Destination::Tile(key, false)
+                        if tile::plays_on(root, window, cx, key.grid()) =>
+                    {
                         entries::open_search(root, key, cx)
+                    }
+                    Destination::Tile(key, true)
+                        if super::arrange::acts_on(root, window, cx, key.grid()) =>
+                    {
+                        super::grid_search::find_for_grid(root, window, cx);
+                        if let Some(state) = root.pages.screen.grid_search.as_mut() {
+                            state.tile = Some(key.clone());
+                        }
                     }
                     Destination::Arrange(grid)
                         if super::arrange::acts_on(root, window, cx, grid.grid()) =>
@@ -350,11 +437,15 @@ pub(super) fn catalog(
     )
 }
 
-pub(super) fn too_small(tile: &Tile, body: crate::screen::Span) -> Option<&'static str> {
+pub(super) fn too_small(tile: &Tile, body: crate::screen::Span) -> Option<String> {
     let least = tile.tabs().least_with(body);
     let span = tile.place.span();
-    (span.cols < least.cols || span.rows < least.rows)
-        .then_some("Make the tile larger to add this tab.")
+    (span.cols < least.cols || span.rows < least.rows).then(|| {
+        format!(
+            "This tab needs at least {} columns and {} rows.",
+            least.cols, least.rows
+        )
+    })
 }
 
 pub(super) fn key(
@@ -367,7 +458,7 @@ pub(super) fn key(
 ) -> bool {
     let selected = super::selected(root, key, data);
     match words {
-        "alt-n" => entries::open_search(root, key, cx),
+        "alt-n" if !root.app.screen.temporary() => entries::open_search(root, key, cx),
         "ctrl-tab" | "ctrl-shift-tab" => {
             if let Some(selected) = selected {
                 let next = selected.step(if words == "ctrl-tab" { 1 } else { -1 });
@@ -407,26 +498,39 @@ pub(super) fn strip(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
+    let names = super::tab_names(root, list);
     let tabs = list.as_slice();
     let shown = tabs.iter().position(|tab| Some(tab.id()) == selected);
     let state = &mut root.pages.screen.tile(key, cx).tabs;
     let handle = state.scroll.clone();
     let outer_width = state.width.clone();
     let measured = outer_width.get();
+    let control = Density::Read.control();
+    let room = if measured > px(0.0) { measured } else { width };
+    let count = tabs.len();
+    let marks = tabs
+        .iter()
+        .filter(|tab| !arrange && matches!(tab.kind(), Kind::Rolls))
+        .count();
+    let share = (room - (crate::gui::theme::ICON_SLOT + XS) * marks as f32) / count.max(1) as f32;
+    let fits = count <= 4 && share >= MIN_TARGET + S * 2.;
     // The shown tab comes whole into view each time it changes, and when the strip's width
     // does (an arrow that comes or goes changes it).
     let strip = f32::from(handle.bounds().size.width) as i32;
-    if let Some(at) = shown {
+    if fits {
+        // A previously scrolled strip can now fit in full. Drop its old offset
+        // before measuring the arrows, or the left arrow itself keeps a tab cut.
+        handle.set_offset(Default::default());
+        state.revealed = None;
+    } else if let Some(at) = shown {
         let wanted = (list.clone(), tabs[at].id().clone(), strip);
         if state.revealed.as_ref() != Some(&wanted) {
             handle.scroll_to_item(at);
             state.revealed = Some(wanted);
         }
     }
-    // As the strip's last layout left them: a tab cut at an end is not drawn, so no part of a
-    // name shows beside an arrow; a tab far out of view is only its room, so a frame lays out
-    // the words of the tabs near the view, however many there are.
-    let count = tabs.len();
+    // A cut label never draws beside an arrow. Keep every tab's current width in layout:
+    // stale placeholders before the viewport would shift the next tab as we reveal it.
     let seen = seen_tabs(&handle, count);
     let mut row = div()
         .id(id(key, "tabs"))
@@ -437,25 +541,18 @@ pub(super) fn strip(
         .min_w_0()
         .overflow_x_scroll()
         .track_scroll(&handle);
-    // A tab's name fits the strip between both arrows, with the shown tab's close beside it.
-    let control = Density::Read.control();
-    let room = if measured > px(0.0) { measured } else { width };
-    let overflow_room =
-        if seen.contains(&Seen::Cut) || seen.iter().any(|v| matches!(v, Seen::Far(_))) {
-            S * 2.0
-        } else {
-            px(0.)
-        };
-    let tab_most = (room - control * 3.0 - S - XS - overflow_room)
+    // A tab's name fits between both arrows. The selected tab's actions stay beside the strip.
+    // Reserve arrow space for longer lists even while at the first tab, so scrolling
+    // never changes the width of the names.
+    let padding = if fits && share < TAB_MOST { XS } else { S };
+    let available = if fits { share } else { room - control * 2. };
+    let tab_most = (available - padding * 2. - XS)
         .min(TAB_MOST)
         .max(MIN_TARGET);
     for (at, item) in tabs.iter().enumerate() {
         let chosen = Some(at) == shown;
-        if let (Seen::Far(width), false) = (seen[at], chosen) {
-            row = row.child(div().flex_none().w(width).h(control));
-            continue;
-        }
-        let name = SharedString::from(item.kind().title().to_string());
+        let name = SharedString::from(names[at].0.clone());
+        let full = SharedString::from(names[at].1.clone());
         let rolls = !arrange && matches!(item.kind(), Kind::Rolls);
         let count = if rolls {
             root.app.party.reader.rolls.unread()
@@ -476,6 +573,14 @@ pub(super) fn strip(
         ));
         let mut tab = div()
             .id(id(key, item.id().as_str()))
+            .max_w(
+                available
+                    + if rolls {
+                        crate::gui::theme::ICON_SLOT + XS
+                    } else {
+                        px(0.)
+                    },
+            )
             .relative()
             .flex()
             .flex_row()
@@ -483,10 +588,9 @@ pub(super) fn strip(
             .items_center()
             .gap(XS)
             .h(Density::Read.control())
-            .pl(S)
-            .pr(if chosen { px(0.0) } else { S })
+            .px(padding)
             .role(gpui::Role::Tab)
-            .aria_label(name.clone())
+            .aria_label(full.clone())
             .aria_selected(chosen)
             .child(words)
             .when(rolls, |tab| {
@@ -509,23 +613,19 @@ pub(super) fn strip(
             .with_tooltip(if count > 0 {
                 format!("{name} · {count} new").into()
             } else {
-                name.clone()
+                full
             })
             .when(seen[at] != Seen::Whole, |tab| tab.invisible());
         if chosen {
-            tab = tab
-                .when(!arrange, |tab| {
-                    tab.child(tab_actions(root, &key.tab_key(item), &name, list, cx))
-                })
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left(px(2.0))
-                        .right(px(2.0))
-                        .h(UNDERLINE_WIDTH)
-                        .bg(c.accent),
-                );
+            tab = tab.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(px(2.0))
+                    .right(px(2.0))
+                    .h(UNDERLINE_WIDTH)
+                    .bg(c.accent),
+            );
         } else {
             let item = key.tab_key(item);
             tab = tab
@@ -564,8 +664,18 @@ pub(super) fn strip(
     let step = |after: bool| {
         let handle = handle.clone();
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
-            if let Some(at) = cut_tab(&handle, count, after) {
-                handle.scroll_to_item(at);
+            if let Some(at) = cut_tab(&handle, count, after)
+                && let Some(tab) = handle.bounds_for_item(at)
+            {
+                // Set the offset before the next draw decides which labels are whole.
+                // That draw must not hide the tab we just brought into view.
+                let view = handle.bounds();
+                let x = if after {
+                    view.right() - tab.right()
+                } else {
+                    view.left() - tab.left()
+                };
+                handle.set_offset(gpui::point(x.clamp(-handle.max_offset().x, px(0.)), px(0.)));
             }
             cx.stop_propagation();
             window.refresh();
@@ -573,7 +683,11 @@ pub(super) fn strip(
     };
     // The arrows and the reveal above follow the strip's last layout. When this frame's layout
     // changes them, one more frame draws again (a frame where nothing changed asks for none).
-    let edges = more_tabs(offset, most);
+    let edges = if fits {
+        (false, false)
+    } else {
+        more_tabs(offset, most)
+    };
     // A tab that a key gave the keyboard comes into the strip's view.
     let asks = kit::scroll::takes_asks(&handle, gpui::Axis::Horizontal);
     let check = {
@@ -583,7 +697,7 @@ pub(super) fn strip(
             let width = f32::from(handle.bounds().size.width) as i32;
             let resized = outer_width.replace(bounds.size.width) != bounds.size.width;
             if resized
-                || more_tabs(offset, most) != edges
+                || (!fits && more_tabs(offset, most) != edges)
                 || width != strip
                 || seen_tabs(&handle, count) != seen
             {
@@ -591,11 +705,11 @@ pub(super) fn strip(
             }
         }
     };
-    // The line starts `S` left, in the gutter, so the first tab's words stand at the tile's text
+    // The line starts in the gutter, so the first tab's words stand at the tile's text
     // edge and its padding hangs outside it (as a quiet action that starts a line).
     kit::h_flex()
         .relative()
-        .ml(-S)
+        .ml(-padding)
         .h(Density::Read.row())
         .when(edges.0, |line| {
             line.child(
@@ -625,7 +739,11 @@ pub(super) fn strip(
         } else {
             div()
                 .flex_none()
-                .size(Density::Read.control())
+                .size(if fits {
+                    px(0.)
+                } else {
+                    Density::Read.control()
+                })
                 .into_any_element()
         })
         .child(gpui::canvas(|_, _, _| (), check).absolute().size_full())
@@ -639,14 +757,11 @@ enum Seen {
     Whole,
     /// Cut at an end, or out of view near it.
     Cut,
-    /// More than the strip's width out of view: its room, of this width.
-    Far(Pixels),
 }
 
 /// Where the strip's last layout left each of `count` tabs. With half a pixel to spare.
 fn seen_tabs(handle: &ScrollHandle, count: usize) -> Vec<Seen> {
     let (view, offset) = (handle.bounds(), handle.offset().x);
-    let near = view.size.width;
     (0..count)
         .map(|at| match handle.bounds_for_item(at) {
             None => Seen::Whole,
@@ -654,8 +769,6 @@ fn seen_tabs(handle: &ScrollHandle, count: usize) -> Vec<Seen> {
                 let (left, right) = (tab.left() + offset, tab.right() + offset);
                 if left >= view.left() - px(0.5) && right <= view.right() + px(0.5) {
                     Seen::Whole
-                } else if right < view.left() - near || left > view.right() + near {
-                    Seen::Far(tab.size.width)
                 } else {
                     Seen::Cut
                 }

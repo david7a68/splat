@@ -401,6 +401,7 @@ pub enum Verb {
     /// An entry tile's tab: `Closed “Goblin”.`, `Undo close “Goblin”`.
     Close,
     Copy,
+    Create,
     Delete,
     Discard,
     Dismiss,
@@ -415,6 +416,7 @@ pub enum Verb {
     Recover,
     Register,
     Reload,
+    Reopen,
     Remove,
     Rename,
     Replace,
@@ -423,6 +425,7 @@ pub enum Verb {
     Restore,
     Roll,
     Separate,
+    Swap,
     /// A question ticked in Open questions: `Undo tick`, `… ticked in Horn Rings.`
     Tick,
     Unregister,
@@ -440,6 +443,7 @@ impl Verb {
             Self::Clear => ("clear", "Cleared", None),
             Self::Close => ("close", "Closed", None),
             Self::Copy => ("copy", "Copied", None),
+            Self::Create => ("create", "Created", None),
             Self::Delete => ("delete", "Deleted", None),
             Self::Discard => ("discard", "Discarded", Some("of")),
             Self::Dismiss => ("dismiss", "Dismissed", None),
@@ -452,6 +456,7 @@ impl Verb {
             Self::Recover => ("recover", "Recovered", None),
             Self::Register => ("register", "Registered", None),
             Self::Reload => ("reload", "Reloaded", None),
+            Self::Reopen => ("reopen", "Reopened", None),
             Self::Remove => ("remove", "Removed", None),
             Self::Rename => ("rename", "Renamed", None),
             Self::Replace => ("replace", "Replaced", None),
@@ -459,6 +464,7 @@ impl Verb {
             Self::Restore => ("restore", "Restored", None),
             Self::Roll => ("roll", "Rolled", None),
             Self::Separate => ("separate", "Separated", None),
+            Self::Swap => ("swap", "Swapped", None),
             Self::Answer => ("answer", "Answered", None),
             Self::Tick => ("tick", "Ticked", None),
             Self::Unregister => ("unregister", "Unregistered", None),
@@ -480,11 +486,6 @@ impl Verb {
     /// The joining word in `Undo change to …` or `Undo discard of …`.
     pub const fn join(self) -> Option<&'static str> {
         self.forms().2
-    }
-
-    /// The past form inside a sentence, after its object: `ticked` in `“…” ticked in Horn Rings.`
-    pub fn past_after(self) -> String {
-        self.past().to_lowercase()
     }
 }
 
@@ -1114,13 +1115,12 @@ impl<A> Undo<A> {
 /// let _ = Done::<u8>::new(ResultOrder::default(), Verb::Remove, "Take seal");
 /// ```
 ///
-/// The object may come first, and the result may name where it was done; the Undo then tells
-/// itself apart by the same place (Open questions' tick):
+/// A named object has quotation marks. Its Undo keeps its original name.
 ///
 /// ```
 /// use splat_design::outcome::{Done, Verb};
-/// let done = Done::new(Verb::Tick, "“Who hired the bandits?”").object_first().within("Horn Rings").undo(1);
-/// assert_eq!(done.words().as_str(), "“Who hired the bandits?” ticked in Horn Rings.");
+/// let done = Done::named(Verb::Tick, "Who hired the bandits?").within("Horn Rings").undo(1);
+/// assert_eq!(done.words().as_str(), "Ticked “Who hired the bandits?” in Horn Rings.");
 /// ```
 ///
 /// Its Undo's lock takes a reason, never an optional one:
@@ -1138,7 +1138,7 @@ impl<A> Undo<A> {
 pub struct Done<A> {
     verb: Verb,
     object: String,
-    object_first: bool,
+    named: bool,
     within: Option<String>,
     more: Option<Sentence>,
     undo: Option<(Option<String>, A, Lock)>,
@@ -1150,7 +1150,7 @@ impl<A> Done<A> {
         Self {
             verb,
             object: object.into(),
-            object_first: false,
+            named: false,
             within: None,
             more: None,
             undo: None,
@@ -1158,10 +1158,12 @@ impl<A> Done<A> {
         }
     }
 
-    /// The object first, then the verb: `“…” ticked.` in place of `Ticked “…”.`
-    pub fn object_first(mut self) -> Self {
-        self.object_first = true;
-        self
+    /// A DM's name, as distinct from a phrase such as “the session”.
+    pub fn named(verb: Verb, name: impl Into<String>) -> Self {
+        Self {
+            named: true,
+            ..Self::new(verb, name)
+        }
     }
 
     /// Where it was done, a name of the DM's data: `… in Horn Rings.` Its Undo tells itself
@@ -1199,15 +1201,15 @@ impl<A> Done<A> {
         self
     }
 
-    /// `Removed Take seal.` (or `“…” ticked in Horn Rings.`), then the other sentences.
+    /// Verb first, followed by the object and any further sentences.
     pub fn words(&self) -> Sentence {
         let object = self.object.trim_end_matches('.');
         let within = self
             .within
             .as_ref()
             .map_or(String::new(), |name| format!(" in {name}"));
-        let first = Sentence(Cow::Owned(if self.object_first {
-            format!("{object} {}{within}.", self.verb.past_after())
+        let first = Sentence(Cow::Owned(if self.named {
+            format!("{} “{}”{within}.", self.verb.past(), self.object)
         } else {
             format!("{} {object}{within}.", self.verb.past())
         }));
@@ -1216,6 +1218,11 @@ impl<A> Done<A> {
             None => first,
         }
     }
+}
+
+/// The result for a named draft, including the same draft seen in another reader.
+pub fn discarded_draft(name: impl std::fmt::Display) -> Sentence {
+    crate::sentence!("Discarded the draft of “{}”.", name)
 }
 
 /// A finished change in the domain's own words, in the success tone (`Seals for Party changed to
@@ -2012,9 +2019,8 @@ impl<'f, A> KeptLine<'f, A> {
 
     /// For `Shown::outcome` (in `results`), which holds the entry's ticket and the refusal of
     /// its last attempt. A refused attempt's line is one answer: the refusal's words first, in
-    /// the tone of its diagnosis (`Refusal::tone`, R41); the result's own words follow only while its Undo is live (the caller
-    /// gives the Undo only then), because only then does the file still hold what it says; then
-    /// the Undo, once.
+    /// the tone of its diagnosis (`Refusal::tone`, R41). See `prepare` for which results keep
+    /// their words alongside the refusal and the Undo.
     pub(in crate::design) fn new(
         frame: &'f PaneFrame,
         ticket: Ticket,
@@ -2352,6 +2358,11 @@ pub trait Fault {
     fn cause(&self) -> Sentence;
 }
 
+/// A fault and its repair action use the same line number label.
+pub fn with_line_number(label: impl std::fmt::Display, line: usize) -> String {
+    format!("{label} · line {line}")
+}
+
 /// A fault's one form: `Cinder Wolf · line 14: The HP is missing.`, `Cinder Wolf: …`, or the
 /// cause alone.
 pub fn fault_words(fault: &dyn Fault) -> Sentence {
@@ -2360,7 +2371,10 @@ pub fn fault_words(fault: &dyn Fault) -> Sentence {
         Some(FaultPlace {
             name,
             line: Some(line),
-        }) => Sentence(Cow::Owned(format!("{name} · line {line}: {cause}"))),
+        }) => Sentence(Cow::Owned(format!(
+            "{}: {cause}",
+            with_line_number(name, line as usize)
+        ))),
         Some(FaultPlace { name, line: None }) => Sentence(Cow::Owned(format!("{name}: {cause}"))),
         None => cause,
     }
@@ -2396,16 +2410,26 @@ pub fn chosen_count(chosen: usize, total: usize, unit: &str) -> String {
 /// A kept result's message as its line draws it, with the order of its refused attempt while
 /// the refusal stands. A refused attempt's line is one answer: the refusal's words first, in the
 /// tone of its diagnosis (`Refusal::tone`, R41); the result's own words follow only while its
-/// Undo is live; then the Undo, once. It needs no frame: a retained projection keeps it as data.
+/// Undo is live. A plain delete has nothing to add to the refusal to put that object back.
+/// It needs no frame: a retained projection keeps it as data.
 pub(in crate::design) fn prepare<A>(
     outcome: KeptOutcome<A>,
     refused: Option<(ResultOrder, Sentence, Tone)>,
 ) -> (Typed<A>, Option<ResultOrder>) {
+    let plain_delete = matches!(
+        &outcome,
+        KeptOutcome::Done(Done {
+            verb: Verb::Delete,
+            within: None,
+            more: None,
+            ..
+        })
+    );
     let mut typed = outcome.typed();
     let refused = refused.map(|(order, words, tone)| {
         typed.body.tone = tone;
         let result = std::mem::replace(&mut typed.body.words, words);
-        if typed.body.undo.is_some() {
+        if typed.body.undo.is_some() && !plain_delete {
             typed.body.words = typed.body.words.clone().then(result);
         }
         order

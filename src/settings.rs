@@ -14,50 +14,56 @@ use zeroize::Zeroize;
 pub struct Settings {
     cookie_input: String,
     focus_cookie: bool,
-    /// The request in progress is the DM's Connect.
-    connecting: bool,
+    request: Request,
     /// `error` is a failed Connect's cause (round 27 FA1): it sits in the reason slot beside
     /// Connect. Every other error (a failed removal, restore or worker) keeps its message in the
     /// Settings footer, with its recovery. Set with `error`, from the request that failed.
     connect_failed: bool,
-    pub campaign_form_open: bool,
     sign_in_again: bool,
     session: Option<Session>,
     worker: Option<Worker>,
     generation: u64,
     account_epoch: u64,
-    busy: bool,
     initialized: bool,
-    restoring: bool,
     remember: bool,
     error: Option<String>,
     warning: Option<String>,
-    /// A saved session failed to restore, so one is still in the keyring.
+    /// An earlier sign-in may remain after a cancelled or failed restore, a
+    /// failed removal, or an interrupted change of account. Keep Disconnect available.
     saved_session: bool,
     /// Round 28 FH6: the session in use is saved on this computer (a restored one, or a Connect
     /// with the box ticked whose save worked). It is set by the reply to a Restore or Connect
     /// and ends with Disconnect, a failed sign-in or a failed save; a refresh keeps it.
     remembered: bool,
-    /// The request in progress saves the session it gets (a Restore, or a Connect with the box
-    /// ticked).
-    saves: bool,
-    /// The worker is removing the saved session.
-    forgetting: bool,
-    /// The request in progress renews a working session. The DM need not hear of it.
-    refreshing: bool,
     /// Refreshes that failed in a row, and when the next one may start.
     refresh_failures: u32,
     retry_at: Option<Instant>,
     refresh_error: Option<String>,
-    /// Test builds cannot reach these states. Only the words are checked.
-    #[cfg(test)]
-    simulated: Option<Account>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Request {
+    #[default]
+    Idle,
+    Restore,
+    Connect {
+        remember: bool,
+    },
+    Store {
+        remember: bool,
+    },
+    Forget,
+    Refresh,
 }
 
 /// Every state of the account, each with words.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Account {
     Busy,
+    Restoring,
+    Saving,
+    Disconnecting,
+    RemovalWarning,
     Connected,
     NotConnected,
     Failed,
@@ -82,30 +88,22 @@ impl Default for Settings {
         Self {
             cookie_input: String::new(),
             focus_cookie: false,
-            connecting: false,
+            request: Request::Idle,
             connect_failed: false,
-            campaign_form_open: false,
             sign_in_again: false,
             session: None,
             worker: None,
             generation: 0,
             account_epoch: 0,
-            busy: false,
             initialized: false,
-            restoring: false,
             remember: true,
             error: None,
             warning: None,
             saved_session: false,
             remembered: false,
-            saves: false,
-            forgetting: false,
-            refreshing: false,
             refresh_failures: 0,
             retry_at: None,
             refresh_error: None,
-            #[cfg(test)]
-            simulated: None,
         }
     }
 }
@@ -130,13 +128,32 @@ impl Settings {
                 Duration::from_secs(7200),
             ))
         };
-        self.simulated = None;
+        self.request = Request::Idle;
+        self.session = None;
+        self.connect_failed = false;
+        self.saved_session = false;
         self.error = None;
         self.warning = None;
         self.refresh_error = None;
         self.remembered = false;
         match account {
-            Account::Busy => self.simulated = Some(Account::Busy),
+            Account::Busy => {
+                self.request = Request::Connect {
+                    remember: self.remember,
+                }
+            }
+            Account::Restoring => self.request = Request::Restore,
+            Account::Saving => {
+                self.request = Request::Store {
+                    remember: self.remember,
+                }
+            }
+            Account::Disconnecting => self.request = Request::Forget,
+            Account::RemovalWarning => {
+                self.session = session();
+                self.saved_session = true;
+                self.warning = Some("Could not remove the saved sign-in.".into());
+            }
             Account::Connected => {
                 self.session = session();
                 self.remembered = true;
@@ -163,12 +180,15 @@ impl Settings {
     }
 
     pub fn account(&self) -> Account {
-        #[cfg(test)]
-        if let Some(account) = self.simulated {
-            return account;
+        match self.request {
+            Request::Restore => return Account::Restoring,
+            Request::Connect { .. } => return Account::Busy,
+            Request::Store { .. } => return Account::Saving,
+            Request::Forget => return Account::Disconnecting,
+            Request::Idle | Request::Refresh => {}
         }
-        if self.connecting() {
-            Account::Busy
+        if self.session.is_some() && self.saved_session && self.warning.is_some() {
+            Account::RemovalWarning
         } else if self.session.is_some() && self.refresh_error.is_some() {
             Account::RefreshFailing
         } else if self.session.is_some() && self.warning.is_some() {
@@ -187,40 +207,48 @@ impl Settings {
     }
 
     pub fn connecting(&self) -> bool {
-        #[cfg(test)]
-        if self.simulated == Some(Account::Busy) {
-            return true;
-        }
-        self.busy && !self.refreshing
+        !matches!(self.request, Request::Idle | Request::Refresh)
+    }
+
+    fn busy(&self) -> bool {
+        self.request != Request::Idle
     }
 
     pub fn campaign_session(&self) -> (u64, Option<Session>) {
         (self.account_epoch, self.session.clone())
     }
 
+    /// Ending a live session does not remove its saved sign-in.
+    fn clear_live_session(&mut self) {
+        self.saved_session |= std::mem::take(&mut self.remembered);
+        self.session = None;
+    }
+
     fn send(&mut self, action: Action, ctx: &StateContext) {
-        self.restoring = matches!(&action, Action::Restore);
-        self.connecting = matches!(&action, Action::Connect { .. });
-        self.forgetting = matches!(&action, Action::Forget);
-        self.refreshing = matches!(&action, Action::Refresh(_));
-        self.saves = matches!(
-            &action,
-            Action::Restore | Action::Connect { remember: true, .. }
-        );
-        if !self.refreshing {
+        self.request = match &action {
+            Action::Restore => Request::Restore,
+            Action::Connect { remember, .. } => Request::Connect {
+                remember: *remember,
+            },
+            Action::Store { remember, .. } => Request::Store {
+                remember: *remember,
+            },
+            Action::Forget => Request::Forget,
+            Action::Refresh(_) => Request::Refresh,
+        };
+        if !matches!(self.request, Request::Refresh | Request::Store { .. }) {
             // A new account must never open a campaign stream with the previous token.
-            self.session = None;
+            self.clear_live_session();
             self.warning = None;
             self.account_epoch += 1;
         }
         self.generation += 1;
         self.error = None;
         self.connect_failed = false;
-        self.busy = true;
         let worker = self.worker.get_or_insert_with(|| Worker::new(ctx.waker()));
         if let Err(error) = worker.send(self.generation, action) {
             self.error = Some(error);
-            self.busy = false;
+            self.request = Request::Idle;
         }
     }
 
@@ -229,75 +257,85 @@ impl Settings {
             self.initialized = true;
             self.send(Action::Restore, ctx);
         }
-        if let Some(worker) = &self.worker {
-            loop {
-                match worker.rx.try_recv() {
-                    Ok(reply) => {
-                        if reply.id != self.generation {
-                            continue;
+        while let Some(worker) = &self.worker {
+            match worker.rx.try_recv() {
+                Ok(reply) => {
+                    if reply.id != self.generation {
+                        continue;
+                    }
+                    let request = std::mem::take(&mut self.request);
+                    match reply.result {
+                        Ok(outcome) if matches!(request, Request::Store { .. }) => {
+                            let saving = matches!(request, Request::Store { remember: true });
+                            self.remembered = saving && outcome.warning.is_none();
+                            self.saved_session = !saving && outcome.warning.is_some();
+                            self.warning = outcome.warning;
                         }
-                        self.busy = false;
-                        match reply.result {
-                            Ok(outcome) => {
-                                if outcome.session.is_some() {
-                                    // Kept only for a retry after a failed attempt.
-                                    self.cookie_input.zeroize();
-                                    self.sign_in_again = false;
-                                }
-                                if !self.refreshing {
-                                    self.remembered = self.saves
-                                        && outcome.session.is_some()
-                                        && outcome.warning.is_none();
-                                }
-                                self.session = outcome.session;
+                        Ok(outcome) => {
+                            if outcome.session.is_some() {
+                                self.cookie_input.zeroize();
+                                self.sign_in_again = false;
+                            }
+                            self.session = outcome.session;
+                            self.refresh_failures = 0;
+                            self.retry_at = None;
+                            self.refresh_error = None;
+                            self.error = None;
+                            // A renewal changes neither the saved session nor its warning.
+                            if request != Request::Refresh {
+                                self.remembered =
+                                    request == Request::Restore && self.session.is_some();
                                 self.saved_session = false;
-                                self.refresh_failures = 0;
-                                self.retry_at = None;
-                                self.refresh_error = None;
-                                // Refresh must not erase a failed-save warning.
-                                if outcome.warning.is_some() {
-                                    self.warning = outcome.warning;
-                                }
-                                self.error = None;
                             }
-                            // A short network drop must not end sync at the table. The
-                            // token still works, so try again while it lasts.
-                            Err(error)
-                                if self.refreshing
-                                    && self.session.as_ref().is_some_and(|s| !s.expired()) =>
+                            if let Request::Connect { remember } = request
+                                && let Some(session) = &self.session
                             {
-                                self.refresh_failures += 1;
-                                self.retry_at =
-                                    Some(Instant::now() + refresh_backoff(self.refresh_failures));
-                                self.refresh_error = Some(error);
-                            }
-                            Err(error) => {
-                                self.session = None;
-                                self.remembered = false;
-                                self.error = Some(error);
-                                self.connect_failed = self.connecting;
-                                // A failed removal says to select Disconnect again.
-                                self.saved_session = self.restoring || self.forgetting;
+                                self.send(
+                                    Action::Store {
+                                        cookie: session.cookie(),
+                                        remember,
+                                    },
+                                    ctx,
+                                );
                             }
                         }
+                        // A short network drop must not end sync at the table. The
+                        // token still works, so try again while it lasts.
+                        Err(error)
+                            if request == Request::Refresh
+                                && self.session.as_ref().is_some_and(|s| !s.expired()) =>
+                        {
+                            self.refresh_failures += 1;
+                            self.retry_at =
+                                Some(Instant::now() + refresh_backoff(self.refresh_failures));
+                            self.refresh_error = Some(error);
+                        }
+                        Err(error) => {
+                            self.clear_live_session();
+                            self.error = Some(error);
+                            self.connect_failed = matches!(request, Request::Connect { .. });
+                            // A failed removal says to select Disconnect again.
+                            self.saved_session |=
+                                matches!(request, Request::Restore | Request::Forget);
+                        }
                     }
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        self.busy = false;
-                        self.connect_failed = false;
-                        self.error = Some("The sign-in worker stopped. Restart Splat.".into());
-                        break;
-                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.request = Request::Idle;
+                    self.connect_failed = false;
+                    self.error = Some("The sign-in worker stopped. Restart Splat.".into());
+                    break;
                 }
             }
         }
-        if !self.busy
+        if !self.busy()
             && let Some(session) = &self.session
         {
             if session.expired() {
                 // Every retry failed. The cookie stays for one click on Connect.
                 self.cookie_input = session.cookie().to_string();
-                self.session = None;
+                self.clear_live_session();
                 self.refresh_failures = 0;
                 self.retry_at = None;
                 self.refresh_error = None;
@@ -308,13 +346,14 @@ impl Settings {
                 self.send(Action::Refresh(session.cookie()), ctx);
             }
         }
-        if self.session.is_some() || self.busy {
+        if self.session.is_some() || self.busy() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
 
     fn disconnect(&mut self, ctx: &StateContext) {
         self.cookie_input.zeroize();
+        self.sign_in_again = false;
         self.send(Action::Forget, ctx);
     }
 
@@ -330,6 +369,8 @@ impl Settings {
         match self.account() {
             Account::Failed if self.signed_out() => status.word = "Signed out",
             Account::NotConnected => status.word = RAIL_NOT_CONNECTED,
+            Account::Connected => status.word = "D&D Beyond on",
+            Account::RemovalWarning => status.word = "Check sign-in",
             _ => {}
         }
         status
@@ -348,7 +389,13 @@ impl Settings {
             ),
             // The words name the failure, as the error icon and colour do (round 24 FA6).
             Account::Failed => (icons::ERROR, "Connect failed", c.result.error),
-            Account::Busy => (icons::BUSY, "Connecting", c.connection.busy),
+            Account::Busy => (icons::BUSY, "Connecting…", c.connection.busy),
+            Account::Restoring => (icons::BUSY, "Signing in…", c.connection.busy),
+            Account::Saving => (icons::BUSY, "Updating sign-in…", c.connection.busy),
+            Account::Disconnecting => (icons::BUSY, "Disconnecting…", c.connection.busy),
+            Account::RemovalWarning => {
+                (icons::WARN, "Earlier sign-in may remain", c.result.warning)
+            }
             Account::RefreshFailing => (icons::WARN, "Sign-in failing", c.result.warning),
             Account::KeyringWarning => {
                 (icons::WARN, "Connected · not remembered", c.result.warning)
@@ -481,6 +528,84 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_sign_in_cannot_change_the_vault_and_temporary_sign_in_can_retry_removal() {
+        let ctx = StateContext::new();
+        let (worker, commands, results) = Worker::test_channels();
+        let mut settings = Settings::default();
+        settings.worker = Some(worker);
+        settings.poll(&ctx);
+        let success = |id| {
+            results
+                .send(Reply {
+                    id,
+                    result: Ok(Outcome {
+                        session: Some(Session::for_test(
+                            Duration::from_secs(60),
+                            Duration::from_secs(600),
+                        )),
+                        warning: None,
+                    }),
+                })
+                .unwrap()
+        };
+        for expected in [Account::Restoring, Account::Busy] {
+            if expected == Account::Busy {
+                settings.set_cookie("fixture");
+                settings.connect(&ctx);
+            }
+            assert_eq!(settings.account(), expected);
+            let (id, _) = commands.try_recv().unwrap();
+            settings.cancel_sign_in();
+            success(id);
+            settings.poll(&ctx);
+            assert_eq!(settings.account(), Account::NotConnected);
+            assert!(
+                settings.can_forget(),
+                "Disconnect can still clear the saved sign-in"
+            );
+            assert!(settings.cookie().is_empty());
+            assert!(
+                commands.try_recv().is_err(),
+                "Cancel never writes or removes credentials"
+            );
+        }
+        settings.set_remember(false);
+        settings.set_cookie("fixture");
+        settings.connect(&ctx);
+        success(commands.try_recv().unwrap().0);
+        settings.poll(&ctx);
+        let epoch = settings.campaign_session().0;
+        for warning in [Some("locked".to_owned()), None] {
+            let (id, action) = commands.try_recv().unwrap();
+            assert!(matches!(
+                action,
+                Action::Store {
+                    remember: false,
+                    ..
+                }
+            ));
+            results
+                .send(Reply {
+                    id,
+                    result: Ok(Outcome {
+                        session: None,
+                        warning,
+                    }),
+                })
+                .unwrap();
+            settings.poll(&ctx);
+            assert!(settings.campaign_session().1.is_some());
+            assert_eq!(settings.campaign_session().0, epoch);
+            if settings.warning().is_some() {
+                assert_eq!(settings.account(), Account::RemovalWarning);
+                settings.retry_removal(&ctx);
+            }
+        }
+        assert_eq!(settings.account(), Account::Connected);
+        assert!(!settings.remembered());
+    }
+
+    #[test]
     fn a_failed_refresh_keeps_the_session_and_retries_later() {
         let (mut settings, ctx, commands, results) = refreshing_settings(Duration::from_secs(600));
         settings.poll(&ctx);
@@ -577,7 +702,7 @@ mod tests {
         settings.worker = Some(worker);
         settings.cookie_input = "test-cookie".into();
         settings.generation = 1;
-        settings.busy = true;
+        settings.request = Request::Restore;
         settings.disconnect(&ctx);
         let (id, action) = commands.recv().unwrap();
         assert!(matches!(action, Action::Forget));
@@ -590,7 +715,7 @@ mod tests {
             .unwrap();
         settings.poll(&ctx);
         assert!(settings.error.is_none());
-        assert!(settings.busy);
+        assert!(settings.busy());
         results
             .send(Reply {
                 id,
@@ -601,7 +726,7 @@ mod tests {
             })
             .unwrap();
         settings.poll(&ctx);
-        assert!(!settings.busy);
+        assert!(!settings.busy());
         assert!(settings.session.is_none());
     }
 }

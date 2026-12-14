@@ -6,7 +6,6 @@
 //! itself, so a column of them keeps one pitch with no gap of its own.
 use crate::design::reader::human_label;
 use crate::gui::kit;
-use crate::gui::theme::TypeFace;
 use crate::gui::theme::{LINE_GAP, S, Type, TypeExt, XL, XS, colors};
 use gpui::{
     AnyElement, Div, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, Window,
@@ -108,22 +107,7 @@ pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &W
 
 /// One row of a reference table: a label column, then a wrapped `Stat` value.
 pub fn detail(label: &str, value: impl Into<SharedString>, window: &Window) -> Div {
-    let line = Type::Stat.line_px();
-    let value = value.into();
-    detail_row(
-        label,
-        line,
-        {
-            let shown = div()
-                .ty(Type::Stat)
-                .text_color(colors().text)
-                .child(kit::markdown::select::label(value.clone()));
-            #[cfg(test)]
-            let shown = kit::shown_text(shown, &value);
-            shown
-        },
-        window,
-    )
+    stat_detail(label, value, colors().text, window)
 }
 
 /// One detail row of a stat block (Speed, Senses, …): every line has the link pitch (`XL`), as
@@ -152,8 +136,14 @@ pub fn stat_detail(
     )
 }
 
+pub(super) fn fact(out: &mut super::Out<'_>, label: &str, value: impl Into<SharedString>) -> Div {
+    let value = value.into();
+    let mark = out.fact_mark(|| format!("{label} {value}"));
+    detail(label, value, out.window).relative().children(mark)
+}
+
 /// A tight table of facts, then `S`. Rulebooks use rows for this, not tiles.
-pub fn facts(facts: &[(String, String)], window: &Window) -> Option<Div> {
+pub(super) fn facts(facts: &[(String, String)], out: &mut super::Out<'_>) -> Option<Div> {
     if facts.is_empty() {
         return None;
     }
@@ -161,7 +151,7 @@ pub fn facts(facts: &[(String, String)], window: &Window) -> Option<Div> {
         kit::v_flex().pb(S).children(
             facts
                 .iter()
-                .map(|(label, value)| detail(label, value.clone(), window)),
+                .map(|(label, value)| fact(out, label, value.clone())),
         ),
     )
 }

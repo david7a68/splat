@@ -287,7 +287,11 @@ impl<T: TabSettings> Target for SettingsKey<T> {
                 return Err(Why::NoChange);
             };
             replace(current, edit)?;
-            Ok(Told::of(Verb::Change, kind.title().words()))
+            Ok(Told::named(
+                Verb::Change,
+                "settings for",
+                kind.title().words(),
+            ))
         })
     }
 }
@@ -366,7 +370,7 @@ impl Target for TileKey {
             OnTile::Remove => {
                 grid.apply(Change::Remove(self.tile().clone()))
                     .map_err(Why::Grid)?;
-                Ok(Told::of(Verb::Remove, &title))
+                Ok(Told::named(Verb::Remove, "tile", &title))
             }
             OnTile::AddTab(AddTab { id, kind, .. }) => {
                 let title = kind.title();
@@ -419,13 +423,15 @@ impl Target for TabKey {
         grid.edit_tabs(self.tile(), |tabs| match act {
             OnTab::Remove => {
                 let (closed, next) = tabs.close(self.tab()).ok_or(Why::NoChange)?;
-                Ok(Told::of(Verb::Remove, closed.kind().title().words())
-                    .select(self.tile_key().clone(), next))
+                Ok(
+                    Told::named(Verb::Remove, "tab", closed.kind().title().words())
+                        .select(self.tile_key().clone(), next),
+                )
             }
             OnTab::Move(direction) => {
                 tabs.move_tab(self.tab(), direction)?;
                 let tab = tabs.get(self.tab()).expect("the moved tab");
-                Ok(Told::of(Verb::Move, tab.kind().title().words()))
+                Ok(Told::named(Verb::Move, "tab", tab.kind().title().words()))
             }
             OnTab::ReplaceEntry(pin) => {
                 let name = pin.name.clone();
@@ -467,8 +473,9 @@ impl Target for GridKey {
             OnGrid::Swap(a, b) => {
                 let grid = grid_mut(screen, self.grid())?;
                 let title = grid.tile(&a).ok_or(Why::NoChange)?.title();
+                let other = grid.tile(&b).ok_or(Why::NoChange)?.title();
                 grid.apply(Change::Swap(a, b)).map_err(Why::Grid)?;
-                Ok(Told::of(Verb::Move, title.words()))
+                Ok(Told::of(Verb::Swap, &format!("{title}” and “{other}")))
             }
             OnGrid::AddTile(tile) => {
                 let told = Told::of(Verb::Add, tile.title().words());
@@ -499,7 +506,7 @@ impl Target for GridKey {
                     .position(|grid| grid.id == *self.grid())
                     .ok_or(Why::Grid(super::grid::Refused::NoSuchTile))?;
                 let removed = screen.grids_mut().remove(at);
-                Ok(Told::of(Verb::Remove, &removed.name))
+                Ok(Told::named(Verb::Remove, "grid", &removed.name))
             }
         }
     }
@@ -568,6 +575,17 @@ impl DmScreen {
         held: Held<T>,
         act: T::Act,
     ) -> Result<Committed, Box<Refused<T>>> {
+        self.commit_as(held, act, None)
+    }
+
+    /// A tile or tab in this window can have a different displayed name from the file's
+    /// first tab. Keep that name on the result and its Undo, even after removing the object.
+    pub fn commit_as<T: Target>(
+        &mut self,
+        held: Held<T>,
+        act: T::Act,
+        displayed: Option<String>,
+    ) -> Result<Committed, Box<Refused<T>>> {
         let refuse = |held_back: Option<Held<T>>, reason: Reason| {
             Err(Box::new(Refused { held_back, reason }))
         };
@@ -599,6 +617,9 @@ impl DmScreen {
             Err(Why::NoChange) => return Ok(Committed::Unchanged),
             Err(why) => return refuse(Some(Held { target, was, said }), Reason::Rule(why)),
         };
+        if let Some(displayed) = displayed {
+            told.object = displayed;
+        }
         if next == *screen {
             return Ok(Committed::Unchanged);
         }

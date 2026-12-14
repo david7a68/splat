@@ -53,6 +53,7 @@ pub enum WrittenIn {
 }
 
 /// Something the DM wrote, for searching beside the books: a session's note or a timeline event.
+#[derive(Clone, PartialEq)]
 pub struct Written {
     pub title: String,
     pub detail: String,
@@ -60,6 +61,18 @@ pub struct Written {
     /// they are read again.
     pub text: std::sync::Arc<str>,
     pub place: WrittenIn,
+}
+
+impl Written {
+    /// The reader displays aliases and hides link targets and Markdown.
+    /// Keep line boundaries for result excerpts and the jump into a note.
+    pub fn visible_words(&self) -> String {
+        self.text
+            .lines()
+            .map(world::lines::plain)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 /// A new number for new matches (`Matches::made`).
@@ -83,6 +96,7 @@ pub fn names_word(text: &str, name: &str) -> bool {
 }
 
 /// Something the DM wrote, in lower case and with its words, for search.
+#[derive(Clone)]
 struct WrittenSearch {
     title: String,
     text: String,
@@ -92,7 +106,7 @@ impl WrittenSearch {
     fn new(written: &Written) -> Self {
         Self {
             title: written.title.to_lowercase(),
-            text: written.text.to_lowercase(),
+            text: written.visible_words().to_lowercase(),
         }
     }
 
@@ -108,14 +122,14 @@ impl WrittenSearch {
 
 /// One reading of the sessions and events owns its search. Opening the
 /// panel needs no index. The first search can build it on the worker.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct WrittenNotes {
-    notes: Vec<Written>,
+    notes: imbl::Vector<Written>,
     search: std::sync::OnceLock<WrittenSearches>,
 }
 
 impl std::ops::Deref for WrittenNotes {
-    type Target = [Written];
+    type Target = imbl::Vector<Written>;
     fn deref(&self) -> &Self::Target {
         &self.notes
     }
@@ -126,11 +140,13 @@ impl WrittenNotes {
         if query.is_empty() {
             return (Vec::new(), false);
         }
-        let entries = index.search_typos(query);
-        let written = self.search.get_or_init(|| WrittenSearches::new(self));
+        let entries = index.search_ranks(query);
+        let written = self
+            .search
+            .get_or_init(|| WrittenSearches::new(self.iter()));
         let typed = Typed::new(query);
         let mut hits = Vec::new();
-        for hit in merge_hits(&entries, &search_written(written, query)) {
+        for hit in merge_hits(&entries, &written_ranks(written, query)) {
             if let Hit::Entry(at) = hit {
                 for (n, heading) in index.items[at].headings.iter().enumerate() {
                     if typed
@@ -150,26 +166,25 @@ impl WrittenNotes {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct WrittenSearches {
-    notes: Vec<WrittenSearch>,
+    notes: imbl::Vector<WrittenSearch>,
     words: matching::SearchIndex,
-    /// Each note's title without regard to ASCII case: whether a typed name is a note's is one
-    /// look-up.
-    titles: HashSet<String>,
+    /// Title count, including two sessions with the same name.
+    titles: imbl::HashMap<String, usize>,
 }
 
 impl WrittenSearches {
-    fn new(written: &[Written]) -> Self {
-        let notes: Vec<WrittenSearch> = written.iter().map(WrittenSearch::new).collect();
+    fn new<'a>(written: impl IntoIterator<Item = &'a Written>) -> Self {
+        let notes: imbl::Vector<_> = written.into_iter().map(WrittenSearch::new).collect();
         let words = matching::SearchIndex::new(notes.len(), |at, add| {
             add(&notes[at].title);
-            add(notes[at].text.as_str());
+            add(&notes[at].text);
         });
-        let titles = written
-            .iter()
-            .map(|note| note.title.to_ascii_lowercase())
-            .collect();
+        let mut titles = imbl::HashMap::new();
+        for note in &notes {
+            *titles.entry(note.title.clone()).or_insert(0) += 1;
+        }
         Self {
             notes,
             words,
@@ -177,10 +192,28 @@ impl WrittenSearches {
         }
     }
 
-    /// Whether a note has the title `query` (trimmed, in lower case).
+    fn replace(&mut self, at: usize, written: &Written) {
+        let next = WrittenSearch::new(written);
+        let before = &self.notes[at].title;
+        if before != &next.title {
+            if let Some(count) = self.titles.get_mut(before) {
+                *count -= 1;
+                if *count == 0 {
+                    self.titles.remove(before);
+                }
+            }
+            *self.titles.entry(next.title.clone()).or_insert(0) += 1;
+        }
+        self.words.replace(at, |add| {
+            add(&next.title);
+            add(&next.text);
+        });
+        self.notes.set(at, next);
+    }
+
     fn has_title(&self, query: &str) -> bool {
         name_looked_up();
-        self.titles.contains(query)
+        self.titles.contains_key(query)
     }
 }
 
@@ -195,13 +228,21 @@ thread_local! {
 
 /// What the DM wrote that has these words: the title, then the text, as
 /// `matching::Typed::with_text` ranks them. True marks a result found only with a typo.
-fn search_written(written: &WrittenSearches, query: &str) -> Vec<(usize, bool)> {
+fn written_ranks(written: &WrittenSearches, query: &str) -> Vec<(usize, Rank)> {
     let typed = Typed::new(query);
     rank_candidates(written.words.candidates(&typed), |at| {
         Some((written.notes[at].rank(&typed)?, ()))
     })
-    .map(|(rank, _, at)| (at, rank.typo))
+    .map(|(rank, _, at)| (at, rank))
     .collect()
+}
+
+#[cfg(test)]
+fn search_written(written: &WrittenSearches, query: &str) -> Vec<(usize, bool)> {
+    written_ranks(written, query)
+        .into_iter()
+        .map(|(at, rank)| (at, rank.typo))
+        .collect()
 }
 
 /// `search_written` as it ranked every note: the oracle the indexed search is held to.
@@ -237,17 +278,22 @@ fn rank_candidates<T: Ord>(
     found.into_iter()
 }
 
-/// Entries, then what the DM wrote, each found as typed. Then the same, found only with a
-/// typo, so that a typo never comes before something found as typed.
-fn merge_hits(entries: &[(usize, bool)], written: &[(usize, bool)]) -> Vec<Hit> {
-    let hits = |typo: bool| {
-        let entries = entries.iter().filter(move |(_, t)| *t == typo);
-        let written = written.iter().filter(move |(_, t)| *t == typo);
-        entries
-            .map(|&(at, _)| Hit::Entry(at))
-            .chain(written.map(|&(at, _)| Hit::Written(at)))
-    };
-    hits(false).chain(hits(true)).collect()
+/// Both lists already use the same ranks. Keep their own tie-breakers,
+/// giving entries priority only at an equal rank.
+fn merge_hits<R: Ord>(mut entries: &[(usize, R)], mut written: &[(usize, R)]) -> Vec<Hit> {
+    let mut hits = Vec::with_capacity(entries.len() + written.len());
+    while let (Some(entry), Some(note)) = (entries.first(), written.first()) {
+        if entry.1 <= note.1 {
+            hits.push(Hit::Entry(entry.0));
+            entries = &entries[1..];
+        } else {
+            hits.push(Hit::Written(note.0));
+            written = &written[1..];
+        }
+    }
+    hits.extend(entries.iter().map(|e| Hit::Entry(e.0)));
+    hits.extend(written.iter().map(|e| Hit::Written(e.0)));
+    hits
 }
 
 /// Where an item came from.
@@ -1489,6 +1535,7 @@ fn note_items(
         Source::Note(note.role, note.session_front),
     );
     main.lines = lines;
+    main.source_text = Some(note.source_text);
     main.properties = note.properties;
     let mut items = Vec::new();
     for heading in headings {
@@ -1587,6 +1634,20 @@ impl ContentIndex {
                 Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)).map(Arc::new)
             }
         }
+    }
+
+    /// Reuse the stamps already read by a fresh file check. A campaign note
+    /// that changed during the read has no stable stamp and must refuse the action.
+    pub(crate) fn campaign_stamps(
+        &self,
+        root: &std::path::Path,
+    ) -> Option<HashMap<PathBuf, world::Stamp>> {
+        self.files_seen
+            .0
+            .iter()
+            .filter(|(path, _)| path.starts_with(root) && splat::content::is_note_file(path))
+            .map(|(path, stamp)| stamp.map(|stamp| (path.clone(), stamp)))
+            .collect()
     }
 
     /// Whether a note file of the campaign or the packages moved since this index read it (a
@@ -2920,14 +2981,7 @@ impl ContentIndex {
 
     /// The folder that holds most of the campaign's entries of this type.
     pub(crate) fn type_folder(&self, kind: &world::WorldType) -> Option<String> {
-        world::common_folder(
-            self.world
-                .iter()
-                .map(|&at| &self.items[at])
-                .filter(|item| item.private && item.entry.kind == "world")
-                .map(|item| (item.entry.path.as_str(), world::world_type(&item.entry))),
-            kind,
-        )
+        self.world_lists.type_folders.get(kind).cloned()
     }
 
     pub(crate) fn world_value_target(&self, value: &serde_yaml_ng::Value) -> Option<usize> {
@@ -2975,7 +3029,7 @@ impl ContentIndex {
                     named_target_visited();
                     let item = &self.items[at];
                     !matches!(item.source, Source::Heading(..))
-                        && item.entry.name.eq_ignore_ascii_case(raw)
+                        && splat::content::links::same_name(&item.entry.name, raw)
                 });
             let at = matches.next()?;
             return matches.next().is_none().then_some(at);
@@ -3984,6 +4038,17 @@ impl ContentIndex {
         self.target_of(position).0
     }
 
+    /// A file action needs an exact campaign path. Link resolution can
+    /// also return a sibling that differs in case or has one more extension.
+    pub(crate) fn campaign_file(&self, campaign: Uuid, path: &str) -> Option<usize> {
+        self.locations
+            .get(&(
+                crate::library::OwnerKey::Campaign(campaign),
+                path.to_owned(),
+            ))
+            .copied()
+    }
+
     /// The campaign's note at `path` (from the campaign's root, with or without `.md`): one look
     /// in the index's map of file names, then the paths of what it names. The note whose path is
     /// `path` as written (or with `.md` added) exactly; else, in another case and with at most
@@ -4026,7 +4091,7 @@ impl ContentIndex {
     /// ranks in the one creature order (M3: a word and anywhere are one tier); results of one
     /// rank, of any kind, sort by origin and then by name.
     pub fn search(&self, query: &str) -> Vec<usize> {
-        self.search_typos(&query.trim().to_lowercase())
+        self.search_ranks(&query.trim().to_lowercase())
             .into_iter()
             .map(|(at, _)| at)
             .collect()
@@ -4034,7 +4099,15 @@ impl ContentIndex {
 
     /// `search`, with true for a result found only with a typo. It ranks only the items the
     /// search's words can match (`matching::SearchIndex`) and those of a section it names.
+    #[cfg(test)]
     fn search_typos(&self, query: &str) -> Vec<(usize, bool)> {
+        self.search_ranks(query)
+            .into_iter()
+            .map(|(at, rank)| (at, rank.typo))
+            .collect()
+    }
+
+    fn search_ranks(&self, query: &str) -> Vec<(usize, Rank)> {
         let typed = Typed::new(query);
         let bodies = self.bodies.search(&typed);
         self.ranked(&typed, query, self.candidates(&typed), bodies)
@@ -4084,6 +4157,9 @@ impl ContentIndex {
             .filter_map(|(i, text)| Some((*i, typed.with_text(None, text, 7)?)))
             .collect();
         self.ranked(&typed, query, 0..self.items.len(), bodies)
+            .into_iter()
+            .map(|(at, rank)| (at, rank.typo))
+            .collect()
     }
 
     /// The items of `candidates` that `typed` finds, best first.
@@ -4093,7 +4169,7 @@ impl ContentIndex {
         query: &str,
         candidates: impl IntoIterator<Item = usize>,
         mut bodies: HashMap<usize, Rank>,
-    ) -> Vec<(usize, bool)> {
+    ) -> Vec<(usize, Rank)> {
         let mut found = self.rank(typed, query, candidates, Item::searched);
         for (rank, _, at) in &mut found {
             if let Some(body) = bodies.remove(at) {
@@ -4108,7 +4184,7 @@ impl ContentIndex {
         found.sort_unstable();
         found
             .into_iter()
-            .map(|(rank, _, index)| (index, rank.typo))
+            .map(|(rank, _, index)| (index, rank))
             .collect()
     }
 
@@ -4356,16 +4432,14 @@ pub struct Lookup {
     scope: Option<(Option<Uuid>, Vec<Uuid>)>,
     matches: Option<Matches>,
     current: Option<usize>,
-    /// What the DM wrote, read once each time the panel opens. Each reading is a new revision,
+    /// What the DM wrote, from the folder read and the open draft. Each change is a new revision,
     /// which a view of a found note keys what it makes from the words by.
     written: Arc<design::memo::Revised<WrittenNotes>>,
-    written_stale: bool,
     /// Back, Recent and the current reader find a session or event by id in one lookup.
     written_at: HashMap<WrittenIn, usize>,
     /// The note or event being read, in place of an entry.
     reading_written: Option<usize>,
-    /// What was on screen, by identity, because a rebuilt index can change positions and the
-    /// found notes are read again each time the panel opens.
+    /// What was on screen, by identity. A new index or a reordered session list can change positions.
     trail: Trail<Visit>,
     /// What is on screen is the best match of the words being typed (`show_typed`).
     typed_shown: bool,
@@ -4721,13 +4795,8 @@ impl Lookup {
         visit
     }
 
-    /// Is the panel open with old words, or none? The shell then passes them in.
-    pub fn wants_written(&self) -> bool {
-        self.drawn() && self.written_stale
-    }
-
     /// The found notes, read again: a note being read stays open by where it lives, never by
-    /// its place in the list (a change of where Lookup is drawn reads them again).
+    /// its place in the list.
     pub fn set_written(&mut self, written: Vec<Written>) {
         let reading = self
             .reading_written
@@ -4739,13 +4808,48 @@ impl Lookup {
             .map(|(at, note)| (note.place.clone(), at))
             .collect();
         self.written = Arc::new(design::memo::Revised::new(WrittenNotes {
-            notes: written,
+            notes: written.into_iter().collect(),
             search: Default::default(),
         }));
-        self.written_stale = false;
         self.matches = None;
         self.reading_written = reading.and_then(|place| self.written_at.get(&place).copied());
         self.restart_search();
+    }
+
+    /// Follow changed session drafts and event words in place. Search workers
+    /// keep the previous snapshot until their pending answer is replaced.
+    pub fn replace_written(&mut self, changes: Vec<Written>) -> bool {
+        if changes
+            .iter()
+            .any(|note| !self.written_at.contains_key(&note.place))
+        {
+            return false;
+        }
+        if changes.is_empty() {
+            return true;
+        }
+        Arc::make_mut(&mut self.written).revise(|written| {
+            let mut changed = false;
+            for note in changes {
+                let at = self.written_at[&note.place];
+                if written.notes[at] == note {
+                    continue;
+                }
+                if let Some(search) = written.search.get_mut() {
+                    search.replace(at, &note);
+                }
+                written.notes.set(at, note);
+                changed = true;
+            }
+            if changed {
+                design::memo::Changed::Yes
+            } else {
+                design::memo::Changed::No
+            }
+        });
+        self.matches = None;
+        self.restart_search();
+        true
     }
 
     /// Bold prose opens a unique name, or leaves the choice to the DM in Lookup
@@ -4776,12 +4880,8 @@ impl Lookup {
         matches!(self.place(), Place::Panel | Place::Tile)
     }
 
-    /// What the page leaves Lookup now. A tile that comes into view reads the found notes again,
-    /// as the panel does when it opens.
+    /// Moving between panel and tile keeps the same version of the notes.
     pub fn set_host(&mut self, host: Host) {
-        if host != Host::Free && self.host == Host::Free && !self.open {
-            self.written_stale = true;
-        }
         self.host = host;
     }
 
@@ -4810,7 +4910,6 @@ impl Lookup {
         if self.open && !self.on_trackers() {
             self.close();
         } else {
-            self.written_stale |= !self.open;
             self.open = true;
             self.take_keyboard();
         }
@@ -4826,7 +4925,6 @@ impl Lookup {
                 return self.back_from_trackers();
             }
             (Place::Closed, _) => {
-                self.written_stale = true;
                 self.open = true;
                 self.view = View::TrackersFromClosed;
             }
@@ -4858,7 +4956,6 @@ impl Lookup {
                     self.reading_written = None;
                     self.written = Default::default();
                     self.written_at.clear();
-                    self.written_stale = true;
                     self.selected = None;
                     self.highlight = None;
                     self.typed_shown = false;
@@ -4977,7 +5074,6 @@ impl Lookup {
             return;
         }
         if !self.drawn() {
-            self.written_stale = true;
             self.show();
         }
         self.leave_trackers();
@@ -5078,7 +5174,6 @@ impl Lookup {
     pub fn open_position(&mut self, position: usize) {
         self.show();
         self.leave_trackers();
-        self.written_stale = true;
         self.navigate(position);
         self.results_open = false;
         self.query.clear();
@@ -5113,7 +5208,6 @@ impl Lookup {
     pub fn open_id(&mut self, id: Uuid) {
         self.show();
         self.leave_trackers();
-        self.written_stale = true;
         self.results_open = false;
         // The field must not name something other than the entry on screen.
         self.query.clear();
@@ -5141,14 +5235,6 @@ impl Lookup {
         self.show_now(Landing::Entry(position));
     }
 
-    /// Go to a result. A heading's result opens its note at that heading.
-    fn open_result(&mut self, index: &ContentIndex, position: usize) {
-        let (position, heading) = index.target_of(position);
-        // The entry on screen, chosen again, also takes the NPC card's place.
-        self.navigate(position);
-        self.reader.show_heading(heading);
-    }
-
     fn follow(&mut self, nav: Nav) {
         match nav {
             Nav::Item(position) => {
@@ -5158,6 +5244,23 @@ impl Lookup {
                 self.query.clear();
             }
             Nav::Missing(words) => self.search_for(&words),
+            Nav::Return { changed, show } => {
+                let destination = self
+                    .index
+                    .as_ref()
+                    .and_then(|index| index.position(show))
+                    .map_or(changed, |_| show);
+                let changed = self
+                    .index
+                    .as_ref()
+                    .map_or(Changed::Everything, |index| index.changed_note(changed));
+                self.files_written(changed);
+                self.waiting_for = Some(WaitingFor::Id(destination));
+            }
+            Nav::Renamed(id) => {
+                self.files_written(Changed::Everything);
+                self.waiting_for = Some(WaitingFor::Id(id));
+            }
             Nav::Reload(id) => {
                 let changed = self
                     .index
@@ -5422,13 +5525,8 @@ impl Lookup {
     /// Why the open action is locked, from the one fact that locks it: an unsaved Library draft.
     /// The lock, its hover and accessible text, and the painted line take these words.
     pub fn open_reason(&self) -> Option<String> {
-        let words = self.open_action_label()?;
-        self.library_draft.then(|| {
-            format!(
-                "To open this in {}, save or discard the Library draft first.",
-                words.trim_start_matches("Open in ")
-            )
-        })
+        (self.library_draft && self.open_action_label() == Some("Open in Library"))
+            .then(|| "To open this in Library, save or discard the Library draft first.".to_owned())
     }
 
     /// An entry or a found note, which Trackers keeps while it is in view.
@@ -5511,6 +5609,7 @@ pub use held::{HeldEnd, HeldNpc};
 /// owner.
 #[derive(Default)]
 pub struct WorldLists {
+    type_folders: BTreeMap<world::WorldType, String>,
     pub notes: Arc<ChoiceList<Uuid>>,
     pub places: Arc<ChoiceList<Uuid>>,
     pub creatures: Arc<ChoiceList<Uuid>>,
@@ -5553,6 +5652,10 @@ impl WorldLists {
             None => Arc::new(ChoiceList::new(rows)),
         };
         Self {
+            type_folders: world::type_folders(notes.iter().map(|&at| {
+                let entry = &index.items[at].entry;
+                (entry.path.as_str(), world::world_type(entry))
+            })),
             notes: kept(
                 before.map(|b| &b.notes),
                 notes.iter().map(|&at| row(at)).collect(),
@@ -5770,7 +5873,7 @@ mod tests {
         lookup.step(Step::Forward);
         // The entry on screen, chosen again, is no new step.
         let index = lookup.index.clone().unwrap();
-        lookup.open_result(&index, 5);
+        lookup.preview_result(&index, Hit::Entry(5));
         assert_eq!(lookup.showing(), Showing::Entry(5));
         assert_eq!(
             lookup.trail.peek(Step::Back).map(|visit| &visit.shown),
@@ -5782,12 +5885,13 @@ mod tests {
         assert_eq!(lookup.showing(), Showing::Entry(5));
         lookup.held.hold(tally());
 
-        // Lookup closed and opened again reads the notes again, so the found note goes, and
-        // the entry, the trail and the held NPC stay.
+        // Only a change of the notes replaces the snapshot.
         lookup.reading_written = Some(0);
+        let revision = lookup.written_revision();
         lookup.toggle();
         lookup.toggle();
-        assert!(lookup.wants_written());
+        assert_eq!(lookup.written_revision(), revision);
+        assert_eq!(lookup.showing(), Showing::Written(0));
         lookup.set_written(Vec::new());
         assert_eq!((lookup.current, lookup.reading_written), (Some(5), None));
         assert!(lookup.trail.peek(Step::Back).is_some() && lookup.held.is_held());
@@ -5796,9 +5900,6 @@ mod tests {
         lookup.set_written(notes());
         lookup.reading_written = Some(0);
         lookup.toggle_trackers();
-        if lookup.wants_written() {
-            lookup.set_written(notes());
-        }
         lookup.toggle_trackers();
         assert_eq!((lookup.current, lookup.reading_written), (Some(5), Some(0)));
         // Round 29 FL4: the title line's open button takes the entry on screen. Under the found
@@ -5863,6 +5964,10 @@ mod tests {
         lookup.matches = None;
         lookup.navigate(a);
         lookup.navigate(b);
+        lookup.library_draft = true;
+        assert_eq!(lookup.open_action_label(), Some("Open in World"));
+        assert_eq!(lookup.open_reason(), None);
+        lookup.library_draft = false;
         lookup.set_query("qorvax");
         assert_eq!(
             lookup.showing(),
@@ -5946,6 +6051,19 @@ mod tests {
         assert!(lookup.results_shown());
         assert!(lookup.result_row(0).unwrap().selected);
         assert_eq!(lookup.showing(), Showing::Written(1));
+        lookup.take_keyboard();
+        lookup.set_query("fire");
+        assert!(lookup.result_count() > 2);
+        lookup.arrow_to(1);
+        lookup.arrow_to(2);
+        let chosen = lookup.showing();
+        lookup.step(Step::Back);
+        assert_eq!(lookup.showing(), Showing::Written(1));
+        assert_eq!(lookup.query(), "veldrin tower");
+        lookup.step(Step::Forward);
+        lookup.refresh_matches();
+        assert_eq!(lookup.showing(), chosen);
+        assert_eq!(lookup.highlighted(), Some(2));
     }
 
     #[test]
@@ -8241,6 +8359,29 @@ mod tests {
             text: text.into(),
             place: WrittenIn::Event(String::new()),
         };
+        let mut lookup = Lookup {
+            index: Some(Arc::new(index_of(vec![note_item(
+                "Road",
+                "Lanterns burn here.",
+            )]))),
+            ..Default::default()
+        };
+        lookup.set_written(vec![written("Lanterns", "[[hidden-token|Harbour Watch]]")]);
+        lookup.set_query("lanterns");
+        assert_eq!(
+            lookup.showing(),
+            Showing::Written(0),
+            "the exact event title wins"
+        );
+        lookup.set_query("hidden-token");
+        assert_eq!(lookup.match_count(), 0);
+        lookup.set_query("harbour");
+        assert_eq!(lookup.match_count(), 1);
+        assert!(lookup.replace_written(vec![written("Beacon", "West gate")]));
+        lookup.refresh_matches();
+        assert_eq!(lookup.match_count(), 0, "the replaced words left the index");
+        lookup.set_query("beacon");
+        assert_eq!(lookup.match_count(), 1);
         let notes = WrittenSearches::new(&[
             written("Session 3", "The smuglers paid."),
             written("Session 2", "Smugglers hid at the mill."),

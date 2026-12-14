@@ -128,14 +128,15 @@ impl Encounters {
             (copy.from.clone(), target)
         });
         let new = editor.origin == design::save_row::DraftOrigin::New && copy_of.is_none();
-        // Another entry by this name makes a link by it ask which one it means. The creature's
-        // own saved name is its own.
+        // A campaign copy takes precedence over its source. Other matches are a choice.
         let name_warning = self.snapshot.as_ref().and_then(|snapshot| {
             let own = (editor.origin == design::save_row::DraftOrigin::Saved)
                 .then(|| editor.saved.name.trim().to_lowercase());
             splat_content_ui::copy_dialog::name_taken_warning(
                 &editor.fields.name,
-                "creature",
+                editor.copy.as_ref().is_some_and(|copy| {
+                    copy.from.trim().to_lowercase() == editor.fields.name.trim().to_lowercase()
+                }),
                 |lower| own.as_deref() != Some(lower) && snapshot.entry_names.contains(lower),
             )
         });
@@ -267,17 +268,35 @@ impl Encounters {
         };
     }
 
-    /// A missing row's replacement picker: the creatures it offers for `query`, best first, at
-    /// most five (`replacement_indices`).
-    pub fn replacement_rows(&self, query: &str) -> Vec<ResultRow> {
+    /// A page of replacement creatures, the first index shown and the full match count.
+    pub fn replacement_rows(
+        &mut self,
+        query: &str,
+        start: usize,
+        size: usize,
+    ) -> (Vec<ResultRow>, usize, usize) {
         let Some(snapshot) = self.snapshot.as_ref() else {
-            return Vec::new();
+            return (Vec::new(), 0, 0);
         };
-        replacement_indices(&snapshot.creatures, &query.to_lowercase())
-            .into_iter()
-            .filter_map(|at| snapshot.creatures.get(at))
+        let words = query.trim().to_lowercase();
+        if self
+            .replacements
+            .as_ref()
+            .is_none_or(|(revision, old, _)| *revision != snapshot.revision || *old != words)
+        {
+            let all = replacement_indices(&snapshot.creatures, &words);
+            self.replacements = Some((snapshot.revision, words, all));
+        }
+        let (_, _, all) = self.replacements.as_ref().expect("ranked for this search");
+        let start = if start < all.len() { start } else { 0 };
+        let page = all
+            .iter()
+            .skip(start)
+            .take(size)
+            .filter_map(|at| snapshot.creatures.get(*at))
             .map(|c| ResultRow::of(c, false))
-            .collect()
+            .collect();
+        (page, start, all.len())
     }
 
     /// How many roster rows name the same missing creature as the row `key`.

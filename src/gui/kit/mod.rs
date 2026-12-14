@@ -68,6 +68,8 @@ pub(crate) use event_handler;
 pub mod button;
 pub mod checkbox;
 pub mod comparison;
+mod copied;
+pub use copied::Copied;
 pub mod creature_filter;
 pub mod dialog;
 pub mod drag;
@@ -135,9 +137,7 @@ pub use key_list::{KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, Ro
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
 pub use list::{Listed, Row, selected_look, selected_mark, two_line_row, unsaved_mark};
-pub use list_input::{
-    ListCommand, ListCursor, ListEffect, clear_search, handle_list_key, search_line,
-};
+pub use list_input::{ListCommand, ListCursor, ListEffect};
 pub use list_place::{ListPlace, ListPlaces, PlaceKey, RowKey, kept_column};
 pub(crate) use markdown::TileProse;
 pub use markdown::{Markdown, markdown};

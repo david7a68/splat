@@ -256,6 +256,8 @@ pub(crate) struct Paragraph {
     /// The type size of its words.
     pub size: Pixels,
     pub section_rule: bool,
+    /// A complete code block, distinct from an inline code span.
+    pub code_block: bool,
     /// A foldable callout's fold control (`[!kind]-` or `[!kind]+`), on the paragraph that
     /// holds its title.
     pub fold: Option<FoldMark>,
@@ -541,6 +543,7 @@ impl Paragraph {
             after,
             size,
             section_rule,
+            code_block,
             fold,
         } = self;
         words.drawn_eq(&other.words)
@@ -557,6 +560,7 @@ impl Paragraph {
             && *after == other.after
             && *size == other.size
             && *section_rule == other.section_rule
+            && *code_block == other.code_block
     }
 }
 
@@ -768,6 +772,7 @@ struct Targets {
     task: Option<bool>,
     task_source: Option<Control>,
     row: bool,
+    code_block: bool,
     /// The bytes of the mark that starts the words, in its own column.
     lead: Option<usize>,
     depth: usize,
@@ -923,6 +928,7 @@ fn commented(comments: &[Range<usize>], at: usize) -> bool {
 /// The words waiting to be drawn become a paragraph block.
 fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size: Pixels) {
     let span = target.span.take();
+    let code_block = std::mem::take(&mut target.code_block);
     let heading = target.heading.take();
     let fold = target.fold.take();
     let line = blocks
@@ -976,6 +982,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
             after: S,
             size,
             section_rule: blocks.source.written() && heading.is_some_and(|(_, rule)| rule),
+            code_block,
             fold,
         })),
         span,
@@ -1909,6 +1916,24 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 callout_line = None;
             }
         }
+        // A comment between paragraphs can cover whole tables, headings and blank
+        // lines. Give the formatted editor one source range and one row for all of it.
+        // Inline comments still share their paragraph with the words around them.
+        if inputs.source == Source::Visual
+            && quote_depth == 0
+            && lists.is_empty()
+            && matches!(event, Event::Start(Tag::Paragraph))
+            && let Some(comment) = comments.get(comments.partition_point(|c| c.start < range.start))
+            && comment.start == range.start
+            && parsed[comment.clone()].contains('\n')
+            && (matches!(&parsed[comment.end..], "" | "\n")
+                || parsed[comment.end..].starts_with("\n\n"))
+        {
+            paragraph(&mut blocks, &mut words, &mut target, size);
+            blocks.push_at(Block::Hidden { comment: true }, Some(comment.clone()));
+            skip_to = comment.end;
+            continue;
+        }
         if inputs.source.written()
             && quote_depth == 0
             && matches!(event, Event::Start(Tag::BlockQuote(_) | Tag::HtmlBlock))
@@ -2412,6 +2437,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     );
                 }
                 target.span = Some(range);
+                target.code_block = !dense && inputs.source == Source::Visual;
                 code = true;
             }
             Event::End(TagEnd::CodeBlock) => {
@@ -3994,6 +4020,17 @@ mod tests {
                 assert!(kinds(&blocks).join("").contains(COMMENT_MARK));
             }
         }
+        let visual = prepare(folded, &Inputs::reader(Source::Visual));
+        assert!(matches!(
+            visual.blocks.first(),
+            Some(Block::Hidden { comment: true })
+        ));
+        let cover = visual.source.as_ref().unwrap()[0].as_ref().unwrap();
+        assert_eq!(
+            cover.line_count, 5,
+            "one folded row owns the entire hidden table"
+        );
+        assert_eq!(cells(&visual.blocks)[0][1], ["3", "4"]);
         // A header cell that is only a comment still counts: the row's cells are its own.
         let head_commented = "| A |%%B%%|\n|---|---|\n| 1 | 2 |\n";
         for (blocks, how) in [

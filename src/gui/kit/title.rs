@@ -1,5 +1,5 @@
 //! A page's header (`design::page_header`, `TitleLine::page`): the title in `Title` type and an
-//! optional muted `Small` context on its baseline, the actions at the right, a hairline, then an `L`
+//! optional muted `Small` context on its baseline, the actions beside it, a hairline, then an `L`
 //! gap. The title and its context come first; the actions take the room they leave and wrap there.
 //! Never repeat the campaign name in it.
 use crate::gui::kit::{flex_row, h_flex, v_flex};
@@ -47,7 +47,6 @@ pub fn page_header_with(
                     flex_row()
                         .flex_wrap()
                         .flex_1()
-                        .justify_end()
                         .items_center()
                         .gap(S)
                         .children(actions),

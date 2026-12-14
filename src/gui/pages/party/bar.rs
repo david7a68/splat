@@ -15,15 +15,15 @@ const PORTRAIT: Pixels = px(24.0);
 
 /// A first name, or its initial (`B.`) when even first names do not fit.
 fn name_words(glance: &Glance, initial: bool) -> String {
-    let first = glance.name.split_whitespace().next().unwrap_or_default();
     if initial {
-        first
-            .chars()
-            .next()
-            .map(|letter| format!("{letter}."))
-            .unwrap_or_default()
+        glance.short_name.clone()
     } else {
-        first.to_owned()
+        glance
+            .name
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
     }
 }
 
@@ -95,9 +95,8 @@ pub(super) fn render(
         .run()
         .filter(|run| !run.ended())
         .map(crate::encounter_run::Run::id);
-    let inert = app.copy_dialog.is_some() || app.confirm_close;
-    let bar_width =
-        window.viewport_size().width - crate::gui::rail::width(root, window, cx) - M * 2.0;
+    let inert = app.window_dialog_open();
+    let bar_width = window.viewport_size().width - root.rail_width(window, cx) - M * 2.0;
     let room = bar_width
         - kit::measure::width(window, Type::Label, "PARTY")
         - L
@@ -152,8 +151,17 @@ pub(super) fn render(
         .flex_none()
         .w(line_width)
         .overflow_hidden();
+    let hovered = root.pages.party.hovered_bar.as_ref();
     for (glance, width) in glances.iter().zip(&fitted.widths).take(kept) {
-        items = items.child(item(glance, step, px(*width), &source.word, window, cx));
+        items = items.child(item(
+            glance,
+            step,
+            px(*width),
+            &source.word,
+            hovered,
+            window,
+            cx,
+        ));
     }
     let hidden: Vec<&Glance> = glances.iter().skip(kept).collect();
     if !hidden.is_empty() {
@@ -162,9 +170,7 @@ pub(super) fn render(
             .map(|glance| format!("{} · {}", glance.name, glance.facts()[0]))
             .collect();
         let words = lines.join("; ");
-        // It takes keyboard focus. Hover and focus show the players it hides, each with HP, and
-        // its accessible name lists them too. GPUI's tooltip shows on hover only, so focus
-        // draws the same box under the count.
+        // Focus or hover previews the names. A press opens the same list as a menu.
         let count = format!("{} more", hidden.len());
         let focus = root
             .pages
@@ -183,20 +189,37 @@ pub(super) fn render(
             .rounded(theme::RADIUS_CONTROL)
             .border(theme::FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
+            .cursor_pointer()
+            .hover(|row| row.bg(c.hover))
             .child(kit::secondary_text(count.clone()));
-        // Under the count, its right edge at the count's: the count ends the items, so the box
-        // opens toward them and stays in the window.
-        let more = kit::tooltip::on_focus(
+        let menu_id = ElementId::from("party-bar-members");
+        let opener = menu_id.clone();
+        let more = preview(
             more,
-            ("party-bar-more".into(), Some(&focus)),
-            kit::focus::Ring::Edge,
-            lines.join("\n"),
-            ("party-bar-more-list", gpui::Anchor::TopRight),
+            ("party-bar-more".into(), &focus),
+            (lines.join("\n"), "party-bar-more-list".into()),
+            hovered,
             window,
             cx,
         )
-        .aria_label(format!("{count}: {words}"));
-        items = items.child(kit::target(more, count));
+        .on_click(move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx));
+        let more = kit::named_target(more, gpui::Role::Button, format!("{count}: {words}"));
+        let mut stack = kit::v_flex().flex_none().child(kit::target(more, count));
+        if kit::menu::is_open(&menu_id, window, cx) {
+            let mut menu = kit::LayerMenu::new(menu_id);
+            for member in hidden {
+                let id = member.id.clone();
+                menu = menu.item(
+                    kit::MenuItem::keyed(id.clone(), member.name.clone())
+                        .detail(member.facts()[0].clone())
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            super::open_member(root, id.clone(), cx);
+                        })),
+                );
+            }
+            stack = stack.child(menu);
+        }
+        items = items.child(stack);
     }
     let source_status = shown_source.map(|words| {
         let status = div()
@@ -366,12 +389,47 @@ pub(crate) fn line(parts: Parts) -> Vec<AnyElement> {
     line
 }
 
+/// Draw one preview from the whole row, clear of the HP under the pointer.
+fn preview(
+    row: gpui::Stateful<gpui::Div>,
+    (id, focus): (ElementId, &gpui::FocusHandle),
+    (words, target): (String, SharedString),
+    hovered: Option<&ElementId>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Stateful<gpui::Div> {
+    let show = !kit::menu::any_open(window, cx)
+        && if window.last_input_was_keyboard() {
+            focus.is_focused(window)
+        } else {
+            hovered == Some(&id)
+        };
+    let key = id.clone();
+    let row = kit::focus::tab_stop(row, focus, kit::focus::Ring::Edge, window, cx).on_hover(
+        kit::on_edit(cx, move |root, over: &bool| {
+            let hovered = &mut root.pages.party.hovered_bar;
+            if *over || hovered.as_ref() == Some(&key) {
+                *hovered = over.then(|| key.clone());
+            }
+        }),
+    );
+    row.when(show, |row| {
+        row.relative()
+            .child(kit::layer::passive(&id, move |width, _| {
+                let tip =
+                    kit::tooltip::tip_box(words.into()).max_w(width.min(theme::TOOLTIP_WIDTH));
+                kit::target(tip, target).into_any_element()
+            }))
+    })
+}
+
 /// One member: its parts on one line. A press opens the sheet.
 fn item(
     glance: &Glance,
     step: Step,
     width: Pixels,
     source: &str,
+    hovered: Option<&ElementId>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -396,12 +454,12 @@ fn item(
         .hover(|row| row.bg(c.hover))
         .children(line(parts));
     let member = glance.id.clone();
-    let row = kit::tooltip::on_focus(
+    let focus = kit::focus::own_stop(&id, window, cx);
+    let row = preview(
         row,
-        (id, None),
-        kit::focus::Ring::Edge,
-        hover,
-        (format!("party-bar-details-{member}"), gpui::Anchor::TopLeft),
+        (id, &focus),
+        (hover, format!("party-bar-details-{member}").into()),
+        hovered,
         window,
         cx,
     )

@@ -184,7 +184,12 @@ impl RenderOnce for Row {
         };
         if let Some(focus) = focus {
             let focus = focus.tab_stop(true);
-            row = super::focus::tab_stop(row, &focus, super::focus::Ring::Border, window, cx);
+            let ring = if self.steady {
+                super::focus::Ring::Edge
+            } else {
+                super::focus::Ring::Border
+            };
+            row = super::focus::tab_stop(row, &focus, ring, window, cx);
         }
         if let Some(on_click) = self.on_click {
             row = row

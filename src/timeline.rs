@@ -331,6 +331,8 @@ struct ActIndex {
 pub struct BookResults {
     /// Each event's last act (an add, a Place after), one for each event (`EventAct`).
     pub acts: crate::design::Results<OfEvent, EventAct>,
+    /// Ending the newest Add must not promote an older one to newest.
+    latest_add: std::collections::HashMap<TimelineFile, String>,
     pub reloaded: crate::design::Results<TimelineFile, Reloaded>,
     pub removal: crate::design::Results<TimelineFile, Removal>,
     pub ruling: crate::design::Results<TimelineFile, Ruling>,
@@ -412,8 +414,8 @@ pub fn removed_event_words(
         })
         .filter(|detail| !detail.trim().is_empty());
     let mut words = match detail {
-        Some(detail) => format!("Removed “{label}” ({detail})."),
-        None => format!("Removed “{label}”."),
+        Some(detail) => format!("Deleted “{label}” ({detail})."),
+        None => format!("Deleted “{label}”."),
     };
     // "The other" only makes sense when the removed fight was in this session; a removal made on
     // the Timeline page from another session names no other fight here. An event with no session
@@ -1178,6 +1180,17 @@ impl Book {
         self.reload();
     }
 
+    /// A failed press on a stale copy link refreshes only the list of copies.
+    /// In particular, never reload the DM's own unsaved events here.
+    pub fn missing_copy(&mut self, path: &Path) -> bool {
+        if self.duplicate.as_deref() == Some(path) && matches!(path.try_exists(), Ok(false)) {
+            self.check_copies(SystemTime::now());
+            true
+        } else {
+            false
+        }
+    }
+
     fn check_copies(&mut self, now: SystemTime) {
         self.duplicate = None;
         let Some(path) = &self.path else {
@@ -1451,7 +1464,9 @@ impl Book {
     /// Keep the add of `id`, as the event is now, with its Undo (`Act::Added`), in the event's
     /// one slot. Its ticket, for Trackers, which holds the Undo of an add it made.
     pub fn record_added(&mut self, id: &str) -> Option<crate::design::results::Ticket> {
-        self.record_act(id, Act::Added)
+        let ticket = self.record_act(id, Act::Added)?;
+        self.results.latest_add.insert(self.file(), id.to_owned());
+        Some(ticket)
     }
 
     /// The version of the events' acts (`Results::revision`): a page that holds an add's ticket
@@ -1520,6 +1535,14 @@ impl Book {
     fn event_act(&self, id: &str) -> Option<crate::design::results::Shown<'_, EventAct>> {
         let position = self.with_act_index(|index| index.events.get(id).copied())?;
         self.results.acts.at_position(position)
+    }
+
+    /// The result of an earlier Add is available with its event, or in Older results.
+    pub fn latest_add(&self, id: &str) -> bool {
+        self.results
+            .latest_add
+            .get(&self.file())
+            .is_some_and(|last| last == id)
     }
 
     pub fn added_shown(&self) -> Option<OfEvent> {
@@ -1997,7 +2020,7 @@ impl Book {
             return Err(SaveError {
                 cause: "Session folder not found",
                 message: format!(
-                    "Session folder is gone: {}. Choose folder in Sessions.",
+                    "Session folder is gone: {}. Edit the session folder in Session.",
                     parent.display()
                 ),
             });
@@ -2295,10 +2318,11 @@ impl Book {
     /// list row's mark, its title's mark and its save word (issue #1155). Only edits to this
     /// event count. Look-ups by its id, never a walk of the events.
     pub fn event_unsaved(&self, id: &str) -> bool {
-        self.unsaved()
-            && (self.reordered.contains(id)
-                || self.position(id).map(|at| &self.events[at])
-                    != self.saved_at.get(id).map(|&at| &self.saved_events[at]))
+        self.length.pending(id)
+            || self.unsaved()
+                && (self.reordered.contains(id)
+                    || self.position(id).map(|at| &self.events[at])
+                        != self.saved_at.get(id).map(|&at| &self.saved_events[at]))
     }
 
     /// The saved events are now `events`, with their places by id (`event_unsaved`).

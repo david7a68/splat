@@ -639,13 +639,35 @@ fn card_box(card: &Card, owner: &Owner, widest: Pixels, tallest: Pixels) -> gpui
         Card::Object(facts) => base
             .child(super::text(Type::Strong, c.text, facts.name.clone()))
             .child(super::text(Type::Small, c.muted, facts.kind.clone()))
-            .children(facts.facts.iter().map(|(label, value)| {
-                super::text(
-                    Type::Small,
-                    c.text,
-                    super::fact::words(label, [value.as_str()]),
-                )
-            }))
+            .when_else(
+                facts.kind == "Creature",
+                |base| {
+                    let summary = facts
+                        .facts
+                        .iter()
+                        .map(|(label, value)| {
+                            if label == "Speed" {
+                                value.clone()
+                            } else {
+                                format!("{label} {value}")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    base.when(!summary.is_empty(), |base| {
+                        base.child(super::text(Type::Small, c.text, summary))
+                    })
+                },
+                |base| {
+                    base.children(facts.facts.iter().map(|(label, value)| {
+                        super::text(
+                            Type::Small,
+                            c.text,
+                            super::fact::words(label, [value.as_str()]),
+                        )
+                    }))
+                },
+            )
             .when(!facts.line.is_empty(), |base| {
                 base.child(super::text::one_line(
                     Type::Small,

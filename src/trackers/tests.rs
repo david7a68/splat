@@ -39,7 +39,7 @@ fn history(label: &str, back: bool) -> crate::design::results::FailedAct {
     if back {
         FailedAct::NotPutBack { what, into: file }
     } else {
-        FailedAct::NotRemoved { what, from: file }
+        FailedAct::NotDeleted { what, from: file }
     }
 }
 
@@ -601,6 +601,18 @@ fn day_marks_follow_the_campaigns_day_count() {
     assert_eq!(value(&race, "seals", Some("Party")), 1);
     let t = &race.trackers;
     assert_eq!(newest_label(t), "Supply wagon, Day 3 done");
+    let result = view::messages(&crate::design::outcome::PaneFrame::new(), t);
+    let done = result.first().expect("Done gives its result");
+    assert!(
+        done.words.contains("Seals for Party changed to 1."),
+        "Done reports the checked value"
+    );
+    assert!(
+        done.choices
+            .iter()
+            .any(|choice| choice.words == "Show notice"),
+        "Done offers its new notice"
+    );
     // Next ends the oldest day only, with today's values.
     race.trackers
         .done(&month, &[true], &race.trackers.asker(TRACKERS));
@@ -626,7 +638,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     let t = &race.trackers;
     assert_eq!(
         t.test_removed().as_ref().map(|r| r.words.as_str()),
-        Some("Removed End of month, Day 32 done: Crowd Favor +1.")
+        Some("Deleted “End of month, Day 32 done: Crowd Favor +1”.")
     );
     assert_eq!(
         t.state
@@ -1099,6 +1111,9 @@ fn a_linked_change_names_a_line_its_tracker_has() {
     // `every: 30, from: 2` is Day 32, Day 62; with no `from` a schedule counts from Day 1.
     let month = serde_yaml_ng::from_str::<DayMark>("{every: 30, from: 2, say: x}").unwrap();
     assert_eq!(month.days_until(91), [32, 62]);
+    assert_eq!(month.next_day(0), Some(32), "before the schedule starts");
+    assert_eq!(month.next_day(32), Some(62), "skip today");
+    assert_eq!(month.next_day(u64::MAX), None, "no overflow");
     let plain = serde_yaml_ng::from_str::<DayMark>("{every: 30, say: x}").unwrap();
     assert_eq!(plain.days_until(31), [31]);
     // `Done` whose ticked change takes a value back below a mark says that notice is no
@@ -1149,7 +1164,7 @@ fn a_linked_change_names_a_line_its_tracker_has() {
     assert!(state.due.is_empty(), "{:?}", state.due);
     assert_eq!(
         result_words(&rules, &ledger, &state, &done),
-        "Rest, Day 7 is done. First for Old Guard is no longer due."
+        "Rest, Day 7 is done. Rivals for Old Guard changed to 0. First for Old Guard is no longer due."
     );
 }
 
@@ -1250,7 +1265,7 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     assert_eq!(
         t.test_removed().as_ref().map(|r| r.words.as_str()),
         Some(
-            "Removed Enter room: Elapsed race time +10. With it: Wandering, 0:00 to 0:39 roll; Bell done."
+            "Deleted “Enter room: Elapsed race time +10”. With it: Wandering, 0:00 to 0:39 roll; Bell done."
         )
     );
     assert_eq!(t.ledger.changes, kept.changes[..1]);
@@ -1591,7 +1606,7 @@ fn each_write_path_of_the_ledger_holds() {
     t.remove(note, &older);
     assert_eq!(
         t.test_removed().as_ref().map(|r| r.words.as_str()),
-        Some("Removed Typed in Obsidian: Crowd Favor +2.")
+        Some("Deleted “Typed in Obsidian: Crowd Favor +2”.")
     );
     assert_eq!(value(&race, "favor", None), -1, "Splat clamps nothing");
     let t = &mut race.trackers;
@@ -1653,7 +1668,7 @@ fn each_write_path_of_the_ledger_holds() {
     t.remove(note, &seal);
     let words = t.test_removed().map(|removed| removed.words).unwrap();
     assert!(
-        words.starts_with("Removed ")
+        words.starts_with("Deleted “")
             && words.ends_with(". First seal for Old Guard is no longer due."),
         "{words}"
     );
@@ -2136,7 +2151,7 @@ fn no_note_in_play_reads_no_ledger_and_shows_nothing() {
         .collect();
     assert!(
         words.contains(
-            &"The entry “Crowd loves it” was not removed from Trackers.md. A house rule note \
+            &"The entry “Crowd loves it” was not deleted from Trackers.md. A house rule note \
               changed on disk. Check the house rule notes first."
                 .to_owned()
         ),

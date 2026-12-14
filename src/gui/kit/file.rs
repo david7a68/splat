@@ -37,22 +37,23 @@ impl OpenFile {
             .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))
     }
 
-    pub(crate) fn url(&self) -> Result<String, &'static str> {
+    pub(crate) fn url(&self) -> Result<String, String> {
         let path = self.path();
-        let cannot_check = "Splat cannot check this file.";
         if !path.is_absolute() {
-            return Err(cannot_check);
+            return Err("This path is incomplete. Check the folder and file name.".to_owned());
         }
         match path.metadata() {
             Ok(info) if info.is_file() => match self {
-                Self::Show(_) => file_url(path).ok_or(cannot_check),
+                Self::Show(_) => file_url(path).ok_or_else(|| {
+                    "Splat cannot open this path. Check the folder and file name.".to_owned()
+                }),
                 Self::Edit(_) => Ok(obsidian_url(path)),
             },
-            Ok(_) => Err("This path no longer points to a file."),
+            Ok(_) => Err("This path no longer points to a file.".to_owned()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Err("This file is no longer there.")
+                Err("This file is no longer there.".to_owned())
             }
-            Err(_) => Err(cannot_check),
+            Err(error) => Err(splat_content::file_fault::on_read(path)(error)),
         }
     }
 }

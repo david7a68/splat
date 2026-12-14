@@ -39,17 +39,17 @@ fn form_groups(page: Pixels, first: Div, second: Div) -> (Div, Pixels) {
 /// This area's GPUI-only state, kept in `root.pages.campaigns`.
 #[derive(Default)]
 pub struct State {
+    pub(crate) focus_session_folder: bool,
     /// Link and folder's `Technical details` is open.
     pub(crate) details_open: bool,
     /// Packages' issue list as the DM left it, one setting for each value of flag presence
     /// (`[without flags, with flags]`). A list not yet toggled starts open with flags, else closed;
     /// a change of count keeps the setting.
     pub(crate) issues_open: [Option<bool>; 2],
-    /// The long review's list, with the rows it was made for (`packages::review`).
-    pub(crate) review_list: Option<(
-        std::sync::Arc<crate::campaign_content::view::ReviewRows>,
-        gpui::ListState,
-    )>,
+    /// First row of a long review. Each group fits the available height.
+    pub(crate) review_start: usize,
+    pub(crate) focus_repair: Option<String>,
+    pub(crate) repair_editors: std::collections::HashMap<(uuid::Uuid, String), kit::EditorHandle>,
     /// The repairs whose editor is open, by their files.
     pub(crate) repairs_open: std::collections::BTreeSet<String>,
     /// Packages' needed list: its scroll and its active row. A new search clears the row.
@@ -62,7 +62,7 @@ pub struct State {
 }
 
 /// Ctrl+S on the Campaign page (`pages::save_key`): the shown tab's save, exactly when its button
-/// can (`Save selections`, `Save run settings`, `Save folder`, `Save run folder`).
+/// can (`Save selections`, `Save run settings`, `Save session folder`, `Save run folder`).
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     match root.app.campaign_tab() {
         crate::CampaignTab::Packages => {

@@ -1,27 +1,23 @@
 //! The run's footers and second steps:
-//! the fight's Pause fight, End encounter…, Sync party and save state; the end
+//! the fight's Pause fight, End fight…, Sync party and save state; the end
 //! step's outcome field; the close dialog; and the message footer under each body.
 use super::on_run;
 use crate::encounter_run::{Command, NO_OUTCOME, PartySync, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
-use gpui::{
-    AnyElement, ClickEvent, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*,
-};
+use gpui::{AnyElement, ClickEvent, Context, ParentElement, Styled, Window, div, prelude::*};
 use splat_party::combat_sync::SyncState;
 use theme::Density;
 
 /// Setup can be discarded when untouched. Only a running fight always pauses.
 fn close_word(run: &Run) -> &'static str {
-    if run.close_block().is_some() {
-        "Close after sync"
-    } else if run.state.phase == crate::encounter_run::Phase::Running {
+    if run.state.phase == crate::encounter_run::Phase::Running {
         "Pause fight"
     } else {
-        "Close run"
+        "Close fight"
     }
 }
 
-/// `Close run`: closes now, or opens the close dialog when something would be lost.
+/// `Close fight`: closes now, or opens the close dialog when something would be lost.
 pub(super) fn close_button(
     run: &Run,
     id: &'static str,
@@ -34,8 +30,7 @@ pub(super) fn close_button(
         kit::Button::quiet(id, close_word(run)).density(Density::Read)
     };
     button
-        .name("Close run")
-        .blocked(run.close_block())
+        .blocked(run.close_reason())
         .on_click(close_action(cx))
 }
 
@@ -64,30 +59,19 @@ pub(super) fn options(
 ) -> kit::MenuButton {
     kit::MenuButton::new("run-options-menu", trigger)
         .item(
-            kit::MenuItem::new(close_word(run))
-                .blocked(run.close_block())
-                .on_click(close_action(cx)),
+            // The dialog explains a conflict and offers Review. Its commit still
+            // waits until the pending changes are safe.
+            kit::MenuItem::new(close_word(run)).on_click(close_action(cx)),
         )
-        .item(
-            kit::MenuItem::new("End encounter…").on_click(on_run(cx, |run| {
-                if run.outcome.is_empty()
-                    && let Some(outcome) = run.outcome_before_continue()
-                {
-                    run.outcome = outcome.to_owned();
-                }
-                run.ending = true;
-                run.focus_outcome = true;
-            })),
-        )
-}
-
-pub(super) fn live(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let line = kit::h_flex()
-        .gap(theme::XS)
-        .flex_none()
-        .h(gpui::px(super::live::FOOTER_HEIGHT))
-        .pt(theme::XS);
-    line.child(end_step(run, cx))
+        .item(kit::MenuItem::new("End fight…").on_click(on_run(cx, |run| {
+            if run.outcome.is_empty()
+                && let Some(outcome) = run.outcome_before_continue()
+            {
+                run.outcome = outcome.to_owned();
+            }
+            run.ending = true;
+            run.focus_outcome = true;
+        })))
 }
 
 /// `Sync party` or `Stop sync`, while the run has linked characters (`party_sync_action`).
@@ -128,59 +112,66 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
     )
 }
 
-/// End encounter's second step: the outcome, End encounter and Keep playing.
-fn end_step(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let end = move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-        if let Some(run) = root.app.encounters.run_mut() {
-            let outcome = if run.outcome.trim().is_empty() {
-                NO_OUTCOME.to_owned()
-            } else {
-                run.outcome.trim().to_owned()
-            };
+/// A modal owns Escape even in Outcome. Leaving this step preserves the words.
+fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let end = |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
+        if let Some(run) = root.app.encounters.run_mut()
+            && run.ending
+            && run.state.phase == crate::encounter_run::Phase::Running
+        {
+            let outcome = match run.outcome.trim() {
+                "" => NO_OUTCOME,
+                text => text,
+            }
+            .to_owned();
             run.ending = false;
             run.run_command(Command::End(outcome));
         }
         cx.notify();
     };
-    kit::h_flex()
-        .gap(theme::XS)
+    let keep = |run: &mut Run| {
+        run.ending = false;
+        run.return_focus = run.lookup_open;
+    };
+    kit::Dialog::new("run-end-dialog", "End fight?")
+        .child(kit::secondary_text("Outcome (optional)"))
         .child(
-            div()
-                .key_context("RunField")
-                .w(gpui::px(160.0))
-                .flex_none()
-                .child(
-                    kit::TextField::new(
-                        ("run-outcome", run.id().as_u128() as u64),
-                        run.outcome.clone(),
-                    )
-                    .placeholder("Outcome, if any")
-                    .name("Outcome")
-                    .focus(run.focus_outcome)
-                    .on_change(kit::on_edit(cx, |root, words: &str| {
-                        if let Some(run) = root.app.encounters.run_mut() {
-                            run.outcome = words.to_owned();
-                            run.focus_outcome = false;
-                        }
-                    }))
-                    .on_enter(super::plain(cx, move |root, _, cx| end(root, cx))),
-                ),
-        )
-        .child(
-            kit::Button::destructive("run-end-confirm", "End encounter")
-                .density(Density::Read)
-                .on_click(
-                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| end(root, cx)),
-                ),
-        )
-        .child(
-            kit::Button::quiet("run-keep-playing", "Keep playing")
-                .density(Density::Read)
-                .on_click(on_run(cx, |run| {
-                    run.ending = false;
-                    run.return_focus = run.lookup_open;
+            div().key_context("RunField").child(
+                kit::TextField::new(
+                    ("run-outcome", run.id().as_u128() as u64),
+                    run.outcome.clone(),
+                )
+                .name("Outcome")
+                .focus_selected(run.focus_outcome)
+                .on_change(kit::on_edit(cx, |root, words: &str| {
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        words.clone_into(&mut run.outcome);
+                    }
+                }))
+                .on_enter(super::plain(cx, move |root, _, cx| end(root, cx)))
+                .on_escape(super::plain(cx, move |root, _, cx| {
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        keep(run);
+                    }
+                    cx.notify();
                 })),
+            ),
         )
+        .on_escape(super::plain(cx, move |root, _, cx| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                keep(run);
+            }
+            cx.notify();
+        }))
+        .action(
+            kit::Button::secondary("run-keep-playing", "Keep running").on_click(on_run(cx, keep)),
+        )
+        .action(
+            kit::Button::primary("run-end-confirm", "End fight").on_click(
+                cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| end(root, cx)),
+            ),
+        )
+        .present(window, cx)
 }
 
 /// The footer messages under a body (`run_messages`, the footer's typed lines), drawn by
@@ -214,8 +205,9 @@ pub(super) fn close_dialog(
 ) -> Option<AnyElement> {
     let run = root.app.encounters.run()?;
     if !run.closing.is_open() {
-        return None;
+        return run.ending.then(|| end_step(run, window, cx));
     }
+    let pausing = run.state.phase == crate::encounter_run::Phase::Running;
     let cannot_save = run.strip().not_saved;
     let loses_draft = super::loses_draft(root);
     let stranded = run.stranded_names();
@@ -224,7 +216,7 @@ pub(super) fn close_dialog(
     let conflict = run.first_sync_in(SyncState::Conflict);
     let signed_out = run.sync_needs_sign_in() && (!stranded.is_empty() || loss.is_some());
     let title = if cannot_save {
-        "This run is not saved".to_owned()
+        "This fight is not saved".to_owned()
     } else if let Some(index) = conflict {
         format!(
             "{} has a sync conflict",
@@ -234,19 +226,23 @@ pub(super) fn close_dialog(
         "Changes not sent to D&D Beyond".to_owned()
     } else if !stranded.is_empty() || block.is_some() || loss.is_some() {
         "Sync has not finished".to_owned()
+    } else if pausing {
+        "Pause this fight?".to_owned()
     } else {
-        "Close this run?".to_owned()
+        "Close this fight?".to_owned()
     };
     let mut words: Vec<String> = Vec::new();
     if cannot_save {
+        words.extend(run.copy_failure.clone());
         let changes = run.unsaved_summary();
         words.push(format!(
-            "{}Closing loses {}:",
+            "{}{} loses {}:",
             if run.has_disk_conflict() {
                 "The file changed on disk, so saving stopped. "
             } else {
                 ""
             },
+            if pausing { "Pausing" } else { "Closing" },
             if changes.len() == 1 {
                 "this change"
             } else {
@@ -270,9 +266,11 @@ pub(super) fn close_dialog(
         ));
     }
     if loses_draft {
-        words.push(
-            "Splat could not save this run’s draft. Closing loses the unfinished changes.".into(),
-        );
+        let act = if pausing { "Pausing" } else { "Closing" };
+        words.push(format!(
+            "Splat could not save this fight’s draft. {act} loses the unfinished {}.",
+            run.draft_fields()
+        ));
     }
     if let Some(warning) = &loss {
         words.push(warning.clone());
@@ -290,7 +288,7 @@ pub(super) fn close_dialog(
     if signed_out {
         any_recovery = true;
         recovery = recovery.child(
-            kit::Button::secondary("run-close-connect", "Connect to sync").on_click(kit::clicked(
+            kit::Button::secondary("run-close-connect", "Open Settings").on_click(kit::clicked(
                 cx,
                 move |root| {
                     if let Some(run) = root.app.encounters.run_mut() {
@@ -325,37 +323,47 @@ pub(super) fn close_dialog(
     dialog = dialog.children(block.clone().map(kit::secondary_text));
     if cannot_save || loss.is_some() || loses_draft {
         dialog = dialog.destructive(
-            kit::Button::destructive("run-close-lose", "Close and lose changes")
-                .blocked(block.clone())
-                .on_click(
-                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                        let closed = root
-                            .app
-                            .encounters
-                            .run_mut()
-                            .is_some_and(|run| cannot_save || run.close_run());
-                        if closed {
-                            super::closed(root, true, cx);
-                        }
-                        cx.notify();
-                    }),
-                ),
+            kit::Button::destructive(
+                "run-close-lose",
+                if pausing {
+                    "Pause and lose changes"
+                } else {
+                    "Close and lose changes"
+                },
+            )
+            .blocked(block.clone())
+            .on_click(cx.listener(
+                move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                    let closed = root
+                        .app
+                        .encounters
+                        .run_mut()
+                        .is_some_and(|run| cannot_save || run.close_run());
+                    if closed {
+                        super::closed(root, true, cx);
+                    }
+                    cx.notify();
+                },
+            )),
         );
     }
-    let keep_running = || {
+    dialog = dialog.action(
         kit::Button::secondary("run-close-keep", "Keep running").on_click(kit::clicked(
             cx,
             move |root| {
                 keep(root);
+                if loses_draft && let Some(run) = root.app.encounters.run_mut() {
+                    run.review_draft();
+                }
             },
-        ))
-    };
+        )),
+    );
     if cannot_save {
-        // The safe choice before the commit.
-        dialog = dialog.action(keep_running());
         let keep_open = loss.is_some() || loses_draft;
         let label = if keep_open {
             "Save as a new run"
+        } else if pausing {
+            "Save as a new run and pause"
         } else {
             "Save as a new run and close"
         };
@@ -371,10 +379,7 @@ pub(super) fn close_dialog(
                                     false
                                 }
                                 Ok(()) => run.close_run(),
-                                Err(error) => {
-                                    run.error = Some(error);
-                                    false
-                                }
+                                Err(_) => false,
                             }
                         });
                         if closed {
@@ -386,23 +391,23 @@ pub(super) fn close_dialog(
         );
     } else if loss.is_none() && !loses_draft {
         dialog = dialog.action(
-            kit::Button::secondary("run-close-now", "Close now")
-                .blocked(block.clone())
-                .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                    let closed = root
-                        .app
-                        .encounters
-                        .run_mut()
-                        .is_some_and(|run| run.close_run());
-                    if closed {
-                        super::closed(root, false, cx);
-                    }
-                    cx.notify();
-                })),
+            kit::Button::secondary(
+                "run-close-now",
+                if pausing { "Pause now" } else { "Close now" },
+            )
+            .blocked(block.clone())
+            .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                let closed = root
+                    .app
+                    .encounters
+                    .run_mut()
+                    .is_some_and(|run| run.close_run());
+                if closed {
+                    super::closed(root, false, cx);
+                }
+                cx.notify();
+            })),
         );
-    }
-    if !cannot_save {
-        dialog = dialog.action(keep_running());
     }
     Some(dialog.present(window, cx))
 }

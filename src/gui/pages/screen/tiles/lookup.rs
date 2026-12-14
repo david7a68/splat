@@ -27,9 +27,7 @@ fn preview(root: &mut SplatRoot, room: &Room, window: &Window) -> View {
             return View::body(Body::Missing { words, next: None });
         }
         let values = crate::gui::pages::trackers::preview_data(root, window, limit);
-        column = column
-            .child(kit::secondary_text("Trackers"))
-            .children(values.into_iter().map(line));
+        column = column.children(values.into_iter().map(line));
         return View::body(Body::Content(column.into_any_element()));
     }
     let lookup = &root.app.lookup;
@@ -44,8 +42,14 @@ fn preview(root: &mut SplatRoot, room: &Room, window: &Window) -> View {
         query.to_owned(),
     ));
     if lookup.results_shown() {
+        let page = Host::tile_rows(lookup, room.body_height);
+        let first = if page == 1 {
+            lookup.highlighted().unwrap_or(0)
+        } else {
+            0
+        };
         column = column.children(
-            (0..lookup.result_count().min(limit))
+            (first..lookup.result_count().min(first + page.min(limit)))
                 .filter_map(|at| Some(line(lookup.result_row(at)?.title))),
         );
     }
@@ -86,6 +90,64 @@ fn preview(root: &mut SplatRoot, room: &Room, window: &Window) -> View {
     View::body(Body::Content(column.into_any_element()))
 }
 
+/// Keep every other tab. A tile holding only the duplicate can go as a whole.
+/// The tab callback checks the presentation and the normal screen write owns Undo.
+pub(super) fn duplicate(
+    root: &SplatRoot,
+    room: &Room,
+    words: gpui::SharedString,
+    cx: &Context<SplatRoot>,
+) -> View {
+    let key = room.key.clone();
+    let alone = root
+        .app
+        .screen
+        .tile(key.tile_key())
+        .is_some_and(|tile| tile.tabs().as_slice().len() == 1);
+    let name = if alone {
+        "Remove this tile"
+    } else {
+        "Remove this tab"
+    };
+    let remove = kit::Button::secondary(
+        gpui::ElementId::Name(format!("screen-extra-lookup-{}", key.element_name()).into()),
+        name,
+    )
+    .density(Density::Read)
+    .on_click(super::super::tile::on(
+        root,
+        &room.key,
+        cx,
+        move |root, _, window, cx| {
+            if !alone {
+                super::super::tabs::act(root, &key, crate::screen::OnTab::Remove, window, cx);
+            } else if let Some(held) = root.app.screen.hold(key.tile_key().clone()) {
+                if root
+                    .app
+                    .screen
+                    .commit_as(
+                        held,
+                        crate::screen::OnTile::Remove,
+                        Some("extra Lookup tile".into()),
+                    )
+                    .is_ok()
+                {
+                    window.focus(&root.focus, cx);
+                }
+                cx.notify();
+            }
+        },
+    ));
+    View {
+        actions: Vec::new(),
+        warning: Some(words.clone()),
+        body: Body::Empty {
+            words,
+            action: Some(remove.into_any_element()),
+        },
+    }
+}
+
 /// The tile.
 pub(super) fn view(
     root: &mut SplatRoot,
@@ -103,14 +165,20 @@ pub(super) fn view(
     }
     let lookup = &root.app.lookup;
     let mut actions = Vec::new();
+    // Reserve Back before deciding whether the open action fits, even on the first item.
     let mut left = room.actions;
+    let back = kit::Button::quiet("lookup-tile-back", "Back")
+        .icon(icons::HISTORY_BACK)
+        .hint(
+            if crate::gui::pages::lookup::has_keyboard(root, window, cx) {
+                "Back (Alt+Left)"
+            } else {
+                "Back in Lookup"
+            },
+        )
+        .density(Density::Read);
+    left -= back.width(window) + XS;
     if lookup.can_go_back() || super::super::can_return(root) {
-        // Back shows its word, as in the panel (`lookup::panel`); its key is in its hint.
-        let back = kit::Button::quiet("lookup-tile-back", "Back")
-            .icon(icons::HISTORY_BACK)
-            .hint("Back (Alt+Left)")
-            .density(Density::Read);
-        left -= back.width(window) + XS;
         actions.push(
             back.on_click(super::super::tile::on(
                 root,
@@ -131,16 +199,17 @@ pub(super) fn view(
     let open_line = match lookup.open_action_label() {
         Some(words) if open_action_width(window, words) + L <= left => {
             if let Some(open) = open_action(lookup, false, cx) {
-                actions.insert(0, open.into_any_element());
+                actions.push(open.into_any_element());
             }
             false
         }
         Some(_) => true,
         None => false,
     };
+    let rows = Host::tile_rows(lookup, room.body_height);
     let body = crate::gui::pages::lookup::in_tile(
         root,
-        Some(Host::Tile { open_line }),
+        Some(Host::Tile { open_line, rows }),
         (room.width, super::super::tile::scope(&room.key)),
         window,
         cx,
@@ -168,9 +237,11 @@ pub(crate) fn take_keyboard(
     let Some(key) = shown.lookup_tab() else {
         return false;
     };
-    if !super::super::mode(root, window, cx).arranging()
-        && super::super::tabs::choose(root, &key, window, cx)
-    {
+    if super::super::mode(root, window, cx).arranging() {
+        root.pages.screen.arrange.hint = Some(super::super::arrange::Hint::Lookup);
+        return true;
+    }
+    if super::super::tabs::choose(root, &key, window, cx) {
         root.pages.screen.grid(key.grid()).reveal = Some(key.tile().clone());
         root.app.lookup.take_keyboard();
     }

@@ -275,6 +275,20 @@ pub struct DayMark {
 }
 
 impl DayMark {
+    /// The next occurrence strictly after today, without replaying earlier days.
+    pub fn next_day(&self, today: u64) -> Option<u64> {
+        match (self.at, self.every) {
+            (Some(day), None) => (day > today).then_some(day),
+            (None, Some(every)) if every > 0 => {
+                let from = self.from.unwrap_or(1);
+                let periods = (today.saturating_sub(from) / every).checked_add(1)?;
+                let day = from.checked_add(periods.checked_mul(every)?)?;
+                (day < u64::MAX).then_some(day)
+            }
+            _ => None,
+        }
+    }
+
     /// The days it comes due on, up to `today`, oldest first. `at: 721` is the start of Day
     /// 721. `every: 30, from: 2` is Day 32, Day 62 and so on; with no `from`, a schedule counts
     /// from Day 1, the clock's first day.
@@ -332,6 +346,16 @@ fn first_sentence(say: &str) -> &str {
 }
 
 impl Definition {
+    /// Which labels need their effect to tell the actions apart.
+    pub fn repeated_labels(&self) -> std::collections::HashSet<&str> {
+        let mut seen = std::collections::HashSet::new();
+        self.quick
+            .iter()
+            .map(|quick| quick.label.as_str())
+            .filter(|label| !seen.insert(*label))
+            .collect()
+    }
+
     /// The value before any entry, for this instance.
     pub fn start(&self, instance: Option<&str>) -> i64 {
         match &self.start {
@@ -381,6 +405,10 @@ pub struct Dated {
 pub struct Rules {
     /// The notes in play that were found, by name.
     pub notes: Vec<String>,
+    /// House rules without a tracker or day mark, still reachable from Trackers.
+    pub empty_notes: Vec<(Uuid, String)>,
+    /// Keep the name even when the definition cannot be parsed or validated.
+    pub member_names: HashMap<(Uuid, String), (String, bool)>,
     /// Every tracker of those notes, in the notes' order.
     pub trackers: Vec<Tracker>,
     /// Every day mark of those notes, in the notes' order.
@@ -406,12 +434,16 @@ impl Rules {
     pub fn same_definitions(&self, other: &Rules) -> bool {
         (
             &self.notes,
+            &self.empty_notes,
+            &self.member_names,
             &self.trackers,
             &self.day_marks,
             &self.problems,
             &self.unreadable,
         ) == (
             &other.notes,
+            &other.empty_notes,
+            &other.member_names,
             &other.trackers,
             &other.day_marks,
             &other.problems,
@@ -518,8 +550,19 @@ pub fn read_rules(
                 .flatten()
                 .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), value.clone())))
         };
-        for (key, _) in members("trackers").chain(members("day_marks")) {
+        let mut empty = true;
+        for (key, value) in members("trackers").chain(members("day_marks")) {
+            empty = false;
+            if let Some(name) = value.get("name").and_then(Value::as_str) {
+                let pin = value.get("pin").and_then(Value::as_bool).unwrap_or(false);
+                rules
+                    .member_names
+                    .insert((entry.id, key.clone()), (name.to_owned(), pin));
+            }
             owners.entry(key).or_default().push(entry.name.clone());
+        }
+        if empty {
+            rules.empty_notes.push((entry.id, entry.name.clone()));
         }
         for (key, value) in members("trackers") {
             rules.trackers.push(Tracker {

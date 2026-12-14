@@ -99,6 +99,29 @@ fn iter8_e_campaign_deleted_manifest_action_does_not_guess_a_filename() {
         }
         let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
         campaigns.register_module(module.clone()).unwrap();
+        let mut empty = CampaignContent {
+            active: Some(active.clone()),
+            snapshot: Some(
+                load_snapshot(&active, std::slice::from_ref(&module))
+                    .1
+                    .unwrap(),
+            ),
+            ..Default::default()
+        };
+        empty.select_package(module.id);
+        let row = |page: &CampaignContent| {
+            page.package_rows(&campaigns)
+                .into_iter()
+                .find(|row| row.id == module.id)
+                .unwrap()
+        };
+        assert_eq!(empty.package_view().unwrap().count, 0);
+        assert!(!row(&empty).checked);
+        empty.toggle_package(active.id, module.id, true);
+        assert!(row(&empty).checked);
+        assert_eq!(row(&empty).detail, "Future additions included");
+        empty.toggle_package(active.id, module.id, false);
+        assert!(!row(&empty).checked);
         fs::remove_file(module.path.join(filename)).unwrap();
         let content = CampaignContent {
             snapshot: Some(load_snapshot(&active, &[module]).1.unwrap()),
@@ -273,7 +296,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
             proposal("b", Some("It has personal notes.")),
         ])),
     );
-    assert_eq!(content.review_detail().as_deref(), Some("2 to review"));
+    assert_eq!(content.review_detail().as_deref(), Some("1 to review"));
     // T2 (#968): a route that cannot be checked while a note cannot be read is its own row,
     // with its reason and no box.
     finished(
@@ -302,9 +325,9 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     );
     assert_eq!(
         (
-            rows.rows[0].words.as_str(),
-            rows.rows[0].blocked.as_deref(),
-            rows.rows[0].chosen
+            rows.rows[1].words.as_str(),
+            rows.rows[1].blocked.as_deref(),
+            rows.rows[1].chosen
         ),
         (
             "Wand (item): cannot be checked",
@@ -323,7 +346,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     // Reading the page starts nothing. Only the DM's click applies a change.
     let _ = content.issues(&active);
     let _ = content.package_rows(&campaigns);
-    let _ = content.footer_lines(&campaigns, &active, &|_| false);
+    let _ = content.footer_lines(&campaigns, &active);
     assert!(content.reconcile.pending.is_none());
 
     let mut drafts = splat_content::recovery::Drafts::new(Some(active.id));
@@ -546,6 +569,44 @@ fn a_broken_note_blocks_only_what_it_requires() {
         "no write of the choices drops one while a file of unknown content stands"
     );
 
+    // A fresh read after a successful repair must retain other pending work,
+    // including the original bytes of a repair another program is editing.
+    let mut pending = page();
+    pending.edit_repair(&active, "Notes/Plain.md", "draft in another editor");
+    let corrected = crate::library::note_text("Broken", "rule", None);
+    pending.edit_repair(&active, "Notes/Broken.md", &corrected);
+    pending.save_repair(&StateContext::new(), &campaigns, &active, "Notes/Broken.md");
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Notes/Broken.md")).unwrap(),
+        corrected
+    );
+    pending.wait_for_packages();
+    pending.take_load(&campaigns, &active);
+    assert!(!pending.loading());
+    assert!(
+        !pending
+            .repairs
+            .iter()
+            .any(|repair| repair.path == "Notes/Broken.md")
+    );
+    assert!(
+        pending
+            .repairs
+            .iter()
+            .any(|repair| repair.path == "Notes/Plain.md"
+                && repair.draft.as_str() == "draft in another editor")
+    );
+    let bar = pending.save_bar().unwrap();
+    assert!(
+        bar.changed && bar.repair.is_none(),
+        "the fresh dependency check unlocks Save"
+    );
+    assert_eq!(
+        fs::read(&manifest).unwrap(),
+        before,
+        "the pending choices have not been written"
+    );
+
     // #1085: a note that parses, whose requirements Splat cannot read, may need any package.
     // It changes outside Splat after the page loaded: Save and Remove ask the files at the
     // write, and neither drops a choice.
@@ -619,7 +680,7 @@ fn closure_follows_a_selection_change() {
     frame(&mut content);
     assert_eq!(direct(&content), 0);
 
-    // Issue #979: "Find an entry…" reads the names its words can be in, not every entry of the
+    // Issue #979: "Filter entries…" reads the names its words can be in, not every entry of the
     // package. The same package at 1,000 and at 100,000 entries (the Library's design size)
     // reads the same names for each search, and finds what reading every name finds.
     let catalogue = &content.snapshot.as_ref().unwrap().catalogue;
@@ -676,6 +737,20 @@ fn closure_follows_a_selection_change() {
             tested(),
             size as usize + 3,
             "the needed names are read once, with the closure"
+        );
+        let reads = view::CATALOGUE_READ.get();
+        for _ in 0..3 {
+            let _ = content.save_bar();
+            assert_eq!(content.package_view().unwrap().count, size as usize + 3);
+            assert_eq!(
+                content.context(),
+                design::count(size as usize + 3, "entry chosen", "entries chosen")
+            );
+        }
+        assert_eq!(
+            view::CATALOGUE_READ.get(),
+            reads,
+            "the two headers use the kept counts"
         );
         let mut row = Vec::new();
         for words in ["mill", "MILL P", "smugglers d", "stone", "ill", "Mile"] {
@@ -769,7 +844,7 @@ fn undo_discard_stays_in_its_campaign() {
         // The page's footer as the GPUI page builds it, and a press of an Undo in it.
         let undo_of = |content: &CampaignContent, label: &str| {
             content
-                .footer_lines(&campaigns, &first, &|_| false)
+                .footer_lines(&campaigns, &first)
                 .iter()
                 .find(|line| line.undo.as_ref().is_some_and(|undo| undo.label == label))
                 .and_then(|line| line.press_undo())
@@ -885,8 +960,7 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
         /// The page's footer, in its order.
         fn lines(&self) -> Vec<PlainLine<ContentPress>> {
             let active = self.campaigns.active_campaign().unwrap();
-            self.content
-                .footer_lines(&self.campaigns, &active, &|_| false)
+            self.content.footer_lines(&self.campaigns, &active)
         }
         /// Where the first line whose words contain `words` stands in the footer.
         fn message(&self, words: &str) -> Option<usize> {
@@ -1088,7 +1162,7 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
     );
     page.press_undo("Undo remove Gone");
     page.settle();
-    let failed = "Campaign choices changed. Keep them and edit the package choices here.";
+    let failed = "Package selections changed. Review them here.";
     let error = page.message(failed).expect("the failed Undo says why");
     let kept = page
         .undo("Undo remove Gone")
@@ -1402,9 +1476,9 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
             Some(
                 "Lamp moved. Its old note stays: Ash still uses it. \
                  Staff moved, but Ash and Birch must be saved again: Birch: Could not save campaign copy. \
-                 The changes list keeps it until it is finished. \
+                 Fix the problem and select Apply again. \
                  Bell moved, but its move is not finished: Bell 1234.md changed during the save. \
-                 The changes list keeps it until it is finished. \
+                 Fix the problem and select Apply again. \
                  2 changes changed after the review and were not applied. \
                  Wand was not changed: Another note is at Rod.md. \
                  Staff.md took its D&D Beyond data. \

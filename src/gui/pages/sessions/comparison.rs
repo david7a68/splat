@@ -1,5 +1,5 @@
 //! The notebook's two title pickers and its read-only left page. Navigating
-//! this page never selects, opens or starts a session in the campaign.
+//! the reference does not change the session. Open switches to that note for editing.
 use crate::design::memo::Revision;
 use crate::gui::{SplatRoot, icons, kit, theme::S};
 use crate::sessions::page::gpui_facade::{Comparison, Titles};
@@ -19,6 +19,7 @@ pub(super) struct State {
     /// Each reference keeps its own place, also across drafts.
     scrolls: HashMap<Owner, ScrollHandle>,
     body: Comparison,
+    search: Option<(Owner, kit::FindHandle)>,
 }
 
 pub(super) struct Choices {
@@ -200,32 +201,71 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let title = kit::Picker::new("comparison-session", "Comparison session", source, cx)
         .chosen(super::header::label(note), Some(note.id))
         .search_name("Find a session to compare")
+        .shortcut("Ctrl+Shift+P")
+        .one_line()
         .on_pick(move |root, pick, _, _| {
             if let kit::Pick::Row(id) = pick {
                 root.pages.sessions.comparison.chosen.insert(owner, id);
             }
             kit::Answer::Took
         });
+    let id = note.id;
     let navigation = kit::h_flex()
         .gap(S)
         .flex_none()
-        .child(kit::secondary_text("Read only").flex_none())
         .child(
             kit::IconButton::new("comparison-older", icons::PREVIOUS, "Older session")
+                .hint("Older session (Alt+Page Up)")
                 .blocked(older.is_none().then_some("This is the oldest session."))
                 .on_click(kit::clicked(cx, |root| step(root, true))),
         )
         .child(
             kit::IconButton::new("comparison-newer", icons::NEXT, "Newer session")
+                .hint("Newer session (Alt+Page Down)")
                 .blocked(newer.is_none().then_some("This is the newest session."))
                 .on_click(kit::clicked(cx, |root| step(root, false))),
         );
     let header = kit::wrapping_row()
         .gap_x(S)
-        .child(div().flex_1().min_w(super::LIST_MIN - S).child(title))
-        .child(navigation);
+        .child(
+            kit::h_flex()
+                .flex_1()
+                .min_w(super::LIST_MIN - S)
+                .gap(S)
+                .child(div().flex_1().min_w_0().child(title))
+                .child(navigation),
+        )
+        .child(
+            kit::h_flex()
+                .gap(S)
+                .child(kit::secondary_text("Read only").flex_none())
+                .child(
+                    kit::Button::quiet("comparison-open", "Open")
+                        .density(crate::gui::theme::Density::Read)
+                        .name("Open compared session")
+                        .hint(format!("Open {} to edit", note.label()))
+                        .blocked(sessions.gv_locked().then_some(super::SWITCH_BLOCKED))
+                        .on_click(kit::clicked(cx, move |root| {
+                            if root.app.campaigns.active_id() == owner.0
+                                && root.app.sessions.gv_selected() == Some(owner.1)
+                                && showing(root, id)
+                            {
+                                super::choose_draft(root, id);
+                            }
+                        })),
+                ),
+        );
     let state = &mut root.pages.sessions.comparison;
     let scroll = state.scrolls.entry((owner.0, note.id)).or_default().clone();
+    let target = (owner.0, note.id);
+    if state
+        .search
+        .as_ref()
+        .is_none_or(|(seen, _)| *seen != target)
+    {
+        state.search = Some((target, kit::FindHandle::default()));
+    }
+    let find = state.search.as_ref().unwrap().1.clone();
     let body = match sessions.gv_compare(note, &mut state.body) {
         Some(text) if text.is_empty() => {
             kit::secondary_text("Nothing written yet.").into_any_element()
@@ -240,6 +280,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             .full_width()
             .document(file)
             .jump_in(&scroll)
+            .find(&find)
             .on_note(kit::on_edit(cx, |root, to| {
                 root.app.sessions.gv_open_destination(to)
             }))
@@ -247,21 +288,41 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         }
         None => kit::Message::new(
             kit::Tone::Error,
-            format!("Cannot read {}.", note.path.display()),
+            format!(
+                "Splat could not read {}. The file changed or is unavailable.",
+                note.label()
+            ),
+        )
+        .action(
+            kit::Button::secondary("retry-comparison", "Try again").on_click(kit::clicked(
+                cx,
+                |root| {
+                    root.app.sessions.refresh();
+                    root.pages.sessions.comparison.body = Comparison::default();
+                },
+            )),
         )
         .into_any_element(),
     };
-    let reader = kit::scroll::scroll_column_with("last-time-reader", &scroll, body);
+    // Pane owns the scroll keys when the text overflows. The shared Find
+    // region also follows a press on a short page with no focusable links.
+    let reader = kit::Pane::new("last-time-reader")
+        .flush()
+        .scroll(&scroll)
+        .child(body);
     kit::v_flex()
         .size_full()
         .gap(S)
+        .relative()
+        .key_context("ComparedSession")
+        .on_action(find.on_find())
+        .child(find.region())
         .child(header)
         .child(div().flex_1().min_h_0().child(reader))
-        .on_key_down(move |event, window, cx| {
-            let key = &event.keystroke;
-            if !key.modifiers.modified() && kit::scroll::key_step(&scroll, &key.key, window) {
-                cx.stop_propagation();
-            }
-        })
+        .children(find.is_open().then(|| {
+            kit::FindBar::new("compare-find", &find)
+                .stacked(true)
+                .placeholder("Find in compared session")
+        }))
         .into_any_element()
 }

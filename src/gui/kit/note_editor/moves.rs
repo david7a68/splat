@@ -184,8 +184,11 @@ fn escapes(window: &Window, cx: &mut Context<NoteState>) -> Subscription {
             return;
         }
         if let Some(this) = this.upgrade() {
-            this.update(cx, |this, _| {
+            this.update(cx, |this, cx| {
                 this.after_escape = std::mem::take(&mut this.escape_armed);
+                if this.after_escape {
+                    cx.notify();
+                }
             });
         }
     })
@@ -605,6 +608,8 @@ pub(super) struct Frame {
 /// and the state of the column around them.
 pub struct NoteState {
     note: Note,
+    pub(super) search: crate::gui::kit::FindHandle,
+    style_error: Option<Stamped<(Selection, &'static str)>>,
     /// The frame's own focus, so Tab reaches a note at rest.
     focus: FocusHandle,
     press: Entity<LinkPress>,
@@ -654,11 +659,11 @@ pub struct NoteState {
     /// The link picker (`links`): `[[`, `/` and Ctrl+K.
     links_state: links::Links,
     marks: crate::gui::kit::spelling::Marks,
-    menu: Option<spelling::Popup>,
+    menu: Option<spelling::Menu>,
     /// What this view keeps of the note's heading folds between frames (`folds::Kept`).
     folded: folds::Kept,
     /// Whether the window's last keystroke was the editor's own Escape (`escapes`).
-    escape_armed: bool,
+    pub(super) escape_armed: bool,
     /// Whether the keystroke before the one being dispatched was Escape: then Tab moves the
     /// keyboard on, also from a list item (`Key::Tab`).
     after_escape: bool,
@@ -761,6 +766,8 @@ impl NoteState {
         ];
         Self {
             note: Note::new(input, placeholder, model),
+            search: Default::default(),
+            style_error: None,
             focus,
             press: cx.new(|_| LinkPress::default()),
             cache: None,
@@ -813,8 +820,22 @@ impl NoteState {
                 | Input::TextArea
         ) {
             self.inputs += 1;
+            self.style_error = None;
         }
         let leaves = matches!(input, Input::Leave);
+        if matches!(
+            input,
+            Input::Leave | Input::Press(..) | Input::PressInArea(..)
+        ) {
+            self.escape_armed = false;
+        }
+        if matches!(
+            input,
+            Input::KeyDown | Input::Press(..) | Input::Cancel | Input::Leave
+        ) && matches!(self.menu, Some(spelling::Menu::Pressed(_)))
+        {
+            self.menu = None;
+        }
         let took = self.dispatch(input, window, cx);
         // The window's input: the caller is free, so the edits go to the draft now.
         self.flush(window, cx);
@@ -2193,6 +2214,7 @@ impl NoteState {
             }
             match action {
                 TableAction::Insert(how) => model.insert_cell(cell, how),
+                TableAction::Delete(how) => model.delete_cell(cell, how),
                 TableAction::Source | TableAction::Fallback => {
                     if model.active_cell() != Some(cell) {
                         model.open_cell(cell, 0);
@@ -2456,7 +2478,7 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        words.contains(['\n', '\r']) && self.key(Key::Table(None), window, cx)
+        words.contains(['\n', '\r']) && self.offer_cell_paste(words, window, cx)
     }
 
     /// A Markdown key's rule (`NoteModel::markdown_key`): true when it made its edit. The Reader
@@ -2469,12 +2491,61 @@ impl NoteState {
     ) -> bool {
         let reader = crate::gui::kit::markdown::KeyReader::of(cx);
         let (from, managed) = (self.links.from.clone(), self.managed);
+        let before = self.note.read().pending_style();
         let edit = self.dm(window, cx, |model, _, _| {
             model.markdown_key(key, |words, proposal| {
                 reader.accepts(words, proposal, from.as_ref(), managed)
             })
         });
+        if matches!(key, MarkdownKey::Strong | MarkdownKey::Emphasis) {
+            let model = self.note.read();
+            if edit.is_none()
+                && before == model.pending_style()
+                && let Some(selection) = model.selection()
+            {
+                self.style_error = Some(model.stamp((selection, self.style_reason())));
+            }
+            cx.notify();
+        }
         edit.map(|edit| self.note.edited(edit)).is_some()
+    }
+
+    fn style_reason(&self) -> &'static str {
+        let model = self.note.read();
+        let range = model.selection().map_or(0..0, Selection::range);
+        let selected = &model.source()[range];
+        if matches!(
+            model.seat_kind(),
+            Some(BlockKind::Code | BlockKind::Html | BlockKind::Managed)
+        ) {
+            "Select prose outside code or data."
+        } else if selected.contains('\n') {
+            "Select words in one paragraph."
+        } else if selected.contains('|') && model.active_cell().is_none() {
+            "Select words in one cell."
+        } else if selected.trim().is_empty() {
+            "Select text outside Markdown marks."
+        } else {
+            "Select words within one style or link."
+        }
+    }
+
+    pub(super) fn style_hint(&self, cx: &App) -> Option<(&'static str, Point<Pixels>)> {
+        use crate::gui::theme::{S, XS};
+        let model = self.note.read();
+        let label = model.pending_style().or_else(|| {
+            let (at, why) = model.read(self.style_error.as_ref()?)?;
+            (Some(*at) == model.selection()).then_some(*why)
+        })?;
+        let caret = self.caret_line(cx)?;
+        let bounds = self.scroll.bounds();
+        let top = if caret.top() - Type::Small.line_px() - XS >= bounds.top() {
+            caret.top() - Type::Small.line_px() - XS
+        } else {
+            caret.bottom() + XS
+        };
+        let origin = point(caret.left() + S, top) - self.place.origin;
+        Some((label, origin))
     }
 
     /// The find's replace (Ctrl+H, `kit::find::Replacer`): `ranges`, drawn on the words
@@ -2856,7 +2927,7 @@ fn land_vertical(model: &mut NoteModel, from: Selection, head: NoteByte, shift: 
     if shift {
         model.set_selection(Selection { head, ..from });
     } else if head != from.head {
-        model.set_typing_caret(head);
+        model.set_typing_caret(model.past_managed(from.head, head));
     } else if from.anchor != head {
         model.set_selection(model.caret(head.get()));
     }
@@ -3528,9 +3599,28 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
             return;
         }
         // Escape, then Tab, moves on (`Key::Tab`).
-        escapes.update(cx, |state, _| state.escape_armed = true);
         if links::escape(&escapes, window, cx) {
             cx.stop_propagation();
+        } else {
+            escapes.update(cx, |state, cx| {
+                if state.note.composing(window, cx) {
+                    return;
+                }
+                state.dm(window, cx, |model, _, _| {
+                    model.cancel_style();
+                    if let Some(selection) = model.selection()
+                        && !selection.range().is_empty()
+                    {
+                        let cell = model.active_cell();
+                        model.set_selection(model.caret(selection.head.get()));
+                        if cell.is_some() {
+                            model.resume_cell();
+                        }
+                    }
+                });
+                state.escape_armed = true;
+                cx.notify();
+            });
         }
     });
     let frame = take::<library::Escape>(frame, state, Key::Native);

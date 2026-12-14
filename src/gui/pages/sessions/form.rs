@@ -36,8 +36,26 @@ fn input(
 ) -> kit::TextField {
     let id = gpui::ElementId::Name(format!("session-form-{field:?}-{key}").into());
     let entity = cx.weak_entity();
+    let step = entity.clone();
     kit::TextField::new(id, words)
         .name(label)
+        .when(matches!(field, FormField::Date), |input| {
+            input.list_keys(move |event, _, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let forward = match event.keystroke.key.as_str() {
+                    "up" => true,
+                    "down" => false,
+                    _ => return,
+                };
+                let _ = step.update(cx, |root, cx| {
+                    root.app.sessions.gv_step_date(forward);
+                    cx.stop_propagation();
+                    cx.notify();
+                });
+            })
+        })
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             root.app.sessions.gv_form_set(field, words)
         }))
@@ -96,20 +114,22 @@ pub(super) fn metadata(
             .icon_after(icons::DAY)
             .name("Edit date")
             .hint("Edit date")
+            .blocked(sessions.gv_locked().then_some(super::SWITCH_BLOCKED))
             .line_start()
             .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_date())),
     );
     let count = sessions.gv_recording_count();
     if count > 0 {
         row = row.child(
-            kit::Button::quiet("open-recordings", count.to_string())
-                .icon(icons::RECORD)
-                .name(crate::design::count(count, "recording", "recordings"))
-                .hint("Open recordings")
-                .density(theme::Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_choose_panel(Panel::Recordings)
-                })),
+            kit::Button::quiet(
+                "open-recordings",
+                crate::design::count(count, "recording", "recordings"),
+            )
+            .hint("Open recordings")
+            .density(theme::Density::Read)
+            .on_click(kit::clicked(cx, |root| {
+                root.app.sessions.gv_choose_panel(Panel::Recordings)
+            })),
         );
     }
     row.into_any_element()
@@ -128,27 +148,27 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .text_type(Type::Heading)
         .focus_selected(form.focus_title && form.editing.is_some())
         .focus(form.focus_title && form.editing.is_none());
-    let (word, name) = if form.editing.is_some() {
-        ("Save", "Save changes")
+    let word = if form.editing.is_some() {
+        "Save session"
     } else {
-        ("Create", "Create session")
+        "Create session"
     };
-    let buttons = kit::h_flex()
-        .flex_none()
-        .gap(S)
-        .child(
-            kit::Button::primary("session-create", word)
-                .when(form.editing.is_some(), |button| {
-                    button.key_when("Ctrl+S", owns_save(root))
-                })
-                .name(name)
-                .blocked(form.reason)
-                .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_create())),
-        )
-        .child(
-            kit::Button::quiet("session-cancel", "Cancel")
-                .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel())),
-        );
+    let buttons = kit::button::form_actions(
+        kit::Button::quiet("session-cancel", "Cancel")
+            .when_else(
+                form.editing.is_none(),
+                |button| button.line_start(),
+                |button| button.compact(),
+            )
+            .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel())),
+        kit::Button::primary("session-create", word)
+            .when(form.editing.is_some(), |button| {
+                button.compact().key_when("Ctrl+S", owns_save(root))
+            })
+            .blocked(form.reason)
+            .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_create())),
+    )
+    .flex_none();
     let kept = form
         .reason
         .map(str::to_owned)
@@ -162,7 +182,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         let line = kit::h_flex()
             .gap(S)
             .child(kit::secondary_text("#"))
-            .child(div().flex_none().w(L * 5.).child(number))
+            .child(div().flex_none().w(L * 4.).child(number))
             .child(
                 div()
                     .min_w_0()
@@ -214,12 +234,15 @@ pub(super) fn delete_dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let ask = root.app.sessions.delete_ask()?;
-    // The words and the button come from the ask's own Trash, the one the delete uses.
+    let files = if ask.paths.len() > 1 {
+        format!("{} files for {}", ask.paths.len(), ask.label)
+    } else {
+        format!("the note of {}", ask.label)
+    };
     let (words, confirm) = if ask.to_trash() {
         (
             format!(
-                "This moves the note of {} to the Trash. {} You can undo this.",
-                ask.label,
+                "This moves {files} to the Trash. {} You can undo this.",
                 ask.stays()
             ),
             "Delete session",
@@ -227,17 +250,55 @@ pub(super) fn delete_dialog(
     } else {
         (
             format!(
-                "This disk has no Trash, so this deletes the note of {} for good. You cannot undo this. {}",
-                ask.label,
+                "This disk has no Trash, so this deletes {files} for good. You cannot undo this. {}",
                 ask.stays()
             ),
             "Delete for good",
         )
     };
     let entity = cx.entity().downgrade();
+    let mut dialog = kit::Dialog::new("delete-session", format!("Delete “{}”?", ask.label))
+        .child(kit::body_text(words.trim_end().to_owned()));
+    for (at, path) in ask.paths.iter().enumerate() {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let mut file = kit::v_flex()
+            .pl(S)
+            .items_start()
+            .child(kit::secondary_text(name.clone()));
+        if at > 0 {
+            let path = path.clone();
+            file = file.child(
+                kit::Button::quiet(("session-separate-copy", at), "Separate copy")
+                    .name(format!("Separate copy {name}"))
+                    .line_start()
+                    .on_click(kit::clicked(cx, move |root| {
+                        let app = &mut root.app;
+                        app.sessions.keep_session();
+                        if app
+                            .sessions
+                            .gv_selected_note()
+                            .is_some_and(|note| note.also.contains(&path))
+                        {
+                            app.sessions.gv_banner_act(
+                                crate::sessions::page::gpui_facade::BannerAct::Separate(
+                                    path.clone(),
+                                ),
+                                &root.ctx,
+                                &app.processing,
+                                &app.timeline,
+                            );
+                        }
+                    })),
+            );
+        }
+        dialog = dialog.child(file);
+    }
     Some(
-        kit::Dialog::new("delete-session", "Delete this session?")
-            .child(kit::body_text(words.trim_end().to_owned()))
+        dialog
             .destructive(
                 kit::Button::destructive("delete-session-confirm", confirm).on_click(cx.listener(
                     |root, _, _, cx| {

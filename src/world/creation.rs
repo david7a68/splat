@@ -84,32 +84,66 @@ struct Checking {
     answer: mpsc::Receiver<Result<Checked, String>>,
 }
 
-struct Checked {
-    target: Target,
+pub(super) struct Checked {
+    pub(super) target: Target,
     sessions: Option<PathBuf>,
     seen: HashMap<PathBuf, Stamp>,
 }
 
-// Only the check and a successful press walk these folders. Comparing at the
-// press alone would miss a new link while the answer waits for the next frame.
-fn seen(root: &Path, sessions: Option<&Path>) -> HashMap<PathBuf, Stamp> {
-    let mut files = HashMap::new();
-    // Only Markdown can supply a reference or a second copy of this note.
-    for folder in std::iter::once(root).chain(sessions) {
-        let _ = content::walk_files(folder, &mut |file| {
-            if let Ok(path) = file
-                && content::is_note_file(&path)
-                && let Some(stamp) = Stamp::of(&path)
-            {
-                files.insert(path, stamp);
+// Only Markdown can supply a reference or a second copy. Reuse the World
+// scanner's visibility rule and its metadata. Order does not affect a stamp.
+fn visit_stamps(
+    folder: &Path,
+    skip: Option<&Path>,
+    visit: &mut impl FnMut(PathBuf, Stamp) -> bool,
+) -> bool {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return false;
+    };
+    for entry in entries {
+        let Ok(entry) = entry else { return false };
+        let path = entry.path();
+        if Some(path.as_path()) == skip {
+            continue;
+        }
+        let Some(meta) = super::scanned(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if !visit_stamps(&path, skip, visit) {
+                return false;
             }
-        });
+        } else if content::is_note_file(&path) && !visit(path, Stamp::from_metadata(&meta)) {
+            return false;
+        }
     }
-    files
+    true
+}
+
+fn seen(
+    root: &Path,
+    sessions: Option<&Path>,
+    fresh: Option<&ContentIndex>,
+) -> Result<HashMap<PathBuf, Stamp>, String> {
+    let mut files = match fresh {
+        Some(index) => index.campaign_stamps(root).ok_or(CHANGED)?,
+        None => HashMap::new(),
+    };
+    let mut add = |path, stamp| {
+        files.insert(path, stamp);
+        true
+    };
+    if (fresh.is_none() && !visit_stamps(root, None, &mut add))
+        || sessions.is_some_and(|folder| !visit_stamps(folder, Some(root), &mut add))
+    {
+        return Err(CHANGED.into());
+    }
+    Ok(files)
 }
 
 /// A draft can belong to the new file or link to it from another file. Ask
 /// about both with the same names, paths and ids as the folder's use index.
+#[derive(Clone)]
 pub struct Target {
     pub id: Uuid,
     pub path: String,
@@ -118,7 +152,7 @@ pub struct Target {
 }
 
 impl Target {
-    fn of(entry: &content::Entry, index: &ContentIndex) -> Self {
+    pub(super) fn of(entry: &content::Entry, index: &ContentIndex) -> Self {
         // Where links a unique name or alias. A template can supply aliases.
         let locations = ContentIndex::location_names(entry)
             .map(str::to_lowercase)
@@ -252,24 +286,77 @@ impl Target {
         Ok(())
     }
 
-    fn check(self, campaign: &Campaign) -> Result<Checked, String> {
+    pub(super) fn check_restore(self, campaign: &Campaign) -> Result<Checked, String> {
+        let root = &campaign.path;
+        let path = crate::library::note_path(root, &self.path)?;
+        if !matches!(path.try_exists(), Ok(false)) {
+            return Err(format!(
+                "{} is no longer free. Nothing was restored.",
+                self.path
+            ));
+        }
+        let folder = crate::session_notes::folder(campaign)
+            .unwrap_or_else(|_| root.join(crate::session_notes::DEFAULT_FOLDER));
+        let sessions = (!folder.starts_with(root)).then_some(folder);
+        let seen = seen(root, sessions.as_deref(), None)?;
+        for root in std::iter::once(root).chain(sessions.as_ref()) {
+            let folder = content::read_folder(root)?;
+            for entry in folder.entries.iter().chain(folder.broken()) {
+                if entry.id == self.id {
+                    return Err(format!(
+                        "{} already holds this note. Nothing was restored.",
+                        entry.path
+                    ));
+                }
+            }
+            for error in &folder.errors {
+                if folder
+                    .text(&error.path)
+                    .is_none_or(|text| content::file_id(text).named() == Some(self.id))
+                {
+                    return Err(format!("Check {} before restoring the note.", error.path));
+                }
+            }
+        }
+        Ok(Checked {
+            target: self,
+            sessions,
+            seen,
+        })
+    }
+
+    /// Timeline stores locations as unmarked names. A rename only drops the
+    /// old name. The aliases of that location still work.
+    pub(super) fn check_place(&self, folder: &Path, dropped: Option<&str>) -> Result<(), String> {
+        if !self.locations.is_empty()
+            && let Ok(text) = std::fs::read_to_string(folder.join(super::timeline::FILE))
+            && let Ok(events) = super::timeline::parse(&text)
+            && events.iter().any(|event| {
+                self.at_place(&event.place)
+                    && dropped
+                        .is_none_or(|name| content::links::same_name(event.place.trim(), name))
+            })
+        {
+            return Err(linked_by(super::timeline::FILE));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check(
+        self,
+        campaign: &Campaign,
+        fresh: Option<&ContentIndex>,
+    ) -> Result<Checked, String> {
         let root = &campaign.path;
         let folder = crate::session_notes::folder(campaign)
             .unwrap_or_else(|_| root.join(crate::session_notes::DEFAULT_FOLDER));
         let sessions = (!folder.starts_with(root)).then(|| folder.clone());
-        let seen = seen(root, sessions.as_deref());
+        let seen = seen(root, sessions.as_deref(), fresh)?;
         self.check_folder(root, true)?;
         if let Some(folder) = &sessions {
             self.check_folder(folder, false)?;
         }
-        // Where is written as plain text, so it is absent from the Markdown link index.
-        if !self.locations.is_empty()
-            && let Ok(text) = std::fs::read_to_string(folder.join(super::timeline::FILE))
-            && let Ok(events) = super::timeline::parse(&text)
-            && events.iter().any(|event| self.at_place(&event.place))
-        {
-            return Err(linked_by(super::timeline::FILE));
-        }
+        self.check_place(&folder, None)?;
         Ok(Checked {
             target: self,
             sessions,
@@ -278,13 +365,53 @@ impl Target {
     }
 }
 
-const CHANGED: &str = "A file changed during the check. The note stays. Try Undo again.";
+const CHANGED: &str = "A file changed during the check. Try again.";
+
+impl Checked {
+    /// Only at the commit of an explicit removal or restore. The file being
+    /// written is guarded by exact bytes. Other files can acquire a new link
+    /// or a second ID even after the worker answers. Compare once, without
+    /// sorting or rebuilding the map, and stop at the first difference.
+    pub(super) fn unchanged(&mut self, root: &Path) -> Result<(), String> {
+        let mut same = |path, stamp| self.seen.remove(&path) == Some(stamp);
+        if visit_stamps(root, None, &mut same)
+            && self
+                .sessions
+                .as_deref()
+                .is_none_or(|folder| visit_stamps(folder, Some(root), &mut same))
+            && self.seen.is_empty()
+        {
+            Ok(())
+        } else {
+            Err(CHANGED.into())
+        }
+    }
+}
+
+pub(super) fn protected(
+    target: &Target,
+    campaign: Uuid,
+    readers: [&Reader; 2],
+    index: Option<&ContentIndex>,
+    other: impl FnOnce(&Target) -> bool,
+) -> bool {
+    readers[0].texts().protects(target, campaign)
+        || readers
+            .iter()
+            .any(|reader| reader.protects(target, campaign, index))
+        || other(target)
+}
 
 fn linked_by(path: &str) -> String {
     format!("{path} links to this note. Remove the link first.")
 }
 
 impl Creations {
+    /// A new action ends Undo create, even if its own Undo puts back the same bytes.
+    pub fn changed(&mut self, campaign: Uuid, note: Uuid) {
+        self.by_note.remove(&Owner { campaign, note });
+    }
+
     pub fn record(&mut self, campaign: &Campaign, made: MadeNote, card: Option<SavedCard>) -> Uuid {
         let owner = Owner {
             campaign: campaign.id,
@@ -339,7 +466,7 @@ impl Creations {
             && shown.value().made.relative == item.entry.path
         {
             messages.kept(shown.outcome(frame, |creation| {
-                let done = Done::new(Verb::Make, &creation.made.name)
+                let done = Done::named(Verb::Create, &creation.made.name)
                     .undo(FooterAct::UndoCreation(owner.note));
                 if self.checking.is_some() {
                     done.undo_blocked(crate::sentence!("Checking notes for links."))
@@ -392,7 +519,7 @@ impl Creations {
             ticket,
             answer: ctx.background(move || {
                 super::made_unchanged(&campaign.path, &made)?;
-                target.check(&campaign)
+                target.check(&campaign, None)
             }),
         });
     }
@@ -417,29 +544,23 @@ impl Creations {
         let Checking { owner, ticket, .. } = self.checking.take()?;
         let slot = self.by_note.get_mut(&owner)?;
         match slot.result.undo_by(ticket, |creation| {
-            let checked = checked?;
+            let mut checked = checked?;
             let target = &checked.target;
-            if !active.is_some_and(|campaign| creation.belongs_to(campaign))
-                || !creation.unchanged()
-            {
+            let campaign = active
+                .filter(|campaign| creation.belongs_to(campaign))
+                .ok_or_else(|| super::made_changed(&creation.made))?;
+            if !creation.unchanged() {
                 return Err(super::made_changed(&creation.made));
             }
             // Both readers share the note bodies. Their forms and Log lines are separate.
-            if readers[0].texts().protects(target, owner.campaign)
-                || readers
-                    .iter()
-                    .any(|reader| reader.protects(target, owner.campaign, index))
-                || other_draft(target)
-            {
+            if protected(target, owner.campaign, readers, index, other_draft) {
                 return Err(format!(
                     "“{}” stays because you have unsaved changes. Save or discard them first.",
                     creation.made.name
                 ));
             }
-            if checked.seen != seen(&creation.root, checked.sessions.as_deref()) {
-                return Err(CHANGED.into());
-            }
-            super::unmake(&creation.root, &creation.made)
+            checked.unchanged(&creation.root)?;
+            super::unmake(campaign, &creation.made, readers[0].texts())
         }) {
             Ok((creation, ())) => {
                 self.by_note.remove(&owner);
@@ -658,6 +779,17 @@ mod tests {
             .id;
         trial.index = ContentIndex::load(&[], Some(&trial.campaign)).unwrap();
         trial.start();
+        trial
+            .world
+            .texts()
+            .set_rename(campaign, id, Some("Rookery".into()));
+        trial.refused("unsaved name");
+        assert_eq!(
+            trial.lookup.texts().rename_draft(campaign, id).as_deref(),
+            Some("Rookery")
+        );
+        trial.world.texts().set_rename(campaign, id, None);
+        trial.start();
         trial.lookup.open_log(campaign, id, "Rook", "Keep this");
         trial.refused("unsaved");
         assert!(trial.lookup.unsaved(id));
@@ -684,5 +816,16 @@ mod tests {
         assert!(trial.lookup.texts().unsaved_at(id, Place::Lookup));
         assert!(trial.world.unsaved(other));
         assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text);
+        assert!(trial.world.texts().discard(campaign, id).is_some());
+        trial
+            .world
+            .texts()
+            .set_rename(campaign, other, Some("Other draft".into()));
+        trial.start();
+        assert_eq!(trial.finish(), Some(id));
+        assert_eq!(
+            trial.world.texts().rename_draft(campaign, other).as_deref(),
+            Some("Other draft")
+        );
     }
 }

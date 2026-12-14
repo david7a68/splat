@@ -52,6 +52,12 @@ pub struct Definition {
     pub detail: String,
 }
 
+impl Definition {
+    pub fn loose_only(&self) -> bool {
+        self.container || self.pack
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Change {
     Add(Definition, u32, Option<Bag>),
@@ -118,8 +124,7 @@ impl Change {
                     .stack_target()
                     .is_some_and(|(item, _)| items.contains(item)),
                 Self::Add(d, _, Some(bag)) => {
-                    !d.container
-                        && !d.pack
+                    !d.loose_only()
                         && items
                             .iter()
                             .any(|i| i.can_store && i.id == bag.id && i.name == bag.name)
@@ -303,8 +308,24 @@ pub enum Pane {
     Closed,
     Items,
     Catalog,
-    Confirm(Arc<Change>),
-    Adjust(Arc<Change>),
+    Confirm(Review),
+    Adjust(Review),
+}
+
+/// Keep bad input with the proposal. A hidden stack cannot leave a valid
+/// prefix in the confirmation bar after the DM has typed a larger number.
+pub struct Review {
+    pub change: Arc<Change>,
+    pub rejected: Option<String>,
+}
+
+impl From<Change> for Review {
+    fn from(change: Change) -> Self {
+        Self {
+            change: Arc::new(change),
+            rejected: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -337,7 +358,7 @@ impl Inventory {
 
     pub fn adding(&self) -> bool {
         matches!(self.pane, Pane::Catalog)
-            || matches!(&self.pane, Pane::Confirm(change) if matches!(**change, Change::Add(..)))
+            || matches!(&self.pane, Pane::Confirm(review) if matches!(*review.change, Change::Add(..)))
     }
 
     pub fn show(&mut self, pane: Pane) {
@@ -351,17 +372,29 @@ impl Inventory {
     }
 
     pub fn confirm(&mut self, change: Change) {
-        self.pane = Pane::Confirm(Arc::new(change));
+        self.pane = Pane::Confirm(change.into());
     }
 
     pub fn adjustment(&self) -> Option<(&Item, u32)> {
-        let Pane::Adjust(change) = &self.pane else {
+        let Pane::Adjust(review) = &self.pane else {
             return None;
         };
-        change.stack_target()
+        if review.rejected.is_some()
+            && let Change::Set(item, _) = &*review.change
+        {
+            return Some((item, item.quantity));
+        }
+        review.change.stack_target()
     }
 
-    pub fn adjust(&mut self, item: Item, target: u32) {
+    pub fn rejected_count(&self) -> Option<&str> {
+        match &self.pane {
+            Pane::Adjust(review) | Pane::Confirm(review) => review.rejected.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn review_stack(&mut self, item: Item, amount: &Result<i64, String>) {
         if !matches!(self.pane, Pane::Items | Pane::Adjust(_)) || !item.can_adjust() {
             return;
         }
@@ -369,14 +402,37 @@ impl Inventory {
             .adjustment()
             .filter(|(original, _)| original.id == item.id)
             .map_or(item, |(original, _)| original.clone());
-        self.pane = if target == original.quantity {
-            Pane::Items
-        } else if target == 0 {
-            let all = original.quantity;
-            Pane::Adjust(Change::Remove(original, all).into())
-        } else {
-            Pane::Adjust(Change::Set(original, target).into())
+        let quantity = original.quantity;
+        self.pane = match amount {
+            Err(words) => Pane::Adjust(Review {
+                change: Change::Set(original, quantity).into(),
+                rejected: Some(words.clone()),
+            }),
+            Ok(target) if *target == i64::from(quantity) => Pane::Items,
+            Ok(0) => Pane::Adjust(Change::Remove(original, quantity).into()),
+            Ok(target) => {
+                let Ok(target) = u32::try_from(*target) else {
+                    return;
+                };
+                Pane::Adjust(Change::Set(original, target).into())
+            }
         };
+    }
+
+    pub fn review_quantity(&mut self, amount: &Result<i64, String>) {
+        match amount {
+            Ok(n) => self.set_quantity(*n as u32),
+            Err(words) => {
+                if let Pane::Confirm(review) = &mut self.pane {
+                    review.rejected = Some(words.clone());
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn adjust(&mut self, item: Item, target: u32) {
+        self.review_stack(item, &Ok(target.into()));
     }
 
     pub fn cancel(&mut self) {
@@ -388,7 +444,9 @@ impl Inventory {
     }
 
     pub fn set_quantity(&mut self, quantity: u32) {
-        if let Pane::Confirm(change) = &mut self.pane {
+        if let Pane::Confirm(review) = &mut self.pane {
+            review.rejected = None;
+            let change = &mut review.change;
             let quantity = quantity.clamp(1, change.limit());
             match Arc::make_mut(change) {
                 Change::Add(_, n, _) | Change::Remove(_, n) | Change::Set(_, n) => *n = quantity,
@@ -405,9 +463,6 @@ impl Inventory {
     }
 
     pub fn filter(&mut self, query: &str) {
-        if matches!(self.pane, Pane::Adjust(_)) {
-            self.cancel();
-        }
         if self.adding() {
             self.catalog_query = query.to_owned();
         } else {
@@ -447,9 +502,6 @@ impl Inventory {
     }
 
     pub fn toggle(&mut self, id: u64) {
-        if matches!(self.pane, Pane::Adjust(_)) {
-            self.cancel();
-        }
         if !self.collapsed.remove(&id) {
             self.collapsed.insert(id);
         }
@@ -480,8 +532,8 @@ impl Inventory {
     }
 
     pub fn destination(&mut self, bag: Option<Bag>) {
-        if let Pane::Confirm(change) = &mut self.pane
-            && let Change::Add(_, _, selected) = Arc::make_mut(change)
+        if let Pane::Confirm(review) = &mut self.pane
+            && let Change::Add(_, _, selected) = Arc::make_mut(&mut review.change)
         {
             *selected = bag;
         }
@@ -666,10 +718,13 @@ impl Reader {
         let Some(character) = self.inventory_character() else {
             return;
         };
-        let (Pane::Confirm(change) | Pane::Adjust(change)) = self.inventory.pane() else {
+        let (Pane::Confirm(review) | Pane::Adjust(review)) = self.inventory.pane() else {
             return;
         };
-        let request = Request::Send(character, change.clone());
+        if review.rejected.is_some() {
+            return;
+        }
+        let request = Request::Send(character, review.change.clone());
         self.inventory.cancel();
         self.inventory.result = None;
         self.request_inventory(session, ctx, request);
@@ -940,15 +995,25 @@ mod tests {
         inv.adjust(rope.clone(), rope.quantity);
         assert!(matches!(inv.pane(), Pane::Items), "no change to send");
         inv.adjust(rope.clone(), 7);
+        inv.toggle(201);
+        inv.filter("Chalk");
+        assert_eq!(
+            inv.adjustment(),
+            Some((rope, 7)),
+            "a hidden item keeps its proposal"
+        );
+        inv.filter("");
+        inv.toggle(201);
         inv.accept(run(&mut shop, Request::Refresh, &gate));
         assert_eq!(
             inv.adjustment(),
             Some((rope, 7)),
             "a refresh preserves the original mapping"
         );
-        let Pane::Adjust(change) = inv.pane() else {
+        let Pane::Adjust(review) = inv.pane() else {
             panic!("expected a staged quantity")
         };
+        let change = &review.change;
         let send = Request::Send(1, change.clone());
         let mut moved = rope.clone();
         moved.quantity = 7;

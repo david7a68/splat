@@ -56,6 +56,12 @@ pub struct State {
     section: list::Section,
     ledger_room: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     detail_owner: Option<gpui::SharedString>,
+    selections: [Option<gpui::SharedString>; 3],
+    history_recap: Option<list::HistoryRecap>,
+    loot_source: Option<(
+        gpui::ElementId,
+        std::rc::Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>,
+    )>,
     detail_scroll: gpui::ScrollHandle,
     /// The words in the list's search: it keeps the rows whose names hold them
     /// (`Encounters::ledger_search`).
@@ -68,6 +74,8 @@ pub struct State {
     pub other_focus: std::cell::Cell<bool>,
     /// Each loot list's kept state, by its key (`loot::list`).
     pub loot: std::collections::HashMap<String, loot::LootState>,
+    /// A preview can wait for the same saved encounter without keeping its editor open.
+    rolls: loot::Rolls,
     /// The editor's caret and file creation results live as long as its draft.
     notes: std::collections::HashMap<
         uuid::Uuid,
@@ -81,17 +89,26 @@ pub struct State {
     pub other_effects: std::collections::HashMap<String, String>,
     /// The width the open editor is laid out at (`common::room_probe`).
     pub room: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    body_height: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
+    /// Independent queries for each finder tab in the open encounter.
+    group_words: String,
+    party_words: String,
+    group_preview: Option<(usize, uuid::Uuid)>,
     /// The search results' keys and scroll (`kit::KeyList`).
     pub results: crate::gui::kit::KeyList,
     /// The results by their creatures (`editor::results_index`).
     pub results_index: crate::gui::kit::KeptIndex,
     /// The results' facts width, by the ranking it was measured for (`editor::results_facts`).
     pub results_facts: Option<((usize, usize), gpui::Pixels)>,
-    /// The roster's facts and action columns, by the hash of the words they were measured
-    /// from (`editor::roster_columns_key`).
-    pub roster_columns: Option<(u64, gpui::Pixels, gpui::Pixels)>,
+    /// The roster's action width by the rows and actions it was measured for.
+    pub roster_columns: Option<(u64, gpui::Pixels)>,
     /// Each open replacement picker's words and its `Replace all`, by its row's key.
-    pub replacing: std::collections::HashMap<String, (String, bool)>,
+    pub replacing: std::collections::HashMap<String, (String, bool, usize)>,
+    added_row: Option<String>,
+    focus_row: Option<String>,
+    /// While switching forms, keep the pressed row at its previous screen position.
+    row_tops: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, gpui::Pixels>>>,
+    switching: bool,
     /// The roster pane's scroll in the encounter editor, and the members pane's in the group
     /// editor (one shows at a time), so an opened form can be brought into view.
     pub roster_scroll: gpui::ScrollHandle,
@@ -144,7 +161,12 @@ impl State {
                 .filter(|(_, words)| !words.is_empty());
             let pending = side.is_some() || !self.other_effects.is_empty();
             drafts.keep(KEY, pending.then_some((side, &self.other_effects)));
-            loot::recover(&mut self.loot, page, drafts) || pending
+            let choices = loot::recover(&mut self.loot, &mut self.rolls, page, drafts);
+            if pending {
+                splat_encounters_ui::encounters::model::DraftChoices::Editing
+            } else {
+                choices
+            }
         });
     }
 }
@@ -155,6 +177,9 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     // Undo discard holds a copy of the draft. Only the last copy's drop can
     // end its note and loot editors, so a quiet frame skips both maps.
     let state = &mut root.pages.encounters;
+    if state.rolls.campaign == root.app.campaigns.active_id() {
+        state.rolls.follow(&root.app.encounters, &mut state.loot);
+    }
     let dropped = dead_keys();
     if state.dead_keys != dropped {
         state.dead_keys = dropped;
@@ -228,6 +253,22 @@ pub(crate) fn render_group_in_plan(
         .size_full()
         .child(group::render(root, window, cx))
         .into_any_element()
+}
+
+/// Start in the active list. An editor, even an unchanged one, has no New command.
+pub(super) fn new_item(root: &mut SplatRoot) {
+    let app = &mut root.app;
+    let page = &mut app.encounters;
+    if matches!(page.page_frame(&app.campaigns), Some(PageShown::List)) {
+        let header = page.list_header();
+        if root.pages.encounters.section == list::Section::Groups {
+            if header.group_blocked.is_none() {
+                page.new_group();
+            }
+        } else if header.new_blocked.is_none() {
+            page.new_encounter();
+        }
+    }
 }
 
 /// The page.

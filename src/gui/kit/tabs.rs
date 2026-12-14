@@ -55,7 +55,6 @@ pub struct Segmented {
     options: Vec<(SharedString, SharedString)>,
     chosen: usize,
     small: bool,
-    single_stop: bool,
     on_select: Option<OnSelect>,
 }
 
@@ -210,7 +209,6 @@ impl Segmented {
                 .collect(),
             chosen,
             small: false,
-            single_stop: false,
             on_select: None,
         }
     }
@@ -229,7 +227,6 @@ impl Segmented {
                 .collect(),
             chosen,
             small: false,
-            single_stop: false,
             on_select: None,
         }
     }
@@ -238,12 +235,6 @@ impl Segmented {
     /// keep one line where `Body` words would wrap.
     pub fn small(mut self) -> Self {
         self.small = true;
-        self
-    }
-
-    /// Tab enters on the selected option. The arrow keys reach the other options.
-    pub fn single_stop(mut self) -> Self {
-        self.single_stop = true;
         self
     }
 
@@ -311,11 +302,7 @@ impl RenderOnce for Segmented {
                     )
                     .read(cx)
                     .clone()
-                    .tab_stop(
-                        !self.single_stop
-                            || at == self.chosen
-                            || (at == 0 && self.chosen >= self.options.len()),
-                    )
+                    .tab_stop(at == self.chosen || (at == 0 && self.chosen >= self.options.len()))
             })
             .collect();
         self.register(focus.clone(), window, cx);

@@ -21,7 +21,7 @@
 Splat reads the campaign manifest on startup or when you select **Reload**.
 Opening an existing campaign folder keeps its identity, settings and notes.
 If you copied a campaign folder, use **Register as a new campaign** to give it
-its own identity. The result offers **Undo register campaign**.
+its own identity. The result offers **Undo add campaign**.
 
 ## D&D Beyond connection
 
@@ -48,34 +48,37 @@ again. Splat keeps this list in memory until you disconnect or change campaigns.
 To change the shared items, you need permission to edit at least one character in the
 campaign. You can leave combat sync off.
 
-Loose items come first. Each container has its own heading and a stack count. Containers
+Loose items come first. Each container has its own heading and an item count. Containers
 with the same name have a number from D&D Beyond. Use that number to tell them apart.
 Use the arrow beside a container to hide or show its contents. You can also select the
 row and press Shift+F10 for the same choices. Searches include hidden items.
-In a wide pane, large groups fill the left column first and then the right.
+In a wide pane, large groups fill the left column first and then the right. With enough
+space you can read the selected character sheet beside the inventory.
 
-- **Find an item.** Above eight stacks, filter by item or container name. Enter a bag’s
+- **Find an item.** Above eight rows, filter by item or container name. Enter a bag’s
   name to see its contents. When you find an item by name, the row shows its location.
-- **Add an item.** Choose **Add item** and search the D&D Beyond catalogue. The count
+  If you visit another page, **Back** returns to your filter and position.
+- **Add an item.** Choose **Add item…** and search the D&D Beyond catalogue. The count
   beside a result includes copies in containers. Select a result. Use **Put in** to choose
   a shared container if one is available. The default is **Loose items**.
   To add several items to one container, point to its heading and choose **+**.
-  With the keyboard, select the container and press Shift+F10, then choose **Add item**
-  for that container. It stays the default until you leave the catalogue.
-  To add a container or pack, use **Add item** at the top of the inventory.
-  Containers and packs always go in **Loose items**.
+  With the keyboard, select the container and press Shift+F10, then choose **Add item to**
+  followed by the container name. It stays the default until you leave the catalogue.
+  Containers and packs go in **Loose items**. Choose **Switch to Loose items** to
+  add one while searching from a container.
   Set the quantity, then check the count on
   **Add**. For bundles, this count includes all the items in the bundles.
   Search again to add another item. **Back to inventory** restores your previous filter.
-- **Change a count.** Point to a stack or select it with the arrow keys. Use **−** or **+**,
+- **Change a count.** Click an item or select it with the arrow keys. Use **−** or **+**,
   or type the new total. Check the location and choose **Set to** to update D&D Beyond.
-  A count of zero asks to remove the whole stack. **Cancel** leaves the stack unchanged.
+  You can still review the new count below the list if you filter or close a bag.
+  Zero asks to remove all copies in this location. **Cancel** keeps the original count.
   Containers, custom items and items in use have no count controls.
-- **Remove items.** Choose a stack or press Delete on its row. Check the location and
-  quantity. Use **Whole stack** to select all copies, then confirm. Custom items can
-  only be removed as a whole stack. Select an unavailable item to see why you cannot remove it.
+- **Remove items.** Press Delete on the item or choose **Remove…** in its row menu.
+  Check the location and quantity. Choose **All copies** to remove them together, then
+  confirm. For custom items, remove all copies together. Select an unavailable item to see why.
 - **Remove a container.** Empty it first. Move items you want to keep and any coins on
-  D&D Beyond. Removing an item in Splat deletes it from the shared inventory.
+  D&D Beyond. Removing an item in Splat deletes it from the party inventory.
 - In either search field, use the arrow keys to choose a row and Enter to review it.
   Escape cancels the question, leaves the catalogue or returns to the roster.
 
@@ -84,20 +87,45 @@ If the reply is lost, check the quantity before trying again. Splat never resend
 on its own. Players may need to refresh an open D&D Beyond tab to see the change.
 Manage coins, move existing items and create custom items on D&D Beyond.
 
+## Add a character by hand
+
+1. In **Party**, select **Add a character…** and type the name.
+2. Check the level and enter **Armor class** and **Maximum HP**. You can also enter the
+   initiative modifier and passive scores. Select **Guest** for a player who joins for the day.
+3. Select **Save character** or press Ctrl+S. Splat saves the note in `Characters`.
+
+Select **Delete** beside the character’s name to remove their note. Use **Undo delete**
+in the Party footer to put it back.
+
+Splat remembers the last character you opened in each campaign. A recovered draft opens
+first. In the Session party bar, select a name to open that character. If the bar shows
+**N more**, press Enter or click the count to choose one of the other characters.
+
 ## Read or refresh character sheets
 
 1. Open **Party** and select a character.
 2. Choose **Sync** to see when Splat last read the sheet, whether you can
-   edit it, and which changes need review. Select **Check now** to read
-   this sheet. The tab stays open when you select another character.
+   edit it, and which changes need review. Select **Read now** to read
+   this sheet. The tab and its open sections stay open when you select another character.
 3. Select **Refresh party** for the latest sheets. If signed out, select
-   **Connect to refresh** or **Connect D&D Beyond**.
+   **Open Settings** or **Connect D&D Beyond**.
 
 **Combat sync** controls all linked sheets in this campaign. When it is off,
-checking a sheet or refreshing the party leaves it off. Each fight has its own
+reading a sheet or refreshing the party leaves it off. Each fight has its own
 sync setting. Splat keeps local copies for offline use and encounter building. To learn
 which changes can go back to the sheet, see
 [D&D Beyond combat sync](encounters-and-runs.md#dd-beyond-combat-sync).
+
+If a read fails, the character's row shows the age of the last successful read.
+Select the character for details. If **Refresh party** is unavailable, focus it
+or point to it to see when you can retry.
+
+Open **Unsent sheet changes** to review edits. Follow the action for the affected
+sheet to compare the values. Discarding those edits cannot undo a change that
+already reached D&D Beyond.
+
+At 0 HP, select **Restore to life…** on the **Sync** tab. Check the name,
+choose **1 HP** or **Full HP**, then confirm to send the change to D&D Beyond.
 
 ### Replace a locally edited sheet
 

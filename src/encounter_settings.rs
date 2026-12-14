@@ -172,7 +172,7 @@ impl CombatFolder {
         };
         let invalid = || {
             format!(
-                "Choose a visible {} inside the campaign and outside Campaign Package.",
+                "Choose a {} inside the campaign. It cannot be hidden or inside Campaign Package.",
                 self.label().to_lowercase()
             )
         };

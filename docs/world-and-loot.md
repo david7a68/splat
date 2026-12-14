@@ -16,6 +16,13 @@
 - **Recent play** shows excerpts from saved notes. When you edit a session,
   you can leave the entry open. The excerpts refresh after each save.
   **Updating…** means Splat is still checking the index.
+- Right-click a World row and select **Rename…**, or press F2. Enter a new
+  name and select **Rename** to move the file and update its links. Escape
+  keeps the new name as a draft. Open **Rename…** again to finish or discard it.
+- Select **Delete note** on the same menu, or press Delete on the row. Splat
+  keeps the note if a link or a draft needs it. Use **Undo** in the footer to
+  restore a deleted note while Splat is open. Use **Older** and **Newer**
+  to find another deletion.
 - Use **Edit in Obsidian** to edit a file. Splat saves your text first, and it
   reads the changes when you return.
 - A read-only note is never changed: Splat keeps your words and says why.
@@ -127,8 +134,8 @@ before trying again.
 
 ## Prepare and award loot
 
-1. In the encounter editor, use **Add loot** below the roster. Type a reward
-   such as `30 gp`, choose a Library item, or select **Roll on a table**. For
+1. In the encounter editor, go to **Loot** below the roster. Type a reward
+   such as `30 gp`, select **Add item** to search the Library, or select **Roll on a table**. For
    loot carried by one creature, open **Changes** on its roster or group row.
 2. When a creature drops to 0 HP, open its loot from the run. After the fight,
    the ended view lists the encounter's loot and the loot of creatures at 0 HP.

@@ -72,6 +72,10 @@ impl RollSource {
         }
     }
 
+    pub fn is_sheet(&self) -> bool {
+        matches!(self.owner, Some(Owner::Sheet(_)))
+    }
+
     /// A Run snapshot rolls for its row. Other text without a file rolls only in the rail.
     pub fn text(name: &str) -> Self {
         Self {
@@ -1042,7 +1046,7 @@ pub fn take_armed_action(ctx: &StateContext) -> Option<ArmedAction> {
 }
 
 /// A tile's icon: a sword for an attack, a shield for a save, fire for damage.
-fn icon(link: &RollLink) -> &'static str {
+pub fn icon(link: &RollLink) -> &'static str {
     match link {
         RollLink::D20 { .. } => design::icons::ATTACK,
         RollLink::SaveDc { .. } => design::icons::SAVE_DC,

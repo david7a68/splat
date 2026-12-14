@@ -6,7 +6,6 @@ use super::{on_command, on_run};
 use crate::encounter_run::{Command, NOBODY_PRESENT, Panel, Run};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
-use gpui::prelude::*;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
     Styled, Window, div, px,
@@ -101,7 +100,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
         - theme::S
         - theme::ICON_SLOT
         - if needs_connection {
-            small("Connect to sync") + theme::XS + theme::S * 2.0
+            small("Open Settings") + theme::XS + theme::S * 2.0
         } else {
             px(0.0)
         };
@@ -141,7 +140,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     } else if strip.sync_stopped {
         alert(icons::OFFLINE, "Signed out of D&D Beyond".into(), offline)
     } else if run.sync_needs_sign_in() && !party_sync_off {
-        alert(icons::SYNC_OFF, "Not connected".into(), offline)
+        alert(icons::OFFLINE, "Sync on · Not connected".into(), offline)
     } else if !strip.unsent.is_empty() {
         alert(
             icons::WARN,
@@ -263,7 +262,9 @@ fn fit_turn(
             ))
             .filter(|short| !short.starts_with('…') && at(least, short) <= room)
             .map(|short| (short, least)),
-            Words::Letters => letters(name, |cut| at(least, cut) <= room).map(|cut| (cut, least)),
+            Words::Letters => {
+                measure::letters(name, |cut| at(least, cut) <= room).map(|cut| (cut, least))
+            }
         };
         if let Some((name, size)) = chosen {
             return Fitted { name, size, letter };
@@ -271,7 +272,7 @@ fn fit_turn(
     }
     // No candidate fits: one letter and the copy mark, clipped to its room.
     Fitted {
-        name: letters(name, |cut| {
+        name: measure::letters(name, |cut| {
             cut.chars().take_while(|c| *c != '…').count() <= 1
         })
         .unwrap_or_default(),
@@ -280,38 +281,18 @@ fn fit_turn(
     }
 }
 
-/// The most letters of the name's first word that `fit` allows, then `…`, then the copy mark of
-/// a numbered name (`Seraph… 12`). At least one letter.
-fn letters(name: &str, fit: impl Fn(&str) -> bool) -> Option<String> {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    let first: Vec<char> = words.first().copied().unwrap_or(name).chars().collect();
-    let mark = words
-        .last()
-        .filter(|last| {
-            words.len() > 1
-                && (last.chars().all(|c| c.is_ascii_digit()) || last.chars().count() == 1)
-        })
-        .map_or_else(String::new, |last| format!(" {last}"));
-    (1..=first.len())
-        .rev()
-        .map(|count| format!("{}…{mark}", first[..count].iter().collect::<String>()))
-        .find(|cut| fit(cut))
-}
-
 /// The route stays visible through setup, play and the result. Leaving the
 /// page keeps the fight open, including a pending sync or an unsaved edit.
 pub(super) fn path(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
     kit::h_flex()
         .flex_none()
         .gap(theme::S)
-        .pl(theme::ICON_SLOT + theme::S)
+        .flex_wrap()
         .child(
-            kit::Button::quiet("run-back-encounters", "Encounters")
+            kit::Button::quiet("run-back-encounters", "View encounters")
                 .line_start()
-                .icon(icons::HISTORY_BACK)
                 .density(Density::Scan)
-                .name("Back to Encounters")
-                .hint("Return to Encounters and keep this fight open")
+                .hint("View encounters and keep this fight open")
                 .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
                     root.show_page(crate::Page::Encounters, cx);
                 })),
@@ -319,6 +300,7 @@ pub(super) fn path(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .child(
             div()
                 .id("run-encounter")
+                .flex_1()
                 .min_w_0()
                 .child(kit::text::one_line(
                     Type::Small,
@@ -327,7 +309,8 @@ pub(super) fn path(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
                 ))
                 .with_tooltip(run.name.clone()),
         )
-        .children(run.copy_label.clone().map(kit::secondary_text))
+        .child(super::save_status(run))
+        .child(super::panel::fight_tabs(run, cx))
 }
 
 /// The header of the live view.
@@ -339,7 +322,7 @@ pub(super) fn live(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let nobody_present = !run.state.participants.iter().any(|p| p.present);
+    let nobody_present = run.state.nobody_present();
     let current = run
         .current()
         .and_then(|at| run.state.participants.get(at))
@@ -375,7 +358,11 @@ pub(super) fn live(
     });
     let add = kit::Button::quiet(
         "run-add-to-fight",
-        if add_words { "Add to fight" } else { "Add" },
+        if add_words {
+            "Add to fight…"
+        } else {
+            "Add…"
+        },
     )
     .icon(icons::ADD)
     .name("Add to fight")
@@ -398,66 +385,25 @@ pub(super) fn live(
         ))
         .child(round)
         .child(next);
-    let reference = |id, label, panel, cx: &mut Context<SplatRoot>| {
-        kit::Button::quiet(id, label)
-            .density(Density::Read)
-            .selected(run.panel == panel)
-            .on_click(on_run(cx, move |run| {
-                run.panel = if run.panel == panel {
-                    Panel::Reference
-                } else {
-                    panel
-                };
-            }))
-    };
     let sync = super::footer::sync_party(run, cx);
-    let options = kit::Button::quiet("run-options", "Run options")
+    let options = kit::Button::quiet("run-options", "Fight options")
         .line_start()
         .icon_after(icons::DOWN)
         .density(Density::Read);
-    let log = reference("run-log", "Log", Panel::Log, cx);
-    let prep = reference("run-prep-open", "Prep", Panel::Encounter, cx);
-    // Count both gaps around the spacer and the menu's trailing chevron.
-    let actions_width = options.width(window) - options.hang()
-        + theme::XS
-        + measure::icon_width(window, Type::Body, icons::DOWN)
-        + add.width(window)
-        + log.width(window)
-        + prep.width(window)
-        + sync
-            .as_ref()
-            .map_or(px(0.), |button| button.width(window) + theme::XS)
-        + theme::XS * 5.;
     let actions = kit::h_flex()
         .gap(theme::XS)
         .flex_wrap()
         .child(super::footer::options(run, options, cx))
         .child(add)
-        .child(log)
-        .child(prep)
-        .children(sync)
-        .when(run.strip().not_saved, |bar| {
-            bar.child(super::save_status(run))
-        });
-    let notice = nobody_present
-        || run.recording_notice.is_some()
-        || sync_alert(run, width, window).is_some()
-        || run.turn_reminders().is_some()
-        || sheet_in_header(run, width, window).is_some();
-    let room = width - actions_width - redo_width(window);
-    let separate = notice || run.strip().not_saved || room < empty_undo_min_width(run, window);
-
+        .children(sync);
+    // Keep the roster and Undo in place when a reminder or a sync notice arrives.
     kit::v_flex()
         .flex_none()
         .child(path(run, cx).child(crate::gui::live_rolls::space(reader, cx)))
         .child(first)
         .child(kit::gap(px(2.0)))
-        .child(actions.when(!separate, |bar| {
-            bar.child(div().flex_1()).child(undo(run, room, window, cx))
-        }))
-        .when(separate, |bar| {
-            bar.child(notice_line(run, width, window, cx))
-        })
+        .child(actions)
+        .child(notice_line(run, width, window, cx))
         .child(kit::gap(px(2.0)))
         .child(kit::rule())
 }
@@ -472,7 +418,7 @@ fn notice_line(
 ) -> impl IntoElement {
     let c = colors();
     let strip = run.strip();
-    let nobody_present = !run.state.participants.iter().any(|p| p.present);
+    let nobody_present = run.state.nobody_present();
     let alert = sync_alert(run, width, window);
     let needs_connection =
         strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
@@ -490,9 +436,9 @@ fn notice_line(
     let line = width - sheet_room;
     let reminders = run.turn_reminders();
     let reminder_width = |words: &str| {
-        measure::icon_width(window, Type::Small, icons::PIN)
+        measure::icon_width(window, Type::Strong, icons::PIN)
             + theme::XS
-            + measure::width(window, Type::Small, words)
+            + measure::width(window, Type::Strong, words)
     };
     let (notice, state) = notice_width(run, line, window);
     // `Next: …` gives way to the reminders (the roster marks NEXT on its row).
@@ -541,7 +487,6 @@ fn notice_line(
             left = left.child(kit::secondary_text("·"));
         }
     }
-    let mut next_shown = false;
     if nobody_present && run.recording_notice.is_none() && strip.conflict.is_none() {
         left = left.child(
             div()
@@ -588,7 +533,7 @@ fn notice_line(
         }
         if needs_connection {
             left = left.child(kit::gap(px(0.0)).w(theme::XS)).child(
-                kit::Button::quiet("run-connect-to-sync", "Connect to sync")
+                kit::Button::quiet("run-connect-to-sync", "Open Settings")
                     .plain()
                     .density(Density::Read)
                     .on_click(on_run(cx, |run| run.wants_sign_in = true)),
@@ -598,14 +543,12 @@ fn notice_line(
         && reminder.is_none()
         && let Some(next) = &strip.next
     {
-        next_shown = true;
         left = left.child(kit::text::one_line(
             Type::Small,
             c.turn.next,
             format!("Next: {next}"),
         ));
     }
-    let _ = next_shown;
     // A sheet's changes: a warning with `Log` and its close, on this line in the first of its
     // forms that fits; with no room, under the roster (`live::live_notice`).
     if let Some(form) = sheet {
@@ -685,7 +628,7 @@ fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
 /// stays whole.
 fn notice_width(run: &Run, width: Pixels, window: &Window) -> (Pixels, bool) {
     let strip = run.strip();
-    let nobody_present = !run.state.participants.iter().any(|p| p.present);
+    let nobody_present = run.state.nobody_present();
     let alert = sync_alert(run, width, window);
     let needs_connection =
         strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
@@ -701,7 +644,7 @@ fn notice_width(run: &Run, width: Pixels, window: &Window) -> (Pixels, bool) {
         small(&alert.words)
             + theme::ICON_SLOT
             + if needs_connection {
-                small("Connect to sync") + theme::XS + theme::S * 2.0
+                small("Open Settings") + theme::XS + theme::S * 2.0
             } else {
                 px(0.0)
             }
@@ -754,7 +697,7 @@ fn undo_shown_width(run: &Run, room: Pixels, window: &Window) -> Pixels {
 
 /// Keep Redo's place empty until a step is available. A second click on Undo must
 /// never land on Redo, even when the two steps have very different names.
-fn redo_width(window: &Window) -> Pixels {
+pub(super) fn redo_width(window: &Window) -> Pixels {
     measure::button_width(window, "Redo", true, None).ceil() + theme::S
 }
 
@@ -779,7 +722,7 @@ pub(super) fn redo(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> i
 }
 
 /// The shortest explanation beside a blocked Undo, including the gap and the button.
-fn empty_undo_min_width(run: &Run, window: &Window) -> Pixels {
+pub(super) fn empty_undo_min_width(run: &Run, window: &Window) -> Pixels {
     empty_undo_width(run, window)
         + theme::S
         + measure::width(window, Type::Small, "Nothing to undo")
@@ -837,7 +780,12 @@ fn sheet_notice(summary: String, detail: String, cx: &mut Context<SplatRoot>) ->
 /// Undo with the newest step's words, or `Nothing to undo` beside the blocked Undo. Words too
 /// long for `room` give up the key letter first, then shorten by the one rule (`undo_forms`),
 /// then say `Undo` alone; the whole label stays its name and hover.
-fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+pub(super) fn undo(
+    run: &Run,
+    room: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
     let c = colors();
     let row = kit::h_flex().gap(theme::S).flex_none();
     if run.step_count() == 0 {
@@ -880,7 +828,11 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
             (Density::Read, key),
             super::on_run_plain(cx, |run| {
                 run.undo();
-                run.follow_with_keyboard();
+                if run.state.phase == crate::encounter_run::Phase::Setup {
+                    run.return_focus = run.lookup_open;
+                } else {
+                    run.follow_with_keyboard();
+                }
             }),
         )
         .fixed_width(),

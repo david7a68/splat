@@ -131,6 +131,15 @@ impl NoteModel {
         .as_ref()
     }
 
+    pub fn pending_style(&self) -> Option<&'static str> {
+        match self.pending_style {
+            PendingStyle::Plain => None,
+            PendingStyle::Bold => Some("Bold"),
+            PendingStyle::Italic => Some("Italic"),
+            PendingStyle::Both => Some("Bold and italic"),
+        }
+    }
+
     /// Drop the untyped style on Escape, blur, Undo or a move of the caret.
     pub fn cancel_style(&mut self) {
         self.pending_style = PendingStyle::Plain;

@@ -12,7 +12,7 @@
 //! so a new control gets the ring and the reveal with no call of its own. The design lint counts
 //! a ring or a `.focusable()` written outside this file (`ring-by-hand`).
 use super::reveal::Align;
-use crate::gui::theme::{FOCUS_WIDTH, colors};
+use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, colors};
 use gpui::{
     App, Bounds, Div, ElementId, FocusHandle, Global, InteractiveElement, IntoElement,
     ParentElement, Pixels, Stateful, Styled, WeakFocusHandle, Window, WindowId, canvas,
@@ -24,6 +24,8 @@ use std::collections::HashMap;
 pub enum Ring {
     /// A `FOCUS_WIDTH` border in the focus colour (a button, a row, a tab).
     Border,
+    /// A dark stroke against the accent fill of the primary button.
+    OnAccent,
     /// Its own border, which it keeps at rest, turns the focus colour (a key list's frame, a
     /// dot): the ring takes no room it does not already have.
     Edge,
@@ -149,7 +151,13 @@ pub fn tab_stop<E>(element: E, focus: &FocusHandle, ring: Ring, window: &Window,
 where
     E: InteractiveElement + Styled + ParentElement,
 {
-    let element = tab_stop_due(element, focus, ring, due(focus, window, cx));
+    let shown = focus.is_focused(window) && window.last_input_was_keyboard();
+    let element = tab_stop_due(
+        element,
+        focus,
+        if shown { ring } else { Ring::None },
+        due(focus, window, cx),
+    );
     // Tests: where the control with the keyboard is, each frame (`probe::focused`).
     #[cfg(test)]
     let element = if focus.is_focused(window) {
@@ -204,7 +212,20 @@ impl gpui::RenderOnce for Stop {
     }
 }
 
-/// `tab_stop` where the caller has asked `due` already (a part made where no window is at hand).
+/// A stroke over the control. Changing its border width would move the words
+/// and change the available space when the keyboard arrives.
+pub(super) fn stroke(color: gpui::Hsla) -> Div {
+    gpui::div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded(RADIUS_CONTROL)
+        .border(FOCUS_WIDTH)
+        .border_color(color)
+}
+
+/// `tab_stop` where the caller already knows whether to show a ring and reveal the control.
 pub fn tab_stop_due<E>(element: E, focus: &FocusHandle, ring: Ring, due: bool) -> E
 where
     E: InteractiveElement + Styled + ParentElement,
@@ -217,7 +238,8 @@ where
         element = element.child(ask_to_be_seen());
     }
     match ring {
-        Ring::Border => element.focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus)),
+        Ring::Border => element.child(stroke(c.focus)),
+        Ring::OnAccent => element.child(stroke(c.on_accent)),
         Ring::Edge => element.focus_visible(|s| s.border_color(c.focus)),
         Ring::None => element,
     }

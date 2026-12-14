@@ -208,8 +208,18 @@ pub struct TextField {
     text_type: Option<Type>,
     search: bool,
     tight: bool,
-    trailing: Option<gpui::AnyElement>,
+    trailing: Option<Trailing>,
     list_keys: Option<ListKeys>,
+}
+
+enum Trailing {
+    Control(AnyElement),
+    Clear {
+        id: ElementId,
+        name: &'static str,
+        /// Lookup's Clear also closes its reader. Escape still belongs to the panel.
+        custom: Option<super::OnAct>,
+    },
 }
 
 /// The keys of a list under a search field (`TextField::list_keys`).
@@ -276,7 +286,31 @@ impl TextField {
 
     /// A control inside the field's frame, after the words: an editable combo's chevron.
     pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
-        self.trailing = Some(trailing.into_any_element());
+        self.trailing = Some(Trailing::Control(trailing.into_any_element()));
+        self
+    }
+
+    /// A list filter clears on Escape or the trailing button. Both leave the caret here.
+    pub fn clearable(mut self, id: impl Into<ElementId>, name: &'static str) -> Self {
+        self.trailing = Some(Trailing::Clear {
+            id: id.into(),
+            name,
+            custom: None,
+        });
+        self
+    }
+
+    /// For Lookup, which has a distinct Clear command and handles Escape itself.
+    pub fn clear_with(
+        mut self,
+        id: impl Into<ElementId>,
+        clear: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.trailing = Some(Trailing::Clear {
+            id: id.into(),
+            name: "Clear",
+            custom: Some(Rc::new(clear)),
+        });
         self
     }
 
@@ -298,6 +332,12 @@ impl TextField {
     /// A fixed width (default: its parent's).
     pub fn width(mut self, width: gpui::Pixels) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// Read the validation message drawn beside a numeric well.
+    pub(super) fn warning(mut self, warning: Option<SharedString>) -> Self {
+        self.warning = warning;
         self
     }
 
@@ -455,10 +495,58 @@ impl RenderOnce for TextField {
                         .child(SharedString::new_static(crate::gui::icons::SEARCH)),
                 )
             });
-        frame = match self.trailing {
-            Some(trailing) => frame
-                .child(div().flex_1().min_w_0().child(element))
-                .child(trailing),
+        let mut escape = self.on_escape;
+        let trailing = match self.trailing {
+            Some(Trailing::Clear { id, name, custom }) => {
+                let mut slot = div()
+                    .flex_none()
+                    .w(crate::gui::theme::Density::Read.control());
+                if !value.is_empty() {
+                    let field = input.clone();
+                    let local = custom.is_none();
+                    let clear: super::OnAct = Rc::new(move |window, cx| {
+                        if field.read(cx).is_composing() || !field.read(cx).is_editable() {
+                            return;
+                        }
+                        if let Some(clear) = &custom {
+                            clear(window, cx);
+                        } else {
+                            field.update(cx, |input, cx| {
+                                input.replace_all(SharedString::default(), window, cx)
+                            });
+                        }
+                        field.update(cx, |input, cx| input.focus(window, cx));
+                    });
+                    if local {
+                        escape = Some(clear.clone());
+                    }
+                    slot = slot.child(
+                        super::IconButton::new(id, crate::gui::icons::CLOSE, name)
+                            .on_click(move |_, window, cx| clear(window, cx)),
+                    );
+                }
+                Some(slot.into_any_element())
+            }
+            Some(Trailing::Control(control)) => Some(control),
+            None => None,
+        };
+        // Measure just the words. With a trailing control, the inner wrapper
+        // excludes both it and the magnifier, even while Clear is hidden.
+        #[cfg(test)]
+        if trailing.is_none() {
+            let inset = HAIRLINE_WIDTH + inset;
+            frame = frame.relative().child(target(
+                div().absolute().top_0().bottom_0().left(inset).right(inset),
+                format!("{name} words"),
+            ));
+        }
+        frame = match trailing {
+            Some(trailing) => {
+                let words = div().flex_1().min_w_0().child(element);
+                #[cfg(test)]
+                let words = target(words, format!("{name} words"));
+                frame.child(words).child(trailing)
+            }
             None => frame.child(element),
         };
         frame = frame.child(caret_mark(input_caret(input.clone())));
@@ -468,16 +556,6 @@ impl RenderOnce for TextField {
             frame = frame.child(super::find::register(super::find::Target::Search(
                 input.clone(),
             )));
-        }
-        // For tests: the words' own room, inside the frame's edge and padding, under
-        // `<name> words` (a narrow field's placeholder must fit it whole).
-        #[cfg(test)]
-        {
-            let inset = HAIRLINE_WIDTH + inset;
-            frame = frame.relative().child(target(
-                div().absolute().top_0().bottom_0().left(inset).right(inset),
-                format!("{name} words"),
-            ));
         }
         frame = match self.width {
             Some(width) => frame.w(width),
@@ -504,7 +582,7 @@ impl RenderOnce for TextField {
                 }
             });
         }
-        if let Some(escape) = self.on_escape.clone() {
+        if let Some(escape) = escape {
             frame = frame.on_key_down(move |event, window, cx| {
                 if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
                     escape(window, cx);
@@ -918,7 +996,9 @@ impl RenderOnce for TextEditor {
             });
         frame = frame.child(caret_mark(area_caret(input.clone())));
         if self.fill {
-            frame = frame.h_full();
+            // A filled editor scrolls within the height its parent gave it.
+            // A row minimum here would paint over the next control in a short pane.
+            frame = frame.h_full().min_h_0();
         }
         if let Some(links) = self.links.clone() {
             let whole = field_link_at(&input, links.from.clone());
@@ -1429,11 +1509,6 @@ pub fn typing(window: &Window) -> bool {
 /// are one with or without the keyboard: focus moves nothing on the page, and nothing under a
 /// held pointer moves when a press gives it the keyboard.
 pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
-    input_frame(focused, height, false)
-}
-
-/// A large writing surface can mark focus along its bottom edge.
-pub(super) fn input_frame(focused: bool, height: gpui::Pixels, underline: bool) -> Div {
     let c = colors();
     #[cfg(test)]
     let probe = focused.then(super::focus::probe_focused);
@@ -1460,10 +1535,8 @@ pub(super) fn input_frame(focused: bool, height: gpui::Pixels, underline: bool) 
                     .bottom(-HAIRLINE_WIDTH)
                     .left(-HAIRLINE_WIDTH)
                     .right(-HAIRLINE_WIDTH)
-                    .when(underline, |edge| edge.bottom_0().border_b(HAIRLINE_WIDTH))
-                    .when(!underline, |edge| {
-                        edge.rounded(RADIUS_CONTROL).border(FOCUS_WIDTH)
-                    })
+                    .rounded(RADIUS_CONTROL)
+                    .border(FOCUS_WIDTH)
                     .border_color(c.focus),
             )
         })

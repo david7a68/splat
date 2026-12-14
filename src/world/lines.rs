@@ -191,7 +191,7 @@ fn link_words(text: &str) -> String {
 }
 
 /// A line's words without Markdown, as the reader shows them.
-fn plain(raw: &str) -> String {
+pub(crate) fn plain(raw: &str) -> String {
     plain_named(raw, &HashMap::new())
 }
 
@@ -278,6 +278,16 @@ fn bare(raw: &str) -> bool {
         })
 }
 
+/// The visible task marker also decides whether the original line may be changed.
+fn task_prefix(words: &str) -> Option<(bool, &str)> {
+    for (mark, done) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] {
+        if let Some(rest) = words.strip_prefix(mark) {
+            return Some((done, rest));
+        }
+    }
+    None
+}
+
 fn line(
     kind: Kind,
     heading: &Option<String>,
@@ -287,13 +297,11 @@ fn line(
 ) -> Option<Line> {
     let mut raw = raw.trim();
     let mut task = None;
-    if kind == Kind::Item {
-        for (mark, done) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] {
-            if let Some(rest) = raw.strip_prefix(mark) {
-                task = Some(done);
-                raw = rest;
-            }
-        }
+    if kind == Kind::Item
+        && let Some((done, rest)) = task_prefix(raw)
+    {
+        task = Some(done);
+        raw = rest;
     }
     let (label, rest) = if kind == Kind::Row {
         (None, raw)
@@ -385,7 +393,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         if let Some((kind, raw, first)) = open.take() {
             found.extend(
                 line(kind, heading, log.is_some(), &raw, names).map(|mut line| {
-                    if line.task == Some(false) {
+                    if line.task.is_some() {
                         line.open_box = first;
                     } else {
                         line.reminder = first.map(|(_, raw)| raw.into_boxed_str());
@@ -472,7 +480,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
             close(&mut found, &mut open, &heading, names);
             // Never change a bracket hidden before the visible box.
             let question =
-                rest.trim_start().starts_with("[ ] ") && source.find('[') == shown.find('[');
+                task_prefix(rest.trim_start()).is_some() && source.find('[') == shown.find('[');
             let reminder = source.starts_with("- [[")
                 && heading
                     .0

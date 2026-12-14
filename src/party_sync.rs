@@ -464,6 +464,8 @@ pub struct Reader {
     portrait_failures: Arc<Mutex<BTreeMap<String, Instant>>>,
     scope: Option<Scope>,
     pending: Option<Receiver<Event>>,
+    #[cfg(any(test, feature = "test-support"))]
+    held_roster: std::sync::Weak<()>,
     pub(crate) gate: Arc<Mutex<bool>>,
     pub members: Vec<Member>,
     pub sheets: BTreeMap<String, StoredSheet>,
@@ -481,6 +483,8 @@ pub struct Reader {
     /// The characters that the running read replaces edits for.
     forcing: BTreeSet<String>,
     pub selected: Option<String>,
+    /// The campaign's saved choice. A partial offline cache can omit a member.
+    preferred: Option<String>,
     /// Advances at each change of the members or their sheets (`Reader::glances_changed`), so
     /// what is worked out from them (the DM screen's party tile) is kept until they change.
     pub revision: crate::design::memo::Revised<u64>,
@@ -524,6 +528,7 @@ impl Reader {
         epoch: u64,
         campaign: Option<(Uuid, String, std::path::PathBuf)>,
         connected: bool,
+        preferred: Option<&str>,
     ) {
         let scope = campaign.map(|(local, remote, path)| Scope {
             epoch,
@@ -538,6 +543,7 @@ impl Reader {
             }
             let mut next = Self::default();
             next.scope = scope;
+            next.preferred = preferred.map(str::to_owned);
             next.gate = Arc::new(Mutex::new(true));
             *self = next;
             self.load_cache(ctx);
@@ -561,6 +567,17 @@ impl Reader {
     pub fn loading(&self) -> bool {
         self.pending.is_some()
     }
+    /// Every manual read observes the same limit as the background reader.
+    pub fn refresh_wait(&self) -> Option<String> {
+        if self.loading() {
+            return Some("Already refreshing.".into());
+        }
+        let remaining = self.cooldown?.checked_duration_since(Instant::now())?;
+        Some(format!(
+            "Retry in {}\u{a0}s.",
+            remaining.as_millis().div_ceil(1000).max(1)
+        ))
+    }
     /// Block until the read in flight has sent all it has (its thread ends, never a clock),
     /// and hand its events to the next `poll`, which takes them as it takes any. A test's wait.
     #[cfg(any(test, feature = "test-support"))]
@@ -580,6 +597,24 @@ impl Reader {
         let (tx, rx) = mpsc::channel();
         tx.send(Event::Roster(Ok(members))).unwrap();
         self.pending = Some(rx);
+    }
+    /// Hold a refresh until the test delivers the roster reply.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_roster(&mut self) -> impl FnOnce(Result<Vec<Member>, Failure>) + use<> {
+        assert!(!self.loading());
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some(rx);
+        let held = Arc::new(());
+        self.held_roster = Arc::downgrade(&held);
+        move |reply| {
+            tx.send(Event::Roster(reply)).unwrap();
+            drop(held);
+        }
+    }
+    /// The test harness must not wait for a reply that the test still holds.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn loading_in_background(&self) -> bool {
+        self.loading() && self.held_roster.strong_count() == 0
     }
     fn load_cache(&mut self, ctx: &StateContext) {
         let Some(scope) = self.scope.clone() else {
@@ -724,6 +759,9 @@ impl Reader {
         // A request by hand counts for this call only. If the call cannot read now, a later
         // automatic read must not inherit it.
         let by_hand = std::mem::take(&mut self.by_hand);
+        if self.refresh_wait().is_some() {
+            return;
+        }
         // Test builds have no route to D&D Beyond. A signed-in test keeps its saved sheets.
         if cfg!(any(test, feature = "test-support")) {
             self.refresh_requested = false;
@@ -739,9 +777,6 @@ impl Reader {
             }
             return;
         }
-        if self.pending.is_some() || self.cooldown.is_some_and(|t| t > Instant::now()) {
-            return;
-        }
         let Some(scope) = self.scope.clone() else {
             return;
         };
@@ -752,7 +787,6 @@ impl Reader {
         self.forcing = force.clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
-        self.error = None;
         self.refresh_requested = false;
         self.last_check = Some(Instant::now());
         self.next = Some(Instant::now() + INTERVAL);
@@ -882,12 +916,13 @@ impl Reader {
                                 self.sheets.insert(member.id.clone(), sheet);
                                 self.members.push(member);
                             }
-                            self.selected = self.members.first().map(|m| m.id.clone());
+                            self.select_available();
                         }
                         Err(e) => self.stored(Stored::SavedSheets, Err(e)),
                     }
                 }
                 Ok(Event::Roster(Ok(members))) => {
+                    self.error = None;
                     self.glances_changed();
                     self.sheets
                         .retain(|id, _| members.iter().any(|m| &m.id == id));
@@ -903,13 +938,9 @@ impl Reader {
                         }
                         Stored::SavedSheets | Stored::Roster | Stored::Writer => true,
                     });
-                    if !members
-                        .iter()
-                        .any(|m| Some(&m.id) == self.selected.as_ref())
-                    {
-                        self.selected = members.first().map(|m| m.id.clone());
-                    }
                     self.members = members;
+                    self.select_available();
+                    self.preferred = None;
                     self.loaded = true;
                     self.last_roster = Some(Instant::now());
                 }
@@ -991,6 +1022,9 @@ impl Reader {
     /// The DM asked to read the party now. This read saves the sheets on this computer, even when
     /// another computer saves the automatic reads.
     pub fn refresh_by_hand(&mut self, session: Session, ctx: &StateContext) {
+        if self.refresh_wait().is_some() {
+            return;
+        }
         self.inventory.invalidate();
         self.by_hand = true;
         self.refresh(session, ctx, true);
@@ -1079,7 +1113,16 @@ impl Reader {
             .find(|m| m.id == id)
             .map_or(id, |m| m.name.as_str())
     }
+    fn select_available(&mut self) {
+        let contains = |id: &str| self.members.iter().any(|m| m.id == id);
+        if self.preferred.as_deref().is_some_and(contains) {
+            self.selected = self.preferred.take();
+        } else if !self.selected.as_deref().is_some_and(contains) {
+            self.selected = self.members.first().map(|m| m.id.clone());
+        }
+    }
     pub fn select(&mut self, id: String) {
+        self.preferred = None;
         if self.selected.as_ref() != Some(&id) {
             self.selected = Some(id);
             self.next = None;
@@ -1157,7 +1200,13 @@ mod tests {
         let gate = reader.gate.clone();
         let (tx, rx) = mpsc::channel();
         reader.pending = Some(rx);
-        reader.sync(&ctx, 1, Some((id, "13".into(), "/unused".into())), true);
+        reader.sync(
+            &ctx,
+            1,
+            Some((id, "13".into(), "/unused".into())),
+            true,
+            None,
+        );
         assert!(!*gate.lock().unwrap());
         assert!(
             tx.send(Event::Stored(Stored::Roster, Err("late".into())))
@@ -1363,7 +1412,18 @@ mod tests {
         reader.next = None;
         assert!(!reader.wants_refresh(now + Duration::from_secs(60)));
         assert!(reader.wants_refresh(now + Duration::from_secs(120)));
+        assert!(reader.refresh_wait().unwrap().starts_with("Retry in "));
+        let session = Session::for_test(INTERVAL, SAFETY_READ);
+        reader.refresh_by_hand(session.clone(), &StateContext::new());
+        assert_eq!(
+            reader.last_check,
+            Some(now),
+            "the retry delay also blocks manual reads"
+        );
         reader.cooldown = None;
+        assert_eq!(reader.refresh_wait(), None);
+        reader.refresh_by_hand(session, &StateContext::new());
+        assert!(!reader.refresh_requested, "a new press starts the read");
         reader.refresh_requested = false;
         reader.connection = live_rolls::Connection::Interrupted;
         // The stream is down. Away from the page, a sheet waits for the safety read.

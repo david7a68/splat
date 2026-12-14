@@ -1,5 +1,5 @@
 //! The Library's header (`show`'s title line): the title and its count, `New entry`, the
-//! `Packages` menu and the issues count with its menu; then the line a page with no campaign
+//! package controls and the issues count with its menu; then the line a page with no campaign
 //! shows under it.
 use crate::gui::theme::{Density, READER_MEASURE, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -31,36 +31,32 @@ pub(super) fn render(
     if let Some(blocked) = header.new_entry {
         actions.push(
             kit::Button::secondary("library-new", "New entry")
+                .opens_form()
                 .icon(icons::ADD)
                 .blocked(blocked)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.library.open_new_entry();
-                }))
+                .on_click(kit::clicked(cx, super::new_item))
                 .into_any_element(),
         );
     }
-    let packages = kit::MenuButton::new(
-        "library-packages",
-        kit::Button::quiet("library-packages-button", "Packages")
-            .icon_after(icons::DOWN)
-            .blocked(header.packages_blocked.clone()),
-    )
-    .item(
-        kit::MenuItem::new("Reload from disk")
+    actions.push(
+        kit::Button::quiet("library-reload", "Reload from disk")
             .icon(icons::REFRESH)
+            .blocked(header.packages_blocked.clone())
             .on_click(kit::clicked(cx, |root| {
                 let ctx = root.ctx.clone();
                 root.app.library.reload(&ctx, &root.app.campaigns);
-            })),
-    )
-    .item(
-        kit::MenuItem::new("Manage packages…")
+            }))
+            .into_any_element(),
+    );
+    actions.push(
+        kit::Button::quiet("library-packages", "Manage packages…")
             .icon(icons::SETTINGS)
+            .blocked(header.packages_blocked)
             .on_click(kit::clicked(cx, |root| {
                 root.app.library.toggle_package_form();
-            })),
+            }))
+            .into_any_element(),
     );
-    actions.push(packages.into_any_element());
     if let Some(issues) = header.issues {
         let (icon, color) = if issues.unreadable {
             (icons::ERROR, c.result.error)
@@ -158,8 +154,13 @@ pub(super) fn render(
                     kit::Button::quiet("library-no-campaign", action)
                         .density(Density::Read)
                         .line_start()
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app.library.ask_for_settings();
+                        .on_click(cx.listener(|root, _, window, cx| {
+                            if root.app.campaigns.all().is_empty() {
+                                root.app.library.ask_for_settings();
+                                cx.notify();
+                            } else {
+                                kit::menu::open_popup("active-campaign", window, cx);
+                            }
                         })),
                 ),
         );

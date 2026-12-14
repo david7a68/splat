@@ -336,6 +336,8 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
     let ctx = out.ctx.clone();
     let entry = out.text.rolls.clone();
     let pressed = link.clone();
+    let keyboard = out.keyboard(&format!("dice-{}", link.destination()));
+    let control = keyboard.focus.clone();
     let id = parts::child(&out.id, format!("dice-{}", link.destination()));
     let element = div()
         .id(id)
@@ -366,11 +368,14 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
                     shown
                 }),
         )
+        .relative()
+        .children(kit::roll_link::result(ctx.as_ref(), &control))
         .with_tooltip(crate::rolls::hint(link))
         .on_click(move |_, window, _| {
             if let Some(ctx) = &ctx {
                 // Named at the press: the reader drawn last is not the one pressed.
                 let keys = window.modifiers();
+                kit::roll_link::pressed(ctx, &control);
                 crate::rolls::ask_pressed(
                     ctx,
                     &entry,
@@ -382,9 +387,7 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
             }
         });
     let name = format!("{} {text}", dice_name(link));
-    let element = out
-        .keyboard(&format!("dice-{}", link.destination()))
-        .on(element, &name);
+    let element = keyboard.on(element, &name);
     kit::target(element, name).into_any_element()
 }
 
@@ -431,7 +434,19 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str, saves: bool) -> AnyE
         None if saves => row = row.child(cell(SAVE_CELL, "", Type::Stat, c.muted)),
         None => {}
     }
-    row.into_any_element()
+    row.relative()
+        .children(kit::find::row_mark(
+            out.find.as_ref(),
+            &parts::child(&out.id, format!("ability-{ability}")),
+            || {
+                let bonus = modifier.map(crate::design::signed).unwrap_or_default();
+                let save = save.map_or_else(String::new, |n| {
+                    format!(" Save {}", crate::design::signed(n))
+                });
+                format!("{} {} {bonus}{save}", &ability[..3], value(entry, ability))
+            },
+        ))
+        .into_any_element()
 }
 
 /// Armor class, hit points and initiative under capital labels, side by side.
@@ -493,6 +508,7 @@ fn vitals(out: &mut Out<'_>, entry: &Entry, values: Option<&RunValues>) {
             },
         );
         let shown = run_hp.unwrap_or(shown);
+        let mark = out.fact_mark(|| format!("{label} {shown}"));
         let value = if invalid {
             kit::text(
                 Type::Prose,
@@ -514,7 +530,7 @@ fn vitals(out: &mut Out<'_>, entry: &Entry, values: Option<&RunValues>) {
                 creature::unbroken_dice(&text)
             )));
         }
-        line = line.child(column);
+        line = line.child(column.relative().children(mark));
     }
     out.push(item(line));
 }
@@ -528,7 +544,9 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry, values: Option<&RunVal
         return;
     }
     out.push(kit::gap(S));
-    out.push(identity(creature::stat_identity(entry)));
+    let words = creature::stat_identity(entry);
+    let mark = out.fact_mark(|| words.clone());
+    out.push(identity(words).relative().children(mark));
     out.push(heavy_rule());
     out.push(kit::gap(S));
     vitals(out, entry, values);
@@ -560,28 +578,30 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry, values: Option<&RunVal
     let mut details = kit::v_flex();
     for (key, label) in DETAILS {
         if let Some(text) = creature::detail(entry, key).filter(|text| !text.is_empty()) {
-            if label == "Speed"
-                && let Some(speed) = values.and_then(|values| values.speed.as_ref())
-            {
-                let preview =
+            let speed = values
+                .and_then(|values| values.speed.as_ref())
+                .filter(|_| label == "Speed");
+            let (text, color) = if let Some(speed) = speed {
+                (
                     splat_content_ui::roster::change_preview(&splat::content::overrides::Row {
                         label: "Speed",
-                        base: text.clone(),
+                        base: text,
                         changed: speed.clone(),
                         by_hand: true,
                         in_rolls: false,
-                    });
-                details = details.child(stat_detail(
-                    "Speed",
-                    preview,
+                    }),
                     colors().participant.changed,
-                    out.window,
-                ));
-            } else if label == "Skills" {
-                details = details.child(skills_detail(out, &text));
+                )
             } else {
-                details = details.child(stat_detail(label, text, colors().text, out.window));
-            }
+                (text, colors().text)
+            };
+            let mark = out.fact_mark(|| format!("{label} {text}"));
+            let row = if label == "Skills" {
+                skills_detail(out, &text)
+            } else {
+                stat_detail(label, text, color, out.window).into_any_element()
+            };
+            details = details.child(div().relative().children(mark).child(row));
         }
     }
     out.push(details);

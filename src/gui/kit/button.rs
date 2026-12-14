@@ -73,8 +73,10 @@ pub struct Button {
     height: Pixels,
     key: Option<(SharedString, bool)>,
     key_before: Option<(SharedString, bool)>,
-    selected: bool,
+    selected: Option<bool>,
+    expanded: Option<bool>,
     plain: bool,
+    compact: bool,
     line_start: bool,
     full_width: bool,
     /// Its words cut with `…` in the room its parent gives (`fit`).
@@ -103,8 +105,10 @@ impl Button {
             height: CONTROL_HEIGHT,
             key: None,
             key_before: None,
-            selected: false,
+            selected: None,
+            expanded: None,
             plain: false,
+            compact: false,
             line_start: false,
             full_width: false,
             fit: false,
@@ -181,8 +185,7 @@ impl Button {
         Self::new(Kind::Quiet, id, label)
     }
 
-    /// An action that loses data: a red edge and red words. In a dialog it goes at the left, `L`
-    /// before the others (`kit::Dialog`).
+    /// An action that loses data. In a dialog it comes last, `L` after the others.
     pub fn destructive(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::new(Kind::Destructive, id, label)
     }
@@ -237,9 +240,18 @@ impl Button {
         self
     }
 
+    /// A toggle describes both states. Ordinary buttons have no toggle state.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = Some(selected);
+        self
+    }
+
+    pub(super) fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
+        self
+    }
+
     properties! {
-        /// Shown as chosen (a toggle that is on): the selected fill and a field edge.
-        selected(bool),
         /// `Body` words instead of `Strong`.
         plain,
         /// A quiet action that starts a line: its words at the text edge, its padding and icon in the
@@ -263,6 +275,10 @@ impl Button {
         self.kind == Kind::Primary
     }
 
+    pub(super) fn is_destructive(&self) -> bool {
+        self.kind == Kind::Destructive
+    }
+
     pub(super) fn font(&self) -> Type {
         if self.kind == Kind::Primary {
             Type::Heading
@@ -273,8 +289,27 @@ impl Button {
         }
     }
 
+    /// Keep the digit and label together inside a narrow tile.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self.plain()
+    }
+
+    /// Opening a form or question is safe to explore. Keep the action's spoken name.
+    pub fn opens_form(mut self) -> Self {
+        self.name.get_or_insert_with(|| self.label.clone());
+        self.label = format!("{}…", self.label).into();
+        self
+    }
+
     fn padding(&self) -> Pixels {
-        if self.kind == Kind::Quiet { S } else { M }
+        if self.compact {
+            XS
+        } else if self.kind == Kind::Quiet {
+            S
+        } else {
+            M
+        }
     }
 
     /// Its frame's width: its padding, its icon's slot and its words, at least its height.
@@ -383,17 +418,30 @@ fn look(kind: Kind, selected: bool, enabled: bool) -> Look {
 
 type Control = gpui::Stateful<gpui::Div>;
 
+/// An enabled control gives the keyboard the same information as a hover.
+pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> Control {
+    control
+        .aria_description(hint.clone())
+        .tooltip(tip(hint.clone()))
+        .when(focused, |button| {
+            button
+                .relative()
+                .child(super::tooltip::anchored("button-hint", hint))
+        })
+}
+
 /// A blocked action keeps its Tab stop and its name. Only an enabled action registers a press.
 pub(super) fn action(
     element: Control,
     focus: gpui::FocusHandle,
+    ring: Ring,
     blocked: Option<SharedString>,
     window: &Window,
     cx: &App,
     enabled: impl FnOnce(Control) -> Control,
 ) -> Control {
     let focus = focus.tab_stop(true);
-    let element = super::focus::tab_stop(element, &focus, Ring::Border, window, cx);
+    let element = super::focus::tab_stop(element, &focus, ring, window, cx);
     let Some(reason) = blocked else {
         return enabled(element);
     };
@@ -414,9 +462,10 @@ impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let enabled = self.blocked.is_none();
+        let selected = self.selected.unwrap_or_default();
         if self.kind == Kind::Primary
             && enabled
-            && !self.selected
+            && !selected
             && !super::layer::of(window, cx).primary.take(&self.id)
         {
             self.kind = Kind::Secondary;
@@ -429,8 +478,16 @@ impl RenderOnce for Button {
                 |_, _| false,
             )
         });
-        let look = look(self.kind, self.selected, enabled);
-        let padding = self.padding();
+        let look = look(self.kind, selected, enabled);
+        let primary = self.kind == Kind::Primary && enabled && !selected;
+        let ring = if primary { c.on_accent } else { c.focus };
+        // Primary and quiet buttons only gain a border in some states.
+        // Draw it inside the padding so neighbouring controls stay in place.
+        let padding = if matches!(self.kind, Kind::Primary | Kind::Quiet) && look.edge.is_some() {
+            self.padding() - HAIRLINE_WIDTH
+        } else {
+            self.padding()
+        };
         let name = self.name.clone().unwrap_or_else(|| self.label.clone());
         // A `line_start` action hangs its padding, and its icon, left of the text edge.
         let hang = self.hang();
@@ -457,10 +514,15 @@ impl RenderOnce for Button {
             .text_color(look.words)
             .whitespace_nowrap()
             .overflow_hidden()
-            .when(self.focus.is_some() && self.ring_always, |button| {
-                button.focus(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
-            })
+            .when(
+                self.ring_always
+                    && keyboard.is_focused(window)
+                    && !window.last_input_was_keyboard(),
+                |button| button.child(super::focus::stroke(ring)),
+            )
             .role(gpui::Role::Button)
+            .when_some(self.selected, |button, on| button.aria_toggled(on.into()))
+            .when_some(self.expanded, super::menu::trigger)
             .aria_label(name);
         if self.full_width {
             button = button.w_full().ml(px(0.0));
@@ -516,7 +578,7 @@ impl RenderOnce for Button {
         if let Some((key, visible)) = self.key.clone() {
             // On the accent fill the key takes the words' colour, a little lighter, so it reads
             // (faint on the accent did not); elsewhere it is faint.
-            let key_color = if self.kind == Kind::Primary && enabled && !self.selected {
+            let key_color = if primary {
                 look.words.opacity(KEY_ON_ACCENT_OPACITY)
             } else {
                 c.faint
@@ -531,27 +593,41 @@ impl RenderOnce for Button {
             button = button.child(shown.child(key));
         }
         let truncated = cut.is_some_and(|cut| *cut.read(cx));
-        let mut button = action(button, keyboard, self.blocked, window, cx, |mut button| {
-            if let Some(words) = self.hint {
-                button = button.aria_description(words.clone()).tooltip(tip(words));
-            } else if truncated {
-                button = button.tooltip(tip(self.label.clone()));
-            }
-            let (hover, pressed) = (look.hover, look.pressed);
-            button = button
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed));
-            if let Some(on_click) = self.on_click {
-                button = button.on_click(move |event, window, cx| on_click(event, window, cx));
-            }
-            button
-        });
+        let stroke = if primary {
+            Ring::OnAccent
+        } else {
+            Ring::Border
+        };
+        let focused = keyboard.is_focused(window) && window.last_input_was_keyboard();
+        let mut button = action(
+            button,
+            keyboard,
+            stroke,
+            self.blocked,
+            window,
+            cx,
+            |mut button| {
+                if let Some(words) = self.hint {
+                    button = with_hint(button, words, focused);
+                } else if truncated {
+                    button = with_hint(button, self.label.clone(), focused);
+                }
+                let (hover, pressed) = (look.hover, look.pressed);
+                button = button
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .active(move |s| s.bg(pressed));
+                if let Some(on_click) = self.on_click {
+                    button = button.on_click(move |event, window, cx| on_click(event, window, cx));
+                }
+                button
+            },
+        );
         if let Some(mark) = self.mark {
             button = button.relative().child(mark);
         }
         #[cfg(test)]
-        let button = if enabled && !self.selected && self.kind == Kind::Primary {
+        let button = if primary {
             target(button, format!("primary:{}", self.label))
         } else {
             button
@@ -565,6 +641,11 @@ impl RenderOnce for Button {
         };
         target(button, element_name(&self.id))
     }
+}
+
+/// Keep the way out first, then the named commit, including on a wrapped line.
+pub fn form_actions(cancel: impl IntoElement, commit: Button) -> gpui::Div {
+    wrapping_row().gap(S).child(cancel).child(commit)
 }
 
 /// A value that opens a picker, the action that supplies a missing value, or a warning.
@@ -628,7 +709,7 @@ pub fn edit_row(
             Some(reason.into()),
         ),
     };
-    let row = action(row, focus, blocked, window, cx, |row| {
+    let row = action(row, focus, Ring::Edge, blocked, window, cx, |row| {
         row.cursor_pointer()
             .hover(|s| s.bg(c.hover))
             .on_click(on_click)
@@ -699,6 +780,7 @@ pub struct IconButton {
     name: SharedString,
     hint: Option<SharedString>,
     on: Option<bool>,
+    expanded: Option<bool>,
     blocked: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -715,6 +797,7 @@ impl IconButton {
             name: name.into(),
             hint: None,
             on: None,
+            expanded: None,
             blocked: None,
             on_click: None,
         }
@@ -730,6 +813,11 @@ impl IconButton {
     /// A view toggle: shown on (selected fill) or off.
     pub fn toggled(mut self, on: bool) -> Self {
         self.on = Some(on);
+        self
+    }
+
+    pub(super) fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
         self
     }
 
@@ -755,18 +843,28 @@ impl RenderOnce for IconButton {
             .text_color(if on { c.text } else { c.muted })
             .when(on, |s| s.bg(c.selected))
             .role(gpui::Role::Button)
+            .when_some(self.on, |button, on| button.aria_toggled(on.into()))
+            .when_some(self.expanded, super::menu::trigger)
             .aria_label(self.name.clone())
             .child(SharedString::new_static(self.icon));
-        let button = action(button, keyboard, self.blocked, window, cx, |button| {
-            let mut button = button
-                .tooltip(tip(hint))
-                .cursor_pointer()
-                .hover(|s| s.bg(c.hover).text_color(c.text));
-            if let Some(on_click) = self.on_click {
-                button = button.on_click(move |event, window, cx| on_click(event, window, cx));
-            }
-            button
-        });
+        let focused = keyboard.is_focused(window) && window.last_input_was_keyboard();
+        let button = action(
+            button,
+            keyboard,
+            Ring::Border,
+            self.blocked,
+            window,
+            cx,
+            |button| {
+                let mut button = with_hint(button, hint, focused)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c.hover).text_color(c.text));
+                if let Some(on_click) = self.on_click {
+                    button = button.on_click(move |event, window, cx| on_click(event, window, cx));
+                }
+                button
+            },
+        );
         let button = target(button, self.name.clone());
         target(button, element_name(&self.id))
     }

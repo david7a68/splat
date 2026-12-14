@@ -17,13 +17,26 @@ pub(in crate::gui::pages) fn reward(id: ElementId, line: &str, cx: &mut Context<
     let catalog = cx
         .try_global::<kit::markdown::Host>()
         .and_then(|host| loot_editor::catalogue(&host.0));
-    linked_reward(id, line, catalog.as_deref(), cx)
+    linked_reward(id, line, catalog.as_deref(), false, cx)
+}
+
+/// Keep the selected source in view as Lookup changes the ledger layout.
+pub(in crate::gui::pages::encounters) fn ledger_reward(
+    id: ElementId,
+    line: &str,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
+    let catalog = cx
+        .try_global::<kit::markdown::Host>()
+        .and_then(|host| loot_editor::catalogue(&host.0));
+    linked_reward(id, line, catalog.as_deref(), true, cx)
 }
 
 fn linked_reward(
     id: ElementId,
     line: &str,
     catalog: Option<&Catalogue>,
+    ledger: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let item = catalog.and_then(|catalog| catalog.item(line));
@@ -33,6 +46,14 @@ fn linked_reward(
         .and_then(|_| loot_editor::shown(line))
         .unwrap_or(line)
         .to_owned();
+    let label = if ledger
+        && let Some((count, name)) = label.split_once("× ")
+        && count.parse::<u32>().is_ok()
+    {
+        format!("{count} × {name}")
+    } else {
+        label
+    };
     let mut row = kit::h_flex().gap(S).flex_1().min_w_0();
     if let Some(target) = target
         && let Some(index) = kit::markdown::link_index_of(cx)
@@ -41,10 +62,14 @@ fn linked_reward(
         let source = item.map(|item| item.source.clone());
         row = row.child(
             div().flex_1().min_w_0().child(
-                kit::Link::object(id, label.clone(), Some(to.clone()))
+                kit::Link::object(id.clone(), label.clone(), Some(to.clone()))
                     .name(format!("Open {label} in Lookup"))
                     .wrap()
                     .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                        if ledger {
+                            root.pages.encounters.loot_source =
+                                Some((id.clone(), Default::default()));
+                        }
                         root.app.lookup.open_destination(&to);
                     })),
             ),
@@ -66,7 +91,7 @@ impl List {
         catalog: &Catalogue,
         cx: &mut Context<SplatRoot>,
     ) -> Div {
-        linked_reward(self.id(id), line, Some(catalog), cx)
+        linked_reward(self.id(id), line, Some(catalog), false, cx)
     }
 
     fn suggestions(&self, state: &LootState, catalog: &Catalogue) -> (Vec<Suggestion>, usize) {
@@ -101,11 +126,12 @@ impl List {
             }
         }
         let start = if browse {
-            page_start(state.item_page, found.items.len())
+            page_start(state.item_page, found.items.len(), self.page)
         } else {
             0
         };
-        for &at in found.items.iter().skip(start).take(PAGE) {
+        let page = if browse { self.page } else { QUICK_SUGGESTIONS };
+        for &at in found.items.iter().skip(start).take(page) {
             let item = &catalog.sources.items[at];
             rows.push(Suggestion {
                 id: item.link.clone(),
@@ -130,9 +156,15 @@ impl List {
         move |root| {
             let catalog = loot_editor::catalogue(&root.ctx);
             let state = list.state(root);
-            let choice = picked
-                .clone()
-                .or_else(|| enter.then(|| state.highlight.clone()).flatten());
+            let choice = if enter {
+                state.highlight.clone().or_else(|| picked.clone())
+            } else {
+                picked.clone()
+            };
+            if enter && state.mode == Mode::Items && choice.is_none() {
+                state.reason = Some("Choose an item or use Add as text.".to_owned());
+                return;
+            }
             if let Some(line) = &choice
                 && !catalog.is_some_and(|index| {
                     list.suggestions(state, &index)
@@ -154,8 +186,12 @@ impl List {
                 if line.is_empty() {
                     return;
                 }
-                if state.mode == Mode::Items {
-                    line = loot_editor::with_quantity(state.quantity.unwrap_or(1), &line);
+                if let Some(n) = state.quantity.filter(|&n| n > 1) {
+                    if matches!(Loot::parse(&line), Loot::Roll { .. }) {
+                        state.reason = Some("Set Qty to 1 before adding a roll.".to_owned());
+                        return;
+                    }
+                    line = loot_editor::with_quantity(n, &line);
                 }
                 if list.add(lines, state, vec![line], None) {
                     state.clear_item();
@@ -227,10 +263,12 @@ impl List {
     ) -> Div {
         let browse = state.mode == Mode::Items;
         let (rows, total) = catalog.map_or_else(Default::default, |c| self.suggestions(state, c));
+        let first = rows.first().filter(|_| browse).map(|row| row.line.clone());
+        let highlighted = state.highlight.as_ref().or(first.as_ref());
         let list = self.clone();
         let field = kit::TextField::new(self.id("add"), state.add.clone())
             .name(format!("Add loot to {name}"))
-            .placeholder("Find an item or type your own")
+            .placeholder("Find an item or type your own…")
             .on_change(kit::on_edit(cx, move |root, words: &str| {
                 let s = list.state(root);
                 s.add = words.to_owned();
@@ -238,7 +276,10 @@ impl List {
                 s.reason = None;
                 s.item_page = 0;
             }))
-            .on_enter(super::super::editor::on_key(cx, self.submit(None, true)))
+            .on_enter(super::super::editor::on_key(
+                cx,
+                self.submit(first.clone(), true),
+            ))
             .on_escape(super::super::editor::on_key(
                 cx,
                 self.update(|s| {
@@ -262,7 +303,8 @@ impl List {
                 let at = state
                     .highlight
                     .as_ref()
-                    .and_then(|line| lines.iter().position(|l| l == line));
+                    .and_then(|line| lines.iter().position(|l| l == line))
+                    .or(browse.then_some(0));
                 let next = match event.keystroke.key.as_str() {
                     "down" => Some(at.map_or(0, |i| (i + 1).min(lines.len() - 1))),
                     "up" => at.and_then(|i| i.checked_sub(1)),
@@ -279,7 +321,7 @@ impl List {
             input = input.child(self.rarity(state, catalog, cx));
         }
         block = block.child(input);
-        if browse {
+        if browse || state.quantity.is_some() {
             let list = self.clone();
             let mut actions = kit::wrapping_row()
                 .gap(S)
@@ -297,7 +339,7 @@ impl List {
                     })),
                 )
                 .child(
-                    kit::Button::secondary(self.id("manual"), "Add as text")
+                    kit::Button::quiet(self.id("manual"), "Add as text")
                         .blocked(
                             state
                                 .add
@@ -315,7 +357,7 @@ impl List {
                 );
             }
             block = block.child(actions);
-            if rows.is_empty() {
+            if browse && rows.is_empty() {
                 block = block.child(kit::help(
                     "No items match. You can add your own description.",
                 ));
@@ -331,7 +373,7 @@ impl List {
                     if browse { total } else { 0 },
                 ));
             }
-            let selected = state.highlight.as_ref() == Some(&row.line);
+            let selected = highlighted == Some(&row.line);
             let id = ElementId::Name(format!("loot-suggest-{kind}:{}:{}", self.key, row.id).into());
             if browse && let Some(catalog) = catalog {
                 block = block.child(
@@ -350,13 +392,11 @@ impl List {
                                 .child(kit::secondary_text(row.detail).truncate()),
                         )
                         .child(
-                            kit::IconButton::new(
-                                id,
-                                icons::ADD,
-                                format!("Add {} to loot", row.title),
-                            )
-                            .toggled(selected)
-                            .on_click(kit::clicked(cx, self.submit(Some(row.line), false))),
+                            kit::Button::secondary(id, "Add")
+                                .density(Density::Read)
+                                .name(format!("Add {} to loot", row.title))
+                                .selected(selected)
+                                .on_click(kit::clicked(cx, self.submit(Some(row.line), false))),
                         ),
                 );
             } else {
@@ -375,7 +415,7 @@ impl List {
         if browse {
             block = block.child(self.pages(
                 "items",
-                page_start(state.item_page, total),
+                page_start(state.item_page, total, self.page),
                 total,
                 |s, p| {
                     s.item_page = p;

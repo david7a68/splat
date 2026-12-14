@@ -117,6 +117,12 @@ impl RunGroup {
         }
     }
 
+    /// Without a known encounter the DM may choose any group.
+    pub fn blocked_for(&self, encounter: Option<Uuid>) -> Option<&'static str> {
+        (self.encounter.is_some() && encounter.is_some() && self.encounter != encounter)
+            .then_some("This group belongs to a different encounter.")
+    }
+
     /// The group's own reasons it cannot join, such as `No members can join.`: the lines of
     /// `problem` after the ones its member faults wrote. Every view draws the member faults with
     /// their own tone, then these as warnings.

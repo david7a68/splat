@@ -1238,6 +1238,44 @@ impl NoteModel {
         &self.segments
     }
 
+    /// Up and Down cross closed managed data in one step. A click, a selection
+    /// and source mode can still enter the block, as can a move inside it.
+    pub fn past_managed(&self, from: NoteByte, head: NoteByte) -> NoteByte {
+        if self.managed.is_none() || self.is_source() || from == head {
+            return head;
+        }
+        let mut target = owner(&self.segments, head.0);
+        if self.segments[target].kind != BlockKind::Managed
+            || target == owner(&self.segments, from.0)
+        {
+            return head;
+        }
+        let down = head.0 > from.0;
+        loop {
+            let next = if down {
+                target.checked_add(1)
+            } else {
+                target.checked_sub(1)
+            };
+            let Some((i, segment)) = next.and_then(|i| Some((i, self.segments.get(i)?))) else {
+                return from;
+            };
+            target = i;
+            if segment.kind != BlockKind::Managed {
+                let at = if down {
+                    segment.mark.as_ref().map_or(segment.text.start, |m| m.end)
+                } else {
+                    segment.text.end
+                };
+                return if self.window().holds(at) {
+                    self.byte(at)
+                } else {
+                    from
+                };
+            }
+        }
+    }
+
     /// The kind of block the seat is, when it is exactly one segment (an item's from its
     /// words, or with its mark).
     pub fn seat_kind(&self) -> Option<BlockKind> {

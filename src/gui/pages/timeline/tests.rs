@@ -45,7 +45,7 @@ fn session_notes_timeline_steps() {
     // `Processed` on every page.
     shell.update_and_notify(|root| root.app.sessions.simulate_job_finished());
     shell.click_through(&[
-        "Scenes and events",
+        "Plan",
         "Rest",
         "Record long rest",
         "id:plan-add-more-button",
@@ -154,10 +154,10 @@ fn session_notes_timeline_steps() {
         let title = shell.expect_bounds("Title", "the event title");
         assert!(
             selected(&mut shell).as_deref() == Some(event.id.as_str())
-                && link.bottom() <= title.top()
+                && link.top() >= title.bottom()
                 && shell.update(|root, window, _| root.pages.timeline.list.focused(window))
                 && shell.read(|root| root.pages.timeline.form.offset().y) == px(0.0),
-            "one click reads {} with the source above Title and focus in the list",
+            "one click reads {} with the source below Title and focus in the list",
             event.title
         );
     }
@@ -169,7 +169,12 @@ fn session_notes_timeline_steps() {
     );
     assert!(processed(&mut shell), "the rail still says Processed");
     shell.capture("session-notes__21-timeline-filtered__1200x800");
-    shell.click_through(&["All", "More actions for Rest at the mill", "Remove"]);
+    shell.click_through(&["All", "More actions for Rest at the mill", "Delete event"]);
+    assert_eq!(
+        shell.read(|root| root.pages.timeline.list.active(3)),
+        Some(1),
+        "the journey takes the deleted rest’s place"
+    );
     shell.capture("session-notes__22-timeline-removed__1200x800");
     // A change to How long moves the following event to another day without a change
     // of kind. Place after must show that day before the draft is saved.
@@ -189,10 +194,26 @@ fn session_notes_timeline_steps() {
         "Place after follows a change of duration across midnight: {label:?}"
     );
 
+    let tail = format!("id:timeline-row-{}", remaining[2].id);
+    let bottom = shell.expect_unclipped(&tail).bottom();
+    assert!(
+        shell.has_text(|words| words.contains("Day 2")),
+        "the next day has no heading"
+    );
+    shell.type_in("Search the timeline", "Day 2");
+    shell.press("down enter");
+    assert_eq!(
+        selected(&mut shell).as_deref(),
+        Some(remaining[2].id.as_str())
+    );
+    shell.expect_unclipped(&tail);
+    assert!(bottom > px(0.));
+    shell.click("Clear timeline search");
+
     // Choosing a dated session for play does not rewrite its note.
     shell.click_through(&["id:nav-Session", "Edit date"]);
     shell.replace_in("Date", "2020-01-01");
-    shell.click("Save changes");
+    shell.click("Save session");
     let path = crate::gui::pages::sessions::tests::session_file(&mut shell);
     let before = fs::read(&path).unwrap();
     shell.click_through(&["id:nav-Timeline", "Play this one"]);
@@ -303,7 +324,7 @@ fn add_to_keeps_the_live_session() {
             .unwrap();
         assert!(fight.is_in(Some(playing)) && !fight.is_in(Some(other)));
 
-        shell.click_through(&["Back to fight", "Run options", "Pause fight"]);
+        shell.click_through(&["Back to fight", "Fight options", "Pause fight"]);
         if shell.has_target("Close now") {
             shell.click("Close now");
         }
@@ -315,7 +336,11 @@ fn add_to_keeps_the_live_session() {
             shell.update_app(|app| app.sessions.timeline_destination()),
             Some(other)
         );
-        shell.click("Fight event");
+        if shell.has_target("Add Fight") {
+            shell.click("Add Fight");
+        } else {
+            shell.click_through(&["More actions for adding events", "Fight"]);
+        }
         let id = selected(&mut shell).unwrap();
         assert_eq!(
             events(&mut shell)
@@ -333,6 +358,16 @@ fn add_to_keeps_the_live_session() {
             shell.update_app(|app| app.sessions.gv_explicit_play()),
             Some(playing)
         );
+        shell.update_and_notify(|root| {
+            root.app.timeline.edit_event(&id, |event| {
+                event.record_play(Some(playing), 1);
+            });
+        });
+        assert!(shell.shows_text("Started in"));
+        assert!(
+            shell.has_text(|words| words.starts_with("Continued in ") && words.contains("Watch"))
+        );
+        shell.expect_bounds("Open this session", "the first session has its own link");
         shell.click_through(&[ADD_TO, "No session"]);
         assert_eq!(
             shell.update_app(|app| app.sessions.timeline_destination()),
@@ -386,7 +421,7 @@ fn add_to_keeps_the_live_session() {
     shell.update_and_notify(|root| root.app.sessions.refresh());
     assert_eq!(shell.read_app(|app| app.sessions.current()), Some(watch.id));
     assert_eq!(shell.read_app(|app| app.sessions.chosen_session()), None);
-    shell.click_through(&["Back to fight", "Run options", "Pause fight"]);
+    shell.click_through(&["Back to fight", "Fight options", "Pause fight"]);
     if shell.has_target("Close now") {
         shell.click("Close now");
     }
@@ -466,25 +501,30 @@ fn a_copy_disappears_before_its_file_links_are_pressed() {
         let show = "Show file: A & B.md";
         let edit = "Edit in Obsidian: A & B.md";
         shell.expect_bounds(show, "the copy has its own file line");
-        fs::remove_file(&copy).unwrap();
         for link in [edit, show] {
+            fs::remove_file(&copy).unwrap();
             shell.click(link);
             assert!(
                 shell.read(|root| root.opened_files.is_empty())
-                    && shell.shows_text("This file is no longer there.")
+                    && shell.shows_text("A & B.md is gone. Nothing to compare.")
                     && shell.shows_text(&copy.display().to_string()),
                 "{link} must refuse the missing copy by name"
             );
+            shell.expect_no_target(show, "the stale comparison closed immediately");
+            assert!(!shell.has_text(|text| text.contains("Another timeline file exists.")));
             if link == edit {
                 shell.click("Dismiss file warning");
                 assert!(
-                    !shell.shows_text("This file is no longer there."),
+                    !shell.shows_text("A & B.md is gone. Nothing to compare."),
                     "dismissed"
                 );
+                fs::write(&copy, marker).unwrap();
+                shell.update_app(|app| app.timeline.reload());
             }
         }
         shell.capture(&format!("timeline-copy__missing__{width}x{height}"));
         fs::write(&copy, marker).unwrap();
+        shell.update_app(|app| app.timeline.reload());
         shell.click_through(&[edit, show]);
         assert_eq!(
             shell.read(|root| root.opened_files.clone()),
@@ -629,6 +669,10 @@ fn add_name_rule_remove_and_save() {
     shell.capture("timeline__01-empty__1200x800");
     first_day(&mut shell);
     let before = events(&mut shell).len();
+    let day = events(&mut shell)[0].id.clone();
+    shell.right_click(&format!("id:timeline-row-{day}"));
+    shell.click("Copy link · Splat only");
+    assert!(shell.shows_text("Link copied · Splat only"));
     shell.click_through(&["Next Timeline entry", "No session"]);
     shell.click("Record long rest");
     let now = events(&mut shell);
@@ -640,15 +684,21 @@ fn add_name_rule_remove_and_save() {
         "Count for starting HP",
         "an unassigned rest cannot supply HP",
     );
-    assert!(!shell.has_text(|line| line.contains("Everyone starts the next fight at full.")));
+    assert!(
+        !shell
+            .has_text(|line| line.contains("Everyone starts the next fight at full HP in Splat."))
+    );
     assert_eq!(
         selected(&mut shell),
         Some(rest.id.clone()),
         "the new event opens"
     );
     shell.expect_bounds("Undo add Long rest", "its result has its Undo");
+    assert!(shell.has_text(|line| line.contains("Assign a session to apply it to a fight.")));
     // The Title has the keyboard.
     shell.type_text("Rest at the mill");
+    shell.press("enter");
+    assert!(shell.update(|root, window, _| root.pages.timeline.list.focused(window)));
     let title = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.timeline
@@ -659,6 +709,13 @@ fn add_name_rule_remove_and_save() {
         })
     };
     assert_eq!(title(&mut shell).as_deref(), Some("Rest at the mill"));
+    shell.expect_no_target(
+        "Undo add Day 1",
+        "editing the rest cannot revive the Day receipt",
+    );
+    shell.click("1 older result");
+    shell.expect_bounds("Undo add Day 1", "the older day retains its Undo");
+    shell.click("1 older result");
     shell.type_in("Session of this event", "Camp");
     shell.press("enter");
 
@@ -677,20 +734,44 @@ fn add_name_rule_remove_and_save() {
     assert!(restores(&mut shell));
     shell.click("Ignore for starting HP");
     assert!(!restores(&mut shell));
-    // Its result is the list's, in the list's footer; the keyboard is in the open event's
-    // column, a scope of its own: Ctrl+Z there presses no Undo of the list (`kit::undo_key`).
+    let rule = shell.expect_unclipped("Count for starting HP");
+    let undo = shell.expect_unclipped("Undo change to starting HP");
+    assert!(
+        undo.left()
+            > shell
+                .expect_unclipped("Resize timeline details column")
+                .right()
+    );
+    assert!(
+        rule.bottom()
+            < shell
+                .expect_bounds("Notes on this event", "the event notes")
+                .top()
+    );
     shell.press("ctrl-z");
-    assert!(!restores(&mut shell), "no Undo of the other pane");
+    assert!(restores(&mut shell), "Ctrl+Z in the form undoes the ruling");
+    shell.click("Ignore for starting HP");
     shell.capture("session-plan__33-timeline-rest-ruling-off__1200x800");
-    shell.click("Undo change to ruling");
+    shell.click("Undo change to starting HP");
     assert!(restores(&mut shell), "Undo puts the ruling back");
 
     // Remove and its Undo.
     shell.click("More actions for Rest at the mill");
-    shell.click("Remove");
+    shell.click("Delete event");
     assert!(title(&mut shell).is_none(), "the event is gone");
     assert_eq!(selected(&mut shell), None);
-    shell.click("Undo remove Rest at the mill");
+    assert_eq!(
+        shell.read(|root| root.pages.timeline.list.active(1)),
+        Some(0),
+        "deleting the last event leaves the day active"
+    );
+    assert!(shell.update(|root, window, _| root.pages.timeline.list.focused(window)));
+    shell.click("Undo delete Rest at the mill");
+    assert_eq!(
+        selected(&mut shell),
+        Some(rest.id.clone()),
+        "Undo reopens the deleted event"
+    );
     assert_eq!(title(&mut shell).as_deref(), Some("Rest at the mill"));
 
     // The list's keys (`kit::Keys`): Down, Down and Enter open the second row's event, known by
@@ -726,7 +807,7 @@ fn add_name_rule_remove_and_save() {
         "Enter opened row 2"
     );
     shell.press("shift-f10");
-    shell.expect_bounds("Remove", "the row’s menu is open");
+    shell.expect_bounds("Delete event", "the row’s menu is open");
     shell.press("enter");
     let clipboard = shell.clipboard_text();
     assert_eq!(
@@ -734,11 +815,24 @@ fn add_name_rule_remove_and_save() {
         Some(rows[1].1.clone()),
         "Copy link had the keyboard"
     );
-    shell.expect_no_target("Remove", "the choice closed the menu");
+    shell.expect_no_target("Delete event", "the choice closed the menu");
+    assert!(shell.shows_text("Link copied"));
+    shell.update(|root, window, cx| {
+        let list = root.pages.timeline.list.focus_handle(cx, true);
+        window.focus(&list, cx);
+    });
+    shell.press("alt-up");
+    assert_eq!(
+        events(&mut shell)[0].id,
+        rows[1].0,
+        "Alt+Up moves just this event"
+    );
+    shell.click(&format!("Undo move {}", rows[1].2));
+    assert_eq!(events(&mut shell)[1].id, rows[1].0);
     shell.right_click(&format!("id:timeline-row-{}", rows[0].0));
-    shell.expect_bounds("Remove", "a right-click opens the row’s menu");
+    shell.expect_bounds("Delete event", "a right-click opens the row’s menu");
     shell.press("escape");
-    shell.expect_no_target("Remove", "Escape closed it");
+    shell.expect_no_target("Delete event", "Escape closed it");
     let first = rows[0].0.clone();
     let gone = move |shell: &mut Shell| {
         let first = first.clone();
@@ -751,11 +845,15 @@ fn add_name_rule_remove_and_save() {
     shell.press("delete");
     assert!(gone(&mut shell), "Delete removed the active row’s event");
     assert_eq!(
+        shell.read(|root| root.pages.timeline.list.active(1)),
+        Some(0)
+    );
+    assert_eq!(
         selected(&mut shell),
         Some(rows[1].0.clone()),
         "the open event stays open"
     );
-    shell.click(&format!("Undo remove {}", rows[0].2));
+    shell.click(&format!("Undo delete {}", rows[0].2));
     assert!(!gone(&mut shell), "its Undo puts it back");
 
     // A filter: the header says how many show.
@@ -824,11 +922,7 @@ fn add_name_rule_remove_and_save() {
     // kept for the next start, and Home on its splitter gives the natural width back.
     let splitter = "Resize timeline details column";
     let kept = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.remembered
-                .as_ref()
-                .and_then(|state| state.column_widths.get("timeline_detail_panel").copied())
-        })
+        shell.read(|root| root.app.ui_store.saved_width("timeline_detail_panel"))
     };
     let edge = shell.expect_bounds(splitter, "the open event’s splitter");
     let natural = edge.center().x;
@@ -879,6 +973,8 @@ fn recording_a_rest_leaves_room_to_read_its_session() {
         |shell| {
             shell.expect_unclipped("Record long rest");
             shell.expect_unclipped("Count for starting HP");
+            let rest_id = selected(shell).expect("the recorded rest is open");
+            shell.expect_unclipped(&format!("id:timeline-row-{rest_id}"));
             let title = shell.expect_unclipped("Title");
             let rows = shell.whole_rows("timeline-row-t-");
             assert!(rows > 0);
@@ -889,6 +985,57 @@ fn recording_a_rest_leaves_room_to_read_its_session() {
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
     assert!(views.narrow.0 < views.desktop.0);
     assert!(views.full_4k.0 >= views.tall.0 && views.full_4k.1 >= views.tall.1);
+}
+
+/// Wide rows can show a preview without changing their height. A long note takes the
+/// extra height of the detail pane, while the empty editor still starts at three lines.
+#[test]
+fn timeline_note_room() {
+    let views = crate::gui::harness::layout(
+        "timeline-note-room",
+        Seed::Campaign,
+        |shell| {
+            shell.click("Timeline");
+            first_day(shell);
+            shell.click("Record long rest");
+            shell.update_and_notify(|root| {
+                let app = &mut root.app;
+                let id = app.timeline_page.selected.clone().unwrap();
+                app.timeline.edit_event(&id, |event| {
+                    event.notes = "A watch by the well.\n".repeat(100);
+                });
+            });
+        },
+        |shell| {
+            let id = selected(shell).unwrap();
+            let row = format!("id:timeline-row-{id}");
+            let width = shell.expect_unclipped(&row).size.width;
+            assert!(
+                !shell.read(|root| root.pages.timeline.list.scroll().is_scrollable()),
+                "the two events fit without a scrollbar"
+            );
+            let form = shell.expect_bounds("Notes on this event", "the note editor");
+            shell.expect_unclipped("Close details");
+            let rows = shell.whole_rows("timeline-row-t-");
+            let ledger = shell.expect_unclipped(&row);
+            let preview = shell.texts().iter().any(|(words, bounds)| {
+                words == "A watch by the well." && ledger.contains(&bounds.center())
+            });
+            shell.click("Close details");
+            let full = shell.expect_unclipped(&row).size.width;
+            (form.size.height, width, full, rows, preview)
+        },
+    );
+    assert!(
+        views.desktop.0 > views.compact.0 && views.full_4k.0 > views.desktop.0,
+        "a taller detail shows more lines: {views:?}"
+    );
+    assert!(views.narrow.0 > views.minimum.0 && views.full_4k.0 == views.tall.0);
+    assert!(views.desktop.1 > views.compact.1 && views.desktop.1 == views.desktop.2);
+    assert!(
+        views.desktop.4 && views.full_4k.4 && views.desktop.3 > 0,
+        "the wide rows show the preview: {views:?}"
+    );
 }
 
 /// The open event at the smallest window: two columns still fit beside the rail.
@@ -904,7 +1051,7 @@ fn an_open_event_at_the_smallest_window() {
         .read(|root| root.app.timeline_page.selected.clone())
         .expect("the new event is open");
     shell.right_click(&format!("id:timeline-row-{open}"));
-    shell.expect_bounds("Remove", "the row’s menu is open");
+    shell.expect_bounds("Delete event", "the row’s menu is open");
     shell.capture("timeline__row-menu__960x640");
     shell.press("escape");
 
@@ -919,6 +1066,19 @@ fn an_open_event_at_the_smallest_window() {
     shell.click(&format!("id:timeline-row-{}", day.id));
     shell.type_in("Notes on this event", "Dawn");
     shell.click(&format!("id:timeline-row-{open}"));
+    shell.press("alt-left");
+    assert_eq!(
+        selected(&mut shell).as_deref(),
+        Some(day.id.as_str()),
+        "Back opens the previous event"
+    );
+    shell.press("alt-right");
+    assert_eq!(
+        selected(&mut shell).as_deref(),
+        Some(open.as_str()),
+        "Forward restores the rest"
+    );
+    shell.scroll_into_view("First morning");
     shell.expect_bounds("First morning", "the event link shows its label");
     shell.capture("timeline__event-link__960x640");
     shell.click("First morning");
@@ -938,6 +1098,8 @@ fn an_open_event_at_the_smallest_window() {
         shell.press("enter");
         shell.expect_bounds(&format!("Undo add “{name}”"), "the new note has Undo");
     }
+    shell.click("Earlier additions (1)");
+    shell.expect_bounds("Undo add “Brook Mill”", "the latest Undo stays");
     let notes = shell.expect_bounds(field, "both results leave room to type");
     assert_eq!(notes.size.height, height);
     assert!(
@@ -953,6 +1115,9 @@ fn an_open_event_at_the_smallest_window() {
     shell.expect_no_target("Undo add “Ash Tower”", "the result belongs to the day");
     shell.replace_in(field, "Rested");
     shell.click(&format!("id:timeline-row-{}", day.id));
+    if !shell.has_target("Undo add “Ash Tower”") {
+        shell.click("Earlier additions (1)");
+    }
     shell.click("Undo add “Ash Tower”");
     let now = events(&mut shell);
     assert_eq!(
@@ -1030,8 +1195,8 @@ fn an_open_event_at_the_smallest_window() {
     shell.expect_no_target("Undo add “Elm Hill”", "the unsafe Undo ended");
 }
 
-/// F9: a journey's encounter checks on Timeline: `Roll for encounters` from its menu, a table,
-/// How long on Enter, a roll and its result with Undo, and `Clear`.
+/// Choose a travel table on Timeline, commit How long with Enter, then roll,
+/// undo a result and clear it. The plan sees the same table and results.
 #[test]
 fn a_journeys_checks() {
     let mut shell = Shell::new("timeline-checks", Seed::Campaign);
@@ -1127,15 +1292,16 @@ fn a_journeys_checks() {
     shell.update_and_notify(|root| root.app.timeline_page.select(Some(journey.clone())));
     let source = shell.expect_bounds("Open this session", "the journey has a session");
     let title = shell.expect_bounds("Title", "the event title");
-    let notes = shell.expect_bounds("Notes on this event", "the journey’s notes");
+    let notes = shell.expect_unclipped("Notes on this event");
     let length = shell.expect_bounds("How long", "the journey’s duration");
     assert!(
-        source.bottom() <= title.top()
-            && notes.bottom() <= length.top()
-            && notes.bottom() <= shell.size().height,
-        "open the session from the header and read notes before timing and checks"
+        length.top() >= title.bottom()
+            && source.top() >= length.bottom()
+            && source.bottom() <= notes.top(),
+        "timing comes first and the link to the session stays above Notes"
     );
-    shell.expect_bounds("Cinder Wolf", "the link from the plan is drawn on Timeline");
+    shell.scroll_into_view("Cinder Wolf");
+    shell.expect_unclipped("Cinder Wolf");
     shell.capture("timeline__event-link__1200x800");
     // Undo the plan's link from Timeline, even after autosave.
     shell.click("Notes on this event");
@@ -1144,19 +1310,40 @@ fn a_journeys_checks() {
     shell.press("ctrl-shift-z");
     assert_eq!(event(&mut shell).notes, "See [[Cinder Wolf]]");
     check_notes(&mut shell, "y");
-    shell.click("More actions for Travel");
-    shell.click("Roll for encounters");
-    shell.expect_bounds("Undo checks", "its result has its Undo");
-    // Several tables: the DM chooses one.
-    if event(&mut shell).checks_table.as_deref() == Some("") {
-        shell.click(&format!("id:timeline-checks-{journey}-table-button"));
-        shell.click("On the road");
-    }
+    let table = format!("id:timeline-checks-{journey}-table-button");
+    shell.scroll_into_view(&table);
+    assert_eq!(
+        shell.expect_unclipped("No checks"),
+        shell.expect_unclipped(&table)
+    );
+    shell.click_through(&[&table, "On the road"]);
+    shell.expect_bounds("Undo change to table", "the table choice has Undo");
     assert_eq!(event(&mut shell).checks_table.as_deref(), Some("road"));
-    // How long has the keyboard; the journey takes it on Enter.
-    shell.type_text("1 day");
+    // A journey waits for Enter or blur to change the checks schedule.
+    shell.type_in("How long", "1 day");
+    assert!(shell.shows_text("Unsaved") && event(&mut shell).duration.is_empty());
     shell.press("enter");
     assert_eq!(event(&mut shell).duration, "1 day");
+    let manual = "Enter a roll for Day 1";
+    for invalid in ["bad", "25"] {
+        shell.type_in(manual, invalid);
+        shell.press("enter");
+        assert_eq!(
+            shell.read_app(|app| app.timeline_page.checks.typed(0).to_owned()),
+            invalid
+        );
+        assert!(shell.read_app(|app| app.timeline_page.checks.problem().is_some()));
+        shell.type_text("6");
+        assert_eq!(
+            shell.read_app(|app| app.timeline_page.checks.typed(0).to_owned()),
+            "6"
+        );
+        assert!(shell.read_app(|app| app.timeline_page.checks.problem().is_none()));
+        shell.press("enter");
+        assert_eq!(event(&mut shell).checks.len(), 1);
+        assert!(shell.read_app(|app| app.timeline_page.checks.typed(0).is_empty()));
+        shell.click("Undo roll 1 travel check");
+    }
     shell.click(&format!("id:timeline-checks-{journey}-roll-0"));
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
     assert!(shell.has_target("Undo roll 1 travel check"));
@@ -1172,7 +1359,7 @@ fn a_journeys_checks() {
         event(&mut shell).checks.is_empty(),
         "Clear takes the result"
     );
-    // Turning checks off hides the table. Its Undo still belongs to this
+    // Turning checks off hides the roll rows. Its Undo still belongs to this
     // event, including on the journey's other page.
     shell.click(&format!("id:timeline-checks-{journey}-table-button"));
     shell.click("No checks");
@@ -1185,7 +1372,7 @@ fn a_journeys_checks() {
     assert_eq!(shell.page(), crate::Page::Sessions);
     assert_eq!(shell.read_app(|app| app.sessions.selected()), Some(own));
 
-    shell.click(&format!("id:plan-event-open-{journey}"));
+    shell.click(&format!("id:plan-event-{journey}"));
     shell.click("Undo remove encounter checks");
     assert_eq!(event(&mut shell).checks_table.as_deref(), Some("road"));
     shell.expect_bounds("Enter a roll for Day 1", "the table is back");
@@ -1198,35 +1385,80 @@ fn a_journeys_checks() {
     assert_eq!(event(&mut shell).notes, "[[Ash Tower");
 }
 
-/// The Add strip keeps Fight and Long rest on its line; when the line has no room for every
-/// kind, the rarer ones share `More Add actions`.
+/// The Add strip keeps Day and Long rest on its line; when the line has no room for every
+/// kind, the rarer ones share `More actions for adding events`.
 #[test]
 fn the_add_strip_shares_more_when_short() {
     let mut wide = Shell::new("timeline-add-strip", Seed::Campaign);
     wide.click("Timeline");
     assert!(wide.bounds("Add Day").is_some(), "every kind fits at 1200");
-    assert!(wide.bounds("More Add actions").is_none());
+    assert!(wide.bounds("More actions for adding events").is_none());
+    first_day(&mut wide);
+    wide.expect_no_target("Show one session", "nothing to filter by");
+    wide.expect_no_target("Session of this event", "no empty picker");
+    wide.click("Close details");
+    wide.click("Days");
+    wide.type_in("Search the timeline", "Day");
+    wide.click("Add Day");
+    assert_eq!(wide.read_app(|app| app.timeline_page.search.clone()), "Day");
+    wide.expect_no_target("Restore filters", "the day matches");
+    wide.click("Add Travel");
+    wide.click("Restore filters");
+    assert!(wide.read_app(|app| app.timeline_page.search == "Day"
+        && app.timeline_page.filter == crate::timeline::page::Filter::Days));
+    wide.click("Close details");
+    assert_eq!(selected(&mut wide), None);
+    // At 1200 with Lookup open the strip needs More, but still has room
+    // for Travel beside the two actions that always stay on the line.
+    wide.press("ctrl-k");
+    assert!(wide.lookup_open());
+    let more = wide.expect_unclipped("More actions for adding events");
+    for action in ["Add Day", "Record long rest", "Add Travel"] {
+        let button = wide.expect_unclipped(action);
+        assert_eq!(
+            button.center().y,
+            more.center().y,
+            "{action} stays on the line"
+        );
+        assert!(button.right() <= more.left());
+    }
+    wide.expect_no_target("Add Major event", "the last action goes to More");
+    wide.click("More actions for adding events");
+    wide.expect_unclipped("Major event");
+    wide.press("escape");
     let mut shell = Shell::small("timeline-add-strip", Seed::Campaign);
     shell.click("Timeline");
+    shell.expect_unclipped("Record short rest");
+    shell.expect_unclipped("Record long rest");
+    shell.expect_unclipped("New session");
+    assert!(shell.shows_text("No sessions yet"));
+    shell.expect_no_target("Show one session", "nothing to filter by");
+    shell.click("New session");
+    shell.type_text("Opening night");
+    shell.click_through(&["Create session", "id:nav-Timeline"]);
     shell.press("ctrl-k");
     assert!(shell.lookup_open(), "Lookup beside the page");
-    for kept in ["Add Fight event", "Record long rest"] {
+    for kept in ["Add Day", "Record long rest"] {
         shell.expect_bounds(kept, &format!("{kept} stays on the line"));
     }
-    shell.expect_no_target("Add Day", "Day goes to More");
-    shell.click("More Add actions");
+    shell.expect_no_target("Add Fight", "a manual fight goes to More");
+    shell.click("More actions for adding events");
     shell.capture("timeline-add-strip__01-more-add-actions__960x640");
-    let menu = shell.expect_unclipped("Day");
+    let menu = shell.expect_unclipped("Fight");
     let lookup = shell.expect_bounds("Resize Lookup column", "Lookup beside the menu");
     let before = events(&mut shell).len();
-    shell.click("Day");
+    shell.click("Fight");
     let now = events(&mut shell);
     assert_eq!(now.len(), before + 1);
-    assert_eq!(now.last().unwrap().kind, Kind::Day, "More adds its kind");
+    assert_eq!(
+        now.last().unwrap().kind,
+        Kind::Encounter,
+        "More adds its kind"
+    );
     let destination = shell.expect_unclipped("Next Timeline entry");
     let add = shell.expect_unclipped("Record long rest");
     assert_eq!(destination.center().y, add.center().y, "one Add line");
-    shell.capture("timeline-add-strip__02-day-beside-lookup__960x640");
+    shell.capture("timeline-add-strip__02-fight-beside-lookup__960x640");
     let back = shell.expect_unclipped("All events");
     let rail = shell.expect_bounds("Resize navigation column", "the rail beside the form");
     assert!(
@@ -1248,7 +1480,10 @@ fn a_rolled_checks_result_comes_into_view() {
     first_day(&mut shell);
     shell.click("Add Travel");
     let journey = events(&mut shell).last().unwrap().id.clone();
-    shell.click_through(&["More actions for Travel", "Roll for encounters"]);
+    shell.click_through(&[
+        &format!("id:timeline-checks-{journey}-table-button"),
+        "On the road",
+    ]);
     let table = shell.read_app(|app| {
         app.timeline
             .events()
@@ -1256,11 +1491,8 @@ fn a_rolled_checks_result_comes_into_view() {
             .find(|e| e.id == journey)
             .and_then(|e| e.checks_table.clone())
     });
-    if table.as_deref() == Some("") {
-        shell.click(&format!("id:timeline-checks-{journey}-table-button"));
-        shell.click("On the road");
-    }
-    shell.type_text("6 days");
+    assert_eq!(table.as_deref(), Some("road"));
+    shell.type_in("How long", "6 days");
     shell.press("enter");
     // The last day's roll, made as its Roll makes it, while its line is below the form's room.
     let last = 5 * 24;
@@ -1297,23 +1529,43 @@ fn a_rolled_checks_result_comes_into_view() {
         "the checks table",
     );
     assert!(
-        table.top() >= shell.expect_bounds("Title", "the fixed title").bottom()
+        table.top()
+            >= shell
+                .expect_bounds("Close details", "the fixed header")
+                .bottom()
             && table.bottom() <= window.height,
         "the menu brings the table into view"
     );
 }
 
-/// Review of #817: in a window so short that the title line would leave the form no room, the
-/// title line scrolls with the form; with room, it stays above it.
+/// Add extra fields, like the ones a DM can add in Markdown, so the form needs to scroll.
+fn long_form(shell: &mut Shell) {
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        let id = app.timeline_page.selected.clone().unwrap();
+        app.timeline.edit_event(&id, |event| {
+            for day in 1..=20 {
+                event.extra.insert(
+                    serde_yaml_ng::Value::String(format!("Watch {day}")),
+                    serde_yaml_ng::Value::String("The road was quiet.".to_owned()),
+                );
+            }
+        });
+    });
+}
+
+/// The Title field scrolls with the form. The header stays above it while there is room.
 #[test]
 fn the_title_line_scrolls_with_the_form_when_room_is_short() {
-    for (height, scrolls) in [(800.0, false), (270.0, true)] {
+    for height in [800.0, 270.0] {
         let mut shell = Shell::sized("timeline-short", Seed::Campaign, 1200.0, height);
         shell.click("Timeline");
         first_day(&mut shell);
         shell.click("Record long rest");
+        long_form(&mut shell);
         let title = |shell: &mut Shell| shell.expect_bounds("Title", "the Title field").top();
         let before = title(&mut shell);
+        let header = shell.expect_bounds("Close details", "the form header");
         shell.update_and_notify(|root| {
             root.pages
                 .timeline
@@ -1321,12 +1573,13 @@ fn the_title_line_scrolls_with_the_form_when_room_is_short() {
                 .set_offset(gpui::point(px(0.0), px(-40.0)))
         });
         let after = title(&mut shell);
-        assert_eq!(
+        assert!(
             after < before,
-            scrolls,
             "at {height}: the Title moved from {before:?} to {after:?}"
         );
-        if scrolls {
+        if height == 800.0 {
+            assert_eq!(shell.expect_unclipped("Close details"), header);
+        } else {
             shell.capture("timeline-short__01-title-line-scrolls__1200x270");
         }
     }
@@ -1390,6 +1643,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     };
     let form = |shell: &mut Shell| shell.read(|root| root.pages.timeline.form.offset().y);
     open(&mut shell, 57);
+    long_form(&mut shell);
     shell.update_and_notify(|root| {
         root.pages
             .timeline
@@ -1397,6 +1651,12 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
             .set_offset(gpui::point(px(0.0), px(-40.0)))
     });
     assert!(form(&mut shell) < px(0.0), "the form scrolled");
+    let scrolled = form(&mut shell);
+    shell.click_through(&["id:nav-Session", "id:nav-Timeline"]);
+    assert_eq!(form(&mut shell), scrolled, "the same event keeps its place");
+    shell.click("Title");
+    shell.press("escape");
+    assert_eq!(selected(&mut shell), None, "Escape closes the form");
     open(&mut shell, 56);
     open(&mut shell, 57);
     assert_eq!(
@@ -1449,6 +1709,20 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         Some(kind),
         "focus on the search moves nothing on the page"
     );
+    shell.type_text("Stop 1");
+    shell.expect_unclipped("Clear timeline search");
+    assert_eq!(
+        shell
+            .expect_unclipped("Search the timeline")
+            .dilate(HAIRLINE_WIDTH),
+        field
+    );
+    shell.press("escape");
+    assert!(shell.read_app(|app| app.timeline_page.search.is_empty()));
+    assert_eq!(shell.bounds("Kind of event"), Some(kind));
+    shell.type_text("Stop 1");
+    shell.click("Clear timeline search");
+    assert!(shell.read_app(|app| app.timeline_page.search.is_empty()));
     shell.type_text("Stop 1");
     assert_eq!(
         shell.read_app(|app| app.timeline_page.search.clone()),
@@ -1534,7 +1808,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         "Undo move Stop 57",
         "the newer move of another event ends the older move's Undo",
     );
-    shell.click("Undo move Stop 12");
+    shell.click_through(&["1 older result", "Undo move Stop 12"]);
     assert_eq!(story(&mut shell), moved, "only the newer move goes back");
     // Escape gives the keyboard back to the trigger: Enter opens it again.
     shell.click("Place this event after");
@@ -1572,100 +1846,107 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         let after = count();
         std::array::from_fn::<usize, 7, _>(|at| after[at] - before[at])
     };
-    // A journey with one fight played in it, and a recorded fight of the session being played.
-    shell.click("Session");
-    shell.type_in("New session", "Scale Night");
-    shell.click_through(&["Create session", "Timeline"]);
-    let (road, in_road, recorded) = shell.update(|root, _, _| {
-        let session = root.app.sessions.current();
-        assert!(session.is_some(), "a session is being played");
-        let book = &mut root.app.timeline;
-        let road = book.add(Kind::Travel, None);
-        let in_road = book.add(Kind::Encounter, None);
-        let recorded = book.add(Kind::Encounter, session);
-        for event in book.events_mut() {
-            if event.id == road {
-                event.title = "Road".to_owned();
-            } else if event.id == in_road {
-                event.within = Some(crate::timeline::Within {
-                    journey: road.clone(),
-                    at: 0,
+    // Start both scales with the same form, scroll and picker state. A picker
+    // opened from a scrolled form can need an extra layout to place its rows.
+    let measure =
+        |size| {
+            let (mut shell, ids) = long_timeline("timeline-long", window);
+            shell.click(&format!("id:timeline-row-{}", ids[57]));
+            long_form(&mut shell);
+            // A journey with one fight played in it, and a recorded fight of the session being played.
+            shell.click("Session");
+            shell.type_in("New session", "Scale Night");
+            shell.click_through(&["Create session", "Timeline"]);
+            let (road, in_road, recorded) = shell.update(|root, _, _| {
+                let session = root.app.sessions.current();
+                assert!(session.is_some(), "a session is being played");
+                let book = &mut root.app.timeline;
+                let road = book.add(Kind::Travel, None);
+                let in_road = book.add(Kind::Encounter, None);
+                let recorded = book.add(Kind::Encounter, session);
+                for event in book.events_mut() {
+                    if event.id == road {
+                        event.title = "Road".to_owned();
+                    } else if event.id == in_road {
+                        event.within = Some(crate::timeline::Within {
+                            journey: road.clone(),
+                            at: 0,
+                        });
+                    } else if event.id == recorded {
+                        event.run = Some(uuid::Uuid::from_u128(1184));
+                    }
+                }
+                book.touch();
+                (road, in_road, recorded)
+            });
+            let open = |shell: &mut Shell, id: &str, title: bool| {
+                let id = id.to_owned();
+                shell.update_and_notify(move |root| {
+                    root.app.timeline_page.select(Some(id));
+                    root.app.timeline_page.focus_title = title;
                 });
-            } else if event.id == recorded {
-                event.run = Some(uuid::Uuid::from_u128(1184));
-            }
-        }
-        book.touch();
-        (road, in_road, recorded)
-    });
-    let open = |shell: &mut Shell, id: &str, title: bool| {
-        let id = id.to_owned();
-        shell.update_and_notify(move |root| {
-            root.app.timeline_page.select(Some(id));
-            root.app.timeline_page.focus_title = title;
-        });
-    };
-    let mut costs = Vec::new();
-    for size in [5_000, 10_000] {
-        // One batch of events, then one touch: `add` touches for each event.
-        shell.update(move |root, _, cx| {
-            let book = &mut root.app.timeline;
-            let from = book.events().len();
-            book.events_mut().extend(
-                (from..size).map(|at| {
+            };
+            // One batch of events, then one touch: `add` touches for each event.
+            shell.update(move |root, _, cx| {
+                let book = &mut root.app.timeline;
+                let from = book.events().len();
+                book.events_mut().extend((from..size).map(|at| {
                     crate::timeline::Event::new(format!("t-scale{at}"), Kind::Event, None)
-                }),
+                }));
+                book.touch();
+                // The list's search starts empty: its own step below sets one.
+                root.app.timeline_page.search.clear();
+                cx.notify();
+            });
+            open(&mut shell, &ids[57], false);
+            shell.click("Notes on this event");
+            let typed = cost(&mut shell, &|shell| shell.type_text("s"));
+            let opened = cost(&mut shell, &|shell| shell.click("Place this event after"));
+            let redraw = cost(&mut shell, &|shell| shell.update(|_, _, cx| cx.notify()));
+            let key = cost(&mut shell, &|shell| shell.press("down"));
+            let search = cost(&mut shell, &|shell| shell.type_text("s"));
+            shell.press("escape");
+            // The list's search in force: the next letter in the notes re-tests the one event.
+            shell.update_and_notify(|root| root.app.timeline_page.search = "stop".to_owned());
+            shell.click("Notes on this event");
+            let searching = cost(&mut shell, &|shell| shell.type_text("s"));
+            let quiet = cost(&mut shell, &|shell| {
+                shell.frame_cost(2);
+            });
+            // A search that holds every added event (their kind's word).
+            shell.update_and_notify(|root| root.app.timeline_page.search = "event".to_owned());
+            shell.click("Notes on this event");
+            let broad = cost(&mut shell, &|shell| shell.type_text("s"));
+            shell.update_and_notify(|root| root.app.timeline_page.search.clear());
+            // A letter in the journey's title.
+            open(&mut shell, &road, true);
+            let journey = cost(&mut shell, &|shell| shell.type_text("s"));
+            let (title, day) = shell.update_app(|app| {
+                let _ = app.timeline_page.view(&app.timeline);
+                let book = &app.timeline;
+                let title = book.events()[book.position(&road).expect("the journey")]
+                    .title
+                    .clone();
+                let day = app.timeline_page.road(&in_road).map(str::to_owned);
+                (title, day)
+            });
+            assert_eq!(
+                day,
+                Some(format!("Day 1 · {title}")),
+                "the fight's road day names the journey's new title"
             );
-            book.touch();
-            // The list's search starts empty: its own step below sets one.
-            root.app.timeline_page.search.clear();
-            cx.notify();
-        });
-        open(&mut shell, &ids[57], false);
-        shell.click("Notes on this event");
-        let typed = cost(&mut shell, &|shell| shell.type_text("s"));
-        let opened = cost(&mut shell, &|shell| shell.click("Place this event after"));
-        let redraw = cost(&mut shell, &|shell| shell.update(|_, _, cx| cx.notify()));
-        let key = cost(&mut shell, &|shell| shell.press("down"));
-        let search = cost(&mut shell, &|shell| shell.type_text("s"));
-        shell.press("escape");
-        // The list's search in force: the next letter in the notes re-tests the one event.
-        shell.update_and_notify(|root| root.app.timeline_page.search = "stop".to_owned());
-        shell.click("Notes on this event");
-        let searching = cost(&mut shell, &|shell| shell.type_text("s"));
-        let quiet = cost(&mut shell, &|shell| {
-            shell.frame_cost(2);
-        });
-        // A search that holds every added event (their kind's word).
-        shell.update_and_notify(|root| root.app.timeline_page.search = "event".to_owned());
-        shell.click("Notes on this event");
-        let broad = cost(&mut shell, &|shell| shell.type_text("s"));
-        shell.update_and_notify(|root| root.app.timeline_page.search.clear());
-        // A letter in the journey's title.
-        open(&mut shell, &road, true);
-        let journey = cost(&mut shell, &|shell| shell.type_text("s"));
-        let (title, day) = shell.update_app(|app| {
-            let _ = app.timeline_page.view(&app.timeline);
-            let book = &app.timeline;
-            let title = book.events()[book.position(&road).expect("the journey")]
-                .title
-                .clone();
-            let day = app.timeline_page.road(&in_road).map(str::to_owned);
-            (title, day)
-        });
-        assert_eq!(
-            day,
-            Some(format!("Day 1 of {title}")),
-            "the fight's road day names the journey's new title"
-        );
-        // A letter in the recorded fight's notes.
-        open(&mut shell, &recorded, false);
-        shell.click("Notes on this event");
-        let fight = cost(&mut shell, &|shell| shell.type_text("s"));
-        costs.push([
-            typed, opened, redraw, key, search, searching, quiet, broad, journey, fight,
-        ]);
-    }
+            // A letter in the recorded fight's notes.
+            open(&mut shell, &recorded, false);
+            shell.click("Notes on this event");
+            let fight = cost(&mut shell, &|shell| shell.type_text("s"));
+            let measured = [
+                typed, opened, redraw, key, search, searching, quiet, broad, journey, fight,
+            ];
+            (measured, shell)
+        };
+    let smaller = measure(5_000).0;
+    let (larger, mut shell) = measure(10_000);
+    let costs = [smaller, larger];
     let [
         typed,
         opened,
@@ -1760,6 +2041,8 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     );
     // Each picker open, at the smallest window: its layer stays clear of the window's edge.
     let (mut shell, ids) = long_timeline("timeline-pickers", size(px(960.0), px(1080.0)));
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Night");
+    shell.click("Timeline");
     shell.click(&format!("id:timeline-row-{}", ids[57]));
     for (name, capture) in [
         ("Place this event after", "01-place-after"),
@@ -1820,6 +2103,12 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
             window.focus(&list, cx);
         });
         shell.press("down");
+        assert!(
+            shell
+                .read(|root| root.pages.timeline.list.active(count))
+                .is_some_and(|active| active > count - 40),
+            "the first move starts in the visible part of the long timeline"
+        );
         crate::gui::kit::key_list::take_visits();
         shell.press("down pagedown end up home");
         let keys = crate::gui::kit::key_list::take_visits();
@@ -1882,7 +2171,7 @@ fn narrow_back_keeps_the_list_and_a_short_form_reaches_its_kind() {
     for height in (260..=420).step_by(8) {
         let window = size(px(600.0), px(height as f32));
         let (mut shell, _) = long_timeline("timeline-narrow-short", window);
-        shell.click_through(&["More Add actions", "Major event"]);
+        shell.click_through(&["More actions for adding events", "Major event"]);
         let footer = shell
             .bounds("Undo add Major event")
             .unwrap_or_else(|| panic!("{window:?}: the footer holds the Add result"))

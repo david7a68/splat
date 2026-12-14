@@ -526,7 +526,7 @@ fn inside_journey(
 }
 
 /// Round 27 FE10: each fight played at a journey's check, by its ID, with its day on the road in
-/// the plan row's words (`Day 2 of Travel`), while its journey is before it and covers the check.
+/// the plan row's words (`Day 2 · Travel`), while its journey is before it and covers the check.
 /// One walk, with each journey found by a look-up.
 pub fn road_days(events: &[Event]) -> std::collections::HashMap<String, String> {
     let starts = clock(events);
@@ -572,7 +572,7 @@ pub fn road_day(
     let minute = starts[journey]
         .unwrap_or(0)
         .saturating_add(within.at.saturating_mul(HOUR));
-    Some(format!("Day {} of {}", minute / DAY + 1, road.label(0)))
+    Some(format!("Day {} · {}", minute / DAY + 1, road.label(0)))
 }
 
 /// The clock after every event, for the page to say where the story is now.

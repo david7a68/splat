@@ -85,6 +85,7 @@ impl<F> Arranging<F> {
 /// its tile as it was when the drag began.
 pub struct Dragging {
     held: Held<TileKey>,
+    revision: crate::design::memo::Revision,
     /// Where the pointer would put it now.
     to: Place,
     grip: Grip,
@@ -114,6 +115,24 @@ impl Dragging {
     /// Where the pointer would put it now.
     pub fn to(&self) -> Place {
         self.to
+    }
+
+    /// Swap only the unambiguous destination shown during a move. A changed grid
+    /// can invalidate the other tile even when the source stayed the same.
+    pub fn swap_with(&self, grid: &super::Grid, screen: &DmScreen) -> Option<super::TileId> {
+        if self.revision != screen.revision()
+            || !matches!(self.grip, Grip::Body { .. })
+            || grid.id != *self.key().grid()
+        {
+            return None;
+        }
+        let mut others = grid
+            .tiles()
+            .iter()
+            .filter(|t| t.id != *self.key().tile() && t.place.overlaps(self.to));
+        let other = others.next()?;
+        (others.next().is_none() && self.held.was().fits(other.place) && other.fits(self.from()))
+            .then(|| other.id.clone())
     }
 
     fn over(&mut self, cell: Cell, screen: &DmScreen) {
@@ -387,6 +406,7 @@ impl<F: ScreenForm> Mode<F> {
                 };
                 arranging.drag = Some(Box::new(Dragging {
                     held: *held,
+                    revision: screen.revision(),
                     to: from,
                     grip,
                     gauge,

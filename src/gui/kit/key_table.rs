@@ -435,14 +435,14 @@ pub fn panel(sections: &[Section]) -> gpui::Div {
         .children(sections.iter().map(|section| {
             super::v_flex()
                 .gap(px(2.0))
-                .child(super::text(Type::Small, c.muted, section.heading))
+                .child(super::text(Type::Heading, c.text, section.heading))
                 .children(section.lines().map(|(keys, words)| {
                     super::flex_row()
                         .items_start()
                         .gap(XS)
                         .child(div().w(px(136.0)).flex_none().child(super::text(
-                            Type::Heading,
-                            c.text,
+                            Type::Body,
+                            c.muted,
                             keys.to_owned(),
                         )))
                         .child(div().flex_1().min_w_0().child(super::text(

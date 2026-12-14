@@ -78,6 +78,9 @@ pub(super) struct RulesDraft {
     inspiration: Field<Option<Uuid>>,
     in_play: BTreeMap<Uuid, Field<bool>>,
     weigh_for: Field<Option<crate::difficulty::Stated>>,
+    /// The pair hidden by the checkbox, until Save or Discard replaces this draft.
+    #[serde(default)]
+    pub(super) previous_party: Option<crate::difficulty::Stated>,
 }
 
 impl RulesDraft {
@@ -112,6 +115,11 @@ impl RulesDraft {
         file: &Rules,
         stated: Option<crate::difficulty::Stated>,
     ) {
+        self.previous_party = if stated.is_none() {
+            *self.weigh_for.shown(&file.weigh_for)
+        } else {
+            None
+        };
         self.weigh_for.set(&file.weigh_for, stated);
     }
     pub(super) fn set_in_play(&mut self, file: &Rules, id: Uuid, on: bool) {
@@ -237,8 +245,12 @@ impl super::Encounters {
             }
             self.settings = restored;
         }
-        let edited = self.settings_unsaved() || self.edited_folder().is_some();
-        drafts.keep(KEY, edited.then_some(&self.settings));
+        // Unchecking the fallback hides the pair. It can be the only work
+        // to recover even when the rules once again match the campaign.
+        let keep = self.settings_unsaved()
+            || self.settings.rules.previous_party.is_some()
+            || self.edited_folder().is_some();
+        drafts.keep(KEY, keep.then_some(&self.settings));
     }
 }
 
@@ -322,6 +334,18 @@ mod tests {
             .set(&file_folder, file_folder.clone());
         reopened.recover_settings(&mut work);
         assert!(work.is_empty());
+        // No folder or other rule keeps this draft alive.
+        let fallback = crate::difficulty::Stated { count: 6, level: 8 };
+        reopened.settings.rules.set_weigh_for(&file, Some(fallback));
+        reopened.settings.rules.set_weigh_for(&file, None);
+        assert!(!reopened.settings_unsaved());
+        reopened.recover_settings(&mut work);
+        work.restart();
+        reopened.settings = SettingsDrafts::default();
+        reopened.recover_settings(&mut work);
+        assert_eq!(reopened.settings.rules.previous_party, Some(fallback));
+        assert!(reopened.settings.rules.over(&file).weigh_for.is_none());
+        assert!(reopened.settings_draft_waits().is_none());
         let mut both = changed.clone();
         both.initiative.grouping = Grouping::Individual;
         assert!(draft.conflict(&both), "changed on both sides");

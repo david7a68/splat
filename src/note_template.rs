@@ -63,11 +63,60 @@ pub struct Date {
 impl Date {
     /// `2026-11-01`, as a date field holds it. Other words are no date.
     pub fn parse(words: &str) -> Option<Self> {
-        let mut parts = words.trim().splitn(3, '-');
+        let words = words.trim();
+        if words.len() != 10
+            || words.bytes().enumerate().any(|(at, b)| {
+                if matches!(at, 4 | 7) {
+                    b != b'-'
+                } else {
+                    !b.is_ascii_digit()
+                }
+            })
+        {
+            return None;
+        }
+        let mut parts = words.splitn(3, '-');
         let year = parts.next()?.parse().ok()?;
         let month: u32 = parts.next()?.parse().ok()?;
         let day: u32 = parts.next()?.parse().ok()?;
-        ((1..=12).contains(&month) && (1..=31).contains(&day)).then_some(Self { year, month, day })
+        let date = Self { year, month, day };
+        (year > 0 && (1..=date.days_in_month()).contains(&day)).then_some(date)
+    }
+
+    fn days_in_month(self) -> u32 {
+        match self.month {
+            2 if self.year % 4 == 0 && (self.year % 100 != 0 || self.year % 400 == 0) => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            1..=12 => 31,
+            _ => 0,
+        }
+    }
+
+    /// Step one calendar day within the four-digit date field.
+    pub fn stepped(mut self, forward: bool) -> String {
+        if forward && self.day < self.days_in_month() {
+            self.day += 1;
+        } else if forward && (self.month < 12 || self.year < 9999) {
+            self.day = 1;
+            if self.month == 12 {
+                self.month = 1;
+                self.year += 1;
+            } else {
+                self.month += 1;
+            }
+        } else if !forward && self.day > 1 {
+            self.day -= 1;
+        } else if !forward && (self.month > 1 || self.year > 1) {
+            if self.month == 1 {
+                self.month = 12;
+                self.year -= 1;
+            } else {
+                self.month -= 1;
+            }
+            self.day = self.days_in_month();
+        }
+        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 
     /// 0 for Sunday (Sakamoto's method).

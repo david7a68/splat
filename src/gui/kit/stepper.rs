@@ -7,8 +7,9 @@
 //! The well keeps the DM's words while they type: an empty well, a lone sign or a number out of
 //! range stays as typed, and never jumps back to the old number between keys. Each whole number
 //! typed is the value at once, or with `.on_enter_or_leave()` only on Enter or when the well loses
-//! the keyboard (one command for a running fight). Escape, − and + drop the typed words; so does
-//! leaving the well. Up and Down in the well do what + and − do, and nothing at a limit.
+//! the keyboard (one command for a running fight). A step starts at the number on screen.
+//! With a separate confirmation the review keeps rejected words too. Up and Down in
+//! the well do what + and − do, and nothing at a limit.
 //! The wheel and touchpad always scroll the enclosing view.
 //!
 //! ```ignore
@@ -18,7 +19,7 @@
 //! ```
 use super::{IconButton, TextField};
 use crate::gui::icons;
-use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, Type, XS};
+use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, Type, XS, colors};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
     SharedString, Styled, Window, div, px,
@@ -33,20 +34,72 @@ fn gap() -> Pixels {
     XS / 2.0
 }
 
-/// Reserve both buttons and start the resting value at the text field's first digit.
-/// A long list can reveal the field on demand without keeping an input per row.
-pub fn resting(well: Pixels, value: impl IntoElement) -> gpui::Div {
+/// Align the resting value with the field's first digit. A row that never
+/// shows a stepper can use the decrease button's space for its description.
+pub fn resting(well: Pixels, adjustable: bool, value: impl IntoElement) -> gpui::Div {
     let side = Density::Read.control() + gap();
+    let before = if adjustable { side } else { px(0.) };
     super::h_flex()
         .flex_none()
-        .w(well + side * 2.)
-        .pl(side + HAIRLINE_WIDTH + S)
+        .w(well + before + side)
+        .pl(before + HAIRLINE_WIDTH + S)
         .child(value)
 }
 
 type OnValue = Rc<dyn Fn(&i64, &mut Window, &mut App)>;
+type OnReview = Rc<dyn Fn(&Result<i64, String>, &mut Window, &mut App)>;
+
+/// A live value, one command on Enter or blur, or a proposal with a
+/// separate confirmation. Only that last owner also keeps invalid input.
+enum Commit {
+    Immediate,
+    OnLeave,
+    Review {
+        rejected: Option<String>,
+        report: OnReview,
+    },
+}
 /// Step down for a negative count.
 type StepBy = Rc<dyn Fn(i64, &mut Window, &mut App)>;
+
+/// Between draws, another key may have typed or stepped a value already.
+#[derive(Default)]
+enum Entry {
+    #[default]
+    Drawn,
+    Typed(String),
+    /// Kept in the review as well, even when its row scrolls out of view.
+    Rejected(String),
+    Stepped(i64),
+}
+
+impl Entry {
+    fn current(&self, value: i64, (low, high): (i64, i64)) -> Option<i64> {
+        match self {
+            Self::Drawn => Some(value),
+            Self::Typed(words) => parse(words).filter(|n| (low..=high).contains(n)),
+            Self::Rejected(_) => None,
+            Self::Stepped(next) => Some(*next),
+        }
+    }
+
+    fn step(
+        &mut self,
+        value: i64,
+        shown: Shown,
+        step: i64,
+        by: i64,
+        range: (i64, i64),
+    ) -> Option<i64> {
+        let start = self.current(value, range)?;
+        let to = shown.steps(start, step, by, range);
+        if to == start {
+            return None;
+        }
+        *self = Self::Stepped(to);
+        Some(to)
+    }
+}
 
 /// How the well shows its number.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -72,7 +125,7 @@ pub struct Stepper {
     blocked: Option<SharedString>,
     shown: Shown,
     on_change: Option<OnValue>,
-    on_enter_or_leave: bool,
+    commit: Commit,
     /// How far − and + move it; a typed number is taken as typed.
     step: i64,
 }
@@ -94,7 +147,7 @@ impl Stepper {
             blocked: None,
             shown: Shown::Plain,
             on_change: None,
-            on_enter_or_leave: false,
+            commit: Commit::Immediate,
             step: 1,
         }
     }
@@ -134,7 +187,21 @@ impl Stepper {
     /// the words typed in between are one change (a running fight's command, its Log line and
     /// its Undo step). − and + still change it at once.
     pub fn on_enter_or_leave(mut self) -> Self {
-        self.on_enter_or_leave = true;
+        self.commit = Commit::OnLeave;
+        self
+    }
+
+    /// A separate confirmation must see the whole input, including a rejected
+    /// number. Its owner keeps the rejection until correction, Escape or Cancel.
+    pub fn review(
+        mut self,
+        rejected: Option<&str>,
+        report: impl Fn(&Result<i64, String>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.commit = Commit::Review {
+            rejected: rejected.map(str::to_owned),
+            report: Rc::new(report),
+        };
         self
     }
 
@@ -157,7 +224,12 @@ const FIELD_CHROME: Pixels = px(36.0);
 
 /// A well that holds `digits` characters of the stepper's number, never below [`MIN_WELL`].
 pub fn well_for(window: &Window, digits: usize) -> Pixels {
-    (super::measure::digit_width(window, Type::Body) * digits as f32 + FIELD_CHROME).max(MIN_WELL)
+    well_for_digit_width(super::measure::digit_width(window, Type::Body), digits)
+}
+
+/// A list measures its digits once for all the rows on screen.
+pub fn well_for_digit_width(digit: Pixels, digits: usize) -> Pixels {
+    (digit * digits as f32 + FIELD_CHROME).max(MIN_WELL)
 }
 
 /// The characters a whole number shows: its digits, and a minus sign when it is negative.
@@ -213,7 +285,9 @@ impl Shown {
         let by = if steps < 0 { -step } else { step };
         let mut at = from;
         for _ in 0..steps.unsigned_abs() {
-            let next = self.step(at, by).clamp(low, high);
+            // A stale value may move back toward the current range. It
+            // cannot extend the range for typing or for a step away.
+            let next = self.step(at, by).clamp(low.min(at), high.max(at));
             if next == at {
                 break;
             }
@@ -226,35 +300,55 @@ impl Shown {
 impl RenderOnce for Stepper {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let value = self.value;
-        let (low, high) = (
-            (*self.range.start()).min(value),
-            (*self.range.end()).max(value),
-        );
+        let (low, high) = self.range.into_inner();
         let child = |part: &'static str| {
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), part.into())
         };
-        // The DM's words while they type, until Enter, Escape, a step or leaving the well.
-        let typed = window.use_keyed_state(child("typed"), cx, |_, _| None::<String>);
-        let words = typed
-            .read(cx)
-            .clone()
-            .unwrap_or_else(|| self.shown.words(value));
-        // The value a step starts from: the drawn one, or the last one a step sent since this
-        // frame was drawn, so two steps before the next frame are two (`steps`). Each frame
-        // starts again from the drawn value.
-        let sent = window.use_keyed_state(child("sent"), cx, |_, _| None::<i64>);
-        sent.update(cx, |sent, _| *sent = None);
         let (shown, step, range) = (self.shown, self.step, (low, high));
+        let at_once = !matches!(self.commit, Commit::OnLeave);
+        let entry = window.use_keyed_state(child("entry"), cx, |_, _| Entry::Drawn);
+        if let Commit::Review {
+            rejected: Some(words),
+            ..
+        } = &self.commit
+        {
+            if !matches!(entry.read(cx), Entry::Rejected(previous) if previous == words) {
+                entry.update(cx, |entry, _| *entry = Entry::Rejected(words.clone()));
+            }
+        } else if matches!(entry.read(cx), Entry::Stepped(_) | Entry::Rejected(_)) {
+            entry.update(cx, |entry, _| *entry = Entry::Drawn);
+        }
+        let (on_change, review) = match self.commit {
+            Commit::Review { report, .. } => {
+                let accepted = report.clone();
+                let change: OnValue = Rc::new(move |n, window, cx| accepted(&Ok(*n), window, cx));
+                (Some(change), Some(report))
+            }
+            _ => (self.on_change, None),
+        };
+        let words = match entry.read(cx) {
+            Entry::Typed(words) | Entry::Rejected(words) => words.clone(),
+            _ => shown.words(value),
+        };
+        let current = entry.read(cx).current(value, range);
+        let warning = current.is_none().then(|| {
+            if parse(&words).is_none() {
+                return SharedString::from("Enter a whole number.");
+            }
+            SharedString::from(format!(
+                "Enter {} to {}.",
+                shown.words(low),
+                shown.words(high)
+            ))
+        });
         let step_by: StepBy = {
-            let (typed, on_change) = (typed.clone(), self.on_change.clone());
+            let (entry, on_change) = (entry.clone(), on_change.clone());
             Rc::new(move |by: i64, window: &mut Window, cx: &mut App| {
-                let start = sent.read(cx).unwrap_or(value);
-                let to = shown.steps(start, step, by, range);
-                if to == start {
+                let Some(to) =
+                    entry.update(cx, |entry, _| entry.step(value, shown, step, by, range))
+                else {
                     return;
-                }
-                sent.update(cx, |sent, _| *sent = Some(to));
-                typed.update(cx, |typed, _| *typed = None);
+                };
                 if let Some(on_change) = &on_change {
                     on_change(&to, window, cx);
                 }
@@ -267,34 +361,43 @@ impl RenderOnce for Stepper {
                 step_by(by, window, cx);
             }
         };
-        // A whole number typed is the value, kept to the range.
-        let apply = {
-            let on_change = self.on_change.clone();
-            move |words: &str, window: &mut Window, cx: &mut App| {
-                let Some(number) = parse(words) else {
-                    return;
-                };
-                let number = number.clamp(low, high);
-                if number != value
-                    && let Some(on_change) = &on_change
-                {
-                    on_change(&number, window, cx);
-                }
-            }
-        };
-        let apply = Rc::new(apply);
-        // Enter or leaving the well: the typed words, once, then the value's own words.
+        // Never send a prefix or a clamped substitute for a deferred command.
         let settle = {
-            let (typed, apply) = (typed.clone(), apply.clone());
+            let (entry, on_change) = (entry.clone(), on_change.clone());
+            let locked = self.blocked.is_some();
             Rc::new(move |window: &mut Window, cx: &mut App| {
-                let Some(words) = typed.update(cx, |typed, _| typed.take()) else {
+                if !matches!(entry.read(cx), Entry::Typed(_)) {
+                    return;
+                }
+                let Some(number) = entry.read(cx).current(value, range) else {
                     return;
                 };
-                apply(&words, window, cx);
+                if !at_once
+                    && !locked
+                    && number != value
+                    && let Some(change) = &on_change
+                {
+                    change(&number, window, cx);
+                }
+                entry.update(cx, |entry, _| *entry = Entry::Drawn);
                 window.refresh();
             })
         };
-        let at_once = !self.on_enter_or_leave;
+        // A pointer step on a pending edit must not blur the well and commit the
+        // unstepped number on mouse-down. Only a completed click takes the step.
+        let button = |button: IconButton| {
+            let entry = entry.clone();
+            div()
+                .flex_none()
+                .capture_any_mouse_down(move |event, window, cx| {
+                    if event.button == gpui::MouseButton::Left
+                        && matches!(entry.read(cx), Entry::Typed(_))
+                    {
+                        window.prevent_default();
+                    }
+                })
+                .child(button)
+        };
         // Up and Down in the well: a step, as + and − take it. The well's text input binds them to
         // its caret moves, so the stepper takes them before it (the capture phase).
         let key_step = |by: i64| {
@@ -307,7 +410,7 @@ impl RenderOnce for Stepper {
             }
         };
         let (up, down) = (key_step(1), key_step(-1));
-        div()
+        let controls = div()
             .capture_action(move |_: &gpui_component::input::MoveUp, window, cx| up(window, cx))
             .capture_action(move |_: &gpui_component::input::MoveDown, window, cx| down(window, cx))
             .flex()
@@ -316,29 +419,55 @@ impl RenderOnce for Stepper {
             .items_center()
             .gap(gap())
             .h(Density::Read.control())
-            .child(
+            .child(button(
                 IconButton::new(
                     child("less"),
                     icons::SUBTRACT,
                     format!("Decrease {}", self.name),
                 )
-                .blocked(self.blocked.clone().or_else(|| {
-                    (value <= low).then(|| format!("Minimum {}", self.shown.words(low)).into())
-                }))
+                .blocked(
+                    self.blocked
+                        .clone()
+                        .or_else(|| warning.clone())
+                        .or_else(|| {
+                            current
+                                .is_some_and(|n| n <= low)
+                                .then(|| format!("Minimum {}", self.shown.words(low)).into())
+                        }),
+                )
                 .on_click(press(-1)),
-            )
+            ))
             .child(
                 TextField::new(child("well"), words)
                     .name(self.name.clone())
+                    .warning(warning.clone())
                     .width(self.well)
                     .disabled(self.blocked.is_some())
                     .on_change({
-                        let typed = typed.clone();
+                        let entry = entry.clone();
+                        let review = review.clone();
                         move |words: &str, window, cx| {
-                            typed.update(cx, |typed, _| *typed = Some(words.to_owned()));
-                            if at_once {
-                                apply(words, window, cx);
+                            let next = Entry::Typed(words.to_owned());
+                            let number = next.current(value, range);
+                            if number.is_none()
+                                && let Some(report) = &review
+                            {
+                                entry.update(cx, |entry, _| {
+                                    *entry = Entry::Rejected(words.to_owned())
+                                });
+                                report(&Err(words.to_owned()), window, cx);
+                                window.refresh();
+                                return;
                             }
+                            entry.update(cx, |entry, _| *entry = next);
+                            if at_once
+                                && let Some(number) = number
+                                && (review.is_some() || number != value)
+                                && let Some(change) = &on_change
+                            {
+                                change(&number, window, cx);
+                            }
+                            window.refresh();
                         }
                     })
                     .on_enter({
@@ -347,21 +476,36 @@ impl RenderOnce for Stepper {
                     })
                     .on_blur(move |window, cx| settle(window, cx))
                     .on_escape({
-                        let typed = typed.clone();
+                        let entry = entry.clone();
                         move |window, cx| {
-                            typed.update(cx, |typed, _| *typed = None);
+                            if matches!(entry.read(cx), Entry::Rejected(_))
+                                && let Some(report) = &review
+                            {
+                                report(&Ok(value), window, cx);
+                            }
+                            entry.update(cx, |entry, _| *entry = Entry::Drawn);
                             window.refresh();
                         }
                     }),
             )
-            .child(
+            .child(button(
                 IconButton::new(child("more"), icons::ADD, format!("Increase {}", self.name))
-                    .blocked(self.blocked.or_else(|| {
-                        (value >= high)
+                    .blocked(self.blocked.or_else(|| warning.clone()).or_else(|| {
+                        current
+                            .is_some_and(|n| n >= high)
                             .then(|| format!("Maximum {}", self.shown.words(high)).into())
                     }))
                     .on_click(press(1)),
-            )
+            ));
+        let Some(reason) = warning else {
+            return controls.into_any_element();
+        };
+        super::v_flex()
+            .flex_none()
+            .w(self.well + (Density::Read.control() + gap()) * 2.)
+            .child(controls)
+            .child(super::text(Type::Small, colors().result.warning, reason))
+            .into_any_element()
     }
 }
 
@@ -399,5 +543,15 @@ mod tests {
         assert_eq!(Shown::Plain.steps(2, 1, -5, (0, 10)), 0);
         assert_eq!(Shown::Change.steps(1, 1, -1, (-5, 5)), -1);
         assert_eq!(Shown::Plain.steps(3, 4, 2, (0, 100)), 11);
+        assert_eq!(Shown::Plain.steps(7, 1, -1, (0, 4)), 6);
+        assert_eq!(Shown::Plain.steps(7, 1, 1, (0, 4)), 7);
+        assert_eq!(Entry::Typed("6".into()).current(7, (0, 4)), None);
+
+        // No redraw between presses. The last drawn value stays at 6.
+        let mut entry = Entry::Typed("10".into());
+        assert_eq!(entry.step(6, Shown::Plain, 1, 1, (0, 12)), Some(11));
+        assert_eq!(entry.step(6, Shown::Plain, 1, 1, (0, 12)), Some(12));
+        assert_eq!(entry.step(6, Shown::Plain, 1, 1, (0, 12)), None);
+        assert_eq!(entry.step(6, Shown::Plain, 1, -1, (0, 12)), Some(11));
     }
 }

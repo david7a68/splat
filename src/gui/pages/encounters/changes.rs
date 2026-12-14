@@ -1,5 +1,5 @@
 //! A creature's Changes, for a roster row and a group's member:
-//! its heading with Done, the display name, each number with how it changes and its preview, the
+//! its heading, the display name, each number with how it changes and its preview, the
 //! side, the starting conditions, the note and the creature's own loot. Every edit goes to
 //! `Encounters::edit_changes`, which keeps the block one the form can read.
 use super::loot::{self, LootOwner};
@@ -50,52 +50,40 @@ pub(super) fn form(
     form: ChangesForm,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let key = form.key.clone();
     // The press that opened the form asked for its reveal (`toggle_row`): in that one frame the
     // display name takes the keyboard, so the DM types at once.
-    let opening = root.pages.encounters.reveal.as_ref() == Some(&of);
+    let opening =
+        !root.pages.encounters.switching && root.pages.encounters.reveal.as_ref() == Some(&of);
     let heading = kit::h_flex()
         .min_h(Density::Read.control())
-        .child(div().flex_1().child(kit::label(form.title.clone(), 0)))
-        .child(
-            kit::Button::quiet(
-                ElementId::Name(format!("changes-done:{key}").into()),
-                "Done",
-            )
-            .name("Done with changes")
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.encounters.close_form();
-            })),
-        );
+        .child(div().flex_1().child(kit::label(form.title.clone(), 0)));
+    let done = kit::h_flex().child(
+        kit::Button::quiet(
+            ElementId::Name(format!("changes-done:{key}").into()),
+            "Done",
+        )
+        .name("Done with changes")
+        .density(Density::Read)
+        .on_click(kit::clicked(cx, |root| {
+            root.app.encounters.close_form();
+        })),
+    );
     let mut column = kit::v_flex().gap(XS).pt(XS).pb(S).child(heading);
     if let Some(words) = form.unreadable {
-        return column.child(kit::Message::new(kit::Tone::Error, words).small());
+        return column
+            .child(kit::Message::new(kit::Tone::Error, words).small())
+            .child(done);
     }
     if let Some(words) = form.top_fault.clone() {
         column = column.child(kit::Message::new(kit::Tone::Error, words).small());
-    }
-    column = column.child(text_row(
-        &of,
-        (
-            &key,
-            "Display name",
-            form.name.clone(),
-            form.name_hint.clone(),
-        ),
-        ChangeEdit::Name,
-        opening,
-        cx,
-    ));
-    for row in &form.rows {
-        column = column.child(change_row(&of, &key, row, cx));
     }
     match &form.side {
         SideView::Hidden => {}
         SideView::Row { side, sides } => {
             column = column.child(
                 kit::h_flex()
+                    .flex_wrap()
                     .gap(S)
                     .child(label("Side"))
                     .child(super::common::side_choice(
@@ -124,25 +112,23 @@ pub(super) fn form(
             );
         }
         SideView::Group { side, changed } => {
-            let mut row =
-                kit::h_flex()
-                    .gap(S)
-                    .child(label("Side"))
-                    .child(super::common::side_choice(
-                        root,
-                        (format!("changes-side:{key}"), "Changed side"),
-                        side,
-                        &[],
-                        {
-                            let of = of.clone();
-                            move |root: &mut SplatRoot, side: &str| {
-                                root.app
-                                    .encounters
-                                    .edit_changes(&of, ChangeEdit::Side(Some(side.to_owned())));
-                            }
-                        },
-                        cx,
-                    ));
+            let mut row = kit::h_flex().flex_wrap().gap(S).child(label("Side")).child(
+                super::common::side_choice(
+                    root,
+                    (format!("changes-side:{key}"), "Changed side"),
+                    side,
+                    &[],
+                    {
+                        let of = of.clone();
+                        move |root: &mut SplatRoot, side: &str| {
+                            root.app
+                                .encounters
+                                .edit_changes(&of, ChangeEdit::Side(Some(side.to_owned())));
+                        }
+                    },
+                    cx,
+                ),
+            );
             if *changed {
                 row = row.child(
                     kit::Button::quiet(
@@ -176,6 +162,21 @@ pub(super) fn form(
             cx,
         ));
     }
+    column = column.child(text_row(
+        &of,
+        (
+            &key,
+            "Display name",
+            form.name.clone(),
+            form.name_hint.clone(),
+        ),
+        ChangeEdit::Name,
+        opening,
+        cx,
+    ));
+    for row in &form.rows {
+        column = column.child(change_row(&of, &key, row, cx));
+    }
     if let Some(conditions) = &form.conditions {
         column = column
             .child(kit::gap(S))
@@ -208,8 +209,7 @@ pub(super) fn form(
             .0,
         ),
     );
-    let _ = c;
-    column
+    column.child(done)
 }
 
 /// A text row: its label, then its field (`text_row`), which takes the keyboard in the frame
@@ -295,8 +295,14 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
         }
         line = line.child(stepper);
     }
+    if row.how == ChangeHow::Same
+        && let Some(value) = row.inherited
+    {
+        line = line.child(kit::secondary_text(format!("({value})")));
+    }
+    let mut block = kit::v_flex().gap(XS).child(line);
     if let Some(preview) = &row.preview {
-        line = line.child(match row.fault {
+        block = block.child(div().pl(LABEL_WIDTH + S).child(match row.fault {
             // An invalid value marks the place where the DM typed it.
             Some(_) => kit::text(
                 Type::Small,
@@ -304,9 +310,8 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
                 format!("{} {preview}", icons::ERROR),
             ),
             None => kit::secondary_text(preview.clone()),
-        });
+        }));
     }
-    let mut block = kit::v_flex().gap(XS).child(line);
     if let Some(fault) = &row.fault {
         // The reason sits under its own field, at the field's left edge.
         block = block.child(
@@ -373,13 +378,11 @@ fn conditions_block(
                 .child(super::common::row_menu(
                     ElementId::Name(format!("changes-effect:{custom}:{key}").into()),
                     custom,
-                    vec![
-                        kit::MenuItem::new("Remove")
-                            .icon(icons::REMOVE)
-                            .on_click(edit(cx, of, move || {
-                                ChangeEdit::RemoveCondition(gone.clone())
-                            })),
-                    ],
+                    vec![kit::MenuItem::new("Remove").removal().on_click(edit(
+                        cx,
+                        of,
+                        move || ChangeEdit::RemoveCondition(gone.clone()),
+                    ))],
                 )),
         );
     }
@@ -447,21 +450,23 @@ fn conditions_block(
 /// A row's or member's missing-creature picker (`replace_missing_creature`): a search, `Replace
 /// all` when several rows name it, and five creatures, each with `Use`.
 pub(super) fn replacement(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     key: &str,
     count: usize,
     name: &str,
     on_use: impl Fn(&mut SplatRoot, uuid::Uuid, bool) + Clone + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let (query, all) = root
+    const PAGE: usize = 5;
+    let (query, all, start) = root
         .pages
         .encounters
         .replacing
         .get(key)
         .cloned()
-        .unwrap_or_else(|| (String::new(), true));
-    let rows = root.app.encounters.replacement_rows(&query);
+        .unwrap_or_else(|| (String::new(), true, 0));
+    let (rows, start, total) = root.app.encounters.replacement_rows(&query, start, PAGE);
+    let can_clear = !query.is_empty();
     let typing = key.to_owned();
     let mut block = kit::v_flex().gap(XS).pb(S).child(
         kit::TextField::new(
@@ -475,11 +480,67 @@ pub(super) fn replacement(
             root.pages
                 .encounters
                 .replacing
-                .entry(typing.clone())
-                .or_insert_with(|| (String::new(), true))
-                .0 = words.to_owned();
+                .insert(typing.clone(), (words.to_owned(), all, 0));
         })),
     );
+    let mut controls = kit::h_flex()
+        .gap(S)
+        .child(kit::secondary_text(if total == 0 {
+            "No creatures match.".to_owned()
+        } else {
+            format!("{}–{} of {total}", start + 1, start + rows.len())
+        }));
+    if can_clear {
+        let owner = key.to_owned();
+        controls = controls.child(
+            kit::Button::quiet(
+                ElementId::Name(format!("replacement-clear:{key}").into()),
+                "Clear",
+            )
+            .name("Clear replacement search")
+            .on_click(kit::clicked(cx, move |root| {
+                root.pages
+                    .encounters
+                    .replacing
+                    .insert(owner.clone(), (String::new(), all, 0));
+            })),
+        );
+    }
+    if total > PAGE {
+        for (name, icon, target) in [
+            (
+                "Previous replacements",
+                icons::PREVIOUS,
+                start.checked_sub(PAGE),
+            ),
+            (
+                "Next replacements",
+                icons::NEXT,
+                (start + PAGE < total).then_some(start + PAGE),
+            ),
+        ] {
+            let owner = key.to_owned();
+            controls = controls.child(
+                kit::IconButton::new(ElementId::Name(format!("{name}:{key}").into()), icon, name)
+                    .blocked(
+                        target
+                            .is_none()
+                            .then_some("No more results in this direction."),
+                    )
+                    .on_click(kit::clicked(cx, move |root| {
+                        if let Some(target) = target {
+                            root.pages
+                                .encounters
+                                .replacing
+                                .entry(owner.clone())
+                                .or_insert_with(|| (String::new(), true, 0))
+                                .2 = target;
+                        }
+                    })),
+            );
+        }
+    }
+    block = block.child(controls);
     if count > 1 {
         let toggling = key.to_owned();
         block = block.child(
@@ -494,7 +555,7 @@ pub(super) fn replacement(
                     .encounters
                     .replacing
                     .entry(toggling.clone())
-                    .or_insert_with(|| (String::new(), true));
+                    .or_insert_with(|| (String::new(), true, 0));
                 entry.1 ^= true;
             })),
         );

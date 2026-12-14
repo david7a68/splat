@@ -6,9 +6,9 @@
 use super::{Command, Run, State};
 use crate::roll_table::TableRoll;
 use splat::content::loot::Loot;
-pub use splat_session_records::rewards::{Holder, place};
 #[cfg(test)]
-pub(crate) use splat_session_records::rewards::{Rewards, rewards};
+pub(crate) use splat_session_records::rewards::rewards;
+pub use splat_session_records::rewards::{Holder, Rewards, place};
 use splat_session_records::rewards::{and_list, holders, note_lines, plain_roll, reward_holders};
 
 use splat_campaign::encounter_run::Found;

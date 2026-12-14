@@ -191,28 +191,25 @@ pub fn fill_template(new: &NewNote<'_>) -> String {
         ("campaign", new.campaign.to_owned()),
     ];
     let stamp = crate::hermetic::local_stamp();
-    let filled = fill(
-        new.template,
+    let mut template = new.template.to_owned();
+    if new.title.trim().is_empty()
+        && let Some(first) = headings(&template).as_slice().first()
+    {
+        let line = &template[first.lines.clone()];
+        if line.trim_end() == "# Session {{number}}: {{title}}" {
+            let start = first.lines.start + "# Session {{number}}".len();
+            template.replace_range(start..first.lines.start + line.trim_end().len(), "");
+        }
+    }
+    fill(
+        &template,
         &Values {
             date_words: new.date,
             date: Date::parse(new.date),
             own: &own,
             ..Values::now(new.title, &stamp)
         },
-    );
-    // An empty title must not leave `# Session 12: ` behind: a heading (`headings`) whose text
-    // ends with a colon loses it, with the blanks after it.
-    let mut filled = filled;
-    for heading in headings(&filled).iter().rev() {
-        let line = &filled[heading.lines.clone()];
-        let text = line.trim_end();
-        if line.starts_with('#') && text.ends_with(':') {
-            let colon = heading.lines.start + text.len() - 1;
-            let after = heading.lines.start + line.trim_end_matches(['\n', '\r']).len();
-            filled.replace_range(colon..after, "");
-        }
-    }
-    filled
+    )
 }
 
 /// The heading a template makes for a session.
@@ -697,7 +694,7 @@ fn require_folder(folder: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "Session folder is gone: {}. Choose folder before saving.",
+            "Session folder is gone: {}. Edit the session folder before saving.",
             folder.display()
         ))
     }
@@ -1284,6 +1281,37 @@ impl RecordingDeleted {
         }
     }
 
+    /// Lead with what still needs attention. The file list opens separately.
+    pub fn brief(&self) -> String {
+        let mut facts = Vec::new();
+        if let Some(reason) = &self.stopped {
+            facts.push(reason.clone());
+            if self.left > 0 {
+                facts.push("The other files stay.".to_owned());
+            }
+        }
+        for name in &self.kept {
+            let what = if name.ends_with(".summary.md") {
+                "summary"
+            } else if name.ends_with(".wav") {
+                "recording"
+            } else {
+                "file"
+            };
+            facts.push(format!("Kept the changed {what} ({name})."));
+        }
+        for name in &self.missing {
+            facts.push(format!("{name} was already missing."));
+        }
+        let files = crate::design::count(self.gone.len(), "file", "files");
+        facts.push(match (self.gone.is_empty(), self.trashed) {
+            (true, _) => "Nothing was deleted.".to_owned(),
+            (false, true) => format!("Moved {files} to the Trash."),
+            (false, false) => format!("Deleted {files} for good."),
+        });
+        facts.join(" ")
+    }
+
     /// The result in words, built from what became of each file: what went and where, what
     /// stayed and why, and where the delete stopped.
     pub fn words(&self) -> String {
@@ -1377,7 +1405,7 @@ fn line_end(body: &str, next: usize) -> usize {
 
 /// Add words to a note where a DM would put them: at the end of its `What happened`
 /// section, or at the end of the note.
-pub fn insert_in_note(body: &mut String, words: &str) {
+pub fn insert_in_note(body: &mut String, words: &str) -> usize {
     let end = line_end(body, what_happened_end(body));
     let kept = body[..end].trim_end().len();
     let rest = body[end..].to_owned();
@@ -1386,8 +1414,10 @@ pub fn insert_in_note(body: &mut String, words: &str) {
         body.push_str("\n\n");
     }
     body.push_str(words.trim());
+    let at = body.len();
     body.push('\n');
     body.push_str(&rest);
+    at
 }
 
 /// Where to type during play.
@@ -1684,6 +1714,39 @@ pub struct TaskLine {
     pub words: String,
 }
 
+impl TaskLine {
+    /// The current task's wording in the draft. Keep the checkbox, any block
+    /// ID and any comment (including a travel check) outside the selection.
+    pub fn edit_in(&self, body: &str) -> Option<Range<usize>> {
+        let start = body
+            .split_inclusive('\n')
+            .take(self.at)
+            .map(str::len)
+            .sum::<usize>();
+        let line = body[start..].lines().next()?;
+        if line != self.line {
+            return None;
+        }
+        let (_, words) = task_parts(line)?;
+        let mut range = task_range(start, line, words);
+        let text = &body[range.clone()];
+        if let Some(at) = [text.find("<!--"), text.find("%%")]
+            .into_iter()
+            .flatten()
+            .min()
+        {
+            range.end = range.start + text[..at].trim_end().len();
+        }
+        Some(range)
+    }
+}
+
+fn task_range(start: usize, line: &str, words: &str) -> Range<usize> {
+    let at = start + line.trim_end().len() - words.len();
+    let end = splat_content_ui::note_draft::headings::block_id_start(words).unwrap_or(words.len());
+    at..at + words[..end].trim_end().len()
+}
+
 /// The words of the unchecked task at the caret. Keep the task marker and all
 /// surrounding whitespace in the session, so carry-over and completion still work.
 pub fn thread_at(body: &str, found: &Headings, caret: usize) -> Option<std::ops::Range<usize>> {
@@ -1700,10 +1763,8 @@ pub fn thread_at(body: &str, found: &Headings, caret: usize) -> Option<std::ops:
     {
         return None;
     }
-    let at = start + line.trim_end().len() - words.len();
-    let end = splat_content_ui::note_draft::headings::block_id_start(words).unwrap_or(words.len());
-    let len = words[..end].trim_end().len();
-    (len > 0).then_some(at..at + len)
+    let range = task_range(start, line, words);
+    (!range.is_empty()).then_some(range)
 }
 
 /// A line's box and words, when it is a task line that starts at the line's start.
@@ -1787,7 +1848,7 @@ impl PlanEntry {
 
 /// The plan's lines and links: the words of its `Plan for tonight` section (`Headings::section`)
 /// read by block (`Headings::blocks`). The ONE list of the plan's lines and links: the rows,
-/// Remove from tonight, the road days, the lines still to come and Carry over all take it, so no
+/// Remove from plan, the road days, the lines still to come and Carry over all take it, so no
 /// two readers can count the plan's links apart. A line in a code block is none of them. A
 /// heading in the plan is a line of it, as its first line: a link in it is a plan link. A line
 /// that starts inside a comment (`%% … %%`, `note_editor::comments`) is none of them either:
@@ -2051,6 +2112,11 @@ pub enum Dropped {
     },
 }
 
+enum EditHistory {
+    Reset,
+    Step,
+}
+
 impl Draft {
     /// The draft of the session `note` (the one the DM selected, or the act is for), whose file
     /// is at `path`: refused when the file holds another session. Every later read is compared
@@ -2192,7 +2258,9 @@ impl Draft {
             }
         }
         if self.path.parent().is_none_or(|parent| !parent.is_dir()) {
-            self.refuse_save_again("Session folder is gone. Choose folder before saving.".into());
+            self.refuse_save_again(
+                "Session folder is gone. Edit the session folder before saving.".into(),
+            );
             return;
         }
         // A properties block with no session ID keeps the note the draft was for.
@@ -2338,13 +2406,25 @@ impl Draft {
         write: Apply,
         patch: impl FnOnce(&str) -> Option<String>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, write, |prefix, body| {
+        self.apply_parts(note, write, EditHistory::Reset, |prefix, body| {
             patch(body).map(|body| (prefix.to_owned(), body))
         })
     }
 
-    /// `apply` for a write with no result line and no `Undo …` of its own (a picker's line, a
-    /// scene's tick): the note's own write (`NoteBody::own`), which Ctrl+Z takes back.
+    /// Write a picker insertion on its own so its Undo restores exactly the
+    /// previous file, including the typing saved just before it.
+    pub(super) fn insert_checked(
+        &mut self,
+        note: Uuid,
+        patch: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<NoteUndo, ActFault> {
+        self.apply_parts(note, Apply::Now, EditHistory::Step, |prefix, body| {
+            patch(body).map(|body| (prefix.to_owned(), body))
+        })
+    }
+
+    /// `apply` for a write without a result or its own Undo, such as ticking a
+    /// scene. The note's Ctrl+Z takes it back.
     pub fn apply_own(
         &mut self,
         note: Uuid,
@@ -2373,7 +2453,7 @@ impl Draft {
         note: Uuid,
         patch: impl FnOnce(&str) -> Option<String>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, Apply::Now, |prefix, body| {
+        self.apply_parts(note, Apply::Now, EditHistory::Reset, |prefix, body| {
             let text = patch(&SessionNote.join(prefix, body))?;
             let (prefix, body) = split_note(&text).unwrap_or(("", &text));
             Some((prefix.to_owned(), body.to_owned()))
@@ -2399,12 +2479,13 @@ impl Draft {
         Ok(())
     }
 
-    /// The one path of `apply` and `apply_with_properties`: `patch` gets the properties and the
+    /// One path for all checked edits with Undo. `patch` gets the properties and the
     /// words, and returns both.
     fn apply_parts(
         &mut self,
         note: Uuid,
         write: Apply,
+        history: EditHistory,
         patch: impl FnOnce(&str, &str) -> Option<(String, String)>,
     ) -> Result<NoteUndo, ActFault> {
         self.check_for_act(note, write)?;
@@ -2414,9 +2495,12 @@ impl Draft {
             let before = std::mem::replace(&mut self.prefix, prefix);
             Box::new((before, self.prefix.clone()))
         });
-        let act = self.body.act(|body| {
-            let _ = body.replace(after);
-        });
+        let act = match history {
+            EditHistory::Reset => self.body.act(|body| {
+                let _ = body.replace(after);
+            }),
+            EditHistory::Step => self.body.insert_act(after),
+        };
         self.edited();
         // The act waits in the draft for the write that writes it: its own save below, or a
         // later one (`FileDraft::act_waits`).
@@ -2698,7 +2782,7 @@ pub struct NoteUndo {
     path: Box<Path>,
     /// The session the act was for.
     note: Uuid,
-    /// The words the act took and left (`NoteBody::act`, the only maker).
+    /// The words the act took and left (`NoteBody::act` or `NoteBody::insert_act`).
     act: note_body::ActUndo,
     /// The properties before and after the act, when the act changed them. Boxed, as most
     /// acts change only words.
@@ -2889,6 +2973,7 @@ struct Block<'a> {
     range: std::ops::Range<usize>,
     /// The words of its first item under it that start with `XP`.
     xp: Option<&'a str>,
+    loot: Vec<&'a str>,
 }
 
 /// The Timeline ID that words start with: `[[Timeline#^t-…|Name]]`.
@@ -2907,6 +2992,7 @@ fn outline(text: &str) -> Outline<'_> {
         range: std::ops::Range<usize>,
         words: Option<usize>,
         xp: Option<&'a str>,
+        loot: Vec<&'a str>,
     }
     let line_at = |at: usize| text[at..].lines().next().unwrap_or("").trim();
     let mut out = Outline {
@@ -2921,6 +3007,7 @@ fn outline(text: &str) -> Outline<'_> {
                 range,
                 words: None,
                 xp: None,
+                loot: Vec::new(),
             }),
             Event::Start(Tag::Paragraph) => {}
             Event::Start(Tag::CodeBlock(_)) => out.code.push(range),
@@ -2929,11 +3016,12 @@ fn outline(text: &str) -> Outline<'_> {
                     continue;
                 };
                 let words = item.words.map_or("", line_at);
-                if let Some(parent) = items.last_mut()
-                    && parent.xp.is_none()
-                    && (words == "XP" || words.starts_with("XP "))
-                {
-                    parent.xp = Some(words);
+                if let Some(parent) = items.last_mut() {
+                    if parent.xp.is_none() && (words == "XP" || words.starts_with("XP ")) {
+                        parent.xp = Some(words);
+                    } else {
+                        parent.loot.push(words);
+                    }
                 }
                 if let Some(id) = reference(words) {
                     let end = item.range.start + text[item.range.clone()].trim_end().len();
@@ -2942,6 +3030,7 @@ fn outline(text: &str) -> Outline<'_> {
                         id,
                         range: item.range.start..end,
                         xp: item.xp,
+                        loot: item.loot,
                     });
                 }
             }
@@ -2955,6 +3044,22 @@ fn outline(text: &str) -> Outline<'_> {
     // An item ends after the items inside it.
     out.blocks.sort_by_key(|block| block.range.start);
     out
+}
+
+/// The loot in each event’s reward block, shared by open drafts and the folder index.
+type ListedLoot = std::collections::BTreeMap<String, std::sync::Arc<[String]>>;
+
+/// Compare only the direct child items, since the reference label and the choice
+/// to include XP can change independently.
+fn listed_loot(text: &str) -> ListedLoot {
+    outline(text)
+        .blocks
+        .into_iter()
+        .map(|block| {
+            let loot = block.loot.into_iter().map(str::to_owned).collect();
+            (block.id.to_owned(), loot)
+        })
+        .collect()
 }
 
 /// Each Timeline ID that a rewards block of the note starts with: the fights whose rewards
@@ -4378,7 +4483,15 @@ mod tests {
         let note = create_note(dir.path(), &new_note(3, "", template)).unwrap();
         let text = fs::read_to_string(&note.path).unwrap();
         assert!(text.ends_with("# Session 3\n\nNote: stays.\n"), "{text}");
-        // Only a heading loses its colon (`headings`): a tag and a line in a code block keep it.
+        let custom = "# Session {{number}}: {{title}}\n\n## Clues:\n";
+        assert_eq!(
+            fill_template(&new_note(4, "Watch:", custom)),
+            "# Session 4: Watch:\n\n## Clues:\n"
+        );
+        assert_eq!(
+            fill_template(&new_note(4, "", custom)),
+            "# Session 4\n\n## Clues:\n"
+        );
         let kept = "#todo:\n\n```\n# Example:\n```\n";
         let other =
             create_note(dir.path(), &new_note(4, "", &format!("{template}{kept}"))).unwrap();
@@ -5545,6 +5658,14 @@ mod tests {
     /// and a new scene change only their own line.
     #[test]
     fn a_task_line_of_the_plan_is_a_scene_line_and_changes_alone() {
+        let checked = "## Plan for tonight\n- [x]  x  <!-- splat:check journey=t-road -->\n";
+        let PlanLine::Task(task) = &plan_lines(checked)[0] else {
+            panic!("task")
+        };
+        let edit = task.edit_in(checked).unwrap();
+        assert_eq!(edit.start, checked.find("x  <!--").unwrap());
+        assert_eq!(&checked[edit], "x");
+        assert_eq!(task.edit_in(&checked.replace("[x]", "[ ]")), None);
         let body = "## Plan for tonight\n\n- [[Bridge]]\n- [ ] [[Captain Varra]]\n  - [ ] nested\n* [x] The miller is the informer\n- [] not a box\n1. [ ] numbered\n\n## What happened\n\n- [ ] Not the plan\n";
         let lines = plan_lines(body);
         let tasks: Vec<_> = lines

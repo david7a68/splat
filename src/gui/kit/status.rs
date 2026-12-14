@@ -8,6 +8,19 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 
+/// One raised band below the page for a file warning, a pin result or a session notice.
+pub(crate) fn page_notice() -> Div {
+    let c = colors();
+    super::v_flex()
+        .w_full()
+        .flex_none()
+        .bg(c.raised)
+        .border_t(crate::gui::theme::HAIRLINE_WIDTH)
+        .border_color(c.hairline)
+        .px(crate::gui::theme::M)
+        .py(XS)
+}
+
 /// What a status says.
 #[derive(Clone, Debug)]
 pub struct Status {
@@ -98,6 +111,7 @@ pub struct StatusLink {
     status: Status,
     hint: Option<SharedString>,
     show_hint_on_focus: bool,
+    expanded: Option<bool>,
     on_click: Option<OnClick>,
 }
 
@@ -108,11 +122,17 @@ pub fn status_link(id: impl Into<ElementId>, state: Status) -> StatusLink {
         status: state,
         hint: None,
         show_hint_on_focus: false,
+        expanded: None,
         on_click: None,
     }
 }
 
 impl StatusLink {
+    pub(super) fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
+        self
+    }
+
     /// Hover words (the long form of its word).
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
@@ -143,6 +163,7 @@ impl RenderOnce for StatusLink {
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
             .role(gpui::Role::Link)
+            .when_some(self.expanded, super::menu::trigger)
             .aria_label(
                 self.hint
                     .clone()

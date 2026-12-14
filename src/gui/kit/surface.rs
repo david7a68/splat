@@ -11,8 +11,8 @@
 use crate::gui::theme::colors;
 use gpui::{
     AnyElement, App, Bounds, Div, Element, ElementId, Global, GlobalElementId, Hsla,
-    InspectorElementId, InteractiveElement, IntoElement, LayoutId, Pixels, Stateful, Styled,
-    Window,
+    InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, Stateful,
+    Styled, Window,
 };
 
 /// The surface a row lies on.
@@ -54,8 +54,24 @@ impl gpui::RenderOnce for Hovered {
         if !self.hovers {
             return self.row;
         }
-        let fill = row_hover(current(cx));
-        self.row.hover(move |s| s.bg(fill))
+        let surface = current(cx);
+        let fill = row_hover(surface);
+        let row = self.row.hover(move |s| s.bg(fill));
+        if surface != Surface::Raised {
+            return row;
+        }
+        const GROUP: &str = "raised-hover";
+        row.group(GROUP).child(
+            gpui::div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .h_full()
+                .w(crate::gui::theme::FOCUS_WIDTH)
+                .bg(colors().selected_mark)
+                .invisible()
+                .group_hover(GROUP, |s| s.visible()),
+        )
     }
 }
 

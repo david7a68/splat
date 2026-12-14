@@ -14,7 +14,6 @@ mod list;
 mod reader;
 pub(crate) use reader::dismiss_more;
 #[cfg(test)]
-#[cfg(test)]
 pub(crate) mod tests;
 
 use crate::Page;
@@ -28,6 +27,10 @@ use std::sync::Arc;
 /// This area's GPUI-only state, kept in `root.pages.library`.
 #[derive(Default)]
 pub struct State {
+    /// A creature just added from this page, belonging to this open draft only.
+    added: Option<(uuid::Uuid, String)>,
+    /// Only the creature's own reader shows the run's most recent add.
+    fight_addition: Option<reader::FightAddition>,
     /// The entry list's keys (`kit::KeyList`): its scroll, which a link's reveal and a trail
     /// step move, and the row Up and Down gave the keyboard to (the keyboard moves row to row
     /// and the row shows whole).
@@ -92,6 +95,14 @@ pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
     )
 }
 
+/// Ctrl+N respects both the draft lock and the destination check.
+pub(super) fn new_item(root: &mut SplatRoot) {
+    let app = &mut root.app;
+    if app.library.loaded() && app.library.new_entry_blocked(&app.campaigns).is_none() {
+        app.library.open_new_entry();
+    }
+}
+
 /// The Library's keys as the Keys panel shows them.
 pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     // Heard on the page area, and handed to the entry list (`list_key`); while the list has
@@ -115,6 +126,7 @@ pub(crate) fn reading(root: &SplatRoot) -> Option<crate::library::model::Reading
 /// Library arm after `library.show`), handled after the page draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.app.page != Page::Library {
+        root.pages.library.added = None;
         root.app.library.cancel_link_check();
         return;
     }
@@ -150,6 +162,20 @@ pub(crate) fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> f
     f32::from(root.page_width(window, cx))
 }
 
+const SECTIONS_WIDTH: f32 = 900.;
+const COMPARISON_WIDTH: f32 = 700.;
+
+/// Keep the two readers side by side. At the default window size, taking the
+/// panel's minimum leaves enough room for the section list to stay in place.
+pub(crate) fn lookup_width(root: &SplatRoot, room: gpui::Pixels) -> Option<gpui::Pixels> {
+    (root.app.page == Page::Library).then(|| {
+        let available = room - theme::M * 2. - px(SECTIONS_WIDTH);
+        px(crate::design::side_panel_width(f32::from(room)))
+            .min(available)
+            .max(theme::PANEL_MIN_WIDTH)
+    })
+}
+
 /// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
@@ -166,12 +192,32 @@ pub(crate) fn render(
     let header = header::render(root, &index, width, window, cx);
     let body = body(root, &index, width, window, cx);
     let unregister = forms::unregister_dialog(root, window, cx);
+    let addition = root.pages.library.added.as_ref().and_then(|(key, name)| {
+        let key = *key;
+        if root.app.encounters.editor_key() != Some(key) {
+            return None;
+        }
+        let draft = root.app.encounters.draft_name()?;
+        Some(
+            kit::Message::new(kit::Tone::Success, format!("Added “{name}” to “{draft}”.")).action(
+                kit::Button::quiet("library-open-draft", "Open draft")
+                    .line_start()
+                    .on_click(kit::clicked(cx, move |root| {
+                        if root.app.encounters.editor_key() == Some(key) {
+                            root.app.go_to(Page::Encounters, None);
+                            root.app.encounters.refocus_draft();
+                        }
+                    })),
+            ),
+        )
+    });
     div()
         .id("library-page")
         .flex()
         .flex_col()
         .size_full()
         .child(header)
+        .children(addition)
         .child(div().flex_1().min_h_0().child(body))
         .children(unregister)
         .into_any_element()
@@ -187,6 +233,18 @@ pub(crate) fn page_keys(
         .on_action(cx.listener(|root, command: &kit::ListCommand, window, cx| {
             list_key(root, *command, window, cx);
         }))
+        .on_action(
+            cx.listener(|root, _: &crate::gui::keys::EntrySource, window, cx| {
+                if !root.modal_open(window, cx)
+                    && root.app.page == Page::Library
+                    && root.app.library.toolbar_owner().is_some()
+                    && !root.app.library.loading()
+                {
+                    root.app.library.set_source(!root.app.library.source_open());
+                    cx.notify();
+                }
+            }),
+        )
         .on_action(cx.listener(dismiss))
 }
 
@@ -290,7 +348,10 @@ fn body(
     if library.empty_scope() {
         return list::empty_scope(root, width, window, cx);
     }
-    let compact = width < 900.0 || root.app.library.disk_changed();
+    let before_panel = width + f32::from(root.side_width(window, cx).unwrap_or_default());
+    let compact = before_panel < SECTIONS_WIDTH
+        || width < COMPARISON_WIDTH
+        || root.app.library.disk_changed();
     let lane = theme::SCROLL_BAR_WIDTH;
     let sections_width = f32::from(px(166.0) + lane + theme::S);
     // The list takes a share of the room the sections column leaves (`entries_column`).
@@ -299,7 +360,16 @@ fn body(
     } else {
         width - sections_width
     };
-    let list_width = (rest * 0.38).clamp(220.0, 420.0);
+    // A narrow comparison still needs a usable entry beside the two lists.
+    // Do not write these temporary limits back to the DM's saved splitters.
+    let list_min = if rest < 480. { 192. } else { 220. };
+    let list_width = (rest * 0.38).clamp(list_min, 420.0);
+    let sections_max = if compact {
+        0.
+    } else {
+        (width - list_width - 260.).clamp(sections_width, f32::from(px(280.) + lane + theme::S))
+    };
+    let list_max = (width - sections_max - 260.).clamp(list_min, 560.);
     let list = {
         let app = &mut root.app;
         app.library
@@ -333,7 +403,7 @@ fn body(
         columns = columns
             .column(
                 px(166.0) + lane + theme::S,
-                px(150.0) + lane + theme::S..px(280.0) + lane + theme::S,
+                px(150.0) + lane + theme::S..px(sections_max),
                 div().size_full().pr(theme::S).child(sections),
             )
             .saved(kit::edge::CATEGORIES);
@@ -342,7 +412,7 @@ fn body(
         columns = columns
             .column(
                 px(list_width),
-                px(220.0)..px(560.0),
+                px(list_min)..px(list_max),
                 div().size_full().px(theme::S).child(entries),
             )
             .saved(kit::edge::ENTRIES);

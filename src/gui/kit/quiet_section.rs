@@ -96,13 +96,13 @@ impl RenderOnce for QuietSection {
             .items_center()
             .gap(XS)
             .min_h(MIN_TARGET)
-            .px(XS)
-            .ml(-XS)
+            .pr(XS)
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
             .role(gpui::Role::Button)
             .aria_label(self.title.clone())
+            .aria_expanded(is_open)
             .on_click(move |_, window, cx| {
                 match (&kept, &on_toggle) {
                     (Some(open), _) => open.update(cx, |open, _| *open = !*open),

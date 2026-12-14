@@ -7,12 +7,12 @@ use crate::persistence::Campaign;
 use crate::state_context::StateContext;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla, IntoElement, ParentElement, Pixels,
-    SharedString, Styled, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Pixels, SharedString, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::Encounters;
 use splat_encounters_ui::encounters::model::{
-    ChangesOf, GroupAt, Line, NarrowPane, NoteField, SaveTarget,
+    ChangesOf, GroupAt, Line, MemberAct, NarrowPane, NoteField, RosterAct, SaveTarget,
 };
 
 /// An encounter and each of its groups have their own note and typing history.
@@ -138,6 +138,7 @@ pub(super) fn editor_frame(
     lines: Vec<Line>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let height = root.pages.encounters.body_height.clone();
     let scope = kit::UndoScope::new(editor_id);
     let footer_lines = footer(footer_id, &scope, lines, cx);
     scope
@@ -148,7 +149,19 @@ pub(super) fn editor_frame(
         .child(room_probe(root.pages.encounters.room.clone()))
         .child(head)
         .child(kit::rule())
-        .child(div().flex_1().min_h_0().pt(S).child(body))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .pt(S)
+                .relative()
+                .child(body)
+                .child(kit::on_prepaint(move |bounds, window, _| {
+                    if height.replace(bounds.size.height) != bounds.size.height {
+                        window.refresh();
+                    }
+                })),
+        )
         .when(!footer_lines.is_empty(), |editor| {
             editor.child(
                 kit::v_flex()
@@ -301,11 +314,6 @@ pub(super) fn reason(words: impl Into<SharedString>) -> Div {
     kit::secondary_text(words)
 }
 
-/// The list measure as a width cap.
-pub(super) fn measure() -> Pixels {
-    theme::LIST_MEASURE
-}
-
 /// The side owns the choice, including when a row overrides its default side.
 pub(super) fn hostility(
     root: &SplatRoot,
@@ -361,9 +369,9 @@ pub(super) fn side_choice(
         .map(|(side, words)| (Some(side), words))
         .chain([(None, "Other…".to_owned())]);
     let (pick, open_id) = (on_pick.clone(), id.clone());
-    let mut row = kit::h_flex().gap(theme::S).child(
+    let mut row = kit::wrapping_row().gap(theme::S).child(
         kit::Dropdown::keyed(ElementId::Name(id.clone().into()), name, options, chosen)
-            .width(px(104.0))
+            .width(px(144.0))
             .density(theme::Density::Read)
             .on_select(kit::on_edit(
                 cx,
@@ -442,12 +450,14 @@ pub(super) fn room_probe(
 /// replacement): the one act behind its Edit, its menu's Edit and its change link. A form it
 /// opens comes into view in the next frame (`take_reveal`).
 pub(super) fn toggle_row(root: &mut SplatRoot, key: &str) {
+    root.pages.encounters.switching = root.app.encounters.has_open_form();
     root.app.encounters.toggle_row(key);
     root.pages.encounters.reveal = Some(ChangesOf::Row(key.to_owned()));
 }
 
 /// Open or close a group member's Changes or replacement, as `toggle_row` does for a row.
 pub(super) fn toggle_member(root: &mut SplatRoot, at: GroupAt, index: usize) {
+    root.pages.encounters.switching = root.app.encounters.has_open_form();
     root.app.encounters.toggle_member(at, index);
     root.pages.encounters.reveal = Some(ChangesOf::Member(at, index));
 }
@@ -460,28 +470,124 @@ pub(super) fn revealed_form(
     form: &ChangesOf,
     element: impl IntoElement,
 ) -> gpui::AnyElement {
-    let align =
-        (root.pages.encounters.reveal.as_ref() == Some(form)).then_some(kit::reveal::Align::Least);
+    let align = (!root.pages.encounters.switching
+        && root.pages.encounters.reveal.as_ref() == Some(form))
+    .then_some(kit::reveal::Align::Least);
     kit::reveal::revealed(element, align)
 }
 
 /// After the editor's rows are built: the reveal a press asked for has acted.
 pub(super) fn reveal_drawn(root: &mut SplatRoot) {
     root.pages.encounters.reveal = None;
+    root.pages.encounters.switching = false;
+    root.pages.encounters.focus_row = None;
+    root.pages.encounters.added_row = None;
 }
 
 /// Before the editor draws the draft `owner` (`group`: a group's id, else an encounter
 /// draft's): the roster pane's scroll is that draft's, so another draft starts at the top.
-pub(super) fn scroll_owner(root: &mut SplatRoot, group: bool, owner: u128) {
+pub(super) fn scroll_owner(root: &mut SplatRoot, group: bool, owner: u128, narrow: bool) {
     let state = &mut root.pages.encounters;
+    state.added_row = root.app.encounters.take_added_row(narrow);
+    state.focus_row = root.app.encounters.take_row_focus();
     if state.roster_owner != Some((group, owner)) {
+        state.row_tops.borrow_mut().clear();
         state.roster_owner = Some((group, owner));
+        state.group_words.clear();
+        state.party_words.clear();
+        state.group_preview = None;
         root.ctx.set(super::editor::PARTY_OPEN, false);
         state
             .roster_scroll
             .set_offset(gpui::point(px(0.0), px(0.0)));
         super::filter::reset(root);
     }
+}
+
+/// After a move or copy, focus the same control by the row's key, not its old position.
+pub(super) fn edit_button(
+    root: &SplatRoot,
+    id: ElementId,
+    key: &str,
+    word: &'static str,
+    open: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Button {
+    let handle = kit::focus::own_handle(&id, window, cx);
+    if root.pages.encounters.focus_row.as_deref() == Some(key) {
+        window.focus(&handle, cx);
+    }
+    kit::Button::quiet(id, if open { "Done" } else { word })
+        .track(&handle)
+        .hint("Alt+Up or Alt+Down moves this row.")
+        .density(theme::Density::Read)
+}
+
+/// The two roster kinds share keyboard moves and scroll behavior. A switch keeps the
+/// pressed header in place, even when the previous form above it was several screens tall.
+pub(super) fn row_block(
+    root: &SplatRoot,
+    block: Div,
+    key: &str,
+    of: ChangesOf,
+    index: usize,
+    open: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let state = &root.pages.encounters;
+    let moved = state.focus_row.as_deref() == Some(key) || state.added_row.as_deref() == Some(key);
+    let switching = open && state.switching && state.reveal.as_ref() == Some(&of);
+    let tops = state.row_tops.clone();
+    let scroll = state.roster_scroll.clone();
+    let key = key.to_owned();
+    block
+        .capture_key_down(
+            cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
+                let stroke = &event.keystroke;
+                let mods = stroke.modifiers;
+                if kit::menu::any_open(window, cx) {
+                    return;
+                }
+                if open
+                    && stroke.key == "escape"
+                    && !mods.modified()
+                    && root.pages.encounters.other_side.is_none()
+                {
+                    root.app.encounters.close_form();
+                } else if let Some(up) = kit::key_list::move_up(event, cx) {
+                    match &of {
+                        ChangesOf::Row(_) => root.app.encounters.roster_act(if up {
+                            RosterAct::Up(index)
+                        } else {
+                            RosterAct::Down(index)
+                        }),
+                        ChangesOf::Member(at, _) => root.app.encounters.member_act_at(
+                            *at,
+                            if up {
+                                MemberAct::Up(index)
+                            } else {
+                                MemberAct::Down(index)
+                            },
+                        ),
+                    }
+                } else {
+                    return;
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+        .child(kit::on_prepaint(move |mut bounds, window, cx| {
+            let previous = tops.borrow_mut().insert(key.clone(), bounds.top());
+            if switching && let Some(top) = previous {
+                bounds.origin.y -= top - scroll.bounds().top();
+                kit::reveal::ask(bounds, kit::reveal::Align::Top, window, cx);
+            } else if moved {
+                kit::reveal::ask(bounds, kit::reveal::Align::Least, window, cx);
+            }
+        }))
+        .into_any_element()
 }
 
 /// Counts have one range and one keyboard contract in both builders.

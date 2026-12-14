@@ -87,14 +87,20 @@ fn open(root: &mut SplatRoot, host: Host, index: &ContentIndex, at: usize) {
     }
 }
 
-fn record(root: &mut SplatRoot, host: Host, id: uuid::Uuid, cue: &Reminder) {
+fn record(
+    root: &mut SplatRoot,
+    host: Host,
+    id: uuid::Uuid,
+    cue: &Reminder,
+    from: Option<uuid::Uuid>,
+) {
     let Some((campaign, index)) = super::world(root) else {
         return;
     };
     let Some(at) = index.position(id) else { return };
     open(root, host, &index, at);
     host.reader(root)
-        .open_reminder(campaign.id, &index.items[at], cue.clone());
+        .open_reminder(campaign.id, &index.items[at], cue.clone(), from);
 }
 
 fn reminder(
@@ -108,6 +114,7 @@ fn reminder(
     let id = story.entry.id;
     let cue = story.reminders[i].clone();
     let host = source.map_or(Host::Lookup, |(host, _)| host);
+    let from = source.map(|(_, current)| index.items[current].entry.id);
     let key = |part| {
         source.map_or_else(
             || gpui::ElementId::from((part, row)),
@@ -139,7 +146,9 @@ fn reminder(
             .line_start()
             .name(label)
             .density(theme::Density::Read)
-            .on_click(kit::clicked(cx, move |root| record(root, host, id, &cue))),
+            .on_click(kit::clicked(cx, move |root| {
+                record(root, host, id, &cue, from)
+            })),
     );
     if let Some(warning) = index.stories.warning((at, i)) {
         line = line.child(kit::secondary_text(warning.to_owned()).w_full());
@@ -155,17 +164,14 @@ pub(super) fn for_note(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let mut shown = cues(index, at).peekable();
-    if shown.peek().is_none() {
-        return is_story(&index.items[at]).then(|| {
-            kit::secondary_text(
-                "Under Reminders, type a line like “- [[Court]] Ask about the seal”.",
-            )
-            .pt(theme::S)
-            .into_any_element()
-        });
-    }
+    shown.peek()?;
+    // The story already has the prompts in its editable text. Keep a single action
+    // above the note. A linked person or place still shows the actual prompts.
+    let story = is_story(&index.items[at]);
+    let inline = if story { 0 } else { INLINE };
+    let from = index.items[at].entry.id;
     let mut column = kit::v_flex().pt(theme::S);
-    for (row, cue) in shown.by_ref().take(INLINE).enumerate() {
+    for (row, cue) in shown.by_ref().take(inline).enumerate() {
         column = column.child(reminder(index, cue, Some((host, at)), row, cx));
     }
     if shown.peek().is_some() {
@@ -173,13 +179,21 @@ pub(super) fn for_note(
         column = column.child(
             kit::MenuButton::new(
                 host.id("story-more"),
-                kit::Button::quiet(host.id("story-more-button"), "More reminders").line_start(),
+                kit::Button::quiet(
+                    host.id("story-more-button"),
+                    if story {
+                        "Log outcome…"
+                    } else {
+                        "More reminders"
+                    },
+                )
+                .line_start(),
             )
             .items_when_open({
                 let entity = cx.weak_entity();
                 move || {
                     cues(&index, at)
-                        .skip(INLINE)
+                        .skip(inline)
                         .map(|(j, n)| {
                             let entity = entity.clone();
                             let item = &index.items[j];
@@ -194,7 +208,7 @@ pub(super) fn for_note(
                             }
                             choice.on_click(move |_, _, cx| {
                                 let _ = entity.update(cx, |root, cx| {
-                                    record(root, host, id, &reminder);
+                                    record(root, host, id, &reminder, Some(from));
                                     cx.notify();
                                 });
                             })

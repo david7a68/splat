@@ -261,7 +261,12 @@ impl PickerSource<LinkView> for Rows {
                 view.found.set((0, 0));
                 Found::Notes(Vec::new())
             }
-            Mode::Commands(block) => Found::Commands(commands(words, block)),
+            Mode::Commands(block) => Found::Commands(
+                commands(words, block)
+                    .into_iter()
+                    .filter(|cmd| !matches!(cmd, Command::Table(Err(_))))
+                    .collect(),
+            ),
             Mode::Notes => {
                 let (found, all) = match &view.links {
                     Some(links) if !words.is_empty() => {
@@ -401,6 +406,9 @@ pub(in crate::gui::kit::note_editor) struct Links {
     /// the note. Each is the result of its own note's make: it ends at its Undo, and the next
     /// make clears only the lines whose Undo ended. They go with the editor (the session).
     made: Vec<MadeLink>,
+    earlier: bool,
+    /// The comment scan for a paused NPC only runs when the caret or text changes.
+    resume_at: Cell<Option<Stamped<(NoteByte, bool)>>>,
     /// The last `MadeLink::serial` given.
     serial: u64,
     /// Why the last pasted or dropped image went in as no embed (`attach`), or a dropped entry as
@@ -433,6 +441,21 @@ enum MadeStage {
 }
 
 impl Links {
+    fn can_resume(&self, model: &NoteModel) -> bool {
+        let at = model
+            .selection()
+            .map_or_else(|| model.window().start(), |selection| selection.head);
+        if let Some(kept) = self.resume_at.get()
+            && let Some((byte, allowed)) = model.read(&kept)
+            && *byte == at
+        {
+            return *allowed;
+        }
+        let allowed = model.link_context_for(&(at.get()..at.get())).is_some();
+        self.resume_at.set(Some(model.stamp((at, allowed))));
+        allowed
+    }
+
     fn discarded_npc(&self, cx: &App) -> Option<(uuid::Uuid, Rc<Generated>)> {
         self.view.as_ref()?.read(cx).links.as_ref()?.discarded_npc()
     }
@@ -774,8 +797,7 @@ impl NoteState {
                 self.links_make(Made::Storyline { name, summary }, window, cx);
             }
             Pick::Create(name) => {
-                let name = shown.unwrap_or(name);
-                self.links_make(Made::Note(name), window, cx);
+                self.links_make(Made::Note { name, shown }, window, cx);
             }
             Pick::Row(LinkKey::Command(Command::Link)) => {
                 // The `/` and its letters become `[[`: the picker lists notes from there.
@@ -861,7 +883,7 @@ impl NoteState {
         cx.notify();
     }
 
-    /// `Create` or `Save to World`: the note is planned (its file free, its link known); the link
+    /// `Create` or `Save NPC`: the note is planned (its file free, its link known); the link
     /// goes in; only when the draft took it is the note made. A note that could not be made
     /// takes its link back (one step), and the picker says why.
     fn links_make(&mut self, made: Made, window: &mut Window, cx: &mut Context<Self>) {
@@ -875,10 +897,25 @@ impl NoteState {
             (Made::Npc(_), Stage::Npc(Ok(card))) => Some(card.id),
             _ => None,
         };
-        let new = match links.plan(made, open.context, cx) {
+        let mut new = match links.plan(made, open.context, cx) {
             Ok(new) => new,
             Err(error) => return self.links_error(error, cx),
         };
+        // Resume needs no typed /gen prefix. At the end of a word or sentence,
+        // save its separator in the same edit as the link so Undo takes back both.
+        if saved.is_some()
+            && open.context == LinkContext::Prose
+            && let Some(range) = self.links_range()
+            && range.is_empty()
+        {
+            let (before, after) = self.note.read().source().split_at(range.start);
+            if before.ends_with(|c: char| {
+                c.is_alphanumeric() || matches!(c, '.' | '?' | '!' | ',' | ':' | ';')
+            }) && (after.is_empty() || after.starts_with(char::is_whitespace))
+            {
+                new.link.insert(0, ' ');
+            }
+        }
         let Some((written, replaced, before)) = self.links_write_keep(&new.link, window, cx) else {
             self.links_close(cx);
             return;
@@ -1091,6 +1128,7 @@ impl NoteState {
         state
             .made
             .retain(|line| !matches!(line.stage, MadeStage::Ended(_)));
+        state.earlier = false;
         state.serial += 1;
         state.made.push(MadeLink {
             serial: state.serial,
@@ -1147,7 +1185,7 @@ impl NoteState {
             .zip(self.links_source(cx))
             .ok_or_else(|| kind.words_changed(&name))
             .and_then(|((range, base), links)| {
-                links.check_host(base, &line.link, cx)?;
+                links.check_host(base, line.link.trim_start(), cx)?;
                 (line.made.check)(cx)?;
                 Ok(range)
             });
@@ -1196,7 +1234,7 @@ impl NoteState {
         cx.notify();
     }
 
-    /// `attach`'s work: why the last image that went in as nothing did.
+    /// Keep each skipped file's reason, even after a later image succeeds.
     fn attach_all(
         &mut self,
         place: InsertPlace,
@@ -1217,14 +1255,38 @@ impl NoteState {
         })?;
         let joiner = model.joiner(place.range.start);
         let replaced = model.source()[place.range.clone()].to_owned();
-        let mut refused = None;
+        let total = images.len();
+        let mut skipped = Vec::new();
         let mut attached = Vec::new();
         for image in images {
+            let name = match &image {
+                NewImage::File(path) => path.file_name().map(|s| s.to_string_lossy().into_owned()),
+                NewImage::Pasted { .. } => None,
+            };
             match source.attach(&file, image, cx) {
                 Ok(done) => attached.push(done),
-                Err(why) => refused = Some(why),
+                Err(mut why) => {
+                    if total > 1 {
+                        why = why.replace(", so nothing was added.", ".");
+                        if let Some(name) = name
+                            && !why.contains(&name)
+                        {
+                            why = format!("“{name}” — {why}");
+                        }
+                    }
+                    skipped.push(why);
+                }
             }
         }
+        let refused = match (total, skipped.is_empty()) {
+            (_, true) => None,
+            (1, false) => skipped.pop(),
+            _ => Some(format!(
+                "Added {} of {total} images. {}",
+                attached.len(),
+                skipped.join(" ")
+            )),
+        };
         // The words of the one edit, and each embed's bytes in them: the first takes the
         // words before it, the last the words after it, so its Undo leaves no stray break.
         let mut written = place.before.to_owned();
@@ -1302,7 +1364,7 @@ impl NoteState {
         }
     }
 
-    /// `Save to World`: the rolled NPC becomes a World note, and its link goes in.
+    /// `Save NPC`: the rolled NPC becomes a World note, and its link goes in.
     fn links_save_npc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(card) = self.links_card(cx) {
             self.links_make(Made::Npc(card.draft.borrow().clone()), window, cx);
@@ -1318,6 +1380,10 @@ impl NoteState {
         else {
             return;
         };
+        self.links_resume(card, window, cx);
+    }
+
+    fn links_resume(&mut self, card: NpcCard, window: &mut Window, cx: &mut Context<Self>) {
         let place = self.dm(window, cx, |model, _, _| {
             model.open();
             let at = model.selection()?.head;
@@ -1371,12 +1437,29 @@ impl NoteState {
         }
     }
 
+    fn links_attribute(&mut self, index: usize, words: &str, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.links_state.open
+            && let Stage::Npc(Ok(npc)) = &mut open.stage
+        {
+            npc.draft.borrow_mut().edit_attribute(index, words);
+            open.rerolled.end();
+            cx.notify();
+        }
+    }
+
     /// The DM's own name for the card's NPC.
     fn links_rename(&mut self, words: &str, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
             npc.draft.borrow_mut().rename(words);
+            if open
+                .error
+                .as_deref()
+                .is_some_and(crate::world::entry_name_error)
+            {
+                open.error = None;
+            }
             open.rerolled.end();
             cx.notify();
         }
@@ -1543,21 +1626,37 @@ pub(super) fn made_lines(
             .density(theme::Density::Read)
             .line_start();
         column = column.child(
-            kit::Message::new(kit::Tone::Info, format!("{name} draft discarded.")).action(
-                kit::Undo::new(&scope, None, button, move |window, cx| {
-                    state.update(cx, |state, cx| {
-                        state.links_undo_discard(draft_id, window, cx)
-                    });
-                }),
-            ),
+            kit::Message::new(
+                kit::Tone::Info,
+                crate::design::outcome::discarded_draft(name).to_string(),
+            )
+            .action(kit::Undo::new(&scope, None, button, move |window, cx| {
+                state.update(cx, |state, cx| {
+                    state.links_undo_discard(draft_id, window, cx)
+                });
+            })),
         );
     }
     if resume {
-        column = column.child(kit::text(
-            Type::Small,
-            colors().muted,
-            "Type /gen to resume the NPC draft.",
-        ));
+        let model = state.read(cx).note.read();
+        let blocked =
+            (!links.can_resume(model)).then_some("Move the caret to a place that can hold a link.");
+        let editor = state.clone();
+        column = column.child(
+            kit::Button::quiet(child("npc-resume".into()), "Resume NPC")
+                .line_start()
+                .key("/gen then Enter")
+                .blocked(blocked)
+                .on_click(move |_, window, cx| {
+                    editor.update(cx, |state, cx| {
+                        if let Some(card) =
+                            state.links_source(cx).and_then(|links| links.held_npc())
+                        {
+                            state.links_resume(card, window, cx);
+                        }
+                    });
+                }),
+        );
     }
     if let Some(refused) = &links.refused {
         let dismisses = state.clone();
@@ -1576,7 +1675,23 @@ pub(super) fn made_lines(
                 ),
         );
     }
-    for line in lines {
+    let expanded = lines.len() > 1 && links.earlier;
+    if lines.len() > 1 {
+        let editor = state.clone();
+        let label = format!("Earlier additions ({})", lines.len() - 1);
+        column = column.child(
+            kit::Button::quiet(child("earlier".into()), label)
+                .line_start()
+                .expanded(expanded)
+                .on_click(move |_, _, cx| {
+                    editor.update(cx, |state, cx| {
+                        state.links_state.earlier = !expanded;
+                        cx.notify();
+                    })
+                }),
+        );
+    }
+    let message = |line: &MadeLink| {
         let serial = line.serial;
         let name = &line.made.name;
         let (tone, words) = match &line.stage {
@@ -1611,7 +1726,20 @@ pub(super) fn made_lines(
                 undoes.update(cx, |state, cx| state.links_unmake(serial, window, cx));
             }));
         }
-        column = column.child(message);
+        message
+    };
+    // Paint the latest Undo last so it keeps Ctrl+Z even with the history open.
+    // Keep that line outside the scroll column and visible at all times.
+    if let Some((latest, previous)) = lines.split_last() {
+        if expanded {
+            let results = kit::v_flex().gap(S).children(previous.iter().map(&message));
+            column = column.child(
+                div()
+                    .h(theme::Density::Read.control() * 4.0)
+                    .child(kit::scroll_column(child("additions".into()), results)),
+            );
+        }
+        column = column.child(message(latest));
     }
     Some(column.into_any_element())
 }
@@ -1623,7 +1751,6 @@ pub(super) fn layer(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let _ = window;
     let c = colors();
     let (anchor, shown, commands) = {
         let state_ref = state.read(cx);
@@ -1690,7 +1817,7 @@ pub(super) fn layer(
         .list
         .as_ref()
         .is_some_and(|list| list.words(cx).trim().is_empty());
-    let shown = Shown {
+    let mut shown = Shown {
         empty: words_empty,
         ..shown
     };
@@ -1750,6 +1877,18 @@ pub(super) fn layer(
         }
         (None, Some(npc)) => match npc {
             Ok(npc) => {
+                let destination = if let Some(error) = shown
+                    .error
+                    .take_if(|error| crate::world::entry_name_error(error))
+                {
+                    Err(error)
+                } else {
+                    state
+                        .read(cx)
+                        .links_source(cx)
+                        .ok_or_else(|| "Open a campaign first.".to_owned())
+                        .and_then(|links| links.npc_destination(&npc.name))
+                };
                 let (saves, again, undo, discards) =
                     (state.clone(), state.clone(), state.clone(), state.clone());
                 let (names, enters, parts) = (state.clone(), state.clone(), state.clone());
@@ -1764,6 +1903,14 @@ pub(super) fn layer(
                         Some(Box::new(move |window: &mut Window, cx: &mut App| {
                             enters.update(cx, |state, cx| state.links_save_npc(window, cx));
                         })),
+                        |index| {
+                            let attrs = state.clone();
+                            Box::new(move |words, _, cx| {
+                                attrs.update(cx, |state, cx| {
+                                    state.links_attribute(index, words, cx)
+                                });
+                            })
+                        },
                         |part| {
                             let parts = parts.clone();
                             Box::new(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -1771,62 +1918,33 @@ pub(super) fn layer(
                             })
                         },
                     ))
-                    .child(
-                        crate::gui::kit::flex_row()
-                            // Four buttons are wider than the card: they wrap.
-                            .flex_wrap()
-                            .gap(S)
-                            .child(
-                                crate::gui::kit::Button::primary(
-                                    child("npc-save"),
-                                    "Save to World",
-                                )
-                                .density(theme::Density::Read)
-                                .on_click(move |_, window, cx| {
-                                    saves.update(cx, |state, cx| {
-                                        state.links_save_npc(window, cx);
-                                    });
-                                }),
-                            )
-                            .child(
-                                crate::gui::kit::Button::secondary(
-                                    child("npc-again"),
-                                    "Reroll all",
-                                )
-                                .density(theme::Density::Read)
-                                .on_click(move |_, _, cx| {
-                                    again.update(cx, |state, cx| state.links_reroll(cx));
-                                }),
-                            )
-                            .when(shown.can_undo_reroll, |row| {
-                                row.child(
-                                    crate::gui::kit::npc_card::undo_reroll_button(child(
-                                        "npc-undo-reroll",
-                                    ))
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            undo.update(cx, |state, cx| {
-                                                state.links_undo_reroll(window, cx)
-                                            });
-                                        },
-                                    ),
-                                )
-                            })
-                            .child(
-                                crate::gui::kit::Button::quiet(child("npc-discard"), "Discard")
-                                    .density(theme::Density::Read)
-                                    .on_click(move |_, window, cx| {
-                                        discards.update(cx, |state, cx| {
-                                            if let Some(card) = state.links_card(cx)
-                                                && let Some(links) = state.links_source(cx)
-                                            {
-                                                links.npc_action(NpcAction::Discard(card.id));
-                                            }
-                                            state.links_dismiss(window, cx);
-                                        });
-                                    }),
-                            ),
-                    );
+                    .child(crate::gui::kit::npc_card::destination(&destination))
+                    .child(crate::gui::kit::npc_card::actions(
+                        ["npc-save", "npc-again", "npc-discard", "npc-undo-reroll"].map(child),
+                        &destination,
+                        shown.focus.contains_focused(window, cx),
+                        move |_, window, cx| {
+                            saves.update(cx, |state, cx| state.links_save_npc(window, cx));
+                        },
+                        move |_, _, cx| {
+                            again.update(cx, |state, cx| state.links_reroll(cx));
+                        },
+                        move |_, window, cx| {
+                            discards.update(cx, |state, cx| {
+                                if let Some(card) = state.links_card(cx)
+                                    && let Some(links) = state.links_source(cx)
+                                {
+                                    links.npc_action(NpcAction::Discard(card.id));
+                                }
+                                state.links_dismiss(window, cx);
+                            });
+                        },
+                        shown.can_undo_reroll.then_some(
+                            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                                undo.update(cx, |state, cx| state.links_undo_reroll(window, cx));
+                            },
+                        ),
+                    ));
             }
             Err(problem) => {
                 column = column.child(crate::gui::kit::Message::new(
@@ -1836,12 +1954,19 @@ pub(super) fn layer(
             }
         },
         (None, None) => {
-            let words = if shown.loading {
-                Some("Reading the campaign’s notes…")
+            let words = if commands
+                && let Some(Command::Table(Err(hint))) = shown
+                    .list
+                    .as_ref()
+                    .and_then(|list| table_command(&list.words(cx)))
+            {
+                Some(hint.to_owned())
+            } else if shown.loading {
+                Some("Reading the campaign’s notes…".to_owned())
             } else if shown.empty {
-                Some("Type a name, a heading or words from a note.")
+                Some("Type a name, a heading or words from a note.".to_owned())
             } else if shown.list.is_some() {
-                Some("Nothing found. Check the spelling, or try fewer words.")
+                Some(crate::design::no_matches("notes"))
             } else {
                 None
             };
@@ -1856,6 +1981,12 @@ pub(super) fn layer(
     let (closes, escapes) = (state.clone(), state.clone());
     let layer = crate::gui::kit::raised()
         .id(child("links"))
+        .when(matches!(shown.npc, Some(Ok(_))), |layer| {
+            let saves = state.clone();
+            layer.on_action(move |_: &crate::gui::Save, window, cx| {
+                saves.update(cx, |state, cx| state.links_save_npc(window, cx));
+            })
+        })
         .relative()
         // The note under the layer takes no press meant for it.
         .occlude()
@@ -1883,7 +2014,7 @@ pub(super) fn layer(
         }))
         // Tab and Shift+Tab stay inside the layer while it is open, as in every layer
         // (`menu::frame`): the keyboard never leaves the note from the NPC card, so the card stays
-        // until Save to World, Discard, Escape or a press outside.
+        // until Save NPC, Discard, Escape or a press outside.
         .focus_trap(child("links-trap"), &shown.focus);
     let layer = crate::gui::kit::target(layer, "Link picker");
     // Its rows lie on the raised surface (`kit::surface`).

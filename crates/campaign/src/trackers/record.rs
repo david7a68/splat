@@ -46,6 +46,15 @@ impl ActionRef {
         }
     }
 
+    /// The button distinguishes repeated labels and shows whether it opens a prompt.
+    pub fn button_words(&self, marked: bool, asks: bool) -> String {
+        let mut words = self.words(marked);
+        if asks {
+            words.push('…');
+        }
+        words
+    }
+
     /// Its name: `Take seal: Party` on a line of a tracker with `per`, else the label alone.
     /// `marked`: `Tip (+2)`, what it does after the label, for a label that names two actions.
     pub fn words(&self, marked: bool) -> String {

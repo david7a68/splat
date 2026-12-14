@@ -1,6 +1,6 @@
 //! The app's keys and the one Keys panel (`docs/design-system.md`, Keys).
 //!
-//! [`APP_KEYS`] is the one table of the keys that work on every page. GPUI binds each row's keys
+//! [`APP_KEYS`] and [`PAGE_KEYS`] hold the common and navigation keys. GPUI binds each row's keys
 //! to its action ([`bind`]), and the bindings come from the rows only, so an app key cannot exist
 //! without its row. A page with keys of its own has its table ([`page_sections`]); the Keys panel
 //! ([`panel`]) shows the app's table and the shown page's, so the list cannot be wrong. A test
@@ -10,7 +10,7 @@
 //! F1 opens and closes it, and Escape closes it.
 use crate::Page;
 use crate::gui::kit::key_table::{self, Bound, Section};
-use crate::gui::kit::{self, Chord};
+use crate::gui::kit::{self, Chord, KeyRow};
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, pages, places};
 use gpui::{
@@ -27,6 +27,10 @@ actions!(
         Quit,
         /// Ctrl+,: Settings.
         OpenSettings,
+        /// Ctrl+N: open the New form on a list page.
+        NewItem,
+        /// Ctrl+E: the Library entry's source.
+        EntrySource,
         /// F11: full screen, or back.
         FullScreen,
         /// F6: the keyboard to the next pane.
@@ -47,17 +51,15 @@ kit::key_table::actions! {
             "Open or focus Lookup. Press again to close the panel. The Lookup tile stays open. \
              In a note, link the selected words",
         Notes [Chord::Ctrl("j")] =>
-            "Write under What happened. On other pages, open or close the Notes panel",
+            "Open or close Notes. On Session, go to What happened",
         Rolls [Chord::Alt("r")] => "Show or hide recent D&D Beyond rolls",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
         Find [Chord::Ctrl("f")] =>
             "Find in the note or the reader, or go to the page\u{2019}s search",
         Replace [Chord::Ctrl("h")] => "Find and replace in the note you are writing",
         Save [Chord::Ctrl("s")] => "Save the draft you are working on",
-        Back [Chord::Alt("left")] =>
-            "Go back. In Lookup, follow its own history",
-        Forward [Chord::Alt("right")] =>
-            "Go forward. In Lookup, follow its own history",
+        Back [Chord::Alt("left")] => "Go back",
+        Forward [Chord::Alt("right")] => "Go forward",
         NextPane [Chord::Plain("f6")] =>
             "Move to the next pane and restore focus",
         PreviousPane [Chord::Shift("f6")] => "Move to the previous pane and restore focus",
@@ -65,13 +67,55 @@ kit::key_table::actions! {
             "Go to the next tab in this pane",
         PreviousTab [Chord::CtrlShift("tab")] => "Go to the previous tab",
         Escape [Chord::Plain("escape")] =>
-            "Close the menu or dialog, then Notes, then the Lookup panel. Then step back on the page",
+            "Close the menu or dialog. Leave the active edit before closing a side panel",
         Undo [Chord::Ctrl("z")] =>
             "Undo edits in a field or note. Elsewhere, use the latest Undo in the active pane, panel, tile or form",
         Settings [Chord::Ctrl(",")] => "Open Settings",
-        FullScreen [Chord::Plain("f11")] => "Full screen, or back to a window",
+        FullScreen [Chord::Plain("f11")] => "Enter or leave full screen",
         Quit [Chord::Ctrl("q")] =>
             "Quit. Splat keeps local drafts and asks first if you could lose work or need to make a choice",
+    }
+}
+
+const NEW: &[KeyRow<()>] = &[KeyRow::new((), &[Chord::Ctrl("n")], "Open the New form")];
+const SOURCE: &[KeyRow<()>] = &[KeyRow::new(
+    (),
+    &[Chord::Ctrl("e")],
+    "Switch between Read and the entry’s Markdown",
+)];
+
+/// Keep Ctrl+digit and Alt+digit for the DM screen and the run.
+const PAGE_KEYS: &[KeyRow<Page>] = &[
+    KeyRow::new(Page::Screen, &[Chord::CtrlAlt("1")], "Go to the DM screen"),
+    KeyRow::new(Page::Encounters, &[Chord::CtrlAlt("2")], "Go to Encounters"),
+    KeyRow::new(Page::Sessions, &[Chord::CtrlAlt("3")], "Go to Session"),
+    KeyRow::new(Page::Timeline, &[Chord::CtrlAlt("4")], "Go to Timeline"),
+    KeyRow::new(Page::World, &[Chord::CtrlAlt("5")], "Go to World"),
+    KeyRow::new(Page::Party, &[Chord::CtrlAlt("6")], "Go to Party"),
+    KeyRow::new(Page::Library, &[Chord::CtrlAlt("7")], "Go to Library"),
+    KeyRow::new(Page::Campaign, &[Chord::CtrlAlt("8")], "Go to Campaign"),
+];
+
+pub(super) fn page_hint(page: Page) -> Option<String> {
+    PAGE_KEYS
+        .iter()
+        .find(|row| row.action == page)
+        .map(|row| format!("{} ({})", row.words, row.keys()))
+}
+
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = app_keys, no_json)]
+pub(super) struct OpenPage(Page);
+
+pub(super) fn open_page(
+    root: &mut SplatRoot,
+    page: &OpenPage,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if !root.modal_open(window, cx) {
+        root.show_page(page.0, cx);
+        window.focus(&root.focus, cx);
     }
 }
 
@@ -130,6 +174,21 @@ fn bound(key: AppKey) -> Vec<Bound> {
 /// Bind the app's keys and every page table whose rows are GPUI actions. Once, at `init`.
 pub(crate) fn bind(cx: &mut App) {
     let mut all = key_table::bindings(APP_KEYS, bound, cx);
+    all.extend(key_table::bindings(
+        PAGE_KEYS,
+        |page| vec![(Box::new(OpenPage(page)), None)],
+        cx,
+    ));
+    all.extend(key_table::bindings(
+        NEW,
+        |_| vec![(Box::new(NewItem), Some("SplatRoot"))],
+        cx,
+    ));
+    all.extend(key_table::bindings(
+        SOURCE,
+        |_| vec![(Box::new(EntrySource), Some("Library"))],
+        cx,
+    ));
     all.extend(pages::library::bindings(cx));
     all.extend(pages::sessions::bindings(cx));
     all.extend(kit::note_editor::bindings(cx));
@@ -139,25 +198,43 @@ pub(crate) fn bind(cx: &mut App) {
 /// The shown page's own keys, as the Keys panel shows them: none on a page whose keys are all
 /// its parts' (a list's arrows, a field's own keys).
 pub(crate) fn page_sections(page: Page) -> Vec<Section> {
-    match page {
+    let mut sections = match page {
         Page::Run => pages::run::key_sections(),
         Page::Screen => pages::screen::key_sections(),
         Page::Library => pages::library::key_sections(),
         Page::Sessions => pages::sessions::key_sections(),
-        Page::Encounters
-        | Page::Timeline
-        | Page::World
-        | Page::Party
-        | Page::Campaign
-        | Page::Settings => Vec::new(),
+        Page::Encounters => vec![Section::in_mode(
+            "In a roster or group",
+            "a roster or group row has the keyboard",
+            kit::key_list::ORDER_KEYS,
+        )],
+        Page::Timeline => pages::timeline::key_sections(),
+        Page::World | Page::Party | Page::Campaign | Page::Settings => Vec::new(),
+    };
+    if let Some(action) = pages::new_item(page) {
+        if page == Page::Library {
+            let new = KeyRow {
+                words: action.label,
+                ..NEW[0]
+            };
+            sections.push(Section::new("In the Library", &[new, SOURCE[0]]));
+        } else {
+            sections.push(Section::new(action.label, NEW));
+        }
     }
+    sections
 }
 
 /// Every section of the Keys panel on `page`: the page's own keys first, where a short window
 /// shows them without a scroll, then the app's.
 pub(crate) fn sections(page: Page) -> Vec<Section> {
     let mut all = page_sections(page);
-    all.push(Section::new("On every page", APP_KEYS).orders(ORDERED));
+    all.push(
+        Section::new("On every page", APP_KEYS)
+            .orders(ORDERED)
+            .note("With focus in Lookup, Alt+Left and Alt+Right follow Lookup’s own history."),
+    );
+    all.push(Section::new("Navigation", PAGE_KEYS));
     // An object can have different commands from its neighbour. Its menu shows the
     // actual shortcuts, including disabled commands and their reasons.
     if matches!(
@@ -263,11 +340,11 @@ pub(crate) fn quit(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if root.app.confirm_close {
+    if root.app.close_state != crate::CloseState::Open {
         return;
     }
     if root.should_close(window, cx) {
-        root.close_window(window, cx);
+        window.remove_window();
     }
 }
 
@@ -360,7 +437,7 @@ pub(crate) fn layer(
     }
     let id = layer_id();
     let left = root.rail_width(window, cx);
-    let panel = panel(root, cx);
+    let panel = panel(root, window.viewport_size().width - left, cx);
     Some(
         div()
             .absolute()
@@ -373,8 +450,8 @@ pub(crate) fn layer(
     )
 }
 
-/// The panel opens for reading. Tab reaches its one action, `Report a problem`.
-fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// Read down the first column and then the second. Keep each group together.
+fn panel(root: &SplatRoot, room: gpui::Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let mut keys = sections(root.app.page);
     if root.keys_for_note {
@@ -386,33 +463,63 @@ fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             keys[..=at].rotate_right(1);
         }
     }
+    let column = px(520.0);
+    let gap = crate::gui::theme::L;
+    let wide = room >= column * 2.0 + gap * 3.0;
+    // Give the longer shortcut descriptions a line of their own before adding
+    // a scroll bar just for the last two buttons.
+    let column = if wide {
+        ((room - gap * 3.0) / 2.0).min(column + gap * 4.0)
+    } else {
+        column
+    };
+    let tables = if wide {
+        let total = keys.iter().map(|s| s.lines().count() + 1).sum::<usize>();
+        let mut left = 0;
+        let split = keys
+            .iter()
+            .enumerate()
+            .map(|(at, section)| {
+                left += section.lines().count() + 1;
+                (left.abs_diff(total - left), at + 1)
+            })
+            .min()
+            .map_or(keys.len(), |(_, at)| at);
+        kit::flex_row()
+            .items_start()
+            .gap(gap)
+            .child(key_table::panel(&keys[..split]).w(column))
+            .child(key_table::panel(&keys[split..]).w(column))
+    } else {
+        key_table::panel(&keys).w(column)
+    };
     kit::target(
         kit::v_flex()
             .gap(S)
             .p(XS)
-            .w(px(520.0))
+            .w(if wide { column * 2.0 + gap } else { column } + XS * 2.0)
             .child(kit::text(Type::Heading, c.text, "Keys"))
-            .child(report_section(root, "keys-report-problem", cx))
-            .child(key_table::panel(&keys)),
+            .child(tables)
+            .child(report_section(root, "keys-report-problem", cx)),
         "Keys panel",
     )
     .into_any_element()
 }
 
-/// `Report a problem`: the project's issue page in the browser, and the version and system on
-/// the clipboard for the DM to paste. Splat sends nothing itself.
-/// The button, and under it its result once pressed: what is on the clipboard, and the address
-/// to go to when no browser opened (Splat cannot learn whether one did).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Report {
+    Issue,
+    Copied,
+}
+
+/// Opening an issue preserves the DM's clipboard. Only the separate copy action replaces it.
 pub(crate) fn report_section(
     root: &SplatRoot,
     id: &'static str,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let button = kit::Button::quiet(id, "Report a problem")
-        .density(Density::Read)
-        .line_start()
-        .hint(REPORT_HINT)
-        .on_click(cx.listener(move |root, event, window, cx| {
+    let action = |what| {
+        cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
             // After Tab, a key or the wheel can scroll the button out of view.
             if let gpui::ClickEvent::Keyboard(press) = event
                 && let Some(scroll) = kit::menu::layer_scroll(window, cx)
@@ -420,29 +527,54 @@ pub(crate) fn report_section(
             {
                 return;
             }
-            report_problem(cx);
-            root.reported = Some(id);
+            match what {
+                Report::Issue => cx.open_url(&issue_page()),
+                Report::Copied => cx.write_to_clipboard(ClipboardItem::new_string(system_words())),
+            }
+            root.reported = Some((id, what));
             cx.notify();
-        }));
-    let mut section = kit::v_flex().gap(XS).child(button);
-    if root.reported == Some(id) {
-        section = section.child(
-            kit::Message::new(
-                kit::Tone::Success,
-                "The version and system are on the clipboard. Paste them in the issue.",
+        })
+    };
+    let buttons = kit::flex_row()
+        .flex_wrap()
+        .gap(S)
+        .child(
+            kit::Button::quiet(id, "Report a problem")
+                .density(Density::Read)
+                .line_start()
+                .hint(REPORT_HINT)
+                .on_click(action(Report::Issue)),
+        )
+        .child(
+            kit::Button::quiet(
+                ElementId::Name(format!("{id}-copy").into()),
+                "Copy system details",
             )
-            .small()
-            .detail(kit::help(format!(
+            .density(Density::Read)
+            .hint("Copy the Splat version and operating system to the clipboard")
+            .on_click(action(Report::Copied)),
+        );
+    let mut section = kit::v_flex().gap(XS).child(buttons);
+    if let Some((source, result)) = root.reported
+        && source == id
+    {
+        section = match result {
+            Report::Issue => section.child(kit::help(format!(
                 "If no browser opened, go to {}",
                 issue_page()
             ))),
-        );
+            Report::Copied => section.child(
+                kit::Message::new(kit::Tone::Success, "Copied the version and system details.")
+                    .small(),
+            ),
+        };
     }
     section.into_any_element()
 }
 
 /// What `Report a problem` does, in its hint and beside it in Settings.
-pub(crate) const REPORT_HINT: &str = "Opens the issue page in your browser and copies the version and system for you to paste. Splat sends nothing itself.";
+pub(crate) const REPORT_HINT: &str =
+    "Open the issue page in your browser. Splat sends nothing and leaves the clipboard unchanged.";
 
 /// The project's page for a new issue, from the package's `repository`.
 pub(crate) fn issue_page() -> String {
@@ -452,7 +584,7 @@ pub(crate) fn issue_page() -> String {
     )
 }
 
-/// The words `Report a problem` puts on the clipboard: the version and the system.
+/// The words `Copy system details` puts on the clipboard.
 pub(crate) fn system_words() -> String {
     let session = std::env::var("XDG_SESSION_TYPE")
         .ok()
@@ -464,11 +596,6 @@ pub(crate) fn system_words() -> String {
         std::env::consts::OS,
         std::env::consts::ARCH
     )
-}
-
-fn report_problem(cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(system_words()));
-    cx.open_url(&issue_page());
 }
 
 #[cfg(test)]
@@ -502,21 +629,37 @@ mod tests {
     #[test]
     fn each_page_with_keys_shows_its_sections() {
         const REQUIRED: &[(Page, &str, &str)] = &[
-            (Page::Run, "On the run", "Next turn"),
+            (Page::Run, "In a fight", "Next turn"),
             (Page::Screen, "On the DM screen", "Go to tile N"),
             (Page::Screen, "In a tile", "Press quick action N"),
             (Page::Screen, "In Arrange", "Move the tile"),
             (Page::Library, "In the Library list", "Open the entry"),
+            (Page::Timeline, "On Timeline", "Close event details"),
+            (Page::Timeline, "In the event list", "Move up"),
+            (
+                Page::Library,
+                "In the Library",
+                "Switch between Read and the entry’s Markdown",
+            ),
+            (Page::Library, "In the Library", "New entry"),
+            (
+                Page::Sessions,
+                "New session or template",
+                "Open the New form",
+            ),
+            (
+                Page::Encounters,
+                "New encounter or group",
+                "Open the New form",
+            ),
+            (Page::Encounters, "In a roster or group", "Move down"),
+            (Page::World, "New note", "Open the New form"),
             (
                 Page::Sessions,
                 "On the Session page",
                 "Show or hide the session list",
             ),
-            (
-                Page::Sessions,
-                "On a row of the plan",
-                "Move the row up in the plan",
-            ),
+            (Page::Sessions, "On a row of the plan", "Move up"),
         ];
         for page in [
             Page::Encounters,

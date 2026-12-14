@@ -11,12 +11,15 @@ use splat_content::content::creature_filter::{Facet, Filter};
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR, parts};
 use splat_content::recovery::Drafts;
 use splat_encounters_ui::encounters::Encounters;
-use splat_encounters_ui::encounters::model::{ChangeEdit, ChangesOf, KeyWatch};
+use splat_encounters_ui::encounters::model::{
+    ChangeEdit, ChangesOf, DraftChoices, KeyWatch, encounter_loot_key,
+};
 use splat_encounters_ui::loot_editor::{self, Catalogue, Mode, Search};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use uuid::Uuid;
 
-const PAGE: usize = 6;
+const QUICK_SUGGESTIONS: usize = 6;
 
 struct Undo {
     before: Vec<String>,
@@ -158,17 +161,75 @@ impl LootState {
     }
 }
 
+/// While the encounter is closed, only its roll is kept. Reopening reads fresh
+/// campaign data. A replacement needs the same list it was reviewed against.
+#[derive(Default)]
+pub(super) struct Rolls {
+    pub(super) campaign: Option<Uuid>,
+    open: Option<(Uuid, Uuid)>,
+    waiting: BTreeMap<Uuid, tables::Tables>,
+}
+
+impl Rolls {
+    pub(super) fn follow(&mut self, page: &Encounters, lists: &mut HashMap<String, LootState>) {
+        let open = page.open_encounter().zip(page.editor_key());
+        if self.open == open {
+            return;
+        }
+        if let Some((owner, old)) = self.open
+            && open.is_none_or(|(id, _)| id != owner)
+            && let Some(list) = lists.get_mut(&encounter_loot_key(old))
+            && !list.draft.alive()
+            && !list.tables.idle()
+        {
+            self.waiting.insert(owner, std::mem::take(&mut list.tables));
+        }
+        self.open = open;
+        if let Some((owner, key)) = open
+            && let Some(mut tables) = self.waiting.remove(&owner)
+        {
+            let list = lists.entry(encounter_loot_key(key)).or_default();
+            list.draft = page.loot_watch(None);
+            if tables.replace.is_some() && tables.reviewed.as_deref() != Some(page.encounter_loot())
+            {
+                tables.replace = None;
+                list.reason =
+                    Some("The loot changed. Review this roll before adding it as new loot.".into());
+            }
+            list.tables = tables;
+            list.mode = Mode::Tables;
+        }
+    }
+}
+
 /// A preview or a half-written line can be the editor's only change.
 pub(super) fn recover(
     lists: &mut HashMap<String, LootState>,
+    rolls: &mut Rolls,
     page: &Encounters,
     drafts: &mut Drafts,
-) -> bool {
+) -> DraftChoices {
+    const WAITING: &str = "encounter-loot-rolls";
+    if rolls.campaign != drafts.campaign() {
+        *rolls = Rolls {
+            campaign: drafts.campaign(),
+            ..Rolls::default()
+        };
+    }
+    if let Some(restored) = drafts.restore(WAITING) {
+        rolls.waiting = restored;
+        rolls.open = None;
+    }
+    rolls.follow(page, lists);
+    drafts.keep(
+        WAITING,
+        (!rolls.waiting.is_empty()).then_some(&rolls.waiting),
+    );
     const KEY: &str = "loot";
     let restored = drafts.restore::<BTreeMap<String, LootState>>(KEY);
     if restored.is_none() && !lists.values().any(LootState::pending) {
         drafts.keep::<()>(KEY, None);
-        return false;
+        return DraftChoices::None;
     }
     let owners = page.loot_watches();
     if let Some(restored) = restored {
@@ -184,9 +245,23 @@ pub(super) fn recover(
         .iter()
         .filter(|(key, list)| list.pending() && owners.contains_key(*key))
         .collect();
-    let pending = !active.is_empty();
-    drafts.keep(KEY, pending.then_some(active));
-    pending
+    let choices = match active.len() {
+        0 => DraftChoices::None,
+        1 if rolls.open.is_some_and(|(_, key)| {
+            active.get(&encounter_loot_key(key)).is_some_and(|list| {
+                !list.tables.idle()
+                    && !list.item_pending()
+                    && list.invalid_counts.is_empty()
+                    && list.edits.is_empty()
+            })
+        }) =>
+        {
+            DraftChoices::Preview
+        }
+        _ => DraftChoices::Editing,
+    };
+    drafts.keep(KEY, (!active.is_empty()).then_some(active));
+    choices
 }
 
 /// Whose loot a list edits.
@@ -225,6 +300,8 @@ struct List {
     key: String,
     owner: LootOwner,
     lines: Arc<Vec<String>>,
+    /// Size to the open editor, not the whole window or a fixed number of rows.
+    page: usize,
 }
 
 impl List {
@@ -255,6 +332,7 @@ impl List {
         let state = self.state(root);
         let mut lines = (*self.lines).clone();
         act(&mut lines, state);
+        state.tables.reviewed = state.tables.replace.as_ref().map(|_| lines.clone());
         if lines != *self.lines {
             if state.undo.as_ref().is_some_and(|undo| undo.after != lines) {
                 state.undo = None;
@@ -338,20 +416,21 @@ impl List {
         cx: &mut Context<SplatRoot>,
     ) -> Div {
         let mut row = kit::h_flex().gap(S);
-        if len > PAGE {
-            for (label, icon, page) in [
-                ("Previous", icons::PREVIOUS, start.checked_sub(PAGE)),
+        let page = self.page;
+        if len > page {
+            for (label, icon, target) in [
+                ("Previous", icons::PREVIOUS, start.checked_sub(page)),
                 (
                     "Next",
                     icons::NEXT,
-                    (start + PAGE < len).then_some(start + PAGE),
+                    (start + page < len).then_some(start + page),
                 ),
             ] {
                 if label == "Next" {
                     row = row.child(kit::secondary_text(format!(
                         "{}–{} of {len}",
                         start + 1,
-                        (start + PAGE).min(len)
+                        (start + page).min(len)
                     )));
                 }
                 row = row.child(
@@ -360,7 +439,7 @@ impl List {
                         icon,
                         format!("{label} {kind}"),
                     )
-                    .blocked(page.is_none().then_some(if label == "Next" {
+                    .blocked(target.is_none().then_some(if label == "Next" {
                         "This is the last page."
                     } else {
                         "This is the first page."
@@ -368,7 +447,7 @@ impl List {
                     .on_click(kit::clicked(
                         cx,
                         self.update(move |s| {
-                            if let Some(at) = page {
+                            if let Some(at) = target {
                                 set(s, at)
                             }
                         }),
@@ -391,8 +470,8 @@ fn valid_count(words: &str, max: u32) -> Option<u32> {
     words.trim().parse().ok().filter(|n| (1..=max).contains(n))
 }
 
-fn page_start(start: usize, len: usize) -> usize {
-    start.min(len.saturating_sub(1) / PAGE * PAGE)
+fn page_start(start: usize, len: usize, page: usize) -> usize {
+    start.min(len.saturating_sub(1)) / page * page
 }
 
 pub(super) fn list(
@@ -412,13 +491,16 @@ pub(super) fn list(
         key,
         owner,
         lines: lines.clone(),
+        page: ((root.pages.encounters.body_height.get() - Density::Read.control() * 7.0)
+            / (Density::Read.row() + S))
+            .max(4.0) as usize,
     };
     let scope = kit::UndoScope::new(list.id("list"));
     let mut actions = kit::wrapping_row().gap(XS);
     let roll = if state.mode != Mode::Tables && !state.tables.idle() {
         ("Review roll", format!("Review roll for {name}"))
     } else {
-        ("Generate", format!("Generate loot for {name}"))
+        ("Roll on a table", format!("Roll on a table for {name}"))
     };
     let item = if state.mode != Mode::Items
         && (state.quantity.is_some() || (state.mode == Mode::Tables && state.item_pending()))
@@ -458,38 +540,42 @@ pub(super) fn list(
     for (at, line) in lines.iter().enumerate() {
         body = body.child(list.row(&name, at, line, state, catalog.as_deref(), cx));
     }
-    if let Some(undo) = state.undo.as_ref().filter(|undo| undo.after == *lines) {
-        let target = list.clone();
-        let press = cx.listener(move |root: &mut SplatRoot, _: &(), _, cx| {
-            target.change(root, |lines, state| {
-                if let Some(undo) = state.undo.take()
-                    && undo.after == *lines
-                {
-                    state.splice_rows(undo.at, undo.added, undo.removed);
-                    if let Some(words) = undo.removed_count {
-                        state.invalid_counts.insert(undo.at, words);
+    let result = state
+        .undo
+        .as_ref()
+        .filter(|undo| undo.after == *lines)
+        .map(|undo| {
+            let target = list.clone();
+            let press = cx.listener(move |root: &mut SplatRoot, _: &(), _, cx| {
+                target.change(root, |lines, state| {
+                    if let Some(undo) = state.undo.take()
+                        && undo.after == *lines
+                    {
+                        state.splice_rows(undo.at, undo.added, undo.removed);
+                        if let Some(words) = undo.removed_count {
+                            state.invalid_counts.insert(undo.at, words);
+                        }
+                        if let Some(qty) = undo.removed_edit {
+                            state.edits.insert(undo.at, qty);
+                        }
+                        *lines = undo.before;
                     }
-                    if let Some(qty) = undo.removed_edit {
-                        state.edits.insert(undo.at, qty);
-                    }
-                    *lines = undo.before;
-                }
+                });
+                cx.notify();
             });
-            cx.notify();
-        });
-        body = body.child(
             kit::Message::new(kit::Tone::Success, undo.message.clone())
                 .small()
                 .action(kit::Undo::new(
                     &scope,
                     None,
-                    kit::Button::quiet(list.id("undo"), undo.action)
+                    kit::Button::quiet(list.id("undo"), "Undo")
+                        .name(undo.action)
+                        .hint(undo.action)
                         .density(Density::Read)
                         .line_start(),
                     move |window, cx| press(&(), window, cx),
-                )),
-        );
-    }
+                ))
+        });
     let mut picker = match state.mode {
         Mode::Tables => match &catalog {
             Some(catalog) => list.tables(state, catalog, cx),
@@ -501,10 +587,10 @@ pub(super) fn list(
         picker = picker.child(reason(words.clone()));
     }
     if !beside || state.mode == Mode::Quick {
-        return (body.child(picker), None);
+        return (body.child(picker).children(result), None);
     }
     let title = if state.mode == Mode::Tables {
-        "Generate loot"
+        "Roll on a table"
     } else {
         "Add item"
     };
@@ -528,7 +614,7 @@ pub(super) fn list(
         .flush()
         .header(header.pb(S))
         .child(picker);
-    (body, Some(pane))
+    (body.children(result), Some(pane))
 }
 
 impl List {
@@ -566,56 +652,96 @@ impl List {
             .unwrap_or_else(|| count.to_string());
         let invalid = valid_count(&shown_count, max).is_none();
         let target = self.clone();
-        row = row
-            .child(
-                kit::TextField::new(self.id(&format!("count:{at}")), shown_count)
-                    .name(label)
-                    .width(XXL + L)
-                    .on_change(kit::on_edit(cx, move |root, words: &str| {
-                        target.change(root, |lines, s| {
-                            let Some(line) = lines.get_mut(at) else {
-                                return;
-                            };
-                            // Never save the valid prefix of an invalid number (2 in 25).
-                            let Some(n) = valid_count(words, max) else {
-                                if let Some((before, original)) = s.before_count.take() {
-                                    *line = before;
-                                    if editing {
-                                        s.edits.insert(at, original);
-                                    }
-                                }
-                                s.count = None;
-                                s.invalid_counts.insert(at, words.to_owned());
-                                return;
-                            };
-                            s.invalid_counts.remove(&at);
-                            s.count = Some((at, words.to_owned()));
-                            s.before_count.get_or_insert_with(|| (line.clone(), qty));
-                            // A recovered blank description cannot carry the quantity in its text.
-                            if editing {
-                                s.edits.insert(at, n);
-                            }
-                            *line = match Loot::parse(line) {
-                                Loot::Roll { key, .. } => Loot::Roll { times: n, key }.line(),
-                                Loot::Text(_) => {
-                                    loot_editor::with_quantity(n, &loot_editor::quantity(line).1)
-                                }
-                            };
-                        })
-                    }))
-                    .on_blur(super::editor::on_key(
-                        cx,
-                        self.update(move |s| s.finish_count(at)),
-                    ))
-                    .on_escape(super::editor::on_key(
-                        cx,
-                        self.update(move |s| {
-                            s.finish_count(at);
-                            s.invalid_counts.remove(&at);
-                        }),
-                    )),
+        let change = move |root: &mut SplatRoot, words: &str| {
+            target.change(root, |lines, s| {
+                let Some(line) = lines.get_mut(at) else {
+                    return;
+                };
+                // Never save the valid prefix of an invalid number (2 in 25).
+                let Some(n) = valid_count(words, max) else {
+                    if let Some((before, original)) = s.before_count.take() {
+                        *line = before;
+                        if editing {
+                            s.edits.insert(at, original);
+                        }
+                    }
+                    s.count = None;
+                    s.invalid_counts.insert(at, words.to_owned());
+                    return;
+                };
+                s.invalid_counts.remove(&at);
+                s.count = Some((at, words.to_owned()));
+                s.before_count.get_or_insert_with(|| (line.clone(), qty));
+                // A recovered blank description cannot carry the quantity in its text.
+                if editing {
+                    s.edits.insert(at, n);
+                }
+                *line = match Loot::parse(line) {
+                    Loot::Roll { key, .. } => Loot::Roll { times: n, key }.line(),
+                    Loot::Text(_) => loot_editor::with_quantity(n, &loot_editor::quantity(line).1),
+                };
+            })
+        };
+        let step = |up: bool, cx: &mut Context<SplatRoot>| {
+            let (id, icon, action, next) = if up {
+                (
+                    "more",
+                    icons::ADD,
+                    "Increase",
+                    count.checked_add(1).filter(|n| *n <= max),
+                )
+            } else {
+                (
+                    "less",
+                    icons::SUBTRACT,
+                    "Decrease",
+                    count.checked_sub(1).filter(|n| *n > 0),
+                )
+            };
+            let change = change.clone();
+            let list = self.clone();
+            kit::IconButton::new(
+                self.id(&format!("count-{id}:{at}")),
+                icon,
+                format!("{action} {label}"),
             )
-            .child(kit::secondary_text("×"));
+            .blocked(if invalid {
+                Some("Correct the quantity first.")
+            } else {
+                next.is_none().then_some("Quantity limit reached.")
+            })
+            .on_click(kit::clicked(cx, move |root| {
+                if let Some(n) = next {
+                    change(root, &n.to_string());
+                    list.state(root).finish_count(at);
+                }
+            }))
+        };
+        let less = step(false, cx);
+        let more = step(true, cx);
+        row = row.child(
+            kit::h_flex()
+                .gap(XS)
+                .child(less)
+                .child(
+                    kit::TextField::new(self.id(&format!("count:{at}")), shown_count)
+                        .name(label)
+                        .width(XXL + L)
+                        .on_change(kit::on_edit(cx, change))
+                        .on_blur(super::editor::on_key(
+                            cx,
+                            self.update(move |s| s.finish_count(at)),
+                        ))
+                        .on_escape(super::editor::on_key(
+                            cx,
+                            self.update(move |s| {
+                                s.finish_count(at);
+                                s.invalid_counts.remove(&at);
+                            }),
+                        )),
+                )
+                .child(more),
+        );
         let mut menu = Vec::new();
         match (parsed, catalog) {
             (Loot::Roll { key, .. }, _) if !editing => {
@@ -666,13 +792,17 @@ impl List {
                         || loot_editor::single_target(&reward).is_some()) =>
             {
                 row = row.child(self.reward(&format!("line:{at}"), &reward, catalog, cx));
-                menu.push(kit::MenuItem::new("Edit").on_click(kit::clicked(
-                    cx,
-                    self.update(move |state| {
-                        state.edits.insert(at, qty);
-                        state.focus_edit.set(Some(at));
-                    }),
-                )));
+                menu.push(
+                    kit::MenuItem::new("Edit")
+                        .icon(icons::EDIT)
+                        .on_click(kit::clicked(
+                            cx,
+                            self.update(move |state| {
+                                state.edits.insert(at, qty);
+                                state.focus_edit.set(Some(at));
+                            }),
+                        )),
+                );
             }
             _ => {
                 let target = self.clone();
@@ -714,28 +844,30 @@ impl List {
         }
         let target = self.clone();
         menu.push(
-            kit::MenuItem::new("Remove").on_click(kit::clicked(cx, move |root| {
-                target.change(root, |lines, state| {
-                    if at < lines.len() {
-                        let before = lines.clone();
-                        let removed = lines.remove(at);
-                        let removed_count = state.invalid_counts.remove(&at);
-                        let removed_edit = state.edits.remove(&at);
-                        state.splice_rows(at, 1, 0);
-                        state.undo = Some(Undo {
-                            at,
-                            removed_count,
-                            removed_edit,
-                            removed: 1,
-                            added: 0,
-                            before,
-                            after: lines.clone(),
-                            message: format!("Removed {}.", loot_editor::plain(&removed)),
-                            action: "Undo remove loot",
-                        });
-                    }
-                });
-            })),
+            kit::MenuItem::new("Remove")
+                .removal()
+                .on_click(kit::clicked(cx, move |root| {
+                    target.change(root, |lines, state| {
+                        if at < lines.len() {
+                            let before = lines.clone();
+                            let removed = lines.remove(at);
+                            let removed_count = state.invalid_counts.remove(&at);
+                            let removed_edit = state.edits.remove(&at);
+                            state.splice_rows(at, 1, 0);
+                            state.undo = Some(Undo {
+                                at,
+                                removed_count,
+                                removed_edit,
+                                removed: 1,
+                                added: 0,
+                                before,
+                                after: lines.clone(),
+                                message: format!("Removed {}.", loot_editor::plain(&removed)),
+                                action: "Undo remove loot",
+                            });
+                        }
+                    });
+                })),
         );
         let row = row.child(super::common::row_menu(
             self.id(&format!("menu:{at}")),

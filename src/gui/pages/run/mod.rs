@@ -38,8 +38,8 @@ use gpui::{
 };
 
 pub(crate) use keys::{KeySource, key_listener};
-pub(crate) use strip::render_strip;
 pub(crate) use strip::turn_reminder;
+pub(crate) use strip::{render_strip, strip_height};
 
 /// All conflict links reveal the choices at the start of the right character's card.
 pub(crate) fn review_conflict(root: &mut SplatRoot, key: Option<&str>) {
@@ -222,9 +222,14 @@ pub(crate) fn render(
     let Some(phase) = root.app.encounters.run().map(|run| run.state.phase.clone()) else {
         return div().into_any_element();
     };
+    // The live reading column takes only room beyond the roster and card. Resizing
+    // across its threshold must not move a control or change the saved card width.
+    let spare = root.page_width(window, cx) - room - theme::M;
+    let reading = (phase == Phase::Running && spare >= theme::PANEL_MIN_WIDTH)
+        .then(|| spare.min(theme::PANEL_MAX_WIDTH));
     let body = match phase {
         Phase::Setup => setup::render(root, window, cx),
-        Phase::Running => live::render(root, window, cx),
+        Phase::Running => live::render(root, room, reading, window, cx),
         Phase::Ended { .. } => ended::render(root, window, cx),
     };
     let dialog = footer::close_dialog(root, window, cx).or_else(|| {
@@ -249,6 +254,7 @@ pub(crate) fn render(
         run.focus_other_effect = false;
         run.focus_heal = false;
         run.focus_tag = false;
+        run.focus_note = false;
         for field in run.effect_fields.values_mut() {
             field.focus = false;
         }
@@ -258,7 +264,7 @@ pub(crate) fn render(
         .flex()
         .flex_col()
         .size_full()
-        .max_w(room)
+        .max_w(room + reading.map_or(px(0.0), |width| theme::M + width))
         .child(body)
         .children(dialog)
         .into_any_element()
@@ -337,6 +343,15 @@ fn arrivals_prepare(
     run.keep_offered_lines();
     run.keep_arrival_offer();
     let _ = run.arrival_words();
+    if run.arrival_now() == Some(crate::encounter_run::Arrival::Creature) {
+        return Vec::new();
+    }
+    arrival_result(run)
+}
+
+fn arrival_result(
+    run: &mut Run,
+) -> Vec<crate::design::outcome::plain::PlainLine<view::ArrivalPress>> {
     let frame = design::outcome::PaneFrame::new();
     let mut messages = design::outcome::Messages::new();
     run.arrival_lines(&mut messages, &frame);
@@ -382,7 +397,7 @@ pub(crate) fn pause_for_recording(
     }
 }
 
-/// Pause fight and Close run must also protect inputs the run file cannot store.
+/// Pause fight and Close fight must also protect inputs the run file cannot store.
 fn loses_draft(root: &SplatRoot) -> bool {
     root.app.encounters.run().is_some_and(Run::has_inputs)
         && root
@@ -511,9 +526,4 @@ fn plain(
     let listener =
         cx.listener(move |root: &mut SplatRoot, _: &(), window, cx| act(root, window, cx));
     Box::new(move |window, cx| listener(&(), window, cx))
-}
-
-/// A number field's words: only the characters of a whole number (`design::number_char`).
-fn number_text(words: &str) -> String {
-    words.chars().filter(|c| design::number_char(*c)).collect()
 }

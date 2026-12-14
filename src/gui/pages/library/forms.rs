@@ -24,14 +24,23 @@ fn use_box(
         .child(kit::help(help))
 }
 
-/// The line under an inline form: quiet Cancel (or Clear) at its start, then the reason or the
-/// preview of what the commit will make.
-fn kept_line(cancel: Option<AnyElement>, words: Option<String>) -> impl IntoElement {
+/// Keep the two actions together after the fields, with room for a reason or preview.
+fn package_actions(
+    cancel: Option<AnyElement>,
+    commit: kit::Button,
+    words: Option<String>,
+) -> impl IntoElement {
     kit::h_flex()
-        .gap(L)
-        .min_h(Density::Read.control())
+        .gap(S)
+        .pt(XS)
         .children(cancel)
-        .children(words.map(kit::secondary_text))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .children(words.map(kit::secondary_text)),
+        )
+        .child(commit)
 }
 
 /// The same forms are available when the campaign has no entries yet.
@@ -40,11 +49,14 @@ pub(super) fn active(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    match root.app.library.forms() {
-        (true, _) => Some(package_form(root, window, cx)),
-        (_, true) => Some(new_entry(root, window, cx)),
-        _ => None,
-    }
+    let form = match root.app.library.forms() {
+        (true, _) => package_form(root, window, cx),
+        (_, true) => new_entry(root, window, cx),
+        _ => return None,
+    };
+    // The scroll view clips at the left edge. Keep the padding of a quiet
+    // action in the gutter and its words aligned with the fields above it.
+    Some(div().pl(S).child(form).into_any_element())
 }
 
 /// The New entry form.
@@ -64,7 +76,12 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
             let app = &mut root.app;
             app.library.create_entry(&app.campaigns);
         }));
-    let cancel = kit::Button::quiet("library-new-cancel", "Cancel")
+    let cancel_label = if root.app.library.entry_draft() {
+        "Discard draft"
+    } else {
+        "Cancel"
+    };
+    let cancel = kit::Button::quiet("library-new-cancel", cancel_label)
         .line_start()
         .on_click(kit::clicked(cx, |root| {
             root.app.library.close_new_entry();
@@ -145,7 +162,7 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
                 .id("library-new-preview")
                 .with_tooltip(words)
         }))
-        .child(kit::wrapping_row().pt(L).gap(S).child(cancel).child(create))
+        .child(kit::button::form_actions(cancel, create).pt(L))
         .into_any_element()
 }
 
@@ -211,7 +228,11 @@ pub(super) fn folder_combo(
     {
         root.pages.library.folders = None;
     }
-    let query = value.to_lowercase();
+    let query = if id == "library-new-folder" && root.app.library.default_folder() {
+        String::new()
+    } else {
+        value.to_lowercase()
+    };
     let main = set.clone();
     let mut suggestions = kit::MenuButton::new(
         menu,
@@ -276,21 +297,7 @@ fn package_form(
         .w_full()
         .max_w(FORM_WIDTH)
         .child(kit::gap(L))
-        .child(
-            kit::h_flex()
-                .child(
-                    div()
-                        .flex_1()
-                        .child(kit::text(Type::Heading, c.text, "Manage packages")),
-                )
-                .child(
-                    kit::Button::quiet("library-packages-close", "Close")
-                        .name("Close the package form")
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app.library.close_package_form();
-                        })),
-                ),
-        )
+        .child(kit::text(Type::Heading, c.text, "Manage packages"))
         // Where the DM first meets the word: what a package is.
         .child(kit::help(crate::library::presentation::PACKAGE_MEANS))
         .child(kit::group_heading("Add a package folder", 0, false))
@@ -314,17 +321,18 @@ fn package_form(
                         .on_click(kit::clicked(cx, |root| {
                             root.app.library.browse_package_path();
                         })),
-                )
-                .child(
-                    kit::Button::secondary("library-add-folder", "Add folder")
-                        .blocked(view.add_blocked.clone())
-                        .on_click(kit::clicked(cx, |root| {
-                            let app = &mut root.app;
-                            app.library.add_package_folder(&mut app.campaigns);
-                        })),
                 ),
         )
-        .child(kept_line(None, view.add_blocked.clone()));
+        .child(package_actions(
+            None,
+            kit::Button::secondary("library-add-folder", "Add folder")
+                .blocked(view.add_blocked.clone())
+                .on_click(kit::clicked(cx, |root| {
+                    let app = &mut root.app;
+                    app.library.add_package_folder(&mut app.campaigns);
+                })),
+            view.add_blocked.clone(),
+        ));
     if let Some(copy) = &view.copy {
         let warning = kit::Message::new(kit::Tone::Warning, copy.warning.clone());
         if copy.naming {
@@ -351,21 +359,17 @@ fn package_form(
             form = form
                 .child(kit::secondary_text("New package name"))
                 .child(
-                    kit::h_flex()
-                        .gap(S)
-                        .pt(XS)
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                kit::TextField::new("library-copy-name", copy.name.clone())
-                                    .name("New package name")
-                                    .on_change(kit::on_edit(cx, |root, words: &str| {
-                                        root.app.library.set_copy_name(words);
-                                    })),
-                            ),
-                        )
-                        .child(register),
+                    kit::h_flex().gap(S).pt(XS).child(
+                        div().flex_1().min_w_0().child(
+                            kit::TextField::new("library-copy-name", copy.name.clone())
+                                .name("New package name")
+                                .on_change(kit::on_edit(cx, |root, words: &str| {
+                                    root.app.library.set_copy_name(words);
+                                })),
+                        ),
+                    ),
                 )
-                .child(kept_line(
+                .child(package_actions(
                     Some(
                         kit::Button::quiet("library-copy-cancel", "Cancel")
                             .density(Density::Read)
@@ -375,6 +379,7 @@ fn package_form(
                             }))
                             .into_any_element(),
                     ),
+                    register,
                     copy.register_blocked.clone(),
                 ));
         } else {
@@ -428,7 +433,7 @@ fn package_form(
                     }),
                 )
             }))
-            .child(kit::secondary_text("Folder"))
+            .child(kit::secondary_text("Parent folder"))
             .child(
                 kit::h_flex()
                     .gap(S)
@@ -436,7 +441,7 @@ fn package_form(
                     .child(
                         div().flex_1().min_w_0().child(
                             kit::TextField::new("library-package-parent", view.folder.clone())
-                                .name("Folder")
+                                .name("Parent folder")
                                 .on_change(kit::on_edit(cx, |root, words: &str| {
                                     let app = &mut root.app;
                                     app.library.set_package_folder(words, &app.campaigns);
@@ -448,10 +453,9 @@ fn package_form(
                             .on_click(kit::clicked(cx, |root| {
                                 root.app.library.browse_package_folder();
                             })),
-                    )
-                    .child(create),
+                    ),
             )
-            .child(kept_line(
+            .child(package_actions(
                 view.clear.then(|| {
                     kit::Button::quiet("library-package-clear", "Clear")
                         .density(Density::Read)
@@ -461,6 +465,7 @@ fn package_form(
                         }))
                         .into_any_element()
                 }),
+                create,
                 view.creation
                     .reason()
                     .map(str::to_owned)
@@ -489,31 +494,32 @@ fn package_form(
                             .child(kit::secondary_text(path.clone())),
                     )
                     .child(
-                        kit::MenuButton::new(
-                            ElementId::Name(format!("library-package-menu-{id}").into()),
-                            kit::Button::quiet(
-                                ElementId::Name(format!("library-package-more-{id}").into()),
-                                "",
-                            )
-                            .icon(crate::gui::icons::EXPAND)
-                            .name(format!("More actions for {name}")),
+                        kit::Button::quiet(
+                            ElementId::Name(format!("library-unregister-{id}").into()),
+                            "Unregister",
                         )
-                        .item(
-                            kit::MenuItem::new("Unregister…")
-                                .destructive()
-                                .blocked(view.unregister_blocked.clone())
-                                .on_click(kit::clicked(cx, move |root| {
-                                    let app = &mut root.app;
-                                    app.library.ask_unregister(id, &app.campaigns);
-                                })),
-                        ),
+                        .name(format!("Unregister {name}"))
+                        .blocked(view.unregister_blocked.clone())
+                        .on_click(kit::clicked(cx, move |root| {
+                            let app = &mut root.app;
+                            app.library.ask_unregister(id, &mut app.campaigns);
+                        })),
                     ),
             )
             .child(kit::rule());
     }
     div()
         .id("library-package-form")
-        .child(form)
+        .child(
+            form.child(
+                kit::Button::quiet("library-packages-close", "Close")
+                    .line_start()
+                    .name("Close the package form")
+                    .on_click(kit::clicked(cx, |root| {
+                        root.app.library.close_package_form();
+                    })),
+            ),
+        )
         .into_any_element()
 }
 

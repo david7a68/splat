@@ -35,6 +35,7 @@ pub struct RunForm {
     pub house_rules: Vec<(Uuid, String, bool)>,
     /// The party fights are weighed for while the campaign has none: how many, at which level.
     pub weigh_for: Option<(u64, u64)>,
+    pub previous_party: Option<(u64, u64)>,
     /// The campaign has a party, so a stated one is not used.
     pub has_party: bool,
     /// The most characters and the highest level a stated party can have.
@@ -78,6 +79,11 @@ impl Encounters {
                 .map(|(id, name)| (*id, name.clone(), options.in_play.contains(id)))
                 .collect(),
             weigh_for: options.weigh_for.map(|stated| (stated.count, stated.level)),
+            previous_party: self
+                .settings
+                .rules
+                .previous_party
+                .map(|party| (party.count, party.level)),
             has_party: !self.snapshot.as_ref()?.scale.party.is_empty(),
             weigh_most: crate::encounter_settings::WEIGH_FOR_MOST,
         })
@@ -106,7 +112,7 @@ impl Encounters {
         )
     }
 
-    /// Choose folder: the run folder field takes the keyboard when it next draws.
+    /// Edit run folder: the run folder field takes the keyboard when it next draws.
     pub fn want_run_folder_focus(&mut self) {
         self.run_folder_focus = true;
     }
@@ -348,6 +354,50 @@ impl Encounters {
         }
     }
 
+    /// Show the warnings with the rule controls that replace the unread choices.
+    pub fn rule_warnings(&self, active: &Campaign) -> Vec<PlainLine<FooterPress>> {
+        let snapshot = self.snapshot.as_ref();
+        let mut messages = design::outcome::Messages::new();
+        // Each unread choice's warning names its line; the file's path and links follow
+        // the last one.
+        let rule_words: Vec<String> = snapshot
+            .map(|snapshot| rule_choices(snapshot, active.id))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, words)| words)
+            .collect();
+        if let Some((last, before)) = rule_words.split_last() {
+            for words in before {
+                messages.outcome(design::outcome::FaultMessage::new(
+                    &super::EncounterFault::FileWarning(words.clone()),
+                ));
+            }
+            messages.outcome(
+                design::outcome::FaultMessage::new(&super::EncounterFault::FileWarning(
+                    last.clone(),
+                ))
+                .file(
+                    design::outcome::FileLine::new(&active.path, "Campaign.md")
+                        .edit()
+                        .show(),
+                ),
+            );
+        }
+        messages.into_plain()
+    }
+
+    /// The house rule note made from Trackers uses the same result as Rules and runs.
+    pub fn made_rule_lines(&mut self, active: &Campaign) -> Vec<PlainLine<FooterPress>> {
+        let frame = design::outcome::PaneFrame::new();
+        let mut messages = design::outcome::Messages::new();
+        self.made_rule_line(&frame, &mut messages, active);
+        messages.into_plain()
+    }
+
+    pub fn has_made_rule(&self) -> bool {
+        self.made_rule.is_some()
+    }
+
     /// Rules and runs' footer lines (`run_settings_footer`).
     pub fn run_settings_lines(&mut self, active: &Campaign) -> Vec<PlainLine<FooterPress>> {
         let frame = design::outcome::PaneFrame::new();
@@ -496,8 +546,7 @@ pub(super) fn run_row_of<'a>(
     rules_saved: &mut Option<(Uuid, crate::encounter_settings::Rules)>,
     discarded_rules: &mut Option<settings_drafts::RulesDraft>,
 ) -> RunRow<'a> {
-    // The unread rule choices' lines, for the save row's state. Their warnings are the
-    // footer's.
+    // The unread rule choices' lines, for the save row's state. The controls carry the warnings.
     let rule_lines: Vec<String> = rule_choices(snapshot, active.id)
         .into_iter()
         .map(|(line, _)| line)

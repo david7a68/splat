@@ -757,10 +757,18 @@ impl<C> State<C> {
         names_need(&names, "needs valid HP", "need valid HP")
     }
 
+    /// Setup and both Next turn controls use the same presence rule as turn advancement.
+    pub fn nobody_present(&self) -> bool {
+        !self.participants.iter().any(|p| p.present)
+    }
+
     /// What Begin combat waits for, by name: valid HP first (`unfit_for_combat`), then
     /// initiative. Absent rows wait for nothing. `Mara, Tobin, Goblin 1 and 2 more need
     /// initiative.`
     pub fn not_ready(&self) -> Option<String> {
+        if self.nobody_present() {
+            return Some("Mark at least one participant present.".into());
+        }
         self.unfit_for_combat().or_else(|| {
             let names: Vec<&str> = self
                 .participants
@@ -779,13 +787,7 @@ impl<C> State<C> {
         if let Some(reason) = self.not_ready() {
             return Err(reason);
         }
-        if !self.participants.iter().any(|p| p.present) {
-            return Err("Mark at least one participant present.".into());
-        }
-        if roster_ties {
-            self.order = (0..self.participants.len()).collect();
-        }
-        State::sort_initiative(self);
+        State::sort_initiative(self, roster_ties);
         self.cursor = self
             .order
             .iter()
@@ -803,7 +805,7 @@ impl<C> State<C> {
         if self.phase != Phase::Running {
             return Err("Begin combat first.".into());
         }
-        if !self.participants.iter().any(|p| p.present) {
+        if self.nobody_present() {
             return Err(NOBODY_PRESENT.into());
         }
         let ending = self.order[self.cursor];
@@ -861,8 +863,12 @@ impl<C> State<C> {
         ))
     }
 
-    pub fn sort_initiative(state: &mut Self) {
-        // Preserve the DM's chosen order for tied totals.
+    pub fn sort_initiative(state: &mut Self, roster_ties: bool) {
+        // Every preview and Begin use the same tie rule. Stable sorting otherwise
+        // preserves the DM’s chosen order.
+        if roster_ties {
+            state.order = (0..state.participants.len()).collect();
+        }
         state
             .order
             .sort_by_key(|i| std::cmp::Reverse(state.participants[*i].initiative));
@@ -928,7 +934,7 @@ impl<C> State<C> {
     /// its turn goes to its new place first: if that is still to come in this round, it acts
     /// again there; if it has passed, it acts there next round.
     pub fn end_turn(state: &mut Self, roster_ties: bool) -> Result<(), String> {
-        if !state.participants.iter().any(|p| p.present) {
+        if state.nobody_present() {
             return Err(NOBODY_PRESENT.into());
         }
         // The rows still to come in this round start after the current one.
@@ -1271,8 +1277,13 @@ pub fn party_at_end(path: &Path, campaign: Uuid) -> Result<BTreeMap<Uuid, (i64, 
 /// A finished or interrupted fight, to read in place.
 pub fn fight_summary(path: &Path, campaign: Uuid) -> Result<FightSummary, String> {
     let run = read_saved::<()>(path, campaign)?;
-    let state = run.state;
-    Ok(FightSummary {
+    Ok(saved_summary(&run))
+}
+
+/// A reader that also needs loot must use the same version of the run.
+pub fn saved_summary(run: &SavedRun) -> FightSummary {
+    let state = &run.state;
+    FightSummary {
         id: run.id,
         ended: matches!(state.phase, Phase::Ended { .. }),
         end_reason: "Ended manually".to_owned(),
@@ -1283,7 +1294,7 @@ pub fn fight_summary(path: &Path, campaign: Uuid) -> Result<FightSummary, String
             .map(FightRow::from)
             .collect(),
         log: state.log.iter().rev().cloned().collect(),
-    })
+    }
 }
 
 impl Participant {

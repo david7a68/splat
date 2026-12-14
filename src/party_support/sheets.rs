@@ -14,7 +14,7 @@ use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
 use std::time::Duration;
 #[path = "linked.rs"]
 mod linked;
-pub use linked::{PendingSheet, SheetOwner};
+pub use linked::{DiscardedSheet, PendingSheet, SheetOwner, SheetStep};
 
 #[derive(Default)]
 pub struct Party {
@@ -28,7 +28,10 @@ pub struct Party {
     campaign: Option<uuid::Uuid>,
     /// One choice per local campaign, even while no sheet has edits.
     pub sync_off: std::collections::BTreeSet<uuid::Uuid>,
+    /// An explicit choice, unlike the first member the roster shows by default.
+    pub opened: std::collections::BTreeMap<uuid::Uuid, String>,
     pub stopping: Option<crate::combat_sync::StopSync>,
+    pub discarded: design::Results<SheetOwner, DiscardedSheet>,
     /// Sync was on when the connection ended, so it stopped. The rail says so.
     pub sync_stopped: bool,
     /// Open the combat sync control when the rail links here.
@@ -65,16 +68,28 @@ impl Party {
             // The window checkpoints the old campaign before leaving it.
             self.campaign = local;
             self.linked.clear();
+            self.discarded = design::Results::default();
             self.stopping = None;
             self.sync_stopped = false;
             self.wants_combat_sync = false;
+            if let Some(id) = local.and_then(|local| self.opened.get(&local))
+                && let Ok(id) = id.parse::<uuid::Uuid>()
+                && self.by_hand.form.is_none()
+                && self.by_hand.member(id).is_some()
+            {
+                self.by_hand.select(id);
+            }
         }
         let campaign =
             campaign.and_then(|c| Some((c.id, c.dndbeyond_campaign_id.clone()?, c.path.clone())));
         let wake = self.connected && campaign.is_some();
         // Both sync and tick can take a roster reply.
         let before = self.reader.revision.revision();
-        self.reader.sync(ctx, epoch, campaign, self.connected);
+        let preferred = local
+            .and_then(|local| self.opened.get(&local))
+            .map(String::as_str);
+        self.reader
+            .sync(ctx, epoch, campaign, self.connected, preferred);
         self.reader.on_page = visible;
         self.reader.tick(session.clone(), ctx);
         if before != self.reader.revision.revision() {
@@ -91,6 +106,7 @@ impl Party {
     /// the party's copy, the cache and the campaign's copy take it. It gets here on the frame's
     /// thread. With the same sheet, only its age changes, and that is not worth a write to disk.
     pub fn take_read(&mut self, id: String, record: EntitySnapshot) {
+        self.reader.errors.remove(&id);
         let same = self
             .reader
             .sheets
@@ -172,6 +188,11 @@ impl Party {
             .map(|(hp, temp, _)| (hp, temp))
     }
 
+    /// The last fight's HP for a manual member, in both the roster and the form heading.
+    pub fn manual_fight_hp(&self, id: uuid::Uuid) -> Option<(i64, i64)> {
+        self.tonight.as_ref()?.values.get(&id).copied()
+    }
+
     /// The members' identities in a run, in the party bar's order: the linked members, then
     /// those made by hand.
     pub fn order(&self) -> Vec<uuid::Uuid> {
@@ -210,7 +231,8 @@ impl Party {
         &self,
         run: &std::collections::BTreeMap<uuid::Uuid, FightRow>,
     ) -> Vec<crate::party_bar::Glance> {
-        self.reader
+        let mut party = self
+            .reader
             .members
             .iter()
             .map(|member| {
@@ -236,6 +258,7 @@ impl Party {
                     id: member.id.clone(),
                     by_hand: false,
                     name: member.name.clone(),
+                    short_name: String::new(),
                     portrait: record.and_then(|record| {
                         crate::party_sync::portrait_path(self.reader.local_scope()?, record)
                     }),
@@ -270,6 +293,7 @@ impl Party {
                     id: member.id.to_string(),
                     by_hand: true,
                     name: facts.name.clone(),
+                    short_name: String::new(),
                     portrait: member.portrait.clone(),
                     hp,
                     max_hp: in_run.and_then(|row| row.max_hp).or(facts.max_hp),
@@ -283,7 +307,9 @@ impl Party {
                     hp_from,
                 }
             }))
-            .collect()
+            .collect::<Vec<_>>();
+        crate::party_bar::Glance::shorten_names(&mut party);
+        party
     }
 
     /// Where the bar's numbers come from, as a status.
@@ -296,7 +322,18 @@ impl Party {
             .iter()
             .any(|glance| Some(glance.hp_from) != strongest);
         let has = |source| glances.iter().any(|glance| glance.hp_from == source);
-        if has(HpFrom::LongRest) || (strongest == Some(HpFrom::Fight) && has(HpFrom::Tonight)) {
+        let hand_hp = glances
+            .iter()
+            .any(|g| g.by_hand && g.hp_from == HpFrom::Sheet);
+        let varied = hand_hp
+            && glances
+                .iter()
+                .any(|g| !g.by_hand || g.hp_from != HpFrom::Sheet);
+        if varied
+            || has(HpFrom::LongRest)
+            || (strongest == Some(HpFrom::Fight) && has(HpFrom::Tonight))
+        {
+            let mixed = mixed || varied;
             return crate::party_bar::Source {
                 icon: if mixed {
                     icons::PARTY
@@ -356,7 +393,7 @@ impl Party {
                 let fresh = freshness(oldest, self.connected);
                 crate::party_bar::Source {
                     icon: fresh.icon,
-                    word: format!("Sheets fetched {}", record_age(oldest)),
+                    word: format!("Sheets last read {}", record_age(oldest)),
                     short: "Sheets",
                     color: fresh.color,
                 }
@@ -392,6 +429,9 @@ impl Party {
         if !self.by_hand.may_leave() {
             return;
         }
+        if let Some(local) = self.campaign {
+            self.opened.insert(local, id.clone());
+        }
         match id
             .parse::<uuid::Uuid>()
             .ok()
@@ -403,6 +443,16 @@ impl Party {
                 self.by_hand.form = None;
                 self.reader.select(id);
             }
+        }
+    }
+
+    /// A successful first save also opens that character.
+    pub fn save_character(&mut self) {
+        self.by_hand.save();
+        if let (Some(local), Some(id)) = (self.campaign, self.by_hand.selected)
+            && !self.by_hand.dirty()
+        {
+            self.opened.insert(local, id.to_string());
         }
     }
 }
@@ -570,13 +620,13 @@ pub fn freshness(record: &EntitySnapshot, connected: bool) -> Freshness {
     let c = colors().connection;
     if connected {
         Freshness {
-            word: format!("Connected · Fetched {age}"),
+            word: format!("Connected · Last read {age}"),
             icon: icons::ONLINE,
             color: c.connected,
         }
     } else {
         Freshness {
-            word: format!("Not connected · Fetched {age}"),
+            word: format!("Not connected · Last read {age}"),
             icon: icons::OFFLINE,
             color: c.offline,
         }
@@ -742,10 +792,14 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
                     ""
                 }
             ),
-            2 if def["level"].as_u64().is_some_and(|level| level > 0)
-                && (v["prepared"] == true || v["alwaysPrepared"] == true) =>
-            {
-                "Prepared".into()
+            2 if def["level"].as_u64().is_some_and(|level| level > 0) => {
+                if v["alwaysPrepared"] == true {
+                    "Always prepared".into()
+                } else if v["prepared"] == false {
+                    "Not prepared".into()
+                } else {
+                    String::new()
+                }
             }
             2 => String::new(),
             _ => source.into(),

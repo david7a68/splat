@@ -91,6 +91,12 @@ pub enum Insert {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delete {
+    Row,
+    Column,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     Tab(bool),
     Vertical(Toward),
@@ -283,6 +289,51 @@ impl Table {
             if rows != self.rows() {
                 safe.truncate(start);
             }
+        }
+    }
+
+    fn delete(&self, words: &str, cell: Cell, how: Delete) -> Option<(String, usize, usize)> {
+        self.words(cell)?;
+        let mut text = String::new();
+        match how {
+            Delete::Row if cell.row > 0 => {
+                let previous = self.lines[cell.row].line.end;
+                let removed = self.row(cell.row)?.line.end;
+                text.push_str(&words[self.range.start..previous]);
+                text.push_str(&words[removed..self.range.end]);
+                Some((text, cell.row.min(self.rows() - 2), 0))
+            }
+            Delete::Column if self.columns() > 1 && self.rectangular() => {
+                for row in &self.lines {
+                    let left = row.slots.first()?.padded.start;
+                    let right = row.slots.last()?.padded.end;
+                    let cut = &row.slots[cell.column].padded;
+                    // Keep the neighbouring cells' padding and alignment marks. Add
+                    // an outer bar on an exposed edge, so an empty cell, list mark
+                    // or single remaining column still parses as a table.
+                    text.push_str(&words[row.line.start..left]);
+                    if cell.column == 0 {
+                        if !text.ends_with('|') {
+                            text.push('|');
+                        }
+                        text.push_str(&words[cut.end + 1..right]);
+                    } else {
+                        text.push_str(&words[left..cut.start - 1]);
+                        text.push_str(&words[cut.end..right]);
+                    }
+                    if cell.column + 1 == self.columns()
+                        && !words[right..row.line.end].starts_with('|')
+                    {
+                        text.push('|');
+                    }
+                    text.push_str(&words[right..row.line.end]);
+                    if row.line.end < self.range.end {
+                        text.push('\n');
+                    }
+                }
+                Some((text, cell.row, cell.column.min(self.columns() - 2)))
+            }
+            _ => None,
         }
     }
 
@@ -546,7 +597,17 @@ impl NoteModel {
 
     pub fn insert_cell(&mut self, cell: Cell, how: Insert) -> Option<Edit> {
         let table = self.table_at(cell.table)?;
-        let (new, r, c) = table.insert(&self.source, cell, how)?;
+        let edit = table.insert(&self.source, cell, how)?;
+        self.resize_table(&table, edit)
+    }
+
+    pub fn delete_cell(&mut self, cell: Cell, how: Delete) -> Option<Edit> {
+        let table = self.table_at(cell.table)?;
+        let edit = table.delete(&self.source, cell, how)?;
+        self.resize_table(&table, edit)
+    }
+
+    fn resize_table(&mut self, table: &Table, (new, r, c): (String, usize, usize)) -> Option<Edit> {
         let next = Table::read(&new, 0..new.len())?;
         let at = next.words(next.cell(r, c))?.start;
         self.table_edit(table.range.clone(), new, table.range.start + at)
@@ -668,6 +729,17 @@ mod tests {
             let source = ["A|B", ":---|---:", "a|b", "c|d"]
                 .map(|line| format!("{prefix}{line}"))
                 .join("\n");
+            let mut smaller = NoteModel::new(source.clone());
+            let t = smaller.table_at(0).unwrap();
+            assert!(smaller.delete_cell(t.cell(0, 0), Delete::Row).is_none());
+            smaller.delete_cell(t.cell(1, 0), Delete::Row).unwrap();
+            smaller.delete_cell(t.cell(1, 0), Delete::Column).unwrap();
+            assert_eq!(
+                smaller.source(),
+                format!("{prefix}|B\n{prefix}|---:\n{prefix}|d")
+            );
+            assert!(smaller.table_at(0).unwrap().rectangular());
+            assert!(smaller.delete_cell(t.cell(0, 0), Delete::Column).is_none());
             let mut note = NoteModel::new(source);
             let t = note.table_at(0).unwrap();
             assert!(note.insert_cell(t.cell(0, 0), Insert::Above).is_none());
@@ -699,6 +771,7 @@ mod tests {
         }
         let mut uneven = NoteModel::new("|a|b|\n|---|---|\n|one|two|three|");
         let t = uneven.table_at(0).unwrap();
+        assert!(uneven.delete_cell(t.cell(0, 0), Delete::Column).is_none());
         assert!(uneven.insert_cell(t.cell(0, 0), Insert::Left).is_none());
         assert!(uneven.insert_cell(t.cell(0, 0), Insert::Below).is_some());
         assert!(uneven.source().ends_with("|one|two|three|"));

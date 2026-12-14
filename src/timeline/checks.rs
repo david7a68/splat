@@ -52,7 +52,7 @@ impl Planned {
 
 /// The message of `Plan “<name>”`.
 fn plan_line_words(name: &str) -> String {
-    format!("“{name}” is in tonight’s plan.")
+    format!("“{name}” is in the plan.")
 }
 
 /// The mark that `Plan “<name>”` leaves at the end of its plan line, which no reader shows: the
@@ -182,7 +182,7 @@ impl RoadMark {
             .ok_or(OffRoad::Changed)
     }
 
-    /// The day the fight is played on, for its plan row: `Day 2 of Road to the ford`, counted
+    /// The day the fight is played on, for its plan row: `Day 2 · Road to the ford`, counted
     /// as the check's name is. `starts` is the clock of `events`.
     pub fn day_words(
         &self,
@@ -194,7 +194,7 @@ impl RoadMark {
         let at = events.iter().position(|event| event.id == within.journey)?;
         let minute = starts[at].unwrap_or(0) + within.at * HOUR;
         Some(format!(
-            "Day {} of {}",
+            "Day {} · {}",
             minute / DAY + 1,
             events[at].label(0)
         ))
@@ -453,6 +453,7 @@ pub struct View<'a> {
 pub struct State {
     event: String,
     typed: BTreeMap<u64, String>,
+    select_error: Option<u64>,
     problem: Option<(Option<u64>, String)>,
 }
 
@@ -488,23 +489,36 @@ impl State {
 
     /// The DM typed in the line at `at`.
     pub fn set_typed(&mut self, at: u64, words: &str) {
+        if self.problem().is_some_and(|(line, _)| line == Some(at)) {
+            self.clear_problem();
+        }
         words.clone_into(self.typed.entry(at).or_default());
     }
 
     /// Enter in the line at `at`: its typed roll, when it is a whole number; else its line says
-    /// why. The field empties either way.
+    /// why. Only accepting the roll clears these words.
     pub fn enter(&mut self, at: u64) -> Option<Act> {
         let typed = self.typed.entry(at).or_default();
-        let act = match design::parse_signed(typed) {
+        match design::parse_signed(typed) {
             Some(value) => Some(Act::Enter(at, value)),
             None if typed.trim().is_empty() => None,
             None => {
                 self.problem = Some((Some(at), "Type a whole number.".into()));
                 None
             }
-        };
-        typed.clear();
-        act
+        }
+    }
+
+    pub fn submitted(&mut self, at: u64) {
+        if self.problem().is_some_and(|(line, _)| line == Some(at)) {
+            self.select_error = Some(at);
+        } else {
+            self.typed.remove(&at);
+        }
+    }
+
+    pub fn select_error(&mut self, at: u64) -> bool {
+        self.select_error.take_if(|line| *line == at).is_some()
     }
 
     /// The fault of the last act: on the line at its offset, or (`None`) on the block.
@@ -606,12 +620,41 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     }
 }
 
+/// A repeated heading needs its file. A repeated heading in one file also needs its key.
+pub fn table_labels(tables: &[Table]) -> Vec<String> {
+    let mut names = std::collections::HashMap::new();
+    let mut files = std::collections::HashMap::new();
+    for table in tables {
+        *names.entry(table.name()).or_insert(0) += 1;
+        *files.entry((table.name(), &table.path)).or_insert(0) += 1;
+    }
+    tables
+        .iter()
+        .map(|table| {
+            let name = table.name();
+            if names[name] == 1 {
+                name.to_owned()
+            } else if files[&(name, &table.path)] == 1 {
+                format!("{name} · {}", table.path)
+            } else {
+                format!("{name} · {} · {}", table.path, table.key)
+            }
+        })
+        .collect()
+}
+
 /// The table menu's word: the chosen table's name, `Table not found`, or `Choose a table`; and
 /// the dice words after it (`1d20 each day`) once a table is chosen.
 pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
     let table = chosen(view.event, view.tables);
     let word = match (table, view.event.checks_table.as_deref()) {
-        (Some(table), _) => table.name().to_owned(),
+        (Some(table), _) => view
+            .tables
+            .iter()
+            .position(|entry| entry.key == table.key)
+            .map(|at| table_labels(view.tables).swap_remove(at))
+            .unwrap_or_else(|| table.name().to_owned()),
+        (None, None) if !shown(view.event) => "No checks".to_owned(),
         (None, Some(key)) if !key.is_empty() => "Table not found".to_owned(),
         _ => "Choose a table".to_owned(),
     };
@@ -686,6 +729,10 @@ enum Taken {
 
 impl LengthDraft {
     /// The words in view for this event: the typed ones while it has a draft.
+    pub fn pending(&self, id: &str) -> bool {
+        self.lines.contains_key(id)
+    }
+
     pub fn words(&self, event: &Event) -> String {
         self.lines
             .get(&event.id)
@@ -817,7 +864,7 @@ mod tests {
         assert_eq!(
             mark.day_words(&events(&road), &starts(&road), session)
                 .as_deref(),
-            Some("Day 2 of Travel")
+            Some("Day 2 · Travel")
         );
         // Rolled again, or edited in Obsidian: other words. Finding 4: these two words share
         // the first eight digits of their sum.
@@ -1003,6 +1050,21 @@ mod tests {
         assert_eq!(
             table_words(&view),
             ("On the road".to_owned(), Some("1d20 each day".to_owned()))
+        );
+        let mut other = table("ice", "On the road", Per::Day);
+        other.path = "Ice.md".into();
+        let duplicates = [
+            tables[0].clone(),
+            table("dusk", "On the road", Per::Day),
+            other,
+        ];
+        assert_eq!(
+            table_labels(&duplicates),
+            [
+                "On the road · Road.md · road",
+                "On the road · Road.md · dusk",
+                "On the road · Ice.md"
+            ]
         );
         let event = journey("journey", Some("gone"));
         let view = View {

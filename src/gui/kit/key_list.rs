@@ -48,6 +48,7 @@ struct Objects {
     /// The active row's object: when the rows change under it (a sync edit, a new note), the
     /// active row follows its object, or goes when the object went.
     active_id: Option<SharedString>,
+    copied: Option<super::Copied<SharedString>>,
     /// The object whose row menu this list opened.
     menu: Option<SharedString>,
     /// The commands of the open menu, made when it opened (`Rc<Vec<RowCommand<V>>>`): the menu
@@ -170,6 +171,12 @@ impl KeyList {
     pub fn reset(&mut self) {
         self.active = None;
         self.objects.active_id = None;
+        self.objects.copied = None;
+    }
+
+    /// The row that supplied the link gets the receipt, from either its menu or Ctrl+C.
+    pub fn copy_link(&mut self, id: SharedString, link: String, window: &mut Window, cx: &mut App) {
+        self.objects.copied = Some(super::Copied::write(id, link, window, cx));
     }
 
     /// What `keystroke` does to a list of `count` rows with `page` rows in view, typed in the
@@ -342,6 +349,11 @@ pub enum RowAction {
     Menu,
     /// Ctrl+C: a `[[link]]` to the row's object, in the form the Reader resolves.
     CopyLink,
+    /// F2: edit the name of the row’s object.
+    Rename,
+    /// Move one place in an ordered list.
+    Earlier,
+    Later,
     /// Delete: the row's object is removed, with its Undo or its question.
     Delete,
     /// Ctrl+click, or a middle click: the row's object opens beside, in Lookup.
@@ -378,6 +390,9 @@ pub const ROW_KEYS: &[KeyRow<RowAction>] = &[
         chords: &[Chord::Ctrl("c")],
         words: "Copy a link to it",
     },
+    KeyRow::new(RowAction::Rename, &[Chord::Plain("f2")], "Rename"),
+    ORDER_KEYS[0],
+    ORDER_KEYS[1],
     KeyRow {
         action: RowAction::Delete,
         chords: &[Chord::Plain("delete")],
@@ -389,6 +404,28 @@ pub const ROW_KEYS: &[KeyRow<RowAction>] = &[
         words: "Open it beside, in Lookup (or a middle click)",
     },
 ];
+
+/// All ordered rows, including plans, rosters and groups, share the list's keys.
+pub const ORDER_KEYS: &[KeyRow<RowAction>] = &[
+    KeyRow::new(RowAction::Earlier, &[Chord::Alt("up")], "Move up"),
+    KeyRow::new(RowAction::Later, &[Chord::Alt("down")], "Move down"),
+];
+
+pub fn move_up(event: &KeyDownEvent, cx: &App) -> Option<bool> {
+    let stroke = &event.keystroke;
+    let ctrl = stroke.modifiers.secondary(cx);
+    super::key_table::find(ORDER_KEYS, &stroke.key, stroke.modifiers, ctrl)
+        .map(|action| action == RowAction::Earlier)
+}
+
+pub fn move_item(up: bool) -> super::MenuItem {
+    let (row, icon) = if up {
+        (&ORDER_KEYS[0], crate::gui::icons::MOVE_UP)
+    } else {
+        (&ORDER_KEYS[1], crate::gui::icons::MOVE_DOWN)
+    };
+    super::MenuItem::new(row.words).icon(icon).key(row.keys())
+}
 
 /// The keys of `key` as a menu item shows them (`Shift+F10 or Menu`).
 fn keys_of(key: RowAction) -> Option<String> {
@@ -444,7 +481,7 @@ impl<V: 'static> RowCommand<V> {
     properties! {
         /// Why it cannot now: its key does nothing and its menu item shows the reason.
         blocked(reason),
-        /// Red words in the menu (Remove, Delete).
+        /// Red words in the menu for an action without Undo.
         destructive,
     }
 }
@@ -659,16 +696,9 @@ enum Holder {
     Frame,
     /// A row in view (`Keys::fill`): so a press on the blank room under the rows is the page's.
     FirstInRange,
-    /// A row of a list of rows of their own heights (`Keys::measured`), chosen as the list is
-    /// built (its layout reads one row at a time): the active row at or under the top row, else
-    /// the top row.
+    /// A measured list builds one row at a time. Start at the active row or
+    /// at the scroll top, skipping empty slots when the list has no active row.
     Top(usize),
-}
-
-impl Holder {
-    fn is_row(&self) -> bool {
-        !matches!(self, Self::Frame)
-    }
 }
 
 /// Where a list's rows find the open row menu as they are made.
@@ -922,6 +952,9 @@ impl<V: 'static> Keys<V> {
             if let Some(keys) = command.key.and_then(keys_of) {
                 item = item.key(keys);
             }
+            if command.key == Some(RowAction::Delete) {
+                item = item.removal();
+            }
             if command.destructive {
                 item = item.destructive();
             }
@@ -1054,8 +1087,17 @@ impl<V: 'static> Keys<V> {
         let entity = cx.entity().downgrade();
         let focus = (self.owner)(view).focus_handle(cx, true);
         let field = (self.owner)(view).objects.field.clone();
+        let copied = (self.owner)(view)
+            .objects
+            .copied
+            .as_ref()
+            .and_then(super::Copied::owner)
+            .cloned();
         let active = self.active(view);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
+        // A measured list builds one row per call, starting at its scroll top.
+        // Remember the first real stop across those calls for this draw only.
+        let measured_stop = std::cell::OnceCell::new();
         move |range, window, cx| {
             // The keyboard's row shows its ring while the list has the keyboard, or its search
             // field does (the field moves the active row: the DM sees which one Enter takes).
@@ -1065,23 +1107,24 @@ impl<V: 'static> Keys<V> {
                 && active.is_some()
                 && field.as_ref().is_some_and(|field| field.is_focused(window));
             let ring = listed || searched;
-            // The row that holds the list's keyboard place: the active row in view, else the
-            // first row in view.
-            let holds = match &holder {
-                Holder::Frame => None,
-                Holder::FirstInRange => Some(
-                    active
-                        .filter(|row| range.contains(row))
-                        .unwrap_or(range.start),
-                ),
-                Holder::Top(row) => Some(*row),
-            };
+            let in_range = active.filter(|row| range.contains(row));
+            let mut range_stop = None;
             let drawn = rows(range.clone(), window, cx);
             range
                 .zip(drawn)
                 .map(|(at, row)| {
                     visit();
                     let c = colors();
+                    let object = index.as_ref().and_then(|index| index.id(at));
+                    let row = if copied.is_some() && copied == object {
+                        super::h_flex()
+                            .gap(crate::gui::theme::XS)
+                            .child(div().flex_1().min_w_0().child(row))
+                            .child(super::secondary_text("Copied").flex_none())
+                            .into_any_element()
+                    } else {
+                        row.into_any_element()
+                    };
                     let mut frame = div()
                         .id(ElementId::NamedChild(
                             std::sync::Arc::new(list_id.clone()),
@@ -1090,11 +1133,25 @@ impl<V: 'static> Keys<V> {
                         .relative()
                         .w_full()
                         .child(row);
-                    if holds == Some(at) {
+                    // After an object goes away the list keeps the keyboard, but no
+                    // other object inherits its commands. Skip headings and empty
+                    // slots without searching beyond the rows being drawn.
+                    let stop = index.is_none() || object.is_some();
+                    let holds = match holder {
+                        Holder::Frame => false,
+                        Holder::FirstInRange => in_range.map_or_else(
+                            || stop && *range_stop.get_or_insert(at) == at,
+                            |row| row == at,
+                        ),
+                        Holder::Top(row) if active.is_some() => row == at,
+                        Holder::Top(first) => {
+                            at >= first && stop && *measured_stop.get_or_init(|| at) == at
+                        }
+                    };
+                    if holds {
                         frame = frame.track_focus(&focus);
                     }
-                    let keyboard = active.or(holds.filter(|_| holder.is_row()));
-                    if ring && keyboard == Some(at) {
+                    if ring && active.map_or(holds, |row| row == at) {
                         // The keyboard's row: the ring inside its edge, over its content.
                         frame = frame.child(super::target(
                             div()
@@ -1106,7 +1163,7 @@ impl<V: 'static> Keys<V> {
                             "Keyboard row",
                         ));
                     }
-                    let Some(object) = index.as_ref().and_then(|index| index.id(at)) else {
+                    let Some(object) = object else {
                         return frame.into_any_element();
                     };
                     let gesture = |key: RowAction| {

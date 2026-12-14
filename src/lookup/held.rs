@@ -44,6 +44,14 @@ impl HeldNpc {
         }
     }
 
+    /// A manual change supersedes a previous reroll of this NPC.
+    pub fn edit_attribute(&mut self, at: usize, words: &str) {
+        if let Some(npc) = self.0.as_mut() {
+            npc.edit_attribute(at, words);
+            self.1.end();
+        }
+    }
+
     /// One part rolled again; the others stay. A failed roll keeps the part it had.
     pub fn reroll(
         &mut self,

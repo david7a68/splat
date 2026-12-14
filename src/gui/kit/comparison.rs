@@ -196,18 +196,14 @@ impl RenderOnce for DraftComparison {
         let headings = flex_row()
             .gap(S)
             .pr(SCROLL_BAR_WIDTH)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(label(self.headings[0].clone(), 0)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(label(self.headings[1].clone(), 0)),
-            );
+            .child(div().flex_1().min_w_0().child(super::target(
+                label(self.headings[0].clone(), 0),
+                self.headings[0].clone(),
+            )))
+            .child(div().flex_1().min_w_0().child(super::target(
+                label(self.headings[1].clone(), 0),
+                self.headings[1].clone(),
+            )));
         let rows = aligned.clone();
         // The room after the rows: prose keeps three lines of the texts in view at the end;
         // source, one line.

@@ -271,7 +271,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     facts
 }
 
-/// Session lines about this entry, and its own and other entries’ Log lines.
+/// Session lines about this entry and other entries’ Log lines. Its own Log is already here.
 /// A past task is never an active thread. Keep that decision with the session reader.
 pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
     const LIMIT: usize = 8;
@@ -299,18 +299,10 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
         recent.insert(position, (number, source, at));
         recent.truncate(LIMIT);
     };
-    if let Some(at) = index.position(item.entry.id) {
-        for (line, _) in item
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| line.in_log())
-        {
-            add(at, line);
-        }
-    }
     for mention in index.lines_about(item.entry.id) {
-        if let Some(line) = mention.line {
+        if let Some(line) = mention.line
+            && index.items[mention.source].entry.id != item.entry.id
+        {
             add(mention.source, line);
         }
     }
@@ -321,11 +313,7 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
             PlayedLine {
                 source,
                 line,
-                name: if item.entry.id == from.entry.id {
-                    format!("{} · Log", index.name_of(from))
-                } else {
-                    source_name(index, item, source)
-                },
+                name: source_name(index, item, source),
                 words: from.lines[line].words(),
                 heading: from.lines[line].heading.clone(),
             }

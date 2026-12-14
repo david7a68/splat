@@ -134,6 +134,12 @@ pub enum Action {
         cookie: Zeroizing<String>,
         remember: bool,
     },
+    /// Only after Settings accepted the matching sign-in reply. A cancelled
+    /// Connect can finish authenticating, but can never change the vault.
+    Store {
+        cookie: Zeroizing<String>,
+        remember: bool,
+    },
     Refresh(Zeroizing<String>),
     Forget,
 }
@@ -165,27 +171,25 @@ fn perform(vault: &dyn Vault, action: Action) -> Result<Outcome, String> {
                 warning: None,
             }),
         },
-        Action::Connect { cookie, remember } => {
-            let session = auth::connect(cookie)?;
-            let warning = if remember {
-                vault.save(&session.cookie()).err()
-            } else {
-                // Remove any older saved account when choosing a temporary session.
-                vault.forget().err()
-            };
-            Ok(Outcome {
-                session: Some(session),
-                warning,
-            })
-        }
-        Action::Refresh(cookie) => Ok(Outcome {
+        Action::Connect { cookie, .. } | Action::Refresh(cookie) => Ok(Outcome {
             session: Some(auth::connect(cookie)?),
             warning: None,
         }),
-        Action::Forget => Ok(Outcome {
+        Action::Store { cookie, remember } => Ok(Outcome {
             session: None,
-            warning: vault.forget().err(),
+            warning: if remember {
+                vault.save(&cookie).err()
+            } else {
+                vault.forget().err()
+            },
         }),
+        Action::Forget => {
+            vault.forget()?;
+            Ok(Outcome {
+                session: None,
+                warning: None,
+            })
+        }
     }
 }
 
@@ -297,11 +301,19 @@ mod tests {
         }
         assert!(perform(&LockedVault, Action::Restore).is_err());
         assert_eq!(
-            perform(&LockedVault, Action::Forget)
-                .unwrap()
-                .warning
-                .as_deref(),
+            perform(&LockedVault, Action::Forget).err().as_deref(),
             Some("locked")
         );
+        for remember in [false, true] {
+            let outcome = perform(
+                &LockedVault,
+                Action::Store {
+                    cookie: Zeroizing::new("test-cookie".to_owned()),
+                    remember,
+                },
+            )
+            .unwrap();
+            assert_eq!(outcome.warning.as_deref(), Some("locked"));
+        }
     }
 }

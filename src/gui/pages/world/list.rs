@@ -22,7 +22,7 @@ use std::rc::Rc;
 /// One row of the list, as data.
 #[derive(Clone, PartialEq)]
 enum Flat {
-    Nothing(&'static str),
+    Nothing(String),
     Check(View, &'static str, String),
     /// The place of a check row that is not shown: no height, no stop for the keys. Each check
     /// row keeps its place, so one that comes or goes moves no other row (`follow_rows`).
@@ -168,11 +168,8 @@ impl Default for ListCache {
 /// The rows of checks, unreadable notes and repair drafts: few, so they are made each frame.
 fn small_rows(root: &mut SplatRoot, index: &ContentIndex) -> (Vec<Flat>, Vec<Flat>) {
     let page = &mut root.app.world_page;
-    if page.layout().stories() {
-        return (Vec::new(), Vec::new());
-    }
     let mut before = Vec::new();
-    if page.search().trim().is_empty() {
+    {
         let shown = page.check_rows_shown();
         for view in [View::Questions, View::Problems] {
             before.push(
@@ -205,6 +202,7 @@ fn small_rows(root: &mut SplatRoot, index: &ContentIndex) -> (Vec<Flat>, Vec<Fla
 pub(super) fn render(
     root: &mut SplatRoot,
     index: &ContentIndex,
+    width: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -227,6 +225,9 @@ pub(super) fn render(
     let folds = page.fold_count();
     // A patch of the index changed some notes only (`ContentIndex::changed_since`): with no
     // words and no filter, their rows and the check rows change in place.
+    let query_changed = root.pages.world.list.key.as_ref().is_none_or(|old| {
+        old.search != key.search || old.layout != layout || old.filter != key.filter
+    });
     let changed = root.pages.world.list.key.as_ref().and_then(|old| {
         let only_notes = old.layout == layout
             && layout.stable_groups(index, old.generation)
@@ -257,23 +258,27 @@ pub(super) fn render(
         let terms = Rc::new(crate::matching::search_terms(&key.search, true));
         let groups = root.app.world_page.list_groups(index);
         let mut rows = before;
-        if groups.is_empty() && index.broken_world.is_empty() {
-            rows.push(Flat::Nothing(if index.note_faults().notes() == 0 {
-                "No world notes yet."
-            } else {
-                "Nothing here matches."
-            }));
+        if groups.is_empty() && after.is_empty() {
+            rows.push(Flat::Nothing(
+                if !searching && key.filter.is_empty() && index.note_faults().notes() == 0 {
+                    "No world notes yet.".to_owned()
+                } else {
+                    crate::design::no_matches("notes")
+                },
+            ));
         }
         for (at, group) in groups.into_iter().enumerate() {
             let open = (!searching).then(|| !root.app.world_page.folded(&group.key));
-            rows.push(Flat::Heading {
-                key: group.key,
-                title: group.title,
-                count: group.count,
-                folder: group.folder,
-                first: at == 0,
-                open,
-            });
+            if !matches!(layout, Layout::Directory(_)) {
+                rows.push(Flat::Heading {
+                    key: group.key,
+                    title: group.title,
+                    count: group.count,
+                    folder: group.folder,
+                    first: at == 0,
+                    open,
+                });
+            }
             rows.extend(
                 group
                     .rows
@@ -301,6 +306,17 @@ pub(super) fn render(
     {
         state.scroll_to_reveal_item(at);
     }
+    if query_changed {
+        root.pages.world.list.keys.reset();
+        if !root.app.world_page.search().trim().is_empty()
+            && let Some(first) = rows
+                .iter()
+                .position(|row| matches!(row, Flat::Note(_) | Flat::Broken { .. }))
+        {
+            keys(rows.len()).set_active(root, first);
+            state.scroll_to_reveal_item(first);
+        }
+    }
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
     let filter = root.app.world_page.filter();
@@ -325,7 +341,7 @@ pub(super) fn render(
         .map(|id| id.to_string());
     let scoped =
         matches!(layout, Layout::Directory(Some(scope)) if Some(scope.place) != page.selected());
-    let outside = (!search.trim().is_empty() || scoped)
+    let outside = (!search.trim().is_empty() || scoped || !filter.is_empty() || layout.stories())
         && open
             .as_ref()
             .is_some_and(|id| root.pages.world.list.index.row_of(id).is_none());
@@ -359,7 +375,7 @@ pub(super) fn render(
                 bar = bar
                     .child(kit::secondary_text(place))
                     .child(
-                        kit::Button::quiet("world-everywhere", "Clear place").on_click(
+                        kit::Button::quiet("world-everywhere", "Show all places").on_click(
                             kit::clicked(cx, |root| {
                                 root.app.world_page.show_list(Layout::Directory(None))
                             }),
@@ -412,46 +428,24 @@ pub(super) fn render(
         .relative()
         .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
         .child(
-            // Clear beside the field while it holds words, as in Library and Lookup.
+            // The clear button takes the same space from the first character.
             kit::h_flex()
                 .gap(theme::S)
                 .pb(theme::XS)
                 .child(div().flex_1().min_w_0().child({
                     let field = kit::TextField::new("world-search", search.clone())
                         .search()
-                        .placeholder("Find a note")
+                        .clearable("world-search-clear", "Clear world search")
+                        .placeholder("Find a note…")
                         .name("Search the world")
                         .on_change(on_words(cx, |root, words| {
                             root.app.world_page.set_search(words);
                         }));
-                    // Escape clears the words first; in an empty field it is the window's
-                    // (it closes Lookup).
-                    let field = if search.is_empty() {
-                        field
-                    } else {
-                        field.on_escape(super::on_key(cx, |root, _, _, _, _| {
-                            root.app.world_page.set_search("");
-                        }))
-                    };
                     // Down from the search goes into the list (`kit::Keys`).
                     keys.field(field, cx)
-                }))
-                .when(!search.is_empty(), |line| {
-                    line.child(kit::Button::quiet("world-search-clear", "Clear").on_click(
-                        cx.listener(|root: &mut SplatRoot, _, _, cx| {
-                            root.app.world_page.set_search("");
-                            cx.notify();
-                        }),
-                    ))
-                }),
+                })),
         )
-        .child(
-            kit::wrapping_row()
-                .gap(theme::XS)
-                .pb(theme::XS)
-                .child(filter_bar)
-                .child(tools),
-        )
+        .child(div().pb(theme::XS).child(filter_bar.beside(tools)))
         .when_some(
             root.app.world_page.widened().map(str::to_owned),
             |column, name| {
@@ -459,7 +453,7 @@ pub(super) fn render(
                     kit::text(
                         theme::Type::Small,
                         theme::colors().muted,
-                        format!("The filter now lets in \u{201c}{name}\u{201d} to show it."),
+                        format!("Filter widened to show {name}."),
                     )
                     .pb(theme::XS),
                 )
@@ -484,7 +478,7 @@ pub(super) fn render(
                 "Notes",
                 root,
                 &state,
-                move |at, _, cx| row(&rows[at], at, (&entity, &row_keys), cx),
+                move |at, window, cx| row(&rows[at], at, (&entity, &row_keys), (window, width), cx),
                 cx,
             )
         }))
@@ -600,7 +594,7 @@ fn row_id(flat: &Flat) -> Option<SharedString> {
 
 /// The list's keys (`kit::Keys`): Up and Down move over the rows (headings are no stop), Enter
 /// opens the row as a press does. A note's row copies its `[[link]]` on Ctrl+C and opens in
-/// Lookup on Ctrl+click or a middle click; its menu (Shift+F10, right-click) lists both.
+/// Lookup on Ctrl+click or a middle click. Its menu also offers Rename and Delete.
 fn keys(count: usize) -> kit::Keys<SplatRoot> {
     let rows = |root: &mut SplatRoot| root.pages.world.list.rows.clone();
     kit::Keys::new(
@@ -636,17 +630,22 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             if super::world(root).is_none_or(|(_, index)| index.position(id).is_none()) {
                 return Vec::new();
             }
-            vec![
+            let mut rows = vec![
                 kit::RowCommand::keyed(
                     kit::RowAction::CopyLink,
                     "Copy link",
-                    move |root: &mut SplatRoot, _, cx| {
+                    move |root: &mut SplatRoot, window, cx| {
                         let Some((_, index)) = super::world(root) else {
                             return;
                         };
                         if let Some(position) = index.position(id) {
                             let link = index.link_to(position);
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                            root.pages.world.list.keys.copy_link(
+                                id.to_string().into(),
+                                link,
+                                window,
+                                cx,
+                            );
                         }
                     },
                 ),
@@ -658,7 +657,9 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                         cx.notify();
                     },
                 ),
-            ]
+            ];
+            super::files::commands(root, id, &mut rows);
+            rows
         },
     )
 }
@@ -680,6 +681,7 @@ fn row(
     flat: &Flat,
     at: usize,
     (entity, keys): (&WeakEntity<SplatRoot>, &kit::Keys<SplatRoot>),
+    (window, width): (&Window, gpui::Pixels),
     cx: &mut App,
 ) -> AnyElement {
     let c = theme::colors();
@@ -687,7 +689,7 @@ fn row(
         .upgrade()
         .map(|root| root.read(cx).app.world_page.view());
     match flat {
-        Flat::Nothing(message) => kit::text(theme::Type::Body, c.muted, *message)
+        Flat::Nothing(message) => kit::text(theme::Type::Body, c.muted, message.clone())
             .py(theme::XS)
             .into_any_element(),
         Flat::Gap(_) => div().into_any_element(),
@@ -713,8 +715,18 @@ fn row(
             let selected = root.is_some_and(|root| root.app.world_page.row_selected(note.id));
             let unsaved = root.is_some_and(|root| root.app.world_note_unsaved(note.id));
             let index = root.and_then(|root| root.app.lookup.index());
+            let indent = theme::L * note.depth.min(6) as f32;
+            let tree = root.is_some_and(|root| root.app.world_page.tree_shown());
+            let gutter = if tree { theme::MIN_TARGET } else { px(0.0) };
+            let room = width
+                - indent
+                - gutter
+                - theme::SCROLL_BAR_WIDTH
+                - theme::S * 4.0
+                - theme::MIN_TARGET;
             let row = note_row(
                 note,
+                (window, room),
                 (
                     selected,
                     unsaved,
@@ -726,8 +738,6 @@ fn row(
                 press(entity, keys, at),
                 keys.listed(),
             );
-            let indent = theme::L * note.depth.min(6) as f32;
-            let tree = root.is_some_and(|root| root.app.world_page.tree_shown());
             if let Some(root) = root
                 && tree
                 && let Some(index) = index.as_deref()
@@ -802,29 +812,12 @@ fn heading(
     at: usize,
     entity: &WeakEntity<SplatRoot>,
 ) -> AnyElement {
-    let c = theme::colors();
     let words = if folder {
         crate::design::FolderGroup::of_path(title).words()
     } else {
         title.to_owned()
     };
-    let body = if folder {
-        kit::flex_row()
-            .gap(theme::XS)
-            .items_center()
-            .child(kit::icon(
-                icons::phosphor::FOLDER,
-                theme::Type::Small,
-                c.muted,
-            ))
-            .child(kit::text(
-                theme::Type::Small,
-                c.muted,
-                format!("{words}  {count}"),
-            ))
-    } else {
-        kit::label(title.to_owned(), count)
-    };
+    let body = kit::label(words.clone(), count);
     let place = div()
         .pt(if first { theme::XS } else { theme::L })
         .pb(theme::XS);
@@ -853,6 +846,7 @@ fn heading(
 /// with no second line is one `Read` row tall. Each level of depth sets it in by `S`.
 fn note_row(
     note: &ListRowData,
+    (window, room): (&Window, gpui::Pixels),
     (selected, unsaved, directory): (bool, bool, bool),
     index: Option<&ContentIndex>,
     press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
@@ -863,7 +857,7 @@ fn note_row(
     let second = note.second_line(index).map(str::to_owned);
     let name = format!("{} · {}", note.name, second.as_deref().unwrap_or_default());
     let title = kit::marked(
-        if selected && second.is_some() {
+        if selected {
             theme::Type::Strong
         } else {
             theme::Type::Body
@@ -908,6 +902,19 @@ fn note_row(
     } else {
         match second {
             None => row.height(theme::Density::Read.row()).child(title),
+            // Use the selected type and allow for an unsaved mark even on a clean row.
+            // Neither moving the selection nor typing then changes the row's height.
+            Some(detail)
+                if note.terms.is_empty()
+                    && note.kept.is_empty()
+                    && kit::measure::width(window, theme::Type::Strong, &note.name)
+                        + kit::measure::width(window, theme::Type::Small, &detail)
+                        <= room =>
+            {
+                row.height(theme::Density::Read.row())
+                    .child(title)
+                    .child(marked_line(&detail, &note.terms))
+            }
             Some(second) => row.height(px(40.0)).child(
                 kit::v_flex()
                     .min_w_0()

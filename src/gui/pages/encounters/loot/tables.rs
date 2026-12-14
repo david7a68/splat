@@ -22,6 +22,8 @@ pub(super) struct Tables {
     // An existing deferred roll is replaced only when the DM accepts the preview
     // or saves a different roll. A change to this row cancels the target.
     pub replace: Option<(usize, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<Vec<String>>,
 }
 
 impl Selection {
@@ -74,6 +76,7 @@ impl Tables {
     }
 
     pub(super) fn finish(&mut self) {
+        self.reviewed = None;
         self.replace = None;
         if let Some(sel) = &mut self.selected {
             sel.preview = None;
@@ -197,7 +200,8 @@ impl List {
         panel = panel.child(
             kit::TextField::new(self.id("find-table"), tables.word.clone())
                 .name("Find a roll table")
-                .placeholder("Find a roll table")
+                .placeholder("Find a roll table…")
+                .clearable(self.id("clear-table"), "Clear table search")
                 .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, word: &str| {
                     let state = list.state(root);
                     state.tables.word = word.to_owned();
@@ -209,8 +213,8 @@ impl List {
         if found.is_empty() {
             return panel.child(kit::help("No tables match."));
         }
-        let start = page_start(tables.page, found.len());
-        for row in start..(start + PAGE).min(found.len()) {
+        let start = page_start(tables.page, found.len(), self.page);
+        for row in start..(start + self.page).min(found.len()) {
             let table = &catalog.sources.tables[found.at(row).unwrap()];
             let key = table.key.clone();
             let list = self.clone();
@@ -380,11 +384,11 @@ impl List {
                 ),
             );
         }
-        let start = page_start(sel.page, table.rows.len());
+        let start = page_start(sel.page, table.rows.len(), self.page);
         panel = panel
             .child(kit::rule())
             .child(kit::label("Table", table.rows.len()));
-        for (i, row) in table.rows.iter().enumerate().skip(start).take(PAGE) {
+        for (i, row) in table.rows.iter().enumerate().skip(start).take(self.page) {
             let span = if row.min == row.max {
                 row.min.to_string()
             } else {

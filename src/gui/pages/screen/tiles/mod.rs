@@ -142,6 +142,8 @@ fn trackers_footer<'f>(
     }
 }
 
+const TRACKERS_REPAIR: &str = "Open Trackers (Ctrl+T) to mend it.";
+
 /// Why the trackers show nothing: `Trackers.md` or a house rule note cannot be read, in the
 /// trackers' words.
 fn trackers_fault(trackers: &crate::trackers::Trackers) -> Option<gpui::SharedString> {
@@ -222,6 +224,11 @@ pub(super) fn view(
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
             test_rows::view(root, room, window, cx)
         }
+        Kind::Unknown(unknown)
+            if !room.arranging && unknown.why() == &crate::screen::CannotShow::SecondLookup =>
+        {
+            lookup::duplicate(root, room, unknown.words().into(), cx)
+        }
         Kind::Unknown(unknown) => View::body(Body::Missing {
             words: unknown.words().into(),
             next: None,
@@ -245,8 +252,8 @@ pub(super) fn key(
     match kind {
         Kind::Run => run::key(root, key, own, cx),
         Kind::QuickActions(quick) => quick::key(root, held, quick, key, cx),
-        Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
-        Kind::CurrentScene | Kind::Rolls => {
+        Kind::Section(section) if section::key(root, held, section, key, own, window, cx) => true,
+        Kind::CurrentScene | Kind::Rolls | Kind::Section(_) | Kind::Entry(_) => {
             own && crate::gui::kit::scroll::key_step(
                 &root.pages.screen.tab(held, cx).body,
                 key,
@@ -254,11 +261,6 @@ pub(super) fn key(
             )
         }
         // Lookup's own controls take their keys.
-        Kind::Party
-        | Kind::Encounters
-        | Kind::Due
-        | Kind::Lookup
-        | Kind::Entry(_)
-        | Kind::Unknown(_) => false,
+        Kind::Party | Kind::Encounters | Kind::Due | Kind::Lookup | Kind::Unknown(_) => false,
     }
 }

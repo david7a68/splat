@@ -376,7 +376,7 @@ fn mutation(
         Change::Add(d, count, bag) if *count > 0 && d.kind != CUSTOM => {
             let (parent, kind) = match bag {
                 None => (campaign, CAMPAIGN),
-                Some(bag) if bag.id != 0 && !d.container && !d.pack => (bag.id, CONTAINER),
+                Some(bag) if bag.id != 0 && !d.loose_only() => (bag.id, CONTAINER),
                 Some(_) => return Err("Add containers and packs to the party inventory.".into()),
             };
             (

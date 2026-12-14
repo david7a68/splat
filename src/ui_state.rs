@@ -80,9 +80,14 @@ pub struct UiState {
     /// The local campaigns where the DM stopped Combat sync on the Party page.
     #[serde(default)]
     pub party_sync_off: std::collections::BTreeSet<Uuid>,
-    /// The DM opened the session list on the Session page.
+    /// Last character opened from the roster, Session bar or DM screen, per campaign.
     #[serde(default)]
-    pub session_list_open: bool,
+    pub party_member: BTreeMap<Uuid, String>,
+    /// A single list preference used to apply to every campaign.
+    #[serde(default, skip_serializing, rename = "session_list_open")]
+    pub old_session_list_open: bool,
+    #[serde(default, deserialize_with = "notebooks")]
+    pub notebooks: BTreeMap<Uuid, crate::sessions::page::Notebook>,
     /// The DM screen's row height on this computer and the grid shown in each campaign.
     #[serde(default)]
     pub dm_screen: crate::screen::Kept,
@@ -90,6 +95,34 @@ pub struct UiState {
     /// without it opens the window at its default size, centred.
     #[serde(default)]
     pub windows: BTreeMap<String, WindowPlace>,
+}
+
+impl UiState {
+    /// The old list switch had no campaign ID. Assign it once to the campaign
+    /// that opens on upgrade, leaving every other campaign on its own defaults.
+    pub fn restore_notebooks(&mut self, active: Option<Uuid>) {
+        if std::mem::take(&mut self.old_session_list_open)
+            && let Some(id) = active
+        {
+            self.notebooks
+                .entry(id)
+                .or_insert_with(crate::sessions::page::Notebook::with_list);
+        }
+    }
+}
+
+fn notebooks<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<BTreeMap<Uuid, crate::sessions::page::Notebook>, D::Error> {
+    let mut saved = BTreeMap::new();
+    if let serde_json::Value::Object(campaigns) = serde_json::Value::deserialize(input)? {
+        for (id, book) in campaigns {
+            if let (Ok(id), Ok(book)) = (id.parse(), serde_json::from_value(book)) {
+                saved.insert(id, book);
+            }
+        }
+    }
+    Ok(saved)
 }
 
 type Places = BTreeMap<String, BTreeMap<Uuid, SessionPlace>>;
@@ -254,15 +287,23 @@ impl Store {
         places
     }
 
-    /// Write only when something changed. A failed write costs only the next restart.
-    pub fn save(&mut self, state: &UiState) {
+    #[cfg(test)]
+    pub(crate) fn saved_width(&self, key: &str) -> Option<f32> {
+        self.saved.column_widths.get(key).copied()
+    }
+
+    /// Only a successful write advances the baseline. The window retries the latest state.
+    pub fn save(&mut self, state: &UiState) -> bool {
         if &self.saved == state {
-            return;
+            return true;
+        }
+        if let Some(path) = &self.path
+            && write(path, state).is_err()
+        {
+            return false;
         }
         self.saved = state.clone();
-        if let Some(path) = &self.path {
-            let _ = write(path, state);
-        }
+        true
     }
 }
 
@@ -318,7 +359,9 @@ mod tests {
             touchpad_speed: crate::touchpad::TouchpadSpeed::Twelve,
             party_bar: Some(false),
             party_sync_off: [Uuid::new_v4()].into(),
-            session_list_open: true,
+            party_member: BTreeMap::from([(Uuid::new_v4(), "1234".to_owned())]),
+            old_session_list_open: false,
+            notebooks: [(Uuid::new_v4(), crate::sessions::page::Notebook::with_list())].into(),
             dm_screen: {
                 let mut kept = crate::screen::Kept::showing(
                     Uuid::from_u128(7),
@@ -352,7 +395,14 @@ mod tests {
             )]),
             ..state
         };
-        store.save(&state);
+        fs::create_dir_all(&path).unwrap();
+        assert!(!store.save(&state));
+        assert!(
+            !store.save(&state),
+            "a failed save does not advance the baseline"
+        );
+        fs::remove_dir(&path).unwrap();
+        assert!(store.save(&state), "retry the same window state");
         assert_eq!(Store::at(path.clone()).load(), state);
         // An old Add to and an old explicit Play looked alike. Keep the rest of the
         // file, preserve No session and never silently resume an ID.
@@ -401,6 +451,23 @@ mod tests {
             store.with_places(&BTreeMap::new())["second"][&campaign],
             SessionPlace::AddTo(Some(session))
         );
+        fs::write(&path, r#"{"session_list_open":true}"#).unwrap();
+        let mut store = Store::at(path.clone());
+        let mut read = store.load();
+        read.restore_notebooks(Some(campaign));
+        assert_eq!(
+            read.notebooks,
+            BTreeMap::from([(campaign, crate::sessions::page::Notebook::with_list())])
+        );
+        assert!(store.save(&read));
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(
+            saved.get("session_list_open").is_none(),
+            "save the campaign preference once"
+        );
+        let mut next = store.load();
+        next.restore_notebooks(Some(other));
+        assert_eq!(next, read, "the other campaign keeps its own panel");
         // A file from before columns could be dragged still opens.
         fs::write(&path, r#"{"page":"Party"}"#).unwrap();
         assert_eq!(

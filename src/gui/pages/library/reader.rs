@@ -3,11 +3,10 @@
 //! title, the body's notices, the body) or Edit Markdown (the editor), or a changed file's
 //! choices and comparison; the pane's footer under it all.
 use super::{footer, forms};
+use crate::design::results::Kept as _;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::reader::entry::{EntryText, EntryView, Source};
-use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, L, M, READER_MEASURE, S, Type, TypeExt, XS, colors,
-};
+use crate::gui::theme::{Density, HAIRLINE_WIDTH, L, READER_MEASURE, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::library::model::{ReaderAct, ReaderView, ToolbarOwner};
 use crate::library::view::NoLinks;
@@ -48,10 +47,30 @@ pub(super) fn pane(
         app.library
             .reader_view(&app.campaigns, index.as_ref(), &subtitle)
     };
-    let Some((view, lines)) = view else {
+    let Some((mut view, mut lines)) = view else {
         return empty_reader(root, cx);
     };
-    let footer = footer::render(&footer::reader_scope(), lines, cx);
+    if let Some(addition) = &root.pages.library.fight_addition {
+        lines.extend(addition.line(root));
+    }
+    let mut footer = footer::render(&footer::reader_scope(), lines, cx);
+    if let Some(duplicate) = view.duplicate.take() {
+        footer.insert(
+            0,
+            kit::QuietSection::new(
+                ElementId::Name(format!("library-duplicate-{:?}", view.key).into()),
+                "Repair duplicate entry",
+            )
+            .default_open(true)
+            .children(footer::render_named(
+                "library-duplicate",
+                &footer::reader_scope(),
+                vec![duplicate],
+                cx,
+            ))
+            .into_any_element(),
+        );
+    }
     entry(root, view, width, footer, index, window, cx)
 }
 
@@ -98,7 +117,195 @@ fn current(root: &SplatRoot, owner: &ToolbarOwner) -> bool {
         && root.app.library.toolbar_owner().as_ref() == Some(owner)
 }
 
-/// Keep Back in the same place when the source label changes.
+/// Keep a press with the campaign, fight and file that offered it. In particular, a
+/// stale Add must never start another fight after the previous one closes.
+#[derive(Clone, PartialEq, Eq)]
+struct FightCommand {
+    owner: ToolbarOwner,
+    campaign: uuid::Uuid,
+    run: Option<uuid::Uuid>,
+    file: crate::lookup::EntryFile,
+    displayed: crate::design::memo::Revision,
+    indexed: crate::design::memo::Revision,
+    name: String,
+    blocked: Option<String>,
+}
+
+fn fight_command(root: &SplatRoot, view: &ReaderView) -> Option<FightCommand> {
+    let app = &root.app;
+    let campaign = app.campaigns.active_id()?;
+    let entry = view
+        .entry()
+        .filter(|entry| view.toolbar.usable_creature && entry.kind == "creature")?;
+    let file = crate::lookup::EntryFile {
+        folder: (&view.key.0).into(),
+        path: view.key.1.clone(),
+        id: entry.id,
+        heading: None,
+    };
+    let index = app.lookup.index()?;
+    let at = index.position(entry.id)?;
+    // Two copies can have the same id. Only a campaign's actual choice can join.
+    if index.entry_file(at).as_ref() != Some(&file)
+        || crate::world::start_fight(&index.items[at], &index).is_none()
+    {
+        return None;
+    }
+    let run = app.encounters.run();
+    let blocked = if app.library.unsaved_entry().is_some() || view.disk.is_some() {
+        Some("Save or discard the creature’s changes first.".to_owned())
+    } else if let Some(run) = run {
+        run.add_to_fight_reason(entry)
+    } else {
+        app.encounters.plan_blocked().map(str::to_owned)
+    };
+    Some(FightCommand {
+        owner: app.library.toolbar_owner()?,
+        campaign,
+        run: run.map(|run| run.id()),
+        file,
+        displayed: view.parsed.revision(),
+        indexed: index.items[at].revision(),
+        name: view.name.clone(),
+        blocked,
+    })
+}
+
+impl FightCommand {
+    fn label(&self) -> &'static str {
+        if self.run.is_some() {
+            "Add to fight"
+        } else {
+            "Start fight"
+        }
+    }
+
+    fn icon(&self) -> &'static str {
+        if self.run.is_some() {
+            icons::ADD
+        } else {
+            icons::RUN
+        }
+    }
+
+    fn accessible_name(&self) -> String {
+        if self.run.is_some() {
+            format!("Add {} to the fight", self.name)
+        } else {
+            format!("Start a fight with {}", self.name)
+        }
+    }
+
+    fn button(&self, cx: &mut Context<SplatRoot>) -> kit::Button {
+        let command = self.clone();
+        kit::Button::quiet("library-fight", self.label())
+            .icon(self.icon())
+            .name(self.accessible_name())
+            .density(Density::Read)
+            .blocked(self.blocked.clone())
+            .on_click(kit::clicked(cx, move |root| command.press(root)))
+    }
+
+    fn menu_item(self, cx: &mut Context<SplatRoot>) -> kit::MenuItem {
+        kit::MenuItem::new(self.label())
+            .icon(self.icon())
+            .accessible_name(self.accessible_name())
+            .blocked(self.blocked.clone())
+            .on_click(kit::clicked(cx, move |root| self.press(root)))
+    }
+
+    fn press(&self, root: &mut SplatRoot) {
+        if !current(root, &self.owner) || self.blocked.is_some() {
+            return;
+        }
+        let Some(index) = root.app.lookup.index() else {
+            return;
+        };
+        let app = &mut root.app;
+        let Some((view, _)) =
+            app.library
+                .reader_view(&app.campaigns, Some(&index), &app.library.open_subtitle())
+        else {
+            return;
+        };
+        if fight_command(root, &view).as_ref() != Some(self) {
+            return;
+        }
+        let app = &mut root.app;
+        if self.run.is_some() {
+            let add = crate::world::AddToFight {
+                entry: self.file.id,
+                stat_block: self.file.id,
+                npc: false,
+            };
+            if let Some(reason) = app.add_from_reader(&index, &add) {
+                app.library.report_error(reason);
+            } else if let Some(step) = app
+                .encounters
+                .run()
+                .and_then(|run| run.newest_step_result())
+            {
+                root.pages.library.fight_addition = Some(FightAddition {
+                    owner: self.owner.clone(),
+                    step: step.value().owner(),
+                    name: view.name,
+                });
+            }
+        } else if let Some(at) = index.position(self.file.id)
+            && let Some(fight) = crate::world::start_fight(&index.items[at], &index)
+        {
+            app.start_fight_with(&fight);
+        }
+    }
+}
+
+/// A reference to the run's own result. Both the result and its Undo need
+/// the newest step, even when another action lands between paint and press.
+pub(super) struct FightAddition {
+    owner: ToolbarOwner,
+    step: crate::encounter_run::StepOwner,
+    name: String,
+}
+
+impl FightAddition {
+    fn line(
+        &self,
+        root: &SplatRoot,
+    ) -> Option<crate::library::model::FooterLine<crate::library::LibraryPress>> {
+        use crate::design::outcome::{PaneFrame, Said, UndoStep, Verb};
+        let shown = root
+            .app
+            .encounters
+            .run()?
+            .newest_step_result()
+            .filter(|step| current(root, &self.owner) && step.value().owner() == self.step)?;
+        let frame = PaneFrame::new();
+        let line = shown.outcome(&frame, |_| {
+            Said::new(crate::sentence!("Added {} to the fight.", self.name))
+                .undo(
+                    UndoStep::of(Verb::Add, self.name.clone())
+                        .pressed_as(crate::library::LibraryPress::UndoFight),
+                )
+                .into()
+        });
+        Some(line.into_plain())
+    }
+}
+
+pub(super) fn undo_fight(root: &mut SplatRoot, ticket: Option<crate::design::results::Ticket>) {
+    if let Some(addition) = &root.pages.library.fight_addition
+        && current(root, &addition.owner)
+        && let Some(run) = root.app.encounters.run_mut()
+    {
+        let press = crate::design::outcome::Press {
+            id: crate::encounter_run::view::RunPress::UndoStep,
+            ticket,
+        };
+        run.run_press(Some(press), &mut None);
+    }
+}
+
+/// Keep the actions still when the source label changes.
 fn toolbar_mode(
     view: &ReaderView,
     owner: ToolbarOwner,
@@ -118,7 +325,7 @@ fn toolbar_mode(
     }));
     let reserved = mode
         .width(window)
-        .max(kit::Segmented::new("library-mode", ["Read", "Markdown source"], 0).width(window));
+        .max(kit::Segmented::new("library-mode", ["Read", "Source"], 0).width(window));
     (mode, reserved)
 }
 
@@ -134,13 +341,19 @@ fn toolbar(
     let width = window.use_keyed_state("library-toolbar-width", cx, |_, _| px(0.));
     let mut room = *width.read(cx);
     let owner = root.app.library.toolbar_owner().expect("an open note");
-    let more = kit::Button::quiet("library-more", "More").density(Density::Read);
+    let more = kit::Button::quiet("library-more", "")
+        .icon(icons::EXPAND)
+        .name("More actions for this entry")
+        .density(Density::Read);
     let reserve = more.width(window) + S;
     let mut items = Vec::new();
-    let unsaved = root.app.library.unsaved_entry().is_some();
-    if unsaved {
-        room -= S + kit::measure::width(window, Type::Body, icons::DRAFT);
+    let pin = view.entry().and_then(|entry| {
+        crate::gui::pages::screen::placement::pin_button(root, entry.id, "library-pin", cx)
+    });
+    if pin.is_some() {
+        room -= S + crate::gui::pages::screen::placement::pin_width(window);
     }
+    let fight = fight_command(root, view);
     let (mode, reserved) = toolbar_mode(view, owner.clone(), window, cx);
     let mut line = kit::h_flex()
         .relative()
@@ -154,12 +367,8 @@ fn toolbar(
             }
         }));
     // With Lookup beside a narrow list even the mode may need the menu.
-    let back = root
-        .places
-        .destination(crate::history::Step::Back, &mut root.app)
-        .is_some_and(crate::places::Place::in_library);
-    let extras = !bar.actions.is_empty();
-    if room < reserved || ((back || extras) && room < reserved + reserve) {
+    let extras = !bar.actions.is_empty() || fight.is_some();
+    if room < reserved || (extras && room < reserved + reserve) {
         mode.in_menu(window, cx);
         for (source, label) in [(false, "Read"), (true, bar.source_label)] {
             let owner = owner.clone();
@@ -188,36 +397,17 @@ fn toolbar(
         room -= reserved;
         line = line.child(div().w(reserved).child(mode));
     }
-    if back {
-        let back = || {
-            kit::Button::quiet("library-back", "Back")
-                .icon(icons::HISTORY_BACK)
-                .density(Density::Read)
-                .hint("Return to the entry before this link. During a draft, read it in Lookup.")
-        };
-        let with_key = back().key("Alt+Left");
-        let button = if with_key.width(window) + S + reserve <= room {
-            with_key
+    if let Some(command) = fight {
+        let button = command.button(cx);
+        let needed = button.width(window) + S;
+        if needed + reserve <= room {
+            room -= needed;
+            line = line.child(button);
         } else {
-            back()
-        };
-        let owner = owner.clone();
-        let go = cx.listener(move |root, _, window, cx| {
-            if current(root, &owner) {
-                crate::gui::places::step(root, crate::history::Step::Back, window, cx);
-            }
-        });
-        room -= S + button.width(window);
-        let remaining = if extras { reserve } else { px(0.) };
-        if room < remaining {
-            items.push(kit::MenuItem::new("Back").on_click(go));
-        } else {
-            line = line.child(button.on_click(go));
+            items.push(command.menu_item(cx));
         }
     }
-    if unsaved {
-        line = line.child(kit::unsaved_mark("library-reader-unsaved"));
-    }
+    line = line.children(pin);
     let mut used = px(0.);
     let buttons = bar
         .actions
@@ -232,7 +422,8 @@ fn toolbar(
         })
         .collect::<Vec<_>>();
     // Reserve More even on a wide reader. Delete is always last, apart from frequent actions.
-    if used > room
+    if !items.is_empty()
+        || used > room
         || bar
             .actions
             .iter()
@@ -257,7 +448,7 @@ fn toolbar(
                 .blocked(blocked.clone())
                 .on_click(press);
             items.push(if act == ReaderAct::Delete {
-                item.destructive()
+                item.removal()
             } else {
                 item
             });
@@ -270,32 +461,41 @@ fn toolbar(
         );
         line = line.child(div().flex_1().min_w_0().flex().justify_end().child(menu));
     }
-    kit::v_flex()
-        .child(line)
-        .children(
-            bar.draft_reason
-                .iter()
-                .chain(&bar.duplicate_reason)
-                .cloned()
-                .map(kit::secondary_text),
-        )
-        .into_any_element()
+    line.into_any_element()
 }
 
 /// The owner and file line: the owner's status, then the path and its links.
-fn file_line(view: &ReaderView) -> AnyElement {
+fn file_line(view: &ReaderView, width: f32, window: &Window) -> AnyElement {
     let c = colors();
     let line = &view.file_line;
     let (icon, words, color) = &line.status;
+    let link = |text| kit::text::width(window, Type::Body, text) + S;
+    let status = kit::text::width(window, Type::Small, words) + Density::Read.control();
+    let links = if line.folder_only {
+        link("Show folder")
+    } else {
+        link("Show file")
+    };
+    let extra = if line.obsidian {
+        link("Edit in Obsidian")
+    } else {
+        px(0.)
+    };
+    let compact = f32::from(status + links + extra + L) > width;
     let mut row = kit::h_flex()
+        .when(compact, |row| row.flex_wrap())
         .gap(S)
         .min_w_0()
         .min_h(Density::Read.control())
-        .child(kit::status(&kit::Status::new(
-            *icon,
-            words.clone(),
-            theme::color(*color),
-        )));
+        .child(
+            kit::status(&kit::Status::new(
+                *icon,
+                words.clone(),
+                theme::color(*color),
+            ))
+            .flex_none()
+            .max_w_full(),
+        );
     if let Some((folder, relative)) = &line.file {
         let path = folder.join(relative);
         if line.folder_only {
@@ -336,21 +536,10 @@ fn file_line(view: &ReaderView) -> AnyElement {
 }
 
 /// The save row: the draft's word, Discard and the reason at the left, Save at the right.
-fn save_row(
-    view: &ReaderView,
-    width: f32,
-    owns_key: bool,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+fn save_row(view: &ReaderView, owns_key: bool, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let row = view.save_row.as_ref()?;
-    let reason = row
-        .reason
-        .as_ref()
-        .and_then(|(long, short)| row_reason(window, width, long, short))
-        .or(row.lock.clone());
     let (icon, word, color) = &row.word;
-    let save = kit::Button::primary_when(row.primary, "library-save", "Save")
+    let save = kit::Button::primary_when(row.primary, "library-save", "Save entry")
         .density(Density::Read)
         .key_when("Ctrl+S", owns_key)
         .blocked(row.save_blocked.clone())
@@ -378,60 +567,18 @@ fn save_row(
                     )),
                 )
             })
-            .children(reason.map(|reason| kit::secondary_text(reason).truncate()))
+            .children(row.problem.as_ref().map(|reason| {
+                div()
+                    .id("library-parse-error")
+                    .min_w_0()
+                    .flex_shrink_1()
+                    .with_tooltip(reason.clone())
+                    .child(kit::text(Type::Small, theme::color(*color), reason.clone()).truncate())
+            }))
             .child(div().flex_1())
             .child(save)
             .into_any_element(),
     )
-}
-
-/// The reason on the save row (`save_row_with`): its long form when it fits whole beside the
-/// widest state word, Discard and Save, else its short form, else none. Measured in the type
-/// each part is set in.
-fn row_reason(window: &mut Window, width: f32, long: &str, short: &str) -> Option<String> {
-    use crate::design::save_row::{InvalidCause, SaveWord};
-    let gap = f32::from(S);
-    let measure =
-        |window: &mut Window, ty: Type, words: &str| f32::from(kit::text::width(window, ty, words));
-    let button = |window: &mut Window, words: &str, key: Option<&str>| {
-        measure(window, Type::Strong, words)
-            + key.map_or(0.0, |key| f32::from(S) + measure(window, Type::Small, key))
-            + 2.0 * f32::from(M)
-    };
-    let word = [
-        SaveWord::Invalid(InvalidCause::Incomplete),
-        SaveWord::Invalid(InvalidCause::Refused),
-        SaveWord::Invalid(InvalidCause::Unreadable),
-        SaveWord::New,
-        SaveWord::ChangedOnDisk,
-        SaveWord::NotSaved,
-        SaveWord::Unsaved,
-        SaveWord::Saved,
-        SaveWord::NoChanges,
-    ]
-    .into_iter()
-    .map(|word| {
-        let status = word.status();
-        measure(
-            window,
-            Type::Small,
-            &format!("{} {}", status.icon, status.word),
-        )
-    })
-    .fold(0.0, f32::max);
-    let room = width.min(EDITOR_MAX_WIDTH)
-        - button(window, "Save", Some("Ctrl+S"))
-        - word
-        - button(window, "Discard", None)
-        - 4.0 * gap;
-    let fits = |window: &mut Window, words: &str| measure(window, Type::Small, words) <= room;
-    if fits(window, long) {
-        Some(long.to_owned())
-    } else if fits(window, short) {
-        Some(short.to_owned())
-    } else {
-        None
-    }
 }
 
 /// A notice in the body with its repair.
@@ -483,7 +630,7 @@ fn technical_details(words: String) -> impl IntoElement {
 /// The open entry.
 fn entry(
     root: &mut SplatRoot,
-    view: ReaderView,
+    mut view: ReaderView,
     width: f32,
     footer: Vec<AnyElement>,
     index: &Option<Arc<ContentIndex>>,
@@ -496,69 +643,96 @@ fn entry(
     let mut head = kit::v_flex()
         .w_full()
         .flex_none()
-        .child(toolbar(root, &view, window, cx))
-        .child(file_line(&view));
-    if let Some(row) = save_row(&view, width, root.pages.save.on_page(), window, cx) {
+        .child(if root.pages.library.find.is_open() {
+            let owner = root.app.library.toolbar_owner().expect("an open note");
+            toolbar_mode(&view, owner, window, cx).0.in_menu(window, cx);
+            kit::FindBar::new("library-find", &root.pages.library.find)
+                .in_header()
+                .placeholder("Find in entry")
+                .into_any_element()
+        } else {
+            div()
+                .min_h(theme::CONTROL_HEIGHT)
+                .child(toolbar(root, &view, window, cx))
+                .into_any_element()
+        })
+        .child(file_line(&view, width, window));
+    if let Some(row) = save_row(&view, root.pages.save.on_page(), cx) {
         head = head.child(row);
-        if view.repair_near_save
-            && let Some(reason) = view.notices.first()
-        {
-            head = head.child(
-                div()
-                    .pb(S)
-                    .child(kit::Message::new(reason.tone, reason.words.clone())),
-            );
-        }
+    } else if view.toolbar.source && view.origin.builtin {
+        head = head.child(kit::secondary_text(
+            "Built-in entries are read only. Copy to… makes one you can edit.",
+        ));
     }
-    let body: AnyElement = if let Some(disk) = &view.disk {
-        disk_body(&view, disk, cx)
+    if let Some(discarded) = view.discarded.take() {
+        head = head.children(footer::render_named(
+            "library-discarded",
+            &footer::reader_scope(),
+            vec![discarded],
+            cx,
+        ));
+    }
+    let (body, wide) = if let Some(disk) = &view.disk {
+        (disk_body(&view, disk, cx), true)
     } else if view.toolbar.source {
         // One editor state per file, kept by the page, so a repair or a new creature can put
         // the caret where `editor_pane` puts it.
         let key = format!("{:?}-{}", view.key.0, view.key.1);
-        let handle = match &root.pages.library.editor {
-            Some((kept, handle)) if *kept == key => handle.clone(),
+        let (handle, returning) = match &root.pages.library.editor {
+            Some((kept, handle)) if *kept == key => (handle.clone(), true),
             _ => {
                 let handle = kit::EditorHandle::new("", window, cx);
                 root.pages.library.editor = Some((key.clone(), handle.clone()));
-                handle
+                (handle, false)
             }
         };
-        if let Some(focus) = root.app.library.take_editor_focus(view.repair_line) {
+        if let Some(focus) = root
+            .app
+            .library
+            .take_editor_focus(view.repair_line, returning)
+        {
             use crate::library::model::EditorFocus;
             handle.show_words(view.draft.clone(), window, cx);
             handle.focus(window, cx);
             match focus {
                 EditorFocus::Keep => {}
                 EditorFocus::Caret(at) => handle.set_caret(at, cx),
-                EditorFocus::Select(range) => handle.select(range, cx),
             }
         }
         let editable = view.editable;
-        let editor = kit::TextEditor::new(
-            ElementId::Name(format!("library-editor-{key}").into()),
-            view.draft.clone(),
+        let id = ElementId::Name(format!("library-editor-{key}").into());
+        root.pages.library.find.search_editor(
+            &id,
+            &view.draft,
+            view.parsed.revision(),
+            &handle,
+            window,
+            cx,
+        );
+        let editor = kit::TextEditor::new(id, view.draft.clone())
+            .handle(&handle)
+            .name("Markdown editor")
+            .mono()
+            .fill()
+            // A built-in entry's source reads and copies, but takes no typing.
+            .read_only(!editable)
+            .follow_links(view.entry().map(crate::lookup::NoteFile::of))
+            .on_note_link(follow_note(index, cx))
+            .on_change(cx.listener(move |root, words: &str, _, cx| {
+                if editable {
+                    root.app.library.edit_draft(words);
+                    cx.notify();
+                }
+            }));
+        (
+            div()
+                .size_full()
+                .max_w(px(EDITOR_MAX_WIDTH))
+                .pt(XS)
+                .child(editor)
+                .into_any_element(),
+            true,
         )
-        .handle(&handle)
-        .name("Markdown editor")
-        .mono()
-        .fill()
-        // A built-in entry's source reads and copies, but takes no typing.
-        .read_only(!editable)
-        .follow_links(view.entry().map(crate::lookup::NoteFile::of))
-        .on_note_link(follow_note(index, cx))
-        .on_change(cx.listener(move |root, words: &str, _, cx| {
-            if editable {
-                root.app.library.edit_draft(words);
-                cx.notify();
-            }
-        }));
-        div()
-            .size_full()
-            .max_w(px(EDITOR_MAX_WIDTH))
-            .pt(XS)
-            .child(editor)
-            .into_any_element()
     } else {
         read_body(root, &view, index, window, cx)
     };
@@ -611,21 +785,34 @@ fn entry(
     .scope(&footer::reader_scope())
     .header(head)
     .children(choices)
-    .child(body);
+    // The footer can restore a removed entry. Pressing Undo must not first pick
+    // the automatic preview and expire that entry's draft.
+    .child(
+        div()
+            .w_full()
+            .when(editing || comparing, |view| view.h_full())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|root, _, _, _| root.app.library.use_reader()),
+            )
+            .child(body),
+    );
     pane = if editing || comparing {
         pane.fixed()
     } else {
         pane.scroll(&root.pages.library.reader_scroll)
     };
-    if !editing {
-        // Read: Ctrl+F finds in the entry's prose. The Markdown editor has no find.
-        pane = pane.find(&root.pages.library.find, "Find in entry");
-    }
+    pane = pane.find_in_header(&root.pages.library.find);
     for line in footer {
         pane = pane.footer(line);
     }
     // The mode row heads the whole entry: Ctrl+Tab from the editor or the prose steps it.
+    // Keep the scroll bar next to the last column, unless a wide table needs the room.
     kit::tabs::scope(div(), "library-mode")
+        .when(!wide, |reader| {
+            reader.max_w(READER_MEASURE * 2. + theme::XL + theme::SCROLL_BAR_WIDTH)
+        })
+        .on_scroll(cx.listener(|root, _, _, _| root.app.library.use_reader()))
         .flex()
         .flex_col()
         .size_full()
@@ -650,7 +837,7 @@ fn read_body(
     index: &Option<Arc<ContentIndex>>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, bool) {
     let mut head = kit::v_flex().w_full().max_w(READER_MEASURE).pt(XS).child(
         crate::gui::pages::reader::entry::title_with_art(
             &view.title,
@@ -659,12 +846,6 @@ fn read_body(
             cx,
         ),
     );
-    if let Some(entry) = view.entry()
-        && let Some(pin) =
-            crate::gui::pages::screen::placement::pin_button(root, entry.id, "library-pin", cx)
-    {
-        head = head.child(pin);
-    }
     if !view.notices.is_empty() {
         head = head.child(kit::gap(L));
     }
@@ -709,11 +890,21 @@ fn read_body(
     .jump_in(&root.pages.library.reader_scroll)
     .lands(root.pages.library.asked.landing())
     .find(&root.pages.library.find);
-    let reader = match root.app.library.links() {
+    let reader = if view.editable {
+        let owner = root.app.library.toolbar_owner();
+        reader.on_fix_line(kit::on_edit(cx, move |root, line: &usize| {
+            if root.app.library.toolbar_owner() == owner {
+                root.app.library.edit_line(*line);
+            }
+        }))
+    } else {
+        reader
+    };
+    let (reader, wide) = match root.app.library.links() {
         Some(links) => reader.render_with(links, window, cx),
         None => reader.render_with(&NoLinks, window, cx),
     };
-    kit::v_flex()
+    let body = kit::v_flex()
         .w_full()
         .relative()
         .child(kit::markdown::select::entry(
@@ -723,7 +914,8 @@ fn read_body(
         .child(head)
         .child(reader)
         .child(kit::markdown::select::end())
-        .into_any_element()
+        .into_any_element();
+    (body, wide)
 }
 
 /// A note link pressed in the entry (its reader, or Ctrl+click in its source): the Library opens
@@ -823,7 +1015,11 @@ fn disk_body(
             .choose_disk(&shown, *choice, &root.ctx, &app.campaigns);
         cx.notify();
     });
-    let message = kit::Message::new(disk.tone, disk.words.clone()).draft_choices(
+    let mut message = kit::Message::new(disk.tone, disk.words.clone());
+    if disk.disk_text().is_some() {
+        message = message.copy_draft("library-copy-draft", view.draft.clone());
+    }
+    let message = message.draft_choices(
         ("library-disk-keep", disk.keep()),
         ("library-disk-lose", disk.lose()),
         choose,
@@ -839,7 +1035,7 @@ fn disk_body(
     match disk.disk_text() {
         Some(text) => body
             .size_full()
-            .child(
+            .child(kit::target(
                 div().flex_1().min_h_0().child(
                     kit::DraftComparison::new(
                         ElementId::Name(
@@ -850,7 +1046,8 @@ fn disk_body(
                     )
                     .source(),
                 ),
-            )
+                "Library file comparison",
+            ))
             .into_any_element(),
         None => body
             .child(kit::group_heading("Your draft", 0, false))

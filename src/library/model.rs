@@ -99,15 +99,9 @@ pub fn list_empty_words(
     } else if let Some(entries) = filtered {
         format!("No {entries} match these filters. Remove a filter.")
     } else if scope == Scope::Campaign && !searching {
-        "No campaign entries yet. Copy an entry here with Copy to…, or create one with New entry."
-            .to_owned()
-    } else if searching && wider {
-        format!(
-            "No entries match in {}. Try fewer words, or search Everything.",
-            scope_name(campaigns, scope)
-        )
+        "No campaign entries yet.".to_owned()
     } else if searching {
-        "No entries match. Try fewer words.".to_owned()
+        crate::design::no_matches("entries")
     } else {
         "No entries in this section.".to_owned()
     };
@@ -266,14 +260,12 @@ pub struct ToolbarOwner(FileId, Option<Uuid>);
 pub struct Toolbar {
     pub source: bool,
     pub source_label: &'static str,
+    /// One creature the campaign can use, for comparison and fights.
+    pub usable_creature: bool,
     /// The mode switch waits: the body states the file's fault.
     pub mode_blocked: Option<String>,
     /// Each extra: its words, what it does and why it waits.
     pub actions: Vec<(&'static str, ReaderAct, Option<String>)>,
-    /// Several actions can wait on the same duplicate file.
-    pub duplicate_reason: Option<String>,
-    /// The draft's reason on the toolbar's line, with no save row.
-    pub draft_reason: Option<String>,
 }
 
 /// Why `Make NPC note` waits on a creature that is not the campaign's own, with the step that
@@ -343,10 +335,8 @@ pub struct FileLine {
 pub struct SaveRowView {
     pub word: (String, String, crate::design::Color),
     pub discard: bool,
-    /// Why other acts wait for this draft: its long and short form (the long one when it fits).
-    pub reason: Option<(String, String)>,
-    /// The campaign-switch reason after Discard.
-    pub lock: Option<String>,
+    /// A fault in the current words belongs on the same line as Invalid.
+    pub problem: Option<String>,
     pub save_blocked: Option<String>,
     pub primary: bool,
 }
@@ -381,7 +371,7 @@ impl DiskView {
 
     pub fn lose(&self) -> &'static str {
         match self.change {
-            DiskChange::Missing => "Remove entry and lose draft",
+            DiskChange::Missing => "Close entry and lose draft",
             _ => "Reload and lose my draft",
         }
     }
@@ -433,9 +423,10 @@ pub struct ReaderView {
     pub toolbar: Toolbar,
     pub file_line: FileLine,
     pub save_row: Option<SaveRowView>,
+    pub discarded: Option<FooterLine<LibraryPress>>,
+    pub duplicate: Option<FooterLine<LibraryPress>>,
     pub editable: bool,
     pub notices: Vec<BodyNotice>,
-    pub repair_near_save: bool,
     pub disk: Option<DiskView>,
     /// The draft's words, shared: made once for each revision of the draft, so a frame that
     /// draws them copies none (`TextDraft::shared`).
@@ -467,8 +458,6 @@ pub enum EditorFocus {
     Keep,
     /// The caret at this byte, the start of the repair's line (`focus_repair`).
     Caret(usize),
-    /// These bytes selected: the initiative's value of a new creature (`focus_hp`).
-    Select(std::ops::Range<usize>),
 }
 
 /// Where an entry's own words start in its Markdown: past a byte-order mark, the properties (the
@@ -568,6 +557,13 @@ impl Library {
             .map(|(at, l)| OpenNote::new(l.note_at(at)));
     }
 
+    /// A press, scroll or keyboard action on the preview makes it a history stop.
+    pub fn use_reader(&mut self) {
+        if let Some(open) = &mut self.open_note {
+            open.by_list = false;
+        }
+    }
+
     /// A load: the open note is note `at` of the new notes (None: its file is gone). Who opened
     /// it stays.
     pub(crate) fn reopen(&mut self, at: Option<usize>) {
@@ -609,7 +605,7 @@ impl Library {
     /// (`entries`); in Creatures, Spells or Items that kind's facts. None elsewhere: the list
     /// shows no bar and filters by nothing. The one rule for the bar, the list and its words.
     fn filter_facts(&self) -> Option<(&'static [Facet], &'static str)> {
-        if !self.search.trim().is_empty() {
+        if self.section == Section::All || !self.search.trim().is_empty() {
             return Some((&Facet::ALL, "entries"));
         }
         self.section
@@ -620,14 +616,23 @@ impl Library {
     /// The filter in force: the part of the kept filter that the list's facts name
     /// (`filter_facts`). The bar shows it and the list filters by it.
     pub fn filter(&self) -> Filter {
-        self.filter_facts()
-            .map_or_else(Filter::default, |(facts, _)| self.filter.part(facts))
+        if !self.search.trim().is_empty() {
+            self.search_filter.clone()
+        } else if self.section == Section::All {
+            self.all_filter.clone()
+        } else {
+            self.filter_facts()
+                .map_or_else(Filter::default, |(facts, _)| self.filter.part(facts))
+        }
     }
 
-    /// The bar changed the filter in force to `part`. Another kind's chosen facts stay, for
-    /// when the DM goes back to that kind.
+    /// Search and All entries have their own choices. A section keeps just its own facts.
     pub fn set_filter(&mut self, part: Filter) {
-        if let Some((facts, _)) = self.filter_facts() {
+        if !self.search.trim().is_empty() {
+            self.search_filter = part;
+        } else if self.section == Section::All {
+            self.all_filter = part;
+        } else if let Some((facts, _)) = self.filter_facts() {
             self.filter.set_part(facts, part);
         }
     }
@@ -676,6 +681,15 @@ impl Library {
             .then_some("Wait for the Library to load."))
     }
 
+    /// The header and Ctrl+N must leave a draft or changed file in view.
+    pub fn new_entry_blocked(&self, campaigns: &Campaigns) -> Option<String> {
+        self.page_locked().map(str::to_owned).or_else(|| {
+            Places::of(campaigns)
+                .create()
+                .map(|reason| reason.as_str().to_owned())
+        })
+    }
+
     /// The header line (`show`'s `TitleLine`) and the no-campaign line under it.
     pub fn header(
         &self,
@@ -685,7 +699,6 @@ impl Library {
     ) -> Header {
         let total = self.total();
         let locked = self.page_locked();
-        let no_place = Places::of(campaigns).create();
         let stopped_reading = self.stopped_reading();
         let open_lock = match locked {
             Some(_) if self.dirty() && self.disk_change.is_none() => {
@@ -721,16 +734,13 @@ impl Library {
             if campaigns.all().is_empty() {
                 "Add campaign"
             } else {
-                "Choose a campaign"
+                "Open a campaign"
             }
         });
         Header {
             context: (total > 0 && wide).then(|| design::count(total, "entry", "entries")),
-            new_entry: (!(self.scope == Scope::Campaign && total == 0)).then(|| {
-                locked
-                    .map(str::to_owned)
-                    .or(no_place.as_ref().map(|reason| reason.as_str().to_owned()))
-            }),
+            new_entry: (!(self.scope == Scope::Campaign && total == 0))
+                .then(|| self.new_entry_blocked(campaigns)),
             packages_blocked: locked.map(str::to_owned),
             issues,
             no_campaign,
@@ -800,7 +810,7 @@ impl Library {
         self.open_entry(at);
     }
 
-    /// `Add campaign` or `Choose a campaign` under the header.
+    /// `Add campaign` under the header.
     pub fn ask_for_settings(&mut self) {
         self.wants_settings = true;
     }
@@ -1075,6 +1085,23 @@ impl Library {
         Some((loaded.note_at(at), entry_file(note)))
     }
 
+    /// The reader and row share the same rule. The revision keeps an open menu
+    /// from acting on a newer version after a refresh.
+    pub fn delete_version(&self, row: NoteAt) -> Option<design::memo::Revision> {
+        let loaded = self.loaded.as_ref()?;
+        let note = &loaded.notes[loaded.at(row)?];
+        (matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some() && note.owner.editable())
+            .then(|| note.text.revision())
+    }
+
+    pub fn delete_row(&mut self, row: NoteAt, revision: design::memo::Revision) {
+        if self.page_locked().is_some() || self.delete_version(row) != Some(revision) {
+            return;
+        }
+        self.press_entry(row);
+        self.delete_entry();
+    }
+
     /// Row `row` of the list's matches.
     pub fn entry_row(
         &self,
@@ -1091,7 +1118,10 @@ impl Library {
             hover.push('\n');
             hover.push_str(words);
             // A warning or a folder that distinguishes two owners keeps its place.
-            if !subtitle.contains(icons::WARN) && !subtitle.ends_with('/') {
+            if !subtitle.contains(icons::WARN)
+                && !subtitle.contains(icons::ERROR)
+                && !subtitle.ends_with('/')
+            {
                 let owner = match &note.owner {
                     Owner::Builtin => BUILTIN_SHORT,
                     owner => owner.source(),
@@ -1102,6 +1132,13 @@ impl Library {
                     words.to_owned()
                 };
             }
+        } else if let Some(facts) = loaded.facets()[i].as_ref()
+            && let Some((label, value)) = found.matched_fact(note, facts)
+            && !subtitle.ends_with('/')
+        {
+            let detail = format!(" · {label}: {value}");
+            subtitle.push_str(&detail);
+            hover.push_str(&detail);
         }
         Some(EntryRow {
             note: loaded.note_at(i),
@@ -1138,11 +1175,14 @@ impl Library {
             return;
         };
         if self.dirty() {
-            self.peek = self
-                .loaded
-                .as_ref()
-                .and_then(|loaded| loaded.notes.get(i)?.entry.as_ref())
-                .map(|entry| entry.id);
+            let note = &self.loaded.as_ref().unwrap().notes[i];
+            self.peek = note.entry.as_ref().map(|entry| entry.id);
+            if self.peek.is_none() {
+                self.error = Some(PageError::Own(crate::sentence!(
+                    "Save or discard the open draft to inspect {}. Lookup cannot read this file.",
+                    note.path
+                )));
+            }
         } else {
             self.select(i);
         }
@@ -1154,7 +1194,7 @@ impl Library {
         let campaign = campaigns.active_id().is_some();
         let mut choices = Vec::new();
         if campaign {
-            choices.push((Scope::Uses, "Can use".to_owned()));
+            choices.push((Scope::Uses, "This campaign can use".to_owned()));
         }
         choices.push((Scope::All, "Everything".to_owned()));
         let group = choices.len();
@@ -1215,6 +1255,9 @@ impl Library {
     /// The About row: the package's manifest opens.
     pub fn open_about(&mut self, note: NoteAt) {
         if self.dirty() {
+            self.error = Some(PageError::Own(crate::sentence!(
+                "Save or discard the open draft to read the package details."
+            )));
             return;
         }
         let Some(loaded) = &self.loaded else {
@@ -1231,6 +1274,9 @@ impl Library {
 
     /// The search field's words. Clear empties them; nothing else resets.
     pub fn set_search(&mut self, words: &str) {
+        if self.search.trim().is_empty() && !words.trim().is_empty() {
+            self.search_filter = self.filter();
+        }
         self.search = words.to_owned();
     }
 
@@ -1245,8 +1291,8 @@ impl Library {
         self.scope = Scope::Uses;
     }
 
-    /// The empty campaign scope's `New entry`.
-    pub fn start_entry(&mut self) {
+    /// Start a new entry, keeping an existing draft.
+    fn start_entry(&mut self) {
         self.form = Form::Entry;
         if self.new_entry.kind.is_empty() {
             self.set_new_kind("creature");
@@ -1268,16 +1314,25 @@ impl Library {
     }
 
     /// Whether the editor asked for the keyboard (a repair, a new creature, Ctrl+J's way back),
-    /// and where its caret goes, as `editor_pane` places it: the start of `repair_line` for a
-    /// repair, the initiative's value selected for a new creature (each asked once). A repair
+    /// and where its caret goes. A new creature starts in the blank Armor Class cell. A repair
     /// with no line to go to takes nothing.
-    pub fn take_editor_focus(&mut self, repair_line: Option<usize>) -> Option<EditorFocus> {
+    pub fn take_editor_focus(
+        &mut self,
+        repair_line: Option<usize>,
+        returning: bool,
+    ) -> Option<EditorFocus> {
         let mut focus = std::mem::take(&mut self.focus_markdown).then_some(EditorFocus::Keep);
-        if std::mem::take(&mut self.focus_body) {
-            focus = Some(EditorFocus::Caret(body_start(self.draft.as_str())));
+        let mode_change = std::mem::take(&mut self.focus_body);
+        if mode_change {
+            focus = Some(if returning {
+                EditorFocus::Keep
+            } else {
+                EditorFocus::Caret(body_start(self.draft.as_str()))
+            });
         }
         if std::mem::take(&mut self.focus_repair)
-            && let Some(line) = repair_line
+            && (!returning || !mode_change || self.focus_line.is_some())
+            && let Some(line) = self.focus_line.take().or(repair_line)
         {
             let at = self
                 .draft
@@ -1288,17 +1343,13 @@ impl Library {
                 .min(self.draft.len());
             focus = Some(EditorFocus::Caret(at));
         }
-        if std::mem::take(&mut self.focus_hp)
-            && let Some(at) = self
-                .draft
-                .find("initiative: ")
-                .map(|at| at + "initiative: ".len())
-        {
-            let end = self.draft[at..]
-                .chars()
-                .next()
-                .map_or(at, |first| at + first.len_utf8());
-            focus = Some(EditorFocus::Select(at..end));
+        if std::mem::take(&mut self.focus_hp) {
+            let words = self.draft.as_str();
+            let cell = "| Armor Class | ";
+            let at = words
+                .find(cell)
+                .map_or_else(|| body_start(words), |at| at + cell.len());
+            focus = Some(EditorFocus::Caret(at));
         }
         focus
     }
@@ -1359,7 +1410,6 @@ impl Library {
             } else {
                 None
             },
-            lock_can_come: self.source || self.dirty() || self.disk_change.is_some(),
             identities: self.kept.identities().is_some(),
             identity: self.kept.identity().is_some(),
         }
@@ -1418,6 +1468,11 @@ impl Library {
                 self.use_vital(key, label, value);
             }
             (LibraryPress::Repair, _) => self.repair(),
+            (LibraryPress::EditLine(at, line), _) => {
+                if self.open_note.is_some_and(|open| open.note == *at) {
+                    self.edit_line(*line);
+                }
+            }
             (LibraryPress::SeparateEntry(note), _) => {
                 // A load or a Remove since the line was drawn: the press names no file now.
                 let Some(at) = self.loaded.as_ref().and_then(|loaded| loaded.at(*note)) else {
@@ -1560,12 +1615,23 @@ impl Library {
         }
     }
 
+    /// Put the caret on the line a warning names, once.
+    pub fn edit_line(&mut self, line: usize) {
+        if self.disk_change.is_none() && self.open_note().is_some_and(|note| note.owner.editable())
+        {
+            self.set_source(true);
+            self.focus_line = Some(line);
+            self.focus_repair = true;
+        }
+    }
+
     /// The repair of the open file: a manifest's recovery, or Edit Markdown at the fault.
     pub fn repair(&mut self) {
         match self.recovery() {
             Some((module, path, exists)) => self.write_manifest(module, &path, exists),
             None => {
                 self.source = true;
+                self.focus_body = false;
                 self.focus_repair = true;
             }
         }
@@ -1777,6 +1843,8 @@ impl Library {
         // never read.
         let stopped_reading = matches!(self.disk_change, Some(DiskChange::Unreadable(_)));
         let about = note.entry.as_ref().is_some_and(|e| e.kind == "package");
+        let loaded = self.loaded.as_ref().unwrap();
+        let choices_known = campaigns.active_id().is_some() && loaded.chosen.is_some();
         let mut every_chosen = false;
         // Row 125: a fault on the owner line is typed, from the note's typed state (its file
         // fault, its parse, a deleted manifest), never from its error words. The kind gives the
@@ -1801,6 +1869,7 @@ impl Library {
             Owner::Package(_) if about && campaigns.active_campaign().is_none() => {
                 "No campaign open".into()
             }
+            Owner::Package(_) if about && !choices_known => "Campaign choices unknown".into(),
             Owner::Package(module) if about => {
                 let loaded = self.loaded.as_ref().unwrap();
                 let entries: Vec<_> = loaded
@@ -1826,8 +1895,18 @@ impl Library {
             Owner::Package(module) => format!(
                 "{} · {}",
                 module.name,
-                if self.loaded.as_ref().unwrap().in_scope(note, Scope::Uses) {
+                if campaigns.active_id().is_none() {
+                    "No campaign open"
+                } else if !choices_known {
+                    "Campaign choices unknown"
+                } else if loaded.chose(note) {
                     "Chosen for this campaign"
+                } else if loaded.uses.as_ref().is_some_and(|uses| {
+                    note.entry
+                        .as_ref()
+                        .is_some_and(|entry| uses.contains(&entry.id))
+                }) {
+                    "Required by this campaign"
                 } else {
                     "Not chosen"
                 }
@@ -1936,13 +2015,10 @@ impl Library {
         // Round 25 FF3: the campaign choice is a toolbar action, so it never sends the file line's
         // path to a second row: the title keeps one place for chosen and not-chosen entries.
         let choose = match &note.owner {
-            Owner::Package(_)
-                if about && campaigns.active_campaign().is_some() && !every_chosen =>
-            {
-                Some("Choose all")
-            }
+            Owner::Package(_) if about && choices_known && !every_chosen => Some("Choose all"),
             Owner::Package(_)
                 if !about
+                    && choices_known
                     && note.entry.is_some()
                     && !self.loaded.as_ref().unwrap().in_scope(note, Scope::Uses) =>
             {
@@ -1957,15 +2033,11 @@ impl Library {
         let blocks = self.draft_blocks();
         let on_disk = draft_state.file_changed();
         let held = draft_state.discard_shown() || on_disk;
-        let (long, short) = if on_disk {
-            (
-                design::save_row::CHANGED_ON_DISK,
-                design::save_row::CHANGED_ON_DISK,
-            )
+        let draft_reason = held.then_some(if on_disk {
+            design::save_row::CHANGED_ON_DISK
         } else {
-            (blocks.long(), blocks.short())
-        };
-        let draft_reason = held.then_some(long);
+            blocks.long()
+        });
         let copy_waits = Places::of(campaigns).copy();
         let mut actions: Vec<(&'static str, ReaderAct, Option<String>)> = Vec::new();
         // Another page finds an entry by its id: World, Encounters and Lookup. A second file with
@@ -2005,7 +2077,7 @@ impl Library {
             actions.push((label, ReaderAct::Choose, draft_reason.map(str::to_owned)));
         }
         // Compare in Lookup: the creature stays in Lookup while the DM opens another one here.
-        if note
+        let usable_creature = if note
             .entry
             .as_ref()
             .is_some_and(|entry| entry.kind == "creature")
@@ -2018,42 +2090,37 @@ impl Library {
                 ReaderAct::Compare,
                 reason.map(str::to_owned),
             ));
-        }
-        let duplicate_reason = one_file.filter(|reason| {
-            actions
-                .iter()
-                .any(|(_, _, why)| why.as_deref() == Some(*reason))
-        });
+            reason.is_none()
+        } else {
+            false
+        };
         // Delete entry, last: an entry the campaign owns. Its result has Undo.
-        if matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some() && editable {
+        if self
+            .delete_version(self.loaded.as_ref().unwrap().note_at(i))
+            .is_some()
+        {
             actions.push((
                 "Delete entry",
                 ReaderAct::Delete,
                 draft_reason.map(str::to_owned),
             ));
         }
-        let cites =
-            can_make == Some(None) || choose.is_some() || (can_copy && copy_waits.is_none());
         let save_row = editable && (self.source || dirty) && !conflict;
         let toolbar = Toolbar {
+            usable_creature,
             source: self.source,
-            source_label: if editable {
-                "Edit Markdown"
-            } else {
-                "Markdown source"
-            },
+            source_label: if editable { "Edit" } else { "Source" },
             mode_blocked: fault.as_ref().map(|_| UNREAD_EDIT.as_str().to_owned()),
             actions,
-            duplicate_reason: duplicate_reason.map(str::to_owned),
-            draft_reason: (!save_row && cites && held).then(|| long.to_owned()),
         };
         let save_row = save_row.then(|| {
             let status = draft_state.status();
             SaveRowView {
                 word: (status.icon.to_owned(), status.word.to_owned(), status.color),
                 discard: draft_state.discard_shown(),
-                reason: (held && cites).then(|| (long.to_owned(), short.to_owned())),
-                lock: draft_state.lock_reason().map(str::to_owned),
+                problem: repair_problem
+                    .as_ref()
+                    .map(|problem| fault_line(&LibraryFault::Repair(problem, Tone::Error)).1),
                 save_blocked: draft_state.save_blocked().map(str::to_owned),
                 primary: draft_state.save_weight() == design::save_row::SaveWeight::Primary,
             }
@@ -2162,7 +2229,7 @@ impl Library {
                 )),
                 Some((_, _, false)) => Some(("Write the manifest again".to_owned(), lock, None)),
                 None if self.source => None,
-                None => Some(("Fix in Edit Markdown".to_owned(), None, None)),
+                None => Some(("Fix in editor".to_owned(), None, None)),
             };
             notices.push(BodyNotice {
                 tone,
@@ -2244,7 +2311,7 @@ impl Library {
             (true, Ok(entry)) => creature::vital_checks(entry),
             _ => Vec::new(),
         };
-        let broken: Vec<Sentence> = match (edit, index, parsed) {
+        let broken: Vec<(usize, Sentence)> = match (edit, index, parsed) {
             (true, Some(index), Ok(entry)) if note.owner.editable() && !note.is_manifest() => {
                 let skip = missing_link.as_ref().map(|(at, _)| *at);
                 let fresh = self
@@ -2274,16 +2341,18 @@ impl Library {
         let frame = PaneFrame::new();
         let mut messages = Messages::new();
         let undo = |step: UndoStep| step.pressed_as(LibraryPress::Undo);
-        if discard_is_for(self.kept.discarded(), note)
-            && let Some(line) = self.kept.outcome(&frame, KeptKind::Discarded, || {
-                Some(KeptOutcome::Notice(
-                    Notice::new(crate::sentence!("{} draft discarded.", note.name())),
-                    undo(UndoStep::of(Verb::Discard, note.name())),
-                ))
-            })
-        {
-            messages.kept(line);
-        }
+        let discarded = if discard_is_for(self.kept.discarded(), note) {
+            self.kept
+                .outcome(&frame, KeptKind::Discarded, || {
+                    Some(KeptOutcome::Notice(
+                        Notice::new(crate::design::outcome::discarded_draft(note.name())),
+                        undo(UndoStep::of(Verb::Discard, note.name())),
+                    ))
+                })
+                .map(|line| line.into_plain())
+        } else {
+            None
+        };
         if let Some(words) = &heading.undo
             && let Some(line) = self.kept.outcome(&frame, KeptKind::Heading, || {
                 Some(
@@ -2322,11 +2391,6 @@ impl Library {
         self.page_messages(&frame, &mut messages, &results, campaigns);
         // During a repair, the current line belongs with Save and the editor's caret.
         // A manifest's recovery choices stay together with their message in the footer.
-        let repair_near_save = edit
-            && self.source
-            && note.error.is_some()
-            && repair_line.is_some()
-            && recovery.is_none();
         if edit {
             let repair = recovery.as_ref().filter(|_| note.error.is_some());
             let reason_tone = recovery
@@ -2338,7 +2402,7 @@ impl Library {
             let problem = repair_problem
                 .as_deref()
                 .or(repair.and(note.error.as_deref()));
-            if let Some(problem) = problem.filter(|_| !repair_near_save) {
+            if let Some(problem) = problem.filter(|_| !self.source || repair.is_some()) {
                 let fault = FaultMessage::new(&LibraryFault::Repair(problem, reason_tone));
                 messages.outcome(match repair {
                     Some((_, path, exists)) => {
@@ -2350,14 +2414,20 @@ impl Library {
             if let Some(failure) = &failed {
                 messages.outcome(FaultMessage::new(&LibraryFault::NotSaved(failure)));
             }
+            let fix = |line| {
+                Choice::named(
+                    crate::choice!("Go to line {}", line),
+                    LibraryPress::EditLine(self.loaded.as_ref().unwrap().note_at(i), line),
+                )
+            };
             if let Some((line, words)) = &missing_link {
-                messages.outcome(FaultMessage::new(&LibraryFault::Link {
-                    line: *line,
-                    words,
-                }));
+                messages.outcome(
+                    FaultMessage::new(&LibraryFault::Link { line: *line, words })
+                        .choice(fix(*line)),
+                );
             }
-            for words in &broken {
-                messages.outcome(Notice::warning(words.clone()));
+            for (line, words) in &broken {
+                messages.outcome(Notice::warning(words.clone()).choice(fix(*line)));
             }
             for (key, label, value, words) in &vitals {
                 messages.outcome(Notice::warning(words.clone()).choice(Choice::named(
@@ -2372,15 +2442,16 @@ impl Library {
                 LibraryPress::FixHeading,
             )));
         }
-        if !duplicate_indices.is_empty() {
-            messages.outcome(duplicate_notice(
+        let duplicate = (!duplicate_indices.is_empty()).then(|| {
+            duplicate_notice(
                 &StateContext::new(),
                 self.loaded.as_ref().unwrap(),
                 note,
                 &duplicate_indices,
                 self.draft_lock(),
-            ));
-        }
+            )
+            .into_plain()
+        });
         for (id, words, (name, package)) in &dependencies {
             let choice = Choice::named(
                 crate::choice!("Copy {} to {}", name, package),
@@ -2423,9 +2494,10 @@ impl Library {
                 toolbar,
                 file_line,
                 save_row,
+                discarded,
+                duplicate,
                 editable,
                 notices,
-                repair_near_save,
                 disk,
                 draft: draft_words,
                 link_choices,
@@ -2463,10 +2535,11 @@ impl Library {
         if fault {
             return;
         }
+        self.use_reader();
         self.source = source;
         let _ = self.kept.take_scope_notice();
         self.focus_repair = self.source && error;
-        self.focus_body = self.source && !error;
+        self.focus_body = self.source;
     }
 
     /// The draft's new words, from the editor.
@@ -2996,8 +3069,10 @@ impl Library {
 
     pub fn set_new_kind(&mut self, kind: &str) {
         if self.new_entry.kind != kind {
+            if !self.new_entry.custom_folder() {
+                self.new_entry.folder = kind_folder(kind).into();
+            }
             self.new_entry.kind = kind.to_owned();
-            self.new_entry.folder = kind_folder(&self.new_entry.kind).into();
         }
     }
 
@@ -3009,6 +3084,11 @@ impl Library {
 
     pub fn set_new_folder(&mut self, words: &str) {
         self.new_entry.folder = words.to_owned();
+        self.new_entry.folder_changed = true;
+    }
+
+    pub fn default_folder(&self) -> bool {
+        !self.new_entry.custom_folder()
     }
 
     pub fn toggle_new_used(&mut self) {
@@ -3018,6 +3098,9 @@ impl Library {
     /// Escape hides the form. Its fields still belong to this campaign's draft.
     pub fn hide_new_entry(&mut self) {
         self.form = Form::Closed;
+        if !self.new_entry.changed() {
+            self.new_entry = NewEntry::default();
+        }
         self.new_error = None;
     }
 
@@ -3060,9 +3143,9 @@ impl Library {
                             Some(choice) => made.with_choice(choice),
                             None => made,
                         },
-                        crate::sentence!("{} created.", entry.name),
+                        crate::sentence!("Created “{}”.", entry.name),
                         crate::design::outcome::UndoStep::of(
-                            crate::design::outcome::Verb::Add,
+                            crate::design::outcome::Verb::Create,
                             entry.name.clone(),
                         ),
                         campaigns.active_id(),
@@ -3163,8 +3246,11 @@ impl Library {
             .trim()
             .is_empty()
             .then_some(PackageReason::NoName));
-        let creation = design::layout::Creation::new(reason.map(reason_words), || {
-            let namespace = Self::namespace(&self.package.name);
+        let namespace = Self::namespace(&self.package.name);
+        let reason = reason.map(reason_words).or_else(|| {
+            package_path_problem(&parent.join(&namespace), &self.package.name, &namespace)
+        });
+        let creation = design::layout::Creation::new(reason, || {
             Some(format!("Will create {}", parent.join(namespace).display()))
         });
         PackageFormView {
@@ -3359,6 +3445,9 @@ impl Library {
         }
         let namespace = Self::namespace(&self.package.name);
         let root = self.package_parent(campaigns).join(&namespace);
+        if package_path_problem(&root, &self.package.name, &namespace).is_some() {
+            return;
+        }
         let parent = root.parent().unwrap_or(Path::new(""));
         let created = fs::create_dir_all(parent)
             .map_err(splat_content::file_fault::on_make_folder(parent))
@@ -3392,8 +3481,8 @@ impl Library {
         }
     }
 
-    /// `Unregister…` on a registered package's menu: the confirmation opens.
-    pub fn ask_unregister(&mut self, id: Uuid, campaigns: &Campaigns) {
+    /// Only ask when a campaign uses these entries or the check could not finish.
+    pub fn ask_unregister(&mut self, id: Uuid, campaigns: &mut Campaigns) {
         if self.page_locked().is_some() {
             return;
         }
@@ -3402,6 +3491,9 @@ impl Library {
             .confirm_unregister
             .as_ref()
             .and_then(|module| unregister_users(module, campaigns));
+        if self.unregister_users.is_none() {
+            self.confirm_unregister(campaigns);
+        }
     }
 
     /// The unregister confirmation, while it is open.
@@ -3446,14 +3538,31 @@ thread_local! {
     pub static UNREGISTER_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The sentence that names the active campaign's entries that use `module`'s entries, or `None`
-/// when nothing uses them. It reads every package from disk.
+/// Name every registered campaign that uses this package. A failed check still asks first.
 fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
     #[cfg(any(test, feature = "test-support"))]
     UNREGISTER_READS.with(|reads| reads.set(reads.get() + 1));
-    let campaign = campaigns.active_campaign()?;
-    let catalogue =
-        crate::content_workspace::Catalogue::load(campaigns.modules(), Some(&campaign)).ok()?;
+    let users: Vec<_> = campaigns
+        .all()
+        .iter()
+        .filter_map(|campaign| campaign_users_of(module, campaigns, campaign))
+        .collect();
+    (!users.is_empty()).then(|| users.join(" "))
+}
+
+fn campaign_users_of(
+    module: &Module,
+    campaigns: &Campaigns,
+    campaign: &Campaign,
+) -> Option<String> {
+    let Ok(catalogue) =
+        crate::content_workspace::Catalogue::load(campaigns.modules(), Some(campaign))
+    else {
+        return Some(format!(
+            "Splat could not check which entries in {} use this package.",
+            campaign.name
+        ));
+    };
     let entry_ids: Vec<_> = catalogue
         .entries
         .values()

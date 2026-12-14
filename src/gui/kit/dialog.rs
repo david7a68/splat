@@ -1,15 +1,14 @@
 //! A modal dialog (`design::dialog`, `dialog_actions`), for the brief's modal tasks only (closing
 //! with unsaved work, the copy dialog, a confirm that loses data).
 //!
-//! Its look: a raised layer `XXL` from the window's top, `FORM_WIDTH` wide at most, a dim backdrop
-//! that takes every press, the title in `Section` type, the body, then one action line: the
-//! destructive action at the left, then at least `L`, then the safe action and the commit at the
-//! right, commit last. When it opens, the keyboard goes to its first action at the right that is
+//! Its look: a raised layer `XXL` from the window's top, `FORM_WIDTH` wide by default, a dim backdrop
+//! that takes every press, the title in `Section` type, the body, then one action line. The safe
+//! action comes first, then the commit, then `L` and any destructive action.
+//! When it opens, the keyboard goes to its first action that is
 //! not the primary commit, the safe one, so Enter keeps the DM's work (`Keep editing`); with no
 //! such action the frame takes it. Tab and Shift+Tab stay inside it (gpui-component's focus trap,
 //! which the window root's Tab honours); Escape is the safe action (`on_escape`). Draw it as the
 //! last child of the page or the root while it is open; it covers the window wherever it is drawn.
-use crate::gui::kit::{flex_row, h_flex};
 use crate::gui::theme::{DIALOG_INSET, FORM_WIDTH, L, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
@@ -55,10 +54,12 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
 pub struct Dialog {
     id: ElementId,
     title: SharedString,
+    width: gpui::Pixels,
     body: Vec<AnyElement>,
-    destructive: Option<super::Button>,
+    destructive: Vec<super::Button>,
     actions: Vec<super::Button>,
     on_escape: Option<super::OnAct>,
+    on_save: Option<super::OnAct>,
     initial_focus: Option<FocusHandle>,
 }
 
@@ -67,10 +68,12 @@ impl Dialog {
         Self {
             id: id.into(),
             title: title.into(),
+            width: FORM_WIDTH,
             body: Vec::new(),
-            destructive: None,
+            destructive: Vec::new(),
             actions: Vec::new(),
             on_escape: None,
+            on_save: None,
             initial_focus: None,
         }
     }
@@ -89,14 +92,23 @@ impl Dialog {
         Presented(self).into_any_element()
     }
 
-    /// The action that loses data, at the line's left.
-    pub fn destructive(mut self, action: super::Button) -> Self {
-        self.destructive = Some(action);
+    /// Give a comparison more space, within the window's insets.
+    pub fn wide(mut self, width: gpui::Pixels) -> Self {
+        self.width = width;
         self
     }
 
-    /// An action at the line's right, in reading order: the safe action first, the commit last.
+    /// The action that loses data, last with a separate gap.
+    pub fn destructive(mut self, action: super::Button) -> Self {
+        self.destructive.push(action);
+        self
+    }
+
+    /// An action in reading order, safe action first and then the commit.
     pub fn action(mut self, action: super::Button) -> Self {
+        if action.is_destructive() {
+            return self.destructive(action);
+        }
         self.actions.push(action);
         self
     }
@@ -106,6 +118,11 @@ impl Dialog {
         self.initial_focus = Some(focus);
         self
     }
+
+    event_handler!(
+        /// Only a form with an explicit Save can claim Ctrl+S inside the dialog.
+        on_save()
+    );
 
     event_handler!(
         /// What Escape does: the safe action's handler.
@@ -146,7 +163,7 @@ impl Dialog {
         });
         let focus = keyboard.read(cx).focus.clone();
         let safe = keyboard.read(cx).safe.clone();
-        // The safe action: the first at the right that is not the commit.
+        // Give the keyboard to the first safe action.
         let safe_at = self.actions.iter().position(|action| !action.is_primary());
         let actions: Vec<super::Button> = self
             .actions
@@ -170,7 +187,12 @@ impl Dialog {
             window.focus(first, cx);
         }
         let viewport = window.viewport_size();
-        let width = (viewport.width - DIALOG_INSET * 2.0).min(FORM_WIDTH);
+        let width = (viewport.width - DIALOG_INSET * 2.0).min(self.width);
+        let body_id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "body".into());
+        let scroll = window
+            .use_keyed_state(body_id.clone(), cx, |_, _| gpui::ScrollHandle::new())
+            .read(cx)
+            .clone();
         // Escape reaches the dialog through the root's order only (`escape_open_dialog`), after an
         // open menu: a listener of its own would also close it on the Escape that closed the
         // menu.
@@ -179,22 +201,16 @@ impl Dialog {
                 .clone()
                 .unwrap_or_else(|| std::rc::Rc::new(|_: &mut Window, _: &mut App| {})),
         );
-        let line = h_flex()
+        let line = super::outcome::choices(actions, self.destructive)
+            .flex_none()
             .pt(S)
-            .when_some(self.destructive, |line, action| {
-                line.child(action).child(div().w(L).flex_none())
-            })
-            .child(
-                flex_row()
-                    .flex_1()
-                    .justify_end()
-                    .items_center()
-                    .gap(S)
-                    .children(actions),
-            );
+            .justify_end();
         let frame = super::menu::raised()
             .id(self.id.clone())
             .track_focus(&focus)
+            .when_some(self.on_save, |frame, save| {
+                frame.on_action(move |_: &crate::gui::Save, window, cx| save(window, cx))
+            })
             .role(gpui::Role::Dialog)
             .aria_label(self.title.clone())
             .flex()
@@ -204,18 +220,14 @@ impl Dialog {
             .max_h(viewport.height - DIALOG_INSET * 2.0)
             .p(L)
             .child(super::text::text(Type::Section, c.text, self.title.clone()))
-            .child(
-                div()
-                    .id(ElementId::NamedChild(
-                        std::sync::Arc::new(self.id.clone()),
-                        SharedString::new_static("body"),
-                    ))
-                    .flex()
-                    .flex_col()
-                    .gap(XS)
-                    .overflow_y_scroll()
-                    .children(self.body),
-            )
+            .child(super::scroll::reading(
+                body_id,
+                &scroll,
+                super::v_flex().gap(XS).children(self.body),
+                false,
+                window,
+                cx,
+            ))
             .child(line)
             .focus_trap(
                 ElementId::NamedChild(

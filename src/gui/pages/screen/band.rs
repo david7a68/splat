@@ -1,7 +1,6 @@
 //! The band at the page's bottom edge, drawn outside the grid's scroll so it never scrolls: the
-//! shown grid's name in muted `Small`; at the centre one dot for each grid (none with one grid),
-//! the shown grid's in the text colour; hover or keyboard focus on a dot shows that grid's
-//! preview above it. `Arrange` comes at its right end with Arrange mode.
+//! names switch grids, with a preview on hover or focus. Where they would wrap, show the
+//! same chooser as Arrange. The mode switch stays on the right.
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
@@ -46,8 +45,13 @@ pub(super) fn render(
         }
         .into_any_element();
     }
-    let mut dots = kit::h_flex().flex_none();
-    if shown.grids.len() > 1 && theme::MIN_TARGET * (shown.grids.len() as f32) < grid_width / 3.0 {
+    let names_width = shown.grids.iter().fold(px(0.), |width, (_, name)| {
+        width
+            + (kit::measure::width(window, Type::Small, name) + S * 2. + theme::FOCUS_WIDTH * 2.)
+                .max(theme::MIN_TARGET)
+    });
+    let name = if shown.grids.len() > 1 && names_width <= grid_width / 3.0 {
+        let mut dots = kit::h_flex().flex_none();
         while root.pages.screen.dots.len() < shown.grids.len() {
             root.pages
                 .screen
@@ -64,9 +68,11 @@ pub(super) fn render(
                 cx,
             ));
         }
-    }
-    let name = grid_name(shown, cx);
-    let empty = shown.grid.tiles().is_empty();
+        dots.into_any_element()
+    } else {
+        grid_name(shown, cx)
+    };
+
     let compact = grid_width < px(screen::MIN_GRID_WIDTH);
     let grid = shown.grid_key();
     let show_scene = !shown.grid.tiles().iter().any(|tile| {
@@ -83,18 +89,19 @@ pub(super) fn render(
         })
         .when(show_scene, |end| {
             end.child(
-                kit::Button::quiet("screen-show-scene", "Show scene")
+                kit::Button::quiet("screen-show-scene", "Show section")
                     .density(Density::Read)
-                    .hint("Show Current scene in this grid")
+                    .hint("Show Current section in this grid")
                     .on_click(cx.listener(move |root, _, window, cx| {
                         reveal_scene(root, &grid, window, cx);
                         cx.notify();
                     })),
             )
         })
-        .when(!empty, |end| end.child(super::arrange::arrange_button(cx)));
+        .when(!root.app.screen.temporary(), |end| {
+            end.child(super::arrange::arrange_button(cx))
+        });
     band.child(div().flex_1().min_w_0().child(name))
-        .child(dots)
         .when(compact && shown.grids.len() == 1, |band| {
             band.child(kit::secondary_text("Alt+wheel pans"))
         })
@@ -149,7 +156,7 @@ pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyEl
             .line_start()
             .fit()
             .name("Switch grid")
-            .icon_after(crate::gui::icons::EXPAND)
+            .icon_after(crate::gui::icons::DOWN)
             .density(Density::Read);
         let mut menu = kit::MenuButton::new("screen-grid-picker", trigger);
         for (at, (id, name)) in shown.grids.iter().enumerate() {
@@ -169,7 +176,7 @@ pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyEl
     }
 }
 
-/// Grid `at`'s dot: a 24 px target that shows the grid, with its preview on hover and focus.
+/// One named target per grid with its preview on hover and focus.
 fn dot(
     root: &SplatRoot,
     shown: &ShownGrid,
@@ -196,12 +203,14 @@ fn dot(
         .role(gpui::Role::Button)
         .aria_label(name.clone())
         .aria_selected(at == shown.at)
-        .child(
-            div()
-                .size(S)
-                .rounded_full()
-                .bg(if at == shown.at { c.text } else { c.faint }),
-        )
+        .px(S)
+        .when(at == shown.at, |item| item.bg(c.hover))
+        .hover(|style| style.bg(c.hover))
+        .child(kit::text(
+            Type::Small,
+            if at == shown.at { c.text } else { c.muted },
+            grid_name.clone(),
+        ))
         .on_hover(kit::on_edit(cx, move |root, hovered: &bool| {
             let state = &mut root.pages.screen;
             if *hovered {
@@ -214,15 +223,15 @@ fn dot(
             super::show_grid(root, campaign, &grid_id);
         }));
     let button = kit::focus::tab_stop(button, focus, kit::focus::Ring::Edge, window, cx);
-    // The 24 px target is the dot's whole box, its focus ring inside it.
     let button = kit::target(
         div()
-            .size(theme::MIN_TARGET)
+            .min_w(theme::MIN_TARGET)
+            .h(theme::MIN_TARGET)
             .flex_none()
-            .child(button.size_full()),
+            .child(button.h_full()),
         name,
     );
-    // A dot can keep focus while the pointer moves over another dot.
+    // Focus can stay on a grid while the pointer moves to another.
     let previewing = if window.last_input_was_keyboard() {
         focus.is_focused(window)
     } else {

@@ -49,6 +49,7 @@ use std::sync::Arc;
 
 /// A followed link's entry, by its id (`EntryView::on_open`).
 pub type OnOpen = Rc<dyn Fn(&EntryLink, &mut Window, &mut App)>;
+type OnFixLine = Rc<dyn Fn(&usize, &mut Window, &mut App)>;
 
 /// The entry a followed link names, as the view was built: its id and its file. A host opens
 /// the entry with that id only while it is still that file (a reload moves places, and two files
@@ -157,6 +158,7 @@ pub struct EntryView {
     combat: Option<combat::Card>,
     related: Option<AnyElement>,
     on_open: Option<OnOpen>,
+    on_fix_line: Option<OnFixLine>,
     on_note: Option<OnNote>,
     on_own_note: Option<OnNamed>,
     on_named: Option<OnNamed>,
@@ -182,7 +184,7 @@ pub(crate) fn pinned(
     tile: &str,
     index: Arc<ContentIndex>,
     at: usize,
-    scroll: &ScrollHandle,
+    (scroll, find): (&ScrollHandle, &kit::FindHandle),
     open: OnOpen,
     follow: OnNote,
     bold: OnNamed,
@@ -190,11 +192,15 @@ pub(crate) fn pinned(
     let item = &index.items[at];
     if item.is_note() {
         let id = ElementId::Name(format!("screen-{tile}-text").into());
-        return crate::gui::pages::world::reader::pinned_note(id, index, at, scroll, follow, bold);
+        return crate::gui::pages::world::reader::pinned_note(
+            id, index, at, scroll, find, follow, bold,
+        );
     }
     let id = ElementId::Name(format!("screen-{tile}-entry-{}", item.entry.id).into());
     let links = index_links(index.clone());
-    let mut view = EntryView::of_item(id, index, at, links).jump_in(scroll);
+    let mut view = EntryView::of_item(id, index, at, links)
+        .jump_in(scroll)
+        .find(find);
     view.layout = Layout::Tile;
     view.on_open = Some(open);
     view.on_note = Some(follow);
@@ -241,6 +247,7 @@ impl EntryView {
             combat: None,
             related: None,
             on_open: None,
+            on_fix_line: None,
             on_note: None,
             on_own_note: None,
             on_named: None,
@@ -363,6 +370,11 @@ impl EntryView {
     );
 
     crate::gui::kit::event_handler!(
+        /// Open a flagged value at its source line when this host can edit the entry.
+        on_fix_line(&usize)
+    );
+
+    crate::gui::kit::event_handler!(
         /// A pressed note link in the entry's words goes to `handler`, not to Lookup. Web links, bold names and dice keep
         /// the reader's routing.
         on_note(&crate::lookup::card::Destination)
@@ -395,9 +407,7 @@ impl EntryView {
         self
     }
 
-    /// The pane's find (`kit::find`): while its bar is open, the entry's prose (its sections,
-    /// summaries and rules text) marks the matches, and the current one comes into view. The
-    /// stat block's numbers and the tiles are not searched.
+    /// The pane's find marks prose, stat rows, facts and action tiles, and brings the current match into view.
     pub fn find(mut self, find: &kit::FindHandle) -> Self {
         self.find = Some(find.clone());
         self
@@ -405,8 +415,15 @@ impl EntryView {
 
     /// The entry drawn now with links the caller borrows (the Library's own notes, which it does
     /// not share), in place of the links given to `new`.
-    pub fn render_with(self, links: &dyn Links, window: &mut Window, cx: &mut App) -> AnyElement {
-        self.build(links, window, cx).into_any_element()
+    /// Also tell the Library if the entry needs room for a wide table.
+    pub fn render_with(
+        self,
+        links: &dyn Links,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (AnyElement, bool) {
+        let (body, wide) = self.build(links, window, cx);
+        (body.into_any_element(), wide)
     }
 }
 
@@ -460,6 +477,7 @@ struct Keys {
 /// is on it), and, in the frame it takes the keyboard, the reveal that brings it into the
 /// reader's view.
 pub struct Keyboard {
+    find: Option<kit::FindHandle>,
     pub focus: gpui::FocusHandle,
     pub ring: bool,
     pub reveal: Option<AnyElement>,
@@ -472,9 +490,13 @@ impl Keyboard {
     where
         E: InteractiveElement + ParentElement + gpui::Styled,
     {
+        let ring = if self.ring {
+            kit::focus::Ring::Border
+        } else {
+            kit::focus::Ring::None
+        };
         let element =
-            kit::focus::tab_stop_due(element, &self.focus, kit::focus::Ring::Border, false)
-                .children(self.reveal);
+            kit::focus::tab_stop_due(element, &self.focus, ring, false).children(self.reveal);
         if self.ring {
             kit::target(element, format!("{}{name}", kit::markdown::FOCUSED))
         } else {
@@ -486,7 +508,19 @@ impl Keyboard {
     /// design lint's `reader-button`): the button keeps the focus handle, and the reveal and
     /// the test name lie over it, so Tab to it scrolls it into view.
     pub fn quiet(self, id: impl Into<gpui::ElementId>, name: &str) -> kit::Button {
-        let button = kit::Button::quiet(id, name.to_owned());
+        self.quiet_named(id, name, name)
+    }
+
+    /// A short label such as Cast may repeat. The keyboard and the accessible
+    /// name both identify the particular spell or counter.
+    pub fn quiet_named(
+        self,
+        id: impl Into<gpui::ElementId>,
+        label: &str,
+        name: &str,
+    ) -> kit::Button {
+        let button = kit::Button::quiet(id, label.to_owned())
+            .when(label != name, |button| button.name(name.to_owned()));
         let over = div()
             .absolute()
             .top_0()
@@ -518,15 +552,16 @@ impl Out<'_> {
             .flatten()
             .map(|_| kit::reveal::reveal(kit::reveal::Align::Least).into_any_element());
         Keyboard {
+            find: self.find.clone(),
             focus,
             ring,
             reveal,
         }
     }
 
-    /// Keep one scroll and Tab order. The rules wrap below the stat block as soon as
-    /// the Library cannot fit both columns at their full measure.
-    fn stat_columns(&mut self, start: usize, split: usize) {
+    /// Keep one scroll and Tab order. The second column wraps below the first
+    /// as soon as the Library cannot fit both columns at their full measure.
+    fn columns(&mut self, start: usize, split: usize) {
         let column = |parts| {
             kit::v_flex()
                 .w(READER_MEASURE)
@@ -534,17 +569,23 @@ impl Out<'_> {
                 .min_w_0()
                 .children(parts)
         };
-        let actions = column(self.items.split_off(split));
-        let stats = column(self.items.split_off(start));
+        let second = column(self.items.split_off(split));
+        let first = column(self.items.split_off(start));
         self.items.push(
             kit::flex_row()
                 .flex_wrap()
                 .items_start()
                 .gap_x(XL)
-                .child(stats)
-                .child(actions)
+                .child(first)
+                .child(second)
                 .into_any_element(),
         );
+    }
+
+    /// Mark a stat or fact row, without moving its text or changing the control's target.
+    fn fact_mark(&mut self, words: impl FnOnce() -> String) -> Option<AnyElement> {
+        let id = self.next_id("fact");
+        kit::find::row_mark(self.find.as_ref(), &id, words)
     }
 
     /// A part at the reader's measure.
@@ -727,7 +768,7 @@ pub(super) struct SpellLinks<'a> {
 impl RenderOnce for EntryView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let links = self.links.clone();
-        self.build(&*links, window, cx)
+        self.build(&*links, window, cx).0
     }
 }
 
@@ -741,15 +782,31 @@ pub(super) fn prose_text(text: &str) -> SharedString {
 }
 
 impl EntryView {
-    fn build(self, links: &dyn Links, window: &mut Window, cx: &mut App) -> gpui::Div {
+    fn build(self, links: &dyn Links, window: &mut Window, cx: &mut App) -> (gpui::Div, bool) {
         // The entry's words as the reader reads them, made once per version of them.
         let make = self.make;
-        let text = window
+        let (text, wide) = window
             .use_keyed_state(parts::child(&self.id, "text"), cx, |_, _| {
-                Memo::<(Revision, Revision), Arc<EntryText>>::new()
+                Memo::<(Revision, Revision), (Arc<EntryText>, bool)>::new()
             })
             .update(cx, |kept, _| {
-                kept.get_or(self.words, || Arc::new(make())).clone()
+                kept.get_or(self.words, || {
+                    let mut text = make();
+                    let mut wide = false;
+                    if self.layout == Layout::Library
+                        && let text::Content::Common {
+                            stat_head: false,
+                            parts,
+                        } = &mut text.content
+                    {
+                        wide = details::has_wide_table(parts);
+                        if !wide {
+                            details::library_columns(parts);
+                        }
+                    }
+                    (Arc::new(text), wide)
+                })
+                .clone()
             });
         // A styled stat block's Spellcasting through the links, resolved once per version of
         // the entry's words and of the links, kept with the text: a quiet frame resolves and
@@ -805,11 +862,20 @@ impl EntryView {
         {
             // One `L` after the kind line, also before a warning.
             out.push(kit::gap(L));
-            for flag in &entry.flags {
-                out.push(parts::item(kit::Message::new(
-                    kit::Tone::Warning,
-                    flag.message.clone(),
-                )));
+            for (at, flag) in entry.flags.iter().enumerate() {
+                let mut warning = kit::Message::new(kit::Tone::Warning, flag.message.clone());
+                if let Some(fix) = self.on_fix_line.clone() {
+                    let line = flag.line;
+                    warning = warning.action(
+                        kit::Button::secondary(
+                            parts::child(&self.id, format!("fix-{at}")),
+                            "Fix in editor",
+                        )
+                        .name(format!("Fix line {line} in editor"))
+                        .on_click(move |_, window, cx| fix(&line, window, cx)),
+                    );
+                }
+                out.push(parts::item(warning));
             }
         }
         match self.text {
@@ -838,7 +904,7 @@ impl EntryView {
             reference(&mut out, &text);
         }
         // Rules text keeps its measure in a wide side panel too.
-        kit::v_flex()
+        let body = kit::v_flex()
             .w_full()
             .when(self.layout == Layout::Reader, |column| {
                 column.max_w(READER_MEASURE)
@@ -849,7 +915,8 @@ impl EntryView {
                 out.text.document.clone(),
             ))
             .children(out.items)
-            .child(kit::markdown::select::end())
+            .child(kit::markdown::select::end());
+        (body, wide)
     }
 }
 
@@ -903,7 +970,7 @@ fn content(
         (text::Content::Styled(_), _, _) => {}
     }
     if out.layout == Layout::Library && start < after_stats && after_stats < out.items.len() {
-        out.stat_columns(start, after_stats);
+        out.columns(start, after_stats);
     }
     if let Some(entry) = entry.filter(|entry| class::lists_features(entry)) {
         details::class_features(out, entry, links);
@@ -972,22 +1039,15 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
             .filter(|gap| !source.is_builtin() || !splat::content::adapters::is_implemented(gap))
             .collect();
         let support = match status {
-            Some("specified") if open_gaps.is_empty() => "Implemented",
-            Some("specified") => "Incomplete",
-            Some("informational") => "Reference only",
-            Some("partial") => "Conversion incomplete",
-            _ => "Not established",
+            Some("specified") if open_gaps.is_empty() => "Splat applies the listed rules.",
+            Some("specified") => "Apply the rules below by hand.",
+            Some("informational") => "Read this entry for reference. Apply its rules by hand.",
+            Some("partial") => "Some rules are missing. Check the source text.",
+            _ => "Splat cannot tell which rules it applies here.",
         };
         applies.push(line(support.to_owned()).into_any_element());
-        if conversion.is_some() {
-            for gap in gap_list("conversion_gaps").chain(open_gaps.iter().copied()) {
-                applies.push(mono(gap.to_owned()).into_any_element());
-            }
-        } else {
-            applies.push(
-                line("Splat has not established what it applies from this entry.".to_owned())
-                    .into_any_element(),
-            );
+        for gap in gap_list("conversion_gaps").chain(open_gaps.iter().copied()) {
+            applies.push(line(crate::design::reader::human_label(gap)).into_any_element());
         }
     }
     let item_details = entry.map_or_else(Vec::new, |entry| details::item_details(out, entry));
@@ -1017,7 +1077,14 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
     let mut body: Vec<AnyElement> = Vec::new();
     body.push(line(source.owner.clone()).into_any_element());
     body.push(line(source.path.clone()).into_any_element());
-    body.push(line(format!("{} · {}", entry.kind, entry.id)).into_any_element());
+    body.push(
+        line(format!(
+            "{} ID {}",
+            crate::design::reader::human_label(&entry.kind),
+            entry.id
+        ))
+        .into_any_element(),
+    );
     if let Some(key) = &entry.key {
         body.push(mono(key.clone()).into_any_element());
     }
@@ -1042,6 +1109,24 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
     let section =
         kit::QuietSection::new(out.next_id("identifiers"), "Source and identifiers").children(body);
     out.push(section);
+}
+
+/// Rule entries share the Library's kind line. Lookup has no file line, so the
+/// package or campaign appears in the row of actions below the title.
+pub(crate) fn lookup_head(item: &crate::lookup::Item, title: &str, cx: &App) -> AnyElement {
+    let subtitle = crate::library::rule_kind(
+        &item.subtitle,
+        item.entry
+            .fields
+            .get("splat_spell")
+            .and_then(crate::library::spell_kind),
+        item.is_builtin(),
+    );
+    kit::v_flex()
+        .w_full()
+        .child(title_with_art(title, &subtitle, Some(&item.entry), cx))
+        .children((!item.is_builtin()).then(|| kit::secondary_text(item.owner.clone())))
+        .into_any_element()
 }
 
 /// An entry's title and subtitle, with its picture beside them when it has one: the rarity is left out of an item's subtitle (its identity line says

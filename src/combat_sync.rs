@@ -18,6 +18,8 @@ use std::{
 
 const BASE: &str = "https://character-service.dndbeyond.com/character/v5";
 const INTERVAL: Duration = Duration::from_secs(15);
+/// One name for the same work in the roster, editor, review, rail and close dialog.
+pub const UNSENT_SHEET_CHANGES: &str = "Unsent sheet changes";
 pub use splat_campaign::encounter_run::effect::CONDITIONS;
 /// The character's own purse, as the official sheet names it in a currency write.
 const CHARACTER_ENTITY_TYPE: u64 = 1_581_111_423;
@@ -675,6 +677,22 @@ struct Outcome {
     remote: Remote,
     blocked: BTreeMap<String, String>,
 }
+/// A read can issue writes only for these groups. Reuse the same test in the
+/// stop review. The read itself may still find a conflict and prevent a write.
+fn outbound<'a>(
+    baseline: Option<&'a Remote>,
+    desired: &'a Groups,
+    blocked: &'a BTreeSet<String>,
+    read_only: bool,
+) -> impl Iterator<Item = (&'a Remote, &'a String, &'a Value)> {
+    let baseline = baseline.filter(|last| !read_only && last.can_edit);
+    desired.iter().filter_map(move |(key, target)| {
+        let last = baseline?;
+        (last.groups.get(key) != Some(target) && !blocked.contains(key))
+            .then_some((last, key, target))
+    })
+}
+
 fn exchange(
     transport: &mut impl Transport,
     baseline: Option<&Remote>,
@@ -686,41 +704,36 @@ fn exchange(
     let mut problems = BTreeMap::new();
     // The DM may have kept a value in Splat only. Regaining permission
     // calls for a comparison in accept(), never a write on this read.
-    if let Some(baseline) = baseline.filter(|last| !read_only && last.can_edit) {
-        for (key, target) in desired {
-            if baseline.groups.get(key) == Some(target)
-                || remote.groups.get(key) == Some(target)
-                || blocked.contains(key)
-            {
+    for (baseline, key, target) in outbound(baseline, desired, blocked, read_only) {
+        if remote.groups.get(key) == Some(target) {
+            continue;
+        }
+        if remote.groups.get(key) != baseline.groups.get(key)
+            || (key == "hp" && baseline.max_hp != remote.max_hp)
+        {
+            problems.insert(
+                key.clone(),
+                "Changed on D&D Beyond since your edit. Choose which values to keep.".into(),
+            );
+            continue;
+        }
+        // A sheet this session cannot edit: the run keeps its value, and nothing goes.
+        if !remote.can_edit {
+            continue;
+        }
+        let changes = match mutations(&remote, key, target) {
+            Ok(v) => v,
+            Err(e) => {
+                problems.insert(key.clone(), e);
                 continue;
             }
-            if remote.groups.get(key) != baseline.groups.get(key)
-                || (key == "hp" && baseline.max_hp != remote.max_hp)
-            {
-                problems.insert(
-                    key.clone(),
-                    "Changed on D&D Beyond since your edit. Choose which values to keep.".into(),
-                );
-                continue;
-            }
-            // A sheet this session cannot edit: the run keeps its value, and nothing goes.
-            if !remote.can_edit {
-                continue;
-            }
-            let changes = match mutations(&remote, key, target) {
-                Ok(v) => v,
-                Err(e) => {
-                    problems.insert(key.clone(), e);
-                    continue;
-                }
-            };
-            for change in changes {
-                let sent = transport.write(&change);
-                remote = transport.read()?;
-                if remote.groups.get(key) != Some(&change.expected) {
-                    problems.insert(key.clone(),sent.err().unwrap_or_else(||"The read-back did not confirm this change. Review the current sheet before retrying.".into()));
-                    break;
-                }
+        };
+        for change in changes {
+            let sent = transport.write(&change);
+            remote = transport.read()?;
+            if remote.groups.get(key) != Some(&change.expected) {
+                problems.insert(key.clone(),sent.err().unwrap_or_else(||"The read-back did not confirm this change. Review the current sheet before retrying.".into()));
+                break;
             }
         }
     }
@@ -926,7 +939,10 @@ impl Exchange {
 
 struct Pending {
     receiver: mpsc::Receiver<Reply>,
+    /// All values as they stood at the start of the read, for comparison on reply.
     sent: Groups,
+    /// Only those the request can send.
+    writes: BTreeSet<String>,
 }
 
 /// A sheet action's way to D&D Beyond (#1099): asked for, then sent with one exchange. Each
@@ -1023,8 +1039,14 @@ fn simulated_sheet(character: u64, max_hp: i64, damage: i64, can_edit: bool) -> 
 /// The choices for a rest, in the panel, before it goes.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 enum RestForm {
+    /// Confirmation only. There is no entered value to recover.
+    #[serde(skip)]
+    Restore { full: bool },
     Short {
         hit_dice: BTreeMap<u64, i64>,
+        /// Unfinished words belong to this sheet and class. They are never sent.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        rejected: BTreeMap<u64, String>,
         reset_max_hp_bonus: bool,
     },
     Long {
@@ -1033,15 +1055,18 @@ enum RestForm {
     },
 }
 impl RestForm {
-    fn into_action(self) -> SheetAction {
-        match self {
+    fn into_action(self) -> Option<SheetAction> {
+        Some(match self {
+            Self::Restore { .. } => return None,
             Self::Short {
                 hit_dice,
+                rejected,
                 reset_max_hp_bonus,
-            } => SheetAction::ShortRest {
+            } if rejected.is_empty() => SheetAction::ShortRest {
                 hit_dice,
                 reset_max_hp_bonus,
             },
+            Self::Short { .. } => return None,
             Self::Long {
                 reset_max_hp_bonus,
                 reduce_exhaustion,
@@ -1049,7 +1074,7 @@ impl RestForm {
                 reset_max_hp_bonus,
                 reduce_exhaustion,
             },
-        }
+        })
     }
 }
 /// What happened to the last sheet action, as the panel says it.
@@ -1139,6 +1164,13 @@ impl SheetEdits {
         self.values
             .iter()
             .map(|(key, value)| {
+                if key == "hp" {
+                    return format!(
+                        "HP {} · Temp HP {}",
+                        fraction(current_hp(value, self.max_hp), self.max_hp),
+                        value["temporaryHitPoints"]
+                    );
+                }
                 let label = self
                     .names
                     .get(key)
@@ -1369,10 +1401,9 @@ impl CombatSync {
         self.keeps_all_unsent = true;
     }
     fn writing(&self) -> bool {
-        match (&self.pending, &self.remote) {
-            (Some(pending), Some(remote)) => pending.sent != remote.groups,
-            _ => false,
-        }
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| !pending.writes.is_empty())
     }
     /// Sync is off, by the session or by the DM, and these changes have not gone.
     pub fn stranded(&self) -> bool {
@@ -1408,10 +1439,9 @@ impl CombatSync {
             // while another value is on its way is a separate edit.
             let reverted = !differs
                 && (self.blocked.contains_key(*key)
-                    || self
-                        .pending
-                        .as_ref()
-                        .is_some_and(|p| p.sent.get(*key) != Some(*value)));
+                    || self.pending.as_ref().is_some_and(|p| {
+                        p.writes.contains(*key) && p.sent.get(*key) != Some(*value)
+                    }));
             reverted
                 || (differs && (self.keeps_all_unsent || !KEPT_BY_THE_RUN.contains(&key.as_str())))
                 || (self.keeps_all_unsent && self.blocked.contains_key(*key))
@@ -1458,11 +1488,21 @@ impl CombatSync {
     pub fn failed_action(&self) -> bool {
         matches!(self.notice(), Some(ActionNotice::Failed(_)))
     }
+    /// A lost reply fails both the action and its exchange. Show that reason once,
+    /// but keep a later read error beside the action until the DM dismisses it.
+    pub fn separate_error(&self) -> Option<&str> {
+        self.error.as_deref().filter(
+            |error| !matches!(self.notice(), Some(ActionNotice::Failed(words)) if words == *error),
+        )
+    }
     pub(crate) fn has_work(&self) -> bool {
         self.busy() || self.pending_work()
     }
     pub(crate) fn retain_for_party(&self) -> bool {
-        self.has_work() || self.preparing_rest() || self.notice().is_some()
+        self.has_work()
+            || self.preparing_rest()
+            || self.notice().is_some()
+            || (self.enabled && self.error.is_some())
     }
     /// What D&D Beyond last confirmed.
     pub fn confirmed(&self) -> Option<&Groups> {
@@ -1591,14 +1631,6 @@ impl CombatSync {
             };
             if let Some(result) = result {
                 long_rest = self.finish_exchange(result);
-                self.next = Some(
-                    Instant::now()
-                        + if self.error.is_some() {
-                            Duration::from_secs(60)
-                        } else {
-                            INTERVAL
-                        },
-                );
             }
         }
         let pending_edits = self.dirty()
@@ -1689,7 +1721,23 @@ impl CombatSync {
                 }
             }
         }
+        self.next = Some(
+            Instant::now()
+                + if self.error.is_some() {
+                    Duration::from_secs(60)
+                } else {
+                    INTERVAL
+                },
+        );
         long_rest
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_read_error(&mut self, error: &str) {
+        assert!(!self.busy() && !self.awaiting_action());
+        self.check_now();
+        self.dispatch(|_| mpsc::channel().1);
+        self.finish_exchange(Err(error.into()));
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1712,9 +1760,18 @@ impl CombatSync {
             action: self.move_action(ActionMove::Send),
         };
         let sent = request.desired.clone();
+        let writes = outbound(
+            request.baseline.as_ref(),
+            &sent,
+            &request.blocked,
+            request.read_only || request.action.is_some(),
+        )
+        .map(|(_, key, _)| key.clone())
+        .collect();
         self.pending = Some(Pending {
             receiver: send(request),
             sent,
+            writes,
         });
     }
 
@@ -2112,7 +2169,7 @@ fn group_label(key: &str) -> &str {
         "pact" => "Pact slots",
         "inspiration" => "Inspiration",
         "hp_bonus" => "Maximum HP modifier",
-        "currency" => "Currency",
+        "currency" => "Coins",
         key if key.starts_with("item/") => "Item",
         key if key.starts_with("creature/") => "Companion HP",
         _ => "Limited-use resource",
@@ -2392,7 +2449,7 @@ mod tests {
             assert_eq!(party.pending_sheets().count(), 2);
 
             // Keep in Splat only. Whether the next read runs automatically
-            // or by Check now, permission alone cannot send the edit.
+            // or by Read now, permission alone cannot send the edit.
             party.choose(b.to_owned());
             let owner = party.selected_owner().unwrap();
             let sync = party.editor_mut(owner).unwrap();
@@ -2758,16 +2815,26 @@ mod tests {
             sync.enabled = true;
             *sync.desired.write() = old.groups.clone();
             sync.remote = Some(old.clone());
-            let (_tx, rx) = mpsc::channel();
-            sync.pending = Some(Pending {
-                receiver: rx,
-                sent: old.groups.clone(),
-            });
+            sync.dispatch(|_| mpsc::channel().1);
             assert!(sync.busy() && !sync.unconfirmed());
             let mut sent = old.groups.clone();
             sent.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
             sent.get_mut("slots").unwrap()["level1"] = 2.into();
-            sync.pending.as_mut().unwrap().sent = sent.clone();
+            *sync.desired.write() = sent.clone();
+            sync.check_now();
+            sync.dispatch(|_| mpsc::channel().1);
+            let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
+            assert!(review.sent.is_empty(), "Read now cannot send edits");
+            assert_eq!(review.changes, ["Mira"]);
+            sync.blocked = ["hp", "slots"]
+                .map(|key| (key.to_owned(), "Conflict".into()))
+                .into();
+            sync.dispatch(|_| mpsc::channel().1);
+            assert!(!sync.writing(), "blocked groups cannot go");
+            sync.blocked.clear();
+            sync.dispatch(|_| mpsc::channel().1);
+            assert!(sync.writing(), "this request can send edits");
+            *sync.desired.write() = old.groups.clone();
             assert!(sync.unconfirmed(), "the DM's change is on its way");
             // Both values were stepped back while the write was on its way. The
             // earlier values reached the sheet before the fresh read.
@@ -3143,11 +3210,7 @@ mod tests {
             "a dropped rest has its words"
         );
         // A rest on its way when sync stops has an unknown result, and the panel says so.
-        let (_tx, rx) = mpsc::channel();
-        sync.pending = Some(Pending {
-            receiver: rx,
-            sent: r.groups.clone(),
-        });
+        sync.dispatch(|_| mpsc::channel().1);
         sync.action = ActionState::Sent("long rest");
         let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
         assert_eq!(review.sent, ["Mira · long rest"]);

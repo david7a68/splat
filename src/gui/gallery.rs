@@ -356,8 +356,7 @@ pub(crate) fn render(
             .item(kit::MenuItem::new("Move up").blocked(Some("Already first.")))
             .item(
                 kit::MenuItem::new("Remove")
-                    .icon(icons::REMOVE)
-                    .destructive()
+                    .removal()
                     .on_click(cx.listener(press("remove"))),
             ),
         )
@@ -516,10 +515,10 @@ pub(crate) fn render(
                 .child(kit::body_text(
                     "“Ash Exposure” in the Ashen Marches package has unsaved changes.",
                 ))
-                .child(kit::secondary_text(
-                    "Save and close, keep editing, or close and lose these changes.",
+                .destructive(kit::Button::destructive(
+                    "g-discard",
+                    "Close and lose changes",
                 ))
-                .destructive(kit::Button::destructive("g-discard", "Discard and close"))
                 .action(kit::Button::secondary("g-keep-editing", "Keep editing").on_click(close))
                 .action(kit::Button::primary("g-save", "Save and close"))
                 .on_escape({

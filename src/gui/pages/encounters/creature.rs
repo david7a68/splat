@@ -75,7 +75,10 @@ pub(super) fn pane(
         .child(heading)
         .children(
             view.new
-                .then(|| kit::help("Its first Save adds it where Add puts a creature.")),
+                .then(|| {
+                    let target = root.app.encounters.add_destination().unwrap_or_else(|| "the roster".to_owned());
+                    kit::help(format!("Save creature adds it to {target}."))
+                }),
         )
         .children(view.copy_of.as_ref().map(|(_, target)| match target {
             CopyTarget::Row(at) => kit::help(format!(
@@ -101,7 +104,8 @@ pub(super) fn pane(
     )));
     if view.discard {
         state = state.child(
-            kit::Button::quiet("creature-discard", "Discard creature changes")
+            kit::Button::quiet("creature-discard", "Discard")
+                .name("Discard creature changes")
                 .density(Density::Read)
                 .on_click(act(cx, CreatureAct::Close)),
         );

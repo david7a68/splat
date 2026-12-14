@@ -71,8 +71,10 @@ impl MessageFault for PlanFault {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FooterAct {
     GoToGroup,
+    GoToEncounters,
+    DismissFight,
     UndoGroupDiscard,
-    UndoLinkRemove,
+    UndoNoteChange,
     UndoDeletedRun,
     /// `Undo add`: the press's ticket names the result (`Sessions::added`).
     UndoAdd,
@@ -1027,6 +1029,15 @@ impl PlanModelCache {
     }
 }
 
+/// A visible item in the note's order. A scene's slot remains stable when
+/// the DM adds a group between it and the next fight.
+#[derive(Clone, Copy)]
+pub(super) enum PlanItem {
+    Scene { line: usize, slot: (usize, usize) },
+    Fight(usize),
+    Group(usize),
+}
+
 /// What the plan's closed rows read from their data (layout 11c A2a, the v2 review's item 5),
 /// worked out once per change of the note, the Timeline, the fights and groups, the saved runs,
 /// the content index or the session: the scenes and fights at their places, the groups the note
@@ -1037,9 +1048,7 @@ pub(super) struct PlanProjection {
     /// The planned fights still to come: each link and the file it selects in
     /// `Plan::fights` (or a group of the same name), resolved once here (`Targets::resolve`).
     pub(super) planned: Vec<Planned>,
-    /// Each scene's line among the model's lines, at each place (before each planned fight and
-    /// after the last).
-    pub(super) scenes: Vec<Vec<usize>>,
+    pub(super) items: Vec<PlanItem>,
     pub(super) scene_count: usize,
     /// The groups the note links that are not fights: each linked name and what it names in
     /// `Plan::groups`, resolved once here (`Targets::resolve`).
@@ -1065,8 +1074,8 @@ pub(super) struct PlanProjection {
 pub(super) struct Planned {
     pub(super) name: String,
     pub(super) found: Resolved<Target>,
-    /// A planned fight's link, where the note holds it (`PlanLink`): what `Remove from tonight`
-    /// of this row removes. `None` for a group, which `group_link` finds in the plan by identity.
+    /// The item's link inside the plan. A group mentioned only in the rest
+    /// of the note has no plan line to move or remove.
     pub(super) link: Option<crate::sessions::PlanLink>,
     /// The number of its link's line in the note's words (`TaskLine::at`'s numbers), made with
     /// the projection: where a move of the row finds its line (`plan_order`).
@@ -1088,16 +1097,33 @@ impl PlanProjection {
         let mut played = played_in(book.events(), session, targets, plan.saved_runs, false);
         let starts = timeline::clock(book.events());
         let mut planned = Vec::new();
-        let mut scenes: Vec<Vec<usize>> = vec![Vec::new()];
+        let line_starts: Vec<_> = std::iter::once(0)
+            .chain(body.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        let line_number =
+            |link: &crate::sessions::PlanLink| line_starts.binary_search(&link.line.start).ok();
+        let mut items = Vec::new();
+        let mut scene_count = 0;
+        let mut within = 0;
         for (at, line) in model.lines.iter().enumerate() {
             match line {
-                ModelLine::Scene(_) => scenes
-                    .last_mut()
-                    .expect("one list of scenes for each place")
-                    .push(at),
+                ModelLine::Scene(scene) => {
+                    items.push((
+                        Some(scene.task.at),
+                        PlanItem::Scene {
+                            line: at,
+                            slot: (planned.len(), within),
+                        },
+                    ));
+                    within += 1;
+                    scene_count += 1;
+                }
                 ModelLine::Fights(links) => {
                     for (link, found) in links {
                         if take_played(&mut played, targets, found) {
+                            let line = line_number(link);
+                            items.push((line, PlanItem::Fight(planned.len())));
+                            within = 0;
                             planned.push(Planned {
                                 name: found.one().map_or_else(
                                     || link.name.clone(),
@@ -1105,21 +1131,26 @@ impl PlanProjection {
                                 ),
                                 found: found.clone(),
                                 day: road_day(link, book.events(), &starts, session),
-                                at: body
-                                    .get(..link.line.start)
-                                    .map(|before| before.matches('\n').count()),
+                                at: line,
                                 link: Some(link.clone()),
                             });
-                            scenes.push(Vec::new());
                         }
                     }
                 }
             }
         }
+        // A link in prose still shows the group. Only its first matching
+        // plan link can supply an item, in agreement with group_link.
+        let mut group_lines = std::collections::HashMap::new();
+        for link in crate::sessions::plan_links_in(body, headings) {
+            if let Resolved::One(Target::Group(at)) = targets.resolve(&link.name) {
+                group_lines.entry(at).or_insert(link);
+            }
+        }
         // The note's links outside code blocks (`linked_names_in`): a fenced example plans
         // no group.
         let mut seen = std::collections::HashSet::new();
-        let planned_groups = crate::sessions::linked_names_in(body, headings)
+        let planned_groups: Vec<_> = crate::sessions::linked_names_in(body, headings)
             .into_iter()
             .filter(|name| !targets.has_fight(name))
             .filter_map(|name| {
@@ -1129,15 +1160,26 @@ impl PlanProjection {
                     Resolved::One(target) if !seen.insert(*target) => return None,
                     _ => {}
                 }
+                let link = match &found {
+                    Resolved::One(Target::Group(at)) => group_lines.remove(at),
+                    _ => None,
+                };
                 Some(Planned {
                     name,
                     found,
-                    link: None,
-                    at: None,
+                    at: link.as_ref().and_then(line_number),
+                    link,
                     day: None,
                 })
             })
             .collect();
+        items.extend(
+            planned_groups
+                .iter()
+                .enumerate()
+                .map(|(index, group)| (group.at, PlanItem::Group(index))),
+        );
+        items.sort_by_key(|(at, _)| at.unwrap_or(usize::MAX));
         let planned_results = planned
             .iter()
             .filter_map(|planned| match planned.found.one() {
@@ -1167,18 +1209,13 @@ impl PlanProjection {
                 .position(|event| event.is_in(session) && event.run == Some(last))
         });
         // The plan items that can move: each one Splat can bound in the words (`item_span`).
-        let movable = super::plan_order::bounded_items(
-            body,
-            scenes
-                .iter()
-                .flatten()
-                .map(|&line| model.scene(line).task.at)
-                .chain(planned.iter().filter_map(|planned| planned.at)),
-        );
+        let movable =
+            super::plan_order::bounded_items(body, items.iter().filter_map(|(at, _)| *at));
         Self {
             movable,
             continues,
-            scene_count: scenes.iter().map(Vec::len).sum(),
+            scene_count,
+            items: items.into_iter().map(|(_, item)| item).collect(),
             events_here: book
                 .events()
                 .iter()
@@ -1189,7 +1226,6 @@ impl PlanProjection {
             days: timeline::day_numbers(book.events()),
             model,
             planned,
-            scenes,
             planned_groups,
             planned_results,
         }
@@ -1247,82 +1283,22 @@ impl MessageFault for SceneFault {
     }
 }
 
-/// What the scenes' fold measured on the last frame. Scenes fold first, so that the next
-/// fight's row and its primary action stay in view and nothing else in the plan moves or narrows
-/// because scenes exist. Each row counts as it is when closed. An opened row folds the scenes
-/// only when its details push the next fight out of view and the scenes sit above that fight,
-/// or, in a plan with no fight still to come, when the rows with its details do not fit; the
-/// Scene field, its suggestions and the plan's results never fold them.
+/// Only the height of the closed rows controls the automatic fold. Opening an
+/// event or a Log leaves the scenes in place.
 #[derive(Default)]
 struct Fold {
-    /// The pane's height, once a frame measured it.
     viewport: Option<f32>,
-    measure: fold::Measure,
-    /// The DM opened (`true`) or closed (`false`) the folded scenes in this session.
+    closed: f32,
+    scenes: f32,
+    /// The DM opened or closed the scenes in this session.
     open: Option<bool>,
-    /// Whether the scenes give way, as last decided. It holds while the DM types a scene.
     overflow: bool,
 }
 
-mod fold {
-    /// What one frame measured for the fold, down the rows.
-    #[derive(Default, Clone, Copy)]
-    pub(super) struct Measure {
-        /// The closed rows' height without the scenes, and the scenes' height when shown.
-        pub(super) closed: f32,
-        pub(super) scenes: f32,
-        /// The opened rows' details, in a plan with no fight still to come.
-        pub(super) details: f32,
-        pub(super) next: Option<Next>,
-    }
-
-    /// The next fight still to come.
-    #[derive(Default, Clone, Copy)]
-    pub(super) struct Next {
-        /// The closed rows above it without the scenes, and its own row with its details.
-        pub(super) bottom: f32,
-        /// The opened rows' details above it.
-        pub(super) details: f32,
-        /// The scenes above it, when shown.
-        pub(super) scenes: f32,
-    }
-
-    impl Measure {
-        /// This frame's measure while the scenes are folded: they keep their last height.
-        pub(super) fn folded(self, now: Self) -> Self {
-            Self {
-                scenes: self.scenes,
-                next: now.next.map(|next| Next {
-                    scenes: self.next.map_or(0.0, |last| last.scenes),
-                    ..next
-                }),
-                ..now
-            }
-        }
-    }
-}
-
 impl Fold {
-    /// Whether the scenes give way: the closed rows, with the scenes, are taller than the pane;
-    /// or the opened rows' details push the next fight's row out of the pane and scenes sit
-    /// above that fight; or, with no fight still to come, the rows with the opened rows'
-    /// details are taller than the pane.
     fn measured(&self) -> bool {
-        let Some(viewport) = self.viewport else {
-            return false;
-        };
-        let m = &self.measure;
-        let rows = m.closed + m.scenes > viewport + 0.5;
-        let pushed = match m.next {
-            Some(next) => {
-                next.scenes > 0.0
-                    && next.details > 0.0
-                    && next.bottom + next.scenes + next.details > viewport + 0.5
-            }
-            // With no fight still to come, the rows with an opened row's details.
-            None => m.details > 0.0 && m.closed + m.scenes + m.details > viewport + 0.5,
-        };
-        rows || pushed
+        self.viewport
+            .is_some_and(|viewport| self.closed + self.scenes > viewport + 0.5)
     }
 
     /// Whether the scenes fold now, and whether the heading offers `N scenes`. While `hold`, the
@@ -1345,6 +1321,10 @@ impl Fold {
 pub(super) struct Scenes {
     /// The Scene field, while it is open.
     pub(super) field: Option<design::AddField>,
+    /// A refusal to open a run, until the next attempt, dismissal or a session change.
+    pub(super) refused_fight: Option<String>,
+    /// After an Add, show the last item of this revision of the note.
+    pub(super) reveal_added: Option<u64>,
     pub(super) fault: Option<Fault>,
     /// Why the Scene field's last link was not made; it ends at the field's next words, Cancel,
     /// or a new field.
@@ -1360,9 +1340,7 @@ pub(super) struct Scenes {
 impl Scenes {
     /// Open the Scene field with the keyboard in it.
     pub(super) fn open_field(&mut self) {
-        let mut field = design::AddField::default();
-        field.focus = true;
-        self.field = Some(field);
+        self.field.get_or_insert_default().focus = true;
         self.link_error = None;
         self.focus_now = true;
     }
@@ -1432,7 +1410,7 @@ pub enum SceneAct {
 }
 
 /// The day a planned fight's line is played on when the line came from a journey's check:
-/// `Day 2 of Road to the ford` (W5-D1). `starts` is `timeline::clock(events)`.
+/// `Day 2 · Road to the ford` (W5-D1). `starts` is `timeline::clock(events)`.
 fn road_day(
     link: &crate::sessions::PlanLink,
     events: &[timeline::Event],
@@ -1655,16 +1633,19 @@ impl design::results::Kept for PlannedLine {
 }
 
 /// A plan line's result words and its Undo step. Alone in its footer: `“Shrine of Cinders” is
-/// in tonight’s plan.` and `Undo add plan line`. Beside other plan lines (`several`), each names
+/// in the plan.` and `Undo add Shrine of Cinders`. Beside other plan lines (`several`), each names
 /// its session, and what the entry keeps to tell it apart (`PlannedLine::apart`), so the DM can
 /// tell which note a control changes: `“Shrine of Cinders” is in the plan of Session 1: Road.`
 /// and `Undo add plan line for Shrine of Cinders in Session 1: Road`. The told-apart part is
 /// kept whole by every fit of the Undo (`UndoStep::tell_apart`).
 fn plan_line_words(planned: &PlannedLine, several: bool) -> (Sentence, UndoStep) {
-    let step = UndoStep::of(Verb::Add, "plan line");
     if !several {
-        return (as_sentence(&planned.chosen.words()), step);
+        return (
+            as_sentence(&planned.chosen.words()),
+            UndoStep::of(Verb::Add, planned.chosen.name.as_str()),
+        );
     }
+    let step = UndoStep::of(Verb::Add, "plan line");
     let (name, place) = (&planned.chosen.name, plan_line_place(planned));
     let words = as_sentence(&format!("“{name}” is in the plan of {place}."));
     (words, step.tell_apart(format!("for {name} in {place}")))
@@ -1940,7 +1921,7 @@ thread_local! {
 struct RewardsSeen {
     revision: u64,
     /// The Timeline IDs that a list line starts with: those fights say `In notes`.
-    listed: std::collections::BTreeSet<String>,
+    listed: crate::sessions::ListedLoot,
     /// The XP lines' sum and how many fights it sums.
     tonight: (u64, usize),
 }
@@ -2057,7 +2038,7 @@ impl Rewards {
         }
         self.seen = Some(RewardsSeen {
             revision: draft.revision(),
-            listed: crate::sessions::listed_references(&draft.body),
+            listed: crate::sessions::listed_loot(&draft.body),
             tonight: crate::sessions::xp_in_note(&draft.body, &|id| fights.contains(id)),
         });
     }
@@ -2065,7 +2046,7 @@ impl Rewards {
     pub(super) fn listed(&self, event: &str) -> bool {
         self.seen
             .as_ref()
-            .is_some_and(|seen| seen.listed.contains(event))
+            .is_some_and(|seen| seen.listed.contains_key(event))
     }
 
     /// The note's rewards results and its fault, in the plan's message footer, each naming its
@@ -2173,6 +2154,7 @@ fn played_fights(book: &Book) -> std::collections::BTreeSet<String> {
 /// and, for Undo, the ticket of the exact write.
 pub struct RunRewards {
     pub session: String,
+    pub recorded_loot: Option<Arc<[String]>>,
     pub status: RewardStatus,
     pub notice: Option<String>,
     owner: RewardsOwner,
@@ -2188,6 +2170,10 @@ pub enum RewardStatus {
 }
 
 impl RunRewards {
+    pub fn note(&self) -> Uuid {
+        self.owner.note
+    }
+
     pub fn can_undo(&self) -> bool {
         self.undo.is_some()
     }
@@ -2327,14 +2313,20 @@ impl Sessions {
             ));
         }
         let editor = self.draft.as_ref().filter(|_| self.selected == Some(id));
-        let listed = if let Some(draft) = editor {
+        let recorded_loot = if let Some(draft) = editor {
             self.rewards.see(Some(draft), Some(id), book);
-            self.rewards.listed(&owner.event)
+            self.rewards
+                .seen
+                .as_ref()
+                .and_then(|seen| seen.listed.get(&owner.event).cloned())
         } else {
             self.folder_read
-                .lists_event(id, &owner.event)
+                .event_loot(id)
                 .ok_or_else(|| format!("Splat cannot read {session}."))?
+                .get(&owner.event)
+                .cloned()
         };
+        let listed = recorded_loot.is_some();
         let notice = self
             .rewards
             .fault
@@ -2367,6 +2359,7 @@ impl Sessions {
             .map(Box::new);
         Ok(Some(RewardRow::Ready(
             RunRewards {
+                recorded_loot,
                 status: if !listed {
                     RewardStatus::Available
                 } else if editor.is_some_and(|d| d.is_waiting()) {
@@ -3512,18 +3505,23 @@ impl Sessions {
         self.selected
     }
 
+    /// The plan that asked for a run shows why it could not open.
+    pub fn plan_fight_answer(&mut self, why: Option<String>) {
+        self.scenes.refused_fight = why;
+    }
+
     /// A planned fight's `Edit encounter` that opened nothing: why, on the page where the DM acted.
     pub fn encounter_not_opened(&mut self, why: String) {
         self.say(Tone::Warning, why, None);
     }
 
-    /// A note change ends only this note's removal. An unchanged redraw reads no words.
-    pub(super) fn follow_link_removal(&mut self) {
-        if self.removed_links.is_empty() {
+    /// Editing a note ends only that note's result. An unchanged redraw reads no words.
+    pub(super) fn follow_note_change(&mut self) {
+        if self.note_changes.is_empty() {
             return;
         }
         let owner = self.of_session(self.selected);
-        let (Some(store), Some(draft)) = (self.removed_links.get_mut(&owner), &self.draft) else {
+        let (Some(store), Some(draft)) = (self.note_changes.get_mut(&owner), &self.draft) else {
             return;
         };
         let Some(shown) = store.get(&owner) else {
@@ -3538,49 +3536,71 @@ impl Sessions {
                     })
             });
             if store.is_empty() {
-                self.removed_links.remove(&owner);
+                self.note_changes.remove(&owner);
             }
         }
     }
 
     /// Undo only the result that was shown and only in its own session.
-    fn undo_link_remove(&mut self, ticket: design::results::Ticket) {
+    pub(super) fn undo_note_change(&mut self, ticket: design::results::Ticket) {
         let owner = self.of_session(self.selected);
-        let (Some(store), Some(draft)) = (self.removed_links.get_mut(&owner), &mut self.draft)
+        let (Some(store), Some(draft)) = (self.note_changes.get_mut(&owner), &mut self.draft)
         else {
             return;
         };
         match store.undo_by(ticket, |removed| match removed.undo.undo(draft) {
             Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
-            Err(fault) => Err((removed.name.clone(), Box::new(fault))),
+            Err(fault) => Err((removed.edit, removed.name.clone(), Box::new(fault))),
         }) {
             Ok(_) => {
-                self.removed_links.remove(&owner);
+                self.note_changes.remove(&owner);
             }
-            Err(design::results::ByTicket::Failed((name, fault))) => {
-                self.link_fault(&name, *fault, true);
+            Err(design::results::ByTicket::Failed((edit, name, fault))) => {
+                if matches!(edit, kept::LinkEdit::Remove) {
+                    self.link_fault(&name, *fault, true);
+                } else {
+                    self.say(
+                        Tone::Warning,
+                        format!("Could not undo adding “{name}”. {}", fault.words()),
+                        self.selected,
+                    );
+                }
             }
             Err(design::results::ByTicket::Gone) => {}
         }
     }
 
-    fn removed_link_message<'f>(
+    pub(super) fn note_change_message<'f>(
         &mut self,
         frame: &'f PaneFrame,
         messages: &mut Messages<'f, super::SessionAct>,
     ) {
-        self.follow_link_removal();
+        self.follow_note_change();
         let owner = self.of_session(self.selected);
         if let Some(shown) = self
-            .removed_links
+            .note_changes
             .get(&owner)
             .and_then(|store| store.get(&owner))
         {
             messages.kept(shown.outcome(frame, |removed| {
-                Said::new(crate::sentence!("Removed “{}” from tonight.", removed.name))
+                let (verb, words) = match removed.edit {
+                    kept::LinkEdit::Remove => (
+                        Verb::Remove,
+                        crate::sentence!("Removed “{}” from the plan.", removed.name),
+                    ),
+                    kept::LinkEdit::Plan => (
+                        Verb::Add,
+                        crate::sentence!("Added “{}” to the plan.", removed.name),
+                    ),
+                    kept::LinkEdit::Notes => (
+                        Verb::Add,
+                        crate::sentence!("Added “{}” to the notes.", removed.name),
+                    ),
+                };
+                Said::new(words)
                     .undo(
-                        UndoStep::of(Verb::Remove, removed.name.as_str())
-                            .pressed_as(pressed(FooterAct::UndoLinkRemove)),
+                        UndoStep::of(verb, removed.name.as_str())
+                            .pressed_as(pressed(FooterAct::UndoNoteChange)),
                     )
                     .into()
             }));
@@ -3705,10 +3725,14 @@ impl Sessions {
         match press.id {
             super::SessionAct::Plan(act) => match act {
                 FooterAct::GoToGroup => self.show_group_plan(),
+                FooterAct::GoToEncounters => {
+                    self.wants_encounters = self.scenes.refused_fight.take().is_some();
+                }
+                FooterAct::DismissFight => self.scenes.refused_fight = None,
                 FooterAct::UndoGroupDiscard => self.wants_group_undo = press.ticket,
-                FooterAct::UndoLinkRemove => {
+                FooterAct::UndoNoteChange => {
                     if let Some(ticket) = press.ticket {
-                        self.undo_link_remove(ticket);
+                        self.undo_note_change(ticket);
                     }
                 }
                 FooterAct::UndoDeletedRun => {
@@ -3756,7 +3780,7 @@ impl Sessions {
         rewards
     }
 
-    /// `Remove from tonight` of a fight takes this occurrence, even when two rows
+    /// `Remove from plan` of a fight takes this occurrence, even when two rows
     /// name the same encounter.
     pub(super) fn remove_planned_fight(
         &mut self,
@@ -3788,7 +3812,6 @@ impl Sessions {
     /// Save typing first. The act's Undo then restores just this link, including its
     /// original spelling and any Markdown around it.
     fn remove_plan_link(&mut self, name: String, link: &crate::sessions::PlanLink) {
-        let session = self.of_session(self.selected);
         let (Some(note), Some(draft)) = (self.selected, &mut self.draft) else {
             return;
         };
@@ -3797,18 +3820,30 @@ impl Sessions {
         });
         match result {
             Ok(undo) | Err(ActFault::NotSaved(_, undo)) => {
-                self.removed_links
-                    .entry(session.clone())
-                    .or_default()
-                    .record(kept::RemovedLink {
-                        session,
-                        name,
-                        undo,
-                        revision: draft.revision(),
-                    });
+                self.keep_link_edit(kept::LinkEdit::Remove, name, undo);
             }
             Err(fault) => self.link_fault(&name, fault, false),
         }
+    }
+
+    pub(super) fn keep_link_edit(
+        &mut self,
+        edit: kept::LinkEdit,
+        name: String,
+        undo: crate::sessions::NoteUndo,
+    ) {
+        let session = self.of_session(self.selected);
+        let Some(draft) = &self.draft else { return };
+        self.note_changes
+            .entry(session.clone())
+            .or_default()
+            .record(kept::NoteChange {
+                session,
+                edit,
+                name,
+                undo,
+                revision: draft.revision(),
+            });
     }
 
     pub(super) fn link_fault(&mut self, name: &str, fault: ActFault, undo: bool) {
@@ -3902,6 +3937,19 @@ impl Sessions {
         let session = self.selected;
         let here = self.group_session == session;
         let mut messages = Messages::new();
+        if let Some(why) = &self.scenes.refused_fight {
+            messages.outcome(
+                FaultMessage::new(&PlanFault::Check(as_sentence(why)))
+                    .choice(Choice::new(
+                        MessageChoice::Choice("Open Encounters"),
+                        pressed(FooterAct::GoToEncounters),
+                    ))
+                    .choice(Choice::new(
+                        MessageChoice::Dismiss(design::outcome::Lost::Nothing),
+                        pressed(FooterAct::DismissFight),
+                    )),
+            );
+        }
         if plan.group_open && self.not_being_played().is_none() {
             let label = self
                 .group_session
@@ -3916,7 +3964,7 @@ impl Sessions {
                     label
                 ))
                 .choice(Choice::new(
-                    MessageChoice::Choice("Go to it"),
+                    MessageChoice::Choice("Open in prep"),
                     pressed(FooterAct::GoToGroup),
                 )),
             );
@@ -3934,7 +3982,7 @@ impl Sessions {
         self.plan_messages(frame, &mut messages, book, session, plan, planned_results);
         self.scene_messages(frame, &mut messages, shown);
         self.moved_lines(book, frame, &mut messages, pressed(FooterAct::UndoMove));
-        self.removed_link_message(frame, &mut messages);
+        self.note_change_message(frame, &mut messages);
         // Round 27 FN1, FK3, SK2: rewards results and their fault are the footer's, by fight.
         self.rewards.see(self.draft.as_ref(), session, book);
         if let Some(note) = session {
@@ -3948,26 +3996,6 @@ impl Sessions {
             messages.kept(line);
         }
         messages
-    }
-
-    /// Keep what a frame measured for the next frame's fold. Folded scenes keep the height they
-    /// had when last shown. Returns whether the fold changes in the next frame, which is then
-    /// due at once.
-    fn keep_fold_measure(
-        &mut self,
-        folded: bool,
-        viewport: f32,
-        measure: fold::Measure,
-        hold: bool,
-    ) -> bool {
-        let fold = &mut self.scenes.fold;
-        fold.viewport = Some(viewport);
-        fold.measure = if folded {
-            fold.measure.folded(measure)
-        } else {
-            measure
-        };
-        !hold && fold.measured() != fold.overflow
     }
 
     /// While the DM types a scene, the fold holds.
@@ -3987,29 +4015,22 @@ impl Sessions {
         self.scenes.fold.open = Some(folded);
     }
 
-    /// What the plan view measured in a frame, for the next frame's fold (`Fold`):
-    /// the pane's room for the rows, the closed rows without the scenes, the scenes, the opened
-    /// rows' details, and the next fight still to come (its bottom, and the details and the
-    /// scenes above it). Returns whether the fold changes in the next frame.
+    /// Folded scenes keep their most recent height until they are shown again.
     pub(super) fn note_fold_measure(
         &mut self,
         folded: bool,
         viewport: f32,
-        (closed, scenes, details): (f32, f32, f32),
-        next: Option<(f32, f32, f32)>,
+        closed: f32,
+        scenes: f32,
     ) -> bool {
-        let measure = fold::Measure {
-            closed,
-            scenes,
-            details,
-            next: next.map(|(bottom, details, scenes)| fold::Next {
-                bottom,
-                details,
-                scenes,
-            }),
-        };
         let hold = self.fold_holds();
-        self.keep_fold_measure(folded, viewport, measure, hold)
+        let fold = &mut self.scenes.fold;
+        fold.viewport = Some(viewport);
+        fold.closed = closed;
+        if !folded {
+            fold.scenes = scenes;
+        }
+        !hold && fold.measured() != fold.overflow
     }
 
     pub(super) fn plan_projection(
@@ -4047,13 +4068,24 @@ impl Sessions {
             messages.outcome(FaultMessage::new(&fault.what));
         }
         if shown.added == Some(Place::Footer)
-            && let Some(Held::SceneAdded { undo, .. }) = self.plan_mark(PlanKind::SceneAdded)
+            && let Some(Held::SceneAdded {
+                undo,
+                words,
+                from_field,
+            }) = self.plan_mark(PlanKind::SceneAdded)
             && self.draft.as_ref().is_some_and(|draft| undo.live(draft))
         {
             self.plan_line(frame, messages, PlanKind::SceneAdded, || {
-                Said::new(crate::sentence!("Scene added to tonight."))
+                let (message, kind) = if *from_field {
+                    (crate::sentence!("Scene added."), "scene")
+                } else {
+                    (crate::sentence!("Reminder added."), "reminder")
+                };
+                // A reminder and the Timeline event can both be called “Long rest”.
+                Said::new(message)
                     .undo(
-                        UndoStep::of(Verb::Add, "scene").pressed_as(pressed(FooterAct::UndoScene)),
+                        UndoStep::of(Verb::Add, format!("{kind} “{words}”"))
+                            .pressed_as(pressed(FooterAct::UndoScene)),
                     )
                     .into()
             });
@@ -4063,7 +4095,7 @@ impl Sessions {
             && self.draft.as_ref().is_some_and(|draft| undo.live(draft))
         {
             self.plan_line(frame, messages, PlanKind::SceneRemoved, || {
-                Said::new(crate::sentence!("Removed “{}” from tonight.", words))
+                Said::new(crate::sentence!("Removed “{}” from the plan.", words))
                     .undo(
                         UndoStep::of(Verb::Remove, words.as_str())
                             .pressed_as(pressed(FooterAct::UndoScene)),
@@ -4136,7 +4168,19 @@ impl Sessions {
                 };
                 if let Ok(undo) | Err(ActFault::NotSaved(_, undo)) = &result {
                     let undo = undo.clone();
-                    Self::mark_plan(marks, folder, Held::SceneAdded { undo, words });
+                    Self::mark_plan(
+                        marks,
+                        folder,
+                        Held::SceneAdded {
+                            undo,
+                            words,
+                            from_field,
+                        },
+                    );
+                    scenes.reveal_added = Some(draft.revision());
+                    if scenes.fold.overflow || scenes.fold.open == Some(false) {
+                        scenes.fold.open = Some(true);
+                    }
                     if from_field && let Some(field) = &mut scenes.field {
                         field.clear();
                         field.focus = true;
@@ -4193,7 +4237,7 @@ impl Sessions {
         };
         use design::results::FailedAct;
         let (undo, failed) = match held {
-            Held::SceneAdded { undo, words } => (
+            Held::SceneAdded { undo, words, .. } => (
                 undo,
                 FailedAct::NotRemoved {
                     what: scene_thing(&words),
@@ -4362,10 +4406,11 @@ impl Sessions {
                     timeline::fights_that_keep_hp(book.events(), session, plan.saved_runs)
                 });
                 let words = as_sentence(&added_message(just.label(), to.as_deref(), restores));
-                // M0529 waits for layout 11c: an Add Undo that names its event moves under its words
-                // and makes the footer a line taller, which shifts the plan under the DM.
                 Said::new(words)
-                    .undo(UndoStep::verb(Verb::Add).pressed_as(pressed(FooterAct::UndoAdd)))
+                    .undo(
+                        UndoStep::of(Verb::Add, just.label())
+                            .pressed_as(pressed(FooterAct::UndoAdd)),
+                    )
                     .into()
             })
         });
@@ -4383,7 +4428,7 @@ impl Sessions {
             messages.kept(shown.outcome(frame, |_| {
                 Said::new(words)
                     .undo(
-                        UndoStep::of(Verb::Remove, label)
+                        UndoStep::of(Verb::Delete, label)
                             .pressed_as(pressed(FooterAct::UndoRemove)),
                     )
                     .into()
@@ -4618,7 +4663,7 @@ mod tests {
     }
 
     /// A plan row holds its own link's place (`Planned::link`). A link in a heading of the plan
-    /// is a row, as the plan shows it: `Remove from tonight` of that row takes the heading's
+    /// is a row, as the plan shows it: `Remove from plan` of that row takes the heading's
     /// link and leaves a later line to the same fight. A row whose line changed since the row
     /// was made is refused with its reason, and the note keeps its words.
     #[test]
@@ -4701,7 +4746,7 @@ mod tests {
         let undo = page
             .gv_plan_footer(&mut book, &plan, None)
             .into_iter()
-            .find(|line| line.words == "Removed “Bridge Ambush” from tonight.")
+            .find(|line| line.words == "Removed “Bridge Ambush” from the plan.")
             .and_then(|line| line.press_undo())
             .expect("the removed fight has a named result and Undo");
         // The rows of the words now; then the second row's line changes before its Remove.
@@ -4717,8 +4762,8 @@ mod tests {
             page.notice().map(|notice| notice.words.as_str()),
             Some("Bridge Ambush was not removed: its plan line changed. Try again."),
         );
-        page.follow_link_removal();
-        assert!(page.removed_links.is_empty(), "an edit ends the removal");
+        page.follow_note_change();
+        assert!(page.note_changes.is_empty(), "an edit ends the removal");
         page.add_link_to_plan("[[Group|the wolves]]").unwrap();
         let arrivals = page.tonight_groups(still, || plan.targets.clone());
         assert_eq!(
@@ -4786,7 +4831,7 @@ mod tests {
     }
 
     /// Review of PR 284, finding 1: the mark is one whole comment and nothing else. The DM's
-    /// words after it stay in Read, in `Remove from tonight` and in the line acts that treat the
+    /// words after it stay in Read, in `Remove from plan` and in the line acts that treat the
     /// line as its text; half a mark is no mark, and its line shows as it is.
     #[test]
     fn pr284_review_words_after_the_mark_stay() {
@@ -4801,7 +4846,7 @@ mod tests {
         assert_eq!(
             removed,
             body.replace("[[Bridge Ambush]]", "Bridge Ambush"),
-            "Remove from tonight keeps the line's words"
+            "Remove from plan keeps the line's words"
         );
         let shown = super::super::compact_plan_for_reading(&body, &fights, &[], &[], true);
         assert!(shown.contains("Bring silver weapons."), "{shown:?}");
@@ -5051,15 +5096,44 @@ mod tests {
             "2026-11-12",
             "## Plan for tonight\n- [[Bridge Ambush]] <!-- splat:check journey=t-road at=24 sum=12345678 --> Bring silver weapons.\n",
         );
-        let sessions = Sessions {
-            notes: crate::design::memo::Revised::new(vec![note]),
+        let mut sessions = Sessions {
+            folder: Some(dir.path().to_owned()),
             ..Sessions::default()
         };
-        let written = sessions.written(&Book::default());
+        sessions.refresh();
+        let book = Book::default();
+        let mut lookup = crate::lookup::Lookup::default();
+        let mut seen = None;
+        sessions.follow_written(&book, &mut lookup, &mut seen);
+        let revision = lookup.written_revision();
+        let original = std::fs::read_to_string(&note.path).unwrap();
+        std::fs::write(
+            &note.path,
+            original.replace("silver weapons", "iron swords"),
+        )
+        .unwrap();
+        // Opening Lookup keeps the list snapshot while a new file read is pending.
+        lookup.toggle();
+        sessions.follow_written(&book, &mut lookup, &mut seen);
+        assert_eq!(lookup.written_revision(), revision);
+        let written = sessions.written(&book);
         let text = &written[0].text;
         assert!(
             text.contains("Bring silver weapons.") && !text.contains("splat:check"),
             "{text:?}"
+        );
+        sessions.refresh();
+        sessions.follow_written(&book, &mut lookup, &mut seen);
+        assert!(lookup.written_at(0).unwrap().text.contains("iron swords"));
+        sessions.select(Some(note.id));
+        sessions.gv_note_set("New words only in the draft.");
+        sessions.follow_written(&book, &mut lookup, &mut seen);
+        assert!(
+            lookup
+                .written_at(0)
+                .unwrap()
+                .text
+                .contains("New words only in the draft.")
         );
     }
 
@@ -5264,7 +5338,7 @@ mod tests {
             sessions.scan_folder();
             let draft = sessions.draft.as_ref().unwrap();
             let owner = sessions.of_session(Some(note.id));
-            let shown = sessions.removed_links[&owner].get(&owner).unwrap();
+            let shown = sessions.note_changes[&owner].get(&owner).unwrap();
             let undo = &shown.value().undo;
             assert_eq!(&draft.path, if copy { &plainer } else { &renamed });
             assert_eq!(
@@ -5273,12 +5347,9 @@ mod tests {
             );
             assert_eq!(undo.live(draft), !copy, "a copy: {copy}");
             let ticket = shown.ticket_for_caller_test();
-            sessions.follow_link_removal();
+            sessions.follow_note_change();
             if copy {
-                assert!(
-                    sessions.removed_links.is_empty(),
-                    "a copy cannot offer Undo"
-                );
+                assert!(sessions.note_changes.is_empty(), "a copy cannot offer Undo");
                 continue;
             }
             let other = plan_note(
@@ -5294,12 +5365,12 @@ mod tests {
             let other_file = fs::read(&other.path).unwrap();
             assert!(!String::from_utf8_lossy(&other_file).contains("[[Bridge]]"));
             let other_owner = sessions.of_session(Some(other.id));
-            let second = sessions.removed_links[&other_owner]
+            let second = sessions.note_changes[&other_owner]
                 .get(&other_owner)
                 .unwrap()
                 .ticket_for_caller_test();
             sessions.select(Some(note.id));
-            sessions.undo_link_remove(ticket);
+            sessions.undo_note_change(ticket);
             assert_eq!(
                 fs::read(&renamed).unwrap(),
                 original,
@@ -5312,14 +5383,14 @@ mod tests {
                 "the other removal stays"
             );
             sessions.select(Some(other.id));
-            sessions.follow_link_removal();
-            assert!(sessions.removed_links.contains_key(&other_owner));
+            sessions.follow_note_change();
+            assert!(sessions.note_changes.contains_key(&other_owner));
             let outside = format!(
                 "{}Edited outside.\n",
                 String::from_utf8(other_file).unwrap()
             );
             fs::write(&other.path, &outside).unwrap();
-            sessions.undo_link_remove(second);
+            sessions.undo_note_change(second);
             assert_eq!(fs::read_to_string(&other.path).unwrap(), outside);
             assert!(
                 sessions.scenes.fault.is_some(),
@@ -5511,7 +5582,7 @@ mod tests {
             "the new fight is the next row"
         );
         // W5-D1: planned from the day-two check of tonight's journey, the line carries the
-        // journey and the check, and Remove from tonight takes the line.
+        // journey and the check, and Remove from plan takes the line.
         book.add(Kind::Day, Some(session));
         let road = book.add(Kind::Travel, Some(session));
         let travel = book.event_mut(&road).unwrap();
@@ -5831,6 +5902,7 @@ mod tests {
             Held::SceneAdded {
                 undo: scene.clone(),
                 words: "Watch the ford".into(),
+                from_field: true,
             },
         );
         let mut field = design::AddField::default();
@@ -6618,11 +6690,11 @@ mod tests {
         };
         let rest_stands = |lines: &[crate::sessions::page::gpui_facade::FooterLine]| {
             lines.iter().any(|line| {
-                line.words.contains("Long rest added.")
+                line.words.contains("Added “Long rest”.")
                     && line
                         .undo
                         .as_ref()
-                        .is_some_and(|undo| undo.label == "Undo add")
+                        .is_some_and(|undo| undo.label == "Undo add Long rest")
             })
         };
         let _ = footer(&mut page, &mut book, &runs);

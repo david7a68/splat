@@ -162,11 +162,7 @@ struct Splat {
     /// Notes closed for Lookup, and they come back with it closed.
     notes_gave_way: bool,
     started: bool,
-    confirm_close: bool,
-    discard_on_close: bool,
-    /// The DM asked to close while an Apply wrote campaign package files: the window closes
-    /// when the Apply's result is in (`SplatRoot::close_window`).
-    close_after_apply: bool,
+    close_state: CloseState,
     library: library::Library,
     campaign_content: campaign_content::CampaignContent,
     copy_dialog: Option<copy_dialog::CopyDialog>,
@@ -174,6 +170,7 @@ struct Splat {
     campaigns: campaigns::Campaigns,
     dndbeyond: dndbeyond::DndBeyond,
     party: party::Party,
+    sheet_names: places::SheetNames,
     roll_session: sessions::page::Played,
     party_page: splat_party_page::PartyPage,
     /// The party's rests taken in play: their ask, what is on its way to D&D Beyond, and the
@@ -190,7 +187,7 @@ struct Splat {
     processing: processing::settings::ProcessingSettings,
     /// What the open run last told the timeline.
     run_fact: Option<timeline::RunFact>,
-    /// Where Close run goes: the page the run was opened from.
+    /// Where Close fight goes: the page the run was opened from.
     run_origin: Page,
     /// What the party's carried state was last read for.
     carry_key: Option<(Option<uuid::Uuid>, design::memo::Revision, bool, Page, bool)>,
@@ -219,9 +216,7 @@ impl Default for Splat {
             number_preview: None,
             notes_gave_way: false,
             started: false,
-            confirm_close: false,
-            discard_on_close: false,
-            close_after_apply: false,
+            close_state: CloseState::Open,
             library: Default::default(),
             campaign_content: Default::default(),
             copy_dialog: None,
@@ -229,6 +224,7 @@ impl Default for Splat {
             campaigns: Default::default(),
             dndbeyond: Default::default(),
             party: Default::default(),
+            sheet_names: Default::default(),
             roll_session: sessions::page::Played::No,
             party_page: Default::default(),
             rests: Default::default(),
@@ -274,6 +270,14 @@ enum Page {
     Settings,
 }
 
+/// Only the wait for a package write can outlast a confirmed discard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CloseState {
+    Open,
+    Prompt,
+    AfterApply { discard: bool },
+}
+
 /// Owner of one line of the close prompt. A page alone cannot distinguish a
 /// Library draft from a Lookup draft beside the Library, or a scene from a note.
 #[derive(Clone, Copy)]
@@ -290,6 +294,9 @@ enum CloseWork {
     Page(Page),
     Run,
     Sync { loses: bool },
+    Character,
+    PartyInventory,
+    PartyAction,
     PartySync,
     Recovery,
     Background,
@@ -394,7 +401,7 @@ impl SettingsForm {
     /// The close prompt's line for its draft; `campaign` is the open campaign's name.
     fn close_line(self, campaign: &str) -> String {
         match self {
-            Self::Packages => format!("Package choices for {campaign} have unsaved changes."),
+            Self::Packages => format!("Package selections for {campaign} have unsaved changes."),
             Self::RunSettings => format!("Run settings for {campaign} have unsaved changes."),
             Self::SessionFolder => {
                 format!("The session folder for {campaign} has unsaved changes.")
@@ -417,13 +424,13 @@ enum RailAction {
     Encounter,
     Creature,
     SyncStopped,
-    SyncConflict,
+    SyncConflict(party::SheetOwner),
 }
 
 const LIBRARY_DRAFT: &str = "Library draft";
 const WORLD_DRAFT: &str = "World draft";
 const WORLD_REPAIR_DRAFT: &str = "World repair draft";
-const CAMPAIGN_DRAFT: &str = "Campaign draft";
+const CAMPAIGN_DRAFT: &str = "Package selections draft";
 
 impl Page {
     fn name(self) -> &'static str {
@@ -535,6 +542,11 @@ enum SettingsTab {
 }
 
 impl Splat {
+    /// The window's own dialogs take the keyboard before the page or side panels.
+    fn window_dialog_open(&self) -> bool {
+        self.copy_dialog.is_some() || self.close_state != CloseState::Open
+    }
+
     /// The Campaign page's tab for the open campaign: the one the DM chose last for it in this
     /// session, else Packages, where a campaign gets its content (a new one's first step is Add
     /// package) and where the header's content issues are repaired.
@@ -557,7 +569,7 @@ impl Splat {
     /// open run, the touchpad speed. The app calls it once before its first frame.
     fn restore(&mut self) -> ui_state::UiState {
         self.started = true;
-        let saved = self.ui_store.load();
+        let mut saved = self.ui_store.load();
         let active = self.campaigns.active_campaign();
         self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
@@ -568,7 +580,9 @@ impl Splat {
             .unwrap_or_default();
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
-        self.sessions.restore_list(saved.session_list_open);
+        self.party.opened.clone_from(&saved.party_member);
+        saved.restore_notebooks(active.as_ref().map(|campaign| campaign.id));
+        self.sessions.notebooks.clone_from(&saved.notebooks);
         self.screen_kept = saved.dm_screen.clone();
         // With no page kept (a first launch), the app opens on Encounters, which with no
         // campaign is the no-campaign state and its Add campaign.
@@ -599,11 +613,13 @@ impl Splat {
             touchpad_speed: self.touchpad_speed,
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
-            session_list_open: self.sessions.list_open(),
+            party_member: self.party.opened.clone(),
+            old_session_list_open: false,
+            notebooks: self.sessions.notebooks.clone(),
             dm_screen: self.screen_kept.clone(),
             // Each window's place is its root's (`SplatRoot::follow_window`).
             windows: Default::default(),
-            // With a run open, the page it began on: Close run goes back there after a restart.
+            // With a run open, the page it began on: Close fight goes back there after a restart.
             page: Some(
                 if self.page == Page::Run {
                     self.run_origin
@@ -815,7 +831,7 @@ impl Splat {
             .chain(
                 [
                     self.party.by_hand.dirty().then_some((
-                        CloseWork::Page(Page::Party),
+                        CloseWork::Character,
                         "Character draft",
                         "Save or discard the character before changing campaigns.",
                     )),
@@ -837,7 +853,7 @@ impl Splat {
 
     fn campaign_lock(&self, switching: bool) -> Option<&'static str> {
         if self.encounters.has_run() {
-            Some("Close the run to change campaigns.")
+            Some("Close the fight to change campaigns.")
         } else if self.sessions.recording() {
             Some("Stop the recording to change campaigns.")
         } else if self.sessions.processing() {
@@ -976,16 +992,16 @@ impl Splat {
         if self.party.by_hand.dirty() {
             items.push((
                 "A character on the Party page has unsaved changes.".to_owned(),
-                CloseWork::Page(Page::Party),
+                CloseWork::Character,
             ));
         }
         if self.party.reader.inventory.writing() {
-            items.push(("D&D Beyond has not confirmed the party inventory change. If you close now, check the inventory before trying again.".to_owned(), CloseWork::Page(Page::Party)));
+            items.push(("D&D Beyond has not confirmed the party inventory change. If you close now, check the inventory before trying again.".to_owned(), CloseWork::PartyInventory));
         }
         for name in self.party.sheet_actions() {
             items.push((
                 format!("D&D Beyond has not confirmed the sheet action for {name}. If you close now, check the sheet before trying again."),
-                CloseWork::Page(Page::Party),
+                CloseWork::PartyAction,
             ));
         }
         for sheet in self.party.pending_sheets() {
@@ -1281,30 +1297,14 @@ impl Splat {
         // An NPC joins under their own name with their stat block (round 28 FJ7).
         if let Some((at, add)) = add_to_fight
             && let Some(index) = self.lookup.index()
-            && let Some(stat_block) = index
-                .position(add.stat_block)
-                .map(|position| std::sync::Arc::new(index.items[position].entry.clone()))
-            && let Some(run) = self.encounters.run_mut()
+            && let Some(reason) = self.add_from_reader(&index, &add)
         {
-            let npc = add
-                .npc
-                .then(|| index.position(add.entry))
-                .flatten()
-                .map(|position| &index.items[position].entry);
-            match run.add_entry_to_fight(stat_block, npc) {
-                Ok(()) => {
-                    self.world_page.reader.added_to_fight(add.entry);
-                    self.lookup.reader.added_to_fight(add.entry);
-                }
-                Err(reason) => {
-                    let reader = if at == 0 {
-                        &mut self.world_page.reader
-                    } else {
-                        &mut self.lookup.reader
-                    };
-                    reader.refuse(add.entry, reason);
-                }
-            }
+            let reader = if at == 0 {
+                &mut self.world_page.reader
+            } else {
+                &mut self.lookup.reader
+            };
+            reader.refuse(add.entry, reason);
         }
         if let Some(roll) = roll_table::take_roll(ctx) {
             let result = match self.encounters.run_mut() {
@@ -1315,9 +1315,30 @@ impl Splat {
         }
     }
 
-    /// `Make a house rule note`: the note is made and put in play (`Encounters`), and Rules
-    /// and runs shows it switched on, with the result's Undo and the note's file. Why it failed
-    /// shows there too, in the footer that holds the settings' errors.
+    /// Add from Library, Lookup or World. Only the asking reader reports a
+    /// refusal. A successful add ends that entry's refusal in every reader.
+    fn add_from_reader(
+        &mut self,
+        index: &lookup::ContentIndex,
+        add: &world::AddToFight,
+    ) -> Option<String> {
+        let stat_block = &index.items[index.position(add.stat_block)?].entry;
+        let npc = add
+            .npc
+            .then(|| index.position(add.entry))
+            .flatten()
+            .map(|position| &index.items[position].entry);
+        let run = self.encounters.run_mut()?;
+        if let Err(reason) = run.add_entry_to_fight(std::sync::Arc::new(stat_block.clone()), npc) {
+            return Some(reason);
+        }
+        self.world_page.reader.added_to_fight(add.entry);
+        self.lookup.reader.added_to_fight(add.entry);
+        None
+    }
+
+    /// Make a note and put it in play. Keep the page that asked for it.
+    /// A failed write opens Rules and runs to show the reason and repair options.
     fn make_house_rule_note(&mut self) {
         let Some(campaign) = self.campaigns.active_campaign() else {
             return;
@@ -1327,10 +1348,12 @@ impl Splat {
                 self.lookup.refresh();
                 self.lookup.files_changed = true;
             }
-            Err(error) => self.encounters.say_settings_error(error),
+            Err(error) => {
+                self.encounters.say_settings_error(error);
+                self.page = Page::Campaign;
+                self.set_campaign_tab(CampaignTab::RunSettings);
+            }
         }
-        self.page = Page::Campaign;
-        self.set_campaign_tab(CampaignTab::RunSettings);
     }
 
     /// A fight that nobody planned, from a reader's `Start fight`: it starts, or Encounters says
@@ -1429,7 +1452,9 @@ impl Splat {
 
     fn toggle_notes(&mut self) {
         self.notes_gave_way = false;
-        self.lookup.close();
+        if self.page != Page::Sessions {
+            self.lookup.close();
+        }
         self.sessions.toggle_notes(self.page == Page::Sessions);
     }
 
@@ -1457,7 +1482,8 @@ impl Splat {
         }
         if self.world_page.has_generated() {
             draft(world::page::UNSAVED_NPC, Resume(CloseWork::WorldNpc));
-        } else if self.lookup.generated_name().is_some() {
+        }
+        if self.lookup.generated_name().is_some() {
             draft(world::page::UNSAVED_NPC, Resume(CloseWork::LookupNpc));
         }
         if self.encounters.encounter_dirty() {
@@ -1480,14 +1506,15 @@ impl Splat {
                 },
                 Some(Resume(CloseWork::Page(Page::Sessions))),
             ));
-        } else if self.timeline.unreadable().is_some() {
+        }
+        if self.timeline.unreadable().is_some() {
             statuses.push((
                 Status {
                     icon: icons::ERROR,
                     word: "Timeline not readable",
                     color: c.document.invalid,
                 },
-                None,
+                Some(Resume(CloseWork::Page(Page::Timeline))),
             ));
         }
         let filing = self
@@ -1495,19 +1522,26 @@ impl Splat {
             .as_ref()
             .is_some_and(|fact| !matches!(fact.state, timeline::RunState::Ended(_)));
         if filing && self.old_session {
-            statuses.push((sessions::page::NotTonight::rail(), None));
+            statuses.push((
+                sessions::page::NotTonight::rail(),
+                Some(Resume(CloseWork::Page(Page::Sessions))),
+            ));
         }
         if self.party.sync_stopped {
             statuses.push((party::SyncStopped::rail(), Some(SyncStopped)));
         }
-        if self.party.sync_conflict() {
+        if let Some(owner) = self.party.conflicted_sheet() {
             statuses.push((
                 Status {
                     icon: icons::WARN,
-                    word: "Party sync conflict",
+                    word: if self.party.unconfirmed() {
+                        splat_party::combat_sync::UNSENT_SHEET_CHANGES
+                    } else {
+                        "Combat sync conflict"
+                    },
                     color: c.sync.conflict,
                 },
-                Some(SyncConflict),
+                Some(SyncConflict(owner)),
             ));
         }
         statuses
@@ -1629,9 +1663,9 @@ impl Splat {
         if let Some(id) = dialog.add_to_draft.take() {
             self.encounters.add_copy_to_draft(id, dialog.name().trim());
         }
-        if let Some((made, name)) = dialog.made.take() {
+        if let Some((made, name, destination)) = dialog.made.take() {
             self.library
-                .copy_made(made, name, self.campaigns.active_id());
+                .copy_made(made, name, destination, self.campaigns.active_id());
         }
         if let Some(root) = dialog.refresh.take() {
             self.library
@@ -1789,6 +1823,11 @@ impl Splat {
         }
         if std::mem::take(&mut self.campaigns.wants_encounters) {
             self.page = Page::Encounters;
+            if self.encounters.list_header().new_blocked.is_none()
+                && crate::design::first_unsaved(&self.encounters).is_none()
+            {
+                self.encounters.new_encounter();
+            }
         }
         let active = self.campaigns.active_campaign();
         // What the Library, Campaign and Lookup hold of this file is now out of date.
@@ -1809,8 +1848,10 @@ impl Splat {
         if let Some(ticket) = self.sessions.wants_group_undo.take() {
             self.encounters.undo_group_discard_in_plan(ticket);
         }
-        if std::mem::take(&mut self.sessions.wants_arrivals) {
-            self.encounters.show_arrivals();
+        if let Some(group) = self.sessions.wants_arrivals.take()
+            && self.encounters.run_takes_arrivals()
+        {
+            self.encounters.show_arrivals(group);
             self.page = Page::Run;
         }
         if std::mem::take(&mut self.sessions.wants_new_group) {
@@ -1903,9 +1944,17 @@ impl Splat {
                     log.session,
                 );
             }
-            // Encounters shows why, and a button that seems dead tells the table nothing; a
-            // DM screen tile that asked says why itself, and the DM stays at the table.
-            if asked && !self.encounters.go_to_run {
+            // Give the answer to the plan or tile that asked to open the fight.
+            if asked && asker.is_none() && self.page == Page::Sessions {
+                let why = (!self.encounters.go_to_run)
+                    .then(|| self.encounters.take_refusal())
+                    .flatten();
+                if !self.encounters.go_to_run && why.is_none() {
+                    // Whole run opened the read-only record in History.
+                    self.page = Page::Encounters;
+                }
+                self.sessions.plan_fight_answer(why);
+            } else if asked && !self.encounters.go_to_run {
                 match asker {
                     Some(key) => {
                         let words = screen::FreeWords::of(
@@ -1918,6 +1967,9 @@ impl Splat {
                     None => self.page = Page::Encounters,
                 }
             }
+        }
+        if std::mem::take(&mut self.sessions.wants_encounters) {
+            self.page = Page::Encounters;
         }
         if std::mem::take(&mut self.sessions.wants_new_fight) {
             // Refused while a draft is unsaved; Encounters shows that draft and why.
@@ -2025,9 +2077,14 @@ impl Splat {
         if std::mem::take(&mut self.sessions.wants_processing_settings) {
             self.page = Page::Settings;
             self.settings_tab = SettingsTab::Recording;
-            self.processing.focus_speech_key = std::mem::take(&mut self.sessions.wants_speech_key);
+            self.processing.focus_key = self.sessions.wants_processing_key.take();
         }
-        if let Some(id) = self.sessions.wants_event.take() {
+        if let Some(id) = self
+            .sessions
+            .wants_event
+            .take()
+            .or_else(|| self.trackers.wants_event.take())
+        {
             self.timeline_page.reveal(&id, &self.timeline);
             self.page = Page::Timeline;
         }
@@ -2078,6 +2135,7 @@ impl Splat {
                 });
                 self.library
                     .read_from_lookup(file, &entry, self.campaigns.active_id());
+                self.lookup.close();
             }
         }
     }
@@ -2275,7 +2333,6 @@ impl Splat {
             self.number_preview = None;
             // A length typed on the page the DM left is the journey's now, as at focus loss.
             timeline::checks::settle_length(&mut self.timeline, None);
-            self.campaign_content.clear_notice();
             self.encounters.clear_notice();
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();

@@ -7,7 +7,7 @@
 //! Markdown document with their headings in it (`SectionLook::Entry`): one placement and one Tab
 //! order for all of them, so a note of many sections builds only the rows near the view.
 use super::Out;
-use super::parts::{detail, facts, identity, item};
+use super::parts::{detail, fact, facts, identity, item};
 use super::stat_block::{self, Prose};
 use crate::gui::kit;
 use crate::gui::theme::{L, M, S, Type, XS, colors};
@@ -19,6 +19,8 @@ use splat::content::Entry;
 
 /// One part of the common layout, as worked out once (`plan`).
 pub(super) enum Part {
+    /// The Library can put the rest of this entry beside the first column.
+    NextColumn,
     Gap(gpui::Pixels),
     Identity(SharedString),
     /// A table of facts (`parts::facts`).
@@ -37,6 +39,86 @@ pub(super) enum Part {
     Sections(SharedString),
     /// A hand-written stat block's rules text: its actions as tiles, the rest as prose.
     Rules(Prose),
+}
+
+/// Check the displayed documents only. A short source table may be followed
+/// by a large table of hidden values in the same file.
+pub(super) fn has_wide_table(parts: &[Part]) -> bool {
+    use pulldown_cmark::{Event, Options, Tag};
+    parts.iter().any(|part| {
+        let (Part::Sections(words) | Part::Prose(words) | Part::Markdown(_, words)) = part else {
+            return false;
+        };
+        words.contains('|')
+            && splat_content::markdown_events::offset_events(words, Options::ENABLE_TABLES).any(
+                |(event, range)| {
+                    matches!(event, Event::Start(Tag::Table(columns))
+                if columns.len() > 2 || words[range].lines().any(|line| line.len() > 60))
+                },
+            )
+    })
+}
+
+/// Prepare at most two documents once per entry version. A heading travels
+/// with its text, a table with its introduction. Keep reference definitions
+/// and any table that needs more than a prose column in one document.
+pub(super) fn library_columns(parts: &mut Vec<Part>) {
+    use pulldown_cmark::{Event, Options, Tag, TagEnd};
+    let Some((at, words)) = parts
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(at, part)| match part {
+            Part::Prose(text) | Part::Sections(text) => Some((at, text)),
+            _ => None,
+        })
+    else {
+        return;
+    };
+    if words.len() < 480 || words.contains("<!-- splat:") {
+        return;
+    }
+    let events = splat_content::markdown_events::offset_events(words, Options::ENABLE_TABLES);
+    if events.reference_definitions().iter().next().is_some() {
+        return;
+    }
+    let mut depth = 0;
+    let mut heading = false;
+    let mut best = None;
+    for (event, range) in events {
+        match event {
+            Event::Start(tag) => {
+                if depth == 0 && !heading && matches!(tag, Tag::Paragraph | Tag::Heading { .. }) {
+                    let index = range.start;
+                    // Avoid a short orphaned column. Prefer a new section or a
+                    // printed run-in title over a break between plain paragraphs.
+                    if index >= words.len() / 4 && words.len() - index >= words.len() / 4 {
+                        let section =
+                            matches!(tag, Tag::Heading { .. }) || words[index..].starts_with("**");
+                        let score = (!section, index.abs_diff(words.len() / 2), index);
+                        best = Some(best.map_or(score, |old| score.min(old)));
+                    }
+                }
+                depth += 1;
+            }
+            Event::End(tag) => {
+                depth -= 1;
+                if depth == 0 {
+                    heading = matches!(tag, TagEnd::Heading(_));
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some((_, _, split)) = best else { return };
+    let make: fn(SharedString) -> Part = if matches!(parts[at], Part::Sections(_)) {
+        Part::Sections
+    } else {
+        Part::Prose
+    };
+    let first = make(words[..split].trim_end().to_owned().into());
+    let second = make(words[split..].to_owned().into());
+    parts.splice(at..=at, [first, Part::NextColumn, second]);
 }
 
 /// What the common layout shows of `entry`, by its `sections` (the reader's, filtered). `after_stat_head`: a stat head is drawn just above. Its gap `S` comes before the first prose,
@@ -218,23 +300,26 @@ pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_ga
     if !has_summary && lead_gap {
         out.push(kit::gap(L));
     }
+    let start = out.items.len();
+    let mut split = None;
     for part in parts {
         match part {
+            Part::NextColumn => split = Some(out.items.len()),
             Part::Gap(gap) => out.push(kit::gap(*gap)),
             Part::Identity(words) => out.push(identity(words.clone())),
             Part::Facts(rows) => {
-                if let Some(rows) = facts(rows, out.window) {
+                if let Some(rows) = facts(rows, out) {
                     out.push(rows);
                 }
             }
             Part::Detail(label, value) => {
-                let row = detail(label, value.clone(), out.window);
+                let row = fact(out, label, value.clone());
                 out.push(row);
             }
             Part::SourceFacts(rows) => {
                 let mut column = kit::v_flex();
                 for (label, value) in rows {
-                    column = column.child(detail(label, value.clone(), out.window));
+                    column = column.child(fact(out, label, value.clone()));
                 }
                 out.push(column);
                 out.push(kit::gap(M));
@@ -249,6 +334,9 @@ pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_ga
             Part::Sections(text) => out.sections(text),
             Part::Rules(prose) => stat_block::draw_prose(out, prose, None, None),
         }
+    }
+    if let Some(split) = split {
+        out.columns(start, split);
     }
 }
 

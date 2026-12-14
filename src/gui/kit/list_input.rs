@@ -1,7 +1,6 @@
 //! Keyboard commands for a list, shared by list rows, search fields and page bindings.
 use super::{Chord::Plain, KeyRow};
-use crate::gui::theme::S;
-use gpui::{Context, Div, KeyDownEvent, Keystroke, ParentElement, Styled, Window};
+use gpui::Keystroke;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
 #[action(namespace = list, no_json)]
@@ -96,35 +95,4 @@ impl ListCommand {
         };
         Some(ListEffect::Select(row))
     }
-}
-
-/// Handled list keys stop at their owner and request a frame.
-pub fn handle_list_key<V: 'static>(
-    cx: &Context<V>,
-    handle: impl Fn(&mut V, &Keystroke, &mut Window, &mut Context<V>) -> bool + 'static,
-) -> impl Fn(&KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-        if handle(view, &event.keystroke, window, cx) {
-            cx.stop_propagation();
-            cx.notify();
-        }
-    })
-}
-
-/// A search's field and its optional Clear button. The field takes the space the button leaves.
-pub fn search_line(field: Div, clear: Option<super::Button>) -> Div {
-    super::h_flex()
-        .gap(S)
-        .child(field.flex_1().min_w_0())
-        .children(clear)
-}
-
-pub fn clear_search<V: 'static>(
-    id: &'static str,
-    words: &str,
-    cx: &Context<V>,
-    clear: impl Fn(&mut V) + 'static,
-) -> Option<super::Button> {
-    (!words.is_empty())
-        .then(|| super::Button::quiet(id, "Clear").on_click(super::clicked(cx, clear)))
 }

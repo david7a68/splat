@@ -12,7 +12,7 @@ pub(super) fn pane(
 ) -> kit::Pane {
     let page = &root.app.encounters;
     let pane = kit::Pane::new("encounter-details").flush().scroll(scroll);
-    let mut body = kit::v_flex().w_full().max_w(theme::READER_MEASURE);
+    let mut body = kit::v_flex().w_full();
     let c = colors();
     let title = |name: &str, context: &str| {
         kit::v_flex()
@@ -33,14 +33,14 @@ pub(super) fn pane(
                     .blocked(row.start_blocked)
                     .on_click(act(cx, ListAction::Run(row.path.clone()))),
                 )
-                .child(edit(&row.path, cx))
-                .child(more(&row.path, &row.name, ready_more(row), cx));
+                .child(edit(&row.path, cx));
             if row.go_to_run {
                 line = line.child(
-                    kit::Button::quiet("ledger-back-to-run", "Go to the run")
+                    kit::Button::quiet("ledger-back-to-run", "Back to fight")
                         .on_click(act(cx, ListAction::BackToRun)),
                 );
             }
+            line = line.child(more(&row.path, &row.name, ready_more(row), cx));
             let mut context = row
                 .form
                 .iter()
@@ -50,7 +50,7 @@ pub(super) fn pane(
                 context = row.detail.clone();
             }
             body = body.child(title(&row.name, &context)).child(line);
-            if let Some(words) = row.short_reason {
+            if let Some(words) = row.short_reason.or(row.start_blocked) {
                 body = body.child(reason(words)).child(kit::gap(S));
             }
             page.ledger_preview(&row.path)
@@ -94,7 +94,12 @@ pub(super) fn pane(
                                 .blocked(row.blocked)
                                 .on_click(act(cx, ListAction::OpenGroup(row.path.clone()))),
                         )
-                        .child(more(&row.path, &row.name, group_items(row), cx)),
+                        .child(
+                            kit::Button::quiet("ledger-delete-group", "Delete group")
+                                .icon(icons::REMOVE)
+                                .blocked(row.blocked)
+                                .on_click(act(cx, ListAction::RemoveGroup(row.path.clone()))),
+                        ),
                 )
                 .child(kit::text(Type::Body, c.muted, row.detail.clone()))
                 .child(faults(row, cx))
@@ -104,24 +109,53 @@ pub(super) fn pane(
         Some(Slot::Past(session, i)) => {
             let (session, runs) = &ledger.history.sessions[session];
             let row = &runs[i];
-            let word = if row.read.is_some() { "Close" } else { "Open" };
-            body = body
-                .child(title(&row.name, session))
-                .child(kit::text(Type::Body, c.muted, row.detail.clone()))
-                .child(
-                    actions()
-                        .child(
-                            kit::Button::secondary("ledger-view-run", word)
-                                .on_click(act(cx, ListAction::ReadHistory(row.path.clone()))),
-                        )
-                        .child(more(
-                            &row.path.to_string_lossy(),
-                            &row.name,
-                            past_items(row),
-                            cx,
-                        )),
+            let more_words = if row.read.is_some() {
+                "Hide log and rewards"
+            } else {
+                "Show log and rewards"
+            };
+            let mut line = actions().child(
+                kit::Button::secondary(
+                    ElementId::Name(format!("history-open:{}", row.path.display()).into()),
+                    more_words,
+                )
+                .on_click(act(cx, ListAction::ReadHistory(row.path.clone()))),
+            );
+            if let Some((path, blocked)) = &row.template {
+                line = line.child(edit(path, cx)).child(
+                    kit::Button::quiet("history-start", "Start fight")
+                        .icon(icons::RUN)
+                        .blocked(*blocked)
+                        .on_click(act(cx, ListAction::Run(path.clone()))),
                 );
-            if let Some(read) = &row.read {
+            }
+            if let Some(id) = row.keep_ready {
+                line = line.child(
+                    kit::Button::quiet("history-keep", "Keep in Ready…")
+                        .name("Keep selected encounter in Ready")
+                        .on_click(act(cx, ListAction::KeepReady(id))),
+                );
+            }
+            body = body.child(title(&row.name, session)).child(line.child(more(
+                &row.path.to_string_lossy(),
+                &row.name,
+                past_items(row),
+                cx,
+            )));
+            let recap = root
+                .pages
+                .encounters
+                .history_recap
+                .as_ref()
+                .map(|kept| &kept.read);
+            if let Some(Err(error)) = recap {
+                body = body.child(kit::Message::new(kit::Tone::Warning, error.clone()).small());
+            }
+            if let Some(read) = row
+                .read
+                .as_ref()
+                .or_else(|| recap.and_then(|result| result.as_ref().ok()))
+            {
                 let names = read
                     .rows
                     .iter()
@@ -129,33 +163,45 @@ pub(super) fn pane(
                     .fold(Pixels::ZERO, Pixels::max)
                     .ceil()
                     .min(theme::PANEL_MIN_WIDTH * 0.45);
-                let run = page.run().filter(|run| run.id() == read.id);
-                body = body.children(crate::gui::pages::run::reward_row(
-                    &mut root.app.sessions,
-                    &mut root.app.timeline,
-                    read.id,
-                    run,
-                    Some(session),
-                    cx,
-                ));
+                if row.read.is_some() {
+                    let run = page.run().filter(|run| run.id() == read.id);
+                    body = body.children(crate::gui::pages::run::reward_row(
+                        &mut root.app.sessions,
+                        &mut root.app.timeline,
+                        read.id,
+                        run,
+                        page.history_rewards(read.id)
+                            .map(|rewards| (session.as_str(), rewards)),
+                        cx,
+                    ));
+                }
                 body = body.child(read_run(read, row, names, cx));
             }
             None
         }
         _ => {
             return pane.child(reason(
-                "Select an encounter, group or run to see its details.",
+                "Select an encounter, group or fight to see its details.",
             ));
         }
     };
     if let Some(preview) = preview {
-        body = body.child(preparation(preview, scroll, cx).pr(XS));
+        body = body.child(
+            preparation(
+                preview,
+                scroll,
+                root.pages.encounters.loot_source.as_ref(),
+                cx,
+            )
+            .pr(XS),
+        );
     }
     pane.child(body.child(kit::gap(L)))
 }
 
 fn edit(path: &str, cx: &mut Context<SplatRoot>) -> kit::Button {
-    kit::Button::quiet("ledger-edit", "Edit")
+    kit::Button::quiet("ledger-edit", "Edit encounter")
+        .name("Edit selected encounter")
         .icon(icons::EDIT)
         .on_click(act(cx, ListAction::Edit(path.to_owned())))
 }
@@ -168,8 +214,13 @@ fn more(path: &str, name: &str, items: Vec<RowItem>, cx: &mut Context<SplatRoot>
     )
 }
 
-/// Each side has its own heading. Adjacent copies with the same statistics share a line.
-fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<SplatRoot>) -> Div {
+/// Give each side a column when the pane has room.
+fn preparation(
+    preview: &Preview,
+    scroll: &gpui::ScrollHandle,
+    source: Option<&(ElementId, Rc<std::cell::Cell<gpui::Size<Pixels>>>)>,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
     use splat_content::content::loot::{Loot, parts};
     let mut next = 0;
     let mut reward = |line: &str| {
@@ -177,7 +228,21 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
         let id = ElementId::Name(format!("ledger-loot-{next}").into());
         match Loot::parse(line) {
             Loot::Roll { .. } => reason(splat_encounters_ui::loot_editor::plain(line)),
-            Loot::Text(text) => super::super::reward(id, &text, cx),
+            Loot::Text(text) => {
+                let selected = source.filter(|(key, _)| *key == id);
+                let mut reward = super::super::loot::items::ledger_reward(id, &text, cx)
+                    .max_w(theme::READER_MEASURE);
+                if let Some((_, size)) = selected {
+                    let size = size.clone();
+                    let scroll = scroll.clone();
+                    reward = reward.child(kit::on_prepaint(move |bounds, window, cx| {
+                        if size.replace(scroll.bounds().size) != scroll.bounds().size {
+                            kit::reveal::ask(bounds, kit::reveal::Align::Least, window, cx);
+                        }
+                    }));
+                }
+                reward
+            }
         }
     };
     let c = colors();
@@ -193,7 +258,13 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
             .map(|value| value.to_string())
             .unwrap_or_else(|| "—".into())
     };
+    let mut sides = kit::flex_row().flex_wrap().gap_x(L);
     for side in preview.roster.chunk_by(|a, b| a.1.side == b.1.side) {
+        let has_cr = side.iter().any(|(_, member)| member.cr.is_some());
+        let mut body = kit::v_flex()
+            .flex_1()
+            .min_w(theme::PANEL_MIN_WIDTH - L * 3.0)
+            .max_w(theme::READER_MEASURE);
         let count = side.iter().map(|(count, _)| *count as usize).sum();
         body = body.child(
             kit::h_flex()
@@ -201,7 +272,7 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
                 .pt(M)
                 .pb(XS)
                 .child(kit::label(side[0].1.side.clone(), count).flex_1().min_w_0())
-                .child(stat(Type::Label, "CR".into()))
+                .children(has_cr.then(|| stat(Type::Label, "CR".into())))
                 .child(stat(Type::Label, "HP".into()))
                 .child(stat(Type::Label, "AC".into())),
         );
@@ -211,18 +282,18 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
             } else {
                 format!("{count} × {}", member.name)
             };
-            body = body.child(
-                kit::h_flex()
-                    .gap(XS)
-                    .min_h(theme::MIN_TARGET)
-                    .child(kit::text(Type::Body, c.text, name).flex_1().min_w_0())
-                    .child(stat(
-                        Type::Body,
-                        member.cr.clone().unwrap_or_else(|| "—".into()),
-                    ))
-                    .child(stat(Type::Body, value(member.hp)))
-                    .child(stat(Type::Body, value(member.ac))),
-            );
+            body =
+                body.child(
+                    kit::h_flex()
+                        .gap(XS)
+                        .min_h(theme::MIN_TARGET)
+                        .child(kit::text(Type::Body, c.text, name).flex_1().min_w_0())
+                        .children(has_cr.then(|| {
+                            stat(Type::Body, member.cr.clone().unwrap_or_else(|| "—".into()))
+                        }))
+                        .child(stat(Type::Body, value(member.hp)))
+                        .child(stat(Type::Body, value(member.ac))),
+                );
             if let Some(note) = &member.note {
                 body = body.child(reason(note.clone()));
             }
@@ -237,15 +308,19 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
                 }
             }
         }
+        sides = sides.child(body);
     }
+    body = body.child(sides);
     if !preview.notes.is_empty() {
-        body = body.child(kit::group_heading("DM notes", 0, false)).child(
-            kit::Markdown::new("ledger-notes", preview.notes.clone())
-                .read_note()
-                .document(preview.file.clone())
-                .compact()
-                .jump_in(scroll),
-        );
+        body = body
+            .child(kit::group_heading("Read-aloud and notes", 0, false))
+            .child(
+                kit::Markdown::new("ledger-notes", preview.notes.clone())
+                    .read_note()
+                    .document(preview.file.clone())
+                    .compact()
+                    .jump_in(scroll),
+            );
     }
     if !preview.loot.is_empty() {
         body = body
@@ -267,24 +342,10 @@ fn faults(row: &GroupRow, cx: &mut Context<SplatRoot>) -> Div {
         block = block.child(reason(warning));
     }
     for (index, (fault, packages)) in row.faults.iter().enumerate() {
-        let (label, repair): (&str, Repair) = if *packages {
-            (
-                "Campaign → Packages",
-                Box::new(|root: &mut SplatRoot| {
-                    root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
-                }),
-            )
-        } else {
-            let path = row.path.clone();
-            (
-                "Edit group",
-                Box::new(move |root: &mut SplatRoot| {
-                    with_page(root, |page, _, active, campaigns| {
-                        page.list_act(ListAction::OpenGroup(path.clone()), active, campaigns)
-                    });
-                }),
-            )
-        };
+        if !*packages {
+            block = block.child(kit::Message::new(fault.tone, fault.words.clone()).small());
+            continue;
+        }
         // The list fits a fault's single repair beside its words, as a framed button
         // (`BodyMessage::row_repair`); it wraps under them only when the line has no room.
         block = block.child(
@@ -301,11 +362,11 @@ fn faults(row: &GroupRow, cx: &mut Context<SplatRoot>) -> Div {
                 .child(
                     kit::Button::secondary(
                         ElementId::Name(format!("group-fault:{key}:{index}").into()),
-                        label,
+                        "Open Campaign packages",
                     )
                     .density(Density::Read)
                     .on_click(kit::clicked(cx, move |root| {
-                        repair(root);
+                        root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
                     })),
                 ),
         );
@@ -315,9 +376,6 @@ fn faults(row: &GroupRow, cx: &mut Context<SplatRoot>) -> Div {
     }
     block
 }
-
-/// A group fault's repair: Campaign → Packages, or the group's editor.
-type Repair = Box<dyn Fn(&mut SplatRoot)>;
 
 /// An ended fight read in place (`list::history_summary`).
 fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<SplatRoot>) -> Div {
@@ -337,20 +395,22 @@ fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<Splat
                 .child(kit::secondary_text(read.end_reason.clone())),
         )
         .child(kit::gap(S));
-    block = match &read.not_last {
-        Some(words) => block.child(reason(words.clone())),
-        None => block.child(
-            div().flex().child(
-                kit::Button::secondary(
-                    ElementId::Name(format!("continue:{key}").into()),
-                    "Continue fight",
-                )
-                .icon(icons::RUN)
-                .blocked(read.continue_blocked)
-                .on_click(act(cx, ListAction::ContinueFight(row.path.clone()))),
+    if row.read.is_some() {
+        block = match &read.not_last {
+            Some(words) => block.child(reason(words.clone())),
+            None => block.child(
+                div().flex().child(
+                    kit::Button::secondary(
+                        ElementId::Name(format!("continue:{key}").into()),
+                        "Continue fight",
+                    )
+                    .icon(icons::RUN)
+                    .blocked(read.continue_blocked)
+                    .on_click(act(cx, ListAction::ContinueFight(row.path.clone()))),
+                ),
             ),
-        ),
-    };
+        };
+    }
     block = block.child(kit::group_heading("Final state", 0, false));
     for final_row in &read.rows {
         let mut values = kit::flex_row()
@@ -387,6 +447,9 @@ fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<Splat
                 )))
                 .child(values.flex_1().min_w_0()),
         );
+    }
+    if row.read.is_none() {
+        return block;
     }
     block = block.child(kit::group_heading("Combat log", 0, false));
     for line in &read.log {

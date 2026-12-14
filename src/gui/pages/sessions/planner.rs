@@ -250,7 +250,7 @@ fn changed(s: &Snapshot, how: Change) -> Option<(String, usize)> {
                 ""
             };
             let marks = "#".repeat(level.into());
-            words.insert_str(end, &format!("{break_line}{marks} New scene\n\n"));
+            words.insert_str(end, &format!("{break_line}{marks} New section\n\n"));
             end + break_line.len()
         }
         Change::Move { from, to } => {
@@ -415,7 +415,7 @@ pub(super) fn play_button(
     } else {
         kit::Button::quiet("session-play", "Play")
             .name("Play session")
-            .hint("Open the DM screen")
+            .hint("Open DM screen")
     };
     button
         .icon(icons::RUN)
@@ -447,12 +447,12 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         .gap(XS)
         .child(kit::secondary_text(crate::design::count(
             h.as_slice().len(),
-            "heading",
-            "headings",
+            "section",
+            "sections",
         )))
         .child(div().flex_1())
         .child(
-            kit::Button::quiet("outline-add", "Heading")
+            kit::Button::quiet("outline-add", "New section")
                 .hint("Insert a Markdown heading after this section")
                 .icon(icons::ADD)
                 .density(Density::Read)
@@ -464,6 +464,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         let later = h
             .starting_at(h.section_end(at))
             .filter(|&i| model.earlier[i] == Some(at));
+        let mut arrows = kit::h_flex().gap(XS).flex_none();
         for (key, icon, name, sibling) in [
             (
                 "outline-up",
@@ -473,7 +474,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             ),
             ("outline-down", icons::MOVE_DOWN, "Move section down", later),
         ] {
-            tools = tools.child(
+            arrows = arrows.child(
                 kit::IconButton::new(key, icon, name)
                     .blocked(sibling.is_none().then_some(if key == "outline-up" {
                         "This is the first section at this level."
@@ -487,12 +488,13 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                     })),
             );
         }
+        tools = tools.child(arrows);
     }
     let mut bottom = kit::wrapping_row().pl(L).gap(S);
     bottom = bottom.child(
         kit::Button::quiet("outline-link", "Link")
-            .name("Link a note at the caret")
-            .hint("Link a note at the caret or over selected words")
+            .name("Link a note at the cursor")
+            .hint("Link a note at the cursor or over selected words")
             .icon(icons::LINK)
             .line_start()
             .density(Density::Read)
@@ -513,6 +515,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
     );
     bottom = bottom.child(
         kit::Button::quiet("outline-story", "Make storyline…")
+            .line_start()
             .density(Density::Read)
             .hint("Turn the unchecked task at the cursor into a linked World note")
             .on_click(cx.listener(move |root, _, window, cx| {
@@ -538,6 +541,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             let path = crate::world::indexed_path(&active.path, &note.path);
             bottom = bottom.child(
                 kit::Button::quiet("outline-pin", "Pin")
+                    .line_start()
                     .icon(icons::PIN)
                     .density(Density::Read)
                     .blocked(if root.app.screen.screen().is_err() {
@@ -567,6 +571,12 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             );
         }
     }
+    let from = root
+        .app
+        .sessions
+        .gv_note_of(id)
+        .and_then(|note| super::note::document(&root.app.campaigns, &note.path));
+    let source = from.clone();
     let acted = model.clone();
     let index = model.index.clone();
     let keys = kit::Keys::new(
@@ -586,7 +596,9 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                 Line::Heading(j) => choose(root, &acted, *j, window, cx),
                 Line::Link(name) => {
                     let index = root.app.lookup.index();
-                    root.app.sessions.gv_open_link(index.as_deref(), name, None);
+                    root.app
+                        .sessions
+                        .gv_open_link(index.as_deref(), name, source.as_ref());
                     cx.notify();
                 }
             }
@@ -629,9 +641,10 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                                 L * 2.,
                                 false,
                                 false,
-                                Some(crate::lookup::card::Destination::of_link(
+                                Some(crate::lookup::card::Destination::from_note(
                                     index.as_deref(),
                                     name,
+                                    from.as_ref(),
                                 )),
                             ),
                         };
@@ -675,8 +688,8 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         .child(tools)
         .child(kit::rule())
         .child(div().flex_1().min_h_0().max_h(rows_height).child(list))
-        .children(error.map(kit::secondary_text))
         .child(bottom)
+        .children(error.map(|words| kit::Message::new(kit::Tone::Warning, words).small()))
         .into_any_element()
 }
 
@@ -750,10 +763,7 @@ fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
 }
 
 /// The last played session is an offer, including when a fight reopened.
-pub(crate) fn resume_prompt(
-    root: &mut SplatRoot,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+fn resume_prompt(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let sessions = &mut root.app.sessions;
     let offer = sessions.resume_offer()?.clone();
     let campaign = root.app.campaigns.active_id();
@@ -766,53 +776,66 @@ pub(crate) fn resume_prompt(
     };
     let blocked = sessions.resume_blocked(offer.session);
     let shown = offer.clone();
-    Some(
-        kit::v_flex()
-            .flex_none()
-            .gap(XS)
-            .pb(S)
-            .child(
-                kit::wrapping_row()
-                    .gap(S)
-                    .child(kit::body_text(words))
-                    .child(
-                        kit::Button::secondary("resume-session", "Resume")
-                            .density(Density::Read)
-                            .blocked(blocked)
-                            .on_click(cx.listener(move |root, _, _, cx| {
-                                if root.app.campaigns.active_id() == campaign {
-                                    resume(root, &shown, cx)
-                                }
-                            })),
-                    )
-                    .child(
-                        kit::Button::quiet("dismiss-resume", "Dismiss")
-                            .density(Density::Read)
-                            .hint("Forget this place without changing the session note")
-                            .on_click(kit::clicked(cx, move |root| {
-                                if root.app.campaigns.active_id() == campaign {
-                                    root.app.sessions.dismiss_resume(&offer)
-                                }
-                            })),
-                    ),
-            )
-            .children(blocked.map(kit::secondary_text))
-            .child(kit::rule())
-            .into_any_element(),
-    )
+    let prompt = kit::h_flex()
+        .pl(L)
+        .gap(S)
+        .child(
+            kit::text::one_line(Type::Body, colors().text, words)
+                .min_w_0()
+                .flex_1(),
+        )
+        .child(
+            kit::Button::secondary("resume-session", "Resume session")
+                .density(Density::Read)
+                .blocked(blocked)
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    if root.app.campaigns.active_id() == campaign {
+                        resume(root, &shown, cx)
+                    }
+                })),
+        )
+        .child(
+            kit::Button::quiet("dismiss-resume", "Dismiss")
+                .density(Density::Read)
+                .hint("Forget this place without changing the session note")
+                .on_click(kit::clicked(cx, move |root| {
+                    if root.app.campaigns.active_id() == campaign {
+                        root.app.sessions.dismiss_resume(&offer)
+                    }
+                })),
+        );
+    Some(play_line(prompt, blocked))
 }
 
-/// The menu and every Current scene tab read the same live choice. A suspended
+/// The offer and the active play controls share one line above the grid.
+fn play_line(bar: gpui::Div, blocked: Option<&'static str>) -> AnyElement {
+    kit::v_flex()
+        .flex_none()
+        .pb(S)
+        .child(bar)
+        .children(blocked.map(kit::secondary_text))
+        .child(kit::rule())
+        .into_any_element()
+}
+
+/// The play bar owns the selection. File problems need the Session page.
+pub(crate) enum LiveIssue {
+    NoSession,
+    Note(&'static str),
+    Choice(&'static str),
+}
+
+/// The menu and every Current section tab read the same live choice. A suspended
 /// or conflicted draft must never stand in for the session in play.
-fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), &'static str> {
+fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), LiveIssue> {
     let sessions = &mut root.app.sessions;
     let Some(id) = sessions.gv_explicit_play() else {
         return Err(if sessions.live_place().is_some() {
-            "Check the missing session note in Prep."
+            LiveIssue::Note("The session note is missing")
         } else if sessions.resume_offer().is_some() {
-            "Choose Resume to see the last scene."
+            LiveIssue::Choice("Choose Resume session in the play bar")
         } else {
-            "Choose Play on the Session page."
+            LiveIssue::NoSession
         });
     };
     if let Some(snapshot) = sessions.gv_played_snapshot(id) {
@@ -824,7 +847,13 @@ fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), &'
         let at = model.find(state.live.as_ref());
         return Ok((model, at));
     }
-    Err("Check the session note in Prep.")
+    Err(LiveIssue::Note(
+        if sessions.gv_selected() == Some(id) && sessions.gv_conflict() {
+            "The session note changed on disk"
+        } else {
+            "The session note could not be opened"
+        },
+    ))
 }
 
 /// The reader keeps the whole source so Markdown references outside the section resolve.
@@ -838,12 +867,12 @@ pub(crate) struct LiveSection {
 pub(crate) fn live_section(
     root: &mut SplatRoot,
     cx: &mut Context<SplatRoot>,
-) -> Result<LiveSection, &'static str> {
+) -> Result<LiveSection, LiveIssue> {
     let (model, at) = live_outline(root)?;
     let at = at.ok_or(if model.headings.as_slice().is_empty() {
-        "Add a heading to the session note in Prep."
+        LiveIssue::Note("Add a section to the session note")
     } else {
-        "Choose a section in the play bar."
+        LiveIssue::Choice("Choose a section in the play bar")
     })?;
     let body = model.headings.as_slice()[at].lines.end..model.headings.section_end(at);
     let reminder = root.app.lookup.index().and_then(|index| {
@@ -861,41 +890,49 @@ pub(crate) fn live_section(
 }
 
 pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let place = root.app.sessions.live_place()?.clone();
+    let Some(place) = root.app.sessions.live_place().cloned() else {
+        return resume_prompt(root, cx);
+    };
     let label = root.app.sessions.gv_note_of(place.session).map_or_else(
         || format!("{} · Note missing", place.label),
         sessions::Note::label,
     );
-    let mut bar = kit::wrapping_row()
-        .pl(L)
-        .gap(S)
-        .child(
-            kit::Button::quiet("play-prep", "Prep")
-                .line_start()
-                .icon(icons::HISTORY_BACK)
-                .density(Density::Read)
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    if let Some(prep) = root.pages.sessions.planner.prep
-                        && root.app.sessions.gv_note_of(prep).is_some()
-                    {
-                        root.app.sessions.select(Some(prep));
-                    }
-                    root.show_page(crate::Page::Sessions, cx);
-                })),
-        )
-        .child(kit::text::one_line(Type::Strong, colors().text, label).max_w(theme::LIST_MEASURE));
-    if let Ok((model, at)) = live_outline(root) {
+    let prep = kit::Button::quiet("play-prep", "Prep")
+        .line_start()
+        .icon(icons::HISTORY_BACK)
+        .density(Density::Read)
+        .on_click(cx.listener(move |root, _, _, cx| {
+            if let Some(prep) = root.pages.sessions.planner.prep
+                && root.app.sessions.gv_note_of(prep).is_some()
+            {
+                root.app.sessions.select(Some(prep));
+            }
+            root.show_page(crate::Page::Sessions, cx);
+        }));
+    let mut bar = kit::wrapping_row().pl(prep.hang()).gap(S).child(prep);
+    let current = live_outline(root).ok();
+    let title = current
+        .as_ref()
+        .and_then(|(model, at)| at.map(|i| model.label(i)));
+    if title.as_deref() != Some(label.as_str()) {
+        bar = bar.child(
+            kit::text::one_line(Type::Strong, colors().text, label.clone())
+                .max_w(theme::LIST_MEASURE),
+        );
+    }
+    if let Some((model, at)) = current {
         if root.pages.sessions.planner.live.is_some() && at.is_none() {
             bar = bar.child(kit::secondary_text(
                 "The last section is missing or its name is repeated.",
             ));
         }
         let has_headings = !model.headings.as_slice().is_empty();
-        let title = at.map_or_else(|| "Choose section".to_string(), |i| model.label(i));
+        let title = title.unwrap_or_else(|| "Choose section".to_owned());
         let mut menu = kit::MenuButton::new(
             "play-scenes",
             kit::Button::secondary("play-current", title)
                 .icon(icons::DOWN)
+                .hint(format!("Choose a section in {label}"))
                 .density(Density::Read)
                 .fit(),
         );
@@ -963,12 +1000,5 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                 })),
         );
     }
-    Some(
-        kit::v_flex()
-            .flex_none()
-            .pb(S)
-            .child(bar)
-            .child(kit::rule())
-            .into_any_element(),
-    )
+    Some(play_line(bar, None))
 }

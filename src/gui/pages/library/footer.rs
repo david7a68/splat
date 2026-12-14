@@ -18,11 +18,25 @@ pub(super) fn render(
     lines: Vec<FooterLine<LibraryPress>>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
+    render_named("library-footer", scope, lines, cx)
+}
+
+pub(super) fn render_named(
+    id: &'static str,
+    scope: &kit::UndoScope,
+    lines: Vec<FooterLine<LibraryPress>>,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
     kit::messages::lines(
-        "library-footer",
+        id,
         scope,
         lines,
         kit::messages::handler(cx, |root, press, _, cx| {
+            if press.id == LibraryPress::UndoFight {
+                super::reader::undo_fight(root, press.ticket);
+                cx.notify();
+                return;
+            }
             let ctx = root.ctx.clone();
             let app = &mut root.app;
             app.library.press_footer(press, &ctx, &mut app.campaigns);

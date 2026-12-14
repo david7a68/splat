@@ -190,21 +190,26 @@ pub(super) fn section(out: &mut Out<'_>, title: &str) {
     );
 }
 
-fn roll(out: &Out<'_>, id: &str, label: &str, link: RollLink) -> kit::Button {
+fn roll(out: &Out<'_>, id: &str, label: &str, link: RollLink) -> impl IntoElement + use<> {
     let ctx = out.ctx.clone();
     let entry = out.text.rolls.clone();
-    out.keyboard(id)
+    let keyboard = out.keyboard(id);
+    let focus = keyboard.focus.clone();
+    let result = kit::roll_link::result(ctx.as_ref(), &focus);
+    let button = keyboard
         .quiet(parts::child(&out.id, id.to_owned()), label)
         .density(Density::Read)
         .plain()
         .hint(rolls::hint(&link))
         .on_click(move |_, window, _| {
             if let Some(ctx) = &ctx {
+                kit::roll_link::pressed(ctx, &focus);
                 let m = window.modifiers();
                 rolls::ask_pressed(ctx, &entry, &link, m.shift, m.control || m.platform);
                 window.refresh();
             }
-        })
+        });
+    div().relative().child(button).children(result)
 }
 
 pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
@@ -266,8 +271,12 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
         let ctx = out.ctx.clone();
         let press = RollLink::d20(D20::Check, bonus, name);
         let source = out.text.rolls.clone();
+        let keyboard = out.keyboard(ability);
+        let focus = keyboard.focus.clone();
         let target = kit::h_flex()
             .id(parts::child(&out.id, ability))
+            .relative()
+            .children(kit::roll_link::result(ctx.as_ref(), &focus))
             .w_full()
             .h(Density::Read.control())
             .cursor_pointer()
@@ -284,12 +293,13 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
             .with_tooltip(rolls::hint(&press))
             .on_click(move |_, window, _| {
                 if let Some(ctx) = &ctx {
+                    kit::roll_link::pressed(ctx, &focus);
                     let m = window.modifiers();
                     rolls::ask_pressed(ctx, &source, &press, m.shift, m.control || m.platform);
                     window.refresh();
                 }
             });
-        let target = out.keyboard(ability).on(target, &label);
+        let target = keyboard.on(target, &label);
         table = table.child(
             div()
                 .w(gpui::relative(1. / 3.))
@@ -327,6 +337,7 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
             parts::child(&out.id, "secondary"),
             "Saves, skills and details",
         )
+        .default_open(true)
         .child(details),
     );
 }
@@ -349,33 +360,34 @@ fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
             restore,
         };
         out.keyboard(&id)
-            .quiet(parts::child(&out.id, id), words)
+            .quiet_named(parts::child(&out.id, id), words, &label)
             .density(Density::Read)
             .plain()
-            .name(label.clone())
             .hint(label)
             .on_click(move |_, w, cx| change(&press, w, cx))
     };
-    let mut row = kit::h_flex().gap(XS);
-    if left == 0 {
-        row = row.child(
-            div()
-                .min_w(px(24.0 + uses as f32 * 12.))
-                .child(kit::secondary_text("Spent")),
-        );
+    // A second press on an empty allowance must never restore it by accident.
+    // Keep both targets the same size as the pips empty and fill.
+    let pips = (0..uses.min(9))
+        .map(|i| if i < left { "●" } else { "○" })
+        .collect::<String>();
+    let label = if left == 0 {
+        format!("{name} · all {uses} spent")
     } else {
-        let pips = (0..uses.min(9))
-            .map(|i| if i < left { "●" } else { "○" })
-            .collect::<String>();
-        row = row.child(button(
-            false,
-            &pips,
-            format!("Spend {name} · {left} of {uses} left"),
-        ));
-    }
-    if left < uses {
-        row = row.child(button(true, "Restore", format!("Restore {name}")));
-    }
+        format!("Spend {name} · {left} of {uses} left")
+    };
+    let row = kit::h_flex()
+        .gap(XS)
+        .child(
+            button(false, &pips, label)
+                .reserve_label("●".repeat(uses.min(9) as usize))
+                .blocked((left == 0).then_some("All uses spent.")),
+        )
+        .child(
+            button(true, "", format!("Restore {name}"))
+                .icon(icons::REFRESH)
+                .blocked((left == uses).then_some("All uses available.")),
+        );
     Some(row.into_any_element())
 }
 
@@ -469,6 +481,7 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
             .when(view.armed, kit::selected_look)
+            .child(kit::icon(view.icon, Type::Body, c.text))
             .child(kit::text(Type::Heading, c.text, name.clone()))
             .children(view.keys.map(kit::secondary_text))
             .with_tooltip(view.tip.join("\n"))
@@ -550,7 +563,7 @@ fn action_text(
             }
             _ => (span.link, shown.to_owned()),
         };
-        prose.push_str(&link.markdown(&words));
+        prose.push_str(&link.markdown(&words.replace(' ', "\u{a0}")));
     }
     prose.push_str(&chip.text[end..]);
     prose
@@ -641,6 +654,22 @@ pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
                 &format!("spells {}.{}.{}", at.paragraph, at.line, at.item),
             ));
         }
+        if spell.cast_on_run()
+            && let Some(ctx) = out.ctx.clone()
+        {
+            let name = spell.name.clone();
+            let cast = format!("cast-{group}-{i}");
+            choice = choice.child(
+                out.keyboard(&cast)
+                    .quiet_named(parts::child(&out.id, cast), "Cast", &format!("Cast {name}"))
+                    .density(Density::Read)
+                    .hint(format!("Mark concentration on {name}"))
+                    .on_click(move |_, window, _| {
+                        rolls::ask_cast(&ctx, &name);
+                        window.refresh();
+                    }),
+            );
+        }
         grid = grid.child(choice);
         if expanded {
             open = Some((id, spell));
@@ -651,31 +680,6 @@ pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
         grid,
         reveal.then_some(kit::reveal::Align::Top),
     ));
-    if let Some(ctx) = out.ctx.clone() {
-        let casts = line
-            .tiles
-            .iter()
-            .enumerate()
-            .filter(|(_, spell)| spell.cast_on_run())
-            .map(|(i, spell)| {
-                let name = spell.name.clone();
-                let label = format!("Cast {name}");
-                let id = format!("cast-{group}-{i}");
-                let ctx = ctx.clone();
-                out.keyboard(&id)
-                    .quiet(parts::child(&out.id, id), &label)
-                    .density(Density::Read)
-                    .hint("Mark concentration on this spell")
-                    .on_click(move |_, window, _| {
-                        rolls::ask_cast(&ctx, &name);
-                        window.refresh();
-                    })
-            })
-            .collect::<Vec<_>>();
-        if !casts.is_empty() {
-            out.push(kit::button::line(casts));
-        }
-    }
     if let Some((id, spell)) = open {
         expanded_spell(out, &id, spell);
     }
@@ -701,9 +705,12 @@ fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile) {
                 ))
                 .child(
                     out.keyboard(&close)
-                        .quiet(parts::child(&out.id, close), "Close")
+                        .quiet_named(
+                            parts::child(&out.id, close),
+                            "Close",
+                            &format!("Close {name}"),
+                        )
                         .density(Density::Read)
-                        .name(format!("Close {name}"))
                         .on_click(move |_, window, _| {
                             state.expanded.replace(None);
                             window.refresh();

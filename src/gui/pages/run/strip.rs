@@ -1,6 +1,6 @@
 //! The run strip above every other page while a run is open: the round, whose turn it is and who is next; Undo, Next turn and Back to fight;
 //! and what needs the DM: Not saved, a stopped sync, a sync error or a conflict.
-use crate::encounter_run::Phase;
+use crate::encounter_run::{NOBODY_PRESENT, Phase};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::{Page, party};
 use gpui::{
@@ -21,8 +21,8 @@ pub(crate) fn turn_reminder(
         .id(id.into())
         .gap(theme::XS)
         .min_w_0()
-        .child(kit::icon(icons::PIN, Type::Small, c.result.info))
-        .child(kit::text::one_line(Type::Small, c.text, words))
+        .child(kit::icon(icons::PIN, Type::Strong, c.result.info))
+        .child(kit::text::one_line(Type::Strong, c.text, words))
         .with_tooltip(full.clone());
     kit::named_target(line, gpui::Role::Label, full)
 }
@@ -32,9 +32,16 @@ fn strip_scope() -> kit::UndoScope {
     kit::UndoScope::new("run-strip")
 }
 
+/// Height reserved above the page and its roll history.
+pub(crate) fn strip_height(root: &SplatRoot) -> Option<gpui::Pixels> {
+    (root.app.encounters.has_run() && root.app.page != Page::Run)
+        .then(|| Density::Glance.control() + theme::S)
+}
+
 /// The strip.
 pub(crate) fn render_strip(
     root: &mut SplatRoot,
+    height: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -56,7 +63,7 @@ pub(crate) fn render_strip(
         .items_center()
         .gap(theme::S)
         .w_full()
-        .h(Density::Glance.control() + theme::S)
+        .h(height)
         .flex_none()
         .px(theme::M)
         .py(theme::XS)
@@ -74,17 +81,47 @@ pub(crate) fn render_strip(
         )
         .child(kit::text(Type::Strong, c.text, run.state_words(false)).flex_none());
     if strip.running {
-        let turn = strip.current.clone().unwrap_or_else(|| "?".to_owned());
-        line = line.child(
-            div()
-                .id("run-strip-current")
-                .min_w_0()
-                .ty(Type::Name)
-                .text_color(c.turn.current)
-                .truncate()
-                .child(format!("{turn}\u{2019}s turn"))
-                .with_tooltip(turn),
-        );
+        // The encounter and next name can shrink. Preserve the number that distinguishes
+        // two copies of the same creature, even beside the latest roll.
+        if let Some(turn) = &strip.current {
+            let width = window.viewport_size().width - root.rail_width(window, cx);
+            let room = if strip.not_saved || strip.conflict.is_some() || strip.sync_error.is_some()
+            {
+                width / 8.
+            } else {
+                // Keep the compact allowance for actions and roll history. Give
+                // extra space to the turn first, up to half the strip.
+                let extra = window.viewport_size().width - gpui::px(crate::gui::WINDOW_MIN_SIZE.0);
+                ((width - extra) / 5. + extra).min(width / 2.)
+            };
+            let full = format!("{turn}’s turn");
+            let shown = if super::measure::width(window, Type::Name, &full) <= room {
+                full
+            } else {
+                super::measure::fit_name(window, Type::Name, turn, room)
+            };
+            line = line.child(kit::named_target(
+                kit::text(Type::Name, c.turn.current, shown)
+                    .id("run-strip-current")
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .with_tooltip(turn.clone()),
+                gpui::Role::Label,
+                format!("Current turn: {turn}"),
+            ));
+        } else if run.state.nobody_present() {
+            line = line.child(
+                div()
+                    .id("run-strip-empty")
+                    .min_w_0()
+                    .child(kit::text::one_line(
+                        Type::Strong,
+                        c.result.warning,
+                        "Nobody present",
+                    ))
+                    .with_tooltip(NOBODY_PRESENT.to_owned()),
+            );
+        }
         if reminders.is_none()
             && let Some(next) = &strip.next
         {
@@ -147,11 +184,28 @@ pub(crate) fn render_strip(
         .as_ref()
         .filter(|_| !strip.sync_stopped && strip.conflict.is_none())
     {
-        line = line.child(kit::status(&kit::Status::new(
-            icons::ERROR,
-            format!("Sync error: {name}"),
-            c.result.error,
-        )));
+        let room = (window.viewport_size().width - root.rail_width(window, cx)) / 4.;
+        let left = room - super::measure::width(window, Type::Small, "Sync error: ");
+        let shown = super::measure::fit_name(window, Type::Small, name, left);
+        let status = kit::Status::new(icons::ERROR, format!("Sync error: {shown}"), c.result.error);
+        line = line.child(
+            div().flex_none().whitespace_nowrap().child(
+                kit::status_link("run-strip-sync-error", status)
+                    .hint(format!("Open Correct to review the sync error for {name}."))
+                    .on_click(cx.listener(|root, _, _, cx| {
+                        if let Some(run) = root.app.encounters.run_mut()
+                            && let Some(index) = run.review_error()
+                        {
+                            let id = super::panel::body_id(run, run.panel, index);
+                            root.pages
+                                .run
+                                .panel_scroll(&id)
+                                .set_offset(Default::default());
+                            root.show_page(Page::Run, cx);
+                        }
+                    })),
+            ),
+        );
     }
     // The rail says `Sync stopped` on every page, as a link to Party; the strip does not say
     // it again.
@@ -202,7 +256,7 @@ pub(crate) fn render_strip(
                 super::undo_button_keyed(
                     run,
                     &strip_scope(),
-                    ("run-strip-undo", "Undo".to_owned()),
+                    ("run-strip-undo", "Undo turn".to_owned()),
                     (Density::Read, false),
                     super::on_run_plain(cx, |run| {
                         if run.newest_is_next_turn() {
@@ -225,6 +279,7 @@ pub(crate) fn render_strip(
             kit::Button::secondary("run-strip-next-turn", "Next turn")
                 .icon(icons::NEXT)
                 .density(Density::Read)
+                .blocked(run.state.nobody_present().then_some(NOBODY_PRESENT))
                 .on_click(kit::clicked(cx, |root| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         run.next_turn();

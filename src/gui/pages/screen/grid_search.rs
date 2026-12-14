@@ -6,6 +6,7 @@ use crate::screen::{Kind, Pin, resolved::Resolved};
 use gpui::{AnyElement, Context, InteractiveElement, ParentElement, Window, div};
 
 pub(super) struct GridSearch {
+    pub(super) tile: Option<crate::screen::TileKey>,
     search: Search,
     origin: Option<gpui::FocusHandle>,
     campaign: Option<uuid::Uuid>,
@@ -13,13 +14,18 @@ pub(super) struct GridSearch {
 
 pub(super) fn find_for_grid(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
     root.pages.screen.grid_search = Some(GridSearch {
+        tile: None,
         search: Search::new(Purpose::Pin),
         origin: window.focused(cx),
         campaign: root.app.campaigns.active_id(),
     });
 }
 
-fn close_grid_search(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(super) fn close_grid_search(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
     if let Some(origin) = root.pages.screen.grid_search.take().and_then(|s| s.origin) {
         window.focus(&origin, cx);
     }
@@ -36,7 +42,33 @@ fn choose_for_grid(
         && let Some(at) = index.position(id)
         && let Resolved::One(found) = crate::screen::resolve_at(&index, at)
     {
-        close_grid_search(root, window, cx);
+        if let Some(tile) = root
+            .pages
+            .screen
+            .grid_search
+            .as_ref()
+            .and_then(|state| state.tile.clone())
+        {
+            if super::arrange::acts_on(root, window, cx, tile.grid())
+                && let Some(current) = root.app.screen.tile(&tile)
+            {
+                let existing = current
+                    .tabs()
+                    .entry(&index, found)
+                    .map(|tab| tile.tab_key(tab));
+                close_grid_search(root, window, cx);
+                if let Some(key) = existing {
+                    super::tabs::choose(root, &key, window, cx);
+                } else {
+                    super::tabs::add(root, &tile, Kind::Entry(Pin::of(&index, found)), window, cx);
+                }
+            }
+            return;
+        }
+        // Keep the query and selected result while choosing a place. Cancel returns here.
+        if let Some(state) = root.pages.screen.grid_search.as_mut() {
+            state.search.focus = true;
+        }
         super::placement::open(root, Kind::Entry(Pin::of(&index, found)), window, cx);
     }
 }
@@ -55,7 +87,7 @@ pub(super) fn grid_dialog(
     let search = &mut state.search;
     let field = kit::TextField::new("arrange-entry-search", search.words.clone())
         .search()
-        .placeholder(SEARCH_HINT)
+        .placeholder(format!("{SEARCH_HINT}…"))
         .name(SEARCH_HINT)
         .focus(std::mem::take(&mut search.focus))
         .on_change(kit::on_edit(cx, |root, words: &str| {
@@ -118,8 +150,11 @@ pub(super) fn grid_dialog(
                 ),
             );
         }
+        if search.more() {
+            dialog = dialog.child(kit::help(super::tiles::entries::MORE_MATCH));
+        }
         if chosen.is_none() && !search.words.is_empty() {
-            dialog = dialog.child(kit::secondary_text("No matching entries."));
+            dialog = dialog.child(kit::secondary_text(crate::design::no_matches("entries")));
         }
     }
     Some(

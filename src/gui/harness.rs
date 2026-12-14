@@ -980,6 +980,22 @@ impl Shell {
         self.has_text(|text| text == words)
     }
 
+    /// The copy receipt belongs to one row, even when other rows have the same commands.
+    #[track_caller]
+    pub(crate) fn expect_copied_on(&mut self, name: &str) {
+        let row = self.expect_unclipped(name);
+        let mut receipts = self
+            .texts()
+            .into_iter()
+            .filter(|(text, _)| text == "Copied");
+        let (_, receipt) = receipts.next().expect("the copied row says Copied");
+        assert!(receipts.next().is_none(), "only the copied row says Copied");
+        assert!(
+            receipt.center().y >= row.top() && receipt.center().y <= row.bottom(),
+            "Copied is on {name}: {receipt:?} beside {row:?}"
+        );
+    }
+
     /// Whether any visible text part matches the predicate.
     pub(crate) fn has_text(&mut self, matches: impl Fn(&str) -> bool) -> bool {
         self.text_bounds(matches).is_some()
@@ -1152,7 +1168,7 @@ impl Shell {
     }
 
     /// Press the target `name` that closes the window (the close prompt's `Save and close` or
-    /// `Discard and close`): true when the window is gone after it. No settle follows, as there
+    /// `Close and lose changes`): true when the window is gone after it. No settle follows, as there
     /// is no window left to draw.
     pub(crate) fn click_to_close(&mut self, name: &str) -> bool {
         let at = self.scroll_into_view(name);
@@ -1538,15 +1554,29 @@ impl Shell {
     }
 
     pub(crate) fn expect_focus_ring(&mut self, path: &std::path::Path, target: &str) {
+        self.ring_pixel(path, target, super::theme::colors().focus, -1.);
+    }
+
+    pub(crate) fn expect_ring_color(
+        &mut self,
+        path: &std::path::Path,
+        target: &str,
+        color: gpui::Hsla,
+    ) {
+        self.ring_pixel(path, target, color, 0.);
+    }
+
+    fn ring_pixel(&mut self, path: &std::path::Path, target: &str, color: gpui::Hsla, offset: f32) {
         let bounds = self.expect_bounds(target, target);
         let picture = image::open(path).expect("the capture").to_rgba8();
         let scale = picture.width() as f32 / f32::from(self.size().width);
-        // A target's box lies inside its border: the ring is the pixel left of it.
+        // Edge colors the border just outside the probe. A stroke drawn over
+        // the control starts on the first pixel inside the probe instead.
         let edge = picture.get_pixel(
-            ((f32::from(bounds.left()) - 1.0) * scale) as u32,
+            ((f32::from(bounds.left()) + offset) * scale) as u32,
             (f32::from(bounds.center().y) * scale) as u32,
         );
-        let ring = gpui::Rgba::from(super::theme::colors().focus);
+        let ring = gpui::Rgba::from(color);
         let ring = [ring.r, ring.g, ring.b].map(|channel| (channel * 255.0).round() as i32);
         assert!(
             (0..3).all(|at| (i32::from(edge[at]) - ring[at]).abs() <= 8),
@@ -1687,7 +1717,7 @@ const BACKGROUND_READS: &[BackgroundRead] = &[
     },
     // The party's sheets: the party bar, the run's Sheet tab and the synced roster rows.
     BackgroundRead {
-        busy: |root| root.app.party.reader.loading(),
+        busy: |root| root.app.party.reader.loading_in_background(),
         wait: |root| root.app.party.reader.wait_for_load(),
     },
     // Lookup's content index and its check of the files: every reader's links resolve in the
@@ -1697,6 +1727,10 @@ const BACKGROUND_READS: &[BackgroundRead] = &[
         wait: |root| {
             root.app.lookup.wait_for_load();
         },
+    },
+    BackgroundRead {
+        busy: |root| root.app.world_page.files.checking(),
+        wait: |root| root.app.world_page.files.wait(),
     },
     // Removing a newly made note also checks for references off the UI thread.
     BackgroundRead {

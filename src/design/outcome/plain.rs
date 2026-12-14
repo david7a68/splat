@@ -50,6 +50,8 @@ pub struct PlainChoice {
 pub struct PlainUndo {
     /// `Undo remove Ash`: the whole label.
     pub label: String,
+    /// The action beside its result, including any part that tells two steps apart.
+    pub visible: String,
     /// Why it waits now.
     pub lock: Lock,
 }
@@ -115,6 +117,7 @@ impl<A> PlainLine<A> {
         let mut line = Self::for_test(words, Some(ticket));
         line.undo = Some(PlainUndo {
             label: label.to_owned(),
+            visible: "Undo".to_owned(),
             lock: Lock::None,
         });
         line.undo_id = Some(id);
@@ -206,6 +209,7 @@ impl<A> PlainLine<A> {
             help: body.help.iter().map(ToString::to_string).collect(),
             undo: body.undo.as_ref().map(|step| PlainUndo {
                 label: step.label(),
+                visible: format!("Undo{}", step.tail()),
                 lock: body.undo_lock,
             }),
             choices: plain_choices,
