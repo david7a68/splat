@@ -8,12 +8,12 @@
 //! without its mark, and no mark outlives its data.
 //!
 //! Separations keep their own tickets and data together in Results.
-//! Copies, creations and deletions have a result per file. For other kinds a new act
+//! Folder repairs have one result per root. Copies, creations and deletions have a result per file. For other kinds a new act
 //! of that kind replaces the older result, whose order (and ticket) ends with it. Copies are
 //! several per file, each owned by the file it linked and the path it copied. Made and deleted
 //! entries are one per file (`keyed!`): a new act on that file replaces its result, and an act on
-//! another file leaves it. The mark store spans campaigns. The reader checks the scope of a
-//! single separation. See `KeptMark::ENDS` and `forget_changed_undos`.
+//! another file leaves it. The mark store spans campaigns. The reader checks the scope of each
+//! separation. See `KeptMark::ENDS` and `forget_changed_undos`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use super::{DependencyUndo, FileId, IdentityUndo, LetGo, OwnerKey, Scope, SelectionUndo};
 use crate::content_workspace::{ContentEdits, ManifestWrite};
@@ -118,11 +118,22 @@ pub(super) type ScopeWidened = (String, Scope);
 
 /// What Create entry, Create copy or Choose for this campaign made, its result's words, its Undo
 /// step and the campaign it was made in (it shows there). One per file it made (`Made::file`).
-pub(super) type MadeResult = (
-    crate::content_workspace::Made,
-    Sentence,
-    crate::design::outcome::UndoStep,
-);
+pub(super) struct MadeResult {
+    pub made: crate::content_workspace::Made,
+    pub words: Sentence,
+    pub step: crate::design::outcome::UndoStep,
+    /// The destination of Create entry, for the same path check on open and Undo.
+    pub created: Option<(PathBuf, String)>,
+}
+
+impl MadeResult {
+    pub fn check_path(&self) -> Result<(), String> {
+        if let Some((root, path)) = &self.created {
+            super::note_path(root, path)?;
+        }
+        Ok(())
+    }
+}
 
 /// A file Delete entry took away: its path, the exact bytes it held, its result's words, the
 /// entry's name, the campaign that owned it (it shows there) and its file in the Library (Undo
@@ -136,9 +147,33 @@ pub(super) type DeletedEntry = (
     FileId,
 );
 
+pub(super) struct FolderRepair {
+    pub owner: OwnerKey,
+    pub root: PathBuf,
+    pub edits: ContentEdits,
+    pub words: Sentence,
+}
+
+impl FolderRepair {
+    pub fn current(&self, campaigns: &super::Campaigns) -> bool {
+        match self.owner {
+            OwnerKey::Campaign(id) => campaigns.original_campaign(id, &self.root).is_ok(),
+            OwnerKey::Package(id) => campaigns
+                .modules()
+                .iter()
+                .any(|m| m.id == id && m.path == self.root),
+            OwnerKey::Builtin => false,
+        }
+    }
+}
+
+fn repair_root(repair: &FolderRepair) -> &std::path::Path {
+    &repair.root
+}
+
 /// The file a made result is about: its owner in the store.
-fn made_file(made: &MadeResult) -> &std::path::Path {
-    made.0.file().unwrap_or(std::path::Path::new(""))
+fn made_file(result: &MadeResult) -> &std::path::Path {
+    result.made.file().unwrap_or(std::path::Path::new(""))
 }
 
 /// The file a deleted result is about.
@@ -154,7 +189,7 @@ pub(super) struct LibraryKept {
     unregistered: Option<Module>,
     package_use: Option<SelectionUndo>,
     manifest: Option<ManifestWrite>,
-    identities: Option<(ContentEdits, Sentence)>,
+    identities: Vec<FolderRepair>,
     pub(super) separations: design::Results<
         splat_content_ui::file_act::SeparationOwner<()>,
         splat_content_ui::file_act::Separation<(), IdentityUndo>,
@@ -248,7 +283,8 @@ macro_rules! keyed {
 
 impl LibraryKept {
     keyed! {
-        Made: made: MadeResult, made_file, v => v.0.act(); made, set_made, take_made, made_at, made_line;
+        Identities: identities: FolderRepair, repair_root, v => v.edits.act(); identities, set_identities, take_identities, identities_at, identities_line;
+        Made: made: MadeResult, made_file, v => v.made.act(); made, set_made, take_made, made_at, made_line;
         Deleted: deleted: DeletedEntry, deleted_file, v => &v.1; deleted, set_deleted, take_deleted, deleted_at, deleted_line;
     }
 
@@ -257,7 +293,6 @@ impl LibraryKept {
         Unregistered: unregistered: Module => unregistered, set_unregistered, take_unregistered;
         PackageUse: package_use: SelectionUndo => package_use, set_package_use, take_package_use;
         Manifest: manifest: ManifestWrite, v => v.act() => manifest, set_manifest, take_manifest;
-        Identities: identities: (ContentEdits, Sentence), v => v.0.act() => identities, set_identities, take_identities;
         NewDraft: new_draft: (Option<Uuid>, super::NewEntry) => new_draft, set_new_draft, take_new_draft;
         Discarded: discarded: DiscardedDraft => discarded, set_discarded, take_discarded;
         Removed: removed: LetGo => removed, set_removed, take_removed;
@@ -292,12 +327,6 @@ impl LibraryKept {
             if self.manifest().is_some_and(ManifestWrite::path_changed) {
                 self.take_manifest();
             }
-            if self
-                .identities()
-                .is_some_and(|(edits, _)| edits.paths_changed())
-            {
-                self.take_identities();
-            }
             self.separations.end_unreachable(|result| {
                 let undo = &result.data;
                 !super::note_path_changed(&undo.root, &undo.previous.path)
@@ -309,18 +338,28 @@ impl LibraryKept {
             &mut self.manifest,
             ManifestWrite::act,
         );
-        self.marks.sweep_slot(
+        self.marks.sweep_marked(
             event,
-            &KeptOwner::of(KeptKind::Identities),
             &mut self.identities,
-            |(edits, _)| edits.act(),
+            |repair| KeptOwner::file(KeptKind::Identities, &repair.root),
+            |repair| (!(reload && repair.edits.paths_changed())).then_some(repair.edits.act()),
         );
         self.separations.sweep_files(event);
         self.marks.sweep_marked(
             event,
             &mut self.made,
             |value| KeptOwner::file(KeptKind::Made, made_file(value)),
-            |value| Some(value.0.act()),
+            |value| {
+                if reload
+                    && value
+                        .created
+                        .as_ref()
+                        .is_some_and(|(root, path)| super::note_path_changed(root, path))
+                {
+                    return None;
+                }
+                Some(value.made.act())
+            },
         );
         self.marks.sweep_marked(
             event,

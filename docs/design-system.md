@@ -2159,6 +2159,8 @@ Source mode has one frame at the remaining pane height. All four edges stay visi
 mode keeps its outer body scroll. Form headings use text colour and an `L` gap; labels stay muted. New entries
 start in their kind folder and use `FORM_WIDTH`. Below the fields, show `Will create <path>` or the
 reason creation is blocked. Put Cancel or Discard before Create entry on the next line.
+Once the note is written, show its result and Undo even if the path changes before the editor opens.
+Explain any path or campaign choice failure. Do not open or undo the note through a symbolic link.
 Reveal the selected row after reload. Open New entry with focus on Entry name from every route.
 Suggest all folders before the DM types.
 Changing kind replaces only the default folder. A changed path ends a prior collision warning.
@@ -2493,7 +2495,9 @@ In Sessions, refuse a repair if the copy is outside the current session folder. 
 A successful Undo, a new action on that file, a save of that file or a reload that confirms a change
 ends its result. A failed Undo keeps the result and says why. In the encounter and group editors, the creature search shows the
 campaign’s repairs and any failure in the editor’s footer. Folder repairs use `separate
-entries` and `Undo separate entries`, with one guarded Undo for the batch. In Library, each single-file
+entries` and `Undo separate entries`, with one guarded Undo per folder. Only the original campaign folder shows
+its repair and accepts its Undo. A shared package keeps its repair wherever that package is registered.
+In Library, each single-file
 or folder choice states which file or folder an encounter will keep or use, in its help line (`Choice::help`, ruling
 M8), which the typed message draws: muted `Small` words `XS` under its own choice, at the message's words, then `L`
 from that help line to the next choice (`M` before a red one). Library, World and the encounter search draw them in the

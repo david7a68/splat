@@ -684,17 +684,6 @@ impl Library {
                     undo(UndoStep::of(Verb::Close, note.name())),
                 )
             }
-            KeptKind::Identities => {
-                let (_, words) = self.kept.identities()?;
-                Said::new(words.clone())
-                    .undo(
-                        results.draft_lock(
-                            UndoStep::of(Verb::Separate, "entries"),
-                            LibraryPress::Undo,
-                        ),
-                    )
-                    .into()
-            }
             // Drawn where their show checks live: the editor pane's footer (Discarded, Heading,
             // Vital, each copy) and as a notice (ScopeNotice).
             KeptKind::ScopeNotice
@@ -702,8 +691,9 @@ impl Library {
             | KeptKind::Heading
             | KeptKind::Vital
             | KeptKind::Copy
-            // One result per file: `page_messages` makes each one's line.
+            // One result per file or folder: `page_messages` makes each one's line.
             | KeptKind::Made
+            | KeptKind::Identities
             | KeptKind::Deleted => return None,
         })
     }
@@ -839,14 +829,14 @@ impl Library {
             }));
         }
         // Each made or deleted entry's own result, in the campaign it was made in.
-        for made in self
+        for result in self
             .kept
             .made()
             .iter()
-            .filter(|made| made.0.belongs_to(campaigns))
+            .filter(|result| result.made.belongs_to(campaigns))
         {
-            let (_, words, step) = made;
-            if let Some(line) = self.kept.made_line(frame, made, || {
+            let kept::MadeResult { words, step, .. } = result;
+            if let Some(line) = self.kept.made_line(frame, result, || {
                 Said::new(words.clone())
                     .undo(results.draft_lock(step.clone(), LibraryPress::Undo))
                     .into()
@@ -870,6 +860,25 @@ impl Library {
                     .into()
             }) {
                 messages.kept(line);
+            }
+        }
+        if results.identities {
+            for repair in self
+                .kept
+                .identities()
+                .iter()
+                .filter(|repair| repair.current(campaigns))
+            {
+                if let Some(line) = self.kept.identities_line(frame, repair, || {
+                    Said::new(repair.words.clone())
+                        .undo(results.draft_lock(
+                            UndoStep::of(Verb::Separate, "entries"),
+                            LibraryPress::Undo,
+                        ))
+                        .into()
+                }) {
+                    messages.kept(line);
+                }
             }
         }
         let lock = self.separation_lock();
@@ -898,7 +907,6 @@ impl Library {
             (KeptKind::Unregistered, true),
             (KeptKind::PackageUse, results.package_use),
             (KeptKind::Manifest, results.manifest),
-            (KeptKind::Identities, results.identities),
         ] {
             if shows
                 && let Some(line) = self
@@ -1281,17 +1289,23 @@ impl Library {
 
     /// A folder's batch repair: each of `paths` in `root` gets a new identity. Its result, with
     /// Undo, is the newest kept result.
-    fn separate_entries(&mut self, root: PathBuf, paths: &[String]) -> Result<(), String> {
+    fn separate_entries(&mut self, owner: &Owner, paths: &[String]) -> Result<(), String> {
+        let root = owner
+            .root()
+            .ok_or("Built-in entries are read only.")?
+            .to_path_buf();
         let edits = crate::content_workspace::ContentEdits::new_identities(&root, paths)?;
         let folder = root.file_name().unwrap_or_default().to_string_lossy();
-        self.kept.set_identities((
+        self.kept.set_identities(kept::FolderRepair {
+            owner: owner.key(),
+            root: root.clone(),
             edits,
-            crate::sentence!(
+            words: crate::sentence!(
                 "{} in {}/ are now separate entries.",
                 design::count(paths.len(), "file", "files"),
                 folder
             ),
-        ));
+        });
         self.stale = true;
         self.content_changed.reload(Some(root));
         Ok(())
@@ -2849,10 +2863,15 @@ impl Library {
     /// changed nothing (a refusal, a system error) keeps it, with the reason, so the DM can try
     /// again.
     fn undo_made(&mut self, at: usize, campaigns: &Campaigns) {
-        let Some((made, ..)) = self.kept.made().get(at) else {
+        let Some(result) = self.kept.made().get(at) else {
             return;
         };
+        let made = &result.made;
         if !made.belongs_to(campaigns) {
+            return;
+        }
+        if let Err(reason) = result.check_path() {
+            self.error = Some(reason.into());
             return;
         }
         if let Err(reason) = made.check() {
@@ -2968,11 +2987,12 @@ impl Library {
         name: String,
         destination: String,
     ) {
-        self.kept.set_made((
+        self.kept.set_made(kept::MadeResult {
             made,
-            crate::sentence!("Copied “{}” to {}.", name, destination),
-            UndoStep::of(Verb::Copy, name).tell_apart(format!("to {destination}")),
-        ));
+            words: crate::sentence!("Copied “{}” to {}.", name, destination),
+            step: UndoStep::of(Verb::Copy, name).tell_apart(format!("to {destination}")),
+            created: None,
+        });
     }
 
     /// `Choose for this campaign` on a package entry: the entry is chosen for the open campaign,
@@ -2984,11 +3004,12 @@ impl Library {
         let result = campaigns.choose_in_campaign(campaign.id, module.id, Some(entry.id));
         match result {
             Ok(choice) => {
-                self.kept.set_made((
-                    crate::content_workspace::Made::choice(choice),
-                    crate::sentence!("{} is now chosen for this campaign.", entry.name),
-                    PACKAGE_CHOICE_UNDO,
-                ));
+                self.kept.set_made(kept::MadeResult {
+                    made: crate::content_workspace::Made::choice(choice),
+                    words: crate::sentence!("{} is now chosen for this campaign.", entry.name),
+                    step: PACKAGE_CHOICE_UNDO,
+                    created: None,
+                });
                 self.stale = true;
                 self.reconcile_registrations(campaigns);
                 self.content_changed.reload(Some(campaign.path));
@@ -6269,6 +6290,78 @@ mod tests {
         assert!(
             crate::test_support::write_note_fixture(&root, "../escape.md", None, &text).is_err()
         );
+        #[cfg(unix)]
+        {
+            use crate::content_workspace::EntryUse;
+            let campaign = sd1_campaign(temp.path());
+            let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+            campaigns.open_for_test(&campaign);
+            campaigns.register_module(m.clone()).unwrap();
+            let folder = root.join("Rules");
+            let moved = root.join("Moved");
+            let manifest = campaign
+                .path
+                .join(CampaignDocument::load(&campaign).unwrap().path);
+            let original = fs::read(&manifest).unwrap();
+            for (choose, failed) in [(false, false), (true, false), (true, true)] {
+                let mut page = Library {
+                    loaded: Some(load_all(campaigns.modules(), Some(&campaign)).unwrap()),
+                    ..Default::default()
+                };
+                let path = "Rules/Watch.md";
+                let text = note_text("Watch", "rule", None);
+                page.open_new_entry();
+                page.set_new_name("Watch");
+                let (entry, wrote) =
+                    splat_content_ui::file_act::save_entry(&root, path, None, &text).unwrap();
+                let usage = if failed {
+                    EntryUse::ChoiceFailed(campaign.id, "Choice failed.".into())
+                } else if choose {
+                    let choice = campaigns
+                        .choose_in_campaign(campaign.id, m.id, Some(entry.id))
+                        .unwrap();
+                    EntryUse::Active(campaign.id, Some(choice))
+                } else {
+                    EntryUse::Elsewhere
+                };
+                fs::rename(&folder, &moved).unwrap();
+                std::os::unix::fs::symlink(&moved, &folder).unwrap();
+                page.created_entry(Owner::Package(m.clone()), entry, wrote, usage, &campaigns);
+                page.begin(&StateContext::new(), &mut campaigns);
+                let lines = page.empty_reader_footer(&campaigns);
+                let press = || {
+                    lines
+                        .iter()
+                        .find(|line| line.words.contains("Created “Watch”."))
+                        .and_then(|line| line.press_undo())
+                        .expect("A completed creation keeps its result and Undo")
+                };
+                let undo = press();
+                let words = footer_words(&lines).join(" ");
+                assert!(
+                    page.open_file().is_none()
+                        && !page.entry_draft()
+                        && words.contains("symbolic links")
+                        && words.contains("Choice failed.") == failed,
+                    "Show the path and any choice fault without opening the entry: {words}"
+                );
+                page.press_footer(undo, &StateContext::new(), &mut campaigns);
+                assert!(
+                    moved.join("Watch.md").exists()
+                        && page.kept.ticket_of(KeptKind::Made).is_some(),
+                    "Undo cannot remove the created note through a symbolic link"
+                );
+                fs::remove_file(&folder).unwrap();
+                fs::rename(&moved, &folder).unwrap();
+                page.press_footer(press(), &StateContext::new(), &mut campaigns);
+                assert!(
+                    !root.join(path).exists()
+                        && page.kept.ticket_of(KeptKind::Made).is_none()
+                        && fs::read(&manifest).unwrap() == original,
+                    "The same creation ticket works after the path is restored"
+                );
+            }
+        }
     }
     #[test]
     fn undo_discard_is_offered_only_to_the_note_it_came_from() {
@@ -6795,6 +6888,66 @@ mod tests {
                 .any(|line| line.contains("Local.md is now a separate entry.")),
             "Show the separation in its campaign"
         );
+        // A copied campaign has the same ID, but its folder owns a different batch.
+        let paths = ["Local.md".to_owned()];
+        let mut twin = campaign.clone();
+        twin.path = temp.path().join("copy/campaign");
+        fs::create_dir_all(&twin.path).unwrap();
+        let manifest = CampaignDocument::load(&campaign).unwrap().path;
+        fs::copy(campaign.path.join(&manifest), twin.path.join(manifest)).unwrap();
+        let mut copied = Campaigns::at(temp.path().join("twin.json"));
+        copied.open_for_test(&twin);
+        let twin_file = twin.path.join("Local.md");
+        fs::write(&twin_file, &separated).unwrap();
+        let mut repairs = Library::default();
+        repairs
+            .separate_entries(&Owner::Campaign(campaign.clone()), &paths)
+            .unwrap();
+        let batch = |page: &Library, campaigns: &Campaigns| {
+            page.empty_reader_footer(campaigns)
+                .into_iter()
+                .find(|line| line.words.contains("are now separate entries."))
+                .and_then(|line| line.press_undo())
+        };
+        let press = batch(&repairs, &campaigns).unwrap();
+        let changed = fs::read(&local).unwrap();
+        assert!(
+            batch(&repairs, &copied).is_none(),
+            "A copied campaign cannot see the original folder repair"
+        );
+        repairs.press_footer(press, &StateContext::new(), &mut copied);
+        assert_eq!(
+            fs::read(&local).unwrap(),
+            changed,
+            "A delayed press in the copy cannot undo the original repair"
+        );
+        repairs
+            .separate_entries(&Owner::Campaign(twin.clone()), &paths)
+            .unwrap();
+        let twin_bytes = fs::read(&twin_file).unwrap();
+        let ticket = batch(&repairs, &copied).unwrap().ticket.unwrap();
+        let delayed =
+            batch(&repairs, &campaigns).expect("The first folder repair survives the second");
+        repairs.disk_change = Some(DiskChange::at_path(None));
+        repairs.press_footer(delayed, &StateContext::new(), &mut campaigns);
+        assert!(
+            fs::read(&local).unwrap() == changed
+                && repairs
+                    .error
+                    .take()
+                    .is_some_and(|e| e.words() == CHANGED_FILE_FIRST.as_str()),
+            "A delayed folder Undo checks the live lock"
+        );
+        repairs.disk_change = None;
+        let returned = batch(&repairs, &campaigns).unwrap();
+        repairs.press_footer(returned, &StateContext::new(), &mut campaigns);
+        assert!(
+            fs::read(&local).unwrap() == separated
+                && fs::read(&twin_file).unwrap() == twin_bytes
+                && batch(&repairs, &campaigns).is_none()
+                && repairs.kept.identities_at(&ticket).is_some(),
+            "Undo restores only the original folder and keeps the copy and its ticket"
+        );
         // Discarded, by `reload_note_from_disk` of a changed file under a draft (twice), then by
         // the editor's Discard (twice); Removed, by the reload of a file that has gone under a
         // draft (Ash, then Brand).
@@ -6915,10 +7068,20 @@ mod tests {
         for name in ["Cinder", "Dusk"] {
             let before = library.kept.order_of(KeptKind::Identities);
             library
-                .separate_entries(m.path.clone(), &[format!("{name}.md")])
+                .separate_entries(&Owner::Package(m.clone()), &[format!("{name}.md")])
                 .unwrap();
             replaced(&library, KeptKind::Identities, before);
         }
+        copied.register_module(m.clone()).unwrap();
+        assert!(
+            batch(&library, &copied).is_some(),
+            "A registered package shares its folder repair across campaigns"
+        );
+        copied.unregister_module(&m).unwrap();
+        assert!(
+            batch(&library, &copied).is_none(),
+            "An unregistered package hides its folder repair"
+        );
         // PackageUse, by `Choose all` (`choose_all`) for the open campaign.
         for _ in 0..2 {
             let before = library.kept.order_of(KeptKind::PackageUse);
