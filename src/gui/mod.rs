@@ -15,7 +15,6 @@
 use crate::gui::theme::TypeFace;
 
 mod close;
-#[path = "unsaved/links.rs"]
 mod draft_links;
 mod file;
 #[cfg(test)]
