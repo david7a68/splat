@@ -1024,8 +1024,8 @@ locked control gives no press.
 
 **Presses.** A press is a `Press { id, ticket }` (`PlainLine::press_undo()`, `press_choice(at)`). The id is
 the caller's kind of action. A kept line's ticket reaches only the entry that the line showed: the store
-acts by it (`Results::undo_by`, `use_press_by`), and a replaced or ended entry is `ByTicket::Gone`, so
-nothing changes. A kept line's controls take their ids from its ticket, so a result that comes or goes
+acts by it (`Results::undo_by`, `use_press_by`). For files held across campaigns, use `undo_in` with the
+current folder. A hidden, replaced or ended entry is `ByTicket::Gone`, so nothing changes. A kept line's controls take their ids from its ticket, so a result that comes or goes
 above it moves no focus onto another result's control.
 
 **Order.** One function sorts every footer and every save row's messages (`outcome::footer_order`): the

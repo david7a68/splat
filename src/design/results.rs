@@ -858,6 +858,21 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         self.position(owner).map(|at| self.undo_at(at, run))
     }
 
+    /// A press outside the current scope cannot act on a hidden entry.
+    pub fn undo_in<R, E>(
+        &mut self,
+        scope: &O::Scope,
+        ticket: Ticket,
+        run: impl FnOnce(&T) -> Result<R, E>,
+    ) -> Result<(T, R), ByTicket<E>> {
+        const { Self::assert_undo() };
+        let at = self
+            .at_order(ticket.order)
+            .filter(|&at| self.entries[at].owner.scope() == scope)
+            .ok_or(ByTicket::Gone)?;
+        self.undo_at(at, run).map_err(ByTicket::Failed)
+    }
+
     /// The Undo of the entry `ticket` names, as `undo` does by owner: it leaves only when `run`
     /// works. An entry replaced or ended since the ticket was made is `Gone`, and `run` does not
     /// run.

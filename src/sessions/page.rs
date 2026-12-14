@@ -6220,7 +6220,7 @@ impl Sessions {
                 if let Some(ticket) = press.ticket {
                     match self
                         .separate
-                        .undo_by(ticket, |separate| separate.undo.undo())
+                        .undo_in(&self.page().root, ticket, |separate| separate.undo.undo())
                     {
                         Ok(_) => self.refresh(),
                         // The result stays, with its Undo, beside the reason.
@@ -6368,9 +6368,11 @@ impl Sessions {
     fn undo_delete_template(&mut self, ticket: design::results::Ticket) {
         // It leaves the store only when the file is written again; else it stays, with its
         // Undo, beside the reason.
-        match self.deleted_templates.undo_by(ticket, |deleted| {
-            super::restore_template(&deleted.act, &deleted.name)
-        }) {
+        match self
+            .deleted_templates
+            .undo_in(&self.page().root, ticket, |deleted| {
+                super::restore_template(&deleted.act, &deleted.name)
+            }) {
             Ok((deleted, _)) => {
                 self.refresh();
                 self.select_template(&deleted.name);
@@ -6646,12 +6648,14 @@ impl Sessions {
     /// Undo says why; the files still in the Trash keep the Undo, and a file already back stays
     /// back (`file_batch::take_back`).
     fn undo_delete_session(&mut self, ticket: design::results::Ticket) {
-        let taken = self.deleted_sessions.undo_by(ticket, |deleted| {
-            deleted.trashed.iter().try_for_each(|trashed| {
-                splat_campaign::file_batch::take_back(trashed)
-                    .map_err(|refusal| super::not_put_back(trashed.path(), &refusal))
-            })
-        });
+        let taken = self
+            .deleted_sessions
+            .undo_in(&self.page().root, ticket, |deleted| {
+                deleted.trashed.iter().try_for_each(|trashed| {
+                    splat_campaign::file_batch::take_back(trashed)
+                        .map_err(|refusal| super::not_put_back(trashed.path(), &refusal))
+                })
+            });
         match taken {
             Ok((deleted, ())) => {
                 if let Some(scene) = deleted.scene {
@@ -7770,6 +7774,30 @@ mod tests {
             root: sessions.page().root,
             undo,
         });
+        let stale = sessions
+            .separate
+            .get(&kept::FolderFile {
+                root: sessions.page().root,
+                path: first.clone(),
+            })
+            .unwrap()
+            .ticket_for_caller_test();
+        let first_saved = fs::read(&first).unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        sessions.folder = Some(elsewhere.path().into());
+        let _ = sessions.kept_press(
+            Press {
+                id: SessionAct::UndoIdentity,
+                ticket: Some(stale),
+            },
+            &mut Book::default(),
+        );
+        assert_eq!(
+            fs::read(&first).unwrap(),
+            first_saved,
+            "A stale press leaves the first campaign untouched"
+        );
+        sessions.folder = Some(dir.path().into());
         let _ = sessions.kept_press(
             Press {
                 id: SessionAct::UndoIdentity,
