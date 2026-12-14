@@ -227,12 +227,10 @@ impl<S: Clone + Eq, T: Separated> Separation<S, T> {
 fn separation_undo_waits_for_the_note_or_its_path() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Brand.md");
-    std::fs::write(&path, "before").unwrap();
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a session copy fixture with a real guarded write"
-    )]
-    let write = replace_session(&path, "before", "after").unwrap();
+    save(None, &path, None::<String>, "before").unwrap();
+    let write = WriteUndo(Arc::new(
+        save(None, &path, "before".to_owned(), "after").unwrap(),
+    ));
     let note = uuid::Uuid::from_u128(1);
     let other = uuid::Uuid::from_u128(2);
     let result = Separation::new((), note, write);
