@@ -32,6 +32,17 @@ fn participant(shell: &mut Shell, name: &str) -> crate::encounter_run::Participa
     })
 }
 
+fn fight_input(shell: &mut Shell) -> (usize, Option<usize>, String, usize) {
+    shell.read_run(|run| {
+        (
+            run.page.selected,
+            run.current(),
+            run.amount().to_owned(),
+            run.step_count(),
+        )
+    })
+}
+
 /// The live run: Next turn by click and by key, a selection, damage typed in Amount, a
 /// condition and its Undo.
 #[test]
@@ -193,6 +204,12 @@ fn encounter_run_live() {
             "the ½ mark is clear of {covered}: {mark:?} and {under:?}"
         );
     }
+    shell.drag(mark.center(), name.center());
+    assert_eq!(
+        targets(&mut shell),
+        (also.clone(), Default::default(), selected),
+        "a press released outside the half mark cannot select its row"
+    );
     shell.click("Half damage for Ember Cultist");
     assert_eq!(
         targets(&mut shell),
@@ -2877,11 +2894,21 @@ fn run_arrivals_add_tie_and_drag() {
         Panel::Reference,
         "selecting a row restores its card"
     );
+    let before = fight_input(&mut shell);
     shell.press("ctrl-g");
     assert_eq!(
         shell.read_run(|run| run.ad_hoc.query.clone()),
         "Hill giant",
         "the unfinished arrival survives selection"
+    );
+    shell.type_text("nu");
+    assert_eq!(
+        (
+            shell.read_run(|run| run.ad_hoc.query.clone()),
+            fight_input(&mut shell)
+        ),
+        ("Hill giantnu".to_owned(), before),
+        "Ctrl+G sends N and U to search without changing the fight"
     );
     shell.press("ctrl-a backspace");
     assert!(
@@ -3403,7 +3430,15 @@ fn run_effects_on_rows() {
     shell.expect_no_target(&field, "another row's dock has no open field");
     shell.click("Ember Cultist");
     shell.click(&field);
+    let (selected, turn, _, history) = fight_input(&mut shell);
     shell.press("enter");
+    shell.type_text("4");
+    assert_eq!(
+        fight_input(&mut shell),
+        (selected, turn, "4".to_owned(), history + 1),
+        "an accepted effect sends the next digit to Amount"
+    );
+    shell.press("escape");
     let blessed = |shell: &mut Shell, name: &str| {
         participant(shell, name)
             .conditions
@@ -3448,8 +3483,19 @@ fn run_effects_on_rows() {
         "the number opens its field"
     );
     let committed = participant(&mut shell, "Ember Cultist").initiative.unwrap();
+    let before = fight_input(&mut shell);
     shell.insert_text("1 8");
     shell.press("enter");
+    shell.type_text("9");
+    assert_eq!(
+        (
+            shell.read_run(|run| run.total_text(at)),
+            fight_input(&mut shell)
+        ),
+        ("1 89".to_owned(), before.clone()),
+        "a refused total keeps the next digit"
+    );
+    shell.press("backspace");
     assert!(
         open_total(&mut shell).is_some(),
         "a pair of numbers is not a total"
@@ -3459,6 +3505,19 @@ fn run_effects_on_rows() {
         Some(committed)
     );
     shell.expect_unclipped("Ember Cultist · Enter a whole number.");
+    shell.click("id:run-edit");
+    shell.type_text("7");
+    assert_eq!(
+        (
+            shell.read_run(|run| (run.correct_total_text(at), run.total_text(at))),
+            fight_input(&mut shell)
+        ),
+        (("7".to_owned(), "1 8".to_owned()), before),
+        "Correct takes the next digit while the roster keeps its rejected total"
+    );
+    shell.press("ctrl-a");
+    shell.insert_text(&committed.to_string());
+    shell.click("id:run-edit");
     shell.click("Amount");
     assert_eq!(
         shell
@@ -3473,7 +3532,17 @@ fn run_effects_on_rows() {
         "1 8",
         "Escape in Amount keeps this row’s unfinished initiative"
     );
+    let before = fight_input(&mut shell);
     shell.click("Initiative for Ember Cultist");
+    shell.type_text("9");
+    assert_eq!(
+        (
+            shell.read_run(|run| run.total_text(at).contains('9')),
+            fight_input(&mut shell)
+        ),
+        (true, before),
+        "a press in a rejected total belongs to the field"
+    );
     shell.press("ctrl-a");
     shell.insert_text("99");
     assert_eq!(

@@ -906,7 +906,7 @@ pub(super) fn undo(
         super::on_run_plain(cx, |run| {
             run.undo();
             if run.state().phase == crate::encounter_run::Phase::Setup {
-                run.page.return_focus = run.page.lookup_open;
+                run.page.return_to_side();
             } else {
                 run.follow_with_keyboard();
             }

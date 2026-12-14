@@ -610,7 +610,7 @@ fn own_press_as<C: InRow, E: IntoElement>(
     div()
         .flex()
         .min_w_0()
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .map(kit::row_control)
         .child(draw(control.pressed(cx.listener(
             move |root, _, window, cx| {
                 cx.stop_propagation();

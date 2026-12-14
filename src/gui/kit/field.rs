@@ -634,7 +634,8 @@ impl RenderOnce for TextField {
         }
         // In the frame a key gives it the keyboard, the whole field comes into view.
         let keyboard = input.read(cx).focus_handle(cx);
-        let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
+        let frame =
+            super::row_control(frame).children(super::focus::field_ask(&keyboard, window, cx));
         let frame = target(target(frame, name), element_name(&self.id));
         let Some((caption, suggestions, exact)) = self.suggestions else {
             return frame.into_any_element();

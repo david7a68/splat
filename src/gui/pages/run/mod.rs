@@ -218,18 +218,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
                 run.cancel_question();
             }
         }
-        // A key asked for the keyboard on Begin combat or on the Conditions tab.
-        let begin = std::mem::take(&mut run.page.focus_begin);
-        let conditions = std::mem::take(&mut run.page.focus_conditions);
-        let pages = &root.pages.run;
-        if let Some(handle) = begin.then_some(pages.begin_focus.as_ref()).flatten() {
-            window.focus(handle, cx);
-        } else if let Some(handle) = conditions
-            .then_some(pages.conditions_focus.as_ref())
-            .flatten()
-        {
-            window.focus(handle, cx);
-        }
     }
 }
 
@@ -302,18 +290,9 @@ pub(crate) fn render(
             cx,
         ))
     });
-    // Each focus request is for the frame that drew its field.
+    // A hidden or removed field cannot take this request on a later frame.
     if let Some(run) = root.app.encounters.run_mut() {
-        run.page.focus_amount = false;
-        run.page.focus_outcome = false;
-        run.page.focus_field = None;
-        run.page.focus_other_effect = false;
-        run.page.focus_heal = false;
-        run.page.focus_tag = false;
-        run.page.focus_note = false;
-        for field in run.effect_fields.values_mut() {
-            field.focus = false;
-        }
+        run.page.focus = None;
     }
     div()
         .id("run-page")

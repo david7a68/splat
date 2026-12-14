@@ -1144,8 +1144,8 @@ impl Splat {
         }
         if self
             .encounters
-            .run_mut()
-            .is_some_and(|run| std::mem::take(&mut run.page.return_focus))
+            .run()
+            .is_some_and(|run| run.page.focus == Some(encounter_run::FocusTarget::Side))
         {
             self.sessions.after_a_step_back_to_note(self.notes_gave_way);
         }

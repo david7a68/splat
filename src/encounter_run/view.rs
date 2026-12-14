@@ -2,7 +2,9 @@
 //! columns of the rows, the presses of the run's messages, the Arrivals words, the close
 //! dialog's words, the Undo forms and the keys, and the other effects of a participant.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::{Command, Fight, Panel, Participant, PartySync, Phase, Run, SHEET_SOURCE};
+use super::{
+    Command, Fight, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run, SHEET_SOURCE,
+};
 use crate::{
     combat_sync::SyncState,
     design::{self, Status, colors, icons, reader as style},
@@ -535,12 +537,11 @@ impl Run {
                 for index in replace_setup {
                     self.setup_inputs.remove(&index);
                 }
+                // Enter in a DM note starts the next note for the same participant.
                 if let Some(key) = noted {
                     self.note_fields.remove(&key);
-                }
-                // Beside a panel, every step gives the keyboard back, or words typed next
-                // would go nowhere.
-                if follow || (self.page.lookup_open && !keeps_keyboard) {
+                    self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
+                } else if follow || (self.page.lookup_open && !keeps_keyboard) {
                     self.follow_with_keyboard();
                 }
                 true
@@ -656,7 +657,7 @@ impl Run {
             row: index,
             instance: Uuid::new_v4(),
         });
-        self.page.focus_field = Some(index);
+        self.focus_row(index, RowFocus::InlineTotal);
     }
 
     pub fn inline_initiative(&self, index: usize) -> Option<InlineInitiative> {
@@ -716,10 +717,12 @@ impl Run {
     }
 
     fn close_total(&mut self) {
-        if let Some(edit) = self.page.live_initiative.take()
-            && self.page.focus_field == Some(edit.row)
-        {
-            self.page.focus_field = None;
+        self.page.live_initiative = None;
+        if matches!(
+            self.page.focus,
+            Some(FocusTarget::Row(_, RowFocus::InlineTotal))
+        ) {
+            self.page.focus = None;
         }
     }
 
@@ -762,7 +765,7 @@ impl Run {
         if field == TotalField::Roster {
             self.close_total();
         }
-        self.page.return_focus = self.page.lookup_open;
+        self.page.return_to_side();
     }
 
     /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
@@ -771,24 +774,17 @@ impl Run {
         if !self.try_command(Command::RollNpcs(mode)) {
             return;
         }
-        self.page.focus_field = self.fight.rows().iter().enumerate().position(|(i, p)| {
-            p.present
-                && (p.initiative.is_none()
-                    || self
-                        .setup_inputs
-                        .get(&i)
-                        .is_some_and(|v| Self::invalid_total(v)))
-        });
-        if self.page.focus_field.is_none() {
-            self.after_last_initiative();
-        }
+        self.focus_missing(0..self.fight.rows().len());
     }
 
-    /// Enter in a row's initiative field: on to the next row without a total; after the last,
-    /// to Begin combat, so one more Enter begins.
+    /// Enter advances to the next missing total, wrapping around the roster.
     pub fn initiative_entered(&mut self, index: usize) {
         let count = self.fight.rows().len();
-        self.page.focus_field = (1..count).map(|step| (index + step) % count).find(|i| {
+        self.focus_missing((1..count).map(|step| (index + step) % count));
+    }
+
+    fn focus_missing(&mut self, mut rows: impl Iterator<Item = usize>) {
+        let missing = rows.find(|i| {
             let p = &self.fight.rows()[*i];
             p.present
                 && (p.initiative.is_none()
@@ -797,18 +793,12 @@ impl Run {
                         .get(i)
                         .is_some_and(|v| Self::invalid_total(v)))
         });
-        if self.page.focus_field.is_none() {
-            self.after_last_initiative();
-        }
-    }
-
-    /// Every total is in: the keyboard goes to Begin combat when it can begin, else back to
-    /// the panel beside the run.
-    fn after_last_initiative(&mut self) {
-        if self.setup_blocked().is_none() {
-            self.page.focus_begin = true;
+        if let Some(index) = missing {
+            self.focus_row(index, RowFocus::SetupTotal);
+        } else if self.setup_blocked().is_none() {
+            self.page.focus = Some(FocusTarget::Begin);
         } else {
-            self.page.return_focus = self.page.lookup_open;
+            self.page.return_to_side();
         }
     }
 
@@ -830,7 +820,7 @@ impl Run {
             self.page.halved.clear();
         }
         self.changed_targets();
-        self.page.focus_amount = true;
+        self.page.focus = Some(FocusTarget::Amount);
     }
 
     /// A click on a live row, by the key held. With an action armed every click rolls against
@@ -885,7 +875,7 @@ impl Run {
             self.dock.step(super::rolling::Move::LoneHalf);
             self.refresh_save_damage();
         }
-        self.page.focus_amount = true;
+        self.page.focus = Some(FocusTarget::Amount);
     }
 
     /// Before the first target is chosen the caster holds the card, but takes no damage.
@@ -941,7 +931,7 @@ impl Run {
             self.page.selected = index;
             self.page.scroll_to_selected = true;
         }
-        self.page.focus_amount = true;
+        self.page.focus = Some(FocusTarget::Amount);
     }
 
     /// After a step, the keyboard goes to Amount, for the next number. Beside a panel, the
@@ -950,9 +940,9 @@ impl Run {
     pub fn follow_with_keyboard(&mut self) {
         if self.page.lookup_open {
             self.dock.step(super::rolling::Move::ClearAmount);
-            self.page.return_focus = true;
+            self.page.focus = Some(FocusTarget::Side);
         } else {
-            self.page.focus_amount = true;
+            self.page.focus = Some(FocusTarget::Amount);
         }
     }
 
@@ -1326,7 +1316,7 @@ impl Run {
     pub fn open_conditions_tab(&mut self) {
         self.page.panel = Panel::Conditions;
         self.page.close_lookup = true;
-        self.page.focus_conditions = true;
+        self.focus_row(self.page.selected, RowFocus::Conditions);
     }
 
     /// Both effect fields edit the same participant's draft.
@@ -1347,8 +1337,14 @@ impl Run {
         {
             let field = self.effect_fields.entry(key.to_owned()).or_default();
             field.error = Some(reason);
-            field.focus = inline;
-            self.page.focus_other_effect = !inline;
+            self.focus_row(
+                index,
+                if inline {
+                    RowFocus::InlineEffect
+                } else {
+                    RowFocus::OtherEffect
+                },
+            );
             return;
         }
         self.effect_fields.remove(key);
@@ -1366,7 +1362,8 @@ impl Run {
             return;
         }
         let key = self.fight.rows()[self.page.selected].key.clone();
-        self.effect_fields.entry(key.clone()).or_default().focus = true;
+        self.effect_fields.entry(key.clone()).or_default();
+        self.focus_row(self.page.selected, RowFocus::InlineEffect);
         self.page.effect_open = Some(key);
     }
 
@@ -1827,8 +1824,7 @@ impl Run {
             && let Some(id) = self.arrival_offer.requested.take()
         {
             if self.arrival_offer.choices.place(&id).is_some() {
-                self.ad_hoc.focus.set(None);
-                self.arrival_offer.pick(id);
+                self.pick_group(id);
             } else {
                 self.error =
                     Some("That group is no longer available for this encounter.".to_owned());
@@ -2078,7 +2074,6 @@ impl Run {
             Ok((index, amount)) => {
                 if self.try_command(Command::Heal(index, amount)) {
                     self.heal_fields.remove(key);
-                    self.page.return_focus = self.page.lookup_open;
                 }
             }
             Err(reason) => self.error = Some(reason),
@@ -2096,7 +2091,6 @@ impl Run {
         };
         if self.try_command(Command::Tag(index, words)) {
             self.tag_fields.remove(key);
-            self.page.return_focus = self.page.lookup_open;
         }
     }
 
@@ -2125,7 +2119,6 @@ impl Run {
         };
         if self.try_command(Command::AddGroup(group, total)) {
             self.group_totals.remove(&id);
-            self.page.return_focus = self.page.lookup_open;
         }
     }
 

@@ -214,6 +214,12 @@ fn covering_canvas<T>(canvas: gpui::Canvas<T>) -> gpui::Canvas<T> {
     canvas.absolute().top_0().left_0().size_full()
 }
 
+/// Stop a press in a control before the surrounding row starts its own click.
+/// A release outside the control then activates neither one.
+pub(crate) fn row_control<E: gpui::InteractiveElement>(element: E) -> E {
+    element.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
 /// A click handler as the kit takes it.
 pub type OnClick = std::rc::Rc<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>;
 

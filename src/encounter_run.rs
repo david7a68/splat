@@ -191,7 +191,7 @@ impl Run {
             (None, DialogMove::End) => End,
             (current, _) => current,
         };
-        self.page.focus_outcome = self.ending();
+        self.page.focus = self.ending().then_some(FocusTarget::Outcome);
     }
 
     pub fn ask_end(&mut self) {
@@ -211,7 +211,9 @@ impl Run {
     }
     pub fn back_to_fight(&mut self) {
         self.dismiss_dialog();
-        self.page.return_focus = self.page.lookup_open && matches!(self.dialog, Dialog::None);
+        if matches!(self.dialog, Dialog::None) {
+            self.page.return_to_side();
+        }
     }
     pub fn closing(&self) -> bool {
         matches!(
@@ -269,9 +271,6 @@ pub struct ArrivalOffer {
     /// Moves on with each change of the list or of the rows: the picker's revision, and the
     /// panel's cue to lay its rows out again.
     pub serial: u64,
-    /// The group whose total takes the keyboard, and whose row comes into view, in the next
-    /// frame: the one just chosen.
-    pub focus: std::cell::Cell<Option<Uuid>>,
     /// A plan row requested before the Groups panel loaded its list.
     pub requested: Option<Uuid>,
     /// The shortest distinguishing folder for equal names.
@@ -417,18 +416,20 @@ impl ArrivalOffer {
     pub fn has_rows(&self) -> bool {
         !self.items.is_empty()
     }
+}
 
-    /// The DM chose `id` in Find a group: a group with no row yet comes first among the chosen;
-    /// either way its row comes into view with the keyboard in its total.
-    pub fn pick(&mut self, id: Uuid) {
-        if !self.by_id.contains_key(&id) {
+impl Run {
+    /// Find a group and a plan link both reveal the row and focus its total.
+    pub fn pick_group(&mut self, id: Uuid) {
+        let offer = &mut self.arrival_offer;
+        if !offer.by_id.contains_key(&id) {
             return;
         }
-        if !self.own.contains(&id) && !self.planned.contains(&id) && !self.picks.contains(&id) {
-            self.picks.insert(0, id);
-            self.order();
+        if !offer.own.contains(&id) && !offer.planned.contains(&id) && !offer.picks.contains(&id) {
+            offer.picks.insert(0, id);
+            offer.order();
         }
-        self.focus.set(Some(id));
+        self.page.focus = Some(FocusTarget::Arrival(ad_hoc::ArrivalFocus::Group(id)));
     }
 }
 
@@ -660,31 +661,66 @@ struct Fight {
     plan_steps: BTreeSet<u64>,
 }
 
+/// One destination for the next frame. Selection, targets and scroll have their own lifetimes.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FocusTarget {
+    FirstMissing,
+    Begin,
+    Roster,
+    Amount,
+    Outcome,
+    Side,
+    Arrival(ad_hoc::ArrivalFocus),
+    Row(String, RowFocus),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowFocus {
+    SetupTotal,
+    InlineTotal,
+    CorrectTotal,
+    Conditions,
+    InlineEffect,
+    OtherEffect,
+    Heal,
+    Tag,
+    Note,
+}
+
+impl RunPage {
+    pub fn wants_row(&self, key: &str, field: RowFocus) -> bool {
+        matches!(&self.focus, Some(FocusTarget::Row(owner, target)) if owner == key && *target == field)
+    }
+
+    pub fn return_to_side(&mut self) {
+        self.focus = self.lookup_open.then_some(FocusTarget::Side);
+    }
+}
+
+impl Run {
+    pub fn focus_row(&mut self, index: usize, field: RowFocus) {
+        self.page.focus = self
+            .state()
+            .participants
+            .get(index)
+            .map(|p| FocusTarget::Row(p.key.clone(), field));
+    }
+}
+
 pub struct RunPage {
     /// The row the keyboard reached with Ctrl+Up or Ctrl+Down, without selecting it: Space,
     /// H, Enter and the row menu act on it (`Run::key_row`). By the participant's key, so a
     /// row that goes (Undo of an arrival) takes it away. Any selection ends it.
     keyboard_row: Option<String>,
-    /// The next frame puts the keyboard on the Conditions tab's first control (`C`).
-    pub focus_conditions: bool,
-    /// The next frame puts the keyboard on Begin combat (Enter after the last initiative).
-    pub focus_begin: bool,
+    pub focus: Option<FocusTarget>,
     pub selected: usize,
     /// More targets for one amount, beside the selected row. Never saved.
     pub also: BTreeSet<usize>,
     /// The targets that take half of a damage amount, for a save.
     pub halved: BTreeSet<usize>,
     pub panel: Panel,
-    pub focus_amount: bool,
     /// The row whose effect the dock's field is open for, by key.
     pub effect_open: Option<String>,
-    /// The Conditions tab's `Other effect…` field takes focus on its next frame.
-    pub focus_other_effect: bool,
-    /// Correct's `Heal` field takes focus on its next frame.
-    pub focus_heal: bool,
-    /// Correct's `Tag` field takes focus on its next frame.
-    pub focus_tag: bool,
-    pub focus_note: bool,
     pub scroll_to_selected: bool,
     /// The open roster editor. Correct keeps a separate draft.
     live_initiative: Option<view::InlineInitiative>,
@@ -699,20 +735,14 @@ pub struct RunPage {
     /// A link the DM followed in the side panel.
     pub lookup_request: Option<crate::lookup::EntryFile>,
     pub sheet_page: usize,
-    pub focus_field: Option<usize>,
-    pub focus_first_missing: bool,
     /// The panel needs its space back, so Lookup should close.
     pub close_lookup: bool,
     pub wants_sign_in: bool,
     pub wants_packages: bool,
     pub wants_new_group: bool,
     pub wants_group_editor: Option<String>,
-    /// A button took the keyboard from the panel beside the run, so it goes back.
-    pub return_focus: bool,
     /// Whether the panel beside the run is Notes, where words typed in Amount belong.
     pub notes_open: bool,
-    /// The end step just opened, and its one field takes the keyboard.
-    pub focus_outcome: bool,
 }
 
 pub struct Run {
@@ -1430,18 +1460,16 @@ impl Run {
         Self {
             page: RunPage {
                 keyboard_row: None,
-                focus_conditions: false,
-                focus_begin: false,
+                focus: match state.phase {
+                    Phase::Setup => Some(FocusTarget::FirstMissing),
+                    Phase::Running => Some(FocusTarget::Amount),
+                    Phase::Ended { .. } => None,
+                },
                 selected: 0,
                 also: BTreeSet::new(),
                 halved: BTreeSet::new(),
                 panel: Panel::Encounter,
-                focus_amount: false,
                 effect_open: None,
-                focus_other_effect: false,
-                focus_heal: false,
-                focus_tag: false,
-                focus_note: false,
                 scroll_to_selected: false,
                 live_initiative: None,
                 hide_panel: false,
@@ -1454,12 +1482,8 @@ impl Run {
                 wants_packages: false,
                 wants_new_group: false,
                 wants_group_editor: None,
-                return_focus: false,
                 notes_open: false,
-                focus_outcome: false,
                 sheet_page: 0,
-                focus_field: None,
-                focus_first_missing: true,
             },
             fight: Fight::new(state),
             name,
@@ -1667,24 +1691,24 @@ impl Run {
         match self.draft_inputs().first().copied() {
             Some(DraftInput::Row(index, field)) => {
                 self.select(index);
-                self.page.focus_amount = false;
+                self.page.focus = None;
                 self.page.panel = Panel::Record;
                 match field {
-                    RowDraft::Note => self.page.focus_note = true,
-                    RowDraft::Tag => self.page.focus_tag = true,
+                    RowDraft::Note => self.focus_row(index, RowFocus::Note),
+                    RowDraft::Tag => self.focus_row(index, RowFocus::Tag),
                     RowDraft::Effect => {
                         self.page.panel = Panel::Conditions;
-                        self.page.focus_other_effect = true;
+                        self.focus_row(index, RowFocus::OtherEffect);
                     }
                     RowDraft::SetupTotal => {
                         self.page.panel = Panel::Reference;
-                        self.page.focus_field = Some(index);
+                        self.focus_row(index, RowFocus::SetupTotal);
                     }
                     RowDraft::InlineTotal => {
                         self.page.panel = Panel::Reference;
                         self.open_initiative(index);
                     }
-                    RowDraft::CorrectTotal => self.page.focus_field = Some(index),
+                    RowDraft::CorrectTotal => self.focus_row(index, RowFocus::CorrectTotal),
                     RowDraft::Rest => {}
                 }
             }
@@ -2884,8 +2908,11 @@ impl Run {
         self.fight.sync_shadows.retain(|index, _| *index < count);
         self.setup_inputs.retain(|index, _| *index < count);
         self.page.live_initiative = self.page.live_initiative.filter(|edit| edit.row < count);
-        for place in [&mut self.sheet_for, &mut self.page.focus_field] {
-            *place = place.filter(|index| *index < count);
+        self.sheet_for = self.sheet_for.filter(|index| *index < count);
+        if let Some(FocusTarget::Row(key, _)) = &self.page.focus
+            && !keys.contains(key.as_str())
+        {
+            self.page.focus = None;
         }
         self.forget_removed_rollers();
     }
@@ -3026,7 +3053,7 @@ impl Run {
         self.disarm();
         self.select(index);
         self.dock.step(rolling::Move::ReviewSync);
-        self.page.focus_amount = false;
+        self.page.focus = None;
         self.page.panel = if state == SyncState::Error {
             Panel::Record
         } else {
@@ -4257,7 +4284,6 @@ impl Run {
         )));
         run.rest_order = saved.rest_order;
         run.page.panel = panel;
-        run.page.focus_amount = true;
         run.keep_party_synced = saved.keep_party_synced;
         run.page.scroll_to_selected = true;
         run.reopened = true;
@@ -5483,7 +5509,7 @@ mod tests {
         run.heal_in_setup(&key);
         let amount = run.heal_fields.get(&key).map(String::as_str);
         assert_eq!(
-            (amount, run.page.return_focus),
+            (amount, run.page.focus == Some(FocusTarget::Side)),
             (Some("2"), false),
             "refused heal keeps amount and focus"
         );
@@ -10674,13 +10700,17 @@ mod tests {
         run.fight.state.participants[0].initiative_mode = -1;
         run.fight.state.participants[2].initiative_bonus = None;
         assert!(run.apply(Command::RollNpcs(Grouping::Individual)).is_err());
-        run.page.focus_field = Some(2);
+        run.focus_row(2, RowFocus::SetupTotal);
         run.setup_inputs.insert(2, "-".into());
         run.roll_npcs(Grouping::Individual);
         let typed = run.setup_inputs.get(&2).map(String::as_str);
         assert_eq!(
-            (typed, run.page.focus_field),
-            (Some("-"), Some(2)),
+            (
+                typed,
+                run.page
+                    .wants_row(&run.state().participants[2].key, RowFocus::SetupTotal)
+            ),
+            (Some("-"), true),
             "refused roll keeps initiative and focus"
         );
         assert!(
@@ -11399,7 +11429,12 @@ mod tests {
         assert_eq!(last_arrival_round(&reopened), 1);
         // Each Undo writes the file: the restart's copy finds the file as it opened it.
         let saved = fs::read(run.path().unwrap()).unwrap();
+        run.open_initiative(3);
         run.undo();
+        assert_eq!(
+            run.page.focus, None,
+            "Undo drops the departing row’s focus request"
+        );
         assert!(!run.arrivals_in_run().contains_key(&id));
         fs::write(run.path().unwrap(), saved).unwrap();
         // The same Undo after a restart, and a group added again is a new one.
@@ -11975,7 +12010,7 @@ mod tests {
         assert_eq!(
             (
                 serde_json::to_value(&reopened.ad_hoc).unwrap(),
-                reopened.page.return_focus
+                reopened.page.focus == Some(FocusTarget::Side)
             ),
             (words, false),
             "refused creature keeps form and focus"
@@ -12273,7 +12308,7 @@ mod tests {
         run.member_joins(id, None);
         let total = run.member_totals.get(&id).map(String::as_str);
         assert_eq!(
-            (total, run.page.return_focus),
+            (total, run.page.focus == Some(FocusTarget::Side)),
             (Some("12"), false),
             "refused member keeps total and focus"
         );
@@ -12570,14 +12605,14 @@ mod tests {
             rows(&run).is_empty(),
             "a group for any encounter is found, not listed"
         );
-        run.arrival_offer.pick(group.id);
-        run.arrival_offer.focus.set(None);
-        run.arrival_offer.pick(group.id);
+        run.pick_group(group.id);
+        run.page.focus = None;
+        run.pick_group(group.id);
         let name = group.name.clone();
         assert_eq!(rows(&run), ["From group search 1".to_owned(), name.clone()]);
         assert_eq!(
-            run.arrival_offer.focus.get(),
-            Some(group.id),
+            run.page.focus,
+            Some(FocusTarget::Arrival(ad_hoc::ArrivalFocus::Group(group.id))),
             "a second pick moves the keyboard"
         );
         run.planned = PlannedGroups::new(Arc::new([group.id].into()));
@@ -13274,14 +13309,21 @@ mod tests {
         assert!(!run.tag_fields.contains_key(&key), "the tag is spent");
         run.fight.state.participants[1].npc = false;
         run.roll_npcs(Grouping::Identical);
-        assert_eq!(run.page.focus_field, Some(1), "focus the unrolled player");
+        assert!(
+            run.page
+                .wants_row(&run.state().participants[1].key, RowFocus::SetupTotal),
+            "focus the unrolled player"
+        );
 
         run.page.lookup_open = true;
         let long = "x".repeat(start::TAG_LIMIT + 1);
         run.tag_fields.insert(key.clone(), long.clone());
         run.set_tag(&key);
         assert_eq!(
-            (run.tag_fields.get(&key), run.page.return_focus),
+            (
+                run.tag_fields.get(&key),
+                run.page.focus == Some(FocusTarget::Side)
+            ),
             (Some(&long), false),
             "refused tag keeps words and focus"
         );
@@ -13347,7 +13389,10 @@ mod tests {
             [true; 6],
             "panel poll, pre-save refusal, second refusal, immediate reopen, Undo and Redo"
         );
-        assert!(run.page.return_focus, "return focus after the add");
+        assert!(
+            run.page.focus == Some(FocusTarget::Side),
+            "return focus after the add"
+        );
         assert_eq!(run.fight.state.participants[3].initiative, Some(13));
         assert!(!run.group_totals.contains_key(&id), "used once");
         run.add_group_from_panel(Uuid::new_v4());
@@ -13383,12 +13428,12 @@ mod tests {
         let many = guard_group("Many", MAX_PARTICIPANTS as u64);
         let id = many.id;
         run.set_groups(Arc::new(vec![many]));
-        run.page.return_focus = false;
+        run.page.focus = None;
         run.group_totals.insert(id, "4".into());
         run.add_group_from_panel(id);
         let total = run.group_totals.get(&id).map(String::as_str);
         assert_eq!(
-            (total, run.page.return_focus),
+            (total, run.page.focus == Some(FocusTarget::Side)),
             (Some("4"), false),
             "refused group keeps total and focus"
         );

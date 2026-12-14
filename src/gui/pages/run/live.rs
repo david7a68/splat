@@ -1,7 +1,7 @@
 //! A live roster, its notices and optional Log or Prep beside the selected card.
 //! With Lookup or Notes in the side column, move the controls below the list.
 use super::{Side, dock, footer, header, on_run, panel, roster};
-use crate::encounter_run::{Panel, view};
+use crate::encounter_run::{FocusTarget, Panel, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
@@ -82,6 +82,9 @@ pub(super) fn render(
         .roster_focus
         .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
         .clone();
+    if run.page.focus == Some(FocusTarget::Roster) {
+        window.focus(&roster_focus, cx);
+    }
     let spans = plan.spans(&order);
     let list_height = if plan.overflow {
         plan.room - view::OVERFLOW_LINE
@@ -350,7 +353,7 @@ fn live_notice(
             kit::IconButton::new("run-live-notice-dismiss", icons::CLOSE, "Dismiss").on_click(
                 on_run(cx, |run| {
                     run.notice = None;
-                    run.page.return_focus = run.page.lookup_open;
+                    run.page.return_to_side();
                 }),
             ),
         );

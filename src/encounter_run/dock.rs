@@ -1,6 +1,6 @@
 //! What the run's dock reads (the GPUI dock is `gui::pages::run::dock`): the last roll beside
 //! the dice field, and the words while several rows are targets.
-use super::{Command, Run, rolling::Move};
+use super::{Command, FocusTarget, Run, rolling::Move};
 
 /// Only the most recent standalone roll can be offered again. An actor's
 /// result is never the result of an expression typed by the DM.
@@ -17,14 +17,12 @@ pub(super) enum StandaloneRoll {
 #[derive(Clone, Debug, Default)]
 pub struct EffectField {
     pub words: String,
-    pub focus: bool,
     pub error: Option<String>,
 }
 
 impl EffectField {
     pub fn edit(&mut self, words: &str) {
         self.words = words.to_owned();
-        self.focus = false;
         self.error = None;
     }
 }
@@ -162,18 +160,18 @@ impl Run {
         match Amount::read(&self.dock.amount).and_then(|amount| amount.act(press)) {
             Err(reason) => {
                 self.dock.step(Move::Refuse(reason));
-                self.page.focus_amount = true;
+                self.page.focus = Some(FocusTarget::Amount);
             }
             Ok(_) if self.targets().is_empty() => {
                 self.dock
                     .step(Move::Refuse("Choose a target first.".into()));
-                self.page.focus_amount = true;
+                self.page.focus = Some(FocusTarget::Amount);
             }
             Ok((act, amount)) => {
                 let command = self.amount_command(amount, act);
                 if let Err(reason) = self.apply(command) {
                     self.dock.step(Move::Refuse(reason));
-                    self.page.focus_amount = true;
+                    self.page.focus = Some(FocusTarget::Amount);
                     return;
                 }
                 self.dock.step(Move::Applied);

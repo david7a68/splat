@@ -2,7 +2,7 @@
 //! the table. It joins as a group of one kind does, so its initiative, numbered names, undo and
 //! saved state follow the same rules. A creature made up here lives only in this run.
 use super::view::BlankInitiative;
-use super::{Command, GroupMember, Phase, Run, RunGroup};
+use super::{Command, FocusTarget, GroupMember, Phase, Run, RunGroup};
 use crate::design;
 use crate::design::memo::{Revised, Revision};
 use crate::matching::{LiteralIndex, creature_tier};
@@ -52,9 +52,10 @@ impl RunCreature {
     }
 }
 
-/// One request consumed when the virtual list builds the creature form.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The field to focus when the virtual list builds the form or a group row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArrivalFocus {
+    Group(uuid::Uuid),
     Search,
     Hp,
 }
@@ -75,8 +76,6 @@ pub struct AdHoc {
     /// The words for which the DM chose Show all.
     #[serde(skip)]
     pub show_all: Option<String>,
-    #[serde(skip)]
-    pub focus: std::cell::Cell<Option<ArrivalFocus>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -320,14 +319,6 @@ impl AdHoc {
         self.side.as_deref().unwrap_or(DEFAULT_SIDE)
     }
 
-    /// Change and Clear both replace just the source. Leave the DM's overrides in view.
-    pub fn change_creature(&mut self) {
-        self.picked = None;
-        self.query.clear();
-        self.show_all = None;
-        self.focus.set(Some(ArrivalFocus::Search));
-    }
-
     pub fn has_overrides(&self) -> bool {
         self.side.is_some()
             || [&self.count, &self.hp, &self.ac, &self.total]
@@ -454,20 +445,31 @@ impl Run {
 
     /// The panel for what joins the fight, in place of whatever was open beside the list.
     pub fn show_arrivals(&mut self) {
-        self.page.panel = super::Panel::Groups;
-        self.page.close_lookup = true;
-        self.page.focus_amount = false;
-        self.ad_hoc.focus.set(Some(if self.ad_hoc.picked.is_some() {
+        self.open_arrivals(if self.ad_hoc.picked.is_some() {
             ArrivalFocus::Hp
         } else {
             ArrivalFocus::Search
-        }));
+        });
+    }
+
+    fn open_arrivals(&mut self, focus: ArrivalFocus) {
+        self.page.panel = super::Panel::Groups;
+        self.page.close_lookup = true;
+        self.page.focus = Some(FocusTarget::Arrival(focus));
+    }
+
+    /// Change and Clear both replace just the source. Leave the DM's overrides in view.
+    pub fn change_creature(&mut self) {
+        self.ad_hoc.picked = None;
+        self.ad_hoc.query.clear();
+        self.ad_hoc.show_all = None;
+        self.page.focus = Some(FocusTarget::Arrival(ArrivalFocus::Search));
     }
 
     /// Leave the unfinished form with its fight. The next opening restores it.
     pub fn close_arrivals(&mut self) {
         self.page.panel = super::Panel::Reference;
-        self.page.focus_amount = self.fight.state.phase == super::Phase::Running;
+        self.page.focus = (self.fight.state.phase == Phase::Running).then_some(FocusTarget::Amount);
     }
 
     /// An NPC with no stat block joins as a creature made up at the table: the form, with its
@@ -477,8 +479,7 @@ impl Run {
             query: name.to_owned(),
             ..AdHoc::default()
         };
-        self.show_arrivals();
-        self.ad_hoc.focus.set(Some(ArrivalFocus::Hp));
+        self.open_arrivals(ArrivalFocus::Hp);
     }
 
     /// FJ5 (iter-27-R), for Lookup's `Add to fight`: why `stat_block` cannot join this fight now,
@@ -541,7 +542,7 @@ impl Run {
     #[cfg(test)]
     pub fn made_up_name(&self) -> Option<&str> {
         (self.page.panel == super::Panel::Groups
-            && self.ad_hoc.focus.get() == Some(ArrivalFocus::Hp))
+            && self.page.focus == Some(FocusTarget::Arrival(ArrivalFocus::Hp)))
         .then_some(self.ad_hoc.query.as_str())
     }
 
@@ -638,7 +639,6 @@ impl Run {
         let group = self.ad_hoc.group(checked);
         if self.try_command(Command::AddCreature(group, total)) {
             self.ad_hoc = AdHoc::default();
-            self.page.return_focus = self.page.lookup_open;
         }
     }
 
@@ -728,7 +728,6 @@ impl Run {
         });
         if self.try_command(Command::MemberJoins(group, total, carry.cloned())) {
             self.member_totals.remove(&id);
-            self.page.return_focus = self.page.lookup_open;
         }
     }
 }

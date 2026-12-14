@@ -9,7 +9,7 @@ use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::Time;
 use crate::encounter_run::rolling::{RowAction, RowMenu, ShownRow};
 use crate::encounter_run::view::{self, RowColumns};
-use crate::encounter_run::{Command, Condition, Participant, Phase, Run};
+use crate::encounter_run::{Command, Condition, FocusTarget, Participant, Phase, RowFocus, Run};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -253,6 +253,7 @@ fn half_mark(
         kit::named_target(
             div()
                 .id(ElementId::Name(format!("run-row-{}-half", p.key).into()))
+                .map(kit::row_control)
                 .aria_toggled(half.into())
                 .size(px(24.0))
                 .flex_none()
@@ -1181,6 +1182,7 @@ fn second_line(
         if live && part.act != Act::None {
             let (act, key) = (part.act.clone(), p.key.clone());
             element = element
+                .map(kit::row_control)
                 .min_h(theme::MIN_TARGET)
                 .min_w(theme::MIN_TARGET)
                 .flex()
@@ -1412,7 +1414,7 @@ pub(super) fn row(
 
         let text = run.total_text(index);
         let name = format!("Initiative for {}", p.name);
-        let focus = run.page.focus_field == Some(index);
+        let focus = run.page.wants_row(&p.key, RowFocus::InlineTotal);
         // The field keeps the column's place, so the name after it does not move; it stays
         // inside the column, clear of the side's mark, and is tight, so a whole total shows.
         div()
@@ -1422,10 +1424,6 @@ pub(super) fn row(
             .flex_none()
             .child(
                 div()
-                    // A click back into a rejected total must not select the
-                    // surrounding row and send the keyboard to Amount.
-                    .id("initiative-input")
-                    .on_click(|_, _, cx| cx.stop_propagation())
                     .key_context("RunField")
                     .absolute()
                     .left_0()
@@ -1501,20 +1499,23 @@ pub(super) fn row(
         if live && run.state().phase == Phase::Running && (!selected || run.page.also.is_empty()) {
             let key = p.key.clone();
             // The number's own press: the row under it does not also select, so the keyboard goes to the field, not to Amount.
-            let column = column.cursor_pointer().on_click(cx.listener(
-                move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    let Some(run) = root.app.encounters.run_mut() else {
-                        return;
-                    };
-                    let Some(index) = run.state().participants.iter().position(|p| p.key == key)
-                    else {
-                        return;
-                    };
-                    run.open_initiative(index);
-                    cx.notify();
-                },
-            ));
+            let column = kit::row_control(column)
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        let Some(run) = root.app.encounters.run_mut() else {
+                            return;
+                        };
+                        let Some(index) =
+                            run.state().participants.iter().position(|p| p.key == key)
+                        else {
+                            return;
+                        };
+                        run.open_initiative(index);
+                        cx.notify();
+                    }),
+                );
             kit::named_target(
                 kit::WithTooltip::with_tooltip(column, "Change initiative"),
                 gpui::Role::Button,
@@ -1580,6 +1581,7 @@ pub(super) fn row(
         None if live && selected && !editing => {
             let opener = row_menu_id(&p.key);
             kit::h_flex()
+                .map(kit::row_control)
                 .w(px(scale.name * 0.7 + columns.picture))
                 .h(name_line)
                 .flex_none()
@@ -1833,7 +1835,7 @@ pub(super) fn row(
     if live {
         let key = p.key.clone();
         let row = row.cursor_pointer().on_click(cx.listener(
-            move |root: &mut SplatRoot, event: &ClickEvent, window, cx| {
+            move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
                 let Some(run) = root.app.encounters.run_mut() else {
                     return;
                 };
@@ -1852,10 +1854,7 @@ pub(super) fn row(
                     },
                 );
                 if run.page.panel == crate::encounter_run::Panel::Conditions {
-                    run.page.focus_amount = false;
-                    if let Some(focus) = &root.pages.run.roster_focus {
-                        window.focus(focus, cx);
-                    }
+                    run.page.focus = Some(FocusTarget::Roster);
                 }
                 cx.notify();
             },
@@ -1892,7 +1891,13 @@ fn conflict_link(p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoEleme
             super::review_conflict(root, Some(&key));
             cx.notify();
         }));
-    kit::target(div().flex_none().whitespace_nowrap().child(link), name)
+    kit::target(
+        kit::row_control(div())
+            .flex_none()
+            .whitespace_nowrap()
+            .child(link),
+        name,
+    )
 }
 
 /// The row's menu: the armed action's rolls against it, a reroll with inspiration, or the
@@ -1962,7 +1967,6 @@ fn row_menu(
                 on_run(cx, move |run| {
                     if let Some(index) = shown.resolve(run) {
                         run.select(index);
-                        run.page.focus_amount = false;
                         act(run, index);
                     }
                 })
@@ -1978,15 +1982,15 @@ fn row_menu(
                     |run, index| {
                         run.page.panel = crate::encounter_run::Panel::Record;
                         run.page.close_lookup = true;
-                        run.page.focus_field = Some(index);
+                        run.focus_row(index, RowFocus::CorrectTotal);
                     },
                     cx,
                 )))
                 .item(kit::MenuItem::new("Tag").on_click(for_row(
-                    |run, _| {
+                    |run, index| {
                         run.page.panel = crate::encounter_run::Panel::Record;
                         run.page.close_lookup = true;
-                        run.page.focus_tag = true;
+                        run.focus_row(index, RowFocus::Tag);
                     },
                     cx,
                 )))

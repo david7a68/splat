@@ -5,7 +5,7 @@
 //! party member's attack only targets the row and the DM types what the player says. A save
 //! adds each clicked row as a target and rolls its save, shown where the row's AC is. A roll
 //! changes no participant by itself: it goes to the Log, and Undo keeps it.
-use super::{Command, Phase, Run, fight::InspirationMove};
+use super::{Command, FocusTarget, Phase, Run, fight::InspirationMove};
 use crate::rolls::{
     self, ArmedAction, ArmedView, Ask, Chip, Mode, Outcome, Rolled, SpellOccurrence,
 };
@@ -362,7 +362,7 @@ impl Run {
     pub fn copy_roll(&mut self, total: i64) {
         if self.copyable_roll() == Some(total) {
             self.dock.step(Move::Copy(total));
-            self.page.focus_amount = true;
+            self.page.focus = Some(FocusTarget::Amount);
         }
     }
 
@@ -381,7 +381,7 @@ impl Run {
     pub fn take_hit_offer(&mut self) {
         if let Some(damage) = self.hit_offer().map(|offer| offer.damage) {
             self.dock.step(Move::TakeOffer(damage));
-            self.page.focus_amount = true;
+            self.page.focus = Some(FocusTarget::Amount);
         }
     }
 }
@@ -868,7 +868,7 @@ impl Run {
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
             RowChoice::Defended(damage) => {
                 self.dock.step(Move::Defended(damage));
-                self.page.focus_amount = true;
+                self.page.focus = Some(FocusTarget::Amount);
                 return;
             }
             RowChoice::ConcRoll => {
@@ -1168,7 +1168,7 @@ impl Run {
         self.page.selected = row;
         self.page.also.clear();
         self.page.halved.clear();
-        self.page.focus_amount = true;
+        self.page.focus = Some(FocusTarget::Amount);
     }
 
     /// Roll an attack, or damage alone, against `row`. Its damage goes into Amount for it.
@@ -1321,7 +1321,7 @@ impl Run {
         }
         if Some(self.page.selected) == self.save_caster() {
             self.page.selected = row;
-            self.page.focus_amount = true;
+            self.page.focus = Some(FocusTarget::Amount);
             self.dock.step(Move::FirstTarget);
         } else {
             self.page.also.insert(row);
@@ -1666,7 +1666,7 @@ impl Run {
             self.dock.step(Move::Amount(
                 if lone_half { total / 2 } else { total }.to_string(),
             ));
-            self.page.focus_amount = true;
+            self.page.focus = Some(FocusTarget::Amount);
         }
     }
 

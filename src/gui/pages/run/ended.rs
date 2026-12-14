@@ -220,7 +220,7 @@ fn ended_undo(
         Density::Glance,
         super::on_run_plain(cx, |run| {
             run.undo();
-            run.page.return_focus = run.page.lookup_open;
+            run.page.return_to_side();
         }),
     );
     Some(if key { undo } else { undo.fixed_width() })

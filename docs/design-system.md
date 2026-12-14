@@ -610,6 +610,9 @@ window's state does not go in one.
 - The caret is 2 px wide (`field::CARET_WIDTH`) in the focus colour, in every field the kit draws, so the
   DM finds it on an empty line from a seat. gpui-base draws a 1 px caret that cannot be changed, so the
   kit draws its own over it (`field::caret_mark`); a part that shows a text area adds the mark.
+- A press in a one-line field belongs to that field. It does not select a row around it.
+  Use `kit::row_control` for a control inside a clickable row. Releasing on the rest of
+  the row cancels the press.
 - A one-line field is `CONTROL_HEIGHT` (30 px) high, a button's default height, so a field and the button
   beside it share a top and a bottom. Its words start `S` inside the edge, where a drop-down's do
   (`XS` in a `tight` field: an amount, dice).

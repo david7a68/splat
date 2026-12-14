@@ -1,7 +1,7 @@
 //! The selected participant’s pinned controls and the separate dice bar.
 use super::on_run;
 use crate::encounter_run::dock::{Act, Amount, Press};
-use crate::encounter_run::{Command, Panel, Run};
+use crate::encounter_run::{Command, FocusTarget, Panel, RowFocus, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     Context, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Styled,
@@ -44,7 +44,7 @@ pub(super) fn render(
             .placeholder("Amount")
             .name("Amount")
             .tight()
-            .focus(run.page.focus_amount)
+            .focus(run.page.focus == Some(FocusTarget::Amount))
             .on_change(kit::on_edit(cx, |root, words: &str| {
                 if let Some(run) = root.app.encounters.run_mut() {
                     // The words as typed: `dock::Amount::read` alone judges them.
@@ -172,10 +172,10 @@ pub(super) fn render(
                 .on_click(on_run(cx, |run| {
                     if run.page.panel == Panel::Record {
                         run.page.panel = Panel::Reference;
-                        run.page.focus_amount = true;
+                        run.page.focus = Some(FocusTarget::Amount);
                     } else {
                         run.page.panel = Panel::Record;
-                        run.page.focus_field = Some(run.page.selected);
+                        run.focus_row(run.page.selected, RowFocus::CorrectTotal);
                         run.page.close_lookup = true;
                     }
                 })),
@@ -254,7 +254,7 @@ fn amount_keys(
             .filter(|typed| typed.chars().any(|c| c.is_alphabetic()) && !keys.modifiers.control)
     {
         run.for_note = Some(format!("{}{typed}", run.take_amount()));
-        run.page.return_focus = true;
+        run.page.focus = Some(FocusTarget::Side);
         cx.stop_propagation();
         cx.notify();
     }
@@ -427,7 +427,7 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .get(&key)
         .map(|field| field.words.clone())
         .unwrap_or_default();
-    let focus = run.effect_fields.get(&key).is_some_and(|field| field.focus);
+    let focus = run.page.wants_row(&key, RowFocus::InlineEffect);
     let hint = format!("Effect on {}, such as Bless 10 rounds", p.shown_name());
     let typing = key.clone();
     let entering = key.clone();
@@ -448,7 +448,7 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 if let Some(run) = root.app.encounters.run_mut() {
                     run.effect_fields.remove(&escaping);
                     run.page.effect_open = None;
-                    run.page.focus_amount = true;
+                    run.page.focus = Some(FocusTarget::Amount);
                 }
                 cx.stop_propagation();
                 cx.notify();
