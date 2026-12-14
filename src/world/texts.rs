@@ -90,15 +90,6 @@ impl NoteFile for WorldFile {
         super::edit::split_text(text, &self.name)
     }
 
-    fn join(&self, head: &str, text: &str) -> String {
-        // A byte order mark belongs to the file, but does not end a line.
-        if head == "\u{feff}" {
-            format!("{head}{text}")
-        } else {
-            crate::note_draft::join_lines(head, text)
-        }
-    }
-
     fn note_id(&self, path: &Path, text: &str) -> Option<Uuid> {
         file_id(&super::indexed_path(&self.root, path), text)
     }
@@ -1326,6 +1317,20 @@ mod tests {
             Some("From disk.")
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+
+        let file = WorldFile {
+            root: dir.path().to_owned(),
+            name: "Ash Cove".into(),
+        };
+        for mark in ["", "\u{feff}"] {
+            let prose = "---\nLocation: Coast\n---\nPlan\n";
+            let joined = file.join(mark, prose);
+            assert_eq!(
+                (joined.starts_with(mark), file.split(&joined).unwrap().1),
+                (true, prose),
+                "plain World notes keep fenced prose with or without a byte order mark"
+            );
+        }
 
         // Another kind of note at the same path must never get the draft.
         restored.edited(campaign.id, id, Place::World, "Later.");

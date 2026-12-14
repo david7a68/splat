@@ -1569,6 +1569,8 @@ Show `Copy my draft` before Overwrite and Reload. Copy the whole draft's Markdow
 revision still matches. Leave both versions intact and show **Copied** in the button for two seconds
 for that revision. If the comparison is out of view, keep the warning and choices in the bottom banner.
 Overwrite replaces only the template body. Properties removed outside Splat stay removed on later saves.
+If the first lines of a template or World note would read as properties, Splat puts an empty
+property block before them so they stay in the body.
 For a session note or template, show `Replaced the file with your draft.` and
 `Undo overwrite <name>` in the footer. The offer belongs to that file across visits.
 An edit to the draft or a change to the file ends it. Check the file again on Undo.

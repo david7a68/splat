@@ -118,7 +118,21 @@ pub trait NoteFile: Clone {
     /// of `split`. A head that ends without a line break (a file that ended at its title or its
     /// closing fence) gets one before words, so the head's bytes stay a whole line.
     fn join(&self, head: &str, text: &str) -> String {
-        join_lines(head, text)
+        // A byte order mark alone leaves the first line free for properties.
+        // Keep a fenced first paragraph in the body with an empty YAML mapping.
+        if head.is_empty() || head == "\u{feff}" {
+            if splat_campaign::note::split_note(text).is_some() {
+                return format!("{head}---\n{{}}\n---\n{text}");
+            }
+            return format!("{head}{text}");
+        }
+        if text.is_empty() || head.ends_with('\n') {
+            format!("{head}{text}")
+        } else if head.contains("\r\n") {
+            format!("{head}\r\n{text}")
+        } else {
+            format!("{head}\n{text}")
+        }
     }
     /// The note's identity in `text`, as the folder's reader finds it.
     fn note_id(&self, path: &Path, text: &str) -> Option<Uuid>;
@@ -1113,18 +1127,6 @@ thread_local! {
     pub static FAILING_WRITES: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
     /// How many files `replace_owned_io` and `write_guarded` wrote on this thread (a check counts one write).
     pub static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// `head` then `text`, with a line break between them when the head has none at its end and
-/// there are words (`NoteFile::join`).
-pub fn join_lines(head: &str, text: &str) -> String {
-    if head.is_empty() || text.is_empty() || head.ends_with('\n') {
-        format!("{head}{text}")
-    } else if head.contains("\r\n") {
-        format!("{head}\r\n{text}")
-    } else {
-        format!("{head}\n{text}")
-    }
 }
 
 /// Replace a file that holds no person's words (`file_batch::owned`) with `text`, whole: a

@@ -4586,6 +4586,29 @@ mod tests {
     }
 
     #[test]
+    fn joining_a_note_keeps_fenced_prose_in_the_body() {
+        for ending in ["\n", "\r\n"] {
+            for head in ["", "---\ntags: [coast]\n---\n"] {
+                for words in ["Plan\n", "---\nLocation: Coast\n---\nPlan\n"] {
+                    let head = head.replace('\n', ending);
+                    let words = words.replace('\n', ending);
+                    let joined = SessionNote.join(&head, &words);
+                    let expected = if head.is_empty() && words.starts_with("---") {
+                        "---\n{}\n---\n"
+                    } else {
+                        &head
+                    };
+                    assert_eq!(
+                        SessionNote.split(&joined).unwrap_or(("", &joined)),
+                        (expected, words.as_str()),
+                        "the note keeps its properties and its complete prose"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_draft_stops_at_a_change_made_elsewhere_and_the_dm_chooses() {
         let dir = tempfile::tempdir().unwrap();
         let note = create_note(dir.path(), &new_note(1, "", "Start\n")).unwrap();
@@ -4727,13 +4750,17 @@ mod tests {
         // Overwrite chooses the template body. The file supplies the properties,
         // even when the outside editor removed them all.
         let path = dir.path().join("Journey.md");
-        fs::write(&path, "---\ntags: [coast]\n---\nStart\n").unwrap();
-        let mut template = Draft::without_id(&path).unwrap();
-        let _ = template.body.own(|body| body.replace("Mine\n"));
-        template.edited();
-        fs::write(&path, "From Obsidian\n").unwrap();
-        template.save();
-        template.overwrite();
+        let overwrite = |words: &str| {
+            fs::write(&path, "---\ntags: [coast]\n---\nStart\n").unwrap();
+            let mut template = Draft::without_id(&path).unwrap();
+            let _ = template.body.own(|body| body.replace(words));
+            template.edited();
+            fs::write(&path, "From Obsidian\n").unwrap();
+            template.save();
+            template.overwrite();
+            template
+        };
+        let mut template = overwrite("Mine\n");
         let overwritten = fs::read_to_string(&path).unwrap();
         template.body.own(|body| body.push_str("More\n"));
         template.edited();
@@ -4742,6 +4769,21 @@ mod tests {
             [overwritten, fs::read_to_string(&path).unwrap()],
             ["Mine\n", "Mine\nMore\n"],
             "Overwrite and the next save keep removed template properties out of the file"
+        );
+
+        let prose = "---\nLocation: Coast\n---\nPlan\n";
+        drop(overwrite(prose));
+        let reopened = Draft::without_id(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        let made = create_note(dir.path(), &new_note(2, "", &saved))
+            .and_then(|note| Draft::open(&note.path, note.id));
+        assert_eq!(
+            (
+                reopened.body.as_str(),
+                made.as_ref().map(|draft| draft.body.as_str())
+            ),
+            (prose, Ok(prose)),
+            "fenced prose survives Overwrite, reopening and creating a session"
         );
     }
 

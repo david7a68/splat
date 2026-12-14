@@ -1476,6 +1476,11 @@ pub fn patch_fields(
             appended.push(encoded);
         }
     }
+    // The first fields replace an empty YAML mapping. Appending to it would
+    // leave two mappings in the same property block.
+    if front == "{}" && !appended.is_empty() {
+        remove.insert(0);
+    }
     let mut output = format!("{prefix}{start}");
     for (i, line) in lines.iter().enumerate() {
         if let Some(replacement) = replacements.get(&i) {
