@@ -182,11 +182,13 @@ impl Format {
     }
 }
 
+pub const SHOWN_FORMATS: &str = "Splat shows PNG, JPEG and WebP images.";
+
 /// The words for an image Splat does not show: `subject` (`This`, `“map.png”`) is `format`, or
 /// no image kind Splat knows.
 fn not_shown(subject: &str, format: Option<Format>) -> String {
     format!(
-        "Splat shows PNG, JPEG and WebP images. {subject} is {}, so nothing was added.",
+        "{SHOWN_FORMATS} {subject} is {}, so nothing was added.",
         format.map_or("not one of them", Format::words)
     )
 }

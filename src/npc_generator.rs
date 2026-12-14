@@ -286,15 +286,33 @@ pub fn generate(tables: &Tables, random: &mut Random) -> Result<Generated, Strin
     Ok(npc)
 }
 
-/// The Undo of a card's `Reroll all`: the NPC the card held before it. It belongs to one
+/// The Undo of a card's last reroll: the NPC the card held before it. It belongs to one
 /// holder's card (World's, Lookup's, a session note's `/` menu); the next roll or change of the
 /// card, and the card's close, end it. Only `rerolled` makes one.
-#[derive(Clone, Debug, Default)]
-pub struct RerollUndo(Option<Generated>);
+#[derive(Clone, Debug)]
+pub struct RerollUndo<Card = Generated>(Option<Card>);
 
-impl RerollUndo {
+impl<Card> Default for RerollUndo<Card> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<Card: Clone> RerollUndo<Card> {
+    /// Commit a part roll and its Undo together. A failed roll keeps both as they were.
+    pub fn part(
+        &mut self,
+        card: &mut Card,
+        roll: impl FnOnce(&mut Card) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut next = card.clone();
+        roll(&mut next)?;
+        self.rerolled(std::mem::replace(card, next));
+        Ok(())
+    }
+
     /// `Reroll all` replaced `before`: its Undo brings `before` back.
-    pub fn rerolled(&mut self, before: Generated) {
+    pub fn rerolled(&mut self, before: Card) {
         self.0 = Some(before);
     }
 
@@ -303,13 +321,13 @@ impl RerollUndo {
         self.0 = None;
     }
 
-    /// The card shows `Undo reroll all`.
+    /// The card shows `Undo reroll`.
     pub fn can_undo(&self) -> bool {
         self.0.is_some()
     }
 
-    /// `Undo reroll all`: the NPC from before, once.
-    pub fn take(&mut self) -> Option<Generated> {
+    /// `Undo reroll`: the NPC from before, once.
+    pub fn take(&mut self) -> Option<Card> {
         self.0.take()
     }
 }

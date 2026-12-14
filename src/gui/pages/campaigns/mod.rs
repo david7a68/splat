@@ -16,23 +16,19 @@ fn content_width(page: Pixels) -> Pixels {
 }
 
 /// Keep the two groups in reading and Tab order, including beside an open side panel.
-/// Each needs room for its help before they share a line. Return the width for a shared save row.
-fn form_groups(page: Pixels, first: Div, second: Div) -> (Div, Pixels) {
+/// Each needs room for its help before they share a line.
+fn form_groups(page: Pixels, first: Div, second: Div) -> Div {
     let room = content_width(page);
     if room >= READER_MEASURE * 2.0 + XXL {
         let width = room.min(FORM_WIDTH * 2.0 + XXL);
-        let groups = kit::flex_row()
+        kit::flex_row()
             .w(width)
             .items_start()
             .gap(XXL)
-            .children([first, second].map(|group| group.flex_1().min_w_0()));
-        (groups, width)
+            .children([first, second].map(|group| group.flex_1().min_w_0()))
     } else {
         let width = room.min(FORM_WIDTH);
-        (
-            kit::v_flex().w(width).gap(L).child(first).child(second),
-            width,
-        )
+        kit::v_flex().w(width).gap(L).child(first).child(second)
     }
 }
 

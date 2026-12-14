@@ -8,7 +8,7 @@ use gpui::{
     Window, div,
 };
 use kit::WithTooltip as _;
-use theme::{Density, Type, TypeExt, colors};
+use theme::{Density, Type, colors};
 
 /// A short reminder (or its count) always keeps the whole list, including its owner.
 pub(crate) fn turn_reminder(
@@ -129,10 +129,11 @@ pub(crate) fn render_strip(
                 div()
                     .id("run-strip-next")
                     .min_w_0()
-                    .ty(Type::Small)
-                    .text_color(c.turn.next)
-                    .truncate()
-                    .child(format!("Next: {next}"))
+                    .child(kit::text::one_line(
+                        Type::Small,
+                        c.turn.next,
+                        format!("Next: {next}"),
+                    ))
                     .with_tooltip(next.clone()),
             );
         }
@@ -193,16 +194,8 @@ pub(crate) fn render_strip(
                 kit::status_link("run-strip-sync-error", status)
                     .hint(format!("Open Correct to review the sync error for {name}."))
                     .on_click(cx.listener(|root, _, _, cx| {
-                        if let Some(run) = root.app.encounters.run_mut()
-                            && let Some(index) = run.review_error()
-                        {
-                            let id = super::panel::body_id(run, run.panel, index);
-                            root.pages
-                                .run
-                                .panel_scroll(&id)
-                                .set_offset(Default::default());
-                            root.show_page(Page::Run, cx);
-                        }
+                        super::review_error(root);
+                        root.show_page(Page::Run, cx);
                     })),
             ),
         );

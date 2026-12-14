@@ -221,6 +221,8 @@ impl Kept for DeletedTemplate {
 pub(super) struct DeletedSession {
     pub session: OfSession,
     pub stays: String,
+    /// An unfinished scene belongs with the note, never with the next selection.
+    pub scene: Option<String>,
     pub label: String,
     /// Each file the delete moved to the Trash, row first: the Trash holds the words, so a
     /// crash or a close after the delete loses none of them.

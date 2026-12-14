@@ -62,6 +62,11 @@ pub trait PickerSource<V>: 'static {
 
     fn revision(&self, view: &V) -> Self::Revision;
 
+    /// A kind icon for pickers whose rows act immediately instead of choosing a value.
+    fn row_icon(&self) -> Option<&'static str> {
+        None
+    }
+
     /// The rows that hold `words` (trimmed and in lower case; empty: every row), in the list's
     /// order. Called once for each change of the words or of the revision, never per frame. It
     /// reads an index where the caller has one; a caller with none may make one pass over its
@@ -142,7 +147,7 @@ pub enum Answer {
 }
 
 /// The act of a pick, on the view that owns the data.
-type OnPick<V, K> = Rc<dyn Fn(&mut V, Pick<K>, &mut Window, &mut Context<V>) -> Answer>;
+type OnPick<V, K> = Rc<dyn Fn(&mut V, Pick<K>, &str, &mut Window, &mut Context<V>) -> Answer>;
 
 /// A searchable picker. Make it in the view's render with [`Picker::new`] and draw it as a child.
 #[derive(IntoElement)]
@@ -161,6 +166,7 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
     shortcut: Option<SharedString>,
     one_line: bool,
     width: Option<Pixels>,
+    choices_width: Option<Pixels>,
     blocked: Option<SharedString>,
     on_pick: Option<OnPick<V, S::Key>>,
 }
@@ -189,6 +195,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
             shortcut: None,
             one_line: false,
             width: None,
+            choices_width: None,
             blocked: None,
             on_pick: None,
         }
@@ -254,6 +261,13 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
+    /// Give a lookup with long details a second line and a wider list if
+    /// its column permits. The trigger uses its usual width.
+    pub fn choices_width(mut self, width: Pixels) -> Self {
+        self.choices_width = Some(width);
+        self
+    }
+
     /// Nothing can be picked now: it still opens, by a press or a key, and its layer holds only
     /// `reason` (`menu::blocked_reason`).
     pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
@@ -264,8 +278,16 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     /// What a pick does. The layer has closed when it runs; a refusal opens it again as it was
     /// (`Answer::Refused`).
     pub fn on_pick(
-        mut self,
+        self,
         handler: impl Fn(&mut V, Pick<S::Key>, &mut Window, &mut Context<V>) -> Answer + 'static,
+    ) -> Self {
+        self.on_search_pick(move |view, pick, _, window, cx| handler(view, pick, window, cx))
+    }
+
+    /// Keep the search words for destinations that reveal the matched passage.
+    pub fn on_search_pick(
+        mut self,
+        handler: impl Fn(&mut V, Pick<S::Key>, &str, &mut Window, &mut Context<V>) -> Answer + 'static,
     ) -> Self {
         self.on_pick = Some(Rc::new(handler));
         self
@@ -597,6 +619,12 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             });
             return column;
         }
+        let stacked = self.choices_width.is_some();
+        let width = self.choices_width.map_or(MIN_WIDTH, |width| {
+            super::layer::trigger_of(&self.id, window, cx).map_or(width, |(_, room)| {
+                width.min((room.size.width - S * 2.).max(px(0.)))
+            })
+        });
         let part = Part {
             id: self.id.clone(),
             source: self.source,
@@ -612,7 +640,12 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
                 None => None,
             },
             on_pick: self.on_pick,
-            row_height: self.density.control(),
+            stacked,
+            row_height: if stacked {
+                Density::Glance.row()
+            } else {
+                self.density.control()
+            },
             popup: true,
         };
         let first = part.state.update(cx, |state, cx| {
@@ -640,7 +673,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             });
         let keys = part.clone();
         let field = field.list_keys(move |event, window, cx| keys.key(event, true, window, cx));
-        let mut content = v_flex().min_w(MIN_WIDTH).child(div().py(XS).child(field));
+        let mut content = v_flex().min_w(width).child(div().py(XS).child(field));
         if let Some(why) = part.state.read(cx).refused.clone() {
             content = content.child(super::menu::blocked_reason(why));
         }
@@ -681,6 +714,7 @@ struct Part<V: 'static, S: PickerSource<V>> {
     start: Option<Active<S::Key>>,
     on_pick: Option<OnPick<V, S::Key>>,
     row_height: Pixels,
+    stacked: bool,
     /// The list is in the picker's own layer, which a pick closes (`Hosted`: the host's).
     popup: bool,
 }
@@ -696,6 +730,7 @@ impl<V: 'static, S: PickerSource<V>> Clone for Part<V, S> {
             start: self.start.clone(),
             on_pick: self.on_pick.clone(),
             row_height: self.row_height,
+            stacked: self.stacked,
             popup: self.popup,
         }
     }
@@ -777,8 +812,11 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         }
         self.state.update(cx, |state, _| state.refused = None);
         let on_pick = self.on_pick.clone();
+        let words = self.state.read(cx).words.clone();
         let answer = self.view.update(cx, |view, cx| {
-            let answer = on_pick.map_or(Answer::Took, |on_pick| on_pick(view, pick, window, cx));
+            let answer = on_pick.map_or(Answer::Took, |on_pick| {
+                on_pick(view, pick, &words, window, cx)
+            });
             cx.notify();
             answer
         });
@@ -852,7 +890,14 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                         let PickerRow { key, words, detail } = found.next()?;
                         let checked = chosen.as_ref() == Some(&key);
                         let id = format!("row:{key:?}");
-                        (id, Active::Row(key), words, detail, checked, None)
+                        (
+                            id,
+                            Active::Row(key),
+                            words,
+                            detail,
+                            checked,
+                            self.source.row_icon(),
+                        )
                     }
                 };
                 let drawn = Drawn { choice, version };
@@ -881,6 +926,23 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
             None => words.to_string(),
         };
         let mark = icon.or(checked.then_some(icons::OK));
+        let mut title = super::text::one_line(Type::Body, c.text, words);
+        let layout = if self.stacked {
+            v_flex()
+        } else {
+            // Keep some room for the detail even after a long name.
+            if detail.is_some() {
+                title = title.flex_shrink_0().max_w(gpui::relative(0.7));
+            }
+            flex_row().items_baseline().gap(XS)
+        };
+        let detail = detail.zip(shown).map(|(detail, shown)| {
+            match detail {
+                Detail::Words(_) => super::text::one_line(Type::Small, c.muted, shown),
+                Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown),
+            }
+            .min_w_0()
+        });
         let press = self.clone();
         let item = Row::new(child(&self.id, &id), name.clone())
             .listed(super::list::Listed::made())
@@ -893,29 +955,7 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                     .flex_none()
                     .children(mark.map(|mark| super::icon(mark, Type::Body, c.text))),
             )
-            .child(
-                flex_row()
-                    .items_baseline()
-                    .gap(XS)
-                    .flex_1()
-                    .min_w_0()
-                    // The words stay whole before the detail does; a long name keeps room
-                    // for the start of its detail.
-                    .child(match detail {
-                        Some(_) => super::text::one_line(Type::Body, c.text, words)
-                            .flex_shrink_0()
-                            .max_w(gpui::relative(0.7)),
-                        None => super::text::one_line(Type::Body, c.text, words),
-                    })
-                    .children(detail.map(|detail| {
-                        let shown = shown.clone().unwrap_or_default();
-                        match detail {
-                            Detail::Words(_) => super::text::one_line(Type::Small, c.muted, shown),
-                            Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown),
-                        }
-                        .min_w_0()
-                    })),
-            );
+            .child(layout.flex_1().min_w_0().child(title).children(detail));
         // Tests: the chosen row says so by its name, as a drop-down's checked item does.
         let item = if checked {
             target(item, format!("{name} (checked)"))
@@ -968,8 +1008,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     create: create.is_some(),
                 },
                 start: None,
-                on_pick: Some(Rc::new(on_pick)),
+                on_pick: Some(Rc::new(move |view, pick, _, window, cx| {
+                    on_pick(view, pick, window, cx)
+                })),
                 row_height: Density::Read.control(),
+                stacked: false,
                 popup: false,
             },
             name: name.into(),

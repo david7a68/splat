@@ -87,6 +87,7 @@ pub struct EntryRow {
     pub id: Uuid,
     pub name: String,
     pub subtitle: String,
+    pub path: String,
     /// `needed by Ember Cultist`, when another choice needs it.
     pub needed: Option<String>,
     pub checked: bool,
@@ -100,6 +101,7 @@ pub struct PackageView {
     pub name: String,
     pub count: usize,
     pub all: bool,
+    pub required: usize,
     pub chosen: bool,
 }
 
@@ -399,7 +401,20 @@ impl CampaignContent {
     pub fn issues(&mut self, active: &Campaign) -> Option<Issues> {
         let snapshot = self.snapshot.as_mut()?;
         snapshot.issue_lines(active.id);
-        let errors: Vec<String> = snapshot.issues.clone().unwrap_or_default();
+        // A repair replaces the catalogue message for its own file only.
+        let errors: Vec<String> = snapshot
+            .issues
+            .iter()
+            .flatten()
+            .filter(|error| {
+                !self.repairs.iter().any(|repair| {
+                    error
+                        .strip_prefix(&repair.path)
+                        .is_some_and(|rest| rest.starts_with(": "))
+                })
+            })
+            .cloned()
+            .collect();
         let catalogue = &snapshot.catalogue;
         let document = &snapshot.document;
         let closure = &snapshot.closure.1;
@@ -425,8 +440,7 @@ impl CampaignContent {
         if errors.is_empty() && flags.is_empty() {
             return None;
         }
-        let shown = self.repairs.is_empty()
-            && !missing_package(catalogue, document)
+        let shown = !missing_package(catalogue, document)
             && removal_of(&self.results, active.id).is_none_or(|removed| removed.users.none());
         let mut heading = crate::content_actions::content_issue_count(errors.len() + flags.len());
         if !affected.is_empty() {
@@ -516,8 +530,8 @@ impl CampaignContent {
                 let required = counts.map_or(0, |counts| counts.required);
                 let all =
                     existing.is_some_and(|i| document.selections[i].selection == Selection::All);
-                let indeterminate = !all && ticked > 0 && (ticked < total || existing.is_none());
-                let checked = all || (ticked > 0 && !indeterminate);
+                let indeterminate = !all && ticked > 0;
+                let checked = all;
                 let mark = catalogue.manifest_problems.get(&module.id).map(|problem| {
                     let folder = campaigns
                         .modules()
@@ -550,11 +564,7 @@ impl CampaignContent {
                     checked,
                     indeterminate,
                     selected: !self.dependencies && self.module == Some(module.id),
-                    detail: if total == 0 && all {
-                        "Future additions included".to_owned()
-                    } else {
-                        package_count(ticked, total, indeterminate)
-                    },
+                    detail: package_count(ticked, required, total, all),
                     mark,
                     note,
                     note_short,
@@ -706,6 +716,7 @@ impl CampaignContent {
             name: module.name.clone(),
             count: counts.total,
             all,
+            required: counts.required,
             chosen: selection_index.is_some(),
         };
         self.module = Some(module.id);
@@ -775,6 +786,7 @@ impl CampaignContent {
             id,
             name: entry.name.clone(),
             subtitle: snapshot.subtitles.get(&id).cloned().unwrap_or_default(),
+            path: entry.path.clone(),
             needed: required.map(|reasons| needed_by(reasons.iter().cloned())),
             checked: closure.direct.contains(&id) || required.is_some(),
             locked: required.map(|reasons| {
@@ -1046,10 +1058,12 @@ impl CampaignContent {
             })
             .clone();
         let count = rows.chosen.len();
-        let refusal = if self.selections_changed() {
-            Some("Save or discard your selection changes first.")
+        let refusal = if self.reconcile.pending.is_some() {
+            Some("Checking the campaign package…")
         } else if rows.available == 0 {
-            Some("No changes are available to apply.")
+            Some("Use Open campaign entries to review these notes in the Library.")
+        } else if self.selections_changed() {
+            Some("Save or discard your selection changes first.")
         } else if count == 0 {
             Some("Tick a change to apply it.")
         } else {
@@ -1080,9 +1094,7 @@ impl CampaignContent {
     /// `Apply N changes`: carries out the ticked changes, then checks again. It does nothing while
     /// its refusal stands or a check runs.
     pub fn apply_changes(&mut self, ctx: &StateContext, campaigns: &Campaigns, active: &Campaign) {
-        if !matches!(self.review(), Some(Review::List { refusal: None, .. }))
-            || self.reconcile.pending.is_some()
-        {
+        if !matches!(self.review(), Some(Review::List { refusal: None, .. })) {
             return;
         }
         // The same set the label counts, as the proposals the DM reviewed: Apply runs each only

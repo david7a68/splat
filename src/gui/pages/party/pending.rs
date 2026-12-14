@@ -77,7 +77,7 @@ pub(super) fn pane(
                 row = row.child(kit::Message::new(kit::Tone::Warning,
                     format!("Discard the unsent sheet changes for {}? You cannot undo this. Check the sheet for changes already sent.",sheet.name))
                     .actions_under()
-                    .action(kit::Button::secondary(id("keep"), "Keep changes")
+                    .action(kit::Button::secondary(id("keep"), "Keep the changes")
                         .on_click(kit::clicked(cx, |root| root.pages.party.review = Review::Open)))
                     .destructive(kit::Button::destructive(id("confirm"), "Discard changes")
                         .on_click(kit::clicked(cx, move |root| {
@@ -107,7 +107,6 @@ pub(super) fn pane(
                     kit::Button::quiet("party-review-back", "Party")
                         .name("Back to the party")
                         .icon(super::icons::HISTORY_BACK)
-                        .line_start()
                         .on_click(kit::clicked(cx, |root| {
                             root.pages.party.review = Review::Closed
                         })),

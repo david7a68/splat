@@ -22,7 +22,15 @@ impl Settings {
 
     /// A failed Connect's cause, beside Connect.
     pub fn connect_failure(&self) -> Option<&str> {
-        self.error.as_deref().filter(|_| self.connect_failed)
+        self.error
+            .as_deref()
+            .filter(|_| matches!(self.failed_request, Request::Connect { .. }))
+    }
+
+    pub fn removal_failure(&self) -> Option<&str> {
+        self.error
+            .as_deref()
+            .filter(|_| self.account() == Account::RemovalFailed)
     }
 
     /// The keyring's warning, while it stands.
@@ -61,11 +69,13 @@ impl Settings {
         self.sign_in_again = false;
         self.focus_cookie = false;
         self.error = None;
-        self.connect_failed = false;
+        self.failed_request = Request::Idle;
     }
 
     pub fn retry_removal(&mut self, ctx: &StateContext) {
-        if self.account() == Account::RemovalWarning
+        if self.account() == Account::RemovalFailed && self.can_forget() {
+            self.disconnect(ctx);
+        } else if self.account() == Account::RemovalWarning
             && let Some(session) = &self.session
         {
             self.send(
@@ -109,6 +119,11 @@ impl Settings {
             .trim()
             .is_empty()
             .then_some("Paste your sign-in cookie first.")
+    }
+
+    /// The account form keeps the primary action once a cookie is ready.
+    pub fn connect_ready(&self) -> bool {
+        self.sign_in_open() && !self.connecting() && self.connect_reason().is_none()
     }
 
     /// `Connect` with the pasted cookie.

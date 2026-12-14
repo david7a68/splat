@@ -196,20 +196,65 @@ pub fn in_play(rules: &Rules, note: Uuid) -> bool {
         || rules.problems.iter().any(|(owner, _)| *owner == Some(note))
 }
 
+/// What one Delete will take. The command checks these exact entries again on disk.
+pub struct Deletion {
+    pub label: String,
+    pub detail: String,
+    drawn: Entry,
+    entries: Vec<Entry>,
+}
+
+impl Trackers {
+    /// Work this out for the open menu only, once per ledger revision.
+    pub fn deletion(&self, drawn: &Entry) -> Deletion {
+        let entries = with_dependents(&self.ledger, drawn);
+        let press: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.same_press(drawn))
+            .cloned()
+            .collect();
+        let detail = removed_words(&self.rules, &self.ledger, &press);
+        let related = entries.len() - press.len();
+        let detail = if related == 0 {
+            detail
+        } else {
+            format!(
+                "{detail} and {}",
+                design::count(related, "related entry", "related entries")
+            )
+        };
+        let label = if entries.len() == 1 {
+            "Delete tracker change".to_owned()
+        } else {
+            format!("Delete {} tracker changes", entries.len())
+        };
+        Deletion {
+            label,
+            detail,
+            entries,
+            drawn: drawn.clone(),
+        }
+    }
+}
+
 /// The entries that `Delete` takes for the entry the DM clicked, as the file holds them now,
 /// with each one's place for its Undo, and the result's words.
 fn removal(
     rules: &Rules,
     today: &Today,
     ledger: &Ledger,
-    drawn: &Entry,
+    shown: &Deletion,
 ) -> Result<(Placed, String, String), super::Refused> {
+    let drawn = &shown.drawn;
     use super::{Part, Refused};
     let at = ledger
         .position_as_read(drawn, Part::Entry)?
         .ok_or(Refused::Gone(Part::Entry))?;
     let found = &ledger.changes[at];
     let target = with_dependents(ledger, found);
+    if target != shown.entries {
+        return Err(Refused::LedgerChanged);
+    }
     let next = ledger.apply(&Op::Remove(target.clone()))?;
     // A later change can cross a mark only because of this entry's value.
     if let Some(name) = orphaned(rules, today, ledger, &next) {
@@ -301,7 +346,8 @@ fn ended_notices(rules: &Rules, today: &Today, ledger: &Ledger, next: &Ledger) -
 impl Trackers {
     /// `Delete` on a row of a member's history in the reader of `note`: the entry it was drawn
     /// from, exactly as read. It replaces the Undo of the last `Delete`.
-    pub fn remove(&mut self, note: Uuid, drawn: &Entry) {
+    pub fn remove_shown(&mut self, note: Uuid, shown: &Deletion) {
+        let drawn = &shown.drawn;
         let today = self.today.clone();
         let mut made = None;
         // What the act was, for its refusal: the entry by its row's label, from `Trackers.md`.
@@ -314,7 +360,7 @@ impl Trackers {
             from: super::named(ledger::FILE),
         };
         let done = self.commit(failed, |rules, ledger| {
-            let (placed, words, name) = removal(rules, &today, ledger, drawn)?;
+            let (placed, words, name) = removal(rules, &today, ledger, shown)?;
             let op = Op::Remove(placed.iter().map(|(_, entry)| entry.clone()).collect());
             made = Some((placed, words, name));
             Ok(op)

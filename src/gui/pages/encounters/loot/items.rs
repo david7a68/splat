@@ -59,9 +59,11 @@ fn linked_reward(
         && let Some(index) = kit::markdown::link_index_of(cx)
         && let to @ Destination::Object { .. } = index.note_link(target, None)
     {
-        let source = item.map(|item| item.source.clone());
+        let source = item
+            .filter(|item| item.source != splat_content_ui::library::BUILTIN_NAME)
+            .map(|item| item.source.clone());
         row = row.child(
-            div().flex_1().min_w_0().child(
+            div().min_w_0().child(
                 kit::Link::object(id.clone(), label.clone(), Some(to.clone()))
                     .name(format!("Open {label} in Lookup"))
                     .wrap()
@@ -188,7 +190,7 @@ impl List {
                 }
                 if let Some(n) = state.quantity.filter(|&n| n > 1) {
                     if matches!(Loot::parse(&line), Loot::Roll { .. }) {
-                        state.reason = Some("Set Qty to 1 before adding a roll.".to_owned());
+                        state.reason = Some("Set quantity to 1 before adding a roll.".to_owned());
                         return;
                     }
                     line = loot_editor::with_quantity(n, &line);
@@ -260,7 +262,7 @@ impl List {
         state: &LootState,
         catalog: Option<&Catalogue>,
         cx: &mut Context<SplatRoot>,
-    ) -> Div {
+    ) -> (Div, Option<Div>) {
         let browse = state.mode == Mode::Items;
         let (rows, total) = catalog.map_or_else(Default::default, |c| self.suggestions(state, c));
         let first = rows.first().filter(|_| browse).map(|row| row.line.clone());
@@ -268,6 +270,8 @@ impl List {
         let list = self.clone();
         let field = kit::TextField::new(self.id("add"), state.add.clone())
             .name(format!("Add loot to {name}"))
+            .search()
+            .clearable(self.id("clear-description"), "Clear item")
             .placeholder("Find an item or type your own…")
             .on_change(kit::on_edit(cx, move |root, words: &str| {
                 let s = list.state(root);
@@ -292,29 +296,29 @@ impl List {
             ));
         let lines: Vec<_> = rows.iter().map(|row| row.line.clone()).collect();
         let list = self.clone();
-        let field = div()
-            .flex_1()
-            .min_w_0()
-            .capture_key_down(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.modifiers.modified() || lines.is_empty() {
-                    return;
-                }
-                let state = list.state(root);
-                let at = state
-                    .highlight
-                    .as_ref()
-                    .and_then(|line| lines.iter().position(|l| l == line))
-                    .or(browse.then_some(0));
-                let next = match event.keystroke.key.as_str() {
-                    "down" => Some(at.map_or(0, |i| (i + 1).min(lines.len() - 1))),
-                    "up" => at.and_then(|i| i.checked_sub(1)),
-                    _ => return,
-                };
-                state.highlight = next.map(|i| lines[i].clone());
-                cx.stop_propagation();
-                cx.notify();
-            }))
-            .child(field);
+        let field = field.list_keys(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
+            if event.keystroke.modifiers.modified() || lines.is_empty() {
+                return;
+            }
+            let state = list.state(root);
+            let at = state
+                .highlight
+                .as_ref()
+                .and_then(|line| lines.iter().position(|l| l == line))
+                .or(browse.then_some(0));
+            let next = match event.keystroke.key.as_str() {
+                "down" => Some(at.map_or(0, |i| (i + 1).min(lines.len() - 1))),
+                "up" => at.and_then(|i| i.checked_sub(1)),
+                // Release the explicit choice before the search field clears its words.
+                "escape" if state.highlight.is_some() => None,
+                _ => return,
+            };
+            state.highlight = next.map(|i| lines[i].clone());
+            state.reveal_item.set(true);
+            cx.stop_propagation();
+            cx.notify();
+        }));
+        let field = div().flex_1().min_w_0().child(field);
         let mut block = kit::v_flex().gap(XS);
         let mut input = kit::h_flex().gap(S).child(field);
         if browse && let Some(catalog) = catalog {
@@ -325,7 +329,7 @@ impl List {
             let list = self.clone();
             let mut actions = kit::wrapping_row()
                 .gap(S)
-                .child(kit::secondary_text("Qty"))
+                .child(kit::secondary_text("Quantity"))
                 .child(
                     kit::Stepper::new(
                         self.id("quantity"),
@@ -349,7 +353,7 @@ impl List {
                         )
                         .on_click(kit::clicked(cx, self.submit(None, false))),
                 );
-            if state.item_pending() {
+            if state.quantity.is_some() && state.add.is_empty() {
                 actions = actions.child(
                     kit::Button::quiet(self.id("clear-item"), "Clear")
                         .name("Clear item")
@@ -379,6 +383,10 @@ impl List {
                 block = block.child(
                     kit::h_flex()
                         .gap(S)
+                        .children(
+                            (selected && state.reveal_item.take())
+                                .then(|| kit::reveal::reveal(kit::reveal::Align::Least)),
+                        )
                         .child(
                             kit::v_flex()
                                 .min_w_0()
@@ -406,24 +414,29 @@ impl List {
                         .grows()
                         .listed(kit::Listed::by_hand())
                         .selected(selected)
+                        .children(
+                            (selected && state.reveal_item.take())
+                                .then(|| kit::reveal::reveal(kit::reveal::Align::Least)),
+                        )
                         .child(kit::body_text(row.title).truncate())
                         .child(kit::secondary_text(row.detail).truncate())
                         .on_click(kit::clicked(cx, self.submit(Some(row.line), false))),
                 );
             }
         }
-        if browse {
-            block = block.child(self.pages(
+        let pager = (browse && total > self.page).then(|| {
+            self.pages(
                 "items",
                 page_start(state.item_page, total, self.page),
                 total,
                 |s, p| {
                     s.item_page = p;
-                    s.highlight = None
+                    s.highlight = None;
+                    s.reveal_item.set(true);
                 },
                 cx,
-            ));
-        }
-        block
+            )
+        });
+        (block, pager)
     }
 }

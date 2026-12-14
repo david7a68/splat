@@ -55,6 +55,7 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     )
     .start_at(open)
     .rows(index, commands)
+    .row_menus(|_| true)
 }
 
 /// The list, or `No events match` when the filters hide every event.
@@ -158,31 +159,14 @@ pub(crate) fn render(
         root,
         cx.processor(move |root, range: std::ops::Range<usize>, _window, cx| {
             let view = root.app.timeline_page.view(&root.app.timeline);
-            let first = root
-                .pages
-                .timeline
-                .list
-                .scroll()
-                .top(Some(view.rows.len()))
-                .map_or(range.start, |(row, within)| row + usize::from(within > 0.));
             range
                 .filter_map(|row| {
                     let index = *view.rows.get(row)?;
                     let event = root.app.timeline.events().get(index)?;
-                    let prior = (row > first).then(|| view.rows[row - 1]);
                     let session = event
                         .own_session()
-                        .filter(|&id| {
-                            prior.is_none_or(|at| {
-                                root.app.timeline.events()[at].own_session() != Some(id)
-                            })
-                        })
                         .and_then(|id| super::pickers::session_words(root, id));
-                    let new_day = prior.is_none_or(|at| view.days[at] != view.days[index]);
                     let session = if let Some(later) = event.sessions().nth(1).flatten() {
-                        let first = event
-                            .own_session()
-                            .and_then(|id| super::pickers::session_words(root, id));
                         let last = root
                             .app
                             .timeline_page
@@ -192,7 +176,10 @@ pub(crate) fn render(
                         let next = super::pickers::session_words(root, last);
                         Some(format!(
                             "Started in {} · Continued in {}",
-                            first.as_deref().map(short_session).unwrap_or("No session"),
+                            session
+                                .as_deref()
+                                .map(short_session)
+                                .unwrap_or("No session"),
                             next.as_deref()
                                 .map(short_session)
                                 .unwrap_or("a missing session")
@@ -206,7 +193,6 @@ pub(crate) fn render(
                         session.as_deref(),
                         view.flagged.get(&event.id).copied(),
                         root.app.timeline_page.road(&event.id),
-                        new_day,
                     );
                     let selected =
                         root.app.timeline_page.selected.as_deref() == Some(event.id.as_str());
@@ -218,9 +204,8 @@ pub(crate) fn render(
                         clock.as_ref().and_then(|shape| shape.starts()[index]),
                         words,
                         (selected, unsaved),
-                        (width >= px(600.))
-                            .then(|| event.notes.lines().next().unwrap_or_default().to_owned()),
-                        super::copied(root, &event.id),
+                        (width >= px(600.)).then(|| preview(&event.notes)),
+                        !selected && super::copied(root, &event.id),
                         (&row_keys, row),
                         cx,
                     ))
@@ -229,6 +214,23 @@ pub(crate) fn render(
         }),
         cx,
     )
+}
+
+/// Read the first line as the note reader would, without a heading or list marker.
+fn preview(notes: &str) -> String {
+    let line = notes.lines().next().unwrap_or_default().trim();
+    let line = line
+        .split_once(' ')
+        .and_then(|(marker, words)| {
+            (matches!(marker, "-" | "*" | "+")
+                || (marker.len() <= 6 && marker.bytes().all(|byte| byte == b'#'))
+                || marker.strip_suffix(['.', ')']).is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+                }))
+            .then_some(words.trim_start())
+        })
+        .unwrap_or(line);
+    crate::sessions::plain_links(line)
 }
 
 /// The id of the event on row `row` of the list.
@@ -330,11 +332,15 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let shown = event.clone();
     let move_one = |up: bool| {
         let id = id.to_owned();
-        let blocked = if up {
-            index == 0
+        let adjacent = if up {
+            index.checked_sub(1)
         } else {
-            index + 1 >= root.app.timeline.events().len()
+            Some(index + 1)
         };
+        let blocked = kit::key_list::move_blocked(
+            up,
+            adjacent.is_none_or(|at| at >= root.app.timeline.events().len()),
+        );
         kit::RowCommand::keyed(
             if up {
                 kit::RowAction::Earlier
@@ -346,6 +352,20 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
                 use crate::timeline::{Place, page::DetailAct};
                 let book = &root.app.timeline;
                 let Some(at) = book.position(&id) else { return };
+                let visible = root.app.timeline_page.view(book);
+                if at != index || visible.rows.binary_search(&at).is_err() {
+                    return;
+                }
+                if adjacent.is_some_and(|to| visible.rows.binary_search(&to).is_err()) {
+                    root.pages.timeline.hidden_move = Some(super::HiddenMove {
+                        id: id.clone(),
+                        revision: book.revision(),
+                        filters: root.app.timeline_page.list_filters().clone(),
+                    });
+                    cx.notify();
+                    return;
+                }
+                root.pages.timeline.hidden_move = None;
                 let place = if up && at == 1 {
                     Place::Start
                 } else {
@@ -362,7 +382,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
                 super::detail::apply(root, &id, DetailAct::Place(place), cx);
             },
         )
-        .blocked(blocked.then_some("This event is already at the end in that direction."))
+        .blocked(blocked)
     };
     vec![
         kit::RowCommand::keyed(
@@ -481,10 +501,11 @@ fn row_element(
                 .child(kit::secondary_text(flag.clone())),
         );
     }
-    let mut text = kit::v_flex().flex_1().min_w_0().child(first);
     if copied {
-        text = text.child(kit::secondary_text(super::copy_done(kind)));
-    } else if !words.detail.is_empty() {
+        first = first.child(kit::secondary_text(super::copy_done(kind)).flex_none());
+    }
+    let mut text = kit::v_flex().flex_1().min_w_0().child(first);
+    if !words.detail.is_empty() {
         if words.open && !words.summary.is_empty() {
             // The open fight's result is a link back to its run; the words around it stay.
             let (before, _) = words.detail.split_once(&words.summary).unwrap_or(("", ""));

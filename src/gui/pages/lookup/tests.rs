@@ -27,7 +27,7 @@ fn search_open_and_back() {
         );
     };
     use gpui::NavigationDirection::{Back, Forward};
-    assert!(!shell.read_app(|app| app.lookup.can_go_back()));
+    assert!(!shell.read_app(|app| app.lookup.can_step(crate::history::Step::Back)));
     mouse(&mut shell, Back);
     assert_eq!(shell.page(), page, "Back stops in an empty Lookup");
     let outside = shell.expect_unclipped("id:nav-settings").center();
@@ -68,7 +68,7 @@ fn search_open_and_back() {
     assert!(shell.read_app(|app| app.lookup.results_shown()));
     shell.expect_no_target(
         "id:lookup-new-0",
-        "creation is only for an empty search result",
+        "creation stays folded while reading a match",
     );
     let (at, title) = shell.read_app(|app| {
         app.lookup
@@ -120,11 +120,10 @@ fn search_open_and_back() {
         })
     };
     let before = viewport(&mut shell);
-    shell.click_at(entry.center());
     shell.press("ctrl-f");
     assert!(
         shell.read(|root| root.pages.lookup.jump.find.is_open()),
-        "Ctrl+F in the entry opens its find bar"
+        "Enter gives Ctrl+F to the entry without a click"
     );
     shell.expect_unclipped("Find");
     assert_eq!(
@@ -190,14 +189,23 @@ fn search_open_and_back() {
     shell.click("id:lookup-result-0");
     assert_eq!(shell.read(entry_name), first);
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
-    // The press left the field: Ctrl+K puts the keyboard back in it and keeps Lookup open.
-    let in_field =
+    // An explicit activation keeps history and Find in the resulting reader.
+    let in_lookup =
         |shell: &mut Shell| shell.update(|root, window, cx| super::has_keyboard(root, window, cx));
-    assert!(!in_field(&mut shell));
+    assert!(in_lookup(&mut shell));
+    shell.press("alt-left");
+    assert_eq!(shell.page(), page, "Back belongs to the clicked reader");
+    shell.press("alt-right");
+    assert_eq!(shell.read(entry_name), first);
+    shell.press("ctrl-f");
+    shell.expect_unclipped("Find");
+    shell.press("escape");
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    assert!(!in_lookup(&mut shell));
     shell.press("ctrl-k");
     assert!(shell.lookup_open(), "Ctrl+K keeps Lookup open");
     assert!(
-        in_field(&mut shell),
+        in_lookup(&mut shell),
         "Ctrl+K puts the keyboard in the field"
     );
     // The results again: the press chose row 0 for the key list too, so Enter reads it, not
@@ -320,23 +328,37 @@ fn search_open_and_back() {
     shell.click("id:lookup-recent-0");
     assert_eq!(shell.read(entry_name), Some(recent[0].title.clone()));
     shell.capture("run-lookup__01a-before-mouse-back__1200x800");
-    let lookup_hint = |shell: &mut Shell| {
+    let lookup_hint = |shell: &mut Shell, expected: &str| {
         let back = shell.expect_unclipped("id:lookup-back");
-        shell
-            .texts()
-            .into_iter()
-            .any(|(words, at)| words == "Alt+Left" && back.contains(&at.center()))
+        shell.expect_unclipped("Close Lookup");
+        shell.update(|_, window, cx| {
+            window.dispatch_event(pointer::hover(back.center()), cx);
+        });
+        shell.wait(std::time::Duration::from_secs(1));
+        let shown = shell.shows_text(expected);
+        shell.update(|_, window, cx| {
+            window.dispatch_event(
+                pointer::hover(gpui::point(gpui::px(1.0), gpui::px(1.0))),
+                cx,
+            );
+        });
+        shown
     };
     shell.click(crate::lookup::SEARCH_NAME);
     assert!(
-        lookup_hint(&mut shell),
+        lookup_hint(&mut shell, "Back in Lookup (Alt+Left)"),
         "Lookup shows the key while it owns Back"
     );
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    assert!(!lookup_hint(&mut shell), "the window now owns Back");
+    assert!(
+        lookup_hint(&mut shell, "Back in Lookup"),
+        "the window now owns Back"
+    );
     mouse(&mut shell, Back);
     assert_eq!(shell.page(), page, "mouse Back belongs to Lookup");
     shell.capture("run-lookup__01b-mouse-back__1200x800");
+    shell.expect_unclipped("Forward in Lookup");
+    shell.expect_unclipped("Close Lookup");
     assert_eq!(
         shell.read(entry_name),
         Some(recent[1].title.clone()),
@@ -351,9 +373,8 @@ fn search_open_and_back() {
         "Forward returns to the recent entry"
     );
     // Back to an empty reader for Generate NPC.
-    shell.click(crate::lookup::SEARCH_NAME);
-    shell.type_text("goblin");
-    shell.click_through(&["Clear", "Generate NPC"]);
+    assert_eq!(shell.lookup_query(), "");
+    shell.click_through(&["Clear entry", "Generate NPC"]);
     let npc = shell.read_app(|app| app.lookup.generated_name().map(str::to_owned));
     // Reroll want rolls the want again; the name and the other parts stay (#1104).
     let held = |shell: &mut Shell| {
@@ -384,6 +405,14 @@ fn search_open_and_back() {
     );
     // Reroll all on Lookup's card, and its Undo: the NPC from before comes back.
     let undo = crate::gui::kit::npc_card::UNDO_REROLL;
+    shell.click("Reroll look");
+    assert_ne!(held(&mut shell).attributes[0], "Brass spectacles");
+    shell.click(undo);
+    assert_eq!(
+        held(&mut shell),
+        after,
+        "a single reroll restores the custom look"
+    );
     let discard = shell.expect_unclipped("id:lookup-discard-npc").center();
     shell.click("Reroll all");
     assert_eq!(
@@ -531,8 +560,7 @@ fn search_open_and_back() {
     shell.click("Try again");
     shell.expect_index();
     assert!(shell.read_app(|app| app.lookup.error().is_none()));
-    // A Discard's Undo ends at Lookup's one transition (`Lookup::transition`): another view
-    // (Trackers) ...
+    // Visiting Trackers keeps the Discard's Undo.
     let discard = |shell: &mut Shell| {
         shell.update_app(|app| app.lookup.show_card());
         shell.click("id:lookup-discard-npc");
@@ -548,8 +576,8 @@ fn search_open_and_back() {
     let undo_discard = discard(&mut shell);
     shell.update_app(|app| app.lookup.toggle_trackers());
     shell.update_app(|app| app.lookup.toggle_trackers());
-    shell.expect_no_target(&undo_discard, "another view ends the Discard's Undo");
-    // ... and another campaign: the NPC never comes back into a campaign it was not let go in.
+    shell.expect_unclipped(&undo_discard);
+    // Another campaign ends it, so it cannot restore the NPC there.
     shell.update_app(|app| app.lookup.generate());
     let undo_discard = discard(&mut shell);
     let (home, other) = shell.read_app(|app| {
@@ -802,18 +830,40 @@ fn lookup_reader_layout() {
                 )
             });
             let chosen = ids[1];
-            shell.update_and_notify(|root| {
-                assert!(root.app.lookup.open_destination(
-                    &crate::lookup::card::Destination::Several {
-                        ids,
-                        words: "Dragon".into(),
-                    }
-                ));
-            });
+            let source = ids[0];
+            let several = crate::lookup::card::Destination::Several {
+                ids,
+                words: "Dragon".into(),
+            };
+            shell.update_and_notify(|root| root.app.lookup.open_id(source));
+            let choose = |shell: &mut Shell| {
+                shell.update_and_notify(|root| assert!(root.app.lookup.open_destination(&several)));
+                shell.expect_unclipped("Cancel");
+            };
+            for action in ["Cancel", "Back in Lookup", "escape"] {
+                choose(shell);
+                if action == "escape" {
+                    shell.press(action);
+                } else {
+                    shell.click(action);
+                }
+                assert!(shell.lookup_open());
+                assert!(shell.read_app(|app| app.lookup.reader.link_choices().is_empty()));
+                assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(source));
+            }
+            choose(shell);
             shell.click(&label);
+            assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(chosen));
+            shell.click("Back in Lookup");
+            assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(source));
+            shell.click("Forward in Lookup");
             assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(chosen));
         },
         |shell| {
+            shell.expect_unclipped("Back in Lookup");
+            shell.expect_unclipped("Close Lookup");
+            shell.expect_unclipped("Open in Library");
+            shell.expect_unclipped("Clear entry");
             shell.update(|root, _, _| {
                 let id = root.app.lookup.current_id().unwrap();
                 root.pages.lookup.jump.scroll(id).bounds().size
@@ -836,8 +886,30 @@ fn lookup_card_layout() {
         "lookup-card",
         Seed::Campaign,
         |shell| {
+            shell.show_page(crate::Page::Sessions);
             shell.press("ctrl-k");
             shell.expect_index();
+            let close = shell.expect_unclipped("Close Lookup");
+            let entries = shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                index
+                    .search("dragon")
+                    .into_iter()
+                    .filter(|&at| index.items[at].entry.kind == "creature")
+                    .take(3)
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(entries.len(), 3);
+            for at in entries {
+                shell.update_app(|app| app.lookup.open_position(at));
+            }
+            shell.click("Back in Lookup");
+            shell.expect_unclipped("Back in Lookup");
+            shell.expect_unclipped("Forward in Lookup");
+            shell.expect_unclipped("Open in Library");
+            shell.expect_unclipped("Keep Lookup open");
+            assert_eq!(shell.expect_unclipped("Close Lookup"), close);
+            shell.click("Clear entry");
             shell.click("Generate NPC");
             shell.update_and_notify(|root| {
                 root.app.lookup.set_generated_name(&"Quillback ".repeat(14))
@@ -858,8 +930,31 @@ fn lookup_card_layout() {
 #[test]
 fn nothing_found_offers_new_entries() {
     let mut shell = Shell::new("lookup-new", Seed::Campaign);
+    std::fs::write(
+        shell.campaign().path.join("Quay.md"),
+        "# Quay\n\nVisit Qorvax Pier.\n",
+    )
+    .unwrap();
+    shell.reload_index(None);
     shell.press("ctrl-k");
     shell.expect_index();
+    shell.type_text("Qorvax Pier");
+    assert_eq!(shell.read_app(|app| app.lookup.match_count()), 1);
+    assert!(!shell.shows_text("Show 1 result"));
+    shell.click("Show the results");
+    shell.expect_unclipped("id:lookup-result-0");
+    shell.click("Create a new note");
+    shell.expect_unclipped("New NPC “Qorvax Pier”");
+    shell.click("New location “Qorvax Pier”");
+    assert!(
+        shell
+            .campaign()
+            .path
+            .join("Locations/Qorvax Pier.md")
+            .exists()
+    );
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.press("ctrl-a");
     shell.type_text("Zzyzx Qwerty");
     assert_eq!(shell.read_app(|app| app.lookup.match_count()), 0);
     assert!(shell.has_target("New NPC “Zzyzx Qwerty”"));
@@ -1073,7 +1168,7 @@ fn npc_in_lookup() {
         "Change Place",
         "Guard",
         "Watch House",
-        "Source and identifiers",
+        "File and source",
     ] {
         shell.expect_bounds(name, &format!("{name} shows"));
     }
@@ -1105,7 +1200,7 @@ fn npc_in_lookup() {
     // The stat block link opens the Guard, a creature, with its stat block, and adds nothing.
     shell.click("Guard");
     assert_eq!(shell.read(entry_name).as_deref(), Some("Guard"));
-    shell.expect_bounds("Source and identifiers", "the Guard reads as an entry");
+    shell.expect_bounds("File and source", "the Guard reads as an entry");
     shell.capture("npc-in-lookup__02-npc-stat-block-link__1200x800");
     shell.click_through(&["id:lookup-back", "Watch House"]);
     assert_eq!(shell.read(entry_name).as_deref(), Some("Watch House"));
@@ -1255,7 +1350,16 @@ fn npc_joins_from_world() {
             "the chosen stat block keeps its source"
         );
     });
-    shell.type_in("Initiative", "17");
+    shell.type_in("Initiative", "x");
+    let fault = "Initiative must be a whole number.";
+    assert!(
+        shell.shows_text(fault),
+        "show the correction as soon as the field is invalid"
+    );
+    shell.press("enter");
+    shell.expect_unclipped("Initiative");
+    shell.replace_in("Initiative", "17");
+    assert!(!shell.shows_text(fault));
     let file = shell.campaign().path.join(path);
     let outside = "An outside change.\n";
     std::fs::write(&file, outside).unwrap();

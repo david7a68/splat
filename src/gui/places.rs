@@ -2,7 +2,7 @@
 //! buttons, on every page. The app's key table binds the two keys (`gui::keys`): while the
 //! keyboard is inside Lookup, to Lookup's own Back and Forward (its deeper context), and the side
 //! buttons over it are its own; everywhere else they step the window.
-use crate::gui::{SplatRoot, icons, kit};
+use crate::gui::{SplatRoot, kit};
 use crate::history::Step;
 use crate::places::Place;
 use gpui::prelude::*;
@@ -84,11 +84,10 @@ pub(crate) fn history(
     kit::h_flex()
         .flex_none()
         .children([Step::Back, Step::Forward].map(|step| {
-            let (id, menu, icon, name, key, empty) = match step {
+            let (id, menu, name, key, empty) = match step {
                 Step::Back => (
                     "nav-back",
                     "nav-back-menu",
-                    icons::HISTORY_BACK,
                     "Go back",
                     "Alt+Left",
                     "Back · No earlier visit.",
@@ -96,7 +95,6 @@ pub(crate) fn history(
                 Step::Forward => (
                     "nav-forward",
                     "nav-forward-menu",
-                    icons::phosphor::ARROW_RIGHT,
                     "Go forward",
                     "Alt+Right",
                     "Forward · No later visit.",
@@ -125,7 +123,7 @@ pub(crate) fn history(
                     navigate(root, step, choice.as_ref(), window, cx);
                 })
             };
-            let button = kit::IconButton::new(id, icon, name)
+            let button = kit::IconButton::history(id, step, name)
                 .hint(hint)
                 .blocked((!available).then_some(empty))
                 .on_click(go(None));
@@ -152,7 +150,8 @@ pub(crate) fn history(
                         }
                     });
             }
-            let mut layer = kit::LayerMenu::new(menu.into());
+            let mut layer =
+                kit::LayerMenu::new(menu.into()).height_limit(window.viewport_size().height / 2.);
             let visits: Vec<_> = root.places.visits(step, &mut root.app).collect();
             let labels: Vec<_> = visits
                 .iter()

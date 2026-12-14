@@ -403,20 +403,40 @@ fn live_plan(
     };
     let initiative_right = 58.0;
     let gap = 6.0;
-    let picture = if wide { 24.0 } else { 14.0 };
+    let picture = if wide { 24.0 } else { 17.0 };
     let name_left = initiative_right + gap + scale.name * 0.7 + picture + view::PICTURE_GAP;
     let ac_width = if wide { 54.0 } else { 38.0 };
     let temp_width = if wide { 52.0 } else { 36.0 };
     let hp_width = if wide {
         164.0
-    } else if width < 530.0 {
+    } else if width < 610.0 {
         108.0
     } else {
         130.0
     };
     let free = width - name_left - ac_width - temp_width - hp_width;
     let name_width = if beside {
-        (free * 0.55).min(f32::from(NAME_LIMIT)).min(free - 148.0)
+        // Keep a condition, its duration and the remaining count visible.
+        // Only an actual name or tag can borrow the last 20 px of that room.
+        let need = order
+            .iter()
+            .map(|&index| {
+                let name = run.state.participants[index].shown_name();
+                f32::from(measure::width_at(
+                    window,
+                    Type::Name,
+                    Some(px(scale.name)),
+                    &name,
+                ))
+                .ceil()
+                    + 8.0
+            })
+            .fold(0.0, f32::max);
+        (free * 0.55)
+            .min(free - 148.0)
+            .max(need)
+            .min(f32::from(NAME_LIMIT))
+            .min(free - 128.0)
     } else {
         free
     };
@@ -461,11 +481,18 @@ fn live_plan(
                 window,
                 beside && height >= 52.0,
             );
+            // On a crowded narrow roster keep the second line only on rows
+            // that use it. Shrinking names would make the copies harder to tell apart.
+            let compact = !beside
+                && floor * count > available
+                && line.parts.is_empty()
+                && row_result(run, index).is_none();
+            let height = if compact { 28.0 } else { height };
             RowPlan {
                 line,
                 beside,
                 height,
-                line_y: if beside {
+                line_y: if beside || compact {
                     height / 2.0
                 } else {
                     (height - 24.0) / 2.0
@@ -877,11 +904,7 @@ fn line_width(window: &Window, parts: &[Part], ty: Type, size: Pixels) -> f32 {
 /// The decision and total appear while a save awaits its damage roll. The full
 /// damage or defence result takes their place once it is known.
 fn row_result(run: &Run, index: usize) -> Option<String> {
-    if run
-        .live_initiative
-        .as_ref()
-        .is_some_and(|(row, text)| *row == index && Run::invalid_total(text))
-    {
+    if run.live_initiative == Some(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
     if run.row_chance(index).is_some() {
@@ -988,6 +1011,15 @@ fn fit_line(
     } else {
         (role, size)
     };
+    if p.present
+        && !fits(&parts, ty, at)
+        && let Some((icon, _, _)) = hp_word(p.hp(), p.max_hp)
+        && let Some(health) = parts.first_mut()
+        && health.words.starts_with(icon)
+    {
+        health.words = icon.to_owned();
+        health.mark = true;
+    }
     if !p.present && !fits(&parts, ty, at) {
         // Keep Absent first and offer all effects through their count.
         let folded = self::parts(run, index, columns.inline_state, 0, Bonuses::None, None);
@@ -1037,7 +1069,11 @@ fn fit_line(
                     .find(|part| {
                         matches!(part.act, Act::Conflict | Act::ConcSave(_) | Act::Initiative)
                     })
-                    .or_else(|| parts.iter().find(|part| part.mark))
+                    .or_else(|| {
+                        parts
+                            .iter()
+                            .find(|part| part.mark && part.words.contains(' '))
+                    })
                 {
                     parts = vec![choice.clone()];
                 } else if let Some(counter) = parts
@@ -1058,10 +1094,15 @@ fn fit_line(
                         parts = vec![parts[counter].clone()];
                     }
                 } else {
-                    let mut more = parts[0].clone();
+                    let mut more = parts
+                        .last()
+                        .expect("an overflowing line has a part")
+                        .clone();
                     more.words = format!("{} more", condition_order(run, index).len().max(1));
                     more.act = Act::Conditions;
-                    parts = vec![more];
+                    more.mark = false;
+                    parts.retain(|part| part.mark);
+                    parts.push(more);
                 }
             }
         }
@@ -1357,26 +1398,17 @@ pub(super) fn row(
         TurnMark::None => None,
     };
     let initiative_width = px(columns.initiative_right - 6.0) - theme::XS;
-    let editing = run
-        .live_initiative
-        .as_ref()
-        .filter(|(row, _)| live && *row == index);
+    let editing = live && run.live_initiative == Some(index);
     // The initiative, with the turn mark under it (beside it in narrow columns), or a field
     // while the DM changes it.
-    let initiative: AnyElement = if let Some((_, text)) = editing {
-        let text = text.clone();
+    let initiative: AnyElement = if editing {
+        let text = run.total_text(index);
         let name = format!("Initiative for {}", p.name);
         let focus = run.focus_field == Some(index);
-        // Escape, a click away, or Enter with no number leaves the total as it was.
-        let close = move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-            if let Some(run) = root.app.encounters.run_mut()
-                && run
-                    .live_initiative
-                    .as_ref()
-                    .is_some_and(|(row, _)| *row == index)
-            {
-                run.live_initiative = None;
-                run.focus_field = None;
+        // A rejected total stays editable across a focus change. Escape cancels it.
+        let close = move |root: &mut SplatRoot, cancel: bool, cx: &mut Context<SplatRoot>| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.leave_total(index, cancel);
             }
             cx.notify();
         };
@@ -1389,6 +1421,10 @@ pub(super) fn row(
             .flex_none()
             .child(
                 div()
+                    // A click back into a rejected total must not select the
+                    // surrounding row and send the keyboard to Amount.
+                    .id("initiative-input")
+                    .on_click(|_, _, cx| cx.stop_propagation())
                     .key_context("RunField")
                     .absolute()
                     .left_0()
@@ -1404,30 +1440,21 @@ pub(super) fn row(
                         .focus_selected(focus)
                         .on_change(kit::on_edit(cx, move |root, words: &str| {
                             if let Some(run) = root.app.encounters.run_mut()
-                                && let Some((row, text)) = &mut run.live_initiative
-                                && *row == index
+                                && run.live_initiative == Some(index)
                             {
-                                *text = words.to_owned();
+                                run.edit_total(index, words);
                             }
                         }))
                         .on_enter(super::plain(cx, move |root, _, cx| {
                             if let Some(run) = root.app.encounters.run_mut()
-                                && let Some((row, text)) = &run.live_initiative
-                                && *row == index
-                                && !Run::invalid_total(text)
+                                && run.live_initiative == Some(index)
                             {
-                                let total = crate::design::parse_signed(text);
-                                if let Some(total) = total
-                                    && run.state.participants[index].initiative != Some(total)
-                                {
-                                    run.run_command(Command::Initiative(index, Some(total)));
-                                }
-                                run.live_initiative = None;
+                                run.submit_total(index);
                             }
                             cx.notify();
                         }))
-                        .on_escape(super::plain(cx, move |root, _, cx| close(root, cx)))
-                        .on_blur(super::plain(cx, move |root, _, cx| close(root, cx))),
+                        .on_escape(super::plain(cx, move |root, _, cx| close(root, true, cx)))
+                        .on_blur(super::plain(cx, move |root, _, cx| close(root, false, cx))),
                     ),
             )
             .into_any_element()
@@ -1560,6 +1587,27 @@ pub(super) fn row(
             .justify_center()
             .child(mark)
             .into_any_element(),
+        None if live && selected && !editing => {
+            let opener = row_menu_id(&p.key);
+            kit::h_flex()
+                .w(px(scale.name * 0.7 + columns.picture))
+                .h(name_line)
+                .flex_none()
+                .justify_center()
+                .child(
+                    kit::IconButton::new(
+                        ElementId::Name(format!("run-row-more-{}", p.key).into()),
+                        icons::EXPAND,
+                        format!("More actions for {shown}"),
+                    )
+                    .hint("More actions (Shift+F10)")
+                    .on_click(move |_, window, cx| {
+                        kit::menu::open_popup(opener.clone(), window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .into_any_element()
+        }
         None => kit::flex_row()
             .flex_none()
             .child(kit::target(
@@ -1650,7 +1698,9 @@ pub(super) fn row(
             .child(second_line(p, &layout.line, scale, live, cx))
     });
     // A result shares the column or line under the name. Keep its full words on hover.
-    let detail = run.row_badge_detail(index);
+    let detail = run
+        .row_badge_detail(index)
+        .filter(|_| !editing || !Run::invalid_total(&run.total_text(index)));
     let badge = row_result(run, index).map(|badge| {
         let stack = layout.line.badge_below && has_line;
         let after = if stack || !has_line {
@@ -1794,14 +1844,9 @@ pub(super) fn row(
                 let Some(index) = run.state.participants.iter().position(|p| p.key == key) else {
                     return;
                 };
-                // A click away from a row's initiative field closes it, as Escape does (a
-                // click on a row takes no focus, so the field would not lose it).
-                if run
-                    .live_initiative
-                    .as_ref()
-                    .is_some_and(|(row, _)| *row != index)
-                {
-                    run.live_initiative = None;
+                // A click on a row may leave focus in the field.
+                if let Some(other) = run.live_initiative.filter(|row| *row != index) {
+                    run.leave_total(other, false);
                 }
                 let modifiers = event.modifiers();
                 run.row_click(
@@ -1887,8 +1932,19 @@ fn row_menu(
     let key = p.key.as_str();
     // Each choice is known by the row's key and its words; the kit closes the menu as it acts.
     let choice = |at: String, words: String, choice: RowChoice, cx: &mut Context<SplatRoot>| {
+        let spoken = matches!(
+            choice,
+            RowChoice::Spend(_) | RowChoice::Recharge(_) | RowChoice::Refill(_)
+        )
+        .then(|| format!("{} · {words}", p.shown_name()));
         let act = on_run(cx, move |run| run.row_choice(index, choice.clone()));
-        kit::MenuItem::keyed(at, words).on_click(move |event, window, cx| act(event, window, cx))
+        let item = kit::MenuItem::keyed(at, words);
+        let item = if let Some(name) = spoken {
+            item.accessible_name(name)
+        } else {
+            item
+        };
+        item.on_click(move |event, window, cx| act(event, window, cx))
     };
     let mut menu = kit::LayerMenu::new(id.clone());
     if let Some(asking) = asking {
@@ -1940,9 +1996,10 @@ fn row_menu(
             .item(
                 kit::MenuItem::new("Conditions")
                     .heading_before(p.shown_name())
+                    .key("C")
                     .on_click(for_row(|run, _| run.open_conditions_tab(), cx)),
             )
-            .item(kit::MenuItem::new("Correct…").on_click(for_row(
+            .item(kit::MenuItem::new("Correct").on_click(for_row(
                 |run, index| {
                     run.panel = crate::encounter_run::Panel::Record;
                     run.close_lookup = true;
@@ -1950,7 +2007,7 @@ fn row_menu(
                 },
                 cx,
             )))
-            .item(kit::MenuItem::new("Tag…").on_click(for_row(
+            .item(kit::MenuItem::new("Tag").on_click(for_row(
                 |run, _| {
                     run.panel = crate::encounter_run::Panel::Record;
                     run.close_lookup = true;

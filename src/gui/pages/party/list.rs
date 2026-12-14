@@ -3,7 +3,9 @@
 //! Perception and Insight, spell DC), AC and HP with its bar.
 use crate::gui::kit::RowIds as _;
 use crate::gui::kit::{self, Row};
-use crate::gui::theme::{FOCUS_WIDTH, M, MIN_TARGET, S, SCROLL_BAR_WIDTH, Type, XS, colors};
+use crate::gui::theme::{
+    Density, FOCUS_WIDTH, M, MIN_TARGET, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
+};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
@@ -40,14 +42,21 @@ pub(super) fn list(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let wide = width >= COMPARE_FROM;
+    // Handmade rows have a menu after the last stat. Headers and linked rows
+    // leave that same space in a mixed party, so all numbers share one axis.
+    let menu_width = if root.app.party.by_hand.members().is_empty() {
+        px(0.)
+    } else {
+        Density::Read.control()
+    };
+    let wide = width - menu_width >= COMPARE_FROM;
     // Match the Session bar's spelling and case, including `Ins`.
     let label = |words: &'static str| kit::secondary_text(words);
     // Match the key list's focus frame, scroll lane and row padding.
     let mut header = kit::h_flex()
         .h(MIN_TARGET)
         .pl(S + FOCUS_WIDTH)
-        .pr(S + FOCUS_WIDTH + SCROLL_BAR_WIDTH)
+        .pr(S + FOCUS_WIDTH + SCROLL_BAR_WIDTH + menu_width)
         .child(div().flex_1().child(label("Name")))
         .child(kit::target(
             kit::h_flex()
@@ -88,10 +97,17 @@ pub(super) fn list(
     }
     let party = &root.app.party;
     let reader = &party.reader;
+    let linked_count = reader.members.len();
     // One member is open: a member made by hand, else a linked member's sheet.
     let hand_selected = party.by_hand.selected;
     let unsaved = party.by_hand.unsaved();
-    let selected = party.selected_sheet().filter(|_| !reader.inventory.open());
+    let selected = party
+        .selected_sheet()
+        .filter(|_| !root.app.inventory_selected());
+    let sources = party
+        .tonight
+        .as_ref()
+        .is_some_and(|carry| !carry.values.is_empty());
     let mut rows = Vec::new();
     let connected = root.app.settings.campaign_session().1.is_some();
     for member in &reader.members {
@@ -105,7 +121,9 @@ pub(super) fn list(
                 .unwrap_or_default();
             kit::Status::new(icons::ERROR, format!("{word}{age}"), c.result.error)
         };
-        let attention = if reader.errors.contains_key(&member.id) {
+        let mut attention = if reader.errors.contains_key(&member.id)
+            || sync.is_some_and(|s| s.read_failed())
+        {
             Some(stale("Read failed"))
         } else if sync.is_some_and(|sync| sync.enabled && sync.error.is_some()) {
             Some(stale(
@@ -140,6 +158,21 @@ pub(super) fn list(
             }
         };
         let from_fights = record.and_then(|record| party.tonight_values(record));
+        // A full sheet can predate the two HP values in the sync comparison.
+        // Keep the fight or rest source when it supplies the roster instead.
+        let hp_conflict = record.is_some() && sync.is_some_and(|s| s.hp_conflict());
+        let sheet_hp = if hp_conflict {
+            "the last full sheet"
+        } else {
+            "D&D Beyond"
+        };
+        if hp_conflict
+            && !sources
+            && from_fights.is_none()
+            && let Some(status) = &mut attention
+        {
+            status.word = format!("{} · HP from {sheet_hp}", status.word).into();
+        }
         let level = record.map(|r| r.character.level).or(member.level);
         let classes = record.map_or_else(String::new, |r| {
             r.character
@@ -161,6 +194,17 @@ pub(super) fn list(
                 splat_party_page::classes_and_level(&classes, level)
             },
             compare: splat_party_page::compare_values(record),
+            source: sources.then(|| {
+                record.map_or_else(
+                    || "HP unavailable".to_owned(),
+                    |record| {
+                        let source = party
+                            .hp_source(record.definition.splat_id, record.stat("max_hp"))
+                            .unwrap_or(sheet_hp);
+                        format!("HP from {source}")
+                    },
+                )
+            }),
             hp: from_fights
                 .map(|(hp, _)| hp)
                 .or_else(|| record.map(|r| r.initial.hp)),
@@ -185,6 +229,12 @@ pub(super) fn list(
             name: facts.name.clone(),
             portrait: member.portrait.clone(),
             summary: splat_party_page::classes_and_level(&facts.class, facts.level),
+            source: sources.then(|| {
+                let source = party
+                    .hp_source(member.id, facts.max_hp)
+                    .unwrap_or("the character note");
+                format!("HP from {source}")
+            }),
             compare: [
                 known(facts.perception),
                 known(facts.insight),
@@ -205,7 +255,7 @@ pub(super) fn list(
     }
     let shared = connected && reader.local_scope().is_some();
     let count = rows.len() + usize::from(shared);
-    let inventory = reader.inventory.open();
+    let inventory = root.pages.party.inventory_visible;
     let summary = reader.inventory.count().map_or_else(
         || "D&D Beyond".to_owned(),
         |n| {
@@ -262,10 +312,11 @@ pub(super) fn list(
         },
     )
     .start_at(open)
-    .rows(move |_| index.clone(), commands);
+    .rows(move |_| index.clone(), commands)
+    .row_menus(|id| uuid::Uuid::parse_str(id).is_ok());
     // History and a jump from another page open a sheet without clicking its row.
     // Set its keyboard position by id before the first arrow, just as a row press does.
-    if root.pages.party.sheet_open
+    if root.app.party_sheet_open
         && keys.active(root).is_none()
         && let Some(at) = opened_row
     {
@@ -283,11 +334,7 @@ pub(super) fn list(
                         let keys = row_keys.clone();
                         return Some(
                             Row::new("party-shared", "Party inventory")
-                                .height(if wide {
-                                    MEMBER_ROW
-                                } else {
-                                    MEMBER_ROW + px(16.0)
-                                })
+                                .height(row_height(wide, sources))
                                 .listed(keys.listed())
                                 .selected(inventory)
                                 .on_click(cx.listener(move |root, _, window, cx| {
@@ -308,7 +355,13 @@ pub(super) fn list(
                         );
                     }
                     let data = rows.get(at)?.clone();
-                    Some(row(data, wide, (&row_keys, at), cx))
+                    let linked = at < linked_count;
+                    let row = row(data, wide, (&row_keys, at), cx);
+                    Some(if linked && menu_width > px(0.) {
+                        div().pr(menu_width).child(row).into_any_element()
+                    } else {
+                        row
+                    })
                 })
                 .collect::<Vec<_>>()
         }),
@@ -340,7 +393,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     vec![
         kit::RowCommand::keyed(
             kit::RowAction::Delete,
-            "Delete",
+            "Delete character",
             move |root: &mut SplatRoot, _, cx| {
                 root.app.party.by_hand.delete(id);
                 cx.notify();
@@ -361,6 +414,7 @@ struct RowData {
     summary: String,
     /// Passive Perception, passive Insight and spell DC (`COMPARE`).
     compare: [String; 3],
+    source: Option<String>,
     hp: Option<i64>,
     max_hp: Option<i64>,
     ac: Option<i64>,
@@ -373,6 +427,16 @@ struct RowData {
     selected: bool,
     /// Its form has values that are not saved (`ByHand::unsaved`).
     unsaved: bool,
+}
+
+fn row_height(wide: bool, sources: bool) -> Pixels {
+    MEMBER_ROW
+        + if wide { px(0.0) } else { px(16.0) }
+        + if sources {
+            Type::Small.line_px()
+        } else {
+            px(0.0)
+        }
 }
 
 /// One member's row, with its rule under it.
@@ -389,6 +453,7 @@ fn row(
         portrait,
         summary,
         compare,
+        source,
         hp,
         max_hp,
         ac,
@@ -421,7 +486,7 @@ fn row(
     } else {
         String::new()
     };
-    let name = format!(
+    let mut name = format!(
         "{member_name}{}{}{} · {summary} · HP {}{temporary} · AC {} · {compared_whole}{}",
         if guest { " · Guest" } else { "" },
         if manual { " · Made by hand" } else { "" },
@@ -436,6 +501,9 @@ fn row(
             .map(|condition| format!(" · {condition}"))
             .collect::<String>(),
     );
+    if let Some(words) = &source {
+        name.push_str(&format!(" · {words}"));
+    }
     // The detail's words on one line at their own width; each status keeps its words whole.
     let status = |status: kit::Status| kit::status(&status).flex_none().into_any_element();
     let mut detail = kit::h_flex()
@@ -497,7 +565,17 @@ fn row(
             compare
                 .into_iter()
                 .take(if wide { 3 } else { 1 })
-                .map(|value| stat(kit::text(Type::Numeral, c.muted, value))),
+                .map(|value| {
+                    stat(kit::text(
+                        Type::Numeral,
+                        c.muted,
+                        if value == "?" {
+                            "—".to_owned()
+                        } else {
+                            value
+                        },
+                    ))
+                }),
         );
     // The detail line runs under all numbers, so a long detail ("Bloodied · Poisoned") is whole.
     let detail_name = format!("{member_name} detail");
@@ -528,11 +606,7 @@ fn row(
         .child(kit::hp::bar(hp, max_hp, temp, px(86.0)));
     let element = ElementId::Name(SharedString::from(format!("party-member-{id}")));
     let row = Row::new(element, name)
-        .height(if wide {
-            MEMBER_ROW
-        } else {
-            MEMBER_ROW + px(16.0)
-        })
+        .height(row_height(wide, source.is_some()))
         .listed(keys.listed())
         .selected(selected)
         .on_click({
@@ -563,6 +637,7 @@ fn row(
                         .child(stats),
                 )
                 .child(detail)
+                .children(source.map(|words| kit::text::one_line(Type::Small, c.muted, words)))
                 .when(!wide && has_words, |column| {
                     column.child(extra.overflow_hidden())
                 }),

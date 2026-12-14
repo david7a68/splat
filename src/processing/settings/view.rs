@@ -2,9 +2,9 @@
 //! (`src/gui/pages/settings/recording.rs`).
 pub use super::super::Setting;
 use super::{
-    Config, Directory, FormWrite, KeyService, KeySlot, KeyState, LLM_CHOICES, OPENAI_COMPATIBLE,
-    OTHER_SERVICE, Preset, ProcessingKey, ProcessingSettings, Provider, SPEECH_CHOICES,
-    SettingsFault, key_service_name, key_task,
+    Config, Directory, FormWrite, KeyService, KeySlot, KeyState, KeyTarget, LLM_CHOICES,
+    OPENAI_COMPATIBLE, OTHER_SERVICE, Preset, ProcessingKey, ProcessingSettings, Provider,
+    SPEECH_CHOICES, ServiceChoice, SettingsFault, key_service_name, key_task,
 };
 use crate::credentials;
 use crate::design::outcome::{Fault as _, plain::PlainLine};
@@ -296,23 +296,48 @@ impl ProcessingSettings {
 
     /// The DM chose a service: its address and model fill in.
     pub fn choose_service(&mut self, slot: KeySlot, chosen: &str) {
-        if chosen == self.selected_service(slot) {
+        let current = self.selected_service(slot);
+        if chosen == current {
             return;
         }
-        let (_, provider, url, model) = presets(slot)
+        let (provider, address) = self.draft.service(slot);
+        let model = match slot {
+            KeySlot::Speech => &self.draft.speech_model,
+            KeySlot::Llm => &self.draft.llm_model,
+        };
+        self.choices
+            .retain(|choice| choice.slot != slot || choice.preset != current);
+        self.choices.push(ServiceChoice {
+            slot,
+            preset: current,
+            provider,
+            url: address.to_owned(),
+            model: model.clone(),
+        });
+        let (provider, url, model) = if let Some(at) = self
+            .choices
             .iter()
-            .find(|(name, ..)| *name == chosen)
-            .copied()
-            .unwrap_or((OTHER_SERVICE, OPENAI_COMPATIBLE, "", ""));
+            .position(|choice| choice.slot == slot && choice.preset == chosen)
+        {
+            let choice = self.choices.swap_remove(at);
+            (choice.provider, choice.url, choice.model)
+        } else {
+            let (_, provider, url, model) = presets(slot)
+                .iter()
+                .find(|(name, ..)| *name == chosen)
+                .copied()
+                .unwrap_or((OTHER_SERVICE, OPENAI_COMPATIBLE, "", ""));
+            (provider, url.to_owned(), model.to_owned())
+        };
         self.edit(|draft| match slot {
             KeySlot::Speech => {
-                draft.speech_url = url.to_owned();
-                draft.speech_model = model.to_owned();
+                draft.speech_url = url;
+                draft.speech_model = model;
             }
             KeySlot::Llm => {
                 draft.provider = provider;
-                draft.llm_url = url.to_owned();
-                draft.llm_model = model.to_owned();
+                draft.llm_url = url;
+                draft.llm_model = model;
             }
         });
     }
@@ -543,6 +568,8 @@ impl ProcessingSettings {
             return;
         };
         self.saved = config.clone();
+        self.choices.clear();
+        self.focus_key = None;
         self.draft = config;
         self.just_saved = true;
         self.discards.owner_changed(&RecordingForm);
@@ -573,6 +600,7 @@ impl ProcessingSettings {
     /// Discard only the form edits. Neither temporary nor saved keys belong to Undo.
     pub fn discard_settings(&mut self) {
         let draft = std::mem::replace(&mut self.draft, self.saved.clone());
+        self.choices.clear();
         self.speech_key.clear();
         self.llm_key.clear();
         self.just_saved = false;
@@ -671,6 +699,33 @@ impl ProcessingSettings {
         rows
     }
 
+    /// A key with a visible field already has actions there.
+    pub fn other_keys(&self) -> Vec<KeyRemoval> {
+        let speech = self.draft.key_service(KeySlot::Speech);
+        let text = self.draft.key_service(KeySlot::Llm);
+        self.saved_services()
+            .into_iter()
+            .filter(|row| {
+                let current = match row.slot {
+                    KeySlot::Speech => &speech,
+                    KeySlot::Llm if self.uses_codex() => return true,
+                    KeySlot::Llm => &text,
+                };
+                row.owner.is_some() && &row.owner != current
+            })
+            .collect()
+    }
+
+    pub fn retry_other_key(&mut self, row: &KeyRemoval) {
+        if row.temporary
+            && row.pending.is_none()
+            && self.removal(row.slot, row.owner.as_ref()).as_ref() == Some(row)
+            && let Some(owner) = &row.owner
+        {
+            self.retry_held(owner);
+        }
+    }
+
     pub fn service_check(&self, slot: KeySlot) -> ServiceCheck<'_> {
         match &self.key(slot).directory {
             Directory::Ready => ServiceCheck::Ready,
@@ -755,9 +810,26 @@ impl ProcessingSettings {
         }
     }
 
-    /// Only the requested field takes the keyboard after a missing-key link.
+    pub fn key_target(&self, slot: KeySlot) -> Option<KeyTarget> {
+        self.saved.key_service(slot).map(KeyTarget)
+    }
+
+    pub fn key_mismatch(&self, slot: KeySlot) -> Option<String> {
+        let target = &self.focus_key.as_ref()?.0;
+        if target.slot != slot || target.matches(slot, &self.draft) {
+            return None;
+        }
+        let name = key_service_name(target.provider, &target.address);
+        Some(format!(
+            "The recording needs a key for {name}. Your draft uses a different service. Check the service before pasting a key."
+        ))
+    }
+
+    /// Only the requested service takes the keyboard after a missing-key link.
     pub fn take_focus_key(&mut self, slot: KeySlot) -> bool {
-        self.focus_key.take_if(|key| *key == slot).is_some()
+        self.focus_key
+            .take_if(|key| key.0.matches(slot, &self.draft))
+            .is_some()
     }
 
     pub fn retry_key(&mut self, slot: KeySlot) {
@@ -765,9 +837,16 @@ impl ProcessingSettings {
             self.field(slot).edits += 1;
             self.check_keys(slot);
         } else if !self.key(slot).pasted()
-            && !self.key(slot).writing()
             && let Some(owner) = self.draft.key_service(slot)
-            && let Some(KeyState::Held(_, key, _)) = self.key(slot).find(&owner)
+        {
+            self.retry_held(&owner);
+        }
+    }
+
+    fn retry_held(&mut self, owner: &KeyService) {
+        let slot = owner.slot;
+        if !self.key(slot).writing()
+            && let Some(KeyState::Held(_, key, _)) = self.key(slot).find(owner)
         {
             let key = key.clone();
             self.field(slot).edits += 1;

@@ -3,13 +3,16 @@
 //! never permission to write. The window checks the drafts again on its return.
 use super::{
     FileRename, FooterAct, NoteOwner, Reader, ReaderFault, ReaderResult, RenamePlan, Slot, batch,
-    creation::{Checked, Target},
+    creation::{Checked, Refusal, Target},
     edit, note_id, note_path, renamed_path,
 };
 use crate::{
     design::{
         Results,
-        outcome::{Choice, Done, FaultMessage, MessageChoice, Messages, Notice, PaneFrame, Verb},
+        outcome::{
+            Choice, Done, FaultMessage, MessageChoice, Messages, Notice, PaneFrame, Said, UndoStep,
+            Verb,
+        },
         results::{self, Position, Ticket},
     },
     lookup::{ContentIndex, Item},
@@ -158,9 +161,20 @@ impl History {
     }
 }
 
+#[derive(Clone)]
 pub struct Rename {
     pub note: Note,
     pub words: String,
+}
+
+struct DiscardedName(Rename);
+
+impl results::Kept for DiscardedName {
+    type Owner = Owner;
+    const ENDS: results::Ends = results::Ends::UNDO_WHILE_FILES_MATCH;
+    fn owner(&self) -> Owner {
+        self.0.note.owner()
+    }
 }
 
 impl Rename {
@@ -218,7 +232,7 @@ enum Plan {
 }
 
 impl Plan {
-    fn check(action: &Action, index: Arc<ContentIndex>) -> Result<Self, String> {
+    fn check(action: &Action, index: Arc<ContentIndex>) -> Result<Self, Refusal> {
         let note = action.note();
         let campaign = index
             .campaign
@@ -227,7 +241,7 @@ impl Plan {
             .ok_or_else(|| note.changed())?;
         note.writable()?;
         if let Action::Restore(_, _, target) = action {
-            return target.clone().check_restore(campaign).map(Self::Restore);
+            return Ok(Self::Restore(target.clone().check_restore(campaign)?));
         }
         let fresh = index.checked()?;
         let item = note.current(&fresh)?;
@@ -242,7 +256,7 @@ impl Plan {
                 target.check_place(&folder, Some(&note.name))?;
                 let plan = FileRename::plan_name(campaign, item, &to, &fresh)?;
                 if crate::lookup::text_hash(plan.seen()) != note.seen {
-                    return Err(note.changed());
+                    return Err(note.changed().into());
                 }
                 Self::Rename(plan, target)
             }
@@ -256,7 +270,7 @@ impl Plan {
             Action::Restore(..) => unreachable!(),
         };
         if matches!(plan, Self::Rename(..)) && fresh.notes_moved() {
-            return Err(note.changed());
+            return Err(note.changed().into());
         }
         Ok(plan)
     }
@@ -269,7 +283,8 @@ enum State {
     Editing(Rename, super::texts::Texts),
     Checking {
         note: Uuid,
-        answer: mpsc::Receiver<(Action, Result<Plan, String>)>,
+        rename: Option<Rename>,
+        answer: mpsc::Receiver<(Action, Result<Plan, Refusal>)>,
     },
 }
 
@@ -277,7 +292,8 @@ enum State {
 pub struct Files {
     state: State,
     history: HashMap<Uuid, History>,
-    error: Option<(Uuid, String)>,
+    error: Option<(Uuid, Refusal)>,
+    discarded: Results<Owner, DiscardedName>,
 }
 
 pub enum Change {
@@ -317,6 +333,7 @@ impl Files {
     pub fn form(&self) -> Option<&Rename> {
         match &self.state {
             State::Editing(form, _) => Some(form),
+            State::Checking { rename, .. } => rename.as_ref(),
             _ => None,
         }
     }
@@ -325,6 +342,7 @@ impl Files {
         let State::Editing(form, texts) = &mut self.state else {
             return;
         };
+        self.discarded.owner_changed(&form.note.owner());
         words.clone_into(&mut form.words);
         texts.set_rename(
             form.note.campaign,
@@ -336,15 +354,17 @@ impl Files {
 
     pub fn close(&mut self, discard: bool) {
         if let State::Editing(form, texts) = &self.state {
-            if discard {
+            if discard && form.changed() {
+                self.discarded.record(DiscardedName(form.clone()));
                 texts.set_rename(form.note.campaign, form.note.id, None);
             }
+            self.error = None;
             self.state = State::Idle;
         }
     }
 
     pub fn submit(&mut self, index: Arc<ContentIndex>, ctx: &StateContext) {
-        if self.form().is_none_or(|form| form.path(&index).is_err()) {
+        if self.checking() || self.form().is_none_or(|form| form.path(&index).is_err()) {
             return;
         }
         if let State::Editing(form, _) = std::mem::take(&mut self.state) {
@@ -364,6 +384,10 @@ impl Files {
         self.error = None;
         self.state = State::Checking {
             note,
+            rename: match &action {
+                Action::Rename(form) => Some(form.clone()),
+                _ => None,
+            },
             answer: ctx.background(move || {
                 let plan = Plan::check(&action, index);
                 (action, plan)
@@ -375,7 +399,30 @@ impl Files {
         self.error
             .as_ref()
             .filter(|(id, _)| *id == campaign)
-            .map(|(_, words)| words.as_str())
+            .map(|(_, fault)| fault.reason.as_str())
+    }
+
+    pub fn undo_name(
+        &mut self,
+        ticket: Ticket,
+        index: &ContentIndex,
+        texts: &super::texts::Texts,
+    ) -> Option<Uuid> {
+        if !matches!(self.state, State::Idle) {
+            return None;
+        }
+        let (DiscardedName(form), ()) = self
+            .discarded
+            .undo_by(ticket, |DiscardedName(form)| {
+                form.note.current(index)?;
+                texts.guard_rename(form.note.campaign, form.note.id)
+            })
+            .ok()?;
+        let id = form.note.id;
+        texts.set_rename(form.note.campaign, id, Some(form.words.clone()));
+        self.error = None;
+        self.state = State::Editing(form, texts.clone());
+        Some(id)
     }
 
     pub fn has_result(&self, campaign: Uuid) -> bool {
@@ -426,7 +473,31 @@ impl Files {
         messages: &mut Messages<'f, FooterAct>,
         index: &ContentIndex,
         campaign: &Campaign,
+        open: Option<Uuid>,
     ) {
+        if let Some(id) = open {
+            let owner = Owner {
+                campaign: campaign.id,
+                note: id,
+            };
+            if let Some(shown) = self.discarded.get(&owner) {
+                if shown.value().0.note.current(index).is_ok() {
+                    messages.kept(shown.outcome(frame, |DiscardedName(form)| {
+                        Said::new(crate::sentence!(
+                            "Discarded the new name for “{}”.",
+                            form.note.name
+                        ))
+                        .undo(
+                            UndoStep::of(Verb::Discard, format!("name for “{}”", form.note.name))
+                                .pressed_as(FooterAct::UndoNameDraft),
+                        )
+                        .into()
+                    }));
+                } else {
+                    self.discarded.owner_changed(&owner);
+                }
+            }
+        }
         if let Some(history) = self.history.get_mut(&campaign.id) {
             history.refresh(index, campaign);
             if let Some(position) = history.positions.get(history.at)
@@ -453,11 +524,23 @@ impl Files {
                 }));
             }
         }
+        if self.form().is_some() {
+            return;
+        }
         if self.checking() {
             messages.outcome(Notice::new(crate::sentence!("Checking notes for links.")));
         }
-        if let Some(reason) = self.error(campaign.id) {
-            messages.outcome(FaultMessage::new(&ReaderFault::Action(reason.to_owned())));
+        if let Some((id, fault)) = &self.error
+            && *id == campaign.id
+        {
+            let mut message = FaultMessage::new(&ReaderFault::Action(fault.reason.clone()));
+            if let Some(links) = &fault.links {
+                message = message.choice(Choice::new(
+                    MessageChoice::Choice("Copy file list"),
+                    FooterAct::CopyLinkingFiles(links.clone()),
+                ));
+            }
+            messages.outcome(message);
         }
     }
 
@@ -469,7 +552,12 @@ impl Files {
         index: Option<&ContentIndex>,
         other_draft: impl FnOnce(&Target) -> bool,
     ) -> Option<Change> {
-        let State::Checking { answer, note } = &self.state else {
+        let State::Checking {
+            answer,
+            note,
+            rename,
+        } = &self.state
+        else {
             return None;
         };
         let id = *note;
@@ -477,18 +565,31 @@ impl Files {
             Err(mpsc::TryRecvError::Empty) => return None,
             answer => answer,
         };
+        let rename = rename.clone();
         self.state = State::Idle;
         let campaign = active?;
+        if let Some(form) = rename.filter(|form| form.note.belongs(campaign)) {
+            self.state = State::Editing(form, world.texts().clone());
+        }
         let Ok((action, plan)) = answer else {
-            self.error = Some((campaign.id, "The file check stopped. Try again.".into()));
+            self.error = Some((
+                campaign.id,
+                "The file check stopped. Try again.".to_owned().into(),
+            ));
             return None;
         };
         let note = action.note().clone();
         if !note.belongs(campaign) || note.id != id {
             return None;
         }
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(fault) => {
+                self.error = Some((campaign.id, fault));
+                return None;
+            }
+        };
         let applied = (|| -> Result<Change, String> {
-            let plan = plan?;
             note.writable()?;
             let readers = [&*world, &*lookup];
             let target = match &plan {
@@ -583,6 +684,8 @@ impl Files {
         })();
         match applied {
             Ok(change) => {
+                self.state = State::Idle;
+                self.discarded.owner_changed(&note.owner());
                 if !matches!(change, Change::Restored(_))
                     && let Some(owner) = index
                         .and_then(|index| note.current(index).ok())
@@ -594,7 +697,7 @@ impl Files {
                 Some(change)
             }
             Err(reason) => {
-                self.error = Some((campaign.id, reason));
+                self.error = Some((campaign.id, reason.into()));
                 None
             }
         }
@@ -772,6 +875,15 @@ mod tests {
         fs::write(&other, "[[Rok]]").unwrap();
         case.start_delete();
         case.kept("Other.md");
+        let paths = case.campaign.path.join("Paths.md");
+        fs::write(&paths, "[[Rok]] and [[Rok#Door]]").unwrap();
+        case.start_delete();
+        case.kept("2 files");
+        assert_eq!(
+            case.files.error.as_ref().unwrap().1.links.as_deref(),
+            Some("Other.md\nPaths.md")
+        );
+        fs::write(&paths, "No link").unwrap();
         fs::write(&other, "A separate note.").unwrap();
         case.start_delete();
         fs::write(&other, "A new link to [[Rok]].").unwrap();
@@ -876,9 +988,19 @@ mod tests {
             fs::write(&link, before).unwrap();
             fs::write(case.campaign.path.join("Other.md"), "Unrelated").unwrap();
             case.files.submit(case.index.clone(), &StateContext::new());
+            assert_eq!(
+                case.files.form().unwrap().words,
+                "Rook",
+                "Rename stays open while checking"
+            );
             case.files.wait();
             fs::write(&new, "From sync").unwrap();
             case.kept("already exists");
+            assert_eq!(
+                case.files.form().unwrap().words,
+                "Rook",
+                "Rename stays open on refusal"
+            );
             assert_eq!(fs::read_to_string(&new).unwrap(), "From sync");
             assert_eq!(fs::read_to_string(&link).unwrap(), before);
             fs::remove_file(&new).unwrap();

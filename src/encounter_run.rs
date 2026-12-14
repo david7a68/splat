@@ -316,7 +316,7 @@ impl ArrivalOffer {
         for (heading, ids) in [
             ("For this encounter", own),
             ("In tonight’s plan", planned),
-            ("Chosen", &self.picks),
+            ("From group search", &self.picks),
         ] {
             let groups: Vec<&Arc<RunGroup>> = ids.iter().filter_map(|id| by_id.get(id)).collect();
             if groups.is_empty() {
@@ -634,13 +634,6 @@ pub struct Run {
     /// Counts every kept step and every Undo, so a result can name the step it belongs to.
     /// Its revision keys Arrivals' kept lines (`arrival_lines`). Never saved.
     pub revision: crate::design::memo::Revised<u64>,
-    /// `Loot copied.`: the copy action, at the `revision` it was made. Undo and any new step
-    /// (a roll among them) end it. Never saved.
-    pub loot_copied: Option<u64>,
-    /// `Log copied.`: the Log the copy held, by the `revision` and the Log's length when it
-    /// was made (`Run::copy_log`). Undo, any new step and any new line, such as a dock roll's,
-    /// end it. Never saved.
-    log_copied: Option<(u64, usize)>,
     /// What each group in Arrivals would make the fight, with the XP its members on the other
     /// side add, worked out for one `revision`, one read of the groups and one scale. Never saved.
     pub arrival_words: Option<(ArrivalKey, ArrivalWords)>,
@@ -735,8 +728,8 @@ pub struct Run {
     /// taken by `note_sync_changes` for its notice (FJ1).
     pub removed_steps: usize,
     pub notice_summary: Option<String>,
-    /// An inline edit lasts until Enter, Escape or blur. Correct owns a separate draft.
-    pub live_initiative: Option<(usize, String)>,
+    /// The open inline editor. It shares the participant's saved draft with Correct.
+    pub live_initiative: Option<usize>,
     pub correct_totals: BTreeMap<String, String>,
     /// A value reached the run with no step of its own, so Undo stops there.
     pub undo_stopped: bool,
@@ -746,6 +739,8 @@ pub struct Run {
     pub last_initiative: Option<usize>,
     /// Lookup is beside the run, so the run's own panel gives up its space.
     pub hide_panel: bool,
+    /// The Log and Prep have a column independent of the selected participant's card.
+    pub reading_column: bool,
     /// The recording needs a look, shown where the run's notices go, so nothing moves.
     pub recording_notice: Option<&'static str>,
     pub copy_label: Option<String>,
@@ -864,7 +859,8 @@ const HALF_FOR: &str = ", half for ";
 /// its target.
 const SHEET_SOURCE: &str = "D&D Beyond ";
 /// What a saved run may hold. A larger one does not open again.
-const DISK_CONFLICT: &str = "This run changed on disk, perhaps from another copy of Splat or a sync tool. Your run is safe until you choose. Saving has stopped.";
+const DISK_CONFLICT: &str =
+    "The fight file changed on disk. Splat stopped saving. Choose how to keep this fight.";
 pub const MAX_FROM_SHEET: &str =
     "Maximum HP comes from the D&D Beyond sheet while sync is on. Stop sync to change it here.";
 /// What `Last:` says after a long rest fills a saved Setup's HP. It is no Undo step.
@@ -974,8 +970,6 @@ pub enum Unend {
     /// Undo of an ending that came from the run file.
     Undo,
 }
-/// The outcome of an ending whose outcome field was left empty.
-pub const NO_OUTCOME: &str = "Undecided";
 /// The Undo step an ending makes. While it is the newest step, Undo is how the fight goes on.
 /// An Undo step's label, and the words in it that name what it acted on (`describe_named`).
 type Named = (String, Option<String>);
@@ -1439,8 +1433,6 @@ impl Run {
             halved: BTreeSet::new(),
             dm_steps: 0,
             revision: crate::design::memo::Revised::new(0),
-            loot_copied: None,
-            log_copied: None,
             arrival_words: None,
             arrival_lines: crate::difficulty::Kept::default(),
             arrival_lines_seen: None,
@@ -1502,6 +1494,7 @@ impl Run {
             setup_inputs: BTreeMap::new(),
             last_initiative: None,
             hide_panel: false,
+            reading_column: false,
             lookup_open: false,
             continue_blocked: None,
             plan_join: None,
@@ -2714,7 +2707,7 @@ impl Run {
             .iter()
             .rfind(|step| step.label == CONTINUE_STEP)?;
         match &step.before.phase {
-            Phase::Ended { outcome } if outcome != NO_OUTCOME => Some(outcome),
+            Phase::Ended { outcome } if !outcome.is_empty() => Some(outcome),
             _ => None,
         }
     }
@@ -2727,15 +2720,6 @@ impl Run {
             text.push_str(line);
         }
         text
-    }
-    /// `Copy log`: the Log's text, and the Log it holds kept for `log_is_copied`.
-    pub fn copy_log(&mut self) -> String {
-        self.log_copied = Some((*self.revision, self.state.log.len()));
-        self.log_text()
-    }
-    /// Whether the clipboard still holds this Log: no step, Undo or new line since the copy.
-    pub fn log_is_copied(&self) -> bool {
-        self.log_copied == Some((*self.revision, self.state.log.len()))
     }
     /// This run's own id, the same in every frame and every save.
     pub fn id(&self) -> Uuid {
@@ -3973,14 +3957,11 @@ impl Run {
         self.setup_inputs.retain(|index, _| *index < count);
         self.correct_totals
             .retain(|key, _| keys.contains(key.as_str()));
-        if self
-            .live_initiative
-            .as_ref()
-            .is_some_and(|(index, _)| *index >= count)
-        {
-            self.live_initiative = None;
-        }
-        for place in [&mut self.sheet_for, &mut self.focus_field] {
+        for place in [
+            &mut self.sheet_for,
+            &mut self.focus_field,
+            &mut self.live_initiative,
+        ] {
             *place = place.filter(|index| *index < count);
         }
         self.forget_removed_rollers();
@@ -4048,7 +4029,7 @@ impl Run {
             }
             Command::HpBy(i, by) => format!("{} HP for {}", start::hp_word(*by), name(i)),
             Command::Tag(i, _) => format!("tag on {}", name(i)),
-            Command::Begin => "begin combat".into(),
+            Command::Begin => "start round 1".into(),
             Command::Next => "next turn".into(),
             // FJ5: the row and its direction, as Undo names every other step's act.
             Command::Move(from, to) => {
@@ -4359,13 +4340,7 @@ impl Run {
 
     /// The strip's Next turn, usable from any page.
     pub fn next_turn(&mut self) {
-        if let Err(error) = self.apply(Command::Next) {
-            self.error = Some(error);
-        } else {
-            self.amount.clear();
-            self.scroll_to_selected = true;
-            self.follow_with_keyboard();
-        }
+        self.run_command(Command::Next);
     }
     /// Review this row's conflict, or the first one from a summary. Never take an attack
     /// or a typed amount along to the new selection, even if the row is already selected.
@@ -5769,7 +5744,7 @@ impl Run {
                 .map(|path| format!(" in {}", path.display()))
                 .unwrap_or_default();
             let why = format!(
-                "Splat could not save a new run{directory}. {cause} Check the folder and try again."
+                "Splat could not save a new file{directory}. {cause} Check the folder and try again."
             );
             self.copy_failure = Some(why.clone());
             self.error = Some(why.clone());
@@ -6690,7 +6665,7 @@ mod tests {
     #[test]
     fn a_steps_footer_result_belongs_to_its_step() {
         let mut run = started();
-        assert_eq!(run.undo_label(), "Undo: begin combat");
+        assert_eq!(run.undo_label(), "Undo: start round 1");
         run.play(Command::Damage(0, 1));
         assert_eq!(run.undo_label(), "Undo: 1 damage to Guard 1");
         let a = run
@@ -7173,7 +7148,13 @@ mod tests {
         );
         run.play(Command::End("Enemies fled".into()));
         assert!(matches!(run.state.phase, Phase::Ended { .. }));
-        assert!(run.state.log.last().unwrap().contains("Ended manually"));
+        assert!(
+            run.state
+                .log
+                .last()
+                .unwrap()
+                .ends_with("Outcome: Enemies fled.")
+        );
         assert!(run.apply(Command::Damage(0, 2)).is_err());
         run.undo();
         assert_eq!(run.state.phase, Phase::Running);
@@ -7757,7 +7738,7 @@ mod tests {
         again.undo();
         let whole = &again.state.participants[0];
         assert_eq!((whole.hp(), whole.temporary_hp), (Some(17), 3));
-        assert_eq!(again.undo_label(), "Undo: begin combat");
+        assert_eq!(again.undo_label(), "Undo: start round 1");
         // The checker and the editor each reject valid JSON with a broken turn order.
         let external = fs::read(&path).unwrap();
         let mut broken: serde_json::Value = serde_json::from_slice(&external).unwrap();
@@ -11889,7 +11870,7 @@ mod tests {
             );
             assert_eq!(continue_blocked(book.events(), true, b.id), None);
         };
-        b_is_last(&book, &b, "Won, round 1", "Won · Ended · Round 1", false);
+        b_is_last(&book, &b, "Won, round 1", "Won · Round 1", false);
 
         // Continue fight is for the fight that was played last. A was not, so A says why.
         assert_eq!(
@@ -11986,7 +11967,7 @@ mod tests {
             "a restored encounter ends the deleted answer"
         );
         older.source = None;
-        b_is_last(&book, &b, "Won, round 1", "Won · Ended · Round 1", false);
+        b_is_last(&book, &b, "Won, round 1", "Won · Round 1", false);
         // A long rest is later than B, whatever it restored: the DM can change that ruling.
         let rest = book.add_long_rest(session);
         assert_eq!(
@@ -12048,7 +12029,7 @@ mod tests {
         tell(&mut book, &mut said, Some(&mut b), session);
         assert_eq!(standing(&b), Standing::Ended);
         if walk != Walk::Outage {
-            b_is_last(&book, &b, "Fled, round 2", "Fled · Ended · Round 2", true);
+            b_is_last(&book, &b, "Fled, round 2", "Fled · Round 2", true);
         }
         // Undo goes back through all of it: the ending, the round, and Continue fight.
         for step in [
@@ -12074,7 +12055,7 @@ mod tests {
             book.poll(&StateContext::new());
             assert!(book.unreadable().is_none());
         }
-        b_is_last(&book, &b, "Won, round 1", "Won · Ended · Round 1", true);
+        b_is_last(&book, &b, "Won, round 1", "Won · Round 1", true);
         // Close fight, and the file has it.
         tell(&mut book, &mut said, None, session);
         let mut book = {
@@ -12082,7 +12063,7 @@ mod tests {
             book.open(Some(temp.path()));
             book
         };
-        b_is_last(&book, &b, "Won, round 1", "Won · Ended · Round 1", false);
+        b_is_last(&book, &b, "Won, round 1", "Won · Round 1", false);
         assert_eq!(
             continue_blocked(book.events(), true, a.id),
             Some(CONTINUE_LATER)
@@ -12359,9 +12340,16 @@ mod tests {
         assert_eq!(closed.state.loot[&rolled].len(), 2);
         // An ending with no outcome given leaves the field empty for the next one.
         closed.undo();
-        closed.play(Command::End(NO_OUTCOME.into()));
+        closed.play(Command::End(String::new()));
+        assert_eq!(
+            closed.state.log.last().unwrap(),
+            &format!("Ended in round {}.", closed.state.round)
+        );
         closed.run_command(Command::Continue);
         assert_eq!(closed.outcome_before_continue(), None);
+        closed.play(Command::End("Undecided".into()));
+        closed.run_command(Command::Continue);
+        assert_eq!(closed.outcome_before_continue(), Some("Undecided"));
 
         // The same with the Timeline, the plan row and the next fight's HP.
         the_fight_played_last_goes_on(Walk::Plain);
@@ -13449,7 +13437,7 @@ mod tests {
         run.arrival_offer.focus.set(None);
         run.arrival_offer.pick(group.id);
         let name = group.name.clone();
-        assert_eq!(rows(&run), ["Chosen 1".to_owned(), name.clone()]);
+        assert_eq!(rows(&run), ["From group search 1".to_owned(), name.clone()]);
         assert_eq!(
             run.arrival_offer.focus.get(),
             Some(group.id),

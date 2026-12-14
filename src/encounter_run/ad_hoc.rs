@@ -462,6 +462,12 @@ impl Run {
         }));
     }
 
+    /// Leave the unfinished form with its fight. The next opening restores it.
+    pub fn close_arrivals(&mut self) {
+        self.panel = super::Panel::Reference;
+        self.focus_amount = self.state.phase == super::Phase::Running;
+    }
+
     /// An NPC with no stat block joins as a creature made up at the table: the form, with its
     /// name filled in and the keyboard in HP.
     pub fn made_up(&mut self, name: &str) {

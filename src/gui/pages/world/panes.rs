@@ -79,7 +79,7 @@ fn empty(
         .app
         .world_page
         .footer_plain(None, index, campaign, |_, _| {});
-    let footer = footer::render(lines, cx);
+    let footer = footer::render(root, lines, cx);
     use crate::world::page::Layout;
     let (title, help) = match root.app.world_page.layout() {
         Layout::Storylines => (
@@ -105,7 +105,7 @@ fn empty(
 /// A creation form, the held NPC's card, or the page's error with its Cancel.
 fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRoot>) -> AnyElement {
     let lines = root.app.world_page.creation_footer();
-    let footer = footer::render(lines, cx);
+    let footer = footer::render(root, lines, cx);
     let mut column = kit::v_flex().max_w(theme::FORM_WIDTH + px(160.0));
     if let Some(kind) = root.app.world_page.new_kind() {
         column = column.child(new_form(root, kind, index, cx));
@@ -114,6 +114,13 @@ fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRo
         column = column.child(card_view(
             card,
             root.pages.save.on_page(),
+            root.pages
+                .world
+                .marker
+                .as_ref()
+                .and_then(kit::Copied::owner)
+                .copied()
+                .is_some_and(|id| Some(id) == root.app.campaigns.active_id()),
             suggested_place(root, cx),
             cx,
         ));
@@ -203,25 +210,19 @@ fn new_form(
             .into_any_element()
     } else {
         let expected = (name.clone(), note_type.clone());
-        super::discard_menu(
-            "world-new-confirm",
-            kit::Button::quiet("world-new-discard", "Discard…")
-                .name("Discard new note…")
-                .density(theme::Density::Read)
-                .line_start(),
-            "Discard this new note?",
-            "Discard new note",
-            cx,
-            move |root| {
+        kit::Button::quiet("world-new-discard", "Discard draft")
+            .name("Discard new note")
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(kit::clicked(cx, move |root| {
                 let page = &mut root.app.world_page;
                 if page.new_kind() == Some(kind)
                     && page.new_fields() == (expected.0.as_str(), expected.1.as_str())
                 {
-                    page.cancel_new();
+                    page.discard_new();
                 }
-            },
-        )
-        .into_any_element()
+            }))
+            .into_any_element()
     };
     let focus_name = root.app.world_page.take_focus_new_name();
     let name_field = kit::TextField::new(
@@ -238,7 +239,25 @@ fn new_form(
     let mut form = kit::v_flex()
         .w_full()
         .max_w(theme::FORM_WIDTH)
-        .child(kit::group_heading(title, 0, true))
+        .child(kit::text(theme::Type::Heading, theme::colors().text, title));
+    if kind == "note" {
+        for (at, (key, label)) in root.app.world_page.other_notes().enumerate() {
+            let key = key.to_owned();
+            form = form.child(
+                kit::wrapping_row()
+                    .gap(theme::S)
+                    .child(kit::secondary_text("Draft kept"))
+                    .child(
+                        kit::Link::new(("world-continue-note", at), format!("Continue “{label}”"))
+                            .wrap()
+                            .on_click(kit::clicked(cx, move |root| {
+                                root.app.world_page.continue_note(&key)
+                            })),
+                    ),
+            );
+        }
+    }
+    form = form
         .children(suggested_place(root, cx))
         .child(kit::field("Name", None, None, name_field));
     if kind == "note" {
@@ -253,7 +272,7 @@ fn new_form(
             .child(kit::field("Type (optional)", None, None, type_field))
             .child(kit::help("Leave the type empty for a plain note, or enter a type such as faction. For a quest, choose New, then Storyline."));
     }
-    form.children(detail.map(kit::secondary_text))
+    form.children(detail.map(|words| div().pt(theme::S).child(kit::secondary_text(words))))
         .child(kit::button::form_actions(cancel, create).pt(theme::S))
         .into_any_element()
 }
@@ -264,16 +283,12 @@ fn new_form(
 fn card_view(
     card: crate::world::page::CardView,
     shortcut: bool,
+    copied: bool,
     place: Option<gpui::Div>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let act_on = |cx: &mut Context<SplatRoot>, card_act: CardAct| {
-        act::<gpui::ClickEvent>(cx, move |root, campaign, index, _, cx| {
-            if card_act == CardAct::CopiedMarker {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                    crate::world::model::NAMES_MARKER.to_owned(),
-                ));
-            }
+        act::<gpui::ClickEvent>(cx, move |root, campaign, index, _, _| {
             root.app.world_page.card_act(card_act, campaign, index);
         })
     };
@@ -282,6 +297,9 @@ fn card_view(
         .gap(theme::XS)
         .max_w(theme::READER_MEASURE)
         .child(kit::group_heading("Generated NPC", 0, true))
+        .when(card.kept_generated, |column| {
+            column.child(kit::help("Save or discard this NPC to generate another."))
+        })
         .children(place)
         .children(kit::npc_card::npc_parts(
             ("world-npc-name".into(), "world-npc-reroll".into()),
@@ -289,9 +307,9 @@ fn card_view(
             on_words(cx, |root, words| {
                 root.app.world_page.set_generated_name(words)
             }),
-            Some(on_key(cx, |root, campaign, index, _, _| {
+            on_key(cx, |root, campaign, index, _, _| {
                 root.app.world_page.card_act(CardAct::Save, campaign, index);
-            })),
+            }),
             move |at| {
                 let entity = entity.clone();
                 Box::new(move |words, _, cx| {
@@ -362,11 +380,27 @@ fn card_view(
         column = column
             .child(kit::help(crate::lookup::OWN_NAMES_HELP))
             .child(
-                kit::Button::quiet("world-copy-marker", crate::lookup::COPY_MARKER)
-                    .density(theme::Density::Read)
-                    .line_start()
-                    .hint(crate::world::model::NAMES_MARKER)
-                    .on_click(act_on(cx, CardAct::CopiedMarker)),
+                kit::Button::quiet(
+                    "world-copy-marker",
+                    if copied {
+                        "Copied"
+                    } else {
+                        crate::lookup::COPY_MARKER
+                    },
+                )
+                .name(crate::lookup::COPY_MARKER)
+                .reserve_label(crate::lookup::COPY_MARKER)
+                .density(theme::Density::Read)
+                .line_start()
+                .hint(crate::world::model::NAMES_MARKER)
+                .on_click(act(cx, |root, campaign, _, window, cx| {
+                    root.pages.world.marker = Some(kit::Copied::write(
+                        campaign.id,
+                        crate::world::model::NAMES_MARKER.to_owned(),
+                        window,
+                        cx,
+                    ));
+                })),
             );
     }
     column.into_any_element()
@@ -422,7 +456,7 @@ pub(super) fn question_row(
                     )
                 }),
         )
-        .child(div().flex_1().min_w_0().child(words))
+        .child(div().min_w_0().child(words))
         .when_some(
             tick.filter(|_| !resolved && page.answer().is_none()),
             |row, tick| row.child(answer_button(tick, at, &line.words, cx)),
@@ -472,7 +506,7 @@ fn checks(
         .app
         .world_page
         .footer_plain(None, index, campaign, |_, _| {});
-    let footer = footer::render(lines, cx);
+    let footer = footer::render(root, lines, cx);
     let c = theme::colors();
     let Some(checks) = root.app.world_page.checks() else {
         return pane("world-checks", footer, div());
@@ -574,29 +608,24 @@ fn checks(
                             .line_start()
                             .on_click(kit::clicked(cx, |root| root.app.world_page.leave_answer())),
                         )
+                        .when(!words.is_empty(), |row| {
+                            row.child(
+                                kit::Button::quiet("world-answer-discard", "Discard")
+                                    .name("Discard answer draft")
+                                    .on_click(kit::clicked(cx, move |root| {
+                                        if let Some(tick) = &draft {
+                                            root.app.world_page.discard_answer(tick);
+                                        }
+                                    })),
+                            )
+                        })
                         .child(
                             kit::Button::secondary("world-answer-save", "Save answer")
                                 .blocked(words.trim().is_empty().then_some("Type an answer first."))
                                 .on_click(act(cx, |root, campaign, index, _, _| {
                                     root.app.world_page.save_answer(index, campaign)
                                 })),
-                        )
-                        .when(!words.is_empty(), |row| {
-                            row.child(super::discard_menu(
-                                "world-answer-confirm",
-                                kit::Button::quiet("world-answer-discard", "Discard…")
-                                    .name("Discard answer draft…"),
-                                "Discard this answer?",
-                                "Discard answer draft",
-                                cx,
-                                move |root| {
-                                    let page = &mut root.app.world_page;
-                                    if page.answer_draft() == draft.as_ref() {
-                                        page.cancel_answer();
-                                    }
-                                },
-                            ))
-                        }),
+                        ),
                 );
             return pane("world-answer", footer, column);
         }
@@ -665,13 +694,10 @@ fn checks(
         kit::wrapping_row()
             .gap_x(theme::S)
             .children(pages.iter().map(|&page| {
-                kit::Link::new(
-                    ("world-check-page", page),
-                    index.items[page].entry.name.clone(),
-                )
-                .wrap()
-                .on_click(open(cx, page, None))
-                .into_any_element()
+                kit::Link::new(("world-check-page", page), index.shown_name(page))
+                    .wrap()
+                    .on_click(open(cx, page, None))
+                    .into_any_element()
             }))
     };
     let cursors = &root.app.world_page.problem_pages;
@@ -715,9 +741,9 @@ fn checks(
             column = column.child(
                 kit::wrapping_row()
                     .gap_x(theme::S)
+                    .child(kit::body_text(name.clone()))
                     .child(
                         kit::Button::quiet(("world-write-missing", row), "New note…")
-                            .line_start()
                             .name(format!("New note for {name}"))
                             .on_click(act(cx, {
                                 let name = name.clone();
@@ -726,7 +752,6 @@ fn checks(
                                 }
                             })),
                     )
-                    .child(kit::body_text(name))
                     .child(note(format!(
                         "{} in",
                         crate::design::count(lines.0, "line", "lines")
@@ -906,13 +931,17 @@ fn repair(
         .gap(theme::S)
         .child(kit::text(theme::Type::Display, c.text, view.file.clone()))
         .child(
-            kit::h_flex()
+            kit::wrapping_row()
                 .gap(theme::S)
                 .when_some(folder, |line, folder| {
                     line.child(kit::secondary_text(folder))
                 })
                 .child(kit::OpenFile::Edit(path.clone()).link("world-repair-edit"))
-                .child(kit::OpenFile::Show(path).link("world-repair-show")),
+                .child(kit::OpenFile::Show(path).link("world-repair-show"))
+                .child(
+                    kit::Button::quiet("world-repair-close", "Close note")
+                        .on_click(kit::clicked(cx, |root| root.app.world_page.keep_repair())),
+                ),
         );
     if let Some(disk) = view.disk.clone() {
         column = column
@@ -979,41 +1008,39 @@ fn repair(
             handle
         }
     };
-    let height = (window.viewport_size().height - px(440.0)).max(px(180.0));
-    column = column
-        .child(
-            div().max_w(theme::LIST_MEASURE).h(height).child(
-                kit::TextEditor::new(
-                    gpui::ElementId::Name(format!("world-repair-text-{}", view.path).into()),
-                    view.text,
-                )
-                .name("Repair text")
-                .handle(&handle)
-                .mono()
-                .fill()
-                .on_change(on_words(cx, |root, words| {
-                    if let Some(repair) = root.app.world_page.repair_mut() {
-                        repair.set_text(words);
-                    }
-                })),
-            ),
+    // The field takes the spare height after the heading, save row and actual
+    // diagnostic. Long diagnostics scroll as a group below the field.
+    let editor = div().flex_1().min_h(px(120.0)).child(
+        kit::TextEditor::new(
+            gpui::ElementId::Name(format!("world-repair-text-{}", view.path).into()),
+            view.text,
         )
-        .child(save_row(
-            &state,
-            SaveFor::Repair,
-            root.pages.save.on_page(),
-            save,
-            cx.listener(|root: &mut SplatRoot, _, _, cx| {
-                if let Some(repair) = root.app.world_page.repair_mut() {
-                    repair.press_discard();
-                }
-                cx.notify();
-            }),
-        ));
+        .name("Repair text")
+        .handle(&handle)
+        .mono()
+        .fill()
+        .on_change(on_words(cx, |root, words| {
+            if let Some(repair) = root.app.world_page.repair_mut() {
+                repair.set_text(words);
+            }
+        })),
+    );
+    let mut controls = kit::v_flex().pl(theme::S).gap(theme::S).child(save_row(
+        &state,
+        SaveFor::Repair,
+        root.pages.save.on_page(),
+        save,
+        cx.listener(|root: &mut SplatRoot, _, _, cx| {
+            if let Some(repair) = root.app.world_page.repair_mut() {
+                repair.press_discard();
+            }
+            cx.notify();
+        }),
+    ));
     // Keep the problem beside Invalid. A line number returns to the actual error in source.
-    column = column.children(footer);
+    controls = controls.children(footer);
     if let Some(number) = view.line {
-        column = column.child(
+        controls = controls.child(
             kit::h_flex().child(
                 kit::Button::quiet("world-repair-line", format!("Go to line {number}"))
                     .line_start()
@@ -1030,11 +1057,22 @@ fn repair(
             ),
         );
     }
-    pane(
-        "world-repair",
-        Vec::new(),
-        column.max_w(theme::LIST_MEASURE),
-    )
+    kit::Pane::new("world-repair")
+        .flush()
+        .fixed()
+        .scope(&super::detail_scope())
+        .child(
+            kit::v_flex()
+                .size_full()
+                .max_w(theme::LIST_MEASURE + theme::S)
+                .gap(theme::S)
+                .child(
+                    kit::scroll::scroll_column("world-repair-heading", column.pl(theme::S)).fit(),
+                )
+                .child(editor.ml(theme::S).mr(theme::SCROLL_BAR_WIDTH))
+                .child(kit::scroll::scroll_column("world-repair-actions", controls).fit()),
+        )
+        .into_any_element()
 }
 
 /// A disk conflict's message and its two choices: keep the draft, or reload and lose it.

@@ -15,8 +15,8 @@ use super::focus::Ring;
 use super::{OnClick, target, tooltip::tip};
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
-    CONTROL_HEIGHT, Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type,
-    TypeExt, XS, colors,
+    CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type, TypeExt, XS,
+    colors,
 };
 use gpui::{
     App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
@@ -29,6 +29,15 @@ enum Kind {
     Secondary,
     Quiet,
     Destructive,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    Normal,
+    /// The gutter holds the leading padding and icon.
+    Hanging,
+    /// A scroll mask starts at the text edge. Keep the whole target inside it.
+    Flush,
 }
 
 /// One accent per window. A dialog can reserve it before any button draws.
@@ -77,7 +86,7 @@ pub struct Button {
     expanded: Option<bool>,
     plain: bool,
     compact: bool,
-    line_start: bool,
+    start: Start,
     full_width: bool,
     /// Its words cut with `…` in the room its parent gives (`fit`).
     fit: bool,
@@ -109,7 +118,7 @@ impl Button {
             expanded: None,
             plain: false,
             compact: false,
-            line_start: false,
+            start: Start::Normal,
             full_width: false,
             fit: false,
             focus: None,
@@ -251,12 +260,23 @@ impl Button {
         self
     }
 
+    /// Align the words to the text edge. A wrapping line respects an explicit flush edge.
+    pub fn line_start(mut self) -> Self {
+        if self.start == Start::Normal {
+            self.start = Start::Hanging;
+        }
+        self
+    }
+
+    /// Start at the text edge in a pane or tile with no gutter.
+    pub fn flush_start(mut self) -> Self {
+        self.start = Start::Flush;
+        self
+    }
+
     properties! {
         /// `Body` words instead of `Strong`.
         plain,
-        /// A quiet action that starts a line: its words at the text edge, its padding and icon in the
-        /// gutter.
-        line_start,
         /// At most as wide as its flex parent gives it: words that do not fit are cut with `…`, and once a frame
         /// cut them, the whole words are its hover (its accessible name always is). A reason it is
         /// blocked, or a hint, stays the hover. `line` gives this to every action.
@@ -339,7 +359,12 @@ impl Button {
             px(0.0)
         };
         debug_assert!(self.key_before.is_none());
-        (self.padding() * 2.0 + icon + words).max(self.height)
+        let sides = if self.start == Start::Flush {
+            self.padding()
+        } else {
+            self.padding() * 2.0
+        };
+        (sides + icon + words).max(self.height)
     }
 
     /// The room a key (`key`) takes after the words, its words `words` wide in `Small`.
@@ -351,7 +376,7 @@ impl Button {
     /// icon's slot, so its words start at the text edge. A row of actions that may start a line
     /// (`kit::Message`'s band) adds it to the gap before them.
     pub fn hang(&self) -> Pixels {
-        if !self.line_start {
+        if self.start != Start::Hanging {
             return px(0.0);
         }
         self.padding()
@@ -488,6 +513,16 @@ impl RenderOnce for Button {
         } else {
             self.padding()
         };
+        // Lay out the same key in both states. Replacing it with measured
+        // padding can change the frame by a pixel when the glyphs round.
+        // For a hidden key, shift the label by half the room and take back
+        // exactly that shift at the far edge. Keep line starts aligned.
+        let shift = match &self.key {
+            Some((key, false)) if self.start == Start::Normal => {
+                Self::key_room(super::measure::width(window, Type::Small, key)) / 2.0
+            }
+            _ => px(0.0),
+        };
         let name = self.name.clone().unwrap_or_else(|| self.label.clone());
         // A `line_start` action hangs its padding, and its icon, left of the text edge.
         let hang = self.hang();
@@ -506,7 +541,12 @@ impl RenderOnce for Button {
             .when(self.fit, |button| button.flex_shrink(1.0))
             .h(self.height)
             .min_w(self.height)
-            .px(padding)
+            .pr(padding)
+            .pl(if self.start == Start::Flush {
+                px(0.0)
+            } else {
+                padding + shift
+            })
             .ml(-hang)
             .rounded(RADIUS_CONTROL)
             .bg(look.fill)
@@ -585,6 +625,7 @@ impl RenderOnce for Button {
             };
             let shown = div()
                 .pl(S)
+                .mr(-shift)
                 .ty(Type::Small)
                 .text_color(key_color)
                 .when(!visible, |hint| hint.invisible());
@@ -648,78 +689,6 @@ pub fn form_actions(cancel: impl IntoElement, commit: Button) -> gpui::Div {
     wrapping_row().gap(S).child(cancel).child(commit)
 }
 
-/// A value that opens a picker, the action that supplies a missing value, or a warning.
-pub enum EditValue {
-    Set(String),
-    Empty(&'static str),
-    Blocked { words: &'static str, reason: String },
-}
-
-/// A single Tab stop across the label and value. Keep room for the pencil even at rest.
-pub fn edit_row(
-    id: ElementId,
-    name: String,
-    label: impl IntoElement,
-    value: EditValue,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
-    use crate::gui::icons;
-    const GROUP: &str = "edit-row";
-    let c = colors();
-    let focus = super::focus::own_handle(&id, window, cx);
-    let row = super::h_flex()
-        .id(id.clone())
-        .group(GROUP)
-        .w_full()
-        .min_h(Density::Scan.row())
-        .flex_none()
-        .rounded(RADIUS_CONTROL)
-        .border(FOCUS_WIDTH)
-        .border_color(gpui::transparent_black())
-        .p(XS - FOCUS_WIDTH)
-        .child(label);
-    let (row, blocked) = match value {
-        EditValue::Set(words) => {
-            let words = SharedString::from(words);
-            let focused = focus.is_focused(window) && window.last_input_was_keyboard();
-            let pencil = super::icon(icons::EDIT, Type::Body, c.muted)
-                .ml(S)
-                .when(!focused, |icon| {
-                    icon.invisible().group_hover(GROUP, |s| s.visible())
-                });
-            #[cfg(test)]
-            let pencil = super::shown_text(pencil, icons::EDIT);
-            (
-                row.aria_description(words.clone())
-                    .child(super::body_text(words).min_w_0())
-                    .child(pencil),
-                None,
-            )
-        }
-        EditValue::Empty(prompt) => (
-            row.aria_description(prompt)
-                .child(super::icon(icons::ADD, Type::Body, c.muted).mr(XS))
-                .child(super::secondary_text(prompt).min_w_0()),
-            None,
-        ),
-        EditValue::Blocked { words, reason } => (
-            row.child(super::text(Type::Small, c.result.warning, words)),
-            Some(reason.into()),
-        ),
-    };
-    let row = action(row, focus, Ring::Edge, blocked, window, cx, |row| {
-        row.cursor_pointer()
-            .hover(|s| s.bg(c.hover))
-            .on_click(on_click)
-    });
-    target(
-        super::named_target(row, gpui::Role::Button, name),
-        element_name(&id),
-    )
-}
-
 /// Actions on one line that wraps (Lookup's `New NPC “…”` and `New location “…”`, World's
 /// `Make NPC` and `Make location`). Every action that starts a line, the first line or one it
 /// wrapped to, stands at the text edge: a quiet one is `line_start` (its words at the edge, its
@@ -778,6 +747,7 @@ pub struct IconButton {
     id: ElementId,
     icon: &'static str,
     name: SharedString,
+    listed: bool,
     hint: Option<SharedString>,
     on: Option<bool>,
     expanded: Option<bool>,
@@ -786,6 +756,20 @@ pub struct IconButton {
 }
 
 impl IconButton {
+    /// The rail and Lookup use paired history arrows. A link to a parent
+    /// instead names that destination on the button.
+    pub fn history(
+        id: impl Into<ElementId>,
+        step: crate::history::Step,
+        name: impl Into<SharedString>,
+    ) -> Self {
+        let icon = match step {
+            crate::history::Step::Back => crate::gui::icons::HISTORY_BACK,
+            crate::history::Step::Forward => crate::gui::icons::phosphor::ARROW_RIGHT,
+        };
+        Self::new(id, icon, name)
+    }
+
     pub fn new(
         id: impl Into<ElementId>,
         icon: &'static str,
@@ -795,6 +779,7 @@ impl IconButton {
             id: id.into(),
             icon,
             name: name.into(),
+            listed: false,
             hint: None,
             on: None,
             expanded: None,
@@ -808,6 +793,12 @@ impl IconButton {
         blocked(reason),
         /// Hover words that say more than the name (its key).
         hint(text),
+    }
+
+    /// The list owns the one Tab stop. Its Menu key opens this same popup.
+    pub(super) fn listed(mut self, _: super::list::Listed) -> Self {
+        self.listed = true;
+        self
     }
 
     /// A view toggle: shown on (selected fill) or off.
@@ -848,23 +839,28 @@ impl RenderOnce for IconButton {
             .aria_label(self.name.clone())
             .child(SharedString::new_static(self.icon));
         let focused = keyboard.is_focused(window) && window.last_input_was_keyboard();
-        let button = action(
-            button,
-            keyboard,
-            Ring::Border,
-            self.blocked,
-            window,
-            cx,
-            |button| {
-                let mut button = with_hint(button, hint, focused)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(c.hover).text_color(c.text));
-                if let Some(on_click) = self.on_click {
-                    button = button.on_click(move |event, window, cx| on_click(event, window, cx));
-                }
-                button
-            },
-        );
+        let enable = |button| {
+            let mut button = with_hint(button, hint, focused)
+                .cursor_pointer()
+                .hover(|s| s.bg(c.hover).text_color(c.text));
+            if let Some(on_click) = self.on_click {
+                button = button.on_click(move |event, window, cx| on_click(event, window, cx));
+            }
+            button
+        };
+        let button = if self.listed && self.blocked.is_none() {
+            enable(button)
+        } else {
+            action(
+                button,
+                keyboard,
+                Ring::Border,
+                self.blocked,
+                window,
+                cx,
+                enable,
+            )
+        };
         let button = target(button, self.name.clone());
         target(button, element_name(&self.id))
     }

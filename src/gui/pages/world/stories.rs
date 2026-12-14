@@ -8,7 +8,7 @@ use crate::{
         stories::{Cue, INLINE, Reminder, cues, is_story},
     },
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, prelude::FluentBuilder as _};
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -170,7 +170,7 @@ pub(super) fn for_note(
     let story = is_story(&index.items[at]);
     let inline = if story { 0 } else { INLINE };
     let from = index.items[at].entry.id;
-    let mut column = kit::v_flex().pt(theme::S);
+    let mut column = kit::v_flex().pt(if story { gpui::px(0.0) } else { theme::S });
     for (row, cue) in shown.by_ref().take(inline).enumerate() {
         column = column.child(reminder(index, cue, Some((host, at)), row, cx));
     }
@@ -187,11 +187,13 @@ pub(super) fn for_note(
                         "More reminders"
                     },
                 )
-                .line_start(),
+                .density(theme::Density::Read)
+                .when(!story, kit::Button::line_start),
             )
             .items_when_open({
                 let entity = cx.weak_entity();
                 move || {
+                    let mut previous = None;
                     cues(&index, at)
                         .skip(inline)
                         .map(|(j, n)| {
@@ -199,10 +201,15 @@ pub(super) fn for_note(
                             let item = &index.items[j];
                             let id = item.entry.id;
                             let reminder = item.reminders[n].clone();
-                            let mut choice = kit::MenuItem::keyed(
-                                format!("story-{j}-{n}"),
-                                action(&item.entry.name, &reminder.describe()),
-                            );
+                            let mut choice =
+                                kit::MenuItem::keyed(format!("story-{j}-{n}"), reminder.describe())
+                                    .accessible_name(action(
+                                        &item.entry.name,
+                                        &reminder.describe(),
+                                    ));
+                            if previous.replace(j) != Some(j) {
+                                choice = choice.heading_before(item.entry.name.clone());
+                            }
                             if let Some(warning) = index.stories.warning((j, n)) {
                                 choice = choice.detail(warning.to_owned());
                             }

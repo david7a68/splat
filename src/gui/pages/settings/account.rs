@@ -28,7 +28,7 @@ pub(super) fn render(
         && !settings.signing_in_again()
         && settings.cookie().is_empty();
     let open = root.pages.settings.account_open || !optional;
-    let status = kit::h_flex()
+    let status = kit::wrapping_row()
         .min_h(Density::Read.control())
         .gap(S)
         .child(kit::status(&kit::Status::of(&settings.connection_status())))
@@ -37,17 +37,10 @@ pub(super) fn render(
                 || settings.sign_in_open() && account != Account::Busy
                 || account == Account::Restoring,
             |line| {
-                let label = if !open {
-                    "Connect…"
-                } else if account != Account::Restoring
-                    && (!settings.cookie().is_empty() || account == Account::Failed)
-                {
-                    "Clear and close"
-                } else {
-                    "Cancel"
-                };
+                let label = if !open { "Connect…" } else { "Cancel" };
                 line.child(
                     Button::quiet("account-connect-open", label)
+                        .name(if open { "Cancel sign-in" } else { label })
                         .density(Density::Read)
                         .on_click(kit::clicked(cx, move |root| {
                             if open {
@@ -55,6 +48,18 @@ pub(super) fn render(
                             } else {
                                 super::open_connect(root);
                             }
+                        })),
+                )
+            },
+        )
+        .when(
+            settings.can_forget() && account != Account::RemovalFailed,
+            |line| {
+                line.child(
+                    Button::quiet("account-disconnect", "Disconnect")
+                        .density(Density::Read)
+                        .on_click(kit::clicked(cx, |root| {
+                            root.pages.settings.disconnect = true;
                         })),
                 )
             },
@@ -93,10 +98,6 @@ fn body(
 ) -> AnyElement {
     let c = colors();
     let focus_cookie = root.pages.settings.reveal == Some(super::Reveal::Connect);
-    let campaigns = &root.app.campaigns;
-    let can_add = campaigns.form_open()
-        && campaigns.form_reason_words().is_none()
-        && campaigns.list_lock(root.app.blocked_switch()).is_none();
     let settings = &root.app.settings;
     let account = settings.account_now();
     let busy = account == Account::Busy;
@@ -117,6 +118,16 @@ fn body(
     }
     if let Some(words) = settings.session_ended() {
         column = column.child(kit::help(words));
+    }
+    if let Some(words) = settings.removal_failure() {
+        column = column.child(
+            Message::new(Tone::Error, words.to_owned()).action(
+                Button::secondary("account-forget-retry", "Try again")
+                    .on_click(kit::clicked(cx, |root| {
+                        root.app.settings.retry_removal(&root.ctx)
+                    })),
+            ),
+        );
     }
     if let Some(warning) = settings.warning() {
         let message = if account == Account::RemovalWarning {
@@ -220,18 +231,16 @@ fn body(
         let failure = settings.connect_failure().filter(|_| reason.is_none());
         let shown = reason.map(str::to_owned).or(failure.map(str::to_owned));
         let connect = if busy {
-            Button::secondary("account-cancel", "Cancel").on_click(kit::clicked(cx, close_sign_in))
+            Button::secondary("account-cancel", "Cancel")
+                .name("Cancel sign-in")
+                .on_click(kit::clicked(cx, close_sign_in))
         } else {
-            Button::primary_when(
-                reason.is_none() && account != Account::Connected && !can_add,
-                "account-connect",
-                "Connect",
-            )
-            .blocked(reason)
-            .on_click(kit::clicked(cx, |root| {
-                let SplatRoot { app, ctx, .. } = root;
-                app.settings.connect(ctx);
-            }))
+            Button::primary_when(settings.connect_ready(), "account-connect", "Connect")
+                .blocked(reason)
+                .on_click(kit::clicked(cx, |root| {
+                    let SplatRoot { app, ctx, .. } = root;
+                    app.settings.connect(ctx);
+                }))
         };
         column = column.child(
             kit::h_flex()
@@ -271,16 +280,6 @@ fn body(
             "Disconnect signs Splat out. It does not sign your browser out of D&D Beyond."
         }));
     }
-    if settings.can_forget() {
-        column = column.child(
-            Button::quiet("account-disconnect", "Disconnect")
-                .line_start()
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.pages.settings.disconnect = true;
-                })),
-        );
-    }
     column.into_any_element()
 }
 
@@ -296,9 +295,14 @@ pub(super) fn dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     root.pages.settings.disconnect.then(|| {
+        let keep = if root.app.settings.campaign_session().1.is_some() {
+            "Stay connected"
+        } else {
+            "Keep the sign-in"
+        };
         kit::Dialog::new("disconnect-account", "Disconnect from D&D Beyond?")
             .child(kit::body_text("Splat signs out and removes its saved sign-in from this computer. Your browser stays signed in."))
-            .action(Button::secondary("disconnect-cancel", "Cancel")
+            .action(Button::secondary("disconnect-cancel", keep)
                 .on_click(kit::clicked(cx, |root| root.pages.settings.disconnect = false)))
             .destructive(Button::destructive("disconnect-confirm", "Disconnect")
                 .on_click(kit::clicked(cx, |root| {

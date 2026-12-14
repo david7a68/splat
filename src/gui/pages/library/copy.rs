@@ -31,12 +31,16 @@ pub(super) fn render(
     let Some(dialog) = root.app.copy_dialog.as_mut() else {
         return div().into_any_element();
     };
-    let mut frame = kit::Dialog::new("copy-entry", format!("Copy “{}” to…", dialog.source_name()))
-        .on_escape(act(cx, |root, _, cx| {
-            let ctx = root.ctx.clone();
-            root.app.follow_copy_dialog(&ctx, false);
-            cx.notify();
-        }));
+    let title = if dialog.completed().is_some() {
+        "Copied".to_owned()
+    } else {
+        format!("Copy “{}” to…", dialog.source_name())
+    };
+    let mut frame = kit::Dialog::new("copy-entry", title).on_escape(act(cx, |root, _, cx| {
+        let ctx = root.ctx.clone();
+        root.app.follow_copy_dialog(&ctx, false);
+        cx.notify();
+    }));
     if let Some((message, path, add_to)) = dialog.completed() {
         let mut result = div()
             .id("copy-result")
@@ -167,13 +171,15 @@ pub(super) fn render(
     if let Some(destination) = destination {
         frame = frame.child(kit::field(
             "Folder",
-            Some(gpui::SharedString::new_static(
-                "Type a new folder, or choose one. A new folder is made with the file.",
-            )),
+            Some(gpui::SharedString::new_static(super::forms::FOLDER_HELP)),
             None,
             folder,
         ));
-        if !destination.is_campaign() && campaigns.active_campaign().is_some() {
+        if dialog.whole(destination) {
+            frame = frame.child(kit::help(
+                "The campaign already includes every entry in this package.",
+            ));
+        } else if !destination.is_campaign() && campaigns.active_campaign().is_some() {
             frame = frame.child(
                 kit::v_flex()
                     .gap(XS)
@@ -285,7 +291,13 @@ pub(super) fn render(
     } else {
         format!("Copy {} entries", plan.shared.len() + 1)
     };
-    let commit = kit::Button::primary("copy-create", label).on_click(kit::clicked(cx, create));
+    let choice_block = dialog.choice_block(&destinations, campaigns);
+    if let Some(reason) = choice_block {
+        frame = frame.child(kit::help(reason));
+    }
+    let commit = kit::Button::primary("copy-create", label)
+        .blocked(choice_block)
+        .on_click(kit::clicked(cx, create));
     frame.action(cancel).action(commit).present(window, cx)
 }
 

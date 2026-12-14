@@ -297,7 +297,8 @@ fn core_traits(parts: &mut Vec<Part>, traits: class::CoreTraits) {
 /// Draw the layout's `parts`. `lead_gap`: the gap before the prose, when nothing above needs
 /// none; `has_summary`: a reading's summary is above, which has its own.
 pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_gap: bool) {
-    if !has_summary && lead_gap {
+    let lead = !has_summary && lead_gap;
+    if lead {
         out.push(kit::gap(L));
     }
     let start = out.items.len();
@@ -324,7 +325,10 @@ pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_ga
                 out.push(column);
                 out.push(kit::gap(M));
             }
-            Part::Heading(title) => out.heading(title.clone()),
+            Part::Heading(title) => out.section_heading(
+                title.clone(),
+                out.items.is_empty() || (lead && out.items.len() == start),
+            ),
             Part::Prose(text) => out.prose(text),
             Part::Markdown(name, text) => {
                 let id = out.next_id(name);

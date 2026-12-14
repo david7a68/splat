@@ -146,13 +146,8 @@ impl Message {
         id: impl Into<gpui::ElementId>,
         draft: impl Into<SharedString>,
     ) -> Self {
-        let draft = draft.into();
         self.detail(super::secondary_text("Overwrite replaces the changed text in the file. To keep both edits, copy your draft, reload, then paste the words you want."))
-            .action(super::Button::secondary(id, "Copy my draft")
-                .density(Density::Read)
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(draft.to_string()));
-                }))
+            .action(CopyDraft { id: id.into(), draft: draft.into() })
     }
 
     /// A line under the actions, at the words' edge (a blocked Undo's reason).
@@ -283,6 +278,35 @@ pub trait MessageAction: IntoElement {
 impl MessageAction for super::Button {
     fn hang(&self) -> gpui::Pixels {
         super::Button::hang(self)
+    }
+}
+
+#[derive(IntoElement)]
+struct CopyDraft {
+    id: gpui::ElementId,
+    draft: SharedString,
+}
+
+impl MessageAction for CopyDraft {}
+
+impl RenderOnce for CopyDraft {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const LABEL: &str = "Copy my draft";
+        let state = window.use_keyed_state(
+            gpui::ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "receipt".into()),
+            cx,
+            |_, _| None::<super::Copied<SharedString>>,
+        );
+        let copied = state.read(cx).as_ref().and_then(super::Copied::owner) == Some(&self.draft);
+        super::Button::secondary(self.id, if copied { "Copied" } else { LABEL })
+            .name(LABEL)
+            .reserve_label(LABEL)
+            .density(Density::Read)
+            .on_click(move |_, window, cx| {
+                let receipt =
+                    super::Copied::write(self.draft.clone(), self.draft.to_string(), window, cx);
+                state.update(cx, |state, _| *state = Some(receipt));
+            })
     }
 }
 

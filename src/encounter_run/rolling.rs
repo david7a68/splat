@@ -1013,7 +1013,7 @@ impl Run {
                     Some(super::effect::Time::Uses { uses, left }) => [
                         (left > 0).then(|| {
                             (
-                                format!("Spend one use of {name} ({left} of {uses} left)"),
+                                format!("{name} · Spend one use ({left} of {uses} left)"),
                                 RowChoice::Spend(at),
                             )
                         }),
@@ -1037,7 +1037,10 @@ impl Run {
             })
             .collect();
         if !counters.is_empty() {
-            sections.push(("Counters".to_owned(), counters));
+            sections.push((
+                format!("{} · Counters", self.state.participants[row].shown_name()),
+                counters,
+            ));
         }
         sections
     }
@@ -1262,7 +1265,7 @@ impl Run {
                     && (first.natural == Some(1) || armor.is_some_and(|armor| first.total < armor))
             });
             if short {
-                words.push(format!("{} damage if it hits", damage.total.max(0)));
+                words.push(format!("if it hits, {} damage", damage.total.max(0)));
                 self.amount.clear();
                 let key = self.state.participants[row].key.clone();
                 self.move_offer(OfferMove::Offer(HitOffer {
@@ -3752,9 +3755,9 @@ mod tests {
             run.state.random = Random::controlled([face as u32, 1, 1]);
             run.target(target, None);
             let badge = run.row_badge(target).unwrap();
-            let condition = if meets { "" } else { " if it hits" };
+            let condition = if meets { "" } else { "if it hits, " };
             assert!(
-                badge.ends_with(&format!("{} vs AC {armor} · 4 damage{condition}", face + 4))
+                badge.ends_with(&format!("{} vs AC {armor} · {condition}4 damage", face + 4))
                     && !badge.contains("Hits")
                     && !badge.contains("Misses"),
                 "iter-19-R-ST2: {face}: {badge}"

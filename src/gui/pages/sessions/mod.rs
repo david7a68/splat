@@ -53,10 +53,7 @@ pub struct State {
     /// Prepared before the panes draw and consumed by the footer in the same frame.
     banner: Option<crate::sessions::page::gpui_facade::Banner>,
     /// Brief confirmation on the Copy button, only for the words actually copied.
-    copied_draft: Option<(
-        splat_content_ui::note_editor::history::BodyRevision,
-        std::time::Instant,
-    )>,
+    copied_draft: Option<kit::Copied<splat_content_ui::note_editor::history::BodyRevision>>,
     /// The note editor's last words as the editor sent them, by session, so a change the
     /// program made (a load, an act) replaces the editor's words and the DM's typing never does.
     pub(super) note: note::State,
@@ -210,7 +207,8 @@ pub(super) fn new_item(root: &mut SplatRoot) {
             sessions.gv_new_template();
             root.pages.sessions.focus_template = true;
         }
-    } else if !sessions.gv_form_open() && !sessions.gv_locked() {
+    } else if !sessions.gv_locked() && (!sessions.gv_form_open() || sessions.gv_date_only()) {
+        sessions.leave_form();
         sessions.gv_open_form();
     }
 }
@@ -341,11 +339,6 @@ pub(crate) fn render(
     };
     let width = width - inset;
     let header = header::render(root, width - inset, folder_missing, window, cx);
-    let live = if root.app.sessions.recording() {
-        session::record_line(root, window, false, cx)
-    } else {
-        None
-    };
     let body = if folder_missing {
         folder_fault(root, cx)
     } else if templates {
@@ -360,13 +353,7 @@ pub(crate) fn render(
         .relative()
         .size_full()
         .child(kit::layer::room_start(px(0.0)))
-        .child(
-            kit::v_flex()
-                .flex_none()
-                .px(inset)
-                .child(header)
-                .children(live),
-        )
+        .child(kit::v_flex().flex_none().px(inset).child(header))
         .child(kit::layer::room_end())
         .child(div().pl(inset).flex_1().min_h_0().child(body))
         .children(dialog)
@@ -399,12 +386,26 @@ fn notes_view(
 ) -> AnyElement {
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
-    if sessions.gv_notes().is_empty() && !sessions.gv_form_open() && !holding {
-        let button = kit::Button::primary("session-empty-new", "New session")
-            .opens_form()
-            .on_click(kit::clicked(cx, new_item));
-        // The last session's delete keeps its result and Undo here: its place needs no other
-        // session.
+    if !sessions.gv_form_open()
+        && !holding
+        && (sessions.gv_notes().is_empty() || sessions.gv_selected().is_none())
+    {
+        let content = if sessions.gv_notes().is_empty() {
+            let button = kit::Button::primary("session-empty-new", "New session")
+                .opens_form()
+                .on_click(kit::clicked(cx, new_item));
+            super::page_empty(
+                crate::Page::Sessions,
+                icons::SESSIONS,
+                "No session notes yet",
+                Some("Start the first one from a template."),
+                Some(button),
+            )
+            .into_any_element()
+        } else {
+            list::render(root, width, cx)
+        };
+        // Deleting the last note or the last search match keeps Undo in view.
         // Ctrl+Z on the empty page (its New session, or an Undo) presses the newest Undo.
         let scope = kit::UndoScope::new("session-empty");
         let lines = root.app.sessions.gv_deleted_footer();
@@ -420,13 +421,7 @@ fn notes_view(
             .flex()
             .flex_col()
             .size_full()
-            .child(div().flex_1().min_h_0().child(super::page_empty(
-                crate::Page::Sessions,
-                icons::SESSIONS,
-                "No session notes yet",
-                Some("Start the first one from a template."),
-                Some(button),
-            )))
+            .child(div().flex_1().min_h_0().child(content))
             .children(footer)
             .into_any_element();
     }
@@ -438,7 +433,6 @@ fn notes_view(
         let form = kit::scroll_column(
             "session-form",
             kit::v_flex()
-                .pl(theme::S)
                 .children(previous)
                 .child(form::fields(root, cx)),
         );
@@ -446,7 +440,7 @@ fn notes_view(
             return form.into_any_element();
         }
         let left = session::left_column(width, width);
-        let list = list::render(root, window, cx);
+        let list = list::render(root, left.width(width, cx) - theme::S, cx);
         return kit::flex_row()
             .size_full()
             .gap(theme::L)
@@ -459,19 +453,12 @@ fn notes_view(
             .child(div().flex_1().min_w_0().h_full().child(form))
             .into_any_element();
     }
-    if sessions.gv_selected().is_none() && !holding {
-        return list::render(root, window, cx);
-    }
     session::render(root, width, window, cx)
 }
 
-/// A details field saves the entire header through its button's check. The note
-/// and the open plan group stay independent. Ctrl+S never creates a new session.
+/// Only the focused form may create. Use the same validation as its primary button.
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    if form::owns_save(root) {
-        root.app.sessions.gv_form_create();
-        return;
-    }
+    let focused = form::owns_save(root);
     let sessions = &mut root.app.sessions;
     if sessions.folder_missing() {
         return;
@@ -479,7 +466,11 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     if sessions.gv_templates_shown() {
         if !sessions.gv_new_template_open() {
             sessions.gv_save_template();
+        } else if focused && sessions.gv_new_template_name().is_some() {
+            templates::create_template(root);
         }
+    } else if focused && sessions.gv_form_open() {
+        sessions.gv_form_create();
     } else if !sessions.gv_form_open() || root.pages.save.form() == Some(super::encounters::GROUP) {
         if sessions.gv_editing_group_here(root.app.encounters.group_open_in_plan()) {
             super::encounters::save_key(root, cx);

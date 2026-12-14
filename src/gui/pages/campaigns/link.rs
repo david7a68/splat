@@ -84,7 +84,6 @@ pub(super) fn render(
             cx,
         ))
         .child(kit::gap(S))
-        .child(details)
         .child(session_folder(root, lock, cx));
     root.app
         .encounters
@@ -93,12 +92,15 @@ pub(super) fn render(
     for kind in CombatFolder::ALL {
         folders = folders.child(combat_folder(root, &campaign, kind, cx));
     }
-    let (groups, _) = super::form_groups(root.page_width(window, cx), overview, folders);
+    let groups = super::form_groups(root.page_width(window, cx), overview, folders);
     let mut pane = Pane::new("campaign-link")
         .flush()
         .scope(&scope())
         .children(campaign_list::blocked_reason(lock))
-        .child(groups.pb(L));
+        .child(groups)
+        .child(kit::gap(S))
+        .child(details)
+        .child(kit::gap(L));
     for line in settings::footer("campaign-link-footer", &scope(), lines, cx) {
         pane = pane.footer(line);
     }

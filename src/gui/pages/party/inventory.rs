@@ -12,25 +12,28 @@ pub(super) const WARNING: &str =
     "This changes the party inventory on D&D Beyond. You cannot undo it in Splat.";
 
 pub(super) fn open(root: &mut SplatRoot) {
-    root.app.party.by_hand.leave();
-    if root.app.party.by_hand.form.is_some() {
+    let was_open = root.app.party.reader.inventory.open();
+    if !root.app.open_party_inventory() {
         return;
     }
-    if !root.app.party.reader.inventory.open() {
+    if !was_open {
         root.pages.party.inventory.reset();
         root.pages.party.hovered_stack = None;
         root.pages.party.stock_list = None;
     }
-    root.pages.party.sheet_open = false;
     root.pages.party.focus_inventory = false;
-    if root.app.party.reader.inventory.adjustment().is_none() {
-        root.app.party.reader.inventory.show(Pane::Items);
-    }
+}
+
+fn leave_catalog(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    root.app.party.reader.inventory.show(Pane::Items);
+    root.app.party_sheet_open = false;
+    root.pages.party.focus_inventory = false;
+    root.pages.party.inventory.focus(window, cx);
 }
 
 pub(super) fn close(root: &mut SplatRoot) {
     if root.app.party.reader.inventory.open() {
-        root.app.party.reader.inventory.show(Pane::Closed);
+        root.app.party.reader.inventory.hide();
         root.pages.party.inventory.reset();
         root.pages.party.hovered_stack = None;
         root.pages.party.stock_list = None;
@@ -44,15 +47,14 @@ pub(crate) fn escape(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let inv = &root.app.party.reader.inventory;
-    if !inv.open() {
+    if !inv.open() || !root.pages.party.inventory_visible {
         return false;
     }
     if inv.adjustment().is_some() {
         root.app.party.reader.inventory.cancel();
         root.pages.party.inventory.focus(window, cx);
     } else if inv.adding() {
-        open(root);
-        root.pages.party.inventory.focus(window, cx);
+        leave_catalog(root, window, cx);
     } else {
         close(root);
         root.pages.party.members.focus(window, cx);
@@ -64,7 +66,7 @@ pub(crate) fn escape(
 pub(super) fn footer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let inv = &root.app.party.reader.inventory;
     let mut lines = Vec::new();
-    if inv.open()
+    if root.pages.party.inventory_visible
         && let Some(error) = &inv.error
     {
         lines.push(kit::Message::new(kit::Tone::Error, error.clone()).into_any_element());
@@ -138,8 +140,7 @@ pub(super) fn pane(
             .name("Back to inventory")
             .icon(icons::HISTORY_BACK)
             .on_click(cx.listener(|root, _, window, cx| {
-                open(root);
-                root.pages.party.inventory.focus(window, cx);
+                leave_catalog(root, window, cx);
                 cx.notify();
             }))
     } else {
@@ -240,7 +241,7 @@ pub(super) fn pane(
             },
         );
     }
-    let mut search = if adding || inv.count().is_some_and(|n| n > 8) || !inv.query().is_empty() {
+    let search = if adding || inv.count().is_some_and(|n| n > 8) || !inv.query().is_empty() {
         let label = if adding {
             "Search D&D Beyond items"
         } else {
@@ -276,24 +277,17 @@ pub(super) fn pane(
         None
     };
     let mut header = kit::wrapping_row().gap(S).justify_between();
-    let mut action = Some(action);
-    if adding {
-        header = header.children(action.take());
+    if wide || search.is_none() {
+        header = header.child(div().w(px(180.0)).flex_none().child(heading));
     }
-    if adding || wide || search.is_none() {
-        header = header.child(heading);
-    }
-    if (!adding || width >= px(368.0))
-        && let Some(field) = search.take()
-    {
+    if let Some(field) = search {
         header = header.child(div().flex_1().min_w_0().child(field));
     }
     let mut pane = kit::v_flex()
         .size_full()
         .max_w(LIST_MEASURE)
         .gap(S)
-        .child(header.children(action))
-        .children(search);
+        .child(header.child(div().w(px(120.0)).flex_none().child(action)));
     if let Some(bag) = inv.catalog_bag() {
         pane = pane.child(kit::text::one_line(
             Type::Small,
@@ -420,19 +414,6 @@ fn listed(
         .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)))
 }
 
-fn with_action(line: kit::Row, id: &str, action: &'static str, active: bool) -> AnyElement {
-    let group = SharedString::from(format!("inventory-hover-{id}"));
-    let label = kit::text(Type::Small, colors().accent, action)
-        .when(!active, |s| {
-            s.invisible().group_hover(group.clone(), |s| s.visible())
-        })
-        .flex_none();
-    div()
-        .group(group)
-        .child(line.child(label))
-        .into_any_element()
-}
-
 fn stack_count(n: usize) -> String {
     match n {
         0 => "Empty".into(),
@@ -493,7 +474,10 @@ fn catalog_row(
                 .flex_none()
                 .child(kit::secondary_text(holding)),
         );
-    Some(with_action(line, &id, action, active))
+    Some(
+        line.child(kit::text(Type::Small, colors().accent, action).flex_none())
+            .into_any_element(),
+    )
 }
 
 fn stock_row(
@@ -823,9 +807,12 @@ fn question(
     let escape = cx.listener(move |root, _: &(), window, cx| cancel(root, window, cx));
     let send = cx.listener(|root, _: &gpui::ClickEvent, window, cx| {
         if let Some(session) = root.app.settings.campaign_session().1 {
-            root.pages.party.focus_inventory = root.app.party.reader.inventory.adding();
             root.app.party.reader.send_inventory(session, &root.ctx);
-            if !root.pages.party.focus_inventory {
+            // Return to the initiating list. Escape can then leave the catalogue
+            // without first clearing its search.
+            if root.app.party.reader.inventory.adding() {
+                root.pages.party.catalog.focus(window, cx);
+            } else {
                 root.pages.party.inventory.focus(window, cx);
             }
             cx.notify();

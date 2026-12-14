@@ -15,8 +15,8 @@ The first row holds the headings. Type the first heading, then press Tab to move
 | `/4x` | “Type the number of columns.” |
 | `/0x3` | “Use at least 1 row and 1 column.” |
 
-Accept `x`, `X` and `×`. Preview the dimensions as the user types. Show a grid with a marked
-header for sizes up to 6 × 6. Accept at most 10,000 cells. An incomplete or invalid size
+Accept `x`, `X` and `×`. Show the dimensions once. For sizes up to 6 × 6, show them beside
+a grid with a marked header. For larger sizes, use the command hint. Accept at most 10,000 cells. An incomplete or invalid size
 cannot create a table. Escape keeps the typed text. Enter on a bare slash ends the line.
 
 Only offer a table where a Markdown block can start. Keep the other slash commands available

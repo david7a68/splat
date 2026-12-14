@@ -128,8 +128,7 @@ pub struct State {
     /// Start with every tracker visible. A fold is the DM's choice.
     more_folded: bool,
     /// A local search never changes the entry held by Lookup.
-    find: Option<String>,
-    focus_find: bool,
+    find: String,
     /// Kept across a switch to the reader or a close. Only a notice jump starts at the top.
     scroll: ScrollHandle,
     keyboard: TrackerKeyboard,
@@ -145,6 +144,7 @@ pub struct State {
     /// The rows of each open history that its last frame found in or near the reader's view
     /// (`history::rows_in_view`): only those are built.
     pub(crate) history_shown: history::Shown,
+    history_menu: history::Previews,
 }
 
 /// The control survives a change of host by identity. Its GPUI handle only
@@ -263,6 +263,7 @@ struct ActionView {
 struct Laid {
     revision: Revision,
     due: Vec<DueRow>,
+    days: std::collections::HashMap<String, usize>,
     trackers: Vec<TrackerView>,
     inline: HashSet<(Option<uuid::Uuid>, String)>,
     /// Keep the current numbers on one right edge, even beside a goal.
@@ -348,6 +349,12 @@ fn lay(state: &mut State, trackers: &Trackers, window: &Window) {
     state.laid = Some(Laid {
         revision,
         due: crate::trackers::view::due_rows(trackers),
+        days: rules
+            .day_marks
+            .iter()
+            .enumerate()
+            .map(|(at, day)| (day.key.clone(), at))
+            .collect(),
         trackers: rows,
         inline,
         goal,
@@ -369,7 +376,7 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     let state = &mut root.pages.trackers;
     state.keyboard.resume.set(false);
     state.jump = notice;
-    state.find = None;
+    state.find.clear();
     state.start_at_top();
 }
 
@@ -479,54 +486,28 @@ pub(crate) fn render_view(
     let body = render_body(root, sides, window, cx);
     // Search takes the keyboard on the first visit or when the previous control is gone.
     let focus = root.pages.trackers.keyboard.resume.replace(false);
-    let searching = root.pages.trackers.find.is_some();
-    let search = if let Some(query) = &root.pages.trackers.find {
-        let focus_find = std::mem::take(&mut root.pages.trackers.focus_find);
-        kit::TextField::new("trackers-find", query.clone())
-            .search()
-            .focus_selected(focus || focus_find)
-            .placeholder("Find a tracker…")
-            .clearable("trackers-clear-find", "Clear tracker search")
-            .name("Find a tracker")
-            .on_change(kit::on_edit(cx, |root, words: &str| {
-                root.pages.trackers.find = Some(words.to_owned());
-                root.pages.trackers.start_at_top();
-            }))
-            .on_escape(act(cx, |root| root.pages.trackers.find = None))
-    } else {
-        kit::TextField::new("trackers-search", "")
-            .search()
-            .focus_selected(focus)
-            .placeholder("Search Lookup…")
-            .name("Search Lookup")
-            .on_change(kit::on_edit(cx, |root, words: &str| {
-                root.app.lookup.search_from_trackers(words);
-            }))
-    };
+    let search = kit::TextField::search_for(
+        "trackers-find",
+        root.pages.trackers.find.clone(),
+        "Find a tracker",
+        "Find a tracker…",
+        cx,
+        |root, words| {
+            root.pages.trackers.keyboard.last.take();
+            words.clone_into(&mut root.pages.trackers.find);
+            root.pages.trackers.start_at_top();
+        },
+    )
+    .focus_selected(focus)
+    .clearable("trackers-clear-find", "Clear tracker search");
     let search = kit::h_flex()
         .gap(XS)
         .child(div().min_w_0().flex_1().child(search))
-        .when(
-            searching || root.app.trackers.rules.trackers.len() > 1,
-            |bar| {
-                let (label, name) = if searching {
-                    ("Lookup", "Return to Lookup search")
-                } else {
-                    ("Find", "Find in Trackers")
-                };
-                bar.child(
-                    kit::Button::quiet("trackers-local", label)
-                        .name(name)
-                        .hint(name)
-                        .density(Density::Read)
-                        .on_click(kit::clicked(cx, |root| {
-                            let state = &mut root.pages.trackers;
-                            state.find = state.find.is_none().then(String::new);
-                            state.focus_find = state.find.is_some();
-                            state.start_at_top();
-                        })),
-                )
-            },
+        .child(
+            kit::Button::quiet("trackers-lookup", "Lookup")
+                .hint("Search Lookup (Ctrl+K)")
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, |root| root.app.lookup.take_keyboard())),
         );
     kit::v_flex()
         .size_full()
@@ -742,16 +723,6 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             false,
         )));
     }
-    if !laid.due.is_empty() {
-        column = column.child(kit::group_heading("Due", laid.due.len(), banner.is_none()));
-        for (at, row) in laid.due.iter().enumerate() {
-            if at > 0 {
-                column = column.child(kit::rule().my(XS));
-            }
-            let jump = jump.as_ref() == Some(&row.notice.id);
-            column = column.child(due_row(trackers, row, jump, &state.keyboard, window, cx));
-        }
-    }
     // Only a field opened on Trackers is drawn here; one open in a tile stays the tile's.
     let controls = Controls {
         asking: trackers.asking(&AskedIn::Trackers),
@@ -760,37 +731,79 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         back: root.app.lookup.take_tracker_focus(),
         keyboard: &state.keyboard,
     };
-    let query = state
-        .find
-        .as_deref()
-        .unwrap_or_default()
-        .trim()
-        .to_lowercase();
-    let matches = |tracker: &&TrackerView| {
-        query.is_empty()
-            || tracker.name.to_lowercase().contains(&query)
-            || tracker
-                .lines
-                .iter()
-                .any(|line| line.name.to_lowercase().contains(&query))
-            || tracker
-                .actions
-                .iter()
-                .any(|action| action.label.to_lowercase().contains(&query))
-    };
-    let pinned: Vec<&TrackerView> = laid
+    let query = state.find.trim().to_lowercase();
+    let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
+    let due: Vec<_> = laid
+        .due
+        .iter()
+        .filter(|row| {
+            matches(&row.parts.short) || row.parts.rolls.iter().any(|roll| matches(&roll.label))
+        })
+        .collect();
+    if !due.is_empty() {
+        column = column.child(
+            kit::group_heading("Due", due.len(), banner.is_none())
+                .when(banner.is_none(), |heading| heading.pt(S)),
+        );
+        for (at, row) in due.iter().enumerate() {
+            if at > 0 {
+                column = column.child(kit::rule().my(XS));
+            }
+            if let NoticeRef::Day { mark, .. } = &row.notice.id
+                && let Some(&at) = laid.days.get(mark)
+            {
+                column = column.child(day_heading(
+                    &trackers.rules.day_marks[at],
+                    None,
+                    &controls,
+                    window,
+                    cx,
+                ));
+            }
+            let jump = jump.as_ref() == Some(&row.notice.id);
+            column = column.child(due_row(trackers, row, jump, &state.keyboard, window, cx));
+        }
+    }
+    // A tracker or action match shows the whole group. Otherwise retain just
+    // matching instances with their parent, even under a folded heading.
+    let (pinned, more): (Vec<_>, Vec<_>) = laid
         .trackers
         .iter()
-        .filter(|t| t.pin)
-        .filter(matches)
+        .filter_map(|tracker| {
+            let all = matches(&tracker.name) || tracker.actions.iter().any(|a| matches(&a.label));
+            if all {
+                Some((tracker, ""))
+            } else if tracker.lines.iter().any(|line| matches(&line.name)) {
+                Some((tracker, query.as_str()))
+            } else {
+                None
+            }
+        })
+        .partition(|(tracker, _)| tracker.pin);
+    let fold = !pinned.is_empty() && !more.is_empty() && query.is_empty();
+    if fold {
+        let first = laid.due.is_empty() && banner.is_none();
+        column = column
+            .child(kit::group_heading("Pinned", 0, first).when(first, |heading| heading.pt(S)));
+    }
+    let due_keys: HashSet<_> = laid.due.iter().map(|row| row.notice.key.as_str()).collect();
+    let scheduled: Vec<_> = trackers
+        .rules
+        .day_marks
+        .iter()
+        .filter_map(|day| {
+            let mark = day.def.as_ref().ok()?;
+            (matches(mark.title()) && !due_keys.contains(day.key.as_str()))
+                .then(|| (day, trackers.next_day(mark)))
+        })
         .collect();
-    let fold = !pinned.is_empty() && query.is_empty();
-    if !pinned.is_empty() {
-        column = column.child(kit::group_heading(
-            "Pinned",
-            0,
-            laid.due.is_empty() && banner.is_none(),
-        ));
+    if pinned.is_empty()
+        && more.is_empty()
+        && due.is_empty()
+        && scheduled.is_empty()
+        && !query.is_empty()
+    {
+        column = column.child(kit::secondary_text(crate::design::no_matches("trackers")).pt(S));
     }
     let (hold, scroll) = (state.hold.clone(), state.scroll.clone());
     column = column.child(
@@ -798,26 +811,10 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             hold.seen(bounds.top(), &scroll, window);
         })),
     );
-    for tracker in pinned {
-        column = column.child(tracker_lines(laid, tracker, &controls, window, cx));
+    for (tracker, filter) in pinned {
+        column = column.child(tracker_lines(laid, tracker, filter, &controls, window, cx));
     }
-    let more: Vec<&TrackerView> = laid
-        .trackers
-        .iter()
-        .filter(|t| !t.pin)
-        .filter(matches)
-        .collect();
-    if !fold {
-        if more.is_empty()
-            && !query.is_empty()
-            && !laid.trackers.iter().any(|t| t.pin && matches(&t))
-        {
-            column = column.child(kit::secondary_text("No tracker matches."));
-        }
-        for tracker in more {
-            column = column.child(tracker_lines(laid, tracker, &controls, window, cx));
-        }
-    } else if !more.is_empty() {
+    if fold {
         let open = !state.more_folded;
         let id = ElementId::from("trackers-more");
         let focus = state.keyboard.control(&id, window, cx);
@@ -832,47 +829,25 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 cx.notify();
             }),
         ));
-        if open {
-            for tracker in more {
-                column = column.child(tracker_lines(laid, tracker, &controls, window, cx));
-            }
+    }
+    if !fold || !state.more_folded {
+        for (tracker, filter) in more {
+            column = column.child(tracker_lines(laid, tracker, filter, &controls, window, cx));
         }
     }
-    if laid.trackers.is_empty() && laid.due.is_empty() && banner.is_none() {
+    if query.is_empty() && laid.trackers.is_empty() && laid.due.is_empty() && banner.is_none() {
         column = column.child(kit::body_text("Nothing is due"));
     }
-    let due_keys: HashSet<_> = laid.due.iter().map(|row| row.notice.key.as_str()).collect();
-    for day in &trackers.rules.day_marks {
-        let Ok(mark) = &day.def else { continue };
-        if due_keys.contains(day.key.as_str()) {
-            continue;
-        }
-        let (note, key) = (day.note, day.key.clone());
-        let name = mark.title().to_owned();
-        let id = ElementId::Name(format!("trackers-history-{note}-{key}").into());
-        let handle = state.keyboard.control(&id, window, cx);
-        let back = controls
-            .back
-            .as_ref()
-            .is_some_and(|(owner, member)| *owner == note && member == &key);
-        if back {
-            window.focus(&handle, cx);
-        }
-        let mut scheduled = kit::v_flex()
-            .flex_1()
-            .min_w_0()
-            .child(kit::body_text(name.clone()));
-        if let Some(next) = trackers.next_day(mark) {
-            scheduled = scheduled.child(kit::secondary_text(format!("Next on Day {next}")));
-        }
-        column = column.child(
-            kit::h_flex()
-                .pt(S)
-                .gap(S)
-                .child(scheduled)
-                .child(history_button(id, &name, &handle, note, key, cx))
-                .children(back.then(|| kit::reveal::reveal(kit::reveal::Align::Top))),
-        );
+    if !scheduled.is_empty() {
+        let heading = if scheduled.iter().all(|(_, next)| next.is_some()) {
+            "Coming up"
+        } else {
+            "Day marks"
+        };
+        column = column.child(kit::group_heading(heading, 0, false));
+    }
+    for (day, next) in scheduled {
+        column = column.child(day_heading(day, next, &controls, window, cx));
     }
     for (note, name) in &trackers.rules.empty_notes {
         let note = *note;
@@ -1031,7 +1006,7 @@ fn due_row(
             )
             .children(reveal.map(kit::reveal::reveal))
     };
-    let words = kit::body_text(parts.words.clone());
+    let words = kit::body_text(parts.under_heading.as_ref().unwrap_or(&parts.words).clone());
     let plain = parts.rolls.is_empty() && parts.checks.is_empty() && parts.other_results.is_empty();
     let mut block = kit::v_flex().gap(XS).pb(XS);
     if plain {
@@ -1073,6 +1048,9 @@ fn due_row(
                 .children(roll.blocked.map(kit::secondary_text))
                 .children(reveal.map(kit::reveal::reveal)),
         );
+        if let Some(names) = &roll.for_names {
+            block = block.child(kit::secondary_text(names.clone()));
+        }
         if !roll.results.is_empty() {
             block = block.child(results(&roll.results));
         }
@@ -1104,6 +1082,38 @@ struct Controls<'a> {
     keyboard: &'a TrackerKeyboard,
 }
 
+/// A reminder keeps the same name and History target when it moves to Due.
+fn day_heading(
+    day: &crate::trackers::Dated,
+    next: Option<u64>,
+    controls: &Controls<'_>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
+    let (note, key) = (day.note, day.key.clone());
+    let name = day.def.as_ref().expect("a usable day mark").title();
+    let id = ElementId::Name(format!("trackers-history-{note}-{key}").into());
+    let handle = controls.keyboard.control(&id, window, cx);
+    let back = controls
+        .back
+        .as_ref()
+        .is_some_and(|(owner, member)| *owner == note && member == &key);
+    if back {
+        window.focus(&handle, cx);
+    }
+    kit::h_flex()
+        .gap(S)
+        .child(
+            kit::v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(kit::text(Type::Strong, colors().text, name.to_owned()))
+                .children(next.map(|day| kit::secondary_text(format!("Next on Day {day}")))),
+        )
+        .child(history_button(id, name, &handle, note, key, cx))
+        .children(back.then(|| kit::reveal::reveal(kit::reveal::Align::Top)))
+}
+
 fn history_button(
     id: ElementId,
     name: &str,
@@ -1114,7 +1124,7 @@ fn history_button(
 ) -> kit::Button {
     let label = format!("History of {name}");
     kit::Button::quiet(id, "")
-        .icon(icons::SESSION_LIST)
+        .icon(icons::TRACKER_HISTORY)
         .density(Density::Read)
         .name(label.clone())
         .hint(label)
@@ -1128,6 +1138,7 @@ fn history_button(
 fn tracker_lines(
     laid: &Laid,
     tracker: &TrackerView,
+    filter: &str,
     controls: &Controls<'_>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -1152,6 +1163,7 @@ fn tracker_lines(
         window.focus(&handle, cx);
     }
     let history = history_button(history_id, &tracker.name, &handle, note, member, cx);
+    let history_width = history.width(window);
     let mut history = Some(div().flex_none().child(history));
     // Return to the entire row. The field is taller than its History control,
     // so anchoring the icon alone would scroll again when the value opens.
@@ -1172,6 +1184,9 @@ fn tracker_lines(
         );
     }
     for words in &tracker.lines {
+        if !filter.is_empty() && !words.name.to_lowercase().contains(filter) {
+            continue;
+        }
         let key = &tracker.key;
         let name = kit::text(Type::Strong, c.text, words.name.clone())
             .flex_1()
@@ -1288,8 +1303,11 @@ fn tracker_lines(
             .pl(indent)
             .min_h(Density::Read.control())
             .child(name)
-            .children(history.take())
             .child(value)
+            .children(history.take())
+            .when(tracker.grouped, |row| {
+                row.child(div().flex_none().w(history_width))
+            })
             .children(reveal.take());
         block = block
             .child(row)

@@ -786,7 +786,7 @@ pub fn reader_kind_line(owner: &Owner, listed: &str) -> String {
 /// The scope's name, as its menu says it.
 pub fn scope_name(campaigns: &Campaigns, scope: Scope) -> String {
     match scope {
-        Scope::Uses => "This campaign can use".to_owned(),
+        Scope::Uses => "Available here".to_owned(),
         Scope::All => "Everything".to_owned(),
         Scope::Builtin => BUILTIN_NAME.to_owned(),
         Scope::Package(id) => campaigns
@@ -794,7 +794,7 @@ pub fn scope_name(campaigns: &Campaigns, scope: Scope) -> String {
             .get(&id)
             .map(|&at| &campaigns.modules()[at])
             .map_or_else(|| "A package".to_owned(), |m| m.name.clone()),
-        Scope::Campaign => "Campaign entries".to_owned(),
+        Scope::Campaign => "Campaign only".to_owned(),
     }
 }
 
@@ -812,16 +812,19 @@ pub enum Scope {
     Campaign,
 }
 
-/// A package's About line count, in Campaign's form: `All entries chosen`, `5 of 6 entries
-/// chosen`, `No entries chosen`. Round 27 FA6: a ticked box counts as chosen, whoever ticked
-/// it, so the entries the DM's choices need (ticked and locked in Campaign) count too. The
-/// partial count is the one shared form (`design::outcome::chosen_count`, M0306).
-pub fn chosen_count(chosen: usize, needed: usize, total: usize) -> String {
-    match (chosen + needed).min(total) {
-        0 => "No entries chosen".into(),
-        ticked if ticked == total => "All entries chosen".into(),
-        ticked => design::outcome::chosen_count(ticked, total, "entries"),
+/// Count direct choices separately from entries included through other choices.
+pub fn chosen_count(chosen: usize, needed: usize, total: usize, whole: bool) -> String {
+    if whole {
+        return "Whole package, including future additions".into();
     }
+    let mut count = design::outcome::chosen_count(chosen, total, "entries");
+    if needed > 0 {
+        count.push_str(&format!(
+            " · {} required",
+            design::count(needed, "entry", "entries")
+        ));
+    }
+    count
 }
 
 /// How many entries leave Splat's lists when a package is unregistered. The manifest is not one.
@@ -1434,6 +1437,7 @@ struct Subtitles {
     /// Only built-ins need a source mark when an editable entry shares their name.
     builtin: std::collections::HashMap<String, Vec<usize>>,
     other: std::collections::HashMap<String, usize>,
+    campaign: std::collections::HashMap<String, std::collections::HashSet<usize>>,
     /// The closest named subsection for a repeated imported heading.
     context: std::collections::HashMap<usize, String>,
 }
@@ -1469,6 +1473,7 @@ pub struct Loaded {
     /// The entries the DM chose for the active campaign, without the entries those choices
     /// need. Counts that say `chosen` count only these (round 26 FC2, FD4).
     pub chosen: Option<std::collections::HashSet<Uuid>>,
+    pub whole: crate::content_workspace::WholePackages,
     subtitles: std::sync::OnceLock<Subtitles>,
     pub counts: std::sync::OnceLock<Vec<(Section, usize)>>,
     duplicate_ids: std::sync::OnceLock<std::collections::HashSet<Uuid>>,
@@ -2397,6 +2402,26 @@ impl Loaded {
                 }
             }
             *kept.other.entry(new.clone()).or_default() += 1;
+            if matches!(self.notes[at].owner, Owner::Campaign(_)) {
+                if let Some(peers) = kept.campaign.get_mut(&old) {
+                    peers.remove(&at);
+                    if peers.len() == 1 {
+                        let peer = *peers.iter().next().expect("remaining campaign entry");
+                        kept.lines[peer] = self.subtitle(peer, &kept);
+                    } else if peers.is_empty() {
+                        kept.campaign.remove(&old);
+                    }
+                }
+                let peers = kept.campaign.entry(new.clone()).or_default();
+                peers.insert(at);
+                if peers.len() == 2 {
+                    let peer = *peers
+                        .iter()
+                        .find(|&&other| other != at)
+                        .expect("first campaign entry");
+                    kept.lines[peer] = self.subtitle(peer, &kept);
+                }
+            }
             for name in [old, new] {
                 for &peer in kept.builtin.get(&name).into_iter().flatten() {
                     kept.lines[peer] = self.subtitle(peer, &kept);
@@ -2471,6 +2496,18 @@ impl Loaded {
             line
         };
         let mut subtitle = presentation::list_subtitle(&line, source);
+        if matches!(note.owner, Owner::Campaign(_))
+            && kept
+                .campaign
+                .get(&note.name().to_lowercase())
+                .is_some_and(|peers| peers.len() > 1)
+        {
+            let folder = note
+                .path
+                .rsplit_once('/')
+                .map_or("Main folder", |(folder, _)| folder);
+            subtitle.push_str(&format!(" · {folder}/"));
+        }
         if let Owner::Package(module) = &note.owner
                     && self.owners.iter().any(|owner| matches!(owner, Owner::Package(other) if other.id != module.id && other.name == module.name))
                 { subtitle.push_str(&format!(" · {}/", note.owner.folder())); }
@@ -2505,6 +2542,9 @@ impl Loaded {
             if note.owner == Owner::Builtin {
                 kept.builtin.entry(lower).or_default().push(at);
             } else {
+                if matches!(note.owner, Owner::Campaign(_)) {
+                    kept.campaign.entry(lower.clone()).or_default().insert(at);
+                }
                 *kept.other.entry(lower).or_default() += 1;
             }
             let Some(entry) = &note.entry else { continue };
@@ -3258,7 +3298,7 @@ pub fn note_text(name: &str, kind: &str, namespace: Option<&str>) -> String {
         return format!(
             "---\n{yaml}---\n\n# {name}\n\n{table}{}",
             if kind == "creature" {
-                "## Traits\n\n**Trait.** Describe the trait.\n\n## Actions\n\n**Attack.** Describe the attack.\n\n"
+                "## Traits\n\n## Actions\n\n"
             } else if kind == "spell" {
                 "Describe the spell.\n"
             } else {
@@ -3676,7 +3716,9 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
             let document = CampaignDocument::from_folder(campaign, &folder)?;
             folders.push(Ok(folder));
             let catalogue = Catalogue::from_folders(modules, Some(campaign), folders)?;
-            Ok(catalogue.closure(&document.selections, campaign.id))
+            let closure = catalogue.closure(&document.selections, campaign.id);
+            all.whole = document.whole_packages(&catalogue);
+            Ok(closure)
         });
         match selections {
             Ok(closure) => {

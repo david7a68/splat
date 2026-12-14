@@ -69,39 +69,52 @@ pub(crate) fn result(ctx: Option<&StateContext>, focus: &gpui::FocusHandle) -> O
 pub fn armed_line(
     view: &ArmedView,
     id: impl Fn(usize) -> ElementId,
-    mut bind: impl FnMut(super::Button, ArmedAction) -> super::Button,
+    bind: impl FnMut(super::Button, ArmedAction) -> super::Button,
 ) -> gpui::Div {
-    let c = colors();
-    let actions = super::button::line(view.actions.iter().enumerate().map(
-        |(at, &(words, action))| {
-            let button = if action.continues() {
-                super::Button::secondary(id(at), words).reserve_label("Reroll damage")
-            } else if action == ArmedAction::HalfMade {
-                super::Button::quiet(id(at), "Half on save")
-                    .name(words)
-                    .hint(words)
-            } else {
-                super::Button::quiet(id(at), words)
-            };
-            bind(button.density(Density::Read), action)
-        },
-    ));
     super::v_flex()
         .gap(XS)
+        .child(armed_hint(view))
+        .child(armed_actions(view, id, bind))
+}
+
+pub(crate) fn armed_hint(view: &ArmedView) -> gpui::Div {
+    let c = colors();
+    super::flex_row()
+        .items_start()
+        .w_full()
+        .gap(XS)
+        .child(super::icon(crate::gui::icons::ARMED, Type::Small, c.accent))
         .child(
-            super::flex_row()
-                .items_start()
-                .w_full()
-                .gap(XS)
-                .child(super::icon(crate::gui::icons::ARMED, Type::Small, c.accent))
-                .child(
-                    super::text(Type::Small, c.text, view.status.clone())
-                        .min_h(Type::Small.line_px() * 2.0)
-                        .flex_1()
-                        .min_w_0(),
-                ),
+            super::text(Type::Small, c.text, view.status.clone())
+                .min_h(Type::Small.line_px() * 2.0)
+                .flex_1()
+                .min_w_0(),
         )
-        .child(actions)
+}
+
+/// Run's pinned actions also fit beside a compact instruction.
+pub(crate) fn armed_actions(
+    view: &ArmedView,
+    id: impl Fn(usize) -> ElementId,
+    mut bind: impl FnMut(super::Button, ArmedAction) -> super::Button,
+) -> gpui::Div {
+    super::button::line(
+        view.actions
+            .iter()
+            .enumerate()
+            .map(|(at, &(words, action))| {
+                let button = if action.continues() {
+                    super::Button::secondary(id(at), words).reserve_label("Reroll damage")
+                } else if action == ArmedAction::HalfMade {
+                    super::Button::quiet(id(at), "Half on save")
+                        .name(words)
+                        .hint(words)
+                } else {
+                    super::Button::quiet(id(at), words)
+                };
+                bind(button.density(Density::Read), action)
+            }),
+    )
 }
 
 #[derive(IntoElement)]
@@ -113,6 +126,8 @@ pub struct RollNumber {
     link: RollLink,
     entry: crate::rolls::RollSource,
     roller: Option<usize>,
+    rail_only: bool,
+    marked: Option<SharedString>,
 }
 
 impl RollNumber {
@@ -131,12 +146,18 @@ impl RollNumber {
             score: None,
             entry,
             roller: None,
+            rail_only: false,
+            marked: None,
         }
     }
 
     properties! {
         /// An ability score beside the modifier inside the same button.
         score(text),
+        /// The rail already has the answer. Leave neighbouring controls clear.
+        rail_only(bool),
+        /// A fact marked by a dot beside the number, such as proficiency.
+        marked(text),
     }
 
     /// The run's row that rolls it, or `None` for a preview.
@@ -150,9 +171,16 @@ impl RenderOnce for RollNumber {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let keyboard = focus::own_handle(&self.id, window, cx).tab_stop(true);
-        let answer = result(cx.try_global::<Host>().map(|host| &host.0), &keyboard);
+        let answer = if self.rail_only {
+            None
+        } else {
+            result(cx.try_global::<Host>().map(|host| &host.0), &keyboard)
+        };
         let control = keyboard.clone();
         let mut hint = crate::rolls::hint(&self.link);
+        if let Some(detail) = &self.marked {
+            hint = format!("{detail}. {hint}");
+        }
         if let Some(score) = &self.score {
             hint = format!("{score}. {hint}");
         }
@@ -186,6 +214,14 @@ impl RenderOnce for RollNumber {
             .whitespace_nowrap()
             .aria_label(SharedString::from(hint.clone()))
             .child(body)
+            .children(self.marked.map(|_| {
+                div()
+                    .absolute()
+                    .right(-XS * 2.)
+                    .size(XS)
+                    .rounded_full()
+                    .bg(c.accent)
+            }))
             .relative()
             .children(answer)
             .with_tooltip(hint)

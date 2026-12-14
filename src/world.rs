@@ -1272,6 +1272,7 @@ pub fn start_fight(item: &Item, index: &ContentIndex) -> Option<StartFight> {
         });
     }
     (entry.kind == "creature"
+        && index.usable_in_play(item)
         && crate::lookup::entry_origin(Some(entry), item.is_private())
             != crate::lookup::Origin::Sheet)
         .then(|| StartFight {
@@ -2336,6 +2337,15 @@ fn holds_value(
         || targets(before).is_some_and(|then| Some(&then) == targets(shown).as_ref())
 }
 
+/// The same caption for the row, its field and its saved result.
+pub fn status_label(item: &Item) -> &'static str {
+    if stories::is_story(item) {
+        "Party status"
+    } else {
+        "Status"
+    }
+}
+
 /// A value change's result starts with the action. The arrow form stays in
 /// the note's Log lines only (`log_words`). `None` is a value that is not set.
 fn change_words(label: &str, before: Option<&str>, after: Option<&str>) -> String {
@@ -2431,6 +2441,7 @@ pub(crate) enum ChangeKind {
     PartOf,
     StatBlock,
     Status,
+    PartyStatus,
     Name,
     Identity(IdentityNoun),
     /// Everything the edit form saved at once.
@@ -2466,6 +2477,7 @@ impl ChangeKind {
             Self::Place => UndoStep::of(Verb::Change, "Place"),
             Self::PartOf => UndoStep::of(Verb::Change, "Part of"),
             Self::Status => UndoStep::of(Verb::Change, "Status"),
+            Self::PartyStatus => UndoStep::of(Verb::Change, "Party status"),
             Self::StatBlock => UndoStep::of(Verb::Change, "Stat block"),
             Self::Name => UndoStep::of(Verb::Change, "Name"),
             Self::Identity(_) => UndoStep::of(Verb::Separate, file),
@@ -2995,7 +3007,12 @@ impl FileRename {
     fn message(&self) -> String {
         let file = self.to.rsplit('/').next().unwrap_or(&self.to);
         let mut words = if self.retitled.is_some() {
-            format!("Renamed “{}” to “{}”.", self.from, self.to)
+            format!(
+                "Renamed “{}” to “{}”. Moved the file to {}.",
+                path_and_stem(&self.from).1,
+                path_and_stem(&self.to).1,
+                self.to
+            )
         } else {
             format!("The file is now {file}.")
         };
@@ -3539,7 +3556,7 @@ pub struct Held {
     /// Each open `Add to Log` field, by its entry and the session it was opened in. Its words
     /// wait while the reader shows another entry. Recovery keeps the stamp of a done scene.
     log_fields: LogFields,
-    /// The Log lines whose entry is gone, for the footer, until the DM copies or dismisses each.
+    /// The Log lines whose entry is gone, for the footer, until the DM dismisses each.
     gone_log_lines: Vec<GoneLog>,
     /// Log lines the DM dismissed with their typed words, each with its Undo (ruling R3): the
     /// only copy of those words.
@@ -3726,7 +3743,7 @@ impl PageResult {
 
 /// `<name> draft discarded.` with `Undo discard of <name>`, the name every discarded draft's
 /// Undo has in the app; its visible label gives way by whole words where the footer is narrow.
-pub(crate) fn discarded_outcome(name: &str, act: FooterAct) -> KeptOutcome<FooterAct> {
+pub fn discarded_outcome(name: &str, act: FooterAct) -> KeptOutcome<FooterAct> {
     KeptOutcome::Notice(
         Notice::new(crate::design::outcome::discarded_draft(name)),
         UndoStep::of(Verb::Discard, name).pressed_as(act),
@@ -3746,7 +3763,7 @@ enum GoneField {
 }
 
 /// The typed words of a field whose entry is gone: the footer says them, with `Copy text`,
-/// until the DM copies or dismisses them.
+/// until the DM dismisses them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GoneLog {
     field: GoneField,
@@ -3819,6 +3836,11 @@ pub fn title_line_rows(room: f32, line: f32, title: f32, widths: &[f32]) -> Opti
 pub enum FooterAct {
     /// The note's creation, shared by World and Lookup.
     UndoCreation(Uuid),
+    UndoNewForm,
+    UndoNameDraft,
+    UndoAnswerDraft,
+    UndoThreadDraft,
+    CopyLinkingFiles(Arc<str>),
     UndoDelete,
     DeletedPage(bool),
     CopyKeptLinks,
@@ -3938,6 +3960,8 @@ impl Slot {
 /// What a recovery of a world entry's text did (`Slot::Recovery`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Recovery {
+    Log,
+    Status,
     Discard,
     Reload,
     Overwrite,
@@ -3963,6 +3987,8 @@ enum ReaderResult {
     Identity(Uuid, Change),
     /// The entry and the draft let go.
     Discarded(Uuid, Box<edit::EditDraft>),
+    LogDiscarded(LogKey, Box<LogField>),
+    StatusDiscarded(LogKey, StatusDraft),
     /// The entry whose open draft Reload replaced; the draft keeps what Undo brings back.
     Reloaded(Uuid, Uuid),
     /// The campaign and the entry whose text Reload replaced; the text's draft keeps what Undo
@@ -3986,6 +4012,8 @@ impl design::results::Kept for ReaderResult {
             }
             Self::Identity(..) => Slot::Identity,
             Self::Discarded(id, draft) => Slot::Discarded(draft.campaign, *id),
+            Self::LogDiscarded((campaign, id), _) => recovery(Recovery::Log, *campaign, *id),
+            Self::StatusDiscarded((campaign, id), _) => recovery(Recovery::Status, *campaign, *id),
             Self::Reloaded(campaign, id) => Slot::Reloaded(*campaign, *id),
             Self::TextReloaded(campaign, id) => recovery(Recovery::Reload, *campaign, *id),
             Self::TextDiscarded(discarded) => {
@@ -4208,6 +4236,7 @@ impl Reader {
     }
 
     fn start_log(&mut self, key: LogKey, name: &str, words: &str, source: LogSource) {
+        self.end(recovery(Recovery::Log, key.0, key.1));
         let open = self.held.log_fields.open(key);
         open.field.focus = true;
         name.clone_into(&mut open.name);
@@ -4229,15 +4258,16 @@ impl Reader {
     ) {
         self.open_item(item);
         let key = (campaign, item.entry.id);
-        if self
-            .held
-            .log_fields
-            .get(&key)
-            .is_some_and(|open| !open.field.words.trim().is_empty())
-        {
-            self.error =
-                Some("Finish or discard the open Log line before recording a reminder.".into());
-            return;
+        if let Some(open) = self.held.log_fields.get_mut(&key) {
+            open.field.focus = true;
+            if matches!(&open.source, LogSource::Reminder(kept) if kept == &reminder) {
+                return;
+            }
+            if !open.field.words.trim().is_empty() {
+                self.error =
+                    Some("Finish or discard the open Log line before recording a reminder.".into());
+                return;
+            }
         }
         self.start_log(key, &item.entry.name, "", LogSource::Reminder(reminder));
         self.held.log_fields.open(key).from = from.filter(|origin| *origin != item.entry.id);
@@ -4270,6 +4300,10 @@ impl Reader {
     pub fn show_heading(&mut self, heading: Option<String>) {
         self.heading_document = None;
         self.heading = heading;
+    }
+
+    pub(crate) fn heading_requested(&self) -> bool {
+        self.heading.is_some()
     }
 
     fn settle(&mut self, go: Go) -> Option<Nav> {
@@ -4435,7 +4469,7 @@ impl Reader {
             "in" => "Place",
             "home" => "Home base",
             "part_of" => "Part of",
-            "status" => "Status",
+            "status" => status_label(item),
             _ => "Stat block",
         };
         // Two notes with one name: the one a value opens is named with its folder, so the
@@ -4524,7 +4558,11 @@ impl Reader {
                     campaign.id,
                     &item.entry.path,
                     words,
-                    ChangeKind::of_key(key),
+                    if key == "status" && stories::is_story(item) {
+                        ChangeKind::PartyStatus
+                    } else {
+                        ChangeKind::of_key(key)
+                    },
                 )
                 .map(Some)
         })();
@@ -4654,7 +4692,12 @@ impl Reader {
             written.change(
                 campaign.id,
                 &item.entry.path,
-                format!("Added “{}” to the roll tables.", choice.marker.key),
+                format!(
+                    "Added the {} table from “{}” to the roll tables. File {}.",
+                    design::reader::human_label(&choice.marker.key),
+                    item.entry.name,
+                    item.entry.path
+                ),
                 ChangeKind::RollTable,
             )
         })();
@@ -4877,6 +4920,8 @@ impl Reader {
                 }
                 // Drawn below.
                 ReaderResult::Discarded(..)
+                | ReaderResult::LogDiscarded(..)
+                | ReaderResult::StatusDiscarded(..)
                 | ReaderResult::TextDiscarded(_)
                 | ReaderResult::TextReloaded(..)
                 | ReaderResult::TextOverwritten(..) => false,
@@ -4914,13 +4959,22 @@ impl Reader {
         // their own note, a text let go whatever note is open, and an edit draft let go on its
         // own note or, when its note is gone, on any note; all in their own campaign. The ones
         // that show on any note have their own index (`kept::Kept::anywhere_in`).
-        let recoveries = [Recovery::Reload, Recovery::Overwrite]
-            .into_iter()
-            .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
-            .chain(self.held.results.anywhere_in(campaign.id));
+        let recoveries = [
+            Recovery::Log,
+            Recovery::Status,
+            Recovery::Reload,
+            Recovery::Overwrite,
+        ]
+        .into_iter()
+        .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
+        .chain(self.held.results.anywhere_in(campaign.id));
         for shown in recoveries {
             let shows = match shown.value() {
                 ReaderResult::TextDiscarded(_) | ReaderResult::TextOverwritten(..) => true,
+                ReaderResult::LogDiscarded(key, _) => {
+                    !editing && !self.held.log_fields.contains_key(key)
+                }
+                ReaderResult::StatusDiscarded(_, _) => !editing && !self.status_editing,
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
                 // A draft let go whose note is gone keeps its Undo while another entry is edited
                 // (the next Edit ends the Undo of its own entry).
@@ -4935,6 +4989,8 @@ impl Reader {
                     discarded_outcome(discarded.name(), FooterAct::Undo)
                 }
                 ReaderResult::Discarded(_, draft) => discarded_outcome(&draft.name, FooterAct::Undo),
+                ReaderResult::LogDiscarded(..) => discarded_outcome("Log line", FooterAct::Undo),
+                ReaderResult::StatusDiscarded(..) => discarded_outcome(status_label(item), FooterAct::Undo),
                 ReaderResult::TextReloaded(..) => KeptOutcome::Notice(
                     Notice::new(crate::sentence!(
                         "Reloaded from disk. Your previous text is kept until you type in it again."
@@ -4981,6 +5037,11 @@ impl Reader {
             ReaderResult::FileRename(_, rename) => rename
                 .undo(&texts, campaign)
                 .map(|kept| *kept_links.borrow_mut() = kept),
+            ReaderResult::LogDiscarded((owner, id), _)
+            | ReaderResult::StatusDiscarded((owner, id), _) => (*owner == campaign.id
+                && open == Some(*id))
+            .then_some(())
+            .ok_or_else(|| "Open the original note first.".to_owned()),
             ReaderResult::Discarded(..)
             | ReaderResult::Reloaded(..)
             | ReaderResult::TextReloaded(..) => Ok(()),
@@ -4988,6 +5049,18 @@ impl Reader {
             // Consumed only when it can be made: the words never drop.
             ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
         }) {
+            Ok((ReaderResult::LogDiscarded(key, mut log), ())) => {
+                log.field.focus = true;
+                *self.held.log_fields.open(key) = *log;
+                None
+            }
+            Ok((ReaderResult::StatusDiscarded(_, draft), ())) => {
+                self.status_start = draft.start;
+                self.status = draft.words;
+                self.status_editing = true;
+                self.status_select = true;
+                None
+            }
             Ok((ReaderResult::Discarded(id, draft), ())) => {
                 self.edits.insert(id, *draft);
                 None
@@ -8712,8 +8785,7 @@ mod tests {
             ),
             "{notices:?}"
         );
-        // X28 of app round 2: the notice stays until the DM copies or dismisses it. Lookup's
-        // Clear, and another entry shown after it, keep it; its choice ends it.
+        // The notice stays through Clear, opening another entry, and Copy.
         lookup.clear();
         let notices = |lookup: &mut Reader| lookup.gone_logs(campaign.id).count();
         assert_eq!(notices(&mut lookup), 1);
@@ -8738,6 +8810,16 @@ mod tests {
         };
         assert!(lookup.gone_logs(other.id).next().is_none());
         let first = gone.iter().find(|gone| gone.words == "Kept.").unwrap().id;
+        let (_, copied) = lookup.footer_press(
+            design::outcome::Press {
+                id: FooterAct::GoneCopy(first),
+                ticket: None,
+            },
+            None,
+            &campaign,
+        );
+        assert!(matches!(copied, Some(model::Effect::Copy(words)) if words == "Kept."));
+        assert_eq!(notices(&mut lookup), 2, "Copy leaves both drafts in view");
         // Its close icon ends it, and keeps its words for `Undo dismiss` (ruling R3).
         let _ = lookup.footer_press(
             design::outcome::Press {

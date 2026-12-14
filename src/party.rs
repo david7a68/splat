@@ -40,7 +40,7 @@ pub struct PartyHeader {
     pub icon: &'static str,
     /// Why Refresh party waits.
     pub refresh_reason: Option<String>,
-    /// `Open Settings` shows.
+    /// `Connect D&D Beyond` shows.
     pub connect: bool,
     /// `Refresh party` shows.
     pub refresh: bool,
@@ -51,29 +51,43 @@ impl PartyHeader {
         let reader = &party.reader;
         let selected = party.selected_sheet().filter(|_| showing_sheet);
         let sync = selected.and_then(|id| party.combat_for(id));
+        use splat_party::combat_sync::SyncState;
         let failed = reader.error.is_some()
             || selected.is_some_and(|id| reader.errors.contains_key(id))
-            || sync.is_some_and(|s| s.enabled && s.error.is_some());
+            || sync.is_some_and(|s| s.read_failed());
+        let sync_error = sync.is_some_and(|s| s.enabled && s.error.is_some());
+        let state = sync.map(|s| s.state());
         let ready = sync.is_some_and(|s| s.ready());
         let fetched = selected
             .and_then(|id| most_recent_sheet(party, id))
-            .filter(|_| !ready || failed)
+            .filter(|_| !ready || failed || sync_error)
             .map(|record| format!(" · Last read {}", record_age(record)))
             .unwrap_or_default();
         let refresh_reason = reader.refresh_wait();
-        let (icon, word) = if !connected {
-            (icons::OFFLINE, "Not connected")
-        } else if reader.loading() {
-            (icons::BUSY, "Refreshing…")
-        } else if failed {
-            (icons::ERROR, "Read failed")
-        } else if ready {
-            (icons::ONLINE, "Connected · Sheet ready")
-        } else if selected.is_some() && reader.stream_open() {
-            (icons::ONLINE, "Connected · Live updates")
-        } else {
-            (icons::ONLINE, "Connected")
-        };
+        let (icon, word) =
+            if !connected && linked && party.combat_sync() && !reader.members.is_empty() {
+                (icons::OFFLINE, "Not connected · Sync paused")
+            } else if !connected {
+                (icons::OFFLINE, "Not connected")
+            } else if reader.loading() {
+                (icons::BUSY, "Reading…")
+            } else if failed {
+                (icons::ERROR, "Read failed")
+            } else if sync_error {
+                (icons::ERROR, "Sync error")
+            } else if state == Some(SyncState::Conflict) {
+                (icons::WARN, "Connected · Conflict")
+            } else if state == Some(SyncState::ReadOnly) {
+                (icons::READ_ONLY, "Connected · Read only")
+            } else if state == Some(SyncState::NotSent) {
+                (icons::DRAFT, "Connected · Unsent sheet changes")
+            } else if ready {
+                (icons::ONLINE, "Connected · Combat sync on")
+            } else if selected.is_some() && reader.stream_open() {
+                (icons::ONLINE, "Connected · Live updates")
+            } else {
+                (icons::ONLINE, "Connected")
+            };
         // Another computer saves the sheets from automatic reads. Say so, because this
         // computer's notes change only through that computer and Obsidian Sync.
         let writer = reader
@@ -96,9 +110,7 @@ impl PartyHeader {
 pub fn tonight_words(party: &PartyState) -> Option<String> {
     let carry = party.tonight.as_ref()?;
     let mut parts = Vec::new();
-    if !carry.values.is_empty() {
-        parts.push(format!("HP as of {}.", carry.from));
-    } else if carry.full {
+    if carry.values.is_empty() && carry.full {
         parts.push("HP is full after the long rest.".to_owned());
     }
     if !carry.missing.is_empty() {
@@ -107,7 +119,7 @@ pub fn tonight_words(party: &PartyState) -> Option<String> {
             carry.missing.join(", ")
         ));
     }
-    Some(parts.join(" "))
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 struct Party<'a> {
@@ -143,7 +155,13 @@ impl Party<'_> {
             .hover(path.display().to_string())
         };
         if linked {
-            if let Some(error) = &reader.error {
+            if let Some(error) = &reader.error
+                && (!connected
+                    || self.party.has_members()
+                    || reader.inventory.open()
+                    || self.party.by_hand.form.is_some()
+                    || self.party.unconfirmed())
+            {
                 messages.outcome(FaultMessage::new(&PartyFault::Read(error)));
             }
             for (id, error) in &reader.errors {

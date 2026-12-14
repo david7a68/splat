@@ -50,7 +50,7 @@ pub struct States {
     pub party: party::State,
     pub reader: reader::State,
     pub run: run::State,
-    pub(crate) rolls: splat_party::party_sync::live_rolls::Reading,
+    pub(crate) rolls: super::live_rolls::History,
     pub screen: screen::State,
     pub sessions: sessions::State,
     pub settings: settings::State,
@@ -157,6 +157,14 @@ pub(super) fn new_item(page: Page) -> Option<NewItem> {
                 }
             },
         },
+        Page::Timeline => NewItem {
+            label: "Choose an event to add",
+            open: timeline::new_item,
+        },
+        Page::Party => NewItem {
+            label: "Add a character",
+            open: party::new_item,
+        },
         Page::Library => NewItem {
             label: "New entry",
             open: library::new_item,
@@ -178,7 +186,10 @@ pub(crate) fn keys(
     let area = if let Some(action) = new_item(page) {
         area.on_action(
             cx.listener(move |root, _: &super::keys::NewItem, window, cx| {
-                if root.app.page == page && !root.modal_open(window, cx) {
+                if root.app.page == page
+                    && !root.modal_open(window, cx)
+                    && (!page.needs_campaign() || root.app.campaigns.active_id().is_some())
+                {
                     (action.open)(root);
                     cx.notify();
                 }

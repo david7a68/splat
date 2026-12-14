@@ -7,9 +7,7 @@ use super::common::{editor_frame, narrow_panes, on_page, reason, row_menu, with_
 use super::editor::{self, Layout, add_column_with, back_line, filter};
 use crate::gui::theme::{Density, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use gpui::{
-    AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div, px,
-};
+use gpui::{AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div};
 use splat_encounters_ui::encounters::model::{
     ANY_ENCOUNTER, BelongsDetail, BelongsMatches, BelongsRevision, ChangesOf, GroupAt, GroupFields,
     GroupView, HeadAct, MemberAct, MemberRow, Roster, SaveTarget,
@@ -108,7 +106,8 @@ pub(super) fn render(
         root,
         head,
         body,
-        lines,
+        (lines, None),
+        add_width,
         cx,
     )
 }
@@ -144,18 +143,13 @@ fn head(
     .focus_selected(focus)
     .on_change(kit::on_edit(cx, |root, words: &str| {
         root.app.encounters.edit_group(|group| group.name(words));
+    }))
+    .on_enter(editor::on_key(cx, |root| {
+        super::filter::reset(root);
+        root.app.encounters.ask_focus_search();
     }));
 
-    let (icon, word, color) = &view.state;
-    let mut row = kit::wrapping_row()
-        .items_center()
-        .gap(S)
-        .min_h(Density::Read.control())
-        .child(kit::status(&kit::Status::new(
-            icon.clone(),
-            word.clone(),
-            crate::gui::theme::color(*color),
-        )));
+    let mut row = super::common::editor_state(root, &view.state, cx);
     if view.discard {
         row = row.child(
             kit::Button::quiet("group-discard", "Discard")
@@ -182,7 +176,7 @@ pub(super) fn fields(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let key = format!("{at:?}:{}", view.id);
-    let label = |words: &'static str| div().w(px(80.0)).flex_none().child(reason(words));
+    let label = changes::label;
     let side = kit::h_flex()
         .gap(S)
         .child(label("Default side"))
@@ -216,11 +210,20 @@ pub(super) fn fields(
                 }),
         ),
     );
-    let heading = super::common::composition_heading(
-        "Members",
-        view.count,
-        kit::text(Type::NumeralLarge, colors().text, view.heading.clone()),
-    );
+    let owned = matches!(at, GroupAt::Owned(_));
+    let show_belongs = !owned || kit::menu::is_open(&belongs_picker(at, view.id), window, cx);
+    let heading = if owned {
+        kit::h_flex()
+            .gap(S)
+            .child(kit::label("Members", view.count))
+            .child(reason(view.heading.clone()))
+    } else {
+        super::common::composition_heading(
+            "Members",
+            view.count,
+            kit::text(Type::NumeralLarge, colors().text, view.heading.clone()),
+        )
+    };
     let mut column = kit::v_flex()
         .gap(XS)
         .w_full()
@@ -232,13 +235,13 @@ pub(super) fn fields(
             &view.side,
             cx,
         ))
-        .child(belongs)
-        .children(view.belongs_help.map(kit::help))
+        .children(show_belongs.then_some(belongs))
+        .children(view.belongs_help.filter(|_| show_belongs).map(kit::help))
         .children(
             view.belongs_fault
                 .map(|words| kit::Message::new(kit::Tone::Warning, words).small()),
         )
-        .child(kit::gap(S))
+        .children((!owned).then(|| kit::gap(S)))
         .child(heading)
         .child(kit::rule());
     if view.members.is_empty() && view.unread.is_empty() {
@@ -408,13 +411,20 @@ fn member_row(
         },
     );
     let items = vec![
-        kit::key_list::move_item(true)
-            .blocked(member.first.then_some("Already first."))
-            .on_click(act(cx, at, MemberAct::Up(index))),
-        kit::key_list::move_item(false)
-            .blocked(member.last.then_some("Already last."))
-            .on_click(act(cx, at, MemberAct::Down(index))),
+        kit::MenuItem::new("Edit").on_click(kit::clicked(cx, move |root| {
+            super::common::toggle_member(root, at, index)
+        })),
+        kit::key_list::move_at_edge(true, member.first).on_click(act(cx, at, MemberAct::Up(index))),
+        kit::key_list::move_at_edge(false, member.last).on_click(act(
+            cx,
+            at,
+            MemberAct::Down(index),
+        )),
+        kit::MenuItem::new("Duplicate")
+            .blocked(member.fault.as_ref().map(|_| "Repair this member first."))
+            .on_click(act(cx, at, MemberAct::Duplicate(index))),
         kit::MenuItem::new("Remove")
+            .rule_before()
             .removal()
             .on_click(act(cx, at, MemberAct::Remove(index))),
     ];
@@ -514,7 +524,7 @@ fn member_row(
             .encounters
             .changes_form(&ChangesOf::Member(at, index))
     {
-        let form = changes::form(root, ChangesOf::Member(at, index), form, cx);
+        let form = changes::form(root, ChangesOf::Member(at, index), form, None, cx);
         block = block.child(form);
     }
     let this = ChangesOf::Member(at, index);

@@ -31,7 +31,7 @@ pub const APPLIES_AT_ONCE: &str = "Applies at once.";
 /// A settings form's save row: its state and quiet `Discard` at the left, its Save at the right,
 /// and under it, while the form has changes, why Save waits.
 #[derive(IntoElement)]
-#[must_use = "put it under the fields"]
+#[must_use = "place it with the fields it saves"]
 pub struct SaveRow {
     form: crate::SettingsForm,
     label: SharedString,
@@ -64,6 +64,11 @@ impl SaveRow {
                 (crate::SettingsForm::Packages, SaveWord::NoChanges) => Some(Status::new(
                     crate::gui::icons::OK,
                     "Selections saved",
+                    colors().muted,
+                )),
+                (crate::SettingsForm::RunSettings, SaveWord::NoChanges) => Some(Status::new(
+                    crate::gui::icons::OK,
+                    "Run settings saved",
                     colors().muted,
                 )),
                 (
@@ -142,8 +147,14 @@ impl RenderOnce for SaveRow {
             Density::Scan
         };
         let save_id = SharedString::from(format!("{id}-save"));
-        let save =
+        let mut save =
             Button::primary_when(self.primary, save_id, self.label).key_when("Ctrl+S", self.key);
+        if matches!(
+            self.form,
+            crate::SettingsForm::SessionFolder | crate::SettingsForm::CombatFolder(_)
+        ) {
+            save = save.reserve_label("Save encounter folder");
+        }
         let mut save = save.density(density).blocked(self.blocked.clone());
         if let Some(on_save) = self.on_save {
             save = save.on_click(move |event, window, cx| on_save(event, window, cx));

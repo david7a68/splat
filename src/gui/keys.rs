@@ -11,11 +11,11 @@
 use crate::Page;
 use crate::gui::kit::key_table::{self, Bound, Section};
 use crate::gui::kit::{self, Chord, KeyRow};
-use crate::gui::theme::{Density, S, Type, XS, colors};
+use crate::gui::theme::{Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, pages, places};
 use gpui::{
-    Action, AnyElement, App, ClipboardItem, Context, ElementId, IntoElement, ParentElement, Styled,
-    Window, actions, div, px,
+    Action, AnyElement, App, Context, ElementId, IntoElement, ParentElement, Styled, Window,
+    actions, div, px,
 };
 
 actions!(
@@ -69,7 +69,7 @@ kit::key_table::actions! {
         Escape [Chord::Plain("escape")] =>
             "Close the menu or dialog. Leave the active edit before closing a side panel",
         Undo [Chord::Ctrl("z")] =>
-            "Undo edits in a field or note. Elsewhere, use the latest Undo in the active pane, panel, tile or form",
+            "Undo typing or the latest action in this pane. If Undo is off screen, reveal it first. Press again to undo.",
         Settings [Chord::Ctrl(",")] => "Open Settings",
         FullScreen [Chord::Plain("f11")] => "Enter or leave full screen",
         Quit [Chord::Ctrl("q")] =>
@@ -81,7 +81,7 @@ const NEW: &[KeyRow<()>] = &[KeyRow::new((), &[Chord::Ctrl("n")], "Open the New 
 const SOURCE: &[KeyRow<()>] = &[KeyRow::new(
     (),
     &[Chord::Ctrl("e")],
-    "Switch between Read and the entry’s Markdown",
+    "Switch between Read and Source",
 )];
 
 /// Keep Ctrl+digit and Alt+digit for the DM screen and the run.
@@ -212,14 +212,18 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
         Page::World | Page::Party | Page::Campaign | Page::Settings => Vec::new(),
     };
     if let Some(action) = pages::new_item(page) {
-        if page == Page::Library {
-            let new = KeyRow {
-                words: action.label,
-                ..NEW[0]
-            };
-            sections.push(Section::new("In the Library", &[new, SOURCE[0]]));
-        } else {
-            sections.push(Section::new(action.label, NEW));
+        let new = KeyRow {
+            words: action.label,
+            ..NEW[0]
+        };
+        match page {
+            Page::Library => sections.push(Section::new("In the Library", &[new, SOURCE[0]])),
+            Page::Sessions => sections[0].push(&new),
+            Page::Encounters => sections.push(Section::new("On Encounters", &[new])),
+            Page::World => sections.push(Section::new("On World", &[new])),
+            Page::Timeline => sections.push(Section::new("On Timeline", &[new])),
+            Page::Party => sections.push(Section::new("On Party", &[new])),
+            _ => unreachable!("each New command needs a page heading"),
         }
     }
     sections
@@ -244,7 +248,6 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
             | Page::Timeline
             | Page::World
             | Page::Party
-            | Page::Library
             | Page::Campaign
     ) {
         use kit::RowAction;
@@ -314,6 +317,7 @@ pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context
         kit::menu::close_open_popup(window, cx);
     } else if !root.modal_open(window, cx) {
         root.reported = None;
+        root.copied_system = None;
         root.keys_for_note = window
             .context_stack()
             .iter()
@@ -411,9 +415,7 @@ pub(crate) fn open_settings(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if !root.modal_open(window, cx) {
-        root.show_page(Page::Settings, cx);
-    }
+    open_page(root, &OpenPage(Page::Settings), window, cx);
 }
 
 /// F11: full screen, or back to a window.
@@ -465,7 +467,7 @@ fn panel(root: &SplatRoot, room: gpui::Pixels, cx: &mut Context<SplatRoot>) -> A
     }
     let column = px(520.0);
     let gap = crate::gui::theme::L;
-    let wide = room >= column * 2.0 + gap * 3.0;
+    let wide = room >= px(440.0) * 2.0 + gap * 3.0;
     // Give the longer shortcut descriptions a line of their own before adding
     // a scroll bar just for the last two buttons.
     let column = if wide {
@@ -506,10 +508,9 @@ fn panel(root: &SplatRoot, room: gpui::Pixels, cx: &mut Context<SplatRoot>) -> A
     .into_any_element()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Report {
+enum Report {
     Issue,
-    Copied,
+    Copy,
 }
 
 /// Opening an issue preserves the DM's clipboard. Only the separate copy action replaces it.
@@ -528,13 +529,19 @@ pub(crate) fn report_section(
                 return;
             }
             match what {
-                Report::Issue => cx.open_url(&issue_page()),
-                Report::Copied => cx.write_to_clipboard(ClipboardItem::new_string(system_words())),
+                Report::Issue => {
+                    cx.open_url(&issue_page());
+                    root.reported = Some(id);
+                }
+                Report::Copy => {
+                    root.copied_system = Some(kit::Copied::write(id, system_words(), window, cx));
+                }
             }
-            root.reported = Some((id, what));
             cx.notify();
         })
     };
+    const COPY: &str = "Copy system details";
+    let copied = root.copied_system.as_ref().and_then(kit::Copied::owner) == Some(&id);
     let buttons = kit::flex_row()
         .flex_wrap()
         .gap(S)
@@ -548,31 +555,27 @@ pub(crate) fn report_section(
         .child(
             kit::Button::quiet(
                 ElementId::Name(format!("{id}-copy").into()),
-                "Copy system details",
+                if copied { "Copied" } else { COPY },
             )
+            .name(COPY)
+            .reserve_label(COPY)
             .density(Density::Read)
             .hint("Copy the Splat version and operating system to the clipboard")
-            .on_click(action(Report::Copied)),
+            .on_click(action(Report::Copy)),
         );
     let mut section = kit::v_flex().gap(XS).child(buttons);
-    if let Some((source, result)) = root.reported
-        && source == id
-    {
-        section = match result {
-            Report::Issue => section.child(kit::help(format!(
-                "If no browser opened, go to {}",
-                issue_page()
-            ))),
-            Report::Copied => section.child(
-                kit::Message::new(kit::Tone::Success, "Copied the version and system details.")
-                    .small(),
-            ),
-        };
+    if root.reported == Some(id) {
+        section = section.child(kit::help(format!(
+            "If no browser opened, go to {}",
+            issue_page()
+        )));
+    } else if id == "settings-report-problem" {
+        section = section.child(kit::gap(Type::Small.line_px()));
     }
     section.into_any_element()
 }
 
-/// What `Report a problem` does, in its hint and beside it in Settings.
+/// What `Report a problem` does.
 pub(crate) const REPORT_HINT: &str =
     "Open the issue page in your browser. Splat sends nothing and leaves the clipboard unchanged.";
 
@@ -634,26 +637,24 @@ mod tests {
             (Page::Screen, "In a tile", "Press quick action N"),
             (Page::Screen, "In Arrange", "Move the tile"),
             (Page::Library, "In the Library list", "Open the entry"),
-            (Page::Timeline, "On Timeline", "Close event details"),
+            (Page::Timeline, "On Timeline", "Choose an event to add"),
+            (Page::Timeline, "In event details", "Close event details"),
             (Page::Timeline, "In the event list", "Move up"),
             (
                 Page::Library,
                 "In the Library",
-                "Switch between Read and the entry’s Markdown",
+                "Switch between Read and Source",
             ),
             (Page::Library, "In the Library", "New entry"),
             (
                 Page::Sessions,
+                "On the Session page",
                 "New session or template",
-                "Open the New form",
             ),
-            (
-                Page::Encounters,
-                "New encounter or group",
-                "Open the New form",
-            ),
+            (Page::Encounters, "On Encounters", "New encounter or group"),
             (Page::Encounters, "In a roster or group", "Move down"),
-            (Page::World, "New note", "Open the New form"),
+            (Page::World, "On World", "New note"),
+            (Page::Party, "On Party", "Add a character"),
             (
                 Page::Sessions,
                 "On the Session page",
@@ -671,6 +672,16 @@ mod tests {
             Page::Campaign,
         ] {
             let all = sections(page);
+            if page == Page::Library {
+                assert!(!all.iter().any(|s| s.heading == "In a list"));
+                assert!(all.iter().any(|s| {
+                    s.heading == "In the Library list"
+                        && s.lines().any(|(_, words)| {
+                            words == "Show available actions and shortcuts, if any"
+                        })
+                }));
+                continue;
+            }
             let list = all
                 .iter()
                 .find(|s| s.heading == "In a list")

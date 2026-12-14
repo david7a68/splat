@@ -28,6 +28,7 @@ use theme::{Density, S, Type, XS, colors};
 pub(crate) struct Reading {
     owner: Option<(uuid::Uuid, String)>,
     revision: Option<super::Revision>,
+    actions: Option<(Option<super::Revision>, bool)>,
     state: Rc<Position>,
 }
 
@@ -62,12 +63,31 @@ impl Reading {
         {
             self.owner = Some((id, key.to_owned()));
             self.state = Rc::default();
+            self.actions = None;
         }
         // Roll text can change on each step. The headings belong to this participant's
         // starting snapshot. Hiding them for one frame changes the scroll limit.
         if self.revision.replace(revision) != Some(revision) {
             self.state.prose.borrow_mut().clear();
+            self.actions = None;
         }
+    }
+
+    /// The action hint follows this snapshot and the index that resolves
+    /// its spells. A frame with no change need not compare the entry text.
+    pub(crate) fn has_actions(
+        &mut self,
+        index: Option<super::Revision>,
+        read: impl FnOnce() -> bool,
+    ) -> bool {
+        if let Some((seen, actions)) = self.actions
+            && seen == index
+        {
+            return actions;
+        }
+        let actions = read();
+        self.actions = Some((index, actions));
+        actions
     }
     pub(crate) fn card(
         &self,

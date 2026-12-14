@@ -714,12 +714,13 @@ impl Texts {
             .ok_or(CHANGED_AGAIN)?;
         text.stale = true;
         let path = text.relative.clone();
+        let word = super::edit::saved(&text.draft.file.name, &path);
         store.writes += 1;
         Ok(Change {
             campaign: campaign.id,
             path,
             undo,
-            word: super::edit::SAVED.into(),
+            word,
             kind: super::ChangeKind::Edit,
             created: Vec::new(),
         })
@@ -755,6 +756,14 @@ impl Texts {
         }
     }
 
+    pub fn has_name_draft(&self, campaign: Uuid, note: Uuid) -> bool {
+        self.store
+            .borrow()
+            .names
+            .get(&campaign)
+            .is_some_and(|names| names.by_note.contains_key(&note))
+    }
+
     pub(super) fn rename_draft(&self, campaign: Uuid, note: Uuid) -> Option<String> {
         self.store
             .borrow()
@@ -779,7 +788,7 @@ impl Texts {
     /// Every path that can remove the note or give it another identity asks
     /// this store. Otherwise its F2 draft would lose the row that opens it.
     pub(super) fn guard_rename(&self, campaign: Uuid, note: Uuid) -> Result<(), String> {
-        if self.rename_draft(campaign, note).is_some() {
+        if self.has_name_draft(campaign, note) {
             Err(
                 "This note has an unsaved name. Press F2 on its World row to finish or discard it."
                     .into(),

@@ -6,13 +6,20 @@ pub use splat_campaign::roll_table::*;
 
 /// One table's last roll, for the marker key it was rolled with: a marker with another key
 /// shows none of it.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct RollState {
     key: String,
-    result: Option<String>,
-    value: Option<i64>,
-    /// The row the result matched, as the table is written (0 is the header).
-    row: Option<usize>,
+    result: RollResult,
+}
+
+#[derive(Clone)]
+enum RollResult {
+    /// The row as written, where 0 is the header.
+    Matched {
+        words: String,
+        row: usize,
+    },
+    Warning(String),
 }
 
 /// The words a reader shows.
@@ -62,14 +69,6 @@ fn state_of(ctx: &StateContext, table: TableKey, key: &str) -> Option<RollState>
     ctx.get(roll_state(table)).filter(|state| state.key == key)
 }
 
-/// One table's roll state for `key`, or a new one.
-fn state_or_new(ctx: &StateContext, table: TableKey, key: &str) -> RollState {
-    state_of(ctx, table, key).unwrap_or_else(|| RollState {
-        key: key.to_owned(),
-        ..RollState::default()
-    })
-}
-
 /// One table's typed roll, while the DM types it.
 fn typed_slot(table: TableKey) -> Slot<String> {
     Slot::new("roll_table_typed").with(table.0)
@@ -108,19 +107,21 @@ pub fn settle_roll(ctx: &StateContext, result: String) {
     let Some((table, key, ranges)) = ctx.take(REQUESTER) else {
         return;
     };
-    let mut state = state_or_new(ctx, table, &key);
-    state.value = result
+    let value = result
         .split_whitespace()
         .nth(1)
         .and_then(|word| word.parse().ok());
-    state.row = state.value.and_then(|value| {
+    let row = value.and_then(|value| {
         ranges
             .iter()
             .find(|(min, max, _)| (*min..=*max).contains(&value))
             .map(|(_, _, row)| *row)
     });
-    state.result = Some(result);
-    ctx.set(roll_state(table), state);
+    let result = match row {
+        Some(row) => RollResult::Matched { words: result, row },
+        None => RollResult::Warning(result),
+    };
+    ctx.set(roll_state(table), RollState { key, result });
 }
 
 /// The roll state of one reader's tables through a change of its words: each move takes the
@@ -158,12 +159,17 @@ pub fn carry_in(ctx: &StateContext, moves: impl IntoIterator<Item = (TableKey, O
 /// The row of the table, as written, that its last result in one reader matched (0 is the
 /// header): kept with the result (`settle_roll`), so no draw works it out again.
 pub fn matched_in(ctx: &StateContext, reader: TableKey, key: &str) -> Option<usize> {
-    state_of(ctx, reader, key)?.row
+    match state_of(ctx, reader, key)?.result {
+        RollResult::Matched { row, .. } => Some(row),
+        RollResult::Warning(_) => None,
+    }
 }
 
 /// The last result line of a table in one reader.
 pub fn result_in(ctx: &StateContext, reader: TableKey, key: &str) -> Option<String> {
-    state_of(ctx, reader, key)?.result
+    match state_of(ctx, reader, key)?.result {
+        RollResult::Matched { words, .. } | RollResult::Warning(words) => Some(words),
+    }
 }
 
 /// Ask for a roll of a marked table in one reader: `typed` is a roll the DM typed, `None` to
@@ -192,9 +198,13 @@ pub fn ask_in(
 
 /// A typed roll that is not a whole number, in one reader: its result line says so.
 pub fn typed_not_a_number_in(ctx: &StateContext, reader: TableKey, key: &str) {
-    let mut state = state_or_new(ctx, reader, key);
-    state.result = Some(TYPED_NOT_A_NUMBER.to_owned());
-    ctx.set(roll_state(reader), state);
+    ctx.set(
+        roll_state(reader),
+        RollState {
+            key: key.to_owned(),
+            result: RollResult::Warning(TYPED_NOT_A_NUMBER.to_owned()),
+        },
+    );
 }
 
 /// The result line of a typed roll that is not a whole number.
@@ -422,6 +432,9 @@ mod tests {
             result_in(&ctx, moved, "toll").as_deref(),
             Some(TYPED_NOT_A_NUMBER)
         );
+        assert_eq!(matched_in(&ctx, other, "toll"), Some(2));
+        typed_not_a_number_in(&ctx, other, "toll");
+        assert_eq!(matched_in(&ctx, other, "toll"), None);
         // A typed roll moves with its table.
         set_typed_in(&ctx, moved, "12".to_owned());
         carry_in(&ctx, [(moved, Some(at))]);

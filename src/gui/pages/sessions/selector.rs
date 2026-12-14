@@ -60,7 +60,7 @@ pub(super) fn render(
                 .detail("Read another session")
                 .blocked((!available).then_some("Add another session to compare.")),
             item(Editor, icons::EDIT).detail("Edit this note in two places"),
-            item(Outline, icons::OUTLINE).detail("Jump to a heading"),
+            item(Outline, icons::OUTLINE).detail("Jump to a section"),
             item(Recordings, icons::RECORD).detail(if recordings == 0 {
                 "No audio yet".to_owned()
             } else {

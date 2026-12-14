@@ -91,6 +91,8 @@ pub type ParsedDraft = design::memo::Revised<std::sync::Arc<Parsed>>;
 pub struct Parsed {
     entry: Result<Entry, String>,
     pub reading: Option<splat::content::Reading>,
+    /// Empty sections in an authored creature are editor hints, never rules for play.
+    pub empty_actions: bool,
 }
 
 impl Parsed {
@@ -99,7 +101,14 @@ impl Parsed {
             .as_ref()
             .ok()
             .and_then(|entry| entry.reading().ok().flatten());
-        Self { entry, reading }
+        let empty_actions = entry.as_ref().is_ok_and(|entry| {
+            entry.kind == "creature" && entry.body.trim_end().ends_with("## Actions")
+        });
+        Self {
+            entry,
+            reading,
+            empty_actions,
+        }
     }
 }
 
@@ -231,6 +240,13 @@ struct NewEntry {
 }
 
 impl NewEntry {
+    fn label(&self) -> &str {
+        match self.name.trim() {
+            "" => "New entry",
+            name => name,
+        }
+    }
+
     fn changed(&self) -> bool {
         !self.name.is_empty() || (!self.folder.is_empty() && self.custom_folder())
     }
@@ -349,6 +365,9 @@ pub struct Library {
     section: Section,
     unreadable_kind: Option<Section>,
     error: Option<PageError>,
+    /// A package was registered, but choosing it failed. The registration forces a
+    /// catalogue reload, so present the failure when that load finishes.
+    package_choice_failure: Option<(Uuid, Uuid, PageError)>,
     form: Form,
     package: Packages,
     pub open_world_npc: Option<Uuid>,
@@ -371,7 +390,7 @@ pub struct Library {
     focus_line: Option<usize>,
     focus_markdown: bool,
     /// The New entry form's last create error. It shows in the pane's message footer and ends
-    /// when the form closes, the name changes, or an entry is created.
+    /// when the form closes, the proposed path changes, or an entry is created.
     new_error: Option<PageError>,
     focus_package_name: bool,
     source: bool,
@@ -381,11 +400,27 @@ pub struct Library {
     pub copy: Option<crate::content_workspace::CopySource>,
     pub copy_to_package: Option<Uuid>,
     /// An entry to read beside the open draft, in Lookup.
-    pub peek: Option<Uuid>,
+    pub peek: Option<Peek>,
     link_choices: Vec<Uuid>,
     /// Test only: how often the registration results were checked (`reconcile_registrations`).
     #[cfg(any(test, feature = "test-support"))]
     reconciles: usize,
+}
+
+/// Only a link outside the Library lacks the owner and path of its file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Peek {
+    File(crate::lookup::EntryFile),
+    Link(Uuid),
+}
+
+impl Peek {
+    pub fn id(&self) -> Uuid {
+        match self {
+            Self::File(file) => file.id,
+            Self::Link(id) => *id,
+        }
+    }
 }
 
 pub const EDITOR_MAX_WIDTH: f32 = 720.0;
@@ -597,6 +632,14 @@ impl Library {
                 .undo(results.draft_lock(step, LibraryPress::Undo))
                 .into()
             }
+            KeptKind::NewDraft => {
+                let (_, draft) = self.kept.new_draft()?;
+                let name = draft.label();
+                KeptOutcome::Notice(
+                    Notice::new(crate::design::outcome::discarded_draft(name)),
+                    undo(UndoStep::of(Verb::Discard, name)),
+                )
+            }
             KeptKind::Removed => {
                 let LetGo { note, .. } = self.kept.removed()?;
                 let names = self
@@ -605,10 +648,10 @@ impl Library {
                     .map(|loaded| loaded.dependents(note))
                     .unwrap_or_default();
                 let words = if names.is_empty() {
-                    crate::sentence!("{} closed. Its draft was discarded.", note.name())
+                    crate::sentence!("Closed “{}” and discarded its draft.", note.name())
                 } else {
                     crate::sentence!(
-                        "{} closed. Its draft was discarded. {} now needs a missing entry.",
+                        "Closed “{}” and discarded its draft. {} now needs a missing entry.",
                         note.name(),
                         name_list(&names)
                     )
@@ -813,6 +856,13 @@ impl Library {
             }
         }
         for (kind, shows) in [
+            (
+                KeptKind::NewDraft,
+                self.kept
+                    .new_draft()
+                    .is_some_and(|(campaign, _)| *campaign == campaigns.active_id())
+                    && !self.entry_draft(),
+            ),
             (KeptKind::Unregistered, true),
             (KeptKind::PackageUse, results.package_use),
             (KeptKind::Manifest, results.manifest),
@@ -925,6 +975,7 @@ impl Library {
         // when the registration writes no campaign file, so a later use change shows.
         let campaign = campaigns.active_campaign();
         let campaign_document = if !self.package.copy_not_used {
+            campaigns.check_choice()?;
             campaign.as_ref().map(CampaignDocument::load).transpose()?
         } else {
             None
@@ -1039,6 +1090,9 @@ impl Library {
         campaigns: &mut Campaigns,
     ) -> Result<(), String> {
         let mut extra: Vec<_> = registered.campaign_undo(manifests)?.into_iter().collect();
+        if !extra.is_empty() {
+            campaigns.check_choice()?;
+        }
         if let Some(source) = rosters.get(owner) {
             extra.extend(source.value().edits.inverse_files());
         }
@@ -1178,14 +1232,21 @@ impl Library {
         else {
             return Ok(None);
         };
-        crate::content_workspace::choose_in_campaign(
-            &campaign,
-            module.id,
-            &module.name,
-            Some(entry),
-        )
-        .map(Some)
-        .map_err(|cause| PageError::because(&ENTRY_NOT_CHOSEN, cause))
+        if self.whole_package(owner) {
+            return Ok(None);
+        }
+        campaigns
+            .check_choice()
+            .and_then(|()| {
+                crate::content_workspace::choose_in_campaign(
+                    &campaign,
+                    module.id,
+                    &module.name,
+                    Some(entry),
+                )
+            })
+            .map(Some)
+            .map_err(|cause| PageError::because(&ENTRY_NOT_CHOSEN, cause))
     }
 
     /// The manifest repair: `Package.md` written again for `module`. Its result, with Undo, is
@@ -1207,15 +1268,23 @@ impl Library {
         let Some(campaign) = campaigns.active_campaign() else {
             return;
         };
-        let result = CampaignDocument::load(&campaign).and_then(|before| {
-            crate::content_workspace::use_in_campaign(&campaign, module.id, &module.name, None)?;
-            let after = CampaignDocument::load(&campaign)?;
-            Ok(SelectionUndo {
-                campaign: campaign.clone(),
-                before: before.selections,
-                after: after.selections,
-            })
-        });
+        let result = campaigns
+            .check_choice()
+            .and_then(|()| CampaignDocument::load(&campaign))
+            .and_then(|before| {
+                crate::content_workspace::use_in_campaign(
+                    &campaign,
+                    module.id,
+                    &module.name,
+                    None,
+                )?;
+                let after = CampaignDocument::load(&campaign)?;
+                Ok(SelectionUndo {
+                    campaign: campaign.clone(),
+                    before: before.selections,
+                    after: after.selections,
+                })
+            });
         match result {
             Ok(undo) => {
                 self.kept.set_package_use(undo);
@@ -1484,8 +1553,16 @@ impl Library {
         self.unreadable_kind =
             (self.section == Section::Unreadable).then(|| note.unreadable_kind());
         self.search.clear();
-        // A link or Lookup takes precedence over facts that exclude this entry.
-        // Keep compatible choices and the other sections' filters.
+        self.reveal_through_filters(index);
+        self.select(index);
+        self.list_move = Some(model::ListMove::Reveal);
+        self.matches = None;
+    }
+
+    /// An explicit open or creation takes precedence over facts that exclude this entry.
+    /// Keep compatible choices and the other sections' filters.
+    fn reveal_through_filters(&mut self, index: usize) {
+        let Some(loaded) = &self.loaded else { return };
         let filter = self.filter();
         if !filter.is_empty() {
             let wider = loaded.facets()[index]
@@ -1493,9 +1570,6 @@ impl Library {
                 .map_or_else(Filter::default, |facts| filter.widened_to(facts));
             self.set_filter(wider);
         }
-        self.select(index);
-        self.list_move = Some(model::ListMove::Reveal);
-        self.matches = None;
     }
 
     /// The open draft's entry name and owner, if it has changes.
@@ -1563,6 +1637,13 @@ impl Library {
     /// back never brings it back.
     pub fn note_campaign(&mut self, campaign: Option<Uuid>) {
         self.kept.note_removed_campaign(campaign);
+        if self
+            .kept
+            .new_draft()
+            .is_some_and(|(owner, _)| *owner != campaign)
+        {
+            let _ = self.kept.take_new_draft();
+        }
         if matches!(self.pending_entry, Some(PendingEntry::Read { campaign: asked, .. }) if asked != campaign)
         {
             self.pending_entry = None;
@@ -1906,6 +1987,15 @@ impl Library {
             self.open_entry(at);
         }
         self.invalidate();
+        if let Some((campaign, package, error)) = self.package_choice_failure.take()
+            && campaigns.active_id() == Some(campaign)
+            && campaigns
+                .modules()
+                .iter()
+                .any(|module| module.id == package)
+        {
+            self.error = Some(error);
+        }
     }
 
     /// The draft of note `i`, parsed. The same revision of the draft keeps the same parse (layout
@@ -2238,12 +2328,21 @@ impl Library {
             LibraryPress::Undo => match self.kept.kind_by(&ticket) {
                 // Its kind holds one result: the one the ticket names, in this frame.
                 Some(KeptKind::Unregistered) => self.undo_unregister(campaigns),
-                Some(KeptKind::PackageUse) => self.undo_package_use(),
+                Some(KeptKind::PackageUse) => match campaigns.check_choice() {
+                    Ok(()) => self.undo_package_use(),
+                    Err(error) => self.error = Some(error.into()),
+                },
                 Some(KeptKind::Manifest) => self.undo_manifest(),
                 // Its kind holds one result per file: the one the ticket names.
                 Some(KeptKind::Made) => {
                     if let Some(at) = self.kept.made_at(&ticket) {
-                        self.undo_made(at);
+                        if self.kept.made()[at].0.includes_choice()
+                            && let Err(error) = campaigns.check_choice()
+                        {
+                            self.error = Some(error.into());
+                        } else {
+                            self.undo_made(at);
+                        }
                     }
                 }
                 Some(KeptKind::Deleted) => {
@@ -2476,10 +2575,8 @@ impl Library {
         };
         if self.dirty() {
             if self.selected() != Some(index) {
-                self.peek = self.loaded.as_ref().unwrap().notes[index]
-                    .entry
-                    .as_ref()
-                    .map(|entry| entry.id);
+                self.peek =
+                    model::entry_file(&self.loaded.as_ref().unwrap().notes[index]).map(Peek::File);
             }
             return false;
         }
@@ -2854,7 +2951,7 @@ impl Library {
     ) {
         self.kept.set_made((
             made,
-            crate::sentence!("Copied {} to {}.", name, destination),
+            crate::sentence!("Copied “{}” to {}.", name, destination),
             UndoStep::of(Verb::Copy, name).tell_apart(format!("to {destination}")),
             campaign,
         ));
@@ -2866,12 +2963,14 @@ impl Library {
         let Some(campaign) = campaigns.active_campaign() else {
             return;
         };
-        let result = crate::content_workspace::choose_in_campaign(
-            &campaign,
-            module.id,
-            &module.name,
-            Some(entry.id),
-        );
+        let result = campaigns.check_choice().and_then(|()| {
+            crate::content_workspace::choose_in_campaign(
+                &campaign,
+                module.id,
+                &module.name,
+                Some(entry.id),
+            )
+        });
         match result {
             Ok(choice) => {
                 self.kept.set_made((
@@ -3671,14 +3770,14 @@ mod tests {
             Some("Watch Two"),
             "the copy in the package the link was drawn from"
         );
-        // With a draft kept, a linked entry opens in Lookup by its id alone: an id two files
-        // claim opens nothing there.
+        // Even with the same id and path, the linked file retains its package.
         library.draft.push_str("\nChanged.");
         library.peek = None;
         library.open_link(0);
         assert_eq!(
-            library.peek, None,
-            "an id two files claim is not handed to Lookup"
+            library.peek,
+            model::entry_file(&library.loaded.as_ref().unwrap().notes[0]).map(Peek::File),
+            "Lookup receives the selected file, including its owner"
         );
     }
 
@@ -4755,22 +4854,22 @@ mod tests {
                 .map(|(_, words)| words.as_str())
                 .collect::<Vec<_>>(),
             [
-                "This campaign can use",
+                "Available here",
                 "Everything",
                 BUILTIN_NAME,
                 "First package",
                 "Renamed package",
-                "Campaign entries"
+                "Campaign only"
             ]
         );
         assert_eq!(group, 2);
         library.scope = Scope::Campaign;
-        assert_eq!(chosen(&library, &campaigns), "Campaign entries");
+        assert_eq!(chosen(&library, &campaigns), "Campaign only");
         library.scope = Scope::Package(second.id);
         campaigns.unregister_module(second.id).unwrap();
         assert_eq!(
             chosen(&library, &campaigns),
-            "This campaign can use",
+            "Available here",
             "missing selection"
         );
     }
@@ -4851,7 +4950,8 @@ mod tests {
             .as_ref()
             .map(|entry| entry.id);
         assert_eq!(
-            library.peek, first_id,
+            library.peek.as_ref().map(Peek::id),
+            first_id,
             "the entry opens beside it in Lookup"
         );
     }
@@ -5378,7 +5478,7 @@ mod tests {
                 assert_eq!(library.selected(), Some(0));
                 assert!(library.draft.ends_with("Unsaved note.\n"));
                 assert_eq!(
-                    library.peek,
+                    library.peek.as_ref().map(Peek::id),
                     library.loaded.as_ref().unwrap().notes[place]
                         .entry
                         .as_ref()
@@ -5937,6 +6037,28 @@ mod tests {
         assert_eq!(view.folder, folder.to_string_lossy());
         assert!(library.package.not_used);
         library.set_package_path("Another folder");
+        let campaign = sd1_campaign(temp.path());
+        campaigns.open_for_test(&campaign);
+        library.set_package_folder(&campaign.path.to_string_lossy(), &campaigns);
+        library.create_package(&mut campaigns);
+        assert!(
+            !campaign.path.join("atlas").exists(),
+            "the campaign stays untouched"
+        );
+        library.set_package_folder(&module.path.join("nested").to_string_lossy(), &campaigns);
+        library.create_package(&mut campaigns);
+        assert!(
+            !module.path.join("nested").exists(),
+            "overlap checked before writing"
+        );
+        library.set_package_folder(&folder.to_string_lossy(), &campaigns);
+        library.set_package_name("New");
+        library.create_package(&mut campaigns);
+        assert!(
+            !folder.exists(),
+            "duplicate namespace checked before writing"
+        );
+        library.set_package_name("Atlas");
         library.create_package(&mut campaigns);
         assert!(folder.join("atlas/Package.md").is_file());
         library.recover(&mut drafts, &campaigns);
@@ -5946,6 +6068,28 @@ mod tests {
         let view = library.package_form_view(&campaigns);
         assert!(library.forms().0 && !view.clear);
         assert_eq!(view.path, "Another folder");
+
+        // Registration succeeds but the campaign cannot accept a choice. Its reload
+        // must not clear the explanation or invite a second Create on the same path.
+        let manifest = campaign.path.join("Campaign.md");
+        let moved = campaign.path.join("Campaign.md.aside");
+        fs::rename(&manifest, &moved).unwrap();
+        library.set_package_name("Briar");
+        library.set_package_folder(&folder.to_string_lossy(), &campaigns);
+        library.create_package(&mut campaigns);
+        fs::rename(&moved, &manifest).unwrap();
+        assert!(campaigns.modules().iter().any(|m| m.name == "Briar"));
+        assert!(library.package_form_view(&campaigns).name.is_empty());
+        let loaded = load_all(campaigns.modules(), Some(&campaign)).unwrap();
+        library.accept_load(loaded, &mut campaigns);
+        assert!(
+            library
+                .error
+                .as_ref()
+                .unwrap()
+                .words()
+                .contains("Created and registered")
+        );
     }
 
     #[test]

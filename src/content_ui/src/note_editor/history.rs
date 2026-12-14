@@ -309,8 +309,8 @@ pub struct Snapshot {
     pub log: Arc<[Logged]>,
     /// The load these words come from (`Versions::loaded`).
     pub load: LoadId,
-    /// The note's one owner of its heading folds (`folds::FoldOwner`): the draft's, so every
-    /// view of the note asks the same one, and it goes with the draft.
+    /// The draft's fold owner. Each editor substitutes its own view's owner in
+    /// its local copy so independent views can hide different sections.
     pub folds: super::folds::FoldOwner,
     /// The headings of these words, read once when a feature or a view asks (`headings`).
     headings: Arc<std::sync::OnceLock<Arc<crate::note_draft::headings::Headings>>>,

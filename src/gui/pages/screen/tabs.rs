@@ -152,22 +152,26 @@ pub(super) fn tab_actions(
     });
     let menu_id = id(key.tile_key(), "tab-actions");
     let trigger = id(key.tile_key(), "tab-actions-button");
-    let mut menu = if hidden > 0 && !compact {
+    let mut menu = if hidden > 0 {
         kit::MenuButton::new(
             menu_id,
-            kit::Button::quiet(trigger, format!("{hidden} more"))
-                .density(Density::Read)
-                .name(label)
-                .hint("All tabs and tab actions"),
+            kit::Button::quiet(
+                trigger,
+                if compact {
+                    format!("+{hidden}")
+                } else {
+                    format!("{hidden} more")
+                },
+            )
+            .compact()
+            .density(Density::Read)
+            .name(label)
+            .hint("All tabs"),
         )
     } else {
         kit::MenuButton::icon(
             menu_id,
-            kit::IconButton::new(trigger, icons::EXPAND, label.clone()).hint(if hidden > 0 {
-                format!("{hidden} more tabs and tab actions")
-            } else {
-                label
-            }),
+            kit::IconButton::new(trigger, icons::EXPAND, label).hint("Tab actions"),
         )
     };
     if hidden > 0 {
@@ -305,6 +309,9 @@ pub(super) fn arrange_actions(
             );
         }
     }
+    if !tabs.has_strip() {
+        return menu;
+    }
     menu.item(
         kit::MenuItem::new("Remove tab")
             .removal()
@@ -321,12 +328,7 @@ pub(super) fn add_menu(
 ) -> AnyElement {
     let menu_id = id(key, "add-menu");
     let menu = if !arranging && data.tabs().as_slice().is_empty() {
-        kit::MenuButton::new(
-            menu_id,
-            kit::Button::quiet(id(key, "add"), "Add tab")
-                .line_start()
-                .density(Density::Read),
-        )
+        kit::MenuButton::link(menu_id, kit::Link::new(id(key, "add"), "Add tab"))
     } else {
         kit::MenuButton::icon(
             menu_id,
@@ -438,14 +440,21 @@ pub(super) fn catalog(
 }
 
 pub(super) fn too_small(tile: &Tile, body: crate::screen::Span) -> Option<String> {
+    size_block(tile, body).map(|cause| cause.words().as_str().to_owned())
+}
+
+pub(super) fn size_block(
+    tile: &Tile,
+    body: crate::screen::Span,
+) -> Option<crate::design::results::Cause> {
     let least = tile.tabs().least_with(body);
     let span = tile.place.span();
-    (span.cols < least.cols || span.rows < least.rows).then(|| {
-        format!(
-            "This tab needs at least {} columns and {} rows.",
-            least.cols, least.rows
-        )
-    })
+    (span.cols < least.cols || span.rows < least.rows).then_some(
+        crate::design::results::Cause::TabTooSmall {
+            cols: least.cols,
+            rows: least.rows,
+        },
+    )
 }
 
 pub(super) fn key(
@@ -493,8 +502,8 @@ pub(super) fn strip(
     key: &TileKey,
     list: &Tabs,
     selected: Option<&TabId>,
-    width: Pixels,
-    arrange: bool,
+    (width, arrange): (Pixels, bool),
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -545,10 +554,27 @@ pub(super) fn strip(
     // Reserve arrow space for longer lists even while at the first tab, so scrolling
     // never changes the width of the names.
     let padding = if fits && share < TAB_MOST { XS } else { S };
-    let available = if fits { share } else { room - control * 2. };
-    let tab_most = (available - padding * 2. - XS)
-        .min(TAB_MOST)
-        .max(MIN_TARGET);
+    // Let a short label give back unused room before truncating any longer
+    // neighbour. Only a strip of four or fewer tabs can take this branch.
+    let mut available = if fits { share } else { room - control * 2. };
+    if fits {
+        let mut need: Vec<_> = names
+            .iter()
+            .map(|(name, _)| {
+                (kit::measure::width(window, Type::Small, name) + padding * 2. + XS).max(MIN_TARGET)
+            })
+            .collect();
+        need.sort_by(|a, b| f32::from(*a).total_cmp(&f32::from(*b)));
+        let mut remaining = share * count as f32;
+        for (at, width) in need.into_iter().enumerate() {
+            available = remaining / (count - at) as f32;
+            if width >= available {
+                break;
+            }
+            remaining -= width;
+        }
+    }
+    let tab_most = (available - padding * 2. - XS).max(MIN_TARGET);
     for (at, item) in tabs.iter().enumerate() {
         let chosen = Some(at) == shown;
         let name = SharedString::from(names[at].0.clone());
@@ -644,18 +670,48 @@ pub(super) fn strip(
                     cx.notify();
                 }));
         }
-        // An unchosen tab is a Tab stop; the chosen one's actions are its own.
+        // One focus handle follows the selection, even across a scroll.
         let tab = kit::target(tab, format!("tab {name}"));
         row = if chosen {
-            row.child(tab)
-        } else {
-            let tab_id = id(key, item.id().as_str());
-            row.child(kit::focus::stop(
+            let focus = kit::focus::own_stop(&id(key, "selection"), window, cx);
+            let next_focus = focus.clone();
+            let tile_key = key.clone();
+            let tab = tab.on_key_down(cx.listener(
+                move |root, event: &gpui::KeyDownEvent, window, cx| {
+                    let stroke = &event.keystroke;
+                    if stroke.modifiers != gpui::Modifiers::default() {
+                        return;
+                    }
+                    let by = match stroke.key.as_str() {
+                        "left" => -1,
+                        "right" => 1,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    let allowed = if arrange {
+                        super::arrange::acts_on(root, window, cx, tile_key.grid())
+                    } else {
+                        tile::plays_on(root, window, cx, tile_key.grid())
+                    };
+                    if allowed
+                        && let Some(data) = root.app.screen.tile(&tile_key)
+                        && let Some(tab) = super::selected(root, &tile_key, data)
+                        && choose(root, &tile_key.tab_key(tab.step(by)), window, cx)
+                    {
+                        window.focus(&next_focus, cx);
+                        cx.notify();
+                    }
+                },
+            ));
+            row.child(kit::focus::tab_stop(
                 tab,
-                tab_id,
-                None,
+                &focus,
                 kit::focus::Ring::Border,
+                window,
+                cx,
             ))
+        } else {
+            row.child(tab)
         };
     }
     let offset = handle.offset().x;

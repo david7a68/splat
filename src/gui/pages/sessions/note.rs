@@ -405,10 +405,11 @@ pub(super) fn column(natural: gpui::Pixels) -> kit::EdgeColumn {
 pub(super) fn render(
     root: &mut SplatRoot,
     view: NoteView,
+    beside: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let (editor, note) = drawn_editor(root, view, window, cx);
+    let (editor, note) = drawn_editor(root, view, beside, window, cx);
     if view == NoteView::Page {
         root.pages.sessions.note.page_visible = note.is_some();
     }
@@ -422,7 +423,7 @@ pub(super) fn panel_editor(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<NoteText>) {
-    let (editor, handle) = drawn_editor(root, NoteView::Panel, window, cx);
+    let (editor, handle) = drawn_editor(root, NoteView::Panel, false, window, cx);
     // The warning, the two versions and the editable text share one width.
     let frame = div().size_full().max_w(natural_frame_width()).child(editor);
     (frame.into_any_element(), handle.map(NoteText))
@@ -444,6 +445,7 @@ pub(crate) fn document(
 fn drawn_editor(
     root: &mut SplatRoot,
     view: NoteView,
+    beside: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<kit::NoteHandle>) {
@@ -629,7 +631,15 @@ fn drawn_editor(
         if view == NoteView::Left {
             drawn
         } else {
-            with_comparison(root, drawn, &handle, revision, cx)
+            with_comparison(
+                root,
+                drawn,
+                &handle,
+                revision,
+                view == NoteView::Panel,
+                beside,
+                cx,
+            )
         },
         Some(handle),
     )
@@ -709,13 +719,42 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     }))
 }
 
-/// A conflict stops disk writes. Keep this view's editor, caret and input target alive
-/// below the two versions while the DM continues writing in the local draft.
+/// Only a snapshot of the current conflict can take the free column beside the draft.
+pub(super) fn versions(root: &SplatRoot, beside: bool) -> Option<AnyElement> {
+    let (seen_at, _, disk) = root.app.sessions.gv_conflict_texts()?;
+    let view = root
+        .pages
+        .sessions
+        .note
+        .comparison
+        .as_ref()
+        .filter(|view| view.seen_at == seen_at)?;
+    let frame = if beside {
+        div().size_full()
+    } else {
+        div().flex_1().min_h_0().max_h(view.max_height)
+    };
+    Some(
+        kit::target(
+            frame.child(kit::DraftComparison::new(
+                ElementId::Name(format!("session-conflict-{seen_at}").into()),
+                view.draft.clone(),
+                disk,
+            )),
+            "Session note comparison",
+        )
+        .into_any_element(),
+    )
+}
+
+/// Keep the editor, caret and input target alive while the DM compares a local draft.
 fn with_comparison(
     root: &mut SplatRoot,
     editor: AnyElement,
     handle: &kit::NoteHandle,
     revision: BodyRevision,
+    panel: bool,
+    beside: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     use theme::TypeFace as _;
@@ -734,21 +773,7 @@ fn with_comparison(
         .as_ref()
         .is_some_and(|view| view.shown_at != revision);
     let shown = comparison.is_some();
-    let versions = comparison.as_ref().map(|view| {
-        let id = ElementId::Name(format!("session-conflict-{seen_at}").into());
-        kit::target(
-            div()
-                .flex_1()
-                .min_h_0()
-                .max_h(view.max_height)
-                .child(kit::DraftComparison::new(
-                    id,
-                    view.draft.clone(),
-                    disk.clone(),
-                )),
-            "Session note comparison",
-        )
-    });
+    let versions = if beside { None } else { versions(root, false) };
     let handle = handle.clone();
     let toggle = kit::Button::quiet(
         "session-draft-compare",
@@ -760,6 +785,7 @@ fn with_comparison(
             "Hide comparison"
         },
     )
+    .line_start()
     .density(theme::Density::Read)
     .on_click(cx.listener(move |root, _, _, cx| {
         if root
@@ -796,27 +822,28 @@ fn with_comparison(
         handle.reveal_caret(cx);
         cx.notify();
     }));
-    kit::v_flex()
-        .size_full()
-        .gap(theme::XS)
-        .children(
-            shown
-                .then(|| super::banner::take_note_warning(root, cx))
-                .into_iter()
-                .flatten(),
-        )
-        .children(versions)
-        .children(shown.then(kit::rule))
-        .child(
-            kit::h_flex()
-                .gap(S)
-                .flex_none()
-                .child(kit::label(
-                    if stale { "Out of date" } else { "Local draft" },
-                    0,
-                ))
-                .child(toggle),
-        )
-        .child(div().flex_1().min_h_0().child(editor))
-        .into_any_element()
+    let tools = kit::h_flex()
+        .gap(S)
+        .flex_none()
+        .child(toggle)
+        .child(kit::label(
+            if stale { "Out of date" } else { "Local draft" },
+            0,
+        ));
+    let column = kit::v_flex().size_full().gap(theme::XS);
+    let draft = div().flex_1().min_h_0().child(editor);
+    if panel {
+        column
+            .child(draft)
+            .children(shown.then(kit::rule))
+            .children(versions)
+            .child(tools)
+    } else {
+        column
+            .child(tools)
+            .children(versions)
+            .children((shown && !beside).then(kit::rule))
+            .child(draft)
+    }
+    .into_any_element()
 }

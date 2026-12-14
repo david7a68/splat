@@ -418,6 +418,18 @@ pub fn move_up(event: &KeyDownEvent, cx: &App) -> Option<bool> {
         .map(|action| action == RowAction::Earlier)
 }
 
+pub fn move_blocked(up: bool, at_edge: bool) -> Option<&'static str> {
+    at_edge.then_some(if up {
+        "Already first."
+    } else {
+        "Already last."
+    })
+}
+
+pub fn move_at_edge(up: bool, at_edge: bool) -> super::MenuItem {
+    move_item(up).blocked(move_blocked(up, at_edge))
+}
+
 pub fn move_item(up: bool) -> super::MenuItem {
     let (row, icon) = if up {
         (&ORDER_KEYS[0], crate::gui::icons::MOVE_UP)
@@ -462,6 +474,12 @@ impl<V: 'static> RowCommand<V> {
             destructive: false,
             act: Rc::new(act),
         }
+    }
+
+    /// Some matching files cannot be named unambiguously in a link. Explain
+    /// this at the same trigger as a working copy, without resolving on draw.
+    pub fn unavailable_link() -> Self {
+        Self::menu("Copy link", |_, _, _| {}).blocked(Some("This entry has no unique link."))
     }
 
     /// A command only the row's menu lists.
@@ -660,6 +678,8 @@ type RowIndexOf<V> = Box<dyn Fn(&mut V) -> Rc<dyn RowIds>>;
 /// An object's commands, by its id (`Keys::rows`).
 type RowCommands<V> = Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
 
+type RowMenu = Rc<dyn Fn(&str) -> bool>;
+
 /// Where a view keeps a key list, and what its rows do: the keys' one way in.
 pub struct Keys<V> {
     owner: Rc<dyn Fn(&mut V) -> &mut KeyList>,
@@ -667,6 +687,7 @@ pub struct Keys<V> {
     count: usize,
     page: usize,
     rows: Option<Rc<Rows<V>>>,
+    show_menu: Option<RowMenu>,
     start: Option<SharedString>,
     /// What a move does to the row it lands on (`opens_as_it_moves`).
     live: Option<RowAct<V>>,
@@ -680,6 +701,7 @@ impl<V> Clone for Keys<V> {
             count: self.count,
             page: self.page,
             rows: self.rows.clone(),
+            show_menu: self.show_menu.clone(),
             start: self.start.clone(),
             live: self.live.clone(),
         }
@@ -738,6 +760,7 @@ impl<V: 'static> Keys<V> {
             count,
             page,
             rows: None,
+            show_menu: None,
             start: None,
             live: None,
         }
@@ -760,6 +783,13 @@ impl<V: 'static> Keys<V> {
             index: Box::new(move |view| index(view) as Rc<dyn RowIds>),
             commands: Box::new(commands),
         }));
+        self
+    }
+
+    /// Reserve one control at the end of an actionable row. The predicate
+    /// checks only identity. Read files and build commands only on a press.
+    pub fn row_menus(mut self, eligible: impl Fn(&str) -> bool + 'static) -> Self {
+        self.show_menu = Some(Rc::new(eligible));
         self
     }
 
@@ -1125,12 +1155,65 @@ impl<V: 'static> Keys<V> {
                     } else {
                         row.into_any_element()
                     };
+                    let gesture = |object: &SharedString, key: RowAction| {
+                        let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
+                        move |window: &mut Window, cx: &mut App| {
+                            let _ = entity.update(cx, |view, cx| {
+                                if keys.command(view, key, Some(object.clone()), window, cx) {
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    };
+                    const GROUP: &str = "list-actions";
+                    let toggle = object
+                        .as_ref()
+                        .filter(|id| keys.show_menu.as_ref().is_some_and(|show| show(id)))
+                        .map(|id| {
+                            let menu = gesture(id, RowAction::Menu);
+                            let menu_id = menu_id(&list_id, id);
+                            let expanded = super::menu::is_open(&menu_id, window, cx);
+                            let button = super::IconButton::new(
+                                ElementId::NamedChild(
+                                    std::sync::Arc::new(menu_id),
+                                    "actions".into(),
+                                ),
+                                crate::gui::icons::EXPAND,
+                                if active == Some(at) {
+                                    "More actions for the selected row"
+                                } else {
+                                    "More row actions"
+                                },
+                            )
+                            .listed(keys.listed())
+                            .expanded(expanded)
+                            .hint("More actions (Shift+F10)")
+                            .on_click(move |_, window, cx| {
+                                menu(window, cx);
+                                cx.stop_propagation();
+                            });
+                            div()
+                                .flex_none()
+                                .child(button)
+                                .when(active != Some(at) && !expanded, |slot| {
+                                    slot.invisible().group_hover(GROUP, |slot| slot.visible())
+                                })
+                        });
+                    let row = match toggle {
+                        Some(button) => super::h_flex()
+                            .w_full()
+                            .child(div().flex_1().min_w_0().child(row))
+                            .child(button)
+                            .into_any_element(),
+                        None => row,
+                    };
                     let mut frame = div()
                         .id(ElementId::NamedChild(
                             std::sync::Arc::new(list_id.clone()),
                             SharedString::from(format!("row-{at}")),
                         ))
                         .relative()
+                        .group(GROUP)
                         .w_full()
                         .child(row);
                     // After an object goes away the list keeps the keyboard, but no
@@ -1166,21 +1249,9 @@ impl<V: 'static> Keys<V> {
                     let Some(object) = object else {
                         return frame.into_any_element();
                     };
-                    let gesture = |key: RowAction| {
-                        let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
-                        move |window: &mut Window, cx: &mut App| {
-                            let _ = entity.update(cx, |view, cx| {
-                                if keys.command(view, key, Some(object.clone()), window, cx) {
-                                    cx.notify();
-                                }
-                            });
-                        }
-                    };
-                    let (menu, beside, held) = (
-                        gesture(RowAction::Menu),
-                        gesture(RowAction::Beside),
-                        gesture(RowAction::Beside),
-                    );
+                    let menu = gesture(&object, RowAction::Menu);
+                    let beside = gesture(&object, RowAction::Beside);
+                    let held = gesture(&object, RowAction::Beside);
                     frame = frame
                         .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
                             menu(window, cx);

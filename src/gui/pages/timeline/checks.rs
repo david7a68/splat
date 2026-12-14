@@ -91,6 +91,8 @@ pub(crate) fn result_message(
     .blocked(locked);
     Some(
         div()
+            // A wrapped Undo hangs its icon to the left of the message text.
+            .pl(XS)
             .py(XS)
             .child(message.action(action))
             .into_any_element(),
@@ -177,7 +179,7 @@ pub(crate) fn render_in(
     // The block is its own Undo scope: Ctrl+Z with the keyboard in it presses its result's Undo.
     let scope = kit::UndoScope::new(part(host, id, "block"));
     // The table trigger starts the line in either host's scroll view.
-    let mut column = scope.column().pl(S).pb(L);
+    let mut column = scope.column().pb(L).gap(XS);
     // The label, then the table menu and the dice words.
     let trigger = kit::Button::quiet(part(host, id, "table-button"), word)
         .line_start()
@@ -205,11 +207,30 @@ pub(crate) fn render_in(
                 cx.listener(move |root, _, _, cx| act(root, host, &owner, Act::Choose(None), cx)),
             ),
     );
-    let mut line = kit::wrapping_row().gap(S).child(menu);
+    let mut line = kit::wrapping_row().gap(S).pl(S).child(menu);
     if let Some(dice) = dice {
         line = line.child(kit::secondary_text(format!("· {dice}")));
     }
-    let table = kit::field("Encounter checks", None, None, line).pb(XS);
+    let mut table = kit::field(
+        "Table for new rolls",
+        Some("Changing tables keeps earlier rolls.".into()),
+        None,
+        line,
+    )
+    .pb(XS);
+    column = column.child(kit::secondary_text("Encounter checks"));
+    if host == Host::Timeline {
+        let visible = root.pages.timeline.checks_visible.clone();
+        table = table
+            .relative()
+            .child(kit::on_prepaint(move |bounds, window, _| {
+                let shown = bounds.intersect(&window.content_mask().bounds).size.height
+                    >= bounds.size.height;
+                if visible.replace(shown) != shown {
+                    window.refresh();
+                }
+            }));
+    }
     let align = (reveal == Some(CheckReveal::Table)).then_some(kit::reveal::Align::Top);
     column = column.child(kit::reveal::revealed(table, align));
     if let Some(table) = block.table {
@@ -228,9 +249,9 @@ pub(crate) fn render_in(
             column = column.child(kit::Message::new(kit::Tone::Warning, warning).small());
         }
     }
-    column = column.children(result_message(root, host, id, &scope, cx));
+    let mut result = result_message(root, host, id, &scope, cx);
     if !logic::shown(&event) {
-        return column.into_any_element();
+        return column.children(result).into_any_element();
     }
     // The label column: as wide as the widest name, and `S`.
     let names = block
@@ -260,6 +281,21 @@ pub(crate) fn render_in(
         )
         .into_any_element();
         let align = (reveal == Some(CheckReveal::Result(*at))).then_some(kit::reveal::Align::Least);
+        // When Undo immediately follows the rolled day, reveal the two together.
+        // Ctrl+Z otherwise has to scroll the unseen button into view before it acts.
+        let line = if align.is_some()
+            && block.rows.last().is_some_and(|last| last.2 == *at)
+            && block.waiting.len() <= 1
+            && block.outside.is_empty()
+        {
+            kit::v_flex()
+                .gap(XS)
+                .child(line)
+                .children(result.take())
+                .into_any_element()
+        } else {
+            line
+        };
         column = column.child(kit::reveal::revealed(line, align));
         if check.is_none()
             && let Some((Some(place), words)) = &problem
@@ -320,7 +356,7 @@ pub(crate) fn render_in(
     if let Some((None, words)) = &problem {
         column = column.child(kit::Message::new(kit::Tone::Warning, words.clone()).small());
     }
-    column.into_any_element()
+    column.children(result).into_any_element()
 }
 
 /// One line: its name, then its result, or `Roll` and a field for a player's own roll.

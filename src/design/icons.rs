@@ -117,6 +117,8 @@ pub const RECORD: &str = "\u{E3EE}";
 pub const TEMP_HP: &str = "\u{E40A}";
 /// Phosphor `SHIELD_CHECK`.
 pub const SAVE_DC: &str = "\u{E40C}";
+/// Phosphor `CLOCK_COUNTER_CLOCKWISE`.
+pub const TRACKER_HISTORY: &str = "\u{E1A0}";
 /// Phosphor `SIDEBAR_SIMPLE`.
 pub const SESSION_LIST: &str = "\u{EC24}";
 /// Phosphor `LIST_BULLETS`.

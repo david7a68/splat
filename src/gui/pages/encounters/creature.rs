@@ -4,7 +4,7 @@
 //! name, hit points and armour class, and its text as Markdown under a quiet section. A failed
 //! Save says why in the pane's footer. While its file changed on disk, the conflict shows here.
 use super::common::with_page;
-use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, XS, colors};
+use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
@@ -80,12 +80,11 @@ pub(super) fn pane(
                     kit::help(format!("Save creature adds it to {target}."))
                 }),
         )
-        .children(view.copy_of.as_ref().map(|(_, target)| match target {
-            CopyTarget::Row(at) => kit::help(format!(
-                "Save creature makes this copy in the campaign and puts it in row {}. Closing leaves no copy.",
-                at + 1
-            )),
-            CopyTarget::NewRow => kit::help("Save creature makes this copy in the campaign and adds it to the roster as a new enemy."),
+        .children(view.copy_of.as_ref().map(|(from, target)| match target {
+            CopyTarget::Row(_) => kit::help(format!(
+                "Save creature replaces {from} in the row marked “Copy goes here”. Closing leaves no copy."
+            )).min_h(Type::Small.line_px() * 2.0 + XS + Density::Read.control()),
+            CopyTarget::NewRow => kit::help("Save creature adds the copy to the roster as a new enemy.").min_h(Type::Small.line_px() * 2.0 + XS + Density::Read.control()),
             CopyTarget::Choose => kit::v_flex()
                 .gap(XS)
                 .child(kit::help("The original row is unavailable. Restore it or use a new row for this copy."))

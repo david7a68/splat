@@ -2428,9 +2428,14 @@ impl NoteState {
                 .and_then(|item| item.metadata())
                 .and_then(|data| data.strip_prefix(NOTE_CLIPBOARD))
             {
-                self.dm(window, cx, |_, _, _| ());
+                if let Some(edit) =
+                    self.dm(window, cx, |model, _, _| model.paste_copied_link(words))
+                {
+                    self.note.edited(edit);
+                    return true;
+                }
                 let words = match (text.as_deref(), self.note.read().copied(std::iter::empty())) {
-                    (Some(text), Some((old, _))) if old == text => text,
+                    (Some(text), Some((old, markdown))) if old == text && markdown == words => text,
                     _ => words,
                 };
                 return self.offer_table_source(words, window, cx)
@@ -3724,6 +3729,25 @@ impl NoteHandle {
     /// revision they are a copy of.
     pub fn read(&self, cx: &App) -> NoteRead {
         self.0.read(cx).read()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn folds(&self, cx: &App) -> splat_content_ui::note_editor::folds::FoldOwner {
+        self.0.read(cx).fold_owner()
+    }
+
+    /// Use the same projection as the open block's Find marks. Its source selection
+    /// distinguishes identical phrases, even in different parts of the same note.
+    pub(in crate::gui::kit) fn find_selection(
+        &self,
+        cx: &App,
+    ) -> Option<(gpui::EntityId, Range<usize>, String)> {
+        let model = self.0.read(cx).note.read();
+        let range = model.selection()?.range();
+        let display = model.display()?;
+        let words = display.text.get(display.selection.range())?;
+        (words.len() <= 512 && !words.contains(['\r', '\n']) && !words.trim().is_empty())
+            .then(|| (self.0.entity_id(), range, words.to_owned()))
     }
 
     pub(crate) fn story_title(

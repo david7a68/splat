@@ -72,6 +72,16 @@ pub fn scroll_column_with(
     column(id.into(), handle, content, true).vertical_scrollbar(handle)
 }
 
+/// A bounded column with a caller-owned position. Like `ScrollColumn::fit`, it uses
+/// only as much of the available height as its children need.
+pub fn fitting_column_with(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    column(id.into(), handle, content, false).vertical_scrollbar(handle)
+}
+
 /// A pane fills its parent. A short dialog only uses the height of its text.
 fn column(
     id: ElementId,
@@ -186,9 +196,11 @@ pub(crate) fn plane(
     handle: &ScrollHandle,
     gesture: &Gesture,
     horizontal: bool,
+    pan_hint: &'static str,
     margin: Pixels,
     content: impl IntoElement,
 ) -> impl IntoElement {
+    use super::WithTooltip as _;
     let (before_x, after_x) = takes_asks_with_margin(handle, gpui::Axis::Horizontal, margin);
     let (before_y, after_y) = takes_asks_with_margin(handle, gpui::Axis::Vertical, margin);
     let bottom = if horizontal {
@@ -243,6 +255,15 @@ pub(crate) fn plane(
                     .left_0()
                     .right(SCROLL_BAR_WIDTH)
                     .bottom_0()
+                    .child(
+                        div()
+                            .id("plane-pan-hint")
+                            .absolute()
+                            .bottom_0()
+                            .w_full()
+                            .h(SCROLL_BAR_WIDTH)
+                            .with_tooltip(pan_hint),
+                    )
                     .horizontal_scrollbar(handle),
             )
         })

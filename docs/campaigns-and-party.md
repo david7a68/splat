@@ -20,7 +20,7 @@
 
 Splat reads the campaign manifest on startup or when you select **Reload**.
 Opening an existing campaign folder keeps its identity, settings and notes.
-If you copied a campaign folder, use **Register as a new campaign** to give it
+If you copied a campaign folder, use **Add as a new campaign** to give it
 its own identity. The result offers **Undo add campaign**.
 
 ## D&D Beyond connection

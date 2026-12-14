@@ -68,7 +68,10 @@ pub enum Repeat {
 
 /// The first value: one number, or one for each `per` word.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    expecting = "set start to a whole number or give each named item its own whole number."
+)]
 pub enum Start {
     Value(i64),
     Per(HashMap<String, i64>),
@@ -568,7 +571,7 @@ pub fn read_rules(
             rules.trackers.push(Tracker {
                 key,
                 def: serde_yaml_ng::from_value::<Definition>(value)
-                    .map_err(|error| error.to_string()),
+                    .map_err(|error| format!("In {}, {error}", entry.name)),
                 note: entry.id,
             });
         }
@@ -1096,32 +1099,38 @@ pub fn undo_target(ledger: &Ledger, session: Option<Uuid>) -> Vec<Entry> {
 /// The entries that leave with this one, by Undo or by `Remove`: the others of its press, and
 /// every entry about a notice that those changes raised, in the ledger's order.
 pub fn with_dependents(ledger: &Ledger, seed: &Entry) -> Vec<Entry> {
-    let mut out: Vec<&Entry> = ledger
+    // Follow each press and each notice once, even for a long chain of changes.
+    let mut by_press: HashMap<&str, Vec<&Entry>> = HashMap::new();
+    let mut by_change: HashMap<&str, Vec<&Entry>> = HashMap::new();
+    for entry in &ledger.changes {
+        if let Some(press) = &entry.press {
+            by_press.entry(press).or_default().push(entry);
+        }
+        if let Some(change) = entry.notice.as_ref().and_then(NoticeRef::change) {
+            by_change.entry(change).or_default().push(entry);
+        }
+    }
+    let mut pending = vec![seed];
+    let mut taken = std::collections::HashSet::new();
+    while let Some(entry) = pending.pop() {
+        if !taken.insert(entry.id.as_str()) {
+            continue;
+        }
+        if let Some(press) = &entry.press
+            && let Some(others) = by_press.remove(press.as_str())
+        {
+            pending.extend(others);
+        }
+        if let Some(others) = by_change.remove(entry.id.as_str()) {
+            pending.extend(others);
+        }
+    }
+    ledger
         .changes
         .iter()
-        .filter(|entry| entry.same_press(seed))
-        .collect();
-    loop {
-        let more: Vec<&Entry> = ledger
-            .changes
-            .iter()
-            .filter(|entry| !out.iter().any(|kept| kept.id == entry.id))
-            .filter(|entry| {
-                entry
-                    .notice
-                    .as_ref()
-                    .and_then(NoticeRef::change)
-                    .is_some_and(|change| out.iter().any(|kept| kept.id == change))
-                    || out.iter().any(|kept| entry.same_press(kept))
-            })
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        out.extend(more);
-    }
-    out.sort_by_key(|entry| ledger.changes.iter().position(|other| other.id == entry.id));
-    out.into_iter().cloned().collect()
+        .filter(|entry| taken.contains(entry.id.as_str()))
+        .cloned()
+        .collect()
 }
 
 /// A notice's short name, from the ledger and the definitions alone: a day notice's mark and

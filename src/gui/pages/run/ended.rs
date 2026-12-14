@@ -3,7 +3,7 @@
 //! run; the final state's rows and the loot; beside them sync, Prep and the combat log.
 use super::{on_run, panel, roster};
 use crate::encounter_run::loot::{Holder, place};
-use crate::encounter_run::{NO_OUTCOME, Panel, Phase, Run, Unend};
+use crate::encounter_run::{Panel, Run, Unend};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, IntoElement, ParentElement, Styled, Window, div,
@@ -31,10 +31,7 @@ pub(super) fn render(
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };
-    let outcome = match &run.state.phase {
-        Phase::Ended { outcome } if outcome != NO_OUTCOME => format!("Outcome: {outcome}"),
-        _ => "No outcome recorded".to_owned(),
-    };
+    let outcome = run.state.phase.outcome_words();
     let sync = panel::sync_block(run, cx);
     let show_panel =
         !run.hide_panel && (sync.is_some() || matches!(run.panel, Panel::Log | Panel::Encounter));
@@ -66,22 +63,33 @@ pub(super) fn render(
         .child(kit::secondary_text(run.rewards().xp_words()));
     // Reserve the same space before and after a loot roll. Undo can change its words
     // and Continue fight can appear without moving the loot under the pointer.
-    let edge = room.min(px(theme::RUN_LARGE.max_width * 2.0));
-    let undo_room = theme::L * 14.0;
+    let edge = room;
+    let undo_room = (theme::L * 14.0).min(edge - theme::L * 11.0);
     let continue_room = (theme::L * 15.0).min(edge - undo_room - theme::S);
     let close_room = theme::L * 11.0;
     let stacked = edge < undo_room + continue_room + close_room + theme::L * 20.0;
+    let redo = run.redo_label().is_some();
+    let available = if redo {
+        undo_room - super::header::redo_width(window)
+    } else {
+        undo_room
+    };
     let undo = kit::h_flex()
         .w(undo_room)
         .flex_none()
+        .gap(theme::S)
         .justify_end()
-        .children(ended_undo(run, undo_room, window, cx));
+        .children(ended_undo(run, available, window, cx))
+        .when(redo, |line| {
+            line.child(super::header::redo(run, window, cx))
+        });
     let resume = continue_fight(run, continue_room, cx);
-    let close = kit::v_flex()
-        .items_end()
-        .max_w(close_room)
-        .child(super::footer::close_button(run, "run-close", true, cx))
-        .children(run.close_reason().map(kit::secondary_text));
+    let close = super::footer::close_button(run, "run-close", true, cx);
+    let reason = run.close_reason().map(|words| {
+        kit::h_flex()
+            .justify_end()
+            .child(kit::secondary_text(words))
+    });
     let summary = kit::h_flex()
         .gap(theme::M)
         .min_h(theme::L * 4.0)
@@ -90,19 +98,27 @@ pub(super) fn render(
         .child(title);
     let actions = kit::h_flex().gap(theme::S).justify_end();
     let header = if stacked {
-        kit::v_flex().w(edge).child(summary.child(close)).child(
-            actions
-                .w(edge)
-                .min_h(theme::L * 3.0)
-                .child(undo)
-                .children(resume),
-        )
-    } else {
-        kit::h_flex()
-            .gap(theme::S)
+        kit::v_flex()
             .w(edge)
-            .child(summary)
-            .child(actions.child(undo).children(resume).child(close))
+            .child(summary.child(close))
+            .children(reason)
+            .child(
+                actions
+                    .w(edge)
+                    .min_h(theme::L * 3.0)
+                    .child(undo)
+                    .children(resume),
+            )
+    } else {
+        kit::v_flex()
+            .w(edge)
+            .child(
+                kit::h_flex()
+                    .gap(theme::S)
+                    .child(summary)
+                    .child(actions.child(undo).children(resume).child(close)),
+            )
+            .children(reason)
     };
     // Only the rows in view (and a view's height each side) are built, as in the live roster:
     // a long roster's end costs a frame what a short one does (`kit::placed_rows`). The rows
@@ -151,13 +167,13 @@ pub(super) fn render(
                 .child(roster::labels(&plan, order.len()))
                 .child(rows)
                 .child(kit::gap(theme::L))
-                .children(loot_section(run, rewards, cx)),
+                .children(loot_section(&root.pages.run, run, rewards, cx)),
         ));
     let mut body = kit::flex_row().flex_1().min_h_0().child(left);
     if show_panel {
         let id = format!("run-ended-{}-{:?}", run.id(), run.panel);
         let scroll = root.pages.run.panel_scroll(&id);
-        let panel = ended_panel(run, side, sync, &scroll, cx).into_any_element();
+        let panel = ended_panel(&root.pages.run, run, side, sync, &scroll, cx).into_any_element();
         body = body.child(div().w(theme::M).flex_none()).child(
             super::side_column(super::Side::Ended, room, window_width)
                 .render(room, panel, window, cx),
@@ -166,7 +182,7 @@ pub(super) fn render(
     let messages = super::footer::messages(run, false, cx);
     kit::v_flex()
         .size_full()
-        .child(super::header::path(run, cx))
+        .child(super::header::path(run, None, cx))
         .child(header.flex_none())
         .child(kit::rule())
         .child(kit::gap(theme::S))
@@ -229,6 +245,7 @@ fn ended_undo(
 /// Keep unfinished sync decisions above the selected view. Log opens on ending
 /// a fight. A deliberate close leaves more room for the final state.
 fn ended_panel(
+    page: &super::State,
     run: &Run,
     width: gpui::Pixels,
     sync: Option<AnyElement>,
@@ -241,7 +258,7 @@ fn ended_panel(
         column = column
             .child(panel::heading(run.panel, cx))
             .child(if run.panel == Panel::Log {
-                panel::log(run, cx)
+                panel::log(page, run, cx)
             } else {
                 panel::prep(run, scroll, cx)
             });
@@ -562,6 +579,7 @@ pub(crate) fn reward_row(
 /// The ended view's loot (`loot_section`): each fallen creature's and the encounter's, `Roll
 /// all`, `Copy loot`, and the creatures still standing in a section.
 fn loot_section(
+    page: &super::State,
     run: &Run,
     rewards: Option<AnyElement>,
     cx: &mut Context<SplatRoot>,
@@ -579,22 +597,30 @@ fn loot_section(
         .map(|(holder, at)| (holder.clone(), at))
         .collect();
     let left = unrolled.len();
-    let copied = run.loot_copied == Some(*run.revision);
     // The fight's rewards, as `Add rewards` writes them: one list for both.
     let markdown = run.loot_markdown(&run.reward_holders());
     let mut heading = kit::h_flex()
         .flex_wrap()
         .gap(theme::S)
         .child(kit::label("Loot", 0));
+    // A line can give several rolls. Count lines like Add rewards, including
+    // blocked ones, even when all the other lines have already been rolled.
+    let blocked = run.rewards().not_rolled.saturating_sub(left);
+    let mut counts = Vec::new();
     if left > 0 {
-        // One line can give several rolls. Undo names the number of rolls.
-        let words = crate::design::count(left, "line to roll", "lines to roll");
-        heading = heading.child(kit::secondary_text(words));
+        counts.push(format!("{left} ready to roll"));
+    }
+    if blocked > 0 {
+        counts.push(crate::design::count(
+            blocked,
+            "line needs a table",
+            "lines need a table",
+        ));
+    }
+    if !counts.is_empty() {
+        heading = heading.child(kit::secondary_text(counts.join(" · ")));
     }
     heading = heading.child(div().flex_1());
-    if copied {
-        heading = heading.child(kit::secondary_text("Loot copied."));
-    }
     if left > 1 {
         heading = heading.child(
             kit::Button::secondary("run-loot-roll-all", "Roll all")
@@ -604,23 +630,11 @@ fn loot_section(
         );
     }
     heading = heading.child(
-        kit::Button::quiet("run-loot-copy", "Copy loot")
-            .icon(icons::COPY)
-            .density(Density::Read)
-            .blocked(
-                markdown
-                    .is_empty()
-                    .then_some("Creatures still standing keep their unrolled loot."),
-            )
-            .on_click(
-                cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown.clone()));
-                    if let Some(run) = root.app.encounters.run_mut() {
-                        run.loot_copied = Some(*run.revision);
-                    }
-                    cx.notify();
-                }),
-            ),
+        page.copy_button(run, super::CopyOf::Loot, cx).blocked(
+            markdown
+                .is_empty()
+                .then_some("Creatures still standing keep their unrolled loot."),
+        ),
     );
     let mut column = kit::v_flex()
         .gap(theme::XS)

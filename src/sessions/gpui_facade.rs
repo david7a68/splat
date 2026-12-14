@@ -28,7 +28,8 @@ pub struct FormView {
     pub error: Option<String>,
     /// Why Create waits, in its words.
     pub reason: Option<&'static str>,
-    /// `File: Session 1.md`, once nothing blocks Create.
+    pub changed: bool,
+    /// `Will create Session 1.md`, once nothing blocks Create.
     pub preview: Option<String>,
     /// Ask for the keyboard in the title (once).
     pub focus_title: bool,
@@ -198,6 +199,19 @@ impl Sessions {
         model
     }
 
+    /// The next visible note, or the previous one at the end of the filtered list.
+    pub(super) fn next_in_list(&mut self, id: Uuid) -> Option<Uuid> {
+        let list = self.gv_list();
+        let index = *self.note_places().get(&id)?;
+        let after = list.rows.partition_point(|&at| at <= index);
+        let before = list.rows.partition_point(|&at| at < index);
+        let at = list
+            .rows
+            .get(after)
+            .or_else(|| list.rows[..before].last())?;
+        Some(self.notes[*at].id)
+    }
+
     /// Both title pickers share the list's order and the index of ambiguous titles.
     pub fn gv_titles(&mut self) -> Titles {
         let notes = &self.notes;
@@ -275,18 +289,29 @@ impl Sessions {
         model.rows.binary_search(&place).ok()
     }
 
+    pub fn gv_excerpt(&self, note: &Note, query: &str) -> Option<String> {
+        self.folder_read.excerpt(note, query)
+    }
+
+    pub fn gv_body_term(&mut self, id: Uuid, query: &str) -> Option<String> {
+        crate::sessions::folder_read::body_term(self.gv_note_of(id)?, &query.to_lowercase())
+            .map(str::to_owned)
+    }
+
     /// Jump only after the selected note has accepted the switch. Its live
     /// draft can differ from the words indexed at the previous folder scan.
     pub fn gv_show_list_match(&mut self, id: Uuid) {
-        if self.selected != Some(id) || self.gv_locked() || self.list_search.trim().is_empty() {
+        self.gv_show_match(id, &self.list_search.clone());
+    }
+
+    pub fn gv_show_match(&mut self, id: Uuid, query: &str) {
+        if self.selected != Some(id) || self.gv_locked() || query.trim().is_empty() {
             return;
         }
-        let query = self.list_search.to_lowercase();
-        if let Some(note) = self.gv_selected_note()
-            && let Some(needle) = crate::sessions::folder_read::body_term(note, &query)
+        if let Some(needle) = self.gv_body_term(id, query)
             && let Some(draft) = &self.draft
             && let Some((at, _)) =
-                crate::sessions::folder_read::matching_line(&draft.body.shared(), needle)
+                crate::sessions::folder_read::matching_line(&draft.body.shared(), &needle)
         {
             self.gv_show_in_note(at);
         }
@@ -404,6 +429,12 @@ impl Sessions {
 
     /// The page's notice ends when the DM moves to another session or view (`show`).
     pub fn gv_follow_context(&mut self) {
+        if let Some(previous) = self.before_panel.take()
+            && self.gv_note_of(previous).is_some()
+            && !self.gv_locked()
+        {
+            self.select(Some(previous));
+        }
         let context = (self.selected, self.view);
         if self
             .notice_context
@@ -423,16 +454,16 @@ impl Sessions {
             .is_some();
         let form = self.form.as_ref()?;
         let reason = form_reason(form, &self.templates).map(|reason| reason.words());
-        let preview = match (&form.editing, &self.folder) {
-            (None, Some(folder)) => {
-                let path =
-                    super::super::note_path(folder, form.number.parse().unwrap_or(1), &form.title);
+        let preview = match (&form.editing, &self.folder, form.session_number()) {
+            (None, Some(folder), Some(number)) => {
+                let path = super::super::note_path(folder, number, &form.title);
                 let shown = path.strip_prefix(folder).unwrap_or(&path);
-                Some(format!("File: {}", shown.display()))
+                Some(format!("Will create {}", shown.display()))
             }
             _ => None,
         };
         Some(FormView {
+            changed: form.changed(),
             editing: form.editing.as_ref().map(|note| note.id),
             number: form.number.clone(),
             title: form.title.clone(),
@@ -485,7 +516,29 @@ impl Sessions {
 
     pub fn gv_edit_date(&mut self) {
         self.gv_edit_details();
+        if let Some(form) = &mut self.form {
+            // Never hide pending title or number changes behind a date-only Save.
+            form.date_only = form.number == form.opened[0] && form.title == form.opened[1];
+        }
         self.focus_form = Some(FormField::Date);
+    }
+
+    pub fn gv_date_only(&self) -> bool {
+        self.form.as_ref().is_some_and(|form| form.date_only)
+    }
+
+    pub fn gv_parked_date(&self) -> bool {
+        self.selected.is_some_and(|id| {
+            self.parked_dates
+                .get_or_init(|| {
+                    self.other_forms
+                        .iter()
+                        .filter(|form| form.date != form.opened[2])
+                        .filter_map(|form| form.editing.as_ref().map(|note| note.id))
+                        .collect()
+                })
+                .contains(&id)
+        })
     }
 
     /// The pencil beside the draft title edits this session's number and title.
@@ -497,6 +550,7 @@ impl Sessions {
             self.form = Some(
                 Form {
                     editing: Some(note.clone()),
+                    date_only: false,
                     number: note.number.to_string(),
                     title: note.title.clone(),
                     date: note.date.clone(),
@@ -506,6 +560,9 @@ impl Sessions {
                 }
                 .opened(),
             );
+        }
+        if let Some(form) = &mut self.form {
+            form.date_only = false;
         }
     }
 
@@ -747,8 +804,8 @@ pub struct LastTimeView {
     pub preview: String,
     /// The whole words, for hover.
     pub full: String,
-    /// The number of changes and their description, or why Carry over waits.
-    pub carry: Option<Result<(usize, String), String>>,
+    /// A short description of the additions and the full detail, or why Carry over waits.
+    pub carry: Option<Result<(String, String), String>>,
 }
 
 /// The one extra session being read. The folder's print changes even for an edit
@@ -1082,7 +1139,7 @@ pub enum BannerAct {
     AlertRetry {
         path: PathBuf,
         destination: String,
-        settings_link: Option<(String, Option<crate::credentials::KeySlot>)>,
+        settings_link: Option<(String, Option<crate::processing::settings::KeyTarget>)>,
     },
     /// An alert's choice, by its index in the alerts.
     AlertInput(usize),
@@ -1129,8 +1186,6 @@ pub struct OtherRecording {
 pub struct Banner {
     pub other: Option<OtherRecording>,
     pub messages: Vec<BannerMessage>,
-    /// The comparison takes this warning when it draws. Otherwise the banner keeps it.
-    pub note: std::ops::Range<usize>,
 }
 
 fn choice(words: &str, kind: plain::ChoiceForm, act: BannerAct) -> BannerChoice {
@@ -1342,12 +1397,26 @@ impl Sessions {
                 .is_some_and(|retry| !retry.path.exists());
             let words = if audio_gone {
                 crate::processing::without_retry_advice(&words)
+            } else if let Some(retry) = &alert.retry
+                && Some(alert.session) != self.selected
+            {
+                // The retry for another session names it, even while this one has its own job.
+                words
+                    .replace(
+                        crate::processing::WAIT_ADVICE,
+                        &format!("Wait, then choose {}.", retry.label),
+                    )
+                    .replace(
+                        crate::processing::CONTINUE_ADVICE,
+                        &format!("Choose {} to continue.", retry.label),
+                    )
             } else {
                 words
             };
             let here = self.recordings_here(alert.session);
             let can_record =
                 alert.kind == AlertKind::Stopped && self.live.is_none() && !self.folder_missing();
+            let record_blocked = can_record.then(|| self.record_blocked(settings)).flatten();
             #[derive(PartialEq)]
             enum Primary {
                 Input,
@@ -1360,7 +1429,7 @@ impl Sessions {
                 Some(Primary::Input)
             } else if alert.retry.is_some() {
                 Some(Primary::Retry)
-            } else if can_record {
+            } else if can_record && record_blocked.is_none() {
                 Some(Primary::Record)
             } else {
                 None
@@ -1405,11 +1474,13 @@ impl Sessions {
                 choices.push(choice);
             }
             if can_record {
-                choices.push(choice(
+                let mut again = choice(
                     "Record again",
                     kind(Primary::Record),
                     BannerAct::AlertRecord(index),
-                ));
+                );
+                again.blocked = record_blocked;
+                choices.push(again);
             }
             if !here {
                 choices.push(choice(
@@ -1490,11 +1561,9 @@ impl Sessions {
                 choices: Vec::new(),
             });
         }
-        let start = messages.len();
         if let Some(draft) = self.draft.as_ref().filter(|draft| draft.needs_attention()) {
             messages.extend(draft_warning(draft, self.note_name().as_deref(), false));
         }
-        let note = start..messages.len();
         if self.on_page
             && self.view == View::Templates
             && let Some(draft) = self
@@ -1504,11 +1573,7 @@ impl Sessions {
         {
             messages.extend(draft_warning(draft, None, true));
         }
-        Some(Banner {
-            other,
-            messages,
-            note,
-        })
+        Some(Banner { other, messages })
     }
 
     /// A press on a warning or notice. Only Copy returns words for the clipboard.
@@ -2370,7 +2435,7 @@ pub(super) struct ComingKey {
     saved_runs: crate::design::memo::Revision,
     open_run: Option<Uuid>,
     arrivals_open: bool,
-    open_planned: Option<String>,
+    open_planned: Option<(usize, String)>,
     refused: Option<(Option<Uuid>, Uuid)>,
 }
 
@@ -2378,9 +2443,6 @@ pub(super) struct ComingKey {
 pub struct PlanView {
     /// A row number is valid only in the plan that supplied the menu.
     pub revision: Option<crate::design::memo::Revision>,
-    /// The plan and its count.
-    pub heading: &'static str,
-    pub count: usize,
     pub rows: Vec<PlanRow>,
     /// The Timeline file cannot be read: adds wait for its repair.
     pub add_blocked: Option<&'static str>,
@@ -2449,7 +2511,7 @@ pub enum PlanAct {
     NewFight,
     NewGroup,
     ToggleEvent(String),
-    TogglePlanned(String),
+    TogglePlanned(usize, String),
     RemoveEvent(String),
     AddToNotes(String, String),
     StartFight(String),
@@ -2490,6 +2552,20 @@ pub enum PlanAct {
 }
 
 impl Sessions {
+    /// The fold control counts all items, even while its scene rows are hidden.
+    pub fn gv_plan_count(
+        &mut self,
+        book: &Book,
+        plan: &Plan<'_>,
+        index: Option<&crate::lookup::ContentIndex>,
+    ) -> usize {
+        let projection = self.plan_projection(book, self.selected, plan, index);
+        projection.events_here
+            + projection.planned.len()
+            + projection.planned_groups.len()
+            + projection.scene_count
+    }
+
     /// The plan of the selected session, as rows and what its Add strip offers.
     pub fn gv_plan(
         &mut self,
@@ -2687,11 +2763,6 @@ impl Sessions {
         PlanView {
             revision: self.plan_projection.revision(),
             orders: super::plan_order::orders(&moves),
-            heading: "Plan",
-            count: projection.events_here
-                + projection.planned.len()
-                + projection.planned_groups.len()
-                + projection.scene_count,
             rows,
             add_blocked: book
                 .unreadable()
@@ -2713,6 +2784,12 @@ impl Sessions {
             reveal_added,
             reveal_open,
         }
+    }
+
+    /// Expansions belong to one occurrence in one session, even when a file appears twice.
+    fn expanded_row(&self, session: Option<Uuid>) -> Option<&(usize, String)> {
+        self.open_planned
+            .get(&session.filter(|_| session == self.selected)?)
     }
 
     /// A planned fight's line as its row: the fight's own row while the line names one
@@ -2752,7 +2829,9 @@ impl Sessions {
     ) -> FightRow {
         let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.id);
         let saved = super::plan::planned_saved_run(fight).cloned();
-        let open = session == self.selected && self.open_planned.as_ref() == Some(&fight.path);
+        let open = self
+            .expanded_row(session)
+            .is_some_and(|(at, path)| *at == position && path == &fight.path);
         FightRow {
             members: if open {
                 fight
@@ -2797,7 +2876,9 @@ impl Sessions {
             .group_blocked
             .filter(|_| self.plan_group_refused == Some((session, group.id)))
             .map(str::to_owned);
-        let open = session == self.selected && self.open_planned.as_ref() == Some(&group.path);
+        let open = self
+            .expanded_row(session)
+            .is_some_and(|(at, path)| *at == position && path == &group.path);
         GroupRow {
             id: group.id,
             join_blocked: group.blocked_for(plan.arrivals_source),
@@ -2923,7 +3004,7 @@ impl Sessions {
             saved_runs: plan.saved_runs_revision,
             open_run: plan.open_run,
             arrivals_open: plan.arrivals_open,
-            open_planned: self.open_planned.clone().filter(|_| selected),
+            open_planned: self.expanded_row(session).cloned(),
             refused: self.plan_group_refused.filter(|(at, _)| *at == session),
         };
         if let Some((kept, coming)) = &self.coming
@@ -2992,33 +3073,39 @@ impl Sessions {
         }
         // Each plan line as the projection resolved it, by the plan's own row builders; each
         // row's day is the projection's (`Planned::day`).
-        for (position, planned) in projection.planned.iter().enumerate() {
-            let Some(row) = self.planned_line(position, planned, plan, session) else {
-                continue;
-            };
-            rows.push(ComingItem {
-                key: format!("fight-{}", planned.name.to_lowercase()),
-                row: match row {
-                    PlanRow::Fight(row) => ComingRow::Fight(row),
-                    PlanRow::Many(row) => ComingRow::Many(row),
-                    _ => continue,
-                },
-            });
-        }
-        for (position, planned) in projection.planned_groups.iter().enumerate() {
-            let row = match &planned.found {
-                Resolved::One(Target::Group(at)) => {
-                    let group = &plan.groups[*at];
-                    ComingRow::Group(
-                        self.group_row(position, group, plan, session),
-                        group.clone(),
-                    )
+        use super::plan::PlanItem;
+        for &item in &projection.items {
+            let (kind, planned, row) = match item {
+                PlanItem::Scene { .. } => continue,
+                PlanItem::Fight(position) => {
+                    let planned = &projection.planned[position];
+                    let row = match self.planned_line(position, planned, plan, session) {
+                        Some(PlanRow::Fight(row)) => ComingRow::Fight(row),
+                        Some(PlanRow::Many(row)) => ComingRow::Many(row),
+                        _ => continue,
+                    };
+                    ("fight", planned, row)
                 }
-                Resolved::Many(_) => ComingRow::Many(many_row(position, planned, plan, true)),
-                Resolved::One(Target::Fight(_)) | Resolved::None => continue,
+                PlanItem::Group(position) => {
+                    let planned = &projection.planned_groups[position];
+                    let row = match &planned.found {
+                        Resolved::One(Target::Group(at)) => {
+                            let group = &plan.groups[*at];
+                            ComingRow::Group(
+                                self.group_row(position, group, plan, session),
+                                group.clone(),
+                            )
+                        }
+                        Resolved::Many(_) => {
+                            ComingRow::Many(many_row(position, planned, plan, true))
+                        }
+                        Resolved::One(Target::Fight(_)) | Resolved::None => continue,
+                    };
+                    ("group", planned, row)
+                }
             };
             rows.push(ComingItem {
-                key: format!("group-{}", planned.name.to_lowercase()),
+                key: format!("{kind}-{}", planned.name.to_lowercase()),
                 row,
             });
         }
@@ -3226,8 +3313,6 @@ impl Sessions {
                     .unwrap_or_default();
                 if !typed.is_empty() {
                     self.scene_act(SceneAct::Add(typed), session);
-                } else {
-                    self.scenes.link_error = Some("Type the scene first.".into());
                 }
             }
             PlanAct::SceneCancel => {
@@ -3243,8 +3328,13 @@ impl Sessions {
                 self.group_session = self.selected;
             }
             PlanAct::ToggleEvent(id) => self.toggle_plan_event(id),
-            PlanAct::TogglePlanned(path) => {
-                self.open_planned = (self.open_planned.as_ref() != Some(&path)).then_some(path);
+            PlanAct::TogglePlanned(position, path) => {
+                if let Some(id) = session {
+                    let row = (position, path);
+                    if self.open_planned.insert(id, row.clone()) == Some(row) {
+                        self.open_planned.remove(&id);
+                    }
+                }
             }
             PlanAct::RemoveEvent(id) => self.remove_plan_event(&id, book),
             PlanAct::AddToNotes(link, name) => {
@@ -3284,8 +3374,8 @@ impl Sessions {
             }
             PlanAct::AddToFight(id) => self.wants_arrivals = Some(id),
             PlanAct::SceneTick(line) => {
-                if let Some((slot, task, _, _)) = scene_of(self, book, line) {
-                    self.scene_act(SceneAct::Tick(slot, task), session);
+                if let Some((_, task, _, _)) = scene_of(self, book, line) {
+                    self.scene_act(SceneAct::Tick(task), session);
                 }
             }
             PlanAct::SceneRemove(line) => {
@@ -3342,9 +3432,12 @@ fn settings_link(
     settings: &ProcessingSettings,
     audio: crate::processing::AudioPlan,
     blocked: &Option<String>,
-) -> Option<(String, Option<crate::credentials::KeySlot>)> {
+) -> Option<(String, Option<crate::processing::settings::KeyTarget>)> {
     let reason = blocked.as_ref()?;
-    settings.problem(audio).filter(|(words, _)| words == reason)
+    settings
+        .problem(audio)
+        .filter(|(words, _)| words == reason)
+        .map(|(words, slot)| (words, slot.and_then(|slot| settings.key_target(slot))))
 }
 
 /// What a recording row offers.
@@ -3370,7 +3463,7 @@ pub struct RecordingRow {
     /// Its actions, in order.
     pub actions: Vec<RecordingChoice>,
     /// The reason Process waits and the Settings field it needs.
-    pub reason_link: Option<(String, Option<crate::credentials::KeySlot>)>,
+    pub reason_link: Option<(String, Option<crate::processing::settings::KeyTarget>)>,
     /// What Process sends where (help under the row).
     pub destination: Option<String>,
     /// `Process again`'s confirmation.
@@ -3401,7 +3494,7 @@ pub struct MarkerRow {
     pub at: Option<String>,
     pub facts: String,
     pub placement: String,
-    /// On the timeline: the event's id.
+    /// On the Timeline: the event's id.
     pub added: Option<String>,
 }
 
@@ -3413,7 +3506,7 @@ pub enum RecordingAct {
     RecordAgain,
     ChooseInput,
     Process(String),
-    OpenSettings(Option<crate::credentials::KeySlot>),
+    OpenSettings(Option<crate::processing::settings::KeyTarget>),
     Read(u8),
     AgainNotNow,
     AgainReplace(String),
@@ -3496,7 +3589,10 @@ impl Sessions {
         Some((words, !here && self.live.is_none() && reason.is_some()))
     }
 
-    pub fn gv_open_processing_settings(&mut self, key: Option<crate::credentials::KeySlot>) {
+    pub fn gv_open_processing_settings(
+        &mut self,
+        key: Option<crate::processing::settings::KeyTarget>,
+    ) {
         self.wants_processing_settings = true;
         self.wants_processing_key = key;
     }
@@ -3575,17 +3671,14 @@ impl Sessions {
                     self.recording_status()
                         .unwrap_or_else(super::RecordingStatus::live)
                 } else if let Some(words) = stored.as_deref() {
-                    let state = if words.starts_with("Failed") {
-                        "Failed"
-                    } else if words.starts_with("Processing cancelled") {
-                        "Cancelled"
+                    if words.starts_with("Failed") {
+                        one(crate::design::icons::ERROR, "Failed", c.result.error)
+                    } else if words.starts_with(super::PROCESSING_CANCELLED) {
+                        one(crate::design::icons::WARN, "Cancelled", c.result.warning)
+                    } else if recording.bytes == 0 || !recording.path.exists() {
+                        one(crate::design::icons::ERROR, "Audio missing", c.result.error)
                     } else {
-                        "Stopped"
-                    };
-                    if state == "Cancelled" {
-                        one(crate::design::icons::WARN, state, c.result.warning)
-                    } else {
-                        one(crate::design::icons::ERROR, state, c.result.error)
+                        one(crate::design::icons::INFO, "Stopped by itself", c.muted)
                     }
                 } else if !recording.path.exists() {
                     one(crate::design::icons::WARN, "Files kept", c.result.warning)
@@ -3643,6 +3736,10 @@ impl Sessions {
                         .filter(|said| super::plain_recorder_words(said).is_some())
                         .map(super::recorder_said);
                     let detail = super::recording_detail(words, missing_input, record_again_here);
+                    let detail = detail.strip_prefix("Stopped by itself: ").map_or_else(
+                        || detail.clone(),
+                        |reason| format!("Reason: {reason}"),
+                    );
                     sentences.push((detail, hover));
                 }
                 if let Some(warning) = recording.warning.as_ref().filter(|_| !live && !job_here) {
@@ -3680,17 +3777,15 @@ impl Sessions {
                             act: RecordingAct::ChooseInput,
                         });
                     }
-                        let busy = self.job.is_some();
+                        let blocked = self.record_blocked(settings);
                         actions.push(RecordingChoice {
                             words: "Record again",
-                            kind: if primary && !missing_input && !busy {
+                            kind: if primary && !missing_input && blocked.is_none() {
                                 Kind::Primary
                             } else {
                                 Kind::Choice
                             },
-                            blocked: busy.then(|| {
-                                "Stop recording or wait for processing to finish.".to_owned()
-                            }),
+                            blocked,
                             hover: None,
                             act: RecordingAct::RecordAgain,
                         });
@@ -3710,7 +3805,7 @@ impl Sessions {
                 }
                 let reason = self.processing_blocked(&recording.path, recording.audio, settings);
                 let mut destination = None;
-                if !job_here && !recording.summary {
+                if !live && !job_here && !recording.summary {
                     let label = if recording.transcript
                         || recording.status.as_ref().is_some_and(|words| {
                             words.starts_with("Failed") || words.starts_with("Processing cancelled")
@@ -3750,7 +3845,7 @@ impl Sessions {
                         };
                         let destination = super::processing_llm(settings);
                         let words = format!(
-                            "This sends the raw transcript, {RECORDED_CONTEXT} to {destination} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. {gone} Events you added stay on the timeline."
+                            "This sends the raw transcript, {RECORDED_CONTEXT} to {destination} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. {gone} Events you added stay on the Timeline."
                         );
                         (words, destination)
                     });
@@ -3764,7 +3859,7 @@ impl Sessions {
                             let at = book.position(id);
                             let before = at.and_then(|at| at.checked_sub(1));
                             before.map_or_else(
-                                || "First on the timeline".to_owned(),
+                                || "First on the Timeline".to_owned(),
                                 |before| {
                                     format!("After {}", book.events()[before].label(days[before]))
                                 },
@@ -4136,6 +4231,7 @@ impl Sessions {
 
 /// One row of the templates list.
 pub struct TemplateRow {
+    pub editable: bool,
     pub name: String,
     /// `Campaign` or `Built-in`.
     pub kind: &'static str,
@@ -4157,6 +4253,7 @@ impl Sessions {
         self.templates
             .iter()
             .map(|template| TemplateRow {
+                editable: template.path.is_some(),
                 name: template.name.clone(),
                 kind: if template.path.is_some() {
                     "Campaign"

@@ -170,6 +170,10 @@ fn creature_stat_block_and_its_dice() {
         "Creature · CR 14 · D&D 2024 · SRD 5.2.1",
         Rc::new(Cell::new(None)),
     );
+    let score = shell
+        .text_bounds(|text| text == "Passive Perception 21")
+        .expect("the score stays with its sense");
+    assert_eq!(score.size.height, crate::gui::theme::XL);
     let rolled_for = |shell: &mut Shell, source: &crate::rolls::RollSource, link: &RollLink| {
         shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, source, &[link]))
     };
@@ -336,6 +340,14 @@ fn class_traits_and_features_open_their_entries() {
         .read_app(|app| app.lookup.index())
         .expect("the campaign's content index loads");
     let wizard = builtin("definitions/classes/wizard.md");
+    let kind = shell
+        .text_bounds(|text| text.starts_with("Class ·"))
+        .unwrap();
+    let traits = shell.text_bounds(|text| text == "Core traits").unwrap();
+    assert!(
+        traits.top() - kind.bottom() <= L + crate::gui::theme::LINE_GAP,
+        "the first heading shares the normal gap after its kind line"
+    );
     let first = crate::library::class::features(&wizard, &*index)
         .into_iter()
         .find_map(|feature| Some((feature.target?, feature.name)))
@@ -384,6 +396,41 @@ fn class_traits_and_features_open_their_entries() {
 }
 
 #[test]
+fn rollable_spells_can_be_read_without_rolling() {
+    // Use the built-in source alone. A campaign can also define Fireball.
+    let mut shell = shell("reader-spell-read", Seed::Empty, at(DEFAULT));
+    let opened = Rc::new(Cell::new(None));
+    let scroll = show_entry(
+        &mut shell,
+        READER,
+        builtin("definitions/creatures/pit_fiend.md"),
+        "Creature",
+        opened.clone(),
+    );
+    let spell = builtin("definitions/spells/fireball.md").id;
+    let read = "Read Fireball";
+    assert!(
+        shell.has_target(read),
+        "the cast has a description link: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    scroll_to(&mut shell, &scroll, read);
+    shell.click(read);
+    assert_eq!(opened.take(), Some(spell));
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    let ring = format!("{}{read}", crate::gui::kit::markdown::FOCUSED);
+    for _ in 0..120 {
+        shell.press("tab");
+        if shell.has_target(&ring) {
+            shell.press("enter");
+            assert_eq!(opened.get(), Some(spell));
+            return;
+        }
+    }
+    panic!("Tab never reached {read}");
+}
+
+#[test]
 fn the_end_sections_open_on_a_press() {
     let mut shell = shell("library-browse", Seed::Empty, at(DEFAULT));
     let scroll = show_entry(
@@ -408,29 +455,31 @@ fn the_end_sections_open_on_a_press() {
     };
     assert!(!support(&mut shell), "the section starts closed");
     // One name for what Splat reads from the entry, as the docs name it: an end section of its
-    // own, not inside Source and identifiers, and no second "Technical details".
+    // own, not inside File and source, and no second "Technical details".
     let key = |shell: &mut Shell| shell.has_text(|words| words.contains("dnd2024:spells/fireball"));
     assert!(!shell.has_target("Technical details"));
-    scroll_to(&mut shell, &scroll, "What Splat applies");
-    let header = shell.expect_bounds("What Splat applies", "closed header");
-    let label = shell.text_bounds(|s| s == "What Splat applies").unwrap();
-    let next = shell.expect_bounds("Source and identifiers", "next header");
+    scroll_to(&mut shell, &scroll, "Automatic and manual rules");
+    let header = shell.expect_bounds("Automatic and manual rules", "closed header");
+    let label = shell
+        .text_bounds(|s| s == "Automatic and manual rules")
+        .unwrap();
+    let next = shell.expect_bounds("File and source", "next header");
     assert_eq!(header.size.height, crate::gui::theme::MIN_TARGET);
     assert_eq!(header.center().y, label.center().y);
     assert_eq!(next.top(), header.bottom());
-    shell.click("What Splat applies");
+    shell.click("Automatic and manual rules");
     assert_eq!(
-        shell.bounds("What Splat applies").unwrap().size,
+        shell.bounds("Automatic and manual rules").unwrap().size,
         header.size
     );
     assert!(
         support(&mut shell) && !key(&mut shell),
-        "What Splat applies opens on its own, with Source and identifiers closed"
+        "Automatic and manual rules opens on its own, with File and source closed"
     );
-    shell.click("What Splat applies");
+    shell.click("Automatic and manual rules");
     assert!(!support(&mut shell), "a second press closes it");
-    scroll_to(&mut shell, &scroll, "Source and identifiers");
-    shell.click("Source and identifiers");
+    scroll_to(&mut shell, &scroll, "File and source");
+    shell.click("File and source");
     assert!(
         key(&mut shell) && !support(&mut shell),
         "where the entry comes from does not hold what Splat applies"

@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 /// Shared by the editors and the close prompt. A trailing slash starts a family of owners.
 pub mod key {
+    pub const CAMPAIGN_ADD: &str = "campaign-add";
     pub const CAMPAIGN_DETAILS: &str = "campaign-details/";
     pub const ENCOUNTERS: &str = "encounters";
     pub const LIBRARY_SOURCE: &str = "library-source/";
@@ -100,6 +101,13 @@ impl Drafts {
         {
             entry.state = State::Pending;
         }
+    }
+
+    /// A draft still waiting for its editor can also block another writer.
+    pub fn is_pending(&self, key: &str) -> bool {
+        self.entries
+            .get(key)
+            .is_some_and(|entry| entry.state == State::Pending)
     }
 
     pub fn is_open(&self, key: &str) -> bool {

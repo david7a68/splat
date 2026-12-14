@@ -118,6 +118,14 @@ pub(crate) struct Match {
     pub source: Option<Range<usize>>,
 }
 
+impl Match {
+    /// Cells on the same row share a scroll anchor. Use the exact source
+    /// position when choosing the selected occurrence or the next replacement.
+    pub(crate) fn start(&self) -> usize {
+        self.source.as_ref().map_or(self.anchor, |r| r.start)
+    }
+}
+
 /// Where a match is drawn in its block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
@@ -306,11 +314,11 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                                     && cell.column == position
                             })
                         {
-                            shown.input_matches(&input.range, &within, query, |_, source| {
+                            shown.input_matches(&input.range, &within, query, |span, source| {
                                 found.push(Match {
                                     block: at,
                                     place: Place::Cell { row, position },
-                                    anchor: start.0,
+                                    anchor: span.start,
                                     source,
                                 });
                             });

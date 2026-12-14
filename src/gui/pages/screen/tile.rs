@@ -811,12 +811,15 @@ pub(super) fn render(
     let compact = title_room < tabs::minimum_width() + (Density::Read.control() + S) * 5.0;
     let compact_entry =
         compact && has_strip && !arranging && matches!(active, Some((_, Kind::Entry(_))));
-    let inline_controls = (Density::Read.control() + XS) * 3.;
-    let actions_below =
-        has_strip && !compact_entry && title_room < tabs::minimum_width() + inline_controls;
     let picker = (!arranging)
         .then(|| tiles::entries::picker(root, key, tile.tabs(), cx))
         .flatten();
+    let searching = picker.is_some();
+    let inline_controls = (Density::Read.control() + XS) * 3.;
+    let actions_below = !searching
+        && has_strip
+        && !compact_entry
+        && title_room < tabs::minimum_width() + inline_controls;
     let (tab_header, overlay) = if let Some((field, results)) = picker {
         (Some(field), results)
     } else if has_strip {
@@ -826,12 +829,15 @@ pub(super) fn render(
                 key,
                 tile.tabs(),
                 selected.map(|tab| tab.id()),
-                if actions_below {
-                    title_room
-                } else {
-                    title_room - theme::MIN_TARGET - S - settings_room
-                },
-                arranging,
+                (
+                    if actions_below {
+                        title_room
+                    } else {
+                        title_room - theme::MIN_TARGET - S - settings_room
+                    },
+                    arranging,
+                ),
+                window,
                 cx,
             )),
             None,
@@ -889,12 +895,8 @@ pub(super) fn render(
     } else {
         View::body(Body::Empty {
             words: "No tabs.".into(),
-            action: (!arranging).then(|| {
-                div()
-                    .pl(S)
-                    .child(tabs::add_menu(key, tile, has_lookup, false, cx))
-                    .into_any_element()
-            }),
+            action: (!arranging && !searching)
+                .then(|| tabs::add_menu(key, tile, has_lookup, false, cx)),
         })
     };
     if let Some(swaps) = swaps {
@@ -910,6 +912,10 @@ pub(super) fn render(
         if let Body::Empty { action, .. } = &mut view.body {
             *action = None;
         }
+    } else if searching {
+        // The picker owns the strip until it closes. Leaving the previous tab's
+        // controls here can squeeze all the typed words out of a narrow field.
+        view.actions.clear();
     } else if !root.app.screen.temporary() {
         if let Some((tab, kind)) = &active {
             controls.push(tabs::tab_actions(
@@ -936,7 +942,9 @@ pub(super) fn render(
         Body::Missing { words, .. } => Some(words.clone()),
         _ => None,
     });
-    let mark = warning.map(|words| missing_status(part("missing"), words));
+    let mark = warning
+        .filter(|_| !searching)
+        .map(|words| missing_status(part("missing"), words));
     let heading = match tab_header {
         Some(header) => header,
         None => {
@@ -978,11 +986,12 @@ pub(super) fn render(
                     Some(crate::screen::Title::Kind("Trackers".into()))
                 }
                 Some((_, Kind::Section(section)))
-                    if headings
-                        .get(section.heading.as_str())
-                        .copied()
-                        .unwrap_or_default()
-                        > 1 =>
+                    if matches!(&section.target, crate::screen::Target::Note(_))
+                        || headings
+                            .get(section.heading.as_str())
+                            .copied()
+                            .unwrap_or_default()
+                            > 1 =>
                 {
                     let source = match &section.target {
                         crate::screen::Target::ThisSession => "This session",
@@ -991,9 +1000,7 @@ pub(super) fn render(
                             file.strip_suffix(".md").unwrap_or(file)
                         }
                     };
-                    Some(crate::screen::Title::Words(format!(
-                        "{number} · {source} · {title}"
-                    )))
+                    Some(crate::screen::Title::Words(format!("{title} · {source}")))
                 }
                 _ => compact,
             };
@@ -1083,8 +1090,8 @@ pub(super) fn render(
             .h(action_room)
             .flex_none()
             .pr(theme::SCROLL_BAR_WIDTH)
-            .children(controls)
-            .children(actions);
+            .children(actions)
+            .children(controls);
         (Vec::new(), None, Some(below))
     } else {
         (controls, actions, None)
@@ -1102,12 +1109,15 @@ pub(super) fn render(
         .flex_none()
         .pr(theme::SCROLL_BAR_WIDTH)
         .children(
-            (arranging && number <= 9 && title_room >= theme::MIN_TARGET * 6.)
-                .then(|| kit::text(Type::Small, c.muted, number.to_string())),
+            (arranging && number <= 9 && title_room >= theme::MIN_TARGET * 6.).then(|| {
+                div()
+                    .pr(XS)
+                    .child(kit::text(Type::Small, c.muted, number.to_string()))
+            }),
         )
         .child(div().flex_1().min_w_0().child(heading))
-        .children(controls)
         .children(inline)
+        .children(controls)
         .children(mark);
     // The rule under the title line: a hairline, or the accent while the tile holds the
     // keyboard, in one slot of the accent's width.
@@ -1258,7 +1268,8 @@ pub(super) fn render(
             .on_action(handle.on_replace())
     });
     let tile_box = if arranging {
-        tile_box
+        // Keep the tile as an F6 stop while inheriting the page's layout Undo.
+        kit::pane_step::stop(tile_scope.name().clone(), tile_box)
     } else if lookup {
         crate::gui::pages::lookup::takes_input(tile_box, &tile_scope, cx)
     } else {
@@ -1377,8 +1388,15 @@ pub(super) struct RowContent {
     pub menu: Option<RowMenu>,
 }
 
+/// When the controls need their own line the row's link can lead that line.
+pub(super) enum Placement {
+    Beside,
+    Below(Option<AnyElement>),
+}
+
 /// A quiet button inside the row's ring. The row never runs this action on its behalf.
 pub(super) struct RowButton {
+    pub place: Placement,
     pub label: SharedString,
     pub icon: Option<&'static str>,
     pub hint: Option<String>,
@@ -1408,6 +1426,9 @@ pub(super) struct Aside {
 /// keyboard and gives it back to the row. It holds the row's acts that may not stand beside it,
 /// so a row whose acts do not fit keeps them (the party tile's rests).
 pub(super) struct RowMenu {
+    /// At this width the shortcuts fit immediately after the data. Reveal
+    /// them only while the pointer or keyboard is on the row.
+    pub shortcut_width: Option<Pixels>,
     pub choices: Vec<MenuChoice>,
 }
 
@@ -1837,28 +1858,7 @@ fn row_element(
     .focus_handle(&handles.row)
     .selected(handles.row.is_focused(window))
     .height(height)
-    .on_click(cx.listener(move |root, _, window, cx| act(root, window, cx)))
-    .child(content);
-    match given.button.filter(|_| parts.act) {
-        Some(button) => {
-            let mut action = kit::Button::quiet(
-                ElementId::Name(format!("screen-row-act-{item}").into()),
-                button.label,
-            )
-            .name(button.name)
-            .focus_handle(&handles.act)
-            .density(Density::Read);
-            if let Some(icon) = button.icon {
-                action = action.icon(icon);
-            }
-            if let Some(hint) = button.hint {
-                action = action.hint(hint);
-            }
-            row = row.child(own_press(action, button.act, cx));
-        }
-        None if parts.act => row = row.child(stand_in_target(&handles.act)),
-        None => {}
-    }
+    .on_click(cx.listener(move |root, _, window, cx| act(root, window, cx)));
     if parts.link && !linked {
         row = row.child(stand_in_target(&handles.link));
     }
@@ -1868,6 +1868,14 @@ fn row_element(
     // The row's menu: a right-click on the row, and Shift+F10 or the Menu key while the row or a
     // control in it has the keyboard. Its layer is drawn after the line while it is open.
     let mut menu_layer = None;
+    let shortcuts = given
+        .menu
+        .as_ref()
+        .and_then(|menu| menu.shortcut_width)
+        .map(|width| (width, SharedString::from(format!("shortcuts-{item}"))));
+    if let Some((width, group)) = &shortcuts {
+        line = line.max_w(*width).group(group.clone());
+    }
     if let Some(menu) = given.menu.filter(|_| parts.menu) {
         let id = ElementId::Name(format!("screen-row-menu-{item}").into());
         let (opener, keyed) = (id.clone(), id.clone());
@@ -1911,9 +1919,6 @@ fn row_element(
         .skip(asides.len())
         .map(stand_in_target)
         .collect();
-    if asides.is_empty() {
-        return with_menu(line.child(row).children(missing), menu_layer);
-    }
     let mut keyed: Vec<(&'static str, RowAct)> = Vec::new();
     let buttons: Vec<gpui::Div> = asides
         .into_iter()
@@ -1972,6 +1977,52 @@ fn row_element(
             cx.notify();
         }
     });
+    match given.button.filter(|_| parts.act) {
+        Some(button) => {
+            let mut action = kit::Button::quiet(
+                ElementId::Name(format!("screen-row-act-{item}").into()),
+                button.label,
+            )
+            .name(button.name)
+            .focus_handle(&handles.act)
+            .density(Density::Read);
+            if let Some(icon) = button.icon {
+                action = action.icon(icon);
+            }
+            if let Some(hint) = button.hint {
+                action = action.hint(hint);
+            }
+            if let Placement::Below(link) = button.place {
+                let action = if link.is_none() {
+                    action.line_start()
+                } else {
+                    action
+                };
+                let actions = kit::h_flex()
+                    .flex_none()
+                    .ml((action.hang() - XS).max(px(0.)))
+                    .gap(XS)
+                    .children(link)
+                    .child(own_press(action, button.act, cx))
+                    .children(buttons)
+                    .children(missing);
+                let row = row.child(
+                    kit::v_flex()
+                        .size_full()
+                        .items_start()
+                        .child(content.w_full().h_auto())
+                        .child(actions),
+                );
+                return with_menu(line.on_key_down(keys).child(row), menu_layer);
+            }
+            row = row.child(content).child(own_press(action, button.act, cx));
+        }
+        None if parts.act => row = row.child(content).child(stand_in_target(&handles.act)),
+        None => row = row.child(content),
+    }
+    if buttons.is_empty() {
+        return with_menu(line.child(row).children(missing), menu_layer);
+    }
     let line = if inside {
         let gap = if parts.menu { XS } else { theme::L };
         line.on_key_down(keys).child(
@@ -2001,11 +2052,17 @@ fn row_element(
             .gap(XS)
             .on_key_down(keys)
             .child(div().flex_1().min_w_0().child(row))
-            .children(
-                buttons
-                    .into_iter()
-                    .map(|button| div().flex_none().child(button)),
-            )
+            .children(buttons.into_iter().map(|button| {
+                let slot = div().flex_none().child(button);
+                if let Some((_, group)) = &shortcuts
+                    && handles.held_part(window).is_none()
+                {
+                    slot.opacity(0.)
+                        .group_hover(group.clone(), |style| style.opacity(1.))
+                } else {
+                    slot
+                }
+            }))
             .children(missing)
     };
     with_menu(line, menu_layer)

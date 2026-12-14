@@ -1,6 +1,7 @@
 //! The header keeps the event type, save status and actions visible.
 //! Title scrolls with the fields. The session and place links stay with their fields.
 use super::{checks, notes};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{
     Density, FORM_WIDTH, L, M, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
@@ -78,6 +79,11 @@ pub(crate) fn event_field(
     })
 }
 
+/// At this width Notes has a full reading column beside the rest of the form.
+pub(super) const SIDE_NOTES: gpui::Pixels = px(crate::design::tokens::FORM_WIDTH
+    + crate::design::tokens::READER_MEASURE
+    + 3. * crate::design::tokens::L);
+
 /// The form of the open event `id`.
 pub(crate) fn render(
     root: &mut SplatRoot,
@@ -99,6 +105,7 @@ pub(crate) fn render(
             .set_offset(gpui::point(px(0.0), px(0.0)));
     }
     let focus_title = std::mem::take(&mut page.focus_title);
+    let side = (width >= SIDE_NOTES).then_some(width - FORM_WIDTH - SCROLL_BAR_WIDTH - L - M);
     let field_width = (width - SCROLL_BAR_WIDTH - M).min(FORM_WIDTH);
     let book = &root.app.timeline;
     let shape = book.shape();
@@ -115,20 +122,28 @@ pub(crate) fn render(
         .on_click(cx.listener(move |root, _, _, cx| {
             super::copy_link(root, &owner, &link, cx);
         }));
+    let more = part(id, "more");
+    let menu_focus = kit::focus::own_handle(&more, window, cx);
+    root.pages.timeline.menu_focus = Some(menu_focus.clone());
     let mut menu = kit::MenuButton::new(
         part(id, "menu"),
-        kit::Button::quiet(part(id, "more"), "")
+        kit::Button::quiet(more, "")
             .icon(icons::EXPAND)
             .name(format!("More actions for {title}"))
+            .track(&menu_focus)
             .density(Density::Read),
     );
     menu = menu.item(copy);
-    if crate::timeline::checks::shown(event) {
+    if crate::timeline::checks::shown(event) && !root.pages.timeline.checks_visible.get() {
         let owner = id.to_owned();
         menu = menu.item(
-            kit::MenuItem::new("Show encounter checks").on_click(kit::clicked(cx, move |root| {
-                root.app.timeline_page.reveal_checks = Some((owner.clone(), CheckReveal::Table));
-            })),
+            kit::MenuItem::new("Jump to encounter checks").on_click(kit::clicked(
+                cx,
+                move |root| {
+                    root.app.timeline_page.reveal_checks =
+                        Some((owner.clone(), CheckReveal::Table));
+                },
+            )),
         );
     }
     let owner = book.of_event(id);
@@ -143,13 +158,9 @@ pub(crate) fn render(
     let session = session_field(root, id, event, cx);
     let kind = crate::timeline::page::header_kind(event);
     let caption = if kind.is_empty() {
-        if event.kind == Kind::Day {
-            format!("Day {}", days[index])
-        } else {
-            title.clone()
-        }
+        title
     } else {
-        kind.to_owned()
+        format!("{kind} · {title}")
     };
     let close = kit::IconButton::new(part(id, "close"), icons::CLOSE, "Close details")
         .on_click(cx.listener(|root, _, window, cx| super::close_details(root, window, cx)));
@@ -163,20 +174,26 @@ pub(crate) fn render(
         ))
         .child(
             div()
+                .id(part(id, "heading"))
                 .flex_1()
                 .min_w_0()
+                .with_tooltip(caption.clone())
                 .child(kit::text::one_line(Type::Heading, c.text, caption)),
         )
         .when(book.event_unsaved(id), |line| {
             line.child(kit::unsaved_mark(part(id, "unsaved")))
         })
-        .child(kit::status(&now))
+        .child(if super::copied(root, id) {
+            kit::secondary_text(super::copy_done(event.kind))
+        } else {
+            kit::status(&now)
+        })
         .child(menu)
-        .child(close);
-    let mut header = kit::v_flex().gap(XS).w(field_width).child(heading);
-    if super::copied(root, id) {
-        header = header.child(kit::secondary_text(super::copy_done(event.kind)));
-    }
+        .when(!root.app.timeline_page.narrow, |line| line.child(close));
+    let mut header = kit::v_flex()
+        .gap(XS)
+        .w(width - SCROLL_BAR_WIDTH - M)
+        .child(heading);
     if let Some(reason) = saving_blocked(book) {
         header = header.child(kit::secondary_text(reason));
     }
@@ -199,8 +216,23 @@ pub(crate) fn render(
         None,
         title_field,
     );
-    let form = form(root, id, index, field_width, session, window, cx);
-    let form = div().child(title_field).child(form);
+    let (form, aside, rows) = form(root, id, index, (field_width, side), session, window, cx);
+    let measured = root.pages.timeline.form_room.clone();
+    let form = div()
+        .relative()
+        .max_w(FORM_WIDTH)
+        .child(title_field)
+        .child(form)
+        .when(side.is_none(), |form| {
+            form.child(kit::on_prepaint(move |bounds, window, _| {
+                // Subtract just the flexible lines. This includes the measured heights of
+                // wrapped pickers, help, checks, mentions, and the editor's own frame.
+                let fixed = bounds.size.height - Type::Prose.line_px() * rows as f32;
+                if measured.replace(fixed) != fixed {
+                    window.refresh();
+                }
+            }))
+        });
     // Review of #817 (P3): the title line stays above the form only while it leaves the form at
     // least one control row; below that it scrolls with the form, so the form always has room.
     // Its height and the column's are the last frame's.
@@ -229,22 +261,21 @@ pub(crate) fn render(
         }
     });
     let column = kit::v_flex().relative().size_full();
-    let column =
-        if scrolls {
-            column.child(kit::scroll::scroll_column_with(
-                part(id, "form"),
-                &root.pages.timeline.form,
-                div().child(header).child(div().pr(M).pt(M).child(form)),
-            ))
-        } else {
-            column.child(header).child(div().flex_1().min_h_0().child(
-                kit::scroll::scroll_column_with(
-                    part(id, "form"),
-                    &root.pages.timeline.form,
-                    div().pr(M).pt(M).child(form),
-                ),
-            ))
-        };
+    let (header, moving) = if scrolls {
+        (None, Some(header))
+    } else {
+        (Some(header), None)
+    };
+    let inside = div().children(moving).child(div().pr(M).pt(M).child(form));
+    let scroller =
+        kit::scroll::scroll_column_with(part(id, "form"), &root.pages.timeline.form, inside);
+    let body = kit::flex_row()
+        .flex_1()
+        .min_h_0()
+        .gap(L)
+        .child(div().flex_1().min_w_0().h_full().child(scroller))
+        .children(aside);
+    let column = column.children(header).child(body);
     column.child(column_probe).into_any_element()
 }
 
@@ -350,27 +381,22 @@ pub(crate) fn rest_ruling(
     assigned: bool,
     on_press: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    let status = crate::timeline::page::long_rest_status(assigned && restores);
-    let mut row = kit::wrapping_row()
-        .gap(L)
-        .child(kit::status(&kit::Status::of(&status)));
+    let mut row = kit::v_flex().gap(XS);
     if !assigned {
-        row = row.child(kit::help(if restores {
-            "Assign a session to apply the full HP ruling."
-        } else {
-            "Assign a session to count this rest for starting HP."
-        }));
+        row = row.child(kit::help(
+            "This rest has no session, so it does not change starting HP.",
+        ));
     }
     if assigned || restores {
         row = row.child(
-            kit::Button::quiet(id, if restores {
-                "Ignore for starting HP"
-            } else {
-                "Count for starting HP"
-            })
-            .density(Density::Read)
-            .hint("A long rest can start everyone at full HP in this session. Sheets stay as they are.")
-            .on_click(on_press),
+            kit::Checkbox::new(id, "Count for starting HP", restores)
+                .name(if restores {
+                    "Ignore for starting HP"
+                } else {
+                    "Count for starting HP"
+                })
+                .hint("Start everyone at full HP in this session. Sheets stay as they are.")
+                .on_click(on_press),
         );
     }
     row
@@ -383,7 +409,8 @@ fn place_field(
     hint: PlaceHelp,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    let mut input = event_field(owner.clone(), EventLine::Place(value.to_owned()), cx);
+    let input = event_field(owner.clone(), EventLine::Place(value.to_owned()), cx);
+    let mut names = Vec::new();
     let mut help = None;
     match hint {
         PlaceHelp::None => {}
@@ -401,15 +428,9 @@ fn place_field(
                 })),
             );
         }
-        PlaceHelp::Close(names) => input = input.suggestions(names),
+        PlaceHelp::Close(choices) => names = choices,
     }
-    kit::field("Where", None, None, input).children(help).min_h(
-        Type::Small.line_px()
-            + XS
-            + crate::gui::theme::CONTROL_HEIGHT
-            + Density::Read.control()
-            + L,
-    )
+    div().child(input.suggestion_field("Where", names, help.map(IntoElement::into_any_element)))
 }
 
 /// The form under the title line, which scrolls.
@@ -417,17 +438,24 @@ fn form(
     root: &mut SplatRoot,
     id: &str,
     index: usize,
-    width: gpui::Pixels,
+    (width, side): (gpui::Pixels, Option<gpui::Pixels>),
     session: gpui::Div,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, Option<gpui::Div>, usize) {
     let c = colors();
-    let (_, height) = root.pages.timeline.detail_room.get();
-    let available = ((height - crate::gui::theme::CONTROL_HEIGHT * 11.) / Type::Prose.line_px())
+    let (header, height) = root.pages.timeline.detail_room.get();
+    let fixed = if side.is_some() {
+        Type::Small.line_px() + XS + S + L
+    } else {
+        root.pages.timeline.form_room.get().max(px(0.))
+    };
+    let available = ((height - header - M - fixed) / Type::Prose.line_px())
         .floor()
         .max(3.) as usize;
-    let columns = (width / (Type::Prose.size_px() * 0.5)).floor().max(1.) as usize;
+    let columns = (side.unwrap_or(width) / (Type::Prose.size_px() * 0.5))
+        .floor()
+        .max(1.) as usize;
     let mut rows = 0;
     for line in root.app.timeline.events()[index]
         .notes
@@ -444,14 +472,8 @@ fn form(
             break;
         }
     }
-    let notes = notes::field(
-        root,
-        id,
-        part(id, "notes"),
-        rows.clamp(3, available),
-        window,
-        cx,
-    );
+    let rows = rows.clamp(3, available);
+    let notes = notes::field(root, id, part(id, "notes"), rows, window, cx);
     let book = &root.app.timeline;
     let event = &book.events()[index];
     let starts = book.shape().starts()[index];
@@ -507,13 +529,14 @@ fn form(
             .placeholder(hint)
             .focus(focus_length);
         let controls = pair(
-            kind,
+            kind.pb(XS),
             kit::field(
                 "How long",
                 Some("4 hours, 1 day or half a day".into()),
                 None,
                 field,
-            ),
+            )
+            .pb(XS),
         );
         form = form.child(kit::reveal::revealed(
             controls,
@@ -527,7 +550,7 @@ fn form(
         let mut line = kit::flex_row()
             .flex_wrap()
             .gap(S)
-            .pb(S)
+            .pb(L)
             .child(kit::secondary_text(format!(
                 "Starts: {}",
                 clock_words(start)
@@ -545,6 +568,34 @@ fn form(
             ))),
         };
         form = form.child(line);
+    } else if event.kind != Kind::Day || (index > 0 && starts == Some(0)) {
+        let mut clock = kit::v_flex()
+            .gap(XS)
+            .pb(L)
+            .child(kit::help("The clock skips events before the first day."));
+        if event.kind == Kind::Day {
+            let owner = id.to_owned();
+            clock = clock.child(
+                kit::link(part(id, "move-clock"), "Move day 1 before the first event").on_click(
+                    cx.listener(move |root, _, _, cx| {
+                        apply(root, &owner, DetailAct::Place(Place::Start), cx);
+                    }),
+                ),
+            );
+        } else if book.shape().now().is_none() && book.unreadable().is_none() {
+            clock = clock.child(
+                kit::link(part(id, "start-clock"), "Add day 1 before the first event").on_click(
+                    kit::clicked(cx, |root| {
+                        let app = &mut root.app;
+                        let session = app.sessions.timeline_destination();
+                        if let Some(id) = app.timeline.start_clock(session) {
+                            app.timeline_page.record_added(id, &mut app.timeline);
+                        }
+                    }),
+                ),
+            );
+        }
+        form = form.child(clock);
     }
     // The rest ruling: the status now in force and the action that changes it.
     if event.kind == Kind::LongRest {
@@ -605,7 +656,12 @@ fn form(
             kit::Answer::Took
         }),
     );
-    form = form.child(where_field).child(pair(session, after));
+    form = form.child(where_field);
+    form = if width < crate::gui::theme::READER_MEASURE {
+        form.child(session).child(after)
+    } else {
+        form.child(pair(session, after))
+    };
     if !event.result.is_empty() {
         let open = event.run.is_some() && event.run == root.app.timeline_page.open_run;
         form = form.child(kit::field(
@@ -615,7 +671,12 @@ fn form(
             kit::body_text(crate::timeline::played_fight_summary(event, open)),
         ));
     }
-    form = form.child(notes);
+    let aside = if let Some(width) = side {
+        Some(div().w(width).flex_none().pt(M).child(notes))
+    } else {
+        form = form.child(notes);
+        None
+    };
     // Checks are offered on the form before the DM chooses a table.
     if with_checks {
         form = form.child(checks::render(root, id, index, &length, starts, window, cx));
@@ -630,11 +691,6 @@ fn form(
     }
     let book = &root.app.timeline;
     let event = &book.events()[index];
-    for (label, value) in &event.extra {
-        if let (Some(label), Some(value)) = (label.as_str(), value.as_str()) {
-            form = form.child(kit::text(Type::Body, c.muted, format!("{label}: {value}")));
-        }
-    }
     // The session notes that mention it.
     let mentions = root.app.sessions.mentioning(id);
     if !mentions.is_empty() {
@@ -653,5 +709,16 @@ fn form(
             .child(kit::gap(M))
             .child(kit::field("Mentioned in", None, None, links));
     }
-    form.into_any_element()
+    let mut extra = kit::v_flex().gap(XS);
+    let mut any = false;
+    for (label, value) in &event.extra {
+        if let (Some(label), Some(value)) = (label.as_str(), value.as_str()) {
+            any = true;
+            extra = extra.child(kit::text(Type::Body, c.muted, format!("{label}: {value}")));
+        }
+    }
+    if any {
+        form = form.child(kit::field("Other fields in Timeline.md", None, None, extra));
+    }
+    (form.into_any_element(), aside, rows)
 }

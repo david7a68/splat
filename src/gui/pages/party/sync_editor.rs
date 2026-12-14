@@ -136,7 +136,9 @@ pub(super) fn editor_status(
 ) -> crate::design::Status<'static> {
     let mut status = crate::encounter_run::view::sync_status(state);
     if state == splat_party::combat_sync::SyncState::Matching {
-        status.word = "Saved values synced";
+        status.word = "Matched at last read";
+    } else if state == splat_party::combat_sync::SyncState::NotSent {
+        status.word = splat_party::combat_sync::UNSENT_SHEET_CHANGES;
     }
     status
 }
@@ -227,7 +229,7 @@ pub(crate) fn panel(
         (
             icons::EDIT,
             c.accent,
-            "Press Enter or leave the field to apply a valid number. Splat sends the change to D&D Beyond and checks the result.",
+            "Press Enter or leave the field to send a valid number to D&D Beyond.",
         )
     } else {
         (
@@ -243,14 +245,18 @@ pub(crate) fn panel(
             .child(kit::icon(icon, Type::Small, color))
             .child(div().flex_1().min_w_0().child(kit::help(words))),
     );
-    let max_hp = sync.max_hp().unwrap_or(0);
+    if matches!(host, Host::Party(_)) {
+        column = column.child(kit::v_flex().child(block_label("Hit points")).child(life(
+            host,
+            &editor,
+            sync.max_hp().unwrap_or(0),
+            window,
+            cx,
+        )));
+    }
     column
-        .child(life(host, &editor, max_hp, window, cx))
         .child(rests(host, sync, name, editor.writable, window, cx))
         .child(sections(host, &editor, open, window, cx))
-        .child(kit::help(
-            "Concentration, custom effects, initiative and DM notes stay in Splat. D&D Beyond has no place for them.",
-        ))
         .into_any_element()
 }
 
@@ -299,6 +305,7 @@ pub(crate) fn conflicts(
                         )
                         .name(format!("{name} · {} · {}", row.title, row.use_label))
                         .hint(row.use_label.clone())
+                        .fit()
                         .density(Density::Read)
                         .blocked(row.busy)
                         .on_click(kit::clicked(cx, move |root| {
@@ -312,6 +319,7 @@ pub(crate) fn conflicts(
                         )
                         .name(format!("{name} · {} · {}", row.title, row.keep_label))
                         .hint(row.keep_label.clone())
+                        .fit()
                         .density(Density::Read)
                         .blocked(row.keep_blocked)
                         .on_click(kit::clicked(cx, move |root| {
@@ -372,23 +380,21 @@ fn stepper_and_note(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let changed = step.clone();
-    kit::h_flex()
-        .gap(S)
-        .child(
-            Stepper::new(
-                host.id(format!("{}-{}", step.key, field_word(step.field))),
-                step.name.clone(),
-                step.value,
-                step.range.clone(),
-            )
-            .well(well)
-            .on_enter_or_leave()
-            .blocked((!writable).then_some("This sign-in cannot change the sheet on D&D Beyond."))
-            .on_change(crate::gui::kit::on_edit(cx, move |root, value: &i64| {
-                host.with(root, |sync| sync.step(&changed, *value));
-            })),
+    kit::h_flex().gap(S).child(
+        Stepper::new(
+            host.id(format!("{}-{}", step.key, field_word(step.field))),
+            step.name.clone(),
+            step.value,
+            step.range.clone(),
         )
-        .children(step.note.clone().map(kit::help))
+        .well(well)
+        .inline_note(step.note.clone())
+        .on_enter_or_leave()
+        .blocked((!writable).then_some("This sign-in cannot change the sheet on D&D Beyond."))
+        .on_change(crate::gui::kit::on_edit(cx, move |root, value: &i64| {
+            host.with(root, |sync| sync.step(&changed, *value));
+        })),
+    )
 }
 
 /// A field's word in a control's id.
@@ -434,6 +440,23 @@ fn step_grid(
     grid
 }
 
+/// Correct puts the linked fields with the participant's HP and maximum.
+pub(crate) fn run_life(
+    index: usize,
+    sync: &CombatSync,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<Div> {
+    let editor = sync.editor()?;
+    Some(life(
+        Host::Run(index),
+        &editor,
+        sync.max_hp().unwrap_or(0),
+        window,
+        cx,
+    ))
+}
+
 /// HP, temporary HP, the maximum HP modifier, death saves and inspiration.
 fn life(
     host: Host,
@@ -463,7 +486,7 @@ fn life(
         Type::Body,
         rows.clone().filter_map(|row| match row {
             Row::Step(step) => Some(step.label.clone()),
-            Row::Inspiration(_) | Row::Help(_) => None,
+            Row::Inspiration(_) => None,
         }),
     );
     let writable = editor.writable;
@@ -475,7 +498,6 @@ fn life(
                 Some(kit::body_text(step.label.clone())),
                 stepper_and_note(host, step, well, writable, cx),
             ),
-            Row::Help(words) => kit::help(*words),
             Row::Inspiration(on) => {
                 let on = *on;
                 let mut check = Checkbox::new(host.id("inspiration"), "Inspiration", on);
@@ -490,7 +512,7 @@ fn life(
             }
         });
     }
-    kit::v_flex().child(block_label("Hit points")).child(grid)
+    grid
 }
 
 /// Why a control of a read-only sheet does not change.
@@ -511,6 +533,42 @@ fn rests(
     let target = sync
         .record()
         .map_or(name, |sheet| &sheet.definition.splat_name);
+    let choices = |blocker: Option<&'static str>, restore: bool, cx: &mut Context<SplatRoot>| {
+        let mut buttons = kit::flex_row()
+            .flex_wrap()
+            .gap(S)
+            .child(
+                Button::secondary(host.id("short-rest"), "Short rest…")
+                    .icon(icons::SHORT_REST)
+                    .density(Density::Read)
+                    .blocked(blocker)
+                    .on_click(kit::clicked(cx, move |root| {
+                        host.with(root, |sync| sync.open_rest(false));
+                    })),
+            )
+            .child(
+                Button::secondary(host.id("long-rest"), "Long rest…")
+                    .icon(icons::LONG_REST)
+                    .density(Density::Read)
+                    .blocked(blocker)
+                    .on_click(kit::clicked(cx, move |root| {
+                        host.with(root, |sync| sync.open_rest(true));
+                    })),
+            );
+        // Restore to life is for a character at 0 HP, as on the sheet.
+        if restore {
+            buttons = buttons.child(
+                Button::secondary(host.id("open-restore"), "Restore to life…")
+                    .density(Density::Read)
+                    .blocked(blocker)
+                    .on_click(kit::clicked(cx, move |root| {
+                        host.with(root, CombatSync::open_restore)
+                    })),
+            );
+        }
+        buttons
+    };
+    let mut invalid_dice = false;
     let (take_label, note, reset, long) = match sync.rest() {
         Rest::Restore { full, blocker } => {
             let close = kit::on_edit(cx, move |root, _: &()| {
@@ -556,44 +614,12 @@ fn rests(
                         });
                     })),
                 );
-            return block.child(review.present(window, cx));
+            return block
+                .child(choices(blocker, true, cx))
+                .child(review.present(window, cx));
         }
         Rest::Choose { blocker, restore } => {
-            let mut buttons = kit::flex_row()
-                .flex_wrap()
-                .gap(S)
-                .child(
-                    Button::secondary(host.id("short-rest"), "Short rest…")
-                        .icon(icons::SHORT_REST)
-                        .density(Density::Read)
-                        .blocked(blocker)
-                        .on_click(kit::clicked(cx, move |root| {
-                            host.with(root, |sync| sync.open_rest(false));
-                        })),
-                )
-                .child(
-                    Button::secondary(host.id("long-rest"), "Long rest…")
-                        .icon(icons::LONG_REST)
-                        .density(Density::Read)
-                        .blocked(blocker)
-                        .on_click(kit::clicked(cx, move |root| {
-                            host.with(root, |sync| sync.open_rest(true));
-                        })),
-                );
-            // Restore to life is for a character at 0 HP, as on the sheet.
-            if restore {
-                buttons = buttons.child(
-                    Button::secondary(host.id("open-restore"), "Restore to life…")
-                        .density(Density::Read)
-                        .blocked(blocker)
-                        .on_click(kit::clicked(cx, move |root| {
-                            host.with(root, CombatSync::open_restore)
-                        })),
-                );
-            }
-            return block.child(buttons).child(kit::help(
-                "A rest goes to D&D Beyond once, when you take it. D&D Beyond resets the resources by its own rules.",
-            ));
+            return block.child(choices(blocker, restore, cx));
         }
         Rest::Short {
             dice,
@@ -613,6 +639,7 @@ fn rests(
             let beside = |text: Div| kit::h_flex().min_h(Density::Read.control()).child(text);
             for (hit, step) in dice {
                 let class = hit.class;
+                invalid_dice |= sync.rejected_dice(class).is_some();
                 grid = grid.child(
                     grid_row(
                         labels,
@@ -700,11 +727,16 @@ fn rests(
             })),
         );
     }
+    // Keep the room for the question while the user corrects the amount.
+    let question = format!("Send this rest for {target} to D&D Beyond? You cannot undo it.");
+    let note = if invalid_dice { " " } else { note };
     block
         .child(kit::help(note))
-        .child(kit::help(format!(
-            "Send this rest for {target} to D&D Beyond? You cannot undo it."
-        )))
+        .child(if blocker.is_none() {
+            kit::help(question)
+        } else {
+            kit::help(question).invisible()
+        })
         .child(
             kit::wrapping_row()
                 .pl(S)

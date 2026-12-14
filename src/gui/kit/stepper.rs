@@ -115,6 +115,12 @@ enum Shown {
     Grouped,
 }
 
+/// A grid replaces the note beside a number with its validation error.
+enum Feedback {
+    Below,
+    Beside(Option<String>),
+}
+
 #[derive(IntoElement)]
 pub struct Stepper {
     id: ElementId,
@@ -126,6 +132,7 @@ pub struct Stepper {
     shown: Shown,
     on_change: Option<OnValue>,
     commit: Commit,
+    feedback: Feedback,
     /// How far − and + move it; a typed number is taken as typed.
     step: i64,
 }
@@ -148,8 +155,15 @@ impl Stepper {
             shown: Shown::Plain,
             on_change: None,
             commit: Commit::Immediate,
+            feedback: Feedback::Below,
             step: 1,
         }
+    }
+
+    /// In a grid an invalid entry replaces this optional note without adding another row.
+    pub fn inline_note(mut self, note: Option<String>) -> Self {
+        self.feedback = Feedback::Beside(note);
+        self
     }
 
     /// The well's width. A block of steppers gives each the same one ([`well_for`]), so every −
@@ -497,6 +511,17 @@ impl RenderOnce for Stepper {
                     }))
                     .on_click(press(1)),
             ));
+        if let Feedback::Beside(note) = self.feedback {
+            let note = match warning {
+                Some(reason) => Some(super::text(Type::Small, colors().result.warning, reason)),
+                None => note.map(super::help),
+            };
+            return super::h_flex()
+                .gap(S)
+                .child(controls)
+                .children(note)
+                .into_any_element();
+        }
         let Some(reason) = warning else {
             return controls.into_any_element();
         };

@@ -1,6 +1,5 @@
-//! Each editor view asks the note's one fold owner, which the draft
-//! keeps and gives in its snapshot (`Snapshot::folds`, `splat_content_ui::note_editor::folds`),
-//! so a fold made in one view shows in every view of the note that draws its heading.
+//! Each editor follows the draft's changes with its own fold owner. A retained
+//! caret in another view cannot force this editor's folds open.
 //!
 //! Per frame the view compares revisions only (`Kept`): the owner follows the draft
 //! (`NoteFolds::follow`: no work when nothing changed or no fold exists), and the sections the
@@ -14,9 +13,11 @@
 //! fold over this view's caret moves the caret, to the end of the heading line, and only after
 //! the owner says the fold closed (`close`).
 use super::NoteState;
-use crate::design::memo::Revised;
+use crate::design::memo::{Revised, Revision};
 use crate::gui::kit::markdown::{HeadingFolds, HiddenSections};
 use gpui::{Context, Window};
+#[cfg(test)]
+use splat_content_ui::note_editor::folds::FoldOwner;
 use splat_content_ui::note_editor::folds::NoteFolds;
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use splat_content_ui::note_editor::{Selection, Stamped};
@@ -26,6 +27,8 @@ use std::rc::Rc;
 /// What a view keeps of its note's folds between frames, each by the revisions it was made for.
 #[derive(Default)]
 pub(in crate::gui::kit::note_editor) struct Kept {
+    /// The draft's identity survives a reload, but changes on a switch of notes.
+    draft: Option<Revision>,
     /// The draft's snapshot of the last frame: its words, its revision and the fold owner.
     snapshot: Option<Snapshot>,
     /// The sections the Reader hides, for the words, the folds and the window.
@@ -47,6 +50,16 @@ type Checked = (
 );
 
 impl NoteState {
+    #[cfg(test)]
+    pub(super) fn fold_owner(&self) -> FoldOwner {
+        self.folded
+            .snapshot
+            .as_ref()
+            .expect("drawn note")
+            .folds
+            .clone()
+    }
+
     /// The owner follows the draft, then this view checks its selection against the folds and
     /// gives the Reader the sections it hides. Revision compares only on a quiet frame.
     pub(in crate::gui::kit::note_editor) fn keep_folds(
@@ -55,6 +68,21 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> HeadingFolds {
+        let draft = snapshot.folds.scope();
+        if self.folded.draft != Some(draft) {
+            self.folded = Kept {
+                draft: Some(draft),
+                ..Kept::default()
+            };
+        }
+        let mut local = snapshot.clone();
+        local.folds = self
+            .folded
+            .snapshot
+            .as_ref()
+            .map(|old| old.folds.clone())
+            .unwrap_or_default();
+        let snapshot = &local;
         snapshot.folds.update(|folds| folds.follow(snapshot));
         self.folded.snapshot = Some(snapshot.clone());
         let same = self.same_words(snapshot);
@@ -69,6 +97,7 @@ impl NoteState {
         let state = cx.entity();
         let opens = cx.entity();
         HeadingFolds {
+            owner: snapshot.folds.clone(),
             hidden: self.hidden_sections(snapshot, same),
             on_press: Rc::new(move |line, open, window, cx| {
                 state.update(cx, |state, cx| state.fold_press(line, open, window, cx));
@@ -177,7 +206,7 @@ impl NoteState {
         hidden
     }
 
-    /// The find's matches or a jump's target in rows this view hides (`HeadingFolds::on_open`):
+    /// A jump's target in rows this view hides (`HeadingFolds::on_open`):
     /// every fold this view draws the heading of that holds one opens, at every depth.
     fn open_at(&mut self, bytes: Vec<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(snapshot) = self.folded.snapshot.clone() else {

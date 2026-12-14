@@ -194,21 +194,17 @@ fn outside_words_keep_a_path_s_spelling() {
 
 #[test]
 fn package_counts_share_one_form() {
-    // Round 24 FF2: `<All, None or N of M> chosen`, then the entries.
     assert_eq!(
-        package_count(2065, 2065, false),
+        package_count(2065, 0, 2065, true),
         "All chosen · 2,065 entries"
     );
-    assert_eq!(package_count(0, 6, false), "None chosen · 6 entries");
-    // Round 27 FA6: a needed entry is ticked, so it counts as chosen. Four chosen and one
-    // needed of six read `5 of 6 chosen`; five chosen and the one needed read `All chosen`.
-    assert_eq!(package_count(4 + 1, 6, true), "5 of 6 chosen");
-    assert_eq!(package_count(5 + 1, 6, false), "All chosen · 6 entries");
-    // An off package whose three entries others need: three of its boxes are ticked.
-    assert_eq!(package_count(3, 6, true), "3 of 6 chosen");
-    // Every entry needed, none chosen: the box is not fully ticked, so not `All chosen`.
-    assert_eq!(package_count(6, 6, true), "6 of 6 chosen");
-    assert_eq!(package_count(0, 0, false), "None chosen");
+    assert_eq!(package_count(0, 0, 6, false), "None chosen · 6 entries");
+    assert_eq!(package_count(5, 1, 6, false), "4 of 6 chosen · 1 required");
+    assert_eq!(package_count(6, 1, 6, false), "5 of 6 chosen · 1 required");
+    assert_eq!(package_count(3, 3, 6, false), "0 of 6 chosen · 3 required");
+    assert_eq!(package_count(6, 0, 6, false), "6 of 6 chosen");
+    assert_eq!(package_count(0, 0, 0, false), "None chosen");
+    assert_eq!(package_count(0, 0, 0, true), "Future additions included");
 }
 
 #[test]
@@ -744,7 +740,7 @@ fn closure_follows_a_selection_change() {
             assert_eq!(content.package_view().unwrap().count, size as usize + 3);
             assert_eq!(
                 content.context(),
-                design::count(size as usize + 3, "entry chosen", "entries chosen")
+                design::count(size as usize + 3, "entry available", "entries available")
             );
         }
         assert_eq!(

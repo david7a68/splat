@@ -12,8 +12,8 @@
 //! (identity, vitals, the ability table whose numbers roll, detail rows, rules prose with its
 //! actions as tiles and its spells), or the common layout (an item's summary, a spell's facts,
 //! the source's facts and prose, each section under its heading), a class's traits and features,
-//! a reading's related entries, and then the closed end sections: Source text, What Splat applies,
-//! Source and identifiers.
+//! a reading's related entries, and then the closed end sections: Source text, Automatic and manual rules,
+//! File and source.
 //!
 //! A pressed dice number asks for its roll in the app's state context (`rolls::take_ask`, taken
 //! by the run or the preview stream); a pressed note link goes to Lookup through the frame logic,
@@ -602,6 +602,15 @@ impl Out<'_> {
         self.items.push(element);
     }
 
+    /// The rule and closed reference sections belong to the whole entry.
+    fn push_reference(&mut self, element: impl IntoElement) {
+        if self.layout == Layout::Library {
+            self.items.push(element.into_any_element());
+        } else {
+            self.push(element);
+        }
+    }
+
     /// Markdown made by [`Out::markdown`], which keeps its own measure.
     pub fn push_prose(&mut self, element: AnyElement) {
         self.items.push(element);
@@ -641,6 +650,10 @@ impl Out<'_> {
 
     /// A section heading (`XL` above it unless it is first), where a typed jump lands.
     pub fn heading(&mut self, title: impl Into<SharedString>) {
+        self.section_heading(title, self.items.is_empty());
+    }
+
+    fn section_heading(&mut self, title: impl Into<SharedString>, first: bool) {
         let title = title.into();
         if let Some(landing) = &self.landing
             && landing.wants(self.document_id(), &title)
@@ -650,7 +663,6 @@ impl Out<'_> {
                     .into_any_element(),
             );
         }
-        let first = self.items.is_empty();
         self.push(self.layout.heading(title, first));
     }
 
@@ -900,7 +912,7 @@ impl EntryView {
         }
         if entry.is_some() {
             out.push(kit::gap(L));
-            out.push(parts::rule());
+            out.push_reference(parts::rule());
             reference(&mut out, &text);
         }
         // Rules text keeps its measure in a wide side panel too.
@@ -964,7 +976,7 @@ fn content(
         (text::Content::Common { parts, .. }, _, _) => {
             // A creature the DM wrote has no source text to style. Its numbers still lead; the
             // reader adds no lead gap after the stat head.
-            details::draw(out, parts, reading.is_some(), lead_gap && !has_stats);
+            details::draw(out, parts, text.summary.is_some(), lead_gap && !has_stats);
         }
         // `build` resolves the spells of every styled entry.
         (text::Content::Styled(_), _, _) => {}
@@ -1003,7 +1015,7 @@ fn reading_view(out: &mut Out<'_>, reading: &splat::content::Reading, links: &dy
 
 /// What is rarely wanted, closed: the source's words, what Splat applies from the entry (whether
 /// it does, its gaps, an item's fields and the data it reads), and where the entry comes from.
-/// "What Splat applies" is the one name for that data, here and in the docs.
+/// "Automatic and manual rules" is the one name for that data, here and in the docs.
 fn reference(out: &mut Out<'_>, text: &EntryText) {
     let entry = text.entry.as_ref();
     let source = &text.source;
@@ -1014,7 +1026,7 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
         let markdown = out.markdown(id, words);
         let section = kit::QuietSection::new(out.next_id("source-text-section"), "Source text")
             .child(markdown);
-        out.push(section);
+        out.push_reference(section);
     }
     let c = colors();
     let line = |words: String| parts::item(kit::body_text(words));
@@ -1066,9 +1078,9 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
         }
     }
     if !applies.is_empty() {
-        let section =
-            kit::QuietSection::new(out.next_id("applies"), "What Splat applies").children(applies);
-        out.push(section);
+        let section = kit::QuietSection::new(out.next_id("applies"), "Automatic and manual rules")
+            .children(applies);
+        out.push_reference(section);
     }
     // An unreadable file has no source or support details to report.
     let Some(entry) = entry else {
@@ -1107,14 +1119,13 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
         }
     }
     let section =
-        kit::QuietSection::new(out.next_id("identifiers"), "Source and identifiers").children(body);
-    out.push(section);
+        kit::QuietSection::new(out.next_id("identifiers"), "File and source").children(body);
+    out.push_reference(section);
 }
 
-/// Rule entries share the Library's kind line. Lookup has no file line, so the
-/// package or campaign appears in the row of actions below the title.
+/// Lookup has no file line, so the kind line also identifies the source.
 pub(crate) fn lookup_head(item: &crate::lookup::Item, title: &str, cx: &App) -> AnyElement {
-    let subtitle = crate::library::rule_kind(
+    let mut subtitle = crate::library::rule_kind(
         &item.subtitle,
         item.entry
             .fields
@@ -1122,10 +1133,13 @@ pub(crate) fn lookup_head(item: &crate::lookup::Item, title: &str, cx: &App) -> 
             .and_then(crate::library::spell_kind),
         item.is_builtin(),
     );
-    kit::v_flex()
-        .w_full()
+    if !item.is_builtin() && !item.owner.is_empty() {
+        subtitle.push_str(" · ");
+        subtitle.push_str(&item.owner);
+    }
+    div()
+        .max_w(READER_MEASURE)
         .child(title_with_art(title, &subtitle, Some(&item.entry), cx))
-        .children((!item.is_builtin()).then(|| kit::secondary_text(item.owner.clone())))
         .into_any_element()
 }
 

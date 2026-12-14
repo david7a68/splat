@@ -122,10 +122,23 @@ impl Missing {
     /// `XP not known: Nameless Thing`, or with more names, the first and `and 2 more`. `None`
     /// before the names are known.
     pub fn words(&self) -> Option<String> {
+        self.named(false)
+    }
+
+    fn prefix(&self, after: bool) -> &'static str {
+        match (after, self.what) {
+            (true, Unknown::Xp) => "no XP for",
+            (true, Unknown::Level) => "no level for",
+            (false, Unknown::Xp) => "XP not known:",
+            (false, Unknown::Level) => "Level not known:",
+        }
+    }
+
+    fn named(&self, after: bool) -> Option<String> {
         let first = self.names.first()?;
         Some(match self.names.len() - 1 {
-            0 => format!("{}: {first}", self.short()),
-            more => format!("{}: {first} and {more} more", self.short()),
+            0 => format!("{} {first}", self.prefix(after)),
+            more => format!("{} {first} and {more} more", self.prefix(after)),
         })
     }
 
@@ -133,7 +146,11 @@ impl Missing {
     /// end with `…` (the `and 2 more` stays), else `short` where no letter of the name fits
     /// (app round 2, X1). `None` before the names are known.
     pub fn fitted(&self, fits: impl Fn(&str) -> bool) -> Option<String> {
-        let whole = self.words()?;
+        self.fitted_in(false, fits)
+    }
+
+    fn fitted_in(&self, after: bool, fits: impl Fn(&str) -> bool) -> Option<String> {
+        let whole = self.named(after)?;
         if fits(&whole) {
             return Some(whole);
         }
@@ -147,7 +164,7 @@ impl Missing {
         let letters: Vec<char> = first.chars().collect();
         let words = |kept: usize| {
             let name: String = letters[..kept].iter().collect();
-            format!("{}: {}…{more}", self.short(), name.trim_end())
+            format!("{} {}…{more}", self.prefix(after), name.trim_end())
         };
         crate::design::fitting::first_fit(
             (1..letters.len()).rev(),
@@ -956,7 +973,7 @@ impl<'a> Line<'a> {
         let whole = |missing: &Missing, stage: &Stage| {
             missing
                 .unsaid(self.members(stage))
-                .words()
+                .named(self.label.is_some())
                 .unwrap_or_else(|| missing.short().to_owned())
         };
         let form = |stage: &Stage| match (rating, missing) {
@@ -981,7 +998,7 @@ impl<'a> Line<'a> {
         let compose = |words: &str| line(last, reason(words.to_owned()), false).text();
         let words = missing
             .unsaid(self.members(last))
-            .fitted(|words| fits(&compose(words)))
+            .fitted_in(self.label.is_some(), |words| fits(&compose(words)))
             .unwrap_or_else(|| missing.short().to_owned());
         let cut = words != whole(missing, last);
         Some(fallback(line(last, reason(words), cut)))
@@ -1241,11 +1258,11 @@ mod tests {
         let joining = Line::fight_after(&ghost, patrol());
         assert_eq!(
             joining.fit(fits(200)).unwrap().text(),
-            "Enemies · 3 members · Fight after: XP not known: Ghost of the Mill"
+            "Enemies · 3 members · Fight after: no XP for Ghost of the Mill"
         );
         assert_eq!(
             joining.fit(fits(44)).unwrap().text(),
-            "Fight after: XP not known: Ghost of the Mill"
+            "Fight after: no XP for Ghost of the Mill"
         );
         // Point 1 (round 29 review): typed parts. A name is an opaque value: `Ghost, of the
         // Mill` is one member, said once, and narrowing never halves it.

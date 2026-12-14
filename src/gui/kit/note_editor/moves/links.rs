@@ -22,7 +22,7 @@
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
 use super::super::link_source::{
-    BEST, Made, MadeFile, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
+    BEST, Made, MadeFile, MadeKind, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
 };
 use super::{Key, NoteState, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
@@ -90,10 +90,27 @@ fn chosen(model: &NoteModel) -> Option<Chosen> {
     })
 }
 
-/// Use the same selection and context checks as Ctrl+K for the menu.
-pub(super) fn can_link(model: &NoteModel) -> bool {
-    chosen(model).is_some_and(|words| model.link_context_for(&words.range).is_some())
+/// Both Ctrl+K and the menu ask once, against the same selection and context.
+fn link_choice(model: &NoteModel, at_caret: bool) -> Option<(Chosen, LinkContext)> {
+    let words = chosen(model).or_else(|| {
+        let range = model.selection()?.range();
+        (at_caret && range.is_empty() && model.link_around(range.clone()).is_none()).then(|| {
+            Chosen {
+                selected: range.clone(),
+                range,
+                shown: String::new(),
+            }
+        })
+    })?;
+    let context = model.link_context_for(&words.range)?;
+    Some((words, context))
 }
+
+pub(super) fn can_link(model: &NoteModel) -> bool {
+    link_choice(model, false).is_some()
+}
+
+pub(super) const LINK_SELECTION: &str = "Select words on one line that can take a link.";
 
 /// A `/` command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +139,7 @@ impl Command {
             Self::GenerateNpc => "Roll a new NPC and link it",
             Self::Image => "PNG, JPEG or WebP",
             Self::Table(Err(reason)) => reason,
+            Self::Table(Ok(size)) if table_preview(size) => "First row is the header",
             Self::Table(Ok(size)) => {
                 return format!(
                     "{} × {} · First row is the header",
@@ -140,6 +158,11 @@ impl Command {
         let word = self.word().to_lowercase();
         word.starts_with(&typed) || word.split(' ').any(|part| part.starts_with(&typed))
     }
+}
+
+/// A larger table keeps its dimensions in the command's hint.
+fn table_preview(size: Size) -> bool {
+    size.rows() <= 6 && size.columns() <= 6
 }
 
 /// Keep partial dimensions in the picker without making them actionable.
@@ -390,7 +413,7 @@ struct Open {
     error: Option<String>,
     /// The search field takes the keyboard on its first draw (Ctrl+K).
     focus_field: bool,
-    /// The NPC card's `Undo reroll all`; the picker's close drops it.
+    /// The NPC card's `Undo reroll`; the picker's close drops it.
     rerolled: splat_content_ui::npc_generator::RerollUndo,
     /// The layer's own focus: Tab and Shift+Tab stay inside the layer (`layer`'s trap), and from
     /// the note they go into it (`tab_in`). It goes with the picker.
@@ -407,6 +430,8 @@ pub(in crate::gui::kit::note_editor) struct Links {
     /// make clears only the lines whose Undo ended. They go with the editor (the session).
     made: Vec<MadeLink>,
     earlier: bool,
+    /// Dismissing a reminder in one editor never discards the shared draft or Undo.
+    hidden_npc: Option<NpcReminder>,
     /// The comment scan for a paused NPC only runs when the caret or text changes.
     resume_at: Cell<Option<Stamped<(NoteByte, bool)>>>,
     /// The last `MadeLink::serial` given.
@@ -415,6 +440,12 @@ pub(in crate::gui::kit::note_editor) struct Links {
     /// no link (`drop_entry`), under the note. It ends at its Dismiss or at the next paste or
     /// drop.
     pub(super) refused: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NpcReminder {
+    Held(uuid::Uuid),
+    Discarded(uuid::Uuid),
 }
 
 /// A note the picker made and the link it wrote to it: the result line under the note.
@@ -582,33 +613,31 @@ impl NoteState {
         true
     }
 
-    /// Ctrl+K: with words selected on one line, the picker opens for them. False (Ctrl+K opens
-    /// Lookup) with no selection, one over lines, words a link cannot show, or a place no link
-    /// can go.
+    /// Ctrl+K belongs to the note whenever words are selected. With a caret alone
+    /// the shortcut opens Lookup.
     /// The explicit Link button also accepts a caret. Its field holds the query
     /// until a choice, so cancelling leaves the draft and its history intact.
     pub(super) fn links_selection(&mut self, at_caret: bool, cx: &mut Context<Self>) -> bool {
         let model = self.note.read();
-        let Some(Chosen {
-            range,
-            shown,
-            selected,
-        }) = chosen(model).or_else(|| {
-            let range = model.selection()?.range();
-            (at_caret && range.is_empty() && model.link_around(range.clone()).is_none()).then(
-                || Chosen {
-                    selected: range.clone(),
-                    range,
-                    shown: String::new(),
-                },
-            )
-        })
+        let Some((
+            Chosen {
+                range,
+                shown,
+                selected,
+            },
+            context,
+        )) = link_choice(model, at_caret)
         else {
+            if !at_caret && model.selection().is_some_and(|s| !s.range().is_empty()) {
+                self.links_state.refused = Some(LINK_SELECTION.to_owned());
+                cx.notify();
+                return true;
+            }
             return false;
         };
-        let Some(context) = model.link_context_for(&range) else {
-            return false;
-        };
+        if self.links_state.refused.as_deref() == Some(LINK_SELECTION) {
+            self.links_state.refused = None;
+        }
         let range = model.stamp(model.byte(range.start)..model.byte(range.end));
         let words = shown.clone();
         self.links_open(Stage::Selection { shown, selected }, range, context, cx);
@@ -630,6 +659,9 @@ impl NoteState {
         context: LinkContext,
         cx: &mut Context<Self>,
     ) {
+        if matches!(stage, Stage::Command(_) | Stage::Npc(_)) {
+            self.links_state.hidden_npc = None;
+        }
         let list = self.links_list(&stage, cx);
         let focus_field = matches!(stage, Stage::Selection { .. } | Stage::Storyline);
         self.links_state.open = Some(Open {
@@ -704,6 +736,15 @@ impl NoteState {
     /// follow the typed words.
     pub(super) fn links_check(&mut self, cx: &mut Context<Self>) {
         self.links_carry_made();
+        if self.links_state.refused.as_deref() == Some(LINK_SELECTION)
+            && self
+                .note
+                .read()
+                .selection()
+                .is_none_or(|s| s.range().is_empty())
+        {
+            self.links_state.refused = None;
+        }
         let Some(open) = &mut self.links_state.open else {
             return;
         };
@@ -1146,6 +1187,15 @@ impl NoteState {
         let model = self.note.read();
         for line in &mut self.links_state.made {
             line.at = line.at.as_ref().and_then(|at| model.carry_range(at));
+            if line.at.is_none()
+                && line.stage == MadeStage::Made
+                && let MadeKind::Image { folder } = &line.made.kind
+            {
+                line.stage = MadeStage::Ended(format!(
+                    "The embed changed or was removed. “{}” stays in {folder}.",
+                    line.made.name
+                ));
+            }
         }
     }
 
@@ -1257,6 +1307,7 @@ impl NoteState {
         let replaced = model.source()[place.range.clone()].to_owned();
         let total = images.len();
         let mut skipped = Vec::new();
+        let mut formats_shown = false;
         let mut attached = Vec::new();
         for image in images {
             let name = match &image {
@@ -1267,6 +1318,13 @@ impl NoteState {
                 Ok(done) => attached.push(done),
                 Err(mut why) => {
                     if total > 1 {
+                        if let Some(detail) = why.strip_prefix(crate::world::attach::SHOWN_FORMATS)
+                        {
+                            if formats_shown {
+                                why = detail.trim_start().to_owned();
+                            }
+                            formats_shown = true;
+                        }
                         why = why.replace(", so nothing was added.", ".");
                         if let Some(name) = name
                             && !why.contains(&name)
@@ -1398,7 +1456,7 @@ impl NoteState {
         cx.notify();
     }
 
-    /// `Reroll all`: a new NPC, and `Undo reroll all` for the one it replaced.
+    /// `Reroll all`: a new NPC, and `Undo reroll` for the one it replaced.
     fn links_reroll(&mut self, cx: &mut Context<Self>) {
         let Some(links) = self.links_source(cx) else {
             return;
@@ -1429,9 +1487,11 @@ impl NoteState {
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
-            open.rerolled.end();
-            open.error = links
-                .reroll_npc_part(&mut npc.draft.borrow_mut(), part)
+            open.error = open
+                .rerolled
+                .part(&mut npc.draft.borrow_mut(), |draft| {
+                    links.reroll_npc_part(draft, part)
+                })
                 .err();
             cx.notify();
         }
@@ -1465,7 +1525,7 @@ impl NoteState {
         }
     }
 
-    /// `Undo reroll all`: the NPC from before the last `Reroll all`. The button goes with its
+    /// `Undo reroll`: the NPC from before the last `Reroll all`. The button goes with its
     /// Undo, so the note takes the keyboard back first: a focused control that goes takes the
     /// keyboard out of the note, and that closes the card. Enter there then saves.
     fn links_undo_reroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1581,7 +1641,7 @@ struct Shown {
     list: Option<Hosted<LinkView, Rows>>,
     error: Option<String>,
     npc: Option<Result<Generated, String>>,
-    /// The NPC card offers `Undo reroll all`.
+    /// The NPC card offers `Undo reroll`.
     can_undo_reroll: bool,
     /// The layer's own focus (`Open::focus`).
     focus: gpui::FocusHandle,
@@ -1603,13 +1663,15 @@ pub(super) fn made_lines(
     use crate::gui::kit;
     let links = &state.read(cx).links_state;
     let lines = &links.made;
-    let resume = !links.is_open()
-        && links
-            .view
-            .as_ref()
-            .is_some_and(|view| view.read(cx).held_npc().is_some());
-    let discarded = links.discarded_npc(cx);
-    if lines.is_empty() && links.refused.is_none() && !resume && discarded.is_none() {
+    let resume = links
+        .view
+        .as_ref()
+        .and_then(|view| view.read(cx).held_npc())
+        .filter(|card| !links.is_open() && links.hidden_npc != Some(NpcReminder::Held(card.id)));
+    let discarded = links
+        .discarded_npc(cx)
+        .filter(|(id, _)| links.hidden_npc != Some(NpcReminder::Discarded(*id)));
+    if lines.is_empty() && links.refused.is_none() && resume.is_none() && discarded.is_none() {
         return None;
     }
     let scope = kit::UndoScope::new(id.clone());
@@ -1617,6 +1679,21 @@ pub(super) fn made_lines(
     // A message centres its 28 px actions on the words. Give their top
     // edges room to clear the editor and any result on the previous line.
     let mut column = crate::gui::kit::v_flex().gap(S).pt(S);
+    let hide = |reminder| {
+        let editor = state.clone();
+        kit::IconButton::new(
+            child("npc-hide".into()),
+            crate::gui::icons::CLOSE,
+            "Hide NPC reminder",
+        )
+        .hint("Hide this reminder. Type / to show it again.")
+        .on_click(move |_, _, cx| {
+            editor.update(cx, |state, cx| {
+                state.links_state.hidden_npc = Some(reminder);
+                cx.notify();
+            });
+        })
+    };
     if let Some((draft_id, card)) = discarded {
         let name = card.name.trim();
         let name = if name.is_empty() { "NPC" } else { name };
@@ -1630,6 +1707,7 @@ pub(super) fn made_lines(
                 kit::Tone::Info,
                 crate::design::outcome::discarded_draft(name).to_string(),
             )
+            .dismiss(hide(NpcReminder::Discarded(draft_id)))
             .action(kit::Undo::new(&scope, None, button, move |window, cx| {
                 state.update(cx, |state, cx| {
                     state.links_undo_discard(draft_id, window, cx)
@@ -1637,25 +1715,29 @@ pub(super) fn made_lines(
             })),
         );
     }
-    if resume {
+    if let Some(card) = resume {
         let model = state.read(cx).note.read();
         let blocked =
             (!links.can_resume(model)).then_some("Move the caret to a place that can hold a link.");
         let editor = state.clone();
         column = column.child(
-            kit::Button::quiet(child("npc-resume".into()), "Resume NPC")
-                .line_start()
-                .key("/gen then Enter")
-                .blocked(blocked)
-                .on_click(move |_, window, cx| {
-                    editor.update(cx, |state, cx| {
-                        if let Some(card) =
-                            state.links_source(cx).and_then(|links| links.held_npc())
-                        {
-                            state.links_resume(card, window, cx);
-                        }
-                    });
-                }),
+            kit::h_flex()
+                .gap(S)
+                .child(
+                    kit::Button::quiet(child("npc-resume".into()), "Resume NPC")
+                        .key("/gen then Enter")
+                        .blocked(blocked)
+                        .on_click(move |_, window, cx| {
+                            editor.update(cx, |state, cx| {
+                                if let Some(card) =
+                                    state.links_source(cx).and_then(|links| links.held_npc())
+                                {
+                                    state.links_resume(card, window, cx);
+                                }
+                            });
+                        }),
+                )
+                .child(hide(NpcReminder::Held(card.id))),
         );
     }
     if let Some(refused) = &links.refused {
@@ -1732,14 +1814,22 @@ pub(super) fn made_lines(
     // Keep that line outside the scroll column and visible at all times.
     if let Some((latest, previous)) = lines.split_last() {
         if expanded {
-            let results = kit::v_flex().gap(S).children(previous.iter().map(&message));
+            // Leave room for the leading Undo icon and for the first control's
+            // overhang when the message wraps inside the scroll mask.
+            let results = kit::v_flex()
+                .pl(theme::XS)
+                .pt(S)
+                .gap(S)
+                .children(previous.iter().map(&message));
             column = column.child(
                 div()
-                    .h(theme::Density::Read.control() * 4.0)
-                    .child(kit::scroll_column(child("additions".into()), results)),
+                    .max_h(theme::Density::Read.control() * 4.0)
+                    .flex()
+                    .flex_col()
+                    .child(kit::scroll_column(child("additions".into()), results).fit()),
             );
         }
-        column = column.child(message(latest));
+        column = column.child(div().pl(theme::XS).child(message(latest)));
     }
     Some(column.into_any_element())
 }
@@ -1836,8 +1926,7 @@ pub(super) fn layer(
                     .as_ref()
                     .is_some_and(|o| matches!(o.stage, Stage::Command(true)))
                 && let Some(Command::Table(Ok(size))) = table_command(&list.words(cx))
-                && size.rows() <= 6
-                && size.columns() <= 6
+                && table_preview(size)
             {
                 let grid = crate::gui::kit::v_flex()
                     .gap(theme::HAIRLINE_WIDTH)
@@ -1899,10 +1988,10 @@ pub(super) fn layer(
                         move |words: &str, _: &mut Window, cx: &mut App| {
                             names.update(cx, |state, cx| state.links_rename(words, cx));
                         },
-                        // Enter in the name field saves, as Enter in the note does.
-                        Some(Box::new(move |window: &mut Window, cx: &mut App| {
+                        // Enter in any field saves, as Enter in the note does.
+                        Box::new(move |window: &mut Window, cx: &mut App| {
                             enters.update(cx, |state, cx| state.links_save_npc(window, cx));
-                        })),
+                        }),
                         |index| {
                             let attrs = state.clone();
                             Box::new(move |words, _, cx| {
@@ -1995,7 +2084,11 @@ pub(super) fn layer(
         .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
             window.prevent_default();
         })
-        .w(WIDTH)
+        .w(if matches!(shown.npc, Some(Ok(_))) {
+            theme::FORM_WIDTH
+        } else {
+            WIDTH
+        })
         .px(S)
         .py(if commands { theme::FOCUS_WIDTH } else { S })
         // Escape anywhere in the layer (its search field, its list, a button of the NPC card)

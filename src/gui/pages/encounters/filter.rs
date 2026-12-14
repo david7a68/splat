@@ -177,9 +177,9 @@ pub(super) fn sources(
     if count == 0 {
         panel = panel.child(kit::secondary_text(match (groups, empty) {
             (true, true) => "No shared groups yet. Make one in Encounters → Groups.",
-            (true, false) => "No groups match.",
+            (true, false) => crate::design::no_matches!("groups"),
             (false, true) => "No party members yet. Add a character in Party.",
-            (false, false) => "No party members match.",
+            (false, false) => crate::design::no_matches!("party members"),
         }));
     } else {
         if let ChoicesFor::Groups(matches) = &choices
@@ -254,11 +254,18 @@ impl ChoicesFor {
         let preview = if let Self::Groups(matches) = self {
             matches.preview(at).map(|group| {
                 let pick = (at, group.id);
-                kit::IconButton::new(
+                let complete = group.warnings.is_empty();
+                let button = kit::Button::quiet(
                     ("participant-preview", at),
-                    icons::WARN,
-                    format!("Who can join from {name}"),
+                    if complete { "Members" } else { "Who can join" },
                 )
+                .density(Density::Read)
+                .name(format!("Who can join from {name}"));
+                (if complete {
+                    button
+                } else {
+                    button.icon(icons::WARN)
+                })
                 .on_click(kit::clicked(cx, move |root| {
                     let selected = &mut root.pages.encounters.group_preview;
                     *selected = (*selected != Some(pick)).then_some(pick);

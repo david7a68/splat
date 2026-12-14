@@ -1054,6 +1054,33 @@ fn formatted_words_stay_in_place_while_editing() {
         "pasting the same words keeps the link"
     );
 
+    for (link, definition) in [
+        ("[Gate](east.md)", ""),
+        ("[Gate][east]", "\n\n[east]: east.md"),
+    ] {
+        let gates = format!("See {link} then [Gate](west.md).{definition}");
+        let east = gates.find("Gate").unwrap();
+        let west = gates.rfind("Gate").unwrap();
+        pair.reset(&mut shell, Which::Note, &gates, east..east + 4, false);
+        shell.press("ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some("Gate"));
+        pair.reset(&mut shell, Which::Note, &gates, west..west + 4, true);
+        shell.press("ctrl-v");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            gates.replace("[Gate](west.md)", link)
+        );
+        shell.press("ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), gates);
+        pair.reset(&mut shell, Which::Note, &gates, west..west + 4, true);
+        shell.press("ctrl-shift-v");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            gates,
+            "plain paste keeps the target"
+        );
+    }
+
     let at = marked.find("Gate").unwrap();
     pair.reset(&mut shell, Which::Note, marked, at..at + 4, false);
     shell.type_text("East");
@@ -8000,7 +8027,7 @@ fn a_quiet_frame_does_nothing() {
     // Linux GPUI reports the shifted symbol without a Shift modifier.
     #[cfg(target_os = "linux")]
     {
-        let owner = pair.draft.borrow().snapshot().folds;
+        let owner = shell.inspect(|cx| pair.note.folds(cx));
         let folded = || owner.read(|folds| folds.is_folded(heading));
         shell.press("ctrl-}");
         assert!(!folded(), "Ctrl+}} opens Tonight");
@@ -9333,6 +9360,20 @@ fn a_selection_tint_captures() {
         super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = Some(start..end));
         let pair = show(&mut shell, &words);
         shell.capture(name);
+        // The tint boxes alone cannot tell whether a later fill covered them.
+        // Compare spaces, where no glyph can hide the selection colour.
+        let space = |shell: &mut Shell, phrase: &str| {
+            let at = words.find(phrase).unwrap() + phrase.find(' ').unwrap();
+            shell.update(|_, window, cx| pair.note.tint(&words, at..at + 1, window, cx)[0].center())
+        };
+        let prose = space(&mut shell, "The party");
+        let code = space(&mut shell, "let toll");
+        let image = shell.screenshot();
+        let pixel = |p: gpui::Point<gpui::Pixels>| {
+            *image.get_pixel(f32::from(p.x) as u32, f32::from(p.y) as u32)
+        };
+        assert_eq!(pixel(code), pixel(prose), "selection over fenced code");
+        assert_ne!(pixel(code), pixel(code + gpui::point(px(160.0), px(0.0))));
         // Scrolled to the end: the figure and the lines after it.
         shell.update(|_, window, cx| {
             let scroll = pair.note.scroll(cx);
@@ -10674,17 +10715,25 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
         shell.pointer_batch(vec![Up.event(point, none, gpui::MouseButton::Right)]);
         shell.expect_unclipped("Paste");
         shell.expect_unclipped("Select all");
+        shell.expect_unclipped("Copy");
+        shell.expect_unclipped("Cut");
         assert_eq!(
-            shell.has_target("Copy"),
-            !kept.is_empty(),
-            "{name}: actions match the selection"
+            shell.shows_text("Select words to cut or copy"),
+            kept.is_empty()
         );
         assert_eq!(
             pair.note_selection(&mut shell),
             kept,
             "a right press {name} the selection"
         );
-        shell.press("escape");
+        shell.click("Copy");
+        if kept.is_empty() {
+            shell.expect_unclipped("Paste");
+            shell.press("escape");
+        } else {
+            shell.expect_no_target("Paste", "Copy closes the menu");
+            assert_eq!(shell.clipboard_text().as_deref(), Some("gate"));
+        }
     }
     // (state.rs:3077) A drag that comes back to its press: an empty selection, not reversed.
     pair.reset_note_at(&mut shell, words, 17);
@@ -11109,6 +11158,12 @@ fn the_link_picker() {
         assert_eq!(words(&pair), "Map: ![[Cold Ford.png]]\n![[Mill.png]]");
         shell.press("ctrl-z");
         assert_eq!(words(&pair), "Map: here");
+        assert!(says(&mut shell, "“Mill.png” stays in Art."));
+        shell.expect_no_target("Undo add “Mill.png”", "text Undo already removed the embed");
+        assert_eq!(
+            links.created.borrow().as_slice(),
+            ["Cold Ford.png", "Mill.png"]
+        );
         links.created.borrow_mut().clear();
     }
     for (text, key) in [
@@ -11153,8 +11208,9 @@ fn the_link_picker() {
         !says(&mut shell, "so nothing was added"),
         "a new paste or drop ends the line that said why the last went in as nothing"
     );
-    // Each of the two earlier pastes also keeps its files after text Undo.
-    shell.click("Earlier additions (6)");
+    // Text Undo kept the earlier files and ended their actions. The next
+    // addition clears those notices.
+    shell.click("Earlier additions (2)");
     shell.scroll_into_view("Undo add “Ford.png”");
     shell.click("Undo add “Ford.png”");
     assert_eq!(
@@ -11358,6 +11414,15 @@ fn the_link_picker() {
         "Escape in the field closes it"
     );
     assert_eq!(words(&pair), long, "and changes no word");
+    let across = "At dusk\nby the ford";
+    pair.reset(&mut shell, Which::Note, across, 0..across.len(), false);
+    shell.press("ctrl-k");
+    assert!(!shell.lookup_open());
+    assert!(says(
+        &mut shell,
+        "Select words on one line that can take a link."
+    ));
+    assert_eq!(pair.note_selection(&mut shell), 0..across.len());
     // Cost: a key asks the source for the rows in view only, at any size.
     let mut asked = Vec::new();
     for count in [5_000, 20_000] {
@@ -11405,6 +11470,8 @@ fn table_cells_in_a_note() {
     assert!(shell.shows_text("Type the number of columns."));
     assert!(!shell.shows_text("Insert table"));
     shell.type_text("3");
+    assert!(shell.shows_text("First row is the header"));
+    assert!(shell.shows_text("4 rows × 3 columns"));
     shell.capture("note-table__01-size__1200x800");
     shell.press("enter");
     let blank =
@@ -11597,6 +11664,23 @@ fn table_cells_in_a_note_with_the_mouse() {
         shell.press("ctrl-z");
         assert_eq!(pair.note_text(&mut shell), table);
 
+        // Pasting a copied alias over another link must not split the cell.
+        let alias = "See [[East|Verori]]";
+        let label = alias.find("Verori").unwrap();
+        pair.reset(&mut shell, Which::Note, alias, label..label + 6, false);
+        shell.press("ctrl-c");
+        pair.reset_note_at(&mut shell, table, table.find("Verori").unwrap() + 2);
+        shell.press("shift-f10");
+        shell.click("Edit label");
+        shell.press("ctrl-v");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            table.replace("Verori", r"East\|Verori")
+        );
+        assert_eq!(active(&mut shell), Some((1, 0)));
+        shell.press("ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), table);
+
         // The fixed column and the scrolling columns must grow together when the
         // Markdown behind a short link wraps to several lines in the text area.
         let wide = format!(
@@ -11712,6 +11796,9 @@ fn note_link_and_selection_menus() {
         shell.expect_no_target("Link card", "the menu owns the space below the link");
         assert_eq!(builds(), before, "no preview behind a menu");
         shell.capture(&format!("note-actions__02-label__{width}x1080"));
+        for action in ["Cut", "Copy", "Paste", "Paste as plain text", "Select all"] {
+            shell.expect_unclipped(action);
+        }
         shell.click("Edit label");
         assert!(!shell.lookup_open());
         assert_eq!(pair.note_selection(&mut shell), 2..8);
@@ -11756,6 +11843,27 @@ fn note_link_and_selection_menus() {
         assert_eq!(pair.note_selection(&mut shell), 9..13);
 
         let dusk = words.find("dusk").unwrap();
+        // Shift+F10 on a focused link has no pointer. Neither paste command
+        // may replace the selection left behind in the other paragraph.
+        for action in ["Paste", "Paste as plain text"] {
+            pair.reset(&mut shell, Which::Note, words, dusk..dusk + 4, false);
+            let ring = format!("{}Verori", crate::gui::kit::markdown::FOCUSED);
+            shell.press("shift-tab");
+            shell.expect_unclipped(&ring);
+            assert_eq!(pair.note_selection(&mut shell), dusk..dusk + 4);
+            shell.update(|_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("See ".to_owned()));
+            });
+            shell.press("shift-f10");
+            shell.click(action);
+            assert_eq!(
+                pair.note_text(&mut shell),
+                format!("See {words}"),
+                "{action}"
+            );
+            shell.press("ctrl-z");
+            assert_eq!(pair.note_text(&mut shell), words);
+        }
         pair.reset_note_at(&mut shell, words, dusk);
         shell.press("ctrl-b");
         assert!(shell.shows_text("Bold"));
@@ -11830,6 +11938,7 @@ fn note_link_and_selection_menus() {
             "Clear the selection. Press Tab next to leave the note",
             "Find a note to link",
             "Paste as plain text",
+            "Redo the last edit",
         ] {
             assert!(shell.shows_text(command), "{command} is in F1");
         }
@@ -11924,6 +12033,9 @@ fn spelling_in_drawn_words_and_source() {
         shell.press("shift-f10");
         shell.expect_bounds("Insert row below", "cell actions remain available");
         shell.expect_bounds("bridge", "cell suggestions");
+        for action in ["Cut", "Copy", "Paste", "Paste as plain text", "Select all"] {
+            shell.expect_unclipped(action);
+        }
         let add = shell.expect_bounds("Add to campaign words", "the spelling group");
         let insert = shell.expect_bounds("Insert row above", "the table group");
         let below = shell.expect_bounds("Insert row below", "the next action");
@@ -11932,6 +12044,8 @@ fn spelling_in_drawn_words_and_source() {
             "a rule separates spelling from table actions"
         );
         shell.capture(&format!("note-spelling__cell__{width}x800"));
+        shell.press("end");
+        shell.expect_unclipped("Edit table as source");
         shell.press("escape");
         let wrapped = "W".repeat(60);
         pair.reset_note_at(&mut shell, &wrapped, 2);

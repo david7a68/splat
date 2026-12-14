@@ -16,7 +16,7 @@ const LABEL_WIDTH: Pixels = px(120.0);
 /// A number's well: a signed amount of a few digits.
 const NUMBER_WELL: Pixels = px(56.0);
 
-fn label(words: &'static str) -> Div {
+pub(super) fn label(words: &'static str) -> Div {
     div()
         .w(LABEL_WIDTH)
         .flex_none()
@@ -48,6 +48,7 @@ pub(super) fn form(
     root: &SplatRoot,
     of: ChangesOf,
     form: ChangesForm,
+    mut starting: Option<Div>,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let key = form.key.clone();
@@ -176,7 +177,11 @@ pub(super) fn form(
     ));
     for row in &form.rows {
         column = column.child(change_row(&of, &key, row, cx));
+        if row.label == "Maximum HP" {
+            column = column.children(starting.take());
+        }
     }
+    column = column.children(starting);
     if let Some(conditions) = &form.conditions {
         column = column
             .child(kit::gap(S))
@@ -206,7 +211,7 @@ pub(super) fn form(
                 false,
                 cx,
             )
-            .0,
+            .rows,
         ),
     );
     column.child(done)
@@ -298,7 +303,11 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
     if row.how == ChangeHow::Same
         && let Some(value) = row.inherited
     {
-        line = line.child(kit::secondary_text(format!("({value})")));
+        line = line.child(kit::secondary_text(if row.label == "Initiative bonus" {
+            format!("({value:+})")
+        } else {
+            format!("({value})")
+        }));
     }
     let mut block = kit::v_flex().gap(XS).child(line);
     if let Some(preview) = &row.preview {
@@ -375,15 +384,16 @@ fn conditions_block(
                         .min_w_0()
                         .child(kit::body_text(custom.clone())),
                 )
-                .child(super::common::row_menu(
-                    ElementId::Name(format!("changes-effect:{custom}:{key}").into()),
-                    custom,
-                    vec![kit::MenuItem::new("Remove").removal().on_click(edit(
-                        cx,
-                        of,
-                        move || ChangeEdit::RemoveCondition(gone.clone()),
-                    ))],
-                )),
+                .child(
+                    kit::IconButton::new(
+                        ElementId::Name(format!("changes-effect:{custom}:{key}").into()),
+                        icons::REMOVE,
+                        format!("Remove {custom}"),
+                    )
+                    .on_click(edit(cx, of, move || {
+                        ChangeEdit::RemoveCondition(gone.clone())
+                    })),
+                ),
         );
     }
     let typed = root
@@ -411,6 +421,7 @@ fn conditions_block(
     };
     let typing = key.to_owned();
     let click = add.clone();
+    let review = root.pages.encounters.review_choice.as_deref() == Some(key);
     column.child(
         kit::h_flex()
             .gap(XS)
@@ -422,6 +433,11 @@ fn conditions_block(
                         typed.clone(),
                     )
                     .name("Other effect")
+                    .focus(review)
+                    .clearable(
+                        ElementId::Name(format!("clear-effect:{key}").into()),
+                        "Clear effect",
+                    )
                     .placeholder("Other effect…")
                     .on_change(kit::on_edit(cx, move |root, words: &str| {
                         root.pages
@@ -443,7 +459,10 @@ fn conditions_block(
                 .on_click(kit::clicked(cx, move |root| {
                     click(root);
                 })),
-            ),
+            )
+            // The scroll takes the last request. Reveal the whole row after the
+            // focused input has asked for its caret, also on a mouse press.
+            .children(review.then(|| kit::reveal::reveal(kit::reveal::Align::Top))),
     )
 }
 
@@ -466,47 +485,51 @@ pub(super) fn replacement(
         .cloned()
         .unwrap_or_else(|| (String::new(), true, 0));
     let (rows, start, total) = root.app.encounters.replacement_rows(&query, start, PAGE);
-    let can_clear = !query.is_empty();
     let typing = key.to_owned();
-    let mut block = kit::v_flex().gap(XS).pb(S).child(
-        kit::TextField::new(
-            ElementId::Name(format!("replacement-search:{key}").into()),
-            query,
-        )
+    let field_id = ElementId::Name(format!("replacement-search:{key}").into());
+    let owner = ElementId::Name(format!("replacement-choice:{key}:{start}:{query}").into());
+    let active = super::common::active_choice(root, &owner, rows.len());
+    let ids: Vec<_> = rows
+        .iter()
+        .map(|row| row.unavailable.is_none().then_some(row.id))
+        .collect();
+    let use_result = on_use.clone();
+    let input = kit::TextField::new(field_id, query)
         .search()
         .name("Replacement creature")
+        .clearable(
+            ElementId::Name(format!("replacement-clear:{key}").into()),
+            "Clear replacement search",
+        )
         .placeholder("Choose another creature…")
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             root.pages
                 .encounters
                 .replacing
                 .insert(typing.clone(), (words.to_owned(), all, 0));
-        })),
-    );
-    let mut controls = kit::h_flex()
-        .gap(S)
-        .child(kit::secondary_text(if total == 0 {
-            "No creatures match.".to_owned()
-        } else {
-            format!("{}–{} of {total}", start + 1, start + rows.len())
         }));
-    if can_clear {
-        let owner = key.to_owned();
-        controls = controls.child(
-            kit::Button::quiet(
-                ElementId::Name(format!("replacement-clear:{key}").into()),
-                "Clear",
-            )
-            .name("Clear replacement search")
-            .on_click(kit::clicked(cx, move |root| {
-                root.pages
-                    .encounters
-                    .replacing
-                    .insert(owner.clone(), (String::new(), all, 0));
-            })),
-        );
+    let field = super::common::picker_keys(
+        input,
+        owner,
+        rows.len(),
+        move |root, index| {
+            if let Some(id) = ids[index] {
+                use_result(root, id, all);
+            }
+        },
+        cx,
+    );
+    let mut block = kit::v_flex().gap(XS).pb(S).child(field);
+    let mut controls = kit::h_flex().gap(S);
+    if total == 0 {
+        block = block.child(kit::help(crate::design::no_matches("creatures")));
     }
     if total > PAGE {
+        controls = controls.child(kit::secondary_text(format!(
+            "{}–{} of {total}",
+            start + 1,
+            start + rows.len()
+        )));
         for (name, icon, target) in [
             (
                 "Previous replacements",
@@ -540,7 +563,9 @@ pub(super) fn replacement(
             );
         }
     }
-    block = block.child(controls);
+    if total > PAGE {
+        block = block.child(controls);
+    }
     if count > 1 {
         let toggling = key.to_owned();
         block = block.child(
@@ -560,7 +585,7 @@ pub(super) fn replacement(
             })),
         );
     }
-    for row in rows {
+    for (at, row) in rows.into_iter().enumerate() {
         let id = row.id;
         let use_it = on_use.clone();
         let detail = super::editor::stat_cells(&row.detail, row.hp_missing);
@@ -568,6 +593,10 @@ pub(super) fn replacement(
             kit::h_flex()
                 .gap(L)
                 .min_h(Density::Scan.row())
+                .children(
+                    (active == at && root.pages.encounters.reveal_choice.take())
+                        .then(|| kit::reveal::reveal(kit::reveal::Align::Least)),
+                )
                 .child(
                     kit::v_flex()
                         .flex_1()
@@ -589,6 +618,7 @@ pub(super) fn replacement(
                         "Use",
                     )
                     .name(format!("Use {}", row.name))
+                    .selected(active == at)
                     .density(Density::Read)
                     .blocked(row.unavailable.clone())
                     .on_click(kit::clicked(cx, move |root| {

@@ -13,7 +13,7 @@ use gpui::{
 use std::path::PathBuf;
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
-const ON_TIMELINE: &str = "On the timeline";
+const ON_TIMELINE: &str = "On the Timeline";
 
 fn id(words: impl std::fmt::Display) -> ElementId {
     ElementId::Name(SharedString::from(words.to_string()))
@@ -65,13 +65,22 @@ pub(super) fn render(
     let rows = app
         .sessions
         .gv_recording_rows(&app.processing, &app.timeline);
-    // Keep Add at the start of the wider slot for On the timeline.
-    let action_width = kit::measure::width(window, Type::Small, ON_TIMELINE)
+    // Keep Add at the start of the wider slot for On the Timeline.
+    let label_width = kit::measure::width(window, Type::Small, ON_TIMELINE)
         + kit::measure::icon_width(window, Type::Small, icons::OK)
         + XS * 3.0;
+    let action_width = label_width.max((width * 0.4).min(theme::PANEL_MIN_WIDTH / 2.));
+    // Keep the first disclosure for each destination. Every Process still names its
+    // destination on hover, including when this list contains different audio plans.
+    let mut disclosed = std::collections::HashSet::new();
     let rows: Vec<AnyElement> = rows
         .into_iter()
-        .map(|row| self::row(row, action_width, app.timeline.unreadable().is_some(), cx))
+        .map(|mut row| {
+            row.destination = row
+                .destination
+                .filter(|words| disclosed.insert(words.clone()));
+            self::row(row, action_width, app.timeline.unreadable().is_some(), cx)
+        })
         .collect();
     kit::scroll_column(
         "session-recordings",
@@ -278,7 +287,7 @@ fn row(
         column = column
             .child(kit::gap(S))
             .child(kit::group_heading("Events marked in this recording", markers.len(), true))
-            .child(kit::secondary_text("These events were suggested from the transcript. Only events you add go on the timeline.",
+            .child(kit::secondary_text("These events were suggested from the transcript. Only events you add go on the Timeline.",
             ));
         if blocked && markers.iter().any(|marker| marker.added.is_none()) {
             column = column.child(timeline_problem(
@@ -310,7 +319,7 @@ fn row(
                 .into_any_element(),
                 None => marker_add(
                     id(format!("marker-add-{key}-{index}")),
-                    format!("Add to timeline: {} ({index})", marker.title),
+                    format!("Add to Timeline: {} ({index})", marker.title),
                     path.clone(),
                     marker.suggestion,
                     blocked,
@@ -350,15 +359,7 @@ fn row(
                             .flex_none()
                             .child(kit::flex_row().child(action))
                             .when(!marker.placement.is_empty(), |slot| {
-                                slot.child(
-                                    kit::text::one_line(
-                                        Type::Small,
-                                        c.muted,
-                                        marker.placement.clone(),
-                                    )
-                                    .id(id(format!("marker-placement-{key}-{index}")))
-                                    .with_tooltip(marker.placement),
-                                )
+                                slot.child(kit::secondary_text(marker.placement))
                             }),
                     ),
             );
@@ -413,7 +414,7 @@ fn marker_add(
     kit::Button::secondary(id, "Add")
         .name(name)
         .density(Density::Read)
-        .blocked(blocked.then_some("The timeline file must be repaired first."))
+        .blocked(blocked.then_some("The Timeline file must be repaired first."))
         .on_click(on(cx, path, RecordingAct::AddMarker(suggestion)))
 }
 
@@ -445,7 +446,7 @@ fn reading(
     if opened {
         root.pages.sessions.reading[usize::from(made)] = gpui::ScrollHandle::new();
     }
-    let back = kit::Button::quiet("reading-back", "Recordings")
+    let back = kit::Button::quiet("reading-back", "All recordings")
         .name("Back to recordings")
         .icon(icons::HISTORY_BACK)
         .fit()
@@ -530,7 +531,7 @@ fn reading(
             .gap(XS)
             .max_w(theme::PANEL_MIN_WIDTH)
             .child(
-                kit::IconButton::new("reading-earlier", icons::UP, "Earlier part")
+                kit::IconButton::new("reading-earlier", icons::PREVIOUS, "Earlier part")
                     .blocked((part == 0).then_some("This is the first part."))
                     .on_click(kit::clicked(cx, move |root| {
                         root.app.sessions.gv_read_part(part.saturating_sub(1));
@@ -546,7 +547,7 @@ fn reading(
                 ),
             )
             .child(
-                kit::IconButton::new("reading-later", icons::DOWN, "Later part")
+                kit::IconButton::new("reading-later", icons::NEXT, "Later part")
                     .blocked((part + 1 == count).then_some("This is the last part."))
                     .on_click(kit::clicked(cx, move |root| {
                         root.app.sessions.gv_read_part(part + 1);
@@ -623,7 +624,7 @@ fn reading_text(
         .into_any_element(),
         MarkerAction::Add(suggestion) => marker_add(
             "reading-marker-add".into(),
-            "Add this event to the timeline".into(),
+            "Add this event to the Timeline".into(),
             path,
             suggestion,
             blocked,
@@ -673,14 +674,14 @@ pub(super) fn delete_dialog(
     let (words, confirm) = if root.app.sessions.gv_delete_to_trash() {
         (
             format!(
-                "This moves the recording of {title}, its transcripts and its summary to the Trash. The timeline stays as it is."
+                "This moves the recording of {title}, its transcripts and its summary to the Trash. The Timeline stays as it is."
             ),
             "Delete recording",
         )
     } else {
         (
             format!(
-                "This disk has no Trash, so this deletes the recording of {title}, its transcripts and its summary for good. You cannot undo this. The timeline stays as it is."
+                "This disk has no Trash, so this deletes the recording of {title}, its transcripts and its summary for good. You cannot undo this. The Timeline stays as it is."
             ),
             "Delete for good",
         )

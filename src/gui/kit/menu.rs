@@ -33,7 +33,8 @@ use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::icons;
 use crate::gui::kit::v_flex;
 use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, ICON_SLOT, RADIUS_CONTROL, RADIUS_LAYER, S, Type, TypeExt, XS, colors,
+    Density, HAIRLINE_WIDTH, ICON_SLOT, RADIUS_CONTROL, RADIUS_LAYER, S, Type, TypeExt, TypeFace,
+    XS, colors,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
@@ -44,6 +45,16 @@ use std::rc::Rc;
 
 /// The drop-down frame's padding above and below its words (a two-line name fills 39 px).
 const DROPDOWN_PADDING: Pixels = px(2.5);
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum PopupMode {
+    #[default]
+    Menu,
+    /// A menu over text can combine editing, spelling and table commands.
+    ScrollingMenu,
+    /// The arrows scroll the panel. Tab reaches its actions.
+    Reading,
+}
 
 /// Which layer is open in one window, what had the keyboard when it opened, and the open menu's
 /// keys. A part of that window's layers (`kit::layer::Layers`), reached only through the window
@@ -60,8 +71,7 @@ pub(super) struct OpenPopup {
     /// The layer opened and its menu has not yet given the keyboard to an item (`items`), nor
     /// its frame to itself (`open_from`).
     focus_in: bool,
-    /// A reading panel uses the arrows to read. Tab reaches its actions.
-    reading: bool,
+    mode: PopupMode,
     /// The open layer's frame: it takes the keyboard as the layer opens when no item or field of
     /// its content took it, and holds Tab inside (`frame`).
     frame_focus: Option<FocusHandle>,
@@ -270,7 +280,7 @@ pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
 /// A reference panel opens with the keyboard on the scrolling frame. Tab reaches its controls.
 pub fn open_for_reading(id: ElementId, window: &mut Window, cx: &mut App) {
     let frame = open_layer(id, window, cx);
-    state(window, cx).reading = true;
+    state(window, cx).mode = PopupMode::Reading;
     give_keyboard(&frame, window, cx);
 }
 
@@ -283,7 +293,7 @@ pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> Fo
     popup.open = Some(id);
     popup.opener = opener;
     popup.focus_in = true;
-    popup.reading = false;
+    popup.mode = PopupMode::Menu;
     popup.frame_focus = Some(frame_focus.clone());
     popup.rows = None;
     popup.scroll = ScrollHandle::new();
@@ -439,7 +449,7 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
             Some((
                 popup.frame_focus.clone()?,
                 popup.scroll.clone(),
-                popup.reading,
+                popup.mode == PopupMode::Reading,
             ))
         })
     else {
@@ -579,7 +589,7 @@ fn frame(
     id: ElementId,
     content: AnyElement,
     scroll: ScrollHandle,
-    reading: bool,
+    scrollbar: bool,
     focus: Option<FocusHandle>,
     widest: Pixels,
     tallest: Pixels,
@@ -611,7 +621,7 @@ fn frame(
         .child(asks.1)
         // Reading panels add a second XS inset. The bar fits inside the two
         // insets. Keep it and the outside press marker still as the text moves.
-        .when(reading, |frame| {
+        .when(scrollbar, |frame| {
             div().id("reading-frame").relative().child(frame).child(
                 div()
                     .absolute()
@@ -651,12 +661,24 @@ pub(super) fn open_from(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
+    open_capped(container, id, match_width, content, None, window, cx)
+}
+
+fn open_capped(
+    container: Div,
+    id: &ElementId,
+    match_width: bool,
+    content: impl IntoElement,
+    height_limit: Option<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let layer = id.clone();
     let content = content.into_any_element();
     let focused = window.focused(cx);
     let popup = state(window, cx);
     let scroll = popup.scroll.clone();
-    let reading = popup.reading && popup.open.as_ref() == Some(id);
+    let scrollbar = popup.mode != PopupMode::Menu && popup.open.as_ref() == Some(id);
     let focus = popup
         .frame_focus
         .clone()
@@ -676,7 +698,8 @@ pub(super) fn open_from(
         crate::gui::kit::refresh_next_frame(window);
     }
     super::layer::attach(container, id, match_width, move |widest, tallest| {
-        frame(layer, content, scroll, reading, focus, widest, tallest)
+        let tallest = height_limit.map_or(tallest, |limit| limit.min(tallest));
+        frame(layer, content, scroll, scrollbar, focus, widest, tallest)
     })
 }
 
@@ -700,6 +723,7 @@ pub fn layer_for(
 pub struct LayerMenu {
     id: ElementId,
     trigger_height: Pixels,
+    height_limit: Option<Pixels>,
     top: Option<AnyElement>,
     items: Vec<MenuItem>,
 }
@@ -709,6 +733,7 @@ impl LayerMenu {
         Self {
             id,
             trigger_height: px(0.),
+            height_limit: None,
             top: None,
             items: Vec::new(),
         }
@@ -718,6 +743,37 @@ impl LayerMenu {
     pub(super) fn on_line(mut self, height: Pixels) -> Self {
         self.trigger_height = height;
         self
+    }
+
+    /// Leave some of the page visible beside a long, scrollable list.
+    pub fn height_limit(mut self, limit: Pixels) -> Self {
+        self.height_limit = Some(limit);
+        self
+    }
+
+    /// End a history menu after a whole choice. For free-form content the
+    /// text itself determines row heights, so use the original limit.
+    fn whole_rows(&self, limit: Pixels) -> Pixels {
+        let mut height = (XS + HAIRLINE_WIDTH) * 2.;
+        for item in &self.items {
+            if self.top.is_some()
+                || !item.one_line
+                || item.detail.is_some()
+                || item.blocked.is_some()
+                || item.rule_before
+            {
+                return limit;
+            }
+            let mut next = height + Density::Read.control();
+            if item.heading_before.is_some() {
+                next += Type::Small.line_px() + XS * 2.;
+            }
+            if next > limit {
+                break;
+            }
+            height = next;
+        }
+        height
     }
 
     /// Words above the items, such as the question its choices answer.
@@ -734,11 +790,19 @@ impl LayerMenu {
 
 impl RenderOnce for LayerMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let over_line = self.trigger_height > px(0.) || self.height_limit.is_some();
+        if over_line && is_open(&self.id, window, cx) {
+            state(window, cx).mode = PopupMode::ScrollingMenu;
+        }
+        let height_limit = self.height_limit.map(|limit| self.whole_rows(limit));
         let column = v_flex()
+            .when(over_line, |column| {
+                column.pr(crate::gui::theme::SCROLL_BAR_WIDTH)
+            })
             .children(self.top)
             .child(items(&self.id, self.items, window, cx));
         let trigger = div().w_full().h(self.trigger_height);
-        open_from(trigger, &self.id, false, column, window, cx)
+        open_capped(trigger, &self.id, false, column, height_limit, window, cx)
     }
 }
 
@@ -764,6 +828,8 @@ pub struct MenuItem {
     rule_before: bool,
     /// Its words keep one line, whole on hover and keyboard focus (`one_line`).
     one_line: bool,
+    choice_hint: Option<SharedString>,
+    choice_limit: Option<Pixels>,
     /// Its words in `Small` (a small drop-down's list).
     small: bool,
     /// A muted heading above this item, which starts a named group (`heading_before`).
@@ -796,6 +862,8 @@ impl MenuItem {
             destructive: false,
             rule_before: false,
             one_line: false,
+            choice_hint: None,
+            choice_limit: None,
             small: false,
             heading_before: None,
             key: None,
@@ -851,6 +919,12 @@ impl MenuItem {
     /// Disabled, with its reason under its words.
     pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
         self.blocked = reason.map(Into::into);
+        self
+    }
+
+    /// The group's heading gives the shared reason these choices are unavailable.
+    pub(super) fn held(mut self, blocked: bool) -> Self {
+        self.held = blocked;
         self
     }
 
@@ -916,9 +990,11 @@ impl MenuItem {
                 room.size.width
             })
             - (XS + HAIRLINE_WIDTH) * 2.;
-        let reading = natural.is_some_and(|width| width > room)
+        let room = self.choice_limit.map_or(room, |limit| limit.min(room));
+        let reading = (self.choice_hint.is_some() || natural.is_some_and(|width| width > room))
             && focus.is_focused(window)
             && window.last_input_was_keyboard();
+        let hint = self.choice_hint.unwrap_or_else(|| self.label.clone());
         let words_color = if !enabled {
             c.disabled
         } else if self.destructive {
@@ -970,7 +1046,7 @@ impl MenuItem {
             })
             // The words keep one line while the layer's room allows; a narrow room wraps them,
             // or cuts them at their end for a one-line item, whole on hover.
-            .when(self.one_line, |row| row.tooltip(tip(self.label.clone())))
+            .when(self.one_line, |row| row.tooltip(tip(hint.clone())))
             .child(
                 super::v_flex()
                     .flex_1()
@@ -997,7 +1073,7 @@ impl MenuItem {
             })
             .when(reading, |row| {
                 row.relative()
-                    .child(super::tooltip::anchored("menu-label", self.label.clone()))
+                    .child(super::tooltip::anchored("menu-label", hint))
             });
         // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
         // by a press, or by Enter or Space from the menu's keys.
@@ -1038,6 +1114,12 @@ impl MenuItem {
             initial: initial(&self.label),
             act,
         });
+        // As for buttons, a choice can be found by its full name and its visible words.
+        #[cfg(test)]
+        let row = match self.accessible_name.filter(|name| *name != self.label) {
+            Some(name) => target(row, name),
+            None => row,
+        };
         let item = v_flex()
             .when(self.rule_before, |item| {
                 item.child(div().py(XS).child(super::rule()))
@@ -1143,6 +1225,7 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
 pub struct MenuButton {
     id: ElementId,
     trigger: MenuTrigger,
+    field: Option<Box<super::TextField>>,
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
     /// Items made only while the menu is open (`items_when_open`).
@@ -1158,16 +1241,17 @@ thread_local! {
 }
 
 enum MenuTrigger {
+    Link(super::Link),
     Button(super::Button),
     Icon(super::IconButton),
 }
 
 impl MenuButton {
-    /// `trigger` is a kit button; its own `on_click` is replaced by the toggle.
-    pub fn new(id: impl Into<ElementId>, trigger: super::Button) -> Self {
+    fn from_trigger(id: impl Into<ElementId>, trigger: MenuTrigger) -> Self {
         Self {
             id: id.into(),
-            trigger: MenuTrigger::Button(trigger),
+            trigger,
+            field: None,
             heading: None,
             items: Vec::new(),
             made: None,
@@ -1175,16 +1259,27 @@ impl MenuButton {
         }
     }
 
+    /// `trigger` is a kit button; its own `on_click` is replaced by the toggle.
+    pub fn new(id: impl Into<ElementId>, trigger: super::Button) -> Self {
+        Self::from_trigger(id, MenuTrigger::Button(trigger))
+    }
+
+    /// A link under an empty-state message can open a choice of next steps.
+    pub fn link(id: impl Into<ElementId>, trigger: super::Link) -> Self {
+        Self::from_trigger(id, MenuTrigger::Link(trigger))
+    }
+
     /// A square icon trigger for a menu in a compact row.
     pub fn icon(id: impl Into<ElementId>, trigger: super::IconButton) -> Self {
-        Self {
-            id: id.into(),
-            trigger: MenuTrigger::Icon(trigger),
-            heading: None,
-            items: Vec::new(),
-            made: None,
-            match_width: false,
-        }
+        Self::from_trigger(id, MenuTrigger::Icon(trigger))
+    }
+
+    /// An editable combo. The button stays inside the field, but the menu
+    /// takes the full field as its anchor, including when opening above.
+    pub fn in_field(mut self, field: super::TextField) -> Self {
+        self.field = Some(Box::new(field));
+        self.match_width = true;
+        self
     }
 
     /// The menu at least as wide as its button (a menu of short words under a wider button).
@@ -1220,6 +1315,7 @@ impl RenderOnce for MenuButton {
         let toggle =
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
         let trigger = match self.trigger {
+            MenuTrigger::Link(link) => link.on_click(toggle).into_any_element(),
             MenuTrigger::Button(button) => {
                 button.expanded(open).on_click(toggle).into_any_element()
             }
@@ -1233,7 +1329,10 @@ impl RenderOnce for MenuButton {
                 .text_color(colors().muted)
                 .child(words)
         });
-        let menu = v_flex().child(trigger);
+        let menu = match self.field {
+            Some(field) => v_flex().w_full().child(field.trailing(trigger)),
+            None => v_flex().child(trigger),
+        };
         if open {
             let mut shown = self.items;
             if let Some(make) = self.made {
@@ -1285,6 +1384,8 @@ pub struct Dropdown<K: Eq + std::fmt::Debug + 'static> {
     remedies: Vec<MenuItem>,
     groups: Vec<usize>,
     locks: Vec<(K, SharedString)>,
+    choice_hints: Vec<SharedString>,
+    choice_limit: Option<Pixels>,
     locked_look: bool,
     focus: bool,
     small: bool,
@@ -1336,6 +1437,8 @@ impl<K: Eq + std::fmt::Debug + 'static> Dropdown<K> {
             remedies: Vec::new(),
             groups: Vec::new(),
             locks: Vec::new(),
+            choice_hints: Vec::new(),
+            choice_limit: None,
             locked_look: false,
             focus: false,
             small: false,
@@ -1357,6 +1460,19 @@ impl<K: Eq + std::fmt::Debug + 'static> Dropdown<K> {
     /// `D&D 2024` and the packages).
     pub fn group_at(mut self, index: usize) -> Self {
         self.groups.push(index);
+        self
+    }
+
+    /// Bound one-line choices independently of the trigger. In row order, give
+    /// their full names and identifying details on focus as well as hover.
+    pub fn compact_choices(
+        mut self,
+        width: Pixels,
+        hints: impl IntoIterator<Item = String>,
+    ) -> Self {
+        self.choice_limit = Some(width);
+        self.choice_hints = hints.into_iter().map(SharedString::from).collect();
+        self.one_line = true;
         self
     }
 
@@ -1629,6 +1745,8 @@ impl<K: Eq + std::fmt::Debug + 'static> RenderOnce for Dropdown<K> {
                 item.element = Some(format!("choice-{index}").into());
                 item.rule_before = index > 0 && self.groups.contains(&index);
                 item.one_line = self.one_line;
+                item.choice_limit = self.choice_limit;
+                item.choice_hint = self.choice_hints.get(index).cloned();
                 item.small = self.small;
                 item.blocked = self
                     .locks
@@ -1666,6 +1784,7 @@ impl<K: Eq + std::fmt::Debug + 'static> RenderOnce for Dropdown<K> {
             }
         }
         let list = super::v_flex()
+            .when_some(self.choice_limit, |list, width| list.max_w(width))
             .children(self.blocked.clone().map(blocked_reason))
             .child(items(&self.id, choices, window, cx));
         open_from(column, &self.id, true, list, window, cx)

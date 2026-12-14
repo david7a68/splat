@@ -34,6 +34,44 @@ pub(super) fn implicit_target(link: LinkType) -> bool {
 }
 
 impl super::NoteModel {
+    /// A note's rich clipboard carries the complete link, even when its label
+    /// is unchanged. Typing or pasting plain words still edits only the label.
+    pub fn paste_copied_link(&mut self, markdown: &str) -> Option<super::history::Edit> {
+        let selected = self.view()?.selection.range();
+        if selected.is_empty() || markdown.contains(['\n', '\r']) {
+            return None;
+        }
+        let map = self.projection()?;
+        let link = map.pairs.iter().find(|pair| {
+            pair.link.is_some()
+                && map.shown(pair.inner.start) == map.shown(selected.start)
+                && map.shown(pair.inner.end) == map.shown(selected.end)
+        })?;
+        let start = self.seat()?.start().get();
+        let range = start + link.outer.start..start + link.outer.end;
+        let old = &self.source()[range.clone()];
+        if old.starts_with('!') || old == markdown {
+            return None;
+        }
+        let markdown = if self.active_cell().is_some() {
+            super::table::escape_pipes(markdown.into(), |_, _| {})
+        } else {
+            markdown.into()
+        };
+        // Resolve reference definitions and table escapes in the destination note.
+        let mut candidate = self.source().to_owned();
+        candidate.replace_range(range.clone(), &markdown);
+        let inserted = range.start..range.start + markdown.len();
+        if !Projection::in_note(&candidate, inserted)
+            .pairs
+            .iter()
+            .any(|pair| pair.link.is_some() && pair.outer == (0..markdown.len()))
+        {
+            return None;
+        }
+        self.pick(range, &markdown, super::history::LinkEdit::Insert)
+    }
+
     /// The link and its label where the selection touches it. Ctrl+K changes
     /// the whole link. Edit label selects only the words. Both read the pairs
     /// in the block or individual cell that will open for editing.

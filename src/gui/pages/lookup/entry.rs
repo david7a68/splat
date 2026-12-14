@@ -52,9 +52,10 @@ pub(super) fn render(
         );
         messages.into_plain()
     };
+    let lines = Host::Lookup.receipts(root, lines);
     let footer_id = ("lookup-reader-footer", id.as_u128() as u64);
-    let press = kit::messages::handler(cx, move |root, press, _, cx| {
-        footer_press(root, press, Some(id), cx);
+    let press = kit::messages::handler(cx, move |root, press, window, cx| {
+        footer_press(root, press, Some(id), window, cx);
     });
     let footer = if root.app.page == crate::Page::Screen {
         super::super::screen::embedded_results(root, window, cx, footer_id, lines, press)
@@ -163,7 +164,7 @@ fn without_campaign(
 }
 
 /// With no entry on show, the words of a Log line whose entry is gone still sit in Lookup's
-/// footer with `Copy text`, until the DM copies or dismisses them.
+/// footer with `Copy text`, until the DM dismisses them.
 pub(super) fn gone_lines(
     root: &mut SplatRoot,
     window: &Window,
@@ -179,14 +180,15 @@ pub(super) fn gone_lines(
             .gone_log_messages(&frame, &mut messages, campaign);
         messages.into_plain()
     };
+    let lines = Host::Lookup.receipts(root, lines);
     super::super::screen::embedded_results(
         root,
         window,
         cx,
         "lookup-footer",
         lines,
-        kit::messages::handler(cx, |root, press, _, cx| {
-            footer_press(root, press, None, cx);
+        kit::messages::handler(cx, |root, press, window, cx| {
+            footer_press(root, press, None, window, cx);
         }),
     )
 }
@@ -197,6 +199,7 @@ fn footer_press(
     root: &mut SplatRoot,
     press: Press<FooterAct>,
     open: Option<uuid::Uuid>,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
     if let FooterAct::UndoCreation(id) = press.id {
@@ -211,9 +214,10 @@ fn footer_press(
     let Some(campaign) = root.app.lookup.campaign().cloned() else {
         return;
     };
+    let owner = (campaign.id, press.id.clone(), press.ticket_order());
     let (nav, effect) = root.app.lookup.reader.footer_press(press, open, &campaign);
     if let Some(nav) = nav {
         root.app.lookup.follow_nav(nav);
     }
-    root.reader_effect(effect, cx);
+    root.reader_effect(Host::Lookup, owner, effect, window, cx);
 }

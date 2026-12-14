@@ -204,7 +204,11 @@ pub fn prompt(
     // A named editor can already own the only unsaved work. Keep its Save
     // action and still explain why the local copy failed.
     if app.recovery.error().is_some() {
-        dialog = dialog.child(super::recovery::fault_details(&app.recovery));
+        dialog = dialog.child(super::recovery::fault_details(
+            app,
+            root.copied_draft.as_ref(),
+            cx,
+        ));
     }
     if !advice.is_empty() {
         dialog = dialog.child(kit::secondary_text(advice));
@@ -254,7 +258,34 @@ pub fn prompt(
         }
         dialog = dialog.child(recovery);
     }
-    let stay_here = !loses && !background && !only_party && !only_sync;
+    let first = items[0].1;
+    let stay_here = (!loses && !background && !only_party && !only_sync)
+        || matches!(first, CloseWork::Background | CloseWork::Recovery);
+    if loses && !only_sync && !only_run_unsaved && !stay_here {
+        let place = match first {
+            CloseWork::AddCampaign => "Add campaign in Settings",
+            CloseWork::Entry | CloseWork::Packages | CloseWork::Library => "Library",
+            CloseWork::Settings(form) => form.place().0.name(),
+            CloseWork::Session(_) => Page::Sessions.name(),
+            CloseWork::WorldNpc | CloseWork::World(_) => Page::World.name(),
+            CloseWork::LookupNpc | CloseWork::Lookup(_) => "Lookup",
+            CloseWork::Page(page) => page.name(),
+            CloseWork::Run | CloseWork::Sync { .. } => Page::Run.name(),
+            CloseWork::Character
+            | CloseWork::PartyInventory
+            | CloseWork::PartyAction
+            | CloseWork::PartySync => Page::Party.name(),
+            CloseWork::Background | CloseWork::Recovery => unreachable!(),
+        };
+        let next = if items.len() == 1 {
+            format!("Keep editing opens {place}.")
+        } else {
+            format!("Keep editing opens the first item in {place}.")
+        };
+        dialog = dialog.child(kit::secondary_text(format!(
+            "{next} Press Escape to stay here."
+        )));
+    }
     let stay = cancel_close(window, cx);
     let keep_on_escape = stay.clone();
     dialog = dialog.on_escape(move |window, cx| keep_on_escape(window, cx));
@@ -268,11 +299,15 @@ pub fn prompt(
     dialog = dialog.action(if stay_here {
         keep.on_click(move |_, window, cx| stay(window, cx))
     } else {
-        keep.on_click(cx.listener(|root, _, _, cx| keep_editing(root, cx)))
+        keep.on_click(cx.listener(move |root, _, _, cx| {
+            root.app.close_state = CloseState::Open;
+            resume(root, first);
+            cx.notify();
+        }))
     });
     if only_run_unsaved {
         dialog = dialog.action(
-            kit::Button::primary("close-save-new", "Save as a new run and close").on_click(
+            kit::Button::primary("close-save-new", "Save as a new file and close").on_click(
                 cx.listener(|root, _, window, cx| {
                     let saved = root
                         .app
@@ -341,20 +376,15 @@ pub fn prompt(
     dialog.present(window, cx)
 }
 
-/// Keep editing: the prompt closes, and the first thing named is where the DM goes.
-fn keep_editing(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    let app = &mut root.app;
-    app.close_state = CloseState::Open;
-    if let Some((_, work)) = app.unsaved_items().first() {
-        resume(root, *work);
-    }
-    cx.notify();
-}
-
 /// The rail and Keep editing lead to the same reader, note or form.
 pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
     let app = &mut root.app;
     match work {
+        CloseWork::AddCampaign => {
+            app.campaigns.focus_add();
+            app.settings_tab = SettingsTab::Account;
+            app.page = Page::Settings;
+        }
         CloseWork::Entry => {
             app.page = Page::Library;
             app.library.open_new_entry();
@@ -372,6 +402,12 @@ pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
         CloseWork::Settings(form) => {
             let (page, tab) = form.place();
             app.go_to(page, Some(tab));
+            if form == crate::SettingsForm::Recording
+                && app.processing.key_close_warning().is_some()
+            {
+                app.processing.focus_key = None;
+                root.pages.settings.recording.resume_key();
+            }
         }
         CloseWork::Session(item) => {
             app.page = Page::Sessions;
@@ -391,6 +427,16 @@ pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
             app.lookup.show_generated();
         }
         CloseWork::Lookup(id) => app.open_in_lookup(id),
+        CloseWork::Page(Page::Campaign) => {
+            let path = app
+                .campaign_content
+                .dirty_repairs()
+                .next()
+                .map(str::to_owned);
+            if let Some(path) = path {
+                resume_campaign_repair(root, &path);
+            }
+        }
         CloseWork::Page(Page::World) => {
             let path = app.world_page.dirty_repairs().next().map(str::to_owned);
             if let Some(path) = path {
@@ -409,6 +455,20 @@ pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
         }
         CloseWork::PartySync => super::pages::party::review_changes(root),
         CloseWork::Background | CloseWork::Recovery => {}
+    }
+}
+
+pub(super) fn resume_campaign_repair(root: &mut SplatRoot, path: &str) {
+    if root
+        .app
+        .campaign_content
+        .dirty_repairs()
+        .any(|held| held == path)
+    {
+        root.app.page = Page::Campaign;
+        root.app.set_campaign_tab(crate::CampaignTab::Packages);
+        root.pages.campaigns.repairs_open.insert(path.to_owned());
+        root.pages.campaigns.focus_repair = Some(path.to_owned());
     }
 }
 

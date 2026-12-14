@@ -138,7 +138,7 @@ pub fn render(
 
 /// The campaign switcher (`Campaigns::selector`): the active campaign's name, a lock while the
 /// campaign cannot change. Its menu lists the campaigns, one line each, then after a rule
-/// `No campaign` and `Add campaign` (its last item).
+/// `Close campaign` when a campaign is open and `Add campaign` (its last item).
 fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
@@ -148,7 +148,7 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
     let options: Vec<_> = campaigns
         .labeled_campaigns()
         .map(|(campaign, label)| (Some(campaign.id), label))
-        .chain((!all.is_empty()).then(|| (None, "No campaign".to_owned())))
+        .chain(active.map(|_| (None, "Close campaign".to_owned())))
         .collect();
     let label = options
         .iter()
@@ -192,8 +192,15 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
             cx.notify();
         }),
     );
-    if blocked.is_some() && kit::menu::is_open(&"active-campaign".into(), window, cx) {
-        dropdown = dropdown.remedies(switch_drafts(root, cx));
+    if kit::menu::is_open(&"active-campaign".into(), window, cx) {
+        dropdown = dropdown.compact_choices(
+            (window.viewport_size().width * 0.55).min(theme::READER_MEASURE * 1.5),
+            all.iter()
+                .map(|campaign| format!("{}\n{}", campaign.name, campaign.path.display())),
+        );
+        if blocked.is_some() {
+            dropdown = dropdown.remedies(switch_drafts(root, cx));
+        }
     }
     // The last item, with or without campaigns: it opens the add form.
     dropdown = dropdown.command(kit::MenuItem::new("Add campaign").on_click(cx.listener(
@@ -233,6 +240,14 @@ fn switch_drafts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<kit::MenuItem
         };
         let label = match action {
             Resume(CloseWork::Settings(crate::SettingsForm::Recording)) => continue,
+            Resume(CloseWork::Page(Page::Campaign)) => {
+                entries.extend(
+                    app.campaign_content
+                        .dirty_repairs()
+                        .map(|path| campaign_repair_item(path, cx)),
+                );
+                continue;
+            }
             Resume(CloseWork::Page(Page::World)) => {
                 entries.extend(
                     app.world_page
@@ -280,6 +295,14 @@ fn switch_drafts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<kit::MenuItem
     entries
 }
 
+fn campaign_repair_item(path: &str, cx: &Context<SplatRoot>) -> kit::MenuItem {
+    let path = path.to_owned();
+    kit::MenuItem::keyed(format!("campaign-repair-{path}"), path.clone())
+        .on_click(kit::clicked(cx, move |root| {
+            super::close::resume_campaign_repair(root, &path)
+        }))
+}
+
 fn repair_item(path: &str, cx: &Context<SplatRoot>) -> kit::MenuItem {
     let path = path.to_owned();
     kit::MenuItem::keyed(format!("repair-{path}"), path.clone())
@@ -312,7 +335,7 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
             )
             .hint("Lost the D&D Beyond connection. Show recent rolls (Alt+R)")
             .on_click(
-                cx.listener(|root, _, window, cx| super::live_rolls::toggle(root, window, cx)),
+                cx.listener(|root, _, window, cx| super::live_rolls::toggle_rail(root, window, cx)),
             ),
         );
     }
@@ -351,25 +374,36 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
             let link = kit::status_link("rail-draft-error", status)
                 .hint(format!("{advice} {}", reasons.join(" ")))
                 .show_hint_on_focus();
-            let details = super::recovery::fault_details(&app.recovery);
+            let details = super::recovery::fault_details(app, root.copied_draft.as_ref(), cx);
             slot = slot.child(kit::layer::in_window(kit::Popover::on_status(
                 "rail-draft-help",
                 link,
                 move |_, _| details.w(theme::READER_MEASURE).p(S).into_any_element(),
             )));
-        } else {
+        } else if !app
+            .recovery
+            .sole_saved_form()
+            .is_some_and(|form| form.unsaved(app))
+        {
             information = information.child(kit::status(&status).pl(XS));
         }
     }
     if matches!(root.state_retry, Some(super::StateRetry::Repeated(_))) {
-        slot = slot.child(
-            kit::status(&kit::Status::new(
-                icons::WARN,
-                "Window settings not saved. Retrying.",
-                colors().muted,
-            ))
-            .pl(XS),
-        );
+        let link = kit::status_link(
+            "rail-window-error",
+            kit::Status::new(icons::WARN, "Window layout not saved", colors().muted),
+        )
+        .hint("Splat will try to save the window layout again automatically.");
+        slot = slot.child(kit::layer::in_window(kit::Popover::on_status(
+            "rail-window-help",
+            link,
+            |_, _| {
+                kit::body_text("Splat will try to save the window layout again automatically.")
+                    .max_w(theme::READER_MEASURE)
+                    .p(S)
+                    .into_any_element()
+            },
+        )));
     }
     let mut waiting = v_flex().gap(RAIL_ITEM_GAP);
     for (owner, word, _) in app.pending_forms() {
@@ -401,6 +435,40 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
     for (index, (state, action)) in root.app.statuses().into_iter().enumerate() {
         if let Some(RailAction::Resume(owner)) = action {
             match owner {
+                CloseWork::Page(Page::Campaign) => {
+                    let mut repairs = root.app.campaign_content.dirty_repairs();
+                    let Some(path) = repairs.next() else { continue };
+                    let id = "rail-campaign-repairs";
+                    if repairs.next().is_some() {
+                        let mut menu = kit::StatusMenu::new(id, kit::Status::of(&state))
+                            .hint("Choose a campaign note to keep repairing.");
+                        if kit::menu::is_open(&id.into(), window, cx) {
+                            for path in root.app.campaign_content.dirty_repairs() {
+                                menu = menu.item(campaign_repair_item(path, cx));
+                            }
+                        }
+                        waiting = waiting.child(kit::layer::in_window(menu));
+                    } else {
+                        let path = path.to_owned();
+                        let file = std::path::Path::new(&path)
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy();
+                        let status = kit::Status::new(
+                            icons::DRAFT,
+                            format!("Repair draft · {file}"),
+                            theme::color(state.color),
+                        );
+                        waiting = waiting.child(
+                            kit::status_link(id, status)
+                                .hint(format!("Resume repair of {path}"))
+                                .on_click(kit::clicked(cx, move |root| {
+                                    super::close::resume_campaign_repair(root, &path)
+                                })),
+                        );
+                    }
+                    continue;
+                }
                 CloseWork::Page(Page::World)
                     if root.app.world_page.dirty_repairs().nth(1).is_some() =>
                 {
@@ -491,15 +559,11 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
         let detail = roll.detail.clone();
         let status = kit::Status::new(icons::DICE, roll.total.clone(), colors().accent);
         let link = kit::status_link("rail-preview", status)
-            .hint(format!("Show the roll details. {detail}"));
+            .hint(format!("Show the roll for {}. {detail}", roll.entry));
         information = information.child(
             v_flex()
                 .min_w_0()
-                .child(
-                    kit::secondary_text(format!("Roll · {}", roll.entry))
-                        .pl(XS)
-                        .truncate(),
-                )
+                .child(kit::secondary_text(format!("Roll · {}", roll.entry)).pl(XS))
                 .child(kit::layer::in_window(kit::Popover::on_status(
                     "rail-roll-detail",
                     link,
@@ -596,9 +660,12 @@ fn rail_status(
         (Some(SyncStopped), _) => Some(splat_party::party::SyncStopped::hover().to_owned()),
         (Some(SyncConflict(_)), _) => Some("Review conflicting sheet changes in Party.".to_owned()),
         (Some(Resume(CloseWork::Page(page))), _) => Some(format!("{word}. Open {} to review it.", page.name())),
+        (Some(Resume(CloseWork::Settings(form))), _) if app.recovery.sole_saved_form() == Some(form) =>
+            Some(format!("{word} saved locally. Return to your edits.")),
         (Some(_), _) => Some(format!("{word}. Return to your edits.")),
         (_, Some(Account::Failed)) if app.settings.signed_out() => Some("Signed out of D&D Beyond".to_owned()),
-        (_, Some(Account::NotConnected)) => Some("Not connected to D&D Beyond. Splat works without it; connect in Settings to read a party.".to_owned()),
+        (_, Some(Account::NotConnected)) => Some("Not connected to D&D Beyond. Splat works without it. Connect in Settings to read a party.".to_owned()),
+        (_, Some(Account::Connected)) => Some("Connected to D&D Beyond".to_owned()),
         _ => None,
     }.unwrap_or_else(|| word.to_owned());
     let updating = account.is_some() && app.party.connected() && app.party.busy();
@@ -630,6 +697,15 @@ fn rail_status(
             .into_any_element();
     }
     let status = kit::Status::of(&state);
+    if account == Some(Account::RemovalFailed) {
+        return kit::status_link(id, status)
+            .hint("Open Campaigns and account to try disconnecting again.")
+            .on_click(cx.listener(|root, event, window, cx| {
+                root.app.settings_tab = SettingsTab::Account;
+                activate_page(root, Page::Settings, event, window, cx);
+            }))
+            .into_any_element();
+    }
     if account == Some(Account::Failed) && !app.settings.signed_out() {
         return kit::status_link(id, status)
             .hint("Open Campaigns and account to see why the connection failed.")
@@ -726,25 +802,41 @@ fn lower_group(
         )
         .child(
             kit::NavToggle::new("nav-trackers", icons::BELL, "Trackers", "Ctrl+T", trackers)
-                .count(due)
+                .count((due > 0).then(|| {
+                    let count = if due > 99 {
+                        "99+".to_owned()
+                    } else {
+                        due.to_string()
+                    };
+                    kit::Button::quiet("nav-first-due", count)
+                        .name("First due notice")
+                        .density(theme::Density::Read)
+                        .compact()
+                        .reserve_label("0")
+                        .hint(format!(
+                            "{} due. Show the first notice.",
+                            crate::design::count(due, "notice is", "notices are")
+                        ))
+                        .blocked(
+                            (app.lookup.place() == crate::lookup::Place::Arranged)
+                                .then_some("Finish arranging to open Trackers."),
+                        )
+                        .on_click(kit::clicked(cx, |root| {
+                            if let Some(first) = root.app.trackers.state.due.first() {
+                                let notice = first.id.clone();
+                                super::pages::trackers::show(root, Some(notice));
+                            }
+                        }))
+                }))
                 .hint(if app.lookup.place() == crate::lookup::Place::Arranged {
-                    "Finish arranging to open Trackers (Ctrl+T)".to_owned()
-                } else if due > 0 {
-                    format!(
-                        "{} due. Show the first notice. Ctrl+T opens or closes Trackers.",
-                        crate::design::count(due, "notice is", "notices are")
-                    )
+                    "Finish arranging to open Trackers (Ctrl+T)"
+                } else if trackers {
+                    "Close Trackers (Ctrl+T)"
                 } else {
-                    "The house rules’ trackers, beside this page (Ctrl+T)".to_owned()
+                    "The house rules’ trackers, beside this page (Ctrl+T)"
                 })
                 .on_click(cx.listener(|root, _, window, cx| {
-                    if let Some(first) = root.app.trackers.state.due.first() {
-                        let notice = first.id.clone();
-                        super::pages::trackers::show(root, Some(notice));
-                        cx.notify();
-                    } else {
-                        root.toggle_trackers(&super::ToggleTrackers, window, cx);
-                    }
+                    root.toggle_trackers(&super::ToggleTrackers, window, cx);
                 })),
         )
         .child(
@@ -798,7 +890,7 @@ fn lower_group(
     lower = lower.child(
         div()
             .pt(XS)
-            .min_h(theme::Type::Small.line_px() * 2.0)
+            .h(theme::Type::Small.line_px() * 2.0 + XS)
             .child(
                 kit::h_flex()
                     .child(div().flex_1().min_w_0().child(account))
@@ -810,7 +902,7 @@ fn lower_group(
                                 kit::IconButton::new("nav-rolls", icons::DICE, "Recent rolls")
                                     .hint(super::live_rolls::hint(&root.app.party.reader))
                                     .on_click(cx.listener(|root, _, window, cx| {
-                                        super::live_rolls::toggle(root, window, cx)
+                                        super::live_rolls::toggle_rail(root, window, cx)
                                     })),
                             )
                         },

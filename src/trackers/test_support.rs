@@ -1,6 +1,11 @@
 use super::*;
 
 impl Trackers {
+    /// Choose the row's menu action, as drawn at this revision.
+    pub fn remove(&mut self, note: Uuid, drawn: &Entry) {
+        self.remove_shown(note, &self.deletion(drawn));
+    }
+
     pub fn test_settle(&mut self) {
         self.settle();
     }

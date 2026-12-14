@@ -38,6 +38,7 @@ pub struct State {
     /// The notes list's rows and their virtual list, rebuilt only when what they show changes.
     list: list::ListCache,
     threads: threads::Fields,
+    marker: Option<kit::Copied<uuid::Uuid>>,
     repair_editor: Option<(String, kit::EditorHandle)>,
     focus_answer: bool,
     focus_rename: bool,
@@ -142,28 +143,6 @@ fn page_actions(
                 }))
         }),
     )
-    .pl(theme::S)
-}
-
-/// Discarding a draft has no Undo. Enter keeps the draft.
-fn discard_menu(
-    id: impl Into<gpui::ElementId>,
-    trigger: kit::Button,
-    heading: impl Into<gpui::SharedString>,
-    action: &'static str,
-    cx: &Context<SplatRoot>,
-    discard: impl Fn(&mut SplatRoot) + 'static,
-) -> kit::MenuButton {
-    kit::MenuButton::new(id, trigger)
-        .heading(heading)
-        .item(kit::MenuItem::new("Keep draft").on_click(|_, _, _| {}))
-        .item(
-            kit::MenuItem::new(action)
-                .removal()
-                .rule_before()
-                .destructive()
-                .on_click(kit::clicked(cx, discard)),
-        )
 }
 
 /// The Undo scope of the page's right side (the open note, the forms, the checks): its results
@@ -184,8 +163,20 @@ pub(crate) fn render(
     let index = root.app.lookup.index();
     root.app.world_page.follow_campaign(campaign.id);
     let width = root.page_width(window, cx);
-    let wide = width >= px(1040.0);
     let directory = matches!(root.app.world_page.layout(), Layout::Directory(_));
+    let list_width = if directory {
+        (width * 0.4).min(px(LIST_RANGE.end))
+    } else {
+        (width * 0.22).clamp(px(LIST_WIDTH), px(LIST_RANGE.end))
+    };
+    let visible_width = kit::edge::column_width(kit::edge::WORLD.key(), cx).map_or(list_width, px);
+    // A saved splitter or Directory can leave less room than the window suggests.
+    let spare = width
+        - visible_width
+        - theme::READER_MEASURE
+        - theme::L
+        - theme::S
+        - theme::SCROLL_BAR_WIDTH;
     if let Some(index) = &index {
         root.app.world_page.refresh(index, &campaign);
     }
@@ -193,14 +184,14 @@ pub(crate) fn render(
         let crate::world::page::Pane::Note(at) = root.app.world_page.pane(index) else {
             return false;
         };
-        reader::has_connections(root, &index.items[at], index)
+        reader::needs_column(root, &index.items[at], index)
     });
     root.pages.world.separate_connections =
-        wide && has_connections && !root.pages.world.hide_connections;
+        spare >= px(224.0) && has_connections && !root.pages.world.hide_connections;
     let empty = index
         .as_ref()
         .is_some_and(|index| root.app.world_page.is_empty(index));
-    let header = header(root, index.as_deref(), empty, has_connections, window, cx);
+    let header = header(root, index.as_deref(), empty, window, cx);
     let page = div()
         .key_context("World")
         .on_action(cx.listener(escape))
@@ -226,13 +217,16 @@ pub(crate) fn render(
             .into_any_element();
     }
     let dialog = files::dialog(root, &index, window, cx);
-    let list_width = if directory {
-        (width * 0.4).min(px(LIST_RANGE.end))
-    } else {
-        (width * 0.18).clamp(px(LIST_WIDTH), px(LIST_RANGE.end))
-    };
-    let visible_width = kit::edge::column_width(kit::edge::WORLD.key(), cx).map_or(list_width, px);
     let list = list::render(root, &index, visible_width, window, cx);
+    // Form and check panes reserve the inner gutter for hanging quiet buttons.
+    let inset = if matches!(
+        root.app.world_page.pane(&index),
+        crate::world::page::Pane::Note(_)
+    ) {
+        theme::L
+    } else {
+        theme::L - theme::S
+    };
     let pane = panes::render(root, &campaign, &index, window, cx);
     let pane = if root.pages.world.separate_connections
         && let crate::world::page::Pane::Note(at) = root.app.world_page.pane(&index)
@@ -245,8 +239,8 @@ pub(crate) fn render(
                 kit::Columns::new("world-reading")
                     .rest(div().size_full().pr(theme::S).child(pane))
                     .column(
-                        (width * 0.27).min(px(500.0)),
-                        px(224.0)..px(500.0),
+                        (width * 0.27).clamp(px(224.0), spare.min(px(500.0))),
+                        px(224.0)..spare.min(px(500.0)),
                         div().size_full().pl(theme::L).child(
                             kit::Pane::new(("world-context", at))
                                 .flush()
@@ -272,7 +266,7 @@ pub(crate) fn render(
                 div().size_full().pr(theme::S).child(list),
             )
             .saved(kit::edge::WORLD)
-            .rest(div().size_full().pl(theme::L).child(pane)),
+            .rest(div().size_full().pl(inset).child(pane)),
         ),
     )
     .children(dialog)
@@ -281,8 +275,8 @@ pub(crate) fn render(
 
 /// Escape on the page: an open picker closes, else the root's Escape goes on (Lookup, the notes
 /// panel).
-fn escape(root: &mut SplatRoot, _: &Escape, _: &mut Window, cx: &mut Context<SplatRoot>) {
-    if root.app.world_page.reader.escape() {
+fn escape(root: &mut SplatRoot, _: &Escape, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    if !kit::field::clears_on_escape(window) && root.app.world_page.reader.escape() {
         cx.notify();
     } else {
         cx.propagate();
@@ -317,13 +311,11 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 }
 
 /// The header (M0603): the title and its count, `New ▾`, the count of notes that need fixing
-/// with its menu of them, and the count that cannot be read, which opens the first one's
-/// repair. The actions follow the title.
+/// with its menu of them, and the files that cannot be read.
 fn header(
     root: &mut SplatRoot,
     index: Option<&ContentIndex>,
     empty: bool,
-    has_connections: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -381,7 +373,7 @@ fn header(
             for at in index.note_faults().listed() {
                 let id = index.items[at].entry.id;
                 menu = menu.item(
-                    kit::MenuItem::keyed(id.to_string(), index.items[at].entry.name.clone())
+                    kit::MenuItem::keyed(id.to_string(), index.shown_name(at))
                         .on_click(act(cx, move |root, _, _, _, _| {
                             root.app.world_page.press_note(id)
                         })),
@@ -390,32 +382,27 @@ fn header(
         }
         line = line.child(menu);
     }
-    if let Some(unreadable) = unreadable {
-        line = line.child(
-            kit::status_link(
-                "world-unreadable",
-                kit::Status::new(icons::ERROR, unreadable, c.result.error),
-            )
-            .on_click(act(cx, |root, campaign, index, _, _| {
-                root.app.world_page.press_unreadable(campaign, index);
-            })),
-        );
+    if let (Some(unreadable), Some(index)) = (unreadable, index) {
+        let id = "world-unreadable";
+        let status = kit::Status::new(icons::ERROR, unreadable, c.result.error);
+        let open = |path: String, cx: &mut Context<SplatRoot>| {
+            act(cx, move |root, campaign, _, _, _| {
+                root.app.world_page.press_repair(campaign, &path);
+            })
+        };
+        if let [(path, _)] = index.broken_world.as_slice() {
+            line = line.child(kit::status_link(id, status).on_click(open(path.clone(), cx)));
+        } else {
+            let mut menu = kit::StatusMenu::new(id, status);
+            if kit::menu::is_open(&id.into(), window, cx) {
+                for (path, _) in index.broken_world.iter() {
+                    menu = menu
+                        .item(kit::MenuItem::new(path.clone()).on_click(open(path.clone(), cx)));
+                }
+            }
+            line = line.child(menu);
+        }
     }
-    line = line.when(has_connections, |line| {
-        line.child(
-            kit::Button::quiet(
-                "world-connections",
-                if root.pages.world.hide_connections {
-                    "Show connections"
-                } else {
-                    "Hide connections"
-                },
-            )
-            .on_click(kit::clicked(cx, |root| {
-                root.pages.world.hide_connections = !root.pages.world.hide_connections
-            })),
-        )
-    });
     kit::v_flex()
         .w_full()
         .flex_none()

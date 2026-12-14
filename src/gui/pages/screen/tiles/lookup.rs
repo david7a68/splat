@@ -10,9 +10,10 @@
 //! fit; else the open action stands on a line of its own above the entry, as in the panel. A
 //! tile has no Close.
 use super::super::tile::{Body, Room, View};
-use crate::gui::pages::lookup::panel::{Host, open_action, open_action_width};
+use crate::gui::pages::lookup::panel::{Host, history_button, open_action, open_action_width};
 use crate::gui::theme::{Density, L, Type, TypeFace, XS, colors};
-use crate::gui::{SplatRoot, icons, kit};
+use crate::gui::{SplatRoot, kit};
+use crate::history::Step;
 use gpui::{Context, IntoElement, ParentElement, Styled, Window};
 
 /// The same selection and search results as the live host, without consuming
@@ -165,34 +166,23 @@ pub(super) fn view(
     }
     let lookup = &root.app.lookup;
     let mut actions = Vec::new();
-    // Reserve Back before deciding whether the open action fits, even on the first item.
-    let mut left = room.actions;
-    let back = kit::Button::quiet("lookup-tile-back", "Back")
-        .icon(icons::HISTORY_BACK)
-        .hint(
-            if crate::gui::pages::lookup::has_keyboard(root, window, cx) {
-                "Back (Alt+Left)"
-            } else {
-                "Back in Lookup"
-            },
-        )
-        .density(Density::Read);
-    left -= back.width(window) + XS;
-    if lookup.can_go_back() || super::super::can_return(root) {
-        actions.push(
-            back.on_click(super::super::tile::on(
-                root,
-                &room.key,
-                cx,
-                |root, _, window, cx| {
-                    if !super::super::return_to_tab(root, window, cx) {
-                        root.app.lookup.go(crate::history::Step::Back);
-                    }
-                    cx.notify();
-                },
-            ))
-            .into_any_element(),
-        );
+    let left = room.actions - (Density::Read.control() + XS) * 2.0;
+    let owns_keys = crate::gui::pages::lookup::has_keyboard(root, window, cx);
+    for step in [Step::Back, Step::Forward] {
+        if lookup.can_step(step) || (step == Step::Back && super::super::can_return(root)) {
+            actions.push(
+                history_button(step, true, owns_keys)
+                    .on_click(super::super::tile::on(
+                        root,
+                        &room.key,
+                        cx,
+                        move |root, _, window, cx| {
+                            crate::gui::pages::lookup::press_step(root, step, window, cx);
+                        },
+                    ))
+                    .into_any_element(),
+            );
+        }
     }
     // The open action always shows its words: in the title line while it fits there with an
     // `L` gap, else on a line of its own above the entry.

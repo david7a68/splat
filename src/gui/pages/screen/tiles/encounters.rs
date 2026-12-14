@@ -8,7 +8,7 @@
 //!   opens the plan to show the files and never acts on a candidate.
 //! - **The acts take their target.** `Start fight` and `Resume` take the encounter's file,
 //!   `Continue fight` the run's file, `Add to fight now` the group, the name link the encounter's id
-//!   (a planned fight's, or the encounter of the fight that may continue) or the group's file:
+//!   (a planned fight's, or the encounter of the fight that may continue) or the group's id:
 //!   never a name to search again. Each goes through the plan's act
 //!   (`sessions::plan_act`) or the run's own add (`Run::join_from_plan`), from [`run_act`].
 //! - **A refusal is said where the DM pressed.** [`run_act`] is the one way an act leaves the
@@ -42,7 +42,7 @@ use std::sync::Arc;
 /// The plan may still have scenes and other work.
 pub(crate) const NOTHING_LEFT: &str = "No upcoming fights or groups.";
 
-/// The least width a row's name keeps before its act gives way to its icon alone.
+/// The least width a row's name keeps beside its act.
 pub(crate) const NAME_LEAST: f32 = 96.0;
 
 crate::view_state! {
@@ -74,19 +74,30 @@ pub(super) fn view(
     };
     let list = rows_of(root, &room.key, &coming, cx);
     let key = room.key.clone();
-    let actions = room.content_width() - px(NAME_LEAST) - S * 2.0 - XS;
+    // All rows use the same placement, even when a shorter verb would fit.
+    let below = room.content_width()
+        < px(NAME_LEAST)
+            + S * 3.0
+            + kit::Button::quiet("measure", "Continue fight")
+                .density(Density::Read)
+                .width(window);
+    let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0;
     View::body(tile::rows(
         root,
         room,
         list,
-        MIN_TARGET + Type::Small.line_px() + XS * 2.0,
-        move |_, at, controls, window, cx| {
+        height
+            + if below {
+                Density::Read.control()
+            } else {
+                px(0.)
+            },
+        move |_, at, controls, _, cx| {
             row(
                 (&coming, blocked.as_deref()),
-                (&key, actions),
+                (&key, below),
                 at,
                 controls,
-                window,
                 cx,
             )
         },
@@ -141,7 +152,7 @@ fn rows_of(
                     act: true,
                     link: linked(&item.row),
                     asides: 0,
-                    menu: false,
+                    menu: edit_in_menu(&item.row).is_some(),
                 },
             )
         }))
@@ -149,8 +160,16 @@ fn rows_of(
     .clone()
 }
 
+/// As in the Session plan, the add button moves Edit group into the row menu.
+fn edit_in_menu(row: &ComingRow) -> Option<&str> {
+    match row {
+        ComingRow::Group(row, _) if row.joins_fight => Some(&row.path),
+        _ => None,
+    }
+}
+
 /// Whether a row's name is a link: a fight's and the fight that may continue (Lookup, while the
-/// campaign has its encounter), and a group's (its editor). A line that names several files has
+/// campaign has its encounter), and a group's (Lookup). A line that names several files has
 /// plain words.
 fn linked(row: &ComingRow) -> bool {
     match row {
@@ -181,7 +200,7 @@ enum Act {
     Join(Arc<crate::encounter_run::RunGroup>),
     /// The name link of an encounter, by its id.
     Read(uuid::Uuid),
-    /// The name link of a group, by its file.
+    /// Edit a group by its file.
     Group(String),
     Session,
 }
@@ -310,7 +329,7 @@ fn open_plan(root: &mut SplatRoot) {
 struct Line {
     second: AnyElement,
     act: Act,
-    /// The name link's act (`Act::Read` or `Act::Group`).
+    /// The name link's act (`Act::Read`).
     link: Option<Act>,
     /// The whole second line, in hover, when it can be cut (a list of files).
     hover: Option<String>,
@@ -366,7 +385,7 @@ fn line(row: &ComingRow) -> Line {
             } else {
                 Act::Group(row.path.clone())
             },
-            link: Some(Act::Group(row.path.clone())),
+            link: Some(Act::Read(group.id)),
             hover: None,
         },
         ComingRow::Many(row) => {
@@ -400,10 +419,9 @@ fn line(row: &ComingRow) -> Line {
 /// and the act at its end, the plan row's second line under it.
 fn row(
     (coming, blocked): (&Coming, Option<&str>),
-    (key, actions): (&TabKey, gpui::Pixels),
+    (key, below): (&TabKey, bool),
     at: usize,
     controls: &RowControls,
-    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> RowContent {
     let c = colors();
@@ -454,18 +472,6 @@ fn row(
         Some(link) => link,
         None => kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element(),
     };
-    let icon = match (&act, held) {
-        (_, Some(_)) => icons::READ_ONLY,
-        (Act::Join(_), _) => icons::ADD,
-        (Act::Group(_), _) => icons::EDIT,
-        (Act::Session, _) => icons::SESSIONS,
-        _ => icons::RUN,
-    };
-    let mut measure = kit::Button::quiet("measure", word).density(Density::Read);
-    if held.is_some() {
-        measure = measure.icon(icon);
-    }
-    let narrow = measure.width(window) > actions;
     let content = kit::v_flex()
         .w_full()
         .min_w_0()
@@ -474,14 +480,27 @@ fn row(
         .into_any_element();
     let accessible = match &item.row {
         ComingRow::Many(row) => format!("{name}: {}", row.words()),
-        ComingRow::Group(..) => format!("Edit group: {name}"),
+        ComingRow::Group(..) => format!("Read group: {name}"),
         ComingRow::Continue(_) if matches!(open, Act::Read(_)) => {
             format!("Read last fight: {name}")
         }
         ComingRow::Continue(_) => format!("Open Session: {name}"),
         ComingRow::Fight(_) => format!("Read encounter: {name}"),
     };
-    let hint = held.map_or_else(|| word.to_owned(), |reason| format!("{word} · {reason}"));
+    let hint = held.map(|reason| format!("{word} · {reason}"));
+    let menu = edit_in_menu(&item.row).map(|path| {
+        let key = key.clone();
+        let edit = Act::Group(path.to_owned());
+        tile::RowMenu {
+            shortcut_width: None,
+            choices: vec![tile::MenuChoice {
+                label: "Edit group".into(),
+                blocked: None,
+                rule_before: false,
+                act: Rc::new(move |root, _, _| run_act(root, &key, &edit, None)),
+            }],
+        }
+    });
     let row_key = key.clone();
     let key = key.clone();
     let held = held.map(str::to_owned);
@@ -494,9 +513,14 @@ fn row(
             cx.notify();
         }),
         button: Some(tile::RowButton {
-            label: if narrow { "" } else { word }.into(),
-            icon: (narrow || held.is_some()).then_some(icon),
-            hint: Some(hint),
+            place: if below {
+                tile::Placement::Below(None)
+            } else {
+                tile::Placement::Beside
+            },
+            label: word.into(),
+            icon: held.as_ref().map(|_| icons::READ_ONLY),
+            hint,
             name: format!("{word} for {name}"),
             act: Rc::new(move |root, _, cx| {
                 run_act(root, &key, &act, held.as_deref());
@@ -504,7 +528,7 @@ fn row(
             }),
         }),
         asides: Vec::new(),
-        menu: None,
+        menu,
     }
 }
 

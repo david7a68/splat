@@ -1,3 +1,4 @@
+use crate::design::CreateReasons as _;
 use crate::{
     content_workspace::CampaignDocument,
     design::{self, memo::Revised},
@@ -146,7 +147,6 @@ type DetailEdits = (Option<String>, Option<String>);
 
 struct CopyOffer {
     source: Uuid,
-    name: String,
     path: String,
     folder: PathBuf,
 }
@@ -160,6 +160,8 @@ pub struct Campaigns {
     /// A failed switch belongs to the selector until settings are reloaded or saved.
     switch_error: Option<String>,
     manifest_errors: std::collections::BTreeMap<Uuid, String>,
+    /// Published by the Packages page for actions that would replace its draft's baseline.
+    selection_draft: Option<Uuid>,
     held_manifests: std::cell::RefCell<std::collections::BTreeMap<Uuid, (String, String)>>,
     writable: bool,
     editing: Option<Uuid>,
@@ -263,6 +265,7 @@ impl Campaigns {
             switch_error: None,
             manifest_errors: Default::default(),
             held_manifests: Default::default(),
+            selection_draft: Default::default(),
             writable,
             editing: None,
             held_details: Default::default(),
@@ -292,7 +295,7 @@ impl Campaigns {
         if !self.writable {
             return;
         }
-        const ADD: &str = "campaign-add";
+        use splat_content::recovery::key::CAMPAIGN_ADD as ADD;
         const IMPORT: &str = "campaign-import";
         // A pending Add can return after a failed reload while another form owns the fields.
         let adding = self.editing.is_none() && self.remote.is_none();
@@ -469,9 +472,9 @@ impl Campaigns {
     }
 
     pub fn can_register_copy(&self) -> bool {
-        self.copy_offer.as_ref().is_some_and(|offer| {
-            self.editing.is_none() && self.name == offer.name && self.path == offer.path
-        })
+        self.copy_offer
+            .as_ref()
+            .is_some_and(|offer| self.editing.is_none() && self.path == offer.path)
     }
 
     pub(crate) fn pause_import(&mut self) {
@@ -543,12 +546,11 @@ impl Campaigns {
                 if adding {
                     self.copy_offer = Some(CopyOffer {
                         source: campaign.id,
-                        name: self.name.clone(),
                         path: self.path.clone(),
                         folder: campaign.path.clone(),
                     });
                 }
-                return Err("This campaign is registered at another folder. Move that folder or remove its registration first.".into());
+                return Err("This campaign was already added from another folder.".into());
             }
             *old = campaign.clone();
         } else {
@@ -596,7 +598,7 @@ impl Campaigns {
                 .iter()
                 .any(|known| known.id == found.id && known.path != found.path)
         {
-            return Err("This folder is not a copy of a registered campaign.".into());
+            return Err("This folder is not a copy of a campaign in Splat.".into());
         }
         let copy =
             crate::content_workspace::PackageCopy::write_owner(&path, &self.name, "campaign")?;
@@ -699,6 +701,21 @@ impl Campaigns {
             .find(|module| module.id == id)
     }
 
+    pub fn set_selection_draft(&mut self, owner: Option<Uuid>) {
+        self.selection_draft = owner;
+    }
+
+    pub fn selection_block(&self) -> Option<&'static str> {
+        self.selection_draft
+            .filter(|id| Some(*id) == self.active_id())
+            .map(|_| "Save or discard your changes in Campaign → Packages first.")
+    }
+
+    pub fn check_choice(&self) -> Result<(), String> {
+        self.selection_block()
+            .map_or(Ok(()), |reason| Err(reason.to_owned()))
+    }
+
     pub fn register_module(&mut self, module: crate::persistence::Module) -> Result<(), String> {
         if let Some(registered) = self
             .data
@@ -711,14 +728,57 @@ impl Campaigns {
                 registered.name, registered.id
             ));
         }
+        self.check_package(&module.path, Self::module_namespace(&module).as_deref())?;
+        let mut data = self.data.clone();
+        data.unregistered_modules
+            .retain(|known| known.id != module.id);
+        data.modules.push(module);
+        self.persist(data)
+    }
+
+    fn module_namespace(module: &crate::persistence::Module) -> Option<String> {
+        splat::content::read_directory(&module.path)
+            .ok()?
+            .0
+            .into_iter()
+            .find(|entry| entry.kind == "package")?
+            .fields
+            .get("splat_namespace")?
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    /// Check a proposed folder before even creating its parents. Resolve links in the
+    /// existing part of the path, then append only ordinary folder names.
+    pub fn check_package(
+        &self,
+        path: &std::path::Path,
+        namespace: Option<&str>,
+    ) -> Result<(), String> {
+        let mut folder = path;
+        let mut tail = Vec::new();
+        let mut resolved = loop {
+            match folder.canonicalize() {
+                Ok(existing) => break existing,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    let name = folder
+                        .file_name()
+                        .ok_or("Choose an existing parent folder.")?;
+                    tail.push(name);
+                    folder = folder.parent().ok_or("Choose an existing parent folder.")?;
+                }
+                Err(error) => return Err(splat_content::file_fault::on_read(folder)(error)),
+            }
+        };
+        resolved.extend(tail.into_iter().rev());
         if self
             .data
             .modules
             .iter()
-            .any(|m| module.path.starts_with(&m.path) || m.path.starts_with(&module.path))
+            .any(|m| resolved.starts_with(&m.path) || m.path.starts_with(&resolved))
             || self.data.campaigns.iter().any(|c| {
                 let path = c.path.canonicalize().unwrap_or_else(|_| c.path.clone());
-                module.path.starts_with(&path) || path.starts_with(&module.path)
+                resolved.starts_with(&path) || path.starts_with(&resolved)
             })
         {
             return Err(
@@ -726,33 +786,22 @@ impl Campaigns {
                     .into(),
             );
         }
-        let namespace_of = |module: &crate::persistence::Module| {
-            splat::content::read_directory(&module.path)
-                .ok()?
-                .0
-                .into_iter()
-                .find(|entry| entry.kind == "package")?
-                .fields
-                .get("splat_namespace")?
-                .as_str()
-                .map(str::to_owned)
-        };
-        if let Some(namespace) = namespace_of(&module)
+        if let Some(namespace) = namespace
             && self
                 .data
                 .modules
                 .iter()
-                .any(|known| namespace == namespace_of(known).unwrap_or_default())
+                .any(|known| namespace == Self::module_namespace(known).unwrap_or_default())
         {
             return Err(format!(
                 "The namespace {namespace} is already registered. Use a different namespace."
             ));
         }
-        let mut data = self.data.clone();
-        data.unregistered_modules
-            .retain(|known| known.id != module.id);
-        data.modules.push(module);
-        self.persist(data)
+        // A stale or unavailable settings file also makes registration impossible.
+        self.store
+            .as_ref()
+            .ok_or("Settings are unavailable.")?
+            .check_save(&self.data)
     }
 
     /// Restore a missing package, including one whose registered folder moved.
@@ -819,6 +868,9 @@ impl Campaigns {
                     }
                 }
                 if changed {
+                    if Some(campaign.id) == self.active_id() {
+                        self.check_choice()?;
+                    }
                     document.save()?;
                 }
             }
@@ -1350,12 +1402,12 @@ impl Campaigns {
         }
         if list {
             // Each removed campaign's own line. Its Undo can open the campaign again, so it
-            // waits for what blocks a switch.
-            let reason = locked
-                .and_then(Sentence::outside)
-                .unwrap_or(splat::sentence!(
+            // waits for what blocks a switch. Don't reserve a blank line for each result.
+            let reason = locked.map(|why| {
+                Sentence::outside(why).unwrap_or(splat::sentence!(
                     "Save or discard your changes to change campaigns."
-                ));
+                ))
+            });
             for shown in self.results.newest_first(&()) {
                 let FormKept::Removed(removal) = shown.value() else {
                     continue;
@@ -1364,17 +1416,18 @@ impl Campaigns {
                 let opened = removal
                     .opened_label
                     .as_ref()
-                    .map_or_else(String::new, |next| format!(" Opened “{next}”."));
+                    .map_or_else(String::new, |next| format!("\nOpened “{next}”."));
                 let reason = reason.clone();
                 messages.kept(shown.outcome(frame, |_| {
+                    let undo = UndoStep::of(Verb::Remove, name)
+                        .pressed_as(A::from(CampaignAct::UndoRemove));
                     Said::new(footer_words(&format!(
-                        "Removed “{name}” from Splat. Its folder stays.{opened}"
+                        "Removed “{name}”. Folder kept.{opened}"
                     )))
-                    .undo(
-                        UndoStep::of(Verb::Remove, name)
-                            .pressed_as(A::from(CampaignAct::UndoRemove))
-                            .locked_when(locked.is_some(), reason),
-                    )
+                    .undo(match reason {
+                        Some(reason) => undo.blocked(reason),
+                        None => undo,
+                    })
                     .into()
                 }));
             }
@@ -1389,7 +1442,7 @@ impl Campaigns {
                     .or(self.name.trim().is_empty().then_some("Type a name first."))
                     .and_then(Sentence::outside);
                 let choice = Choice::new(
-                    MessageChoice::Choice("Register as a new campaign"),
+                    MessageChoice::Choice("Add as a new campaign"),
                     A::from(CampaignAct::RegisterAsNew),
                 );
                 fault = fault.choice(match reason {
@@ -1506,6 +1559,9 @@ impl Campaigns {
             self.name.trim().is_empty() && self.existing.is_none(),
             self.path.trim().is_empty(),
         ) {
+            (true, true) if self.all().is_empty() && self.remote.is_none() => {
+                Some(FormReason::FirstCampaign)
+            }
             (true, true) => Some(FormReason::NameAndFolder),
             (true, false) => Some(FormReason::Name),
             (false, true) => Some(FormReason::Folder),
@@ -1519,6 +1575,7 @@ crate::create_reasons! {
     /// Why the campaign form cannot add or save yet: every reason it can show, so its kept line
     /// keeps room for the tallest.
     enum FormReason {
+        FirstCampaign => "Type a name to start a campaign, or browse to open one.",
         NameAndFolder => "Enter a campaign name and a folder first.",
         Name => "Enter a campaign name first.",
         Folder => "Choose a folder first.",
@@ -1555,7 +1612,7 @@ fn folder_preview(path: &str) -> Option<String> {
 fn make_folder(path: &str) -> Result<(), String> {
     let path = std::path::Path::new(path);
     if !path.is_absolute() {
-        return Err("Enter the folder’s whole path, or choose it with Browse….".into());
+        return Err(FormReason::Relative.words().into());
     }
     if path.exists() {
         return Ok(());
@@ -2308,7 +2365,7 @@ mod tests {
         campaigns.path = ".".into();
         assert_eq!(
             campaigns.save_form().err().as_deref(),
-            Some("Enter the folder’s whole path, or choose it with Browse…."),
+            Some("Enter the full folder path or choose a folder."),
             "an existing relative path is refused"
         );
         assert_eq!(campaigns.data.campaigns.len(), count);

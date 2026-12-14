@@ -17,7 +17,7 @@ use splat_content::content::{
     uses::{self, UseTarget},
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -221,7 +221,14 @@ impl Target {
                 })
     }
 
-    fn check_folder(&self, root: &Path, own_folder: bool) -> Result<(), String> {
+    fn check_folder(
+        &self,
+        root: &Path,
+        campaign: &Path,
+        links: &mut BTreeSet<String>,
+    ) -> Result<(), String> {
+        let own_folder = root == campaign;
+        let label = |path: &str| super::indexed_path(campaign, &root.join(path));
         let folder = content::read_folder(root)?;
         let other = |path: &str| !own_folder || path != self.path;
         if own_folder
@@ -248,7 +255,7 @@ impl Target {
                 ));
             }
             if self.world_link(entry) {
-                return Err(linked_by(&entry.path));
+                links.insert(label(&entry.path));
             }
         }
         // A bad field can be omitted from a readable note. Check the source
@@ -275,13 +282,13 @@ impl Target {
                 return Err(format!("{path} may use this note. Check that file first."));
             }
         }
-        if let Some(path) = self
+        for path in self
             .targets
             .iter()
             .flat_map(|target| folder.users(target))
-            .find(|path| other(path))
+            .filter(|path| other(path))
         {
-            return Err(linked_by(path));
+            links.insert(label(path));
         }
         Ok(())
     }
@@ -346,22 +353,55 @@ impl Target {
         self,
         campaign: &Campaign,
         fresh: Option<&ContentIndex>,
-    ) -> Result<Checked, String> {
+    ) -> Result<Checked, Refusal> {
         let root = &campaign.path;
         let folder = crate::session_notes::folder(campaign)
             .unwrap_or_else(|_| root.join(crate::session_notes::DEFAULT_FOLDER));
         let sessions = (!folder.starts_with(root)).then(|| folder.clone());
         let seen = seen(root, sessions.as_deref(), fresh)?;
-        self.check_folder(root, true)?;
+        let mut links = BTreeSet::new();
+        self.check_folder(root, root, &mut links)?;
         if let Some(folder) = &sessions {
-            self.check_folder(folder, false)?;
+            self.check_folder(folder, root, &mut links)?;
         }
-        self.check_place(&folder, None)?;
+        if self.check_place(&folder, None).is_err() {
+            links.insert(super::indexed_path(
+                root,
+                &folder.join(super::timeline::FILE),
+            ));
+        }
+        if let Some(first) = links.first() {
+            if links.len() == 1 {
+                return Err(linked_by(first).into());
+            }
+            return Err(Refusal {
+                reason: format!(
+                    "{} files link to {}. Remove those links first, starting with {first}.",
+                    links.len(),
+                    self.path
+                ),
+                links: Some(links.into_iter().collect::<Vec<_>>().join("\n").into()),
+            });
+        }
         Ok(Checked {
             target: self,
             sessions,
             seen,
         })
+    }
+}
+
+pub(super) struct Refusal {
+    pub reason: String,
+    pub links: Option<Arc<str>>,
+}
+
+impl From<String> for Refusal {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            links: None,
+        }
     }
 }
 
@@ -467,6 +507,7 @@ impl Creations {
         {
             messages.kept(shown.outcome(frame, |creation| {
                 let done = Done::named(Verb::Create, &creation.made.name)
+                    .more(crate::sentence!("Saved in {}.", creation.made.relative))
                     .undo(FooterAct::UndoCreation(owner.note));
                 if self.checking.is_some() {
                     done.undo_blocked(crate::sentence!("Checking notes for links."))
@@ -519,7 +560,7 @@ impl Creations {
             ticket,
             answer: ctx.background(move || {
                 super::made_unchanged(&campaign.path, &made)?;
-                target.check(&campaign, None)
+                target.check(&campaign, None).map_err(|error| error.reason)
             }),
         });
     }

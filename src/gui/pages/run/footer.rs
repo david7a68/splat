@@ -2,7 +2,7 @@
 //! the fight's Pause fight, End fight…, Sync party and save state; the end
 //! step's outcome field; the close dialog; and the message footer under each body.
 use super::on_run;
-use crate::encounter_run::{Command, NO_OUTCOME, PartySync, Run};
+use crate::encounter_run::{Command, PartySync, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{AnyElement, ClickEvent, Context, ParentElement, Styled, Window, div, prelude::*};
 use splat_party::combat_sync::SyncState;
@@ -52,18 +52,18 @@ pub(super) fn request_close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     cx.notify();
 }
 
-pub(super) fn options(
-    run: &Run,
-    trigger: kit::Button,
-    cx: &mut Context<SplatRoot>,
-) -> kit::MenuButton {
-    kit::MenuButton::new("run-options-menu", trigger)
-        .item(
-            // The dialog explains a conflict and offers Review. Its commit still
-            // waits until the pending changes are safe.
-            kit::MenuItem::new(close_word(run)).on_click(close_action(cx)),
-        )
-        .item(kit::MenuItem::new("End fight…").on_click(on_run(cx, |run| {
+/// Pause always opens the decision if sync needs attention, with a route to Review.
+pub(super) fn pause(cx: &mut Context<SplatRoot>) -> kit::Button {
+    kit::Button::quiet("run-pause", "Pause fight")
+        .line_start()
+        .density(Density::Read)
+        .on_click(close_action(cx))
+}
+
+pub(super) fn end_fight(cx: &mut Context<SplatRoot>) -> kit::Button {
+    kit::Button::quiet("run-end", "End fight…")
+        .density(Density::Read)
+        .on_click(on_run(cx, |run| {
             if run.outcome.is_empty()
                 && let Some(outcome) = run.outcome_before_continue()
             {
@@ -71,7 +71,7 @@ pub(super) fn options(
             }
             run.ending = true;
             run.focus_outcome = true;
-        })))
+        }))
 }
 
 /// `Sync party` or `Stop sync`, while the run has linked characters (`party_sync_action`).
@@ -119,11 +119,7 @@ fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyEleme
             && run.ending
             && run.state.phase == crate::encounter_run::Phase::Running
         {
-            let outcome = match run.outcome.trim() {
-                "" => NO_OUTCOME,
-                text => text,
-            }
-            .to_owned();
+            let outcome = run.outcome.trim().to_owned();
             run.ending = false;
             run.run_command(Command::End(outcome));
         }
@@ -164,7 +160,7 @@ fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyEleme
             cx.notify();
         }))
         .action(
-            kit::Button::secondary("run-keep-playing", "Keep running").on_click(on_run(cx, keep)),
+            kit::Button::secondary("run-keep-playing", "Back to fight").on_click(on_run(cx, keep)),
         )
         .action(
             kit::Button::primary("run-end-confirm", "End fight").on_click(
@@ -261,7 +257,7 @@ pub(super) fn close_dialog(
         words.push(run.close_note());
     } else {
         words.push(format!(
-            "Changes for {} were not sent to D&D Beyond. The saved run keeps HP, death saves and conditions for the next sync.",
+            "Changes for {} were not sent to D&D Beyond. The saved fight keeps HP, death saves and conditions for the next sync.",
             stranded.join(", ")
         ));
     }
@@ -288,15 +284,14 @@ pub(super) fn close_dialog(
     if signed_out {
         any_recovery = true;
         recovery = recovery.child(
-            kit::Button::secondary("run-close-connect", "Open Settings").on_click(kit::clicked(
-                cx,
-                move |root| {
+            kit::Button::secondary("run-close-connect", "Connect D&D Beyond").on_click(
+                kit::clicked(cx, move |root| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         run.wants_sign_in = true;
                     }
                     keep(root);
-                },
-            )),
+                }),
+            ),
         );
     }
     if conflict.is_some() {
@@ -348,7 +343,7 @@ pub(super) fn close_dialog(
         );
     }
     dialog = dialog.action(
-        kit::Button::secondary("run-close-keep", "Keep running").on_click(kit::clicked(
+        kit::Button::secondary("run-close-keep", "Back to fight").on_click(kit::clicked(
             cx,
             move |root| {
                 keep(root);
@@ -361,11 +356,11 @@ pub(super) fn close_dialog(
     if cannot_save {
         let keep_open = loss.is_some() || loses_draft;
         let label = if keep_open {
-            "Save as a new run"
+            "Save as a new file"
         } else if pausing {
-            "Save as a new run and pause"
+            "Save as a new file and pause"
         } else {
-            "Save as a new run and close"
+            "Save as a new file and close"
         };
         dialog = dialog.action(
             kit::Button::primary("run-close-save-new", label)

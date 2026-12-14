@@ -27,6 +27,36 @@ pub(crate) struct Recovery {
 struct Write {
     baseline: Option<Vec<u8>>,
     error: Option<String>,
+    receipt: Receipt,
+}
+
+/// What the last successful write covered. A new edit can belong to a different
+/// form even when the number of drafts stays the same.
+#[derive(Clone, Copy)]
+enum Receipt {
+    Empty,
+    One(Option<SettingsForm>),
+    Several,
+}
+
+impl Receipt {
+    fn for_drafts(drafts: &Drafts) -> Self {
+        match drafts.len() {
+            0 => Self::Empty,
+            1 => Self::One(drafts.keys("").first().and_then(|key| {
+                SettingsForm::ALL
+                    .into_iter()
+                    .find(|form| CloseWork::Settings(*form).owns(key))
+            })),
+            _ => Self::Several,
+        }
+    }
+}
+
+struct PendingWrite {
+    result: Receiver<Write>,
+    /// The last write was still running at the next one-second poll.
+    slow: bool,
 }
 
 pub(crate) const NOT_SAVED: &str = "Draft not saved";
@@ -56,7 +86,8 @@ pub(crate) struct File {
     path: PathBuf,
     before: Option<Vec<u8>>,
     pub drafts: Drafts,
-    writing: Option<Receiver<Write>>,
+    writing: Option<PendingWrite>,
+    receipt: Receipt,
     error: Option<Problem>,
 }
 
@@ -68,11 +99,13 @@ impl File {
             before: None,
             drafts: Drafts::new(campaign),
             writing: None,
+            receipt: Receipt::Empty,
             error: None,
         };
         match fs::read(&file.path) {
             Ok(bytes) => match serde_json::from_slice::<Drafts>(&bytes) {
                 Ok(drafts) if drafts.campaign() == campaign => {
+                    file.receipt = Receipt::for_drafts(&drafts);
                     file.drafts = drafts;
                     file.before = Some(bytes);
                 }
@@ -98,6 +131,8 @@ impl File {
         self.error = result.error.map(Problem::Write);
         if self.error.is_some() {
             self.drafts.retry();
+        } else {
+            self.receipt = result.receipt;
         }
         self.writing = None;
         self.check_entries();
@@ -112,10 +147,11 @@ impl File {
         }
     }
 
-    /// A timer write runs off the UI thread. The next snapshot, campaign switch
+    /// A timer write runs off the UI thread. A checkpoint, campaign switch
     /// or close waits for that one result before using its file baseline.
     pub fn finish_write(&mut self, wait: bool) {
-        let Some(rx) = &self.writing else { return };
+        let Some(pending) = &self.writing else { return };
+        let rx = &pending.result;
         let result = match rx.try_recv() {
             Err(TryRecvError::Empty) if !wait => return,
             Ok(result) => Some(result),
@@ -134,15 +170,21 @@ impl File {
     }
 
     pub fn save(&mut self, background: Option<&StateContext>) {
-        self.finish_write(true);
+        self.finish_write(background.is_none());
         self.drafts.finish();
         self.check_entries();
+        if let Some(pending) = &mut self.writing {
+            // Keep collecting the latest edits without blocking the UI on a slow disk.
+            pending.slow = true;
+            return;
+        }
         if !self.drafts.changed() {
             return;
         }
         if self.before.is_none() && self.drafts.is_empty() {
             // The editor saved its file after the first local write failed.
             self.drafts.saved();
+            self.receipt = Receipt::Empty;
             self.error = None;
             return;
         }
@@ -157,10 +199,12 @@ impl File {
             }
         };
         let path = self.path.clone();
+        let receipt = Receipt::for_drafts(&self.drafts);
         let before = self.before.take();
         let write = move || {
             let result = file_batch::write(&path, before.as_deref(), &bytes);
             Write {
+                receipt,
                 baseline: match result {
                     Written::Done(_) | Written::Unsynced(..) => Some(bytes),
                     _ => before,
@@ -170,7 +214,10 @@ impl File {
         };
         self.drafts.saved();
         if let Some(ctx) = background {
-            self.writing = Some(ctx.background(write));
+            self.writing = Some(PendingWrite {
+                result: ctx.background(write),
+                slow: false,
+            });
         } else {
             self.accept(write());
         }
@@ -282,6 +329,28 @@ impl Recovery {
         self.global.iter().chain(&self.campaign)
     }
 
+    fn receipt(&self) -> Receipt {
+        self.files()
+            .fold(Receipt::Empty, |prior, file| match (prior, file.receipt) {
+                (Receipt::Empty, current) => current,
+                (_, Receipt::Empty) => prior,
+                _ => Receipt::Several,
+            })
+    }
+
+    fn slow_write(&self) -> bool {
+        self.files()
+            .any(|file| file.writing.as_ref().is_some_and(|pending| pending.slow))
+    }
+
+    /// Only combine a draft link with its own local save receipt.
+    pub fn sole_saved_form(&self) -> Option<SettingsForm> {
+        match self.receipt() {
+            Receipt::One(form) if self.error().is_none() && !self.slow_write() => form,
+            _ => None,
+        }
+    }
+
     pub fn status(&self) -> Option<Status<'static>> {
         let c = colors();
         if self.error().is_some() {
@@ -294,24 +363,22 @@ impl Recovery {
                 },
                 color: c.document.invalid,
             })
-        } else if self.files().any(|file| file.writing.is_some()) {
+        } else if self.slow_write() {
             Some(Status {
                 icon: icons::BUSY,
                 word: "Saving draft",
                 color: c.muted,
             })
-        } else if self.files().any(|file| !file.drafts.is_empty()) {
+        } else {
             Some(Status {
                 icon: icons::DRAFT,
-                word: if self.files().map(|file| file.drafts.len()).sum::<usize>() > 1 {
-                    "Drafts saved locally"
-                } else {
-                    "Draft saved locally"
+                word: match self.receipt() {
+                    Receipt::Empty => return None,
+                    Receipt::Several => "Drafts saved locally",
+                    Receipt::One(_) => "Draft saved locally",
                 },
                 color: c.muted,
             })
-        } else {
-            None
         }
     }
 }
@@ -331,13 +398,12 @@ impl CloseWork {
     /// A failed direct write, a running operation or unconfirmed sync still needs a decision.
     fn owns(self, key: &str) -> bool {
         match self {
+            Self::AddCampaign => key == key::CAMPAIGN_ADD,
             Self::Library => key.starts_with(key::LIBRARY_SOURCE),
             Self::Settings(form) => match form {
                 SettingsForm::CampaignDetails => key.starts_with(key::CAMPAIGN_DETAILS),
                 SettingsForm::Recording => key == key::RECORDING,
-                SettingsForm::Packages => {
-                    matches!(key, key::PACKAGE_CHOICES | key::PACKAGE_REPAIRS)
-                }
+                SettingsForm::Packages => key == key::PACKAGE_CHOICES,
                 SettingsForm::RunSettings | SettingsForm::CombatFolder(_) => {
                     key == key::RUN_SETTINGS
                 }
@@ -352,6 +418,7 @@ impl CloseWork {
             Self::Lookup(_) => key == key::LOOKUP_READER,
             Self::Character => key == key::PARTY_CHARACTER,
             Self::Page(Page::World) => key == key::WORLD_REPAIRS,
+            Self::Page(Page::Campaign) => key == key::PACKAGE_REPAIRS,
             Self::Page(Page::Encounters) => key == key::ENCOUNTERS,
             _ => false,
         }
@@ -362,6 +429,12 @@ impl Splat {
     pub(crate) fn check_recovery(&self, items: &mut Vec<(String, CloseWork)>) {
         for file in self.recovery.files() {
             if let Some(error) = &file.error {
+                if file.drafts.changed() && file.drafts.is_open(key::CAMPAIGN_ADD) {
+                    items.push((
+                        "The new campaign name or folder is not saved.".to_owned(),
+                        CloseWork::AddCampaign,
+                    ));
+                }
                 if (file.drafts.changed() || file.writing.is_some())
                     && (file.drafts.open_keys().next().is_none()
                         || file
@@ -394,6 +467,43 @@ impl Splat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_progress_waits_for_a_slow_write_and_never_promises_the_first_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("ui.json"));
+        let mut recovery = Recovery::default();
+        recovery.open(&store, None);
+        let ctx = StateContext::new();
+        let file = recovery.global.as_mut().unwrap();
+        file.drafts.keep(key::RECORDING, Some("my prompt"));
+        file.save(Some(&ctx));
+        assert!(recovery.status().is_none());
+        recovery.finish_writes(true);
+        assert_eq!(recovery.sole_saved_form(), Some(SettingsForm::Recording));
+        let file = recovery.global.as_mut().unwrap();
+        file.drafts.keep(key::RECORDING, Some("new prompt"));
+        file.save(Some(&ctx));
+        assert_eq!(recovery.status().unwrap().word, "Draft saved locally");
+        // Hold a result over the next poll while a third edit arrives.
+        let file = recovery.global.as_mut().unwrap();
+        let pending = file.writing.as_mut().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let result = std::mem::replace(&mut pending.result, receive)
+            .recv()
+            .unwrap();
+        file.drafts.keep(key::RECORDING, Some("third prompt"));
+        file.save(Some(&ctx));
+        assert_eq!(recovery.status().unwrap().word, "Saving draft");
+        assert_eq!(recovery.sole_saved_form(), None);
+        send.send(result).unwrap();
+        recovery.global.as_mut().unwrap().save(None);
+        let mut reopened = File::read(&store, None).unwrap();
+        assert_eq!(
+            reopened.drafts.restore::<String>(key::RECORDING).as_deref(),
+            Some("third prompt")
+        );
+    }
 
     #[test]
     fn character_recovery_only_clears_its_own_close_warning() {

@@ -15,10 +15,8 @@ pub struct Settings {
     cookie_input: String,
     focus_cookie: bool,
     request: Request,
-    /// `error` is a failed Connect's cause (round 27 FA1): it sits in the reason slot beside
-    /// Connect. Every other error (a failed removal, restore or worker) keeps its message in the
-    /// Settings footer, with its recovery. Set with `error`, from the request that failed.
-    connect_failed: bool,
+    /// The action behind the current failure owns its recovery.
+    failed_request: Request,
     sign_in_again: bool,
     session: Option<Session>,
     worker: Option<Worker>,
@@ -64,6 +62,7 @@ pub enum Account {
     Saving,
     Disconnecting,
     RemovalWarning,
+    RemovalFailed,
     Connected,
     NotConnected,
     Failed,
@@ -71,9 +70,6 @@ pub enum Account {
     /// Still connected, because the token has not expired, but renewing it failed.
     RefreshFailing,
 }
-
-/// The rail's word for `Not connected` (`Settings::rail_status`).
-pub const RAIL_NOT_CONNECTED: &str = "D&D Beyond off";
 
 const SESSION_ENDED: &str = "Your sign-in ended. Select Connect to sign in again.";
 
@@ -89,7 +85,7 @@ impl Default for Settings {
             cookie_input: String::new(),
             focus_cookie: false,
             request: Request::Idle,
-            connect_failed: false,
+            failed_request: Request::Idle,
             sign_in_again: false,
             session: None,
             worker: None,
@@ -130,7 +126,7 @@ impl Settings {
         };
         self.request = Request::Idle;
         self.session = None;
-        self.connect_failed = false;
+        self.failed_request = Request::Idle;
         self.saved_session = false;
         self.error = None;
         self.warning = None;
@@ -149,6 +145,11 @@ impl Settings {
                 }
             }
             Account::Disconnecting => self.request = Request::Forget,
+            Account::RemovalFailed => {
+                self.saved_session = true;
+                self.failed_request = Request::Forget;
+                self.error = Some("Unlock your password manager and try again.".into());
+            }
             Account::RemovalWarning => {
                 self.session = session();
                 self.saved_session = true;
@@ -161,7 +162,9 @@ impl Settings {
             Account::NotConnected => self.session = None,
             Account::Failed => {
                 self.session = None;
-                self.connect_failed = true;
+                self.failed_request = Request::Connect {
+                    remember: self.remember,
+                };
                 self.error = Some("Could not reach D&D Beyond. Check your connection.".into());
             }
             Account::KeyringWarning => {
@@ -195,6 +198,8 @@ impl Settings {
             Account::KeyringWarning
         } else if self.session.is_some() {
             Account::Connected
+        } else if self.failed_request == Request::Forget && self.error.is_some() {
+            Account::RemovalFailed
         } else if self.error.is_some() {
             Account::Failed
         } else {
@@ -244,7 +249,7 @@ impl Settings {
         }
         self.generation += 1;
         self.error = None;
-        self.connect_failed = false;
+        self.failed_request = Request::Idle;
         let worker = self.worker.get_or_insert_with(|| Worker::new(ctx.waker()));
         if let Err(error) = worker.send(self.generation, action) {
             self.error = Some(error);
@@ -313,7 +318,7 @@ impl Settings {
                         Err(error) => {
                             self.clear_live_session();
                             self.error = Some(error);
-                            self.connect_failed = matches!(request, Request::Connect { .. });
+                            self.failed_request = request;
                             // A failed removal says to select Disconnect again.
                             self.saved_session |=
                                 matches!(request, Request::Restore | Request::Forget);
@@ -323,7 +328,7 @@ impl Settings {
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.request = Request::Idle;
-                    self.connect_failed = false;
+                    self.failed_request = Request::Idle;
                     self.error = Some("The sign-in worker stopped. Restart Splat.".into());
                     break;
                 }
@@ -339,7 +344,7 @@ impl Settings {
                 self.refresh_failures = 0;
                 self.retry_at = None;
                 self.refresh_error = None;
-                self.connect_failed = false;
+                self.failed_request = Request::Idle;
                 self.error = Some(SESSION_ENDED.into());
             } else if session.needs_refresh() && self.retry_at.is_none_or(|at| Instant::now() >= at)
             {
@@ -361,16 +366,12 @@ impl Settings {
         Self::status_of((self.account(), self.signed_out()))
     }
 
-    /// The rail's account line: the same states, in the rail's shorter words. Not connected is
-    /// the ordinary state of a DM who uses no D&D Beyond, so the rail says it as a fact, not a
-    /// fault: `D&D Beyond off`.
+    /// Use the account's words in the rail. Shorten only the longer warnings.
     pub fn rail_status(&self) -> Status<'static> {
         let mut status = self.connection_status();
         match self.account() {
             Account::Failed if self.signed_out() => status.word = "Signed out",
-            Account::NotConnected => status.word = RAIL_NOT_CONNECTED,
-            Account::Connected => status.word = "D&D Beyond on",
-            Account::RemovalWarning => status.word = "Check sign-in",
+            Account::RemovalWarning | Account::RemovalFailed => status.word = "Check sign-in",
             _ => {}
         }
         status
@@ -388,6 +389,11 @@ impl Settings {
                 c.connection.offline,
             ),
             // The words name the failure, as the error icon and colour do (round 24 FA6).
+            Account::RemovalFailed => (
+                icons::ERROR,
+                "Could not remove saved sign-in",
+                c.result.error,
+            ),
             Account::Failed => (icons::ERROR, "Connect failed", c.result.error),
             Account::Busy => (icons::BUSY, "Connecting…", c.connection.busy),
             Account::Restoring => (icons::BUSY, "Signing in…", c.connection.busy),
@@ -405,18 +411,19 @@ impl Settings {
         Status { icon, word, color }
     }
 
-    /// The account's errors that are not a failed Connect (a failed removal, restore or worker),
+    /// The account’s other errors (a failed restore or worker),
     /// in the Settings footer, so their recovery stays in view whatever the cookie field holds.
-    /// A failed Connect's cause sits beside Connect instead (round 27 FA1); an ended session is
+    /// A failed Connect or Disconnect shows its cause beside its retry. An ended session is
     /// the account's state, said in the account column. Each lives until the next request.
     /// The message is typed data, so the pane's body can change the account while the footer
     /// waits for it (`Messages::pane`).
     pub fn footer_messages<A: 'static>(&self, messages: &mut design::outcome::Messages<'_, A>) {
-        if let Some(error) = self
-            .error
-            .as_deref()
-            .filter(|error| !self.connect_failed && *error != SESSION_ENDED)
-        {
+        if let Some(error) = self.error.as_deref().filter(|error| {
+            !matches!(
+                self.failed_request,
+                Request::Connect { .. } | Request::Forget
+            ) && *error != SESSION_ENDED
+        }) {
             messages.outcome(design::outcome::FaultMessage::new(
                 &crate::campaigns::NotDone::words(error),
             ));
@@ -465,18 +472,19 @@ mod tests {
             .unwrap();
         settings.poll(&ctx);
         assert!(settings.saved_session, "the message says to select it");
-        // Round 27 review: with the cookie field empty (a Disconnect clears it), the removal's
-        // error stays in the footer, with Disconnect to try again. Only a failed Connect's cause
-        // moves to the slot beside Connect.
+        assert_eq!(settings.account(), Account::RemovalFailed);
+        assert_eq!(
+            settings.connection_status().word,
+            "Could not remove saved sign-in"
+        );
+        assert!(!settings.sign_in_open());
         assert!(settings.cookie_input.is_empty());
         let mut messages = design::outcome::Messages::<design::outcome::NoPress>::new();
         settings.footer_messages(&mut messages);
-        assert!(
-            messages
-                .into_plain()
-                .iter()
-                .any(|line| line.words == "The saved cookie could not be removed."),
-            "the removal's error is in the footer"
+        assert!(messages.into_plain().is_empty());
+        assert_eq!(
+            settings.removal_failure(),
+            Some("The saved cookie could not be removed.")
         );
         assert!(settings.can_forget() && settings.connect_failure().is_none());
         // A failed Connect's cause is beside Connect, not in the footer.
@@ -512,8 +520,9 @@ mod tests {
             .unwrap();
         settings.poll(&ctx);
         assert!(settings.saved_session && settings.connect_failure().is_none());
-        settings.disconnect(&ctx);
-        let (id, _) = commands.recv().unwrap();
+        settings.retry_removal(&ctx);
+        let (id, action) = commands.recv().unwrap();
+        assert!(matches!(action, Action::Forget));
         results
             .send(Reply {
                 id,

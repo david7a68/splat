@@ -555,6 +555,24 @@ impl RequestKey {
     }
 }
 
+/// The service named by a recording's Settings link. The draft can point elsewhere.
+#[derive(Clone)]
+pub struct KeyTarget(KeyService);
+
+impl std::fmt::Debug for KeyTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("KeyTarget").field(&self.0.slot).finish()
+    }
+}
+
+struct ServiceChoice {
+    slot: KeySlot,
+    preset: &'static str,
+    provider: Provider,
+    url: String,
+    model: String,
+}
+
 #[derive(Default)]
 pub struct ProcessingSettings {
     store: Store,
@@ -572,10 +590,14 @@ pub struct ProcessingSettings {
     /// A recording is live, so a new input cannot apply to it.
     pub recording_now: bool,
     pub focus_input: bool,
-    pub focus_key: Option<KeySlot>,
+    pub focus_key: Option<KeyTarget>,
+    /// Non-secret fields only, while switching between presets in this edit.
+    choices: Vec<ServiceChoice>,
     started: bool,
     save_error: Option<String>,
     probe: Option<Probe>,
+    #[cfg(any(test, feature = "test-support"))]
+    recorder_offline: bool,
     probing: Option<mpsc::Receiver<Probe>>,
     probed: Option<std::time::Instant>,
     codex_found: bool,
@@ -616,6 +638,10 @@ impl ProcessingSettings {
 
     /// Look again for recorders and inputs. A microphone can be plugged in at any time.
     pub fn look_again(&mut self) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.recorder_offline {
+            return;
+        }
         if self.probing.is_none() {
             self.probing = Some(recording::probe());
             self.probed = Some(std::time::Instant::now());
@@ -698,11 +724,26 @@ impl ProcessingSettings {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_no_recorder(&mut self) {
+        self.recorder_offline = true;
         self.probing = None;
         self.probe = Some(Probe {
             tool: None,
             inputs: Vec::new(),
         });
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_recorder_plugged_in(&mut self) {
+        self.recorder_offline = false;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_failed_key_save(&mut self, slot: KeySlot) {
+        let owner = self.draft.key_service(slot).expect("service with a key");
+        let prior = self.key(slot).find(&owner).and_then(KeyState::stamp);
+        let key = ProcessingKey::new(owner.clone(), "failed-key-fixture");
+        self.field(slot)
+            .put(owner, KeyState::Held(prior, key, "Locked.".into()));
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -754,21 +795,35 @@ impl ProcessingSettings {
     }
 
     /// Unlike a settings edit, a key never goes into a recovery file.
-    pub fn key_close_warning(&self) -> Option<&'static str> {
+    pub fn key_close_warning(&self) -> Option<String> {
         let fields = [&self.speech_key, &self.llm_key];
         if fields.iter().any(|field| field.writing()) {
-            Some("Closing now may interrupt saving or removing an API key.")
-        } else if fields.iter().any(|field| {
-            field.pasted()
-                || field
-                    .services
-                    .iter()
-                    .any(|entry| entry.state.held().is_some())
-        }) {
-            Some("An API key you entered has not been saved.")
-        } else {
-            None
+            return Some("Closing now may interrupt saving or removing an API key.".into());
         }
+        let mut keys = Vec::new();
+        for (slot, purpose) in [
+            (KeySlot::Speech, "Speech"),
+            (KeySlot::Llm, "Transcript and summary"),
+        ] {
+            let field = self.key(slot);
+            let mut add = |provider, address: &str| {
+                let name = key_service_name(provider, address);
+                let label = format!("{purpose} key ({name})");
+                if !keys.contains(&label) {
+                    keys.push(label);
+                }
+            };
+            if field.pasted() {
+                let (provider, address) = self.draft.service(slot);
+                add(provider, address);
+            }
+            for entry in &field.services {
+                if entry.state.held().is_some() {
+                    add(entry.service.provider, &entry.service.address);
+                }
+            }
+        }
+        (!keys.is_empty()).then(|| format!("{} will be lost on close.", keys.join(", ")))
     }
 
     /// The first setting the job needs and the key field to focus, if any.
@@ -969,6 +1024,7 @@ impl ProcessingSettings {
             }
         };
         self.discards.owner_changed(&view::RecordingForm);
+        self.choices.clear();
         let edits = self.edits();
         self.saved = file;
         self.file = FileState::InStep;
@@ -1223,10 +1279,12 @@ impl ProcessingSettings {
                 }
                 None => problem.replace(" in Settings", ""),
             };
-            messages.outcome(Notice::new(crate::sentence!(
-                "You cannot process yet. {}.",
-                problem.trim_end_matches('.')
-            )));
+            let reason = problem.trim_end_matches('.');
+            messages.outcome(Notice::new(if slot == Some(KeySlot::Speech) {
+                crate::sentence!("{} to transcribe audio.", reason)
+            } else {
+                crate::sentence!("{}.", reason)
+            }));
         }
         messages
     }
@@ -1673,6 +1731,7 @@ mod tests {
             Some(KeySlot::Speech)
         );
         assert_eq!(settings.problem(AudioPlan::TranscriptOnly), None);
+        assert!(footer(&settings).contains("to transcribe audio"));
         settings.choose_service(KeySlot::Llm, "Anthropic");
         settings.save_settings();
         assert_eq!(
@@ -1702,13 +1761,18 @@ mod tests {
         use KeySlot::{Llm, Speech};
         let mut settings = ProcessingSettings::default();
         assert!(footer(&settings).contains("Save an OpenAI key"));
+        settings.focus_key = settings.key_target(Speech);
         settings.choose_service(Speech, "Groq");
+        assert!(!settings.take_focus_key(Speech));
+        assert!(settings.key_mismatch(Speech).unwrap().contains("OpenAI"));
         let advice = footer(&settings);
         assert!(
             advice.contains("Save settings") && !advice.contains("OpenAI"),
             "{advice}"
         );
         settings.discard_settings();
+        assert!(settings.take_focus_key(Speech));
+        assert!(!settings.take_focus_key(Speech));
         assert!(footer(&settings).contains("Save an OpenAI key"));
         settings.choose_service(Llm, "Anthropic");
         settings.set_key_typing(Llm, "text");
@@ -1727,6 +1791,20 @@ mod tests {
             "ignore a replaced input"
         );
         assert_eq!(settings.key_view(Llm).typing, "text");
+        settings.choose_service(Speech, "Groq");
+        settings.set_setting(view::Setting::SpeechModel, "my Groq model");
+        settings.choose_service(Speech, OTHER_SERVICE);
+        assert_eq!(
+            settings.setting(view::Setting::SpeechUrl),
+            "https://speech.example"
+        );
+        assert_eq!(settings.setting(view::Setting::SpeechModel), "other model");
+        assert!(settings.key_view(Speech).typing.is_empty());
+        settings.choose_service(Speech, "Groq");
+        assert_eq!(
+            settings.setting(view::Setting::SpeechModel),
+            "my Groq model"
+        );
         settings.choose_service(Llm, "OpenAI");
         assert!(
             settings.key_view(Llm).typing.is_empty(),
@@ -1915,9 +1993,21 @@ mod tests {
             settings.settings_state().word(),
             crate::design::save_row::SaveWord::NotSaved
         );
+        settings.choose_service(Llm, "OpenAI");
+        let warning = settings.key_close_warning().unwrap();
+        assert!(warning.contains("Transcript and summary key (Anthropic)"));
+        assert!(!warning.contains("private-text"));
+        let failed = settings
+            .other_keys()
+            .pop()
+            .expect("the inactive Anthropic key");
+        assert!(failed.temporary);
         settings.vault.reject(None);
-        settings.retry_key(Llm);
+        settings.retry_other_key(&failed);
         finish(&mut settings, Llm);
+        assert!(settings.key_close_warning().is_none());
+        assert!(!settings.key_view(Llm).saved);
+        settings.choose_service(Llm, "Anthropic");
         assert!(settings.key_view(Llm).saved);
 
         // A replacement fails after confirmation. Forget only its temporary copy.

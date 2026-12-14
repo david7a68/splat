@@ -6,8 +6,8 @@ use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{self, Grid, ShownGrid};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
-    Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
+    prelude::*, px,
 };
 
 /// The preferred width of a grid preview, before fitting its titles and the available room.
@@ -46,9 +46,7 @@ pub(super) fn render(
         .into_any_element();
     }
     let names_width = shown.grids.iter().fold(px(0.), |width, (_, name)| {
-        width
-            + (kit::measure::width(window, Type::Small, name) + S * 2. + theme::FOCUS_WIDTH * 2.)
-                .max(theme::MIN_TARGET)
+        width + (kit::measure::width(window, Type::Small, name) + S * 2.).max(theme::MIN_TARGET)
     });
     let name = if shown.grids.len() > 1 && names_width <= grid_width / 3.0 {
         let mut dots = kit::h_flex().flex_none();
@@ -75,9 +73,17 @@ pub(super) fn render(
 
     let compact = grid_width < px(screen::MIN_GRID_WIDTH);
     let grid = shown.grid_key();
+    let revision = root.app.screen.revision();
     let show_scene = !shown.grid.tiles().iter().any(|tile| {
         super::selected_on(root, &shown.grid.id, tile)
             .is_some_and(|selected| matches!(selected.tab().kind(), screen::Kind::CurrentScene))
+    });
+    let show_scene = show_scene && super::super::sessions::planner::has_current_section(root);
+    let reader_exists = shown.grid.tiles().iter().any(|tile| {
+        tile.tabs()
+            .as_slice()
+            .iter()
+            .any(|tab| matches!(tab.kind(), screen::Kind::CurrentScene))
     });
     let actions = kit::h_flex()
         .gap(S)
@@ -89,20 +95,29 @@ pub(super) fn render(
         })
         .when(show_scene, |end| {
             end.child(
-                kit::Button::quiet("screen-show-scene", "Show section")
-                    .density(Density::Read)
-                    .hint("Show Current section in this grid")
-                    .on_click(cx.listener(move |root, _, window, cx| {
+                kit::Button::quiet(
+                    "screen-show-scene",
+                    if reader_exists {
+                        "Show current section"
+                    } else {
+                        "Add Current section tile"
+                    },
+                )
+                .density(Density::Read)
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    if root.app.screen.revision() == revision {
                         reveal_scene(root, &grid, window, cx);
-                        cx.notify();
-                    })),
+                    }
+                    cx.notify();
+                })),
             )
         })
-        .when(!root.app.screen.temporary(), |end| {
-            end.child(super::arrange::arrange_button(cx))
-        });
+        .child(super::arrange::arrange_button(
+            root.app.screen.temporary(),
+            cx,
+        ));
     band.child(div().flex_1().min_w_0().child(name))
-        .when(compact && shown.grids.len() == 1, |band| {
+        .when(compact && grid_width >= theme::MIN_TARGET * 20., |band| {
             band.child(kit::secondary_text("Alt+wheel pans"))
         })
         .child(actions)
@@ -117,7 +132,9 @@ fn reveal_scene(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if !super::tile::plays_on(root, window, cx, grid.grid()) {
+    if !super::tile::plays_on(root, window, cx, grid.grid())
+        || !super::super::sessions::planner::has_current_section(root)
+    {
         return;
     }
     let Some(screen::View::Grid(shown)) = super::view(root) else {
@@ -185,48 +202,34 @@ fn dot(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let focus = &root.pages.screen.dots[at];
     let (grid_id, grid_name) = shown.grids[at].clone();
     let name = format!("Show grid “{grid_name}”");
     let id = ElementId::Name(format!("screen-dot-{at}").into());
     let campaign = shown.campaign;
-    let button = div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(theme::RADIUS_CONTROL)
-        .border(theme::FOCUS_WIDTH)
-        .border_color(gpui::transparent_black())
-        .cursor_pointer()
-        .role(gpui::Role::Button)
-        .aria_label(name.clone())
-        .aria_selected(at == shown.at)
-        .px(S)
-        .when(at == shown.at, |item| item.bg(c.hover))
-        .hover(|style| style.bg(c.hover))
-        .child(kit::text(
-            Type::Small,
-            if at == shown.at { c.text } else { c.muted },
-            grid_name.clone(),
-        ))
-        .on_hover(kit::on_edit(cx, move |root, hovered: &bool| {
-            let state = &mut root.pages.screen;
-            if *hovered {
-                state.hovered_dot = Some(at);
-            } else if state.hovered_dot == Some(at) {
-                state.hovered_dot = None;
-            }
-        }))
-        .on_click(kit::clicked(cx, move |root| {
-            super::show_grid(root, campaign, &grid_id);
-        }));
-    let button = kit::focus::tab_stop(button, focus, kit::focus::Ring::Edge, window, cx);
+    let button = kit::tabs::segment(
+        id,
+        &grid_name.clone().into(),
+        at == shown.at,
+        (Type::Small, Type::Small),
+    )
+    .aria_label(name.clone())
+    .on_hover(kit::on_edit(cx, move |root, hovered: &bool| {
+        let state = &mut root.pages.screen;
+        if *hovered {
+            state.hovered_dot = Some(at);
+        } else if state.hovered_dot == Some(at) {
+            state.hovered_dot = None;
+        }
+    }))
+    .on_click(kit::clicked(cx, move |root| {
+        super::show_grid(root, campaign, &grid_id);
+    }));
+    let button = kit::focus::tab_stop(button, focus, kit::focus::Ring::Border, window, cx);
     let button = kit::target(
         div()
             .min_w(theme::MIN_TARGET)
-            .h(theme::MIN_TARGET)
+            .h(Density::Read.control())
             .flex_none()
             .child(button.h_full()),
         name,

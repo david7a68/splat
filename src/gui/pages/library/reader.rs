@@ -21,6 +21,12 @@ use std::sync::Arc;
 /// The width the reader's lines keep (`view::WIDE_READER`).
 const EDITOR_MAX_WIDTH: f32 = crate::library::EDITOR_MAX_WIDTH;
 
+/// Two columns of prose and their scroll bar. Comparisons and wide tables
+/// can use the full reader without changing the list or its splitter.
+pub(super) fn measure() -> gpui::Pixels {
+    READER_MEASURE * 2. + theme::XL + theme::SCROLL_BAR_WIDTH
+}
+
 pub(super) fn pane(
     root: &mut SplatRoot,
     index: &Option<Arc<ContentIndex>>,
@@ -39,7 +45,11 @@ pub(super) fn pane(
         for line in footer::render(&scope, lines, cx) {
             pane = pane.footer(line);
         }
-        return pane.into_any_element();
+        return div()
+            .size_full()
+            .max_w(measure())
+            .child(pane)
+            .into_any_element();
     }
     let subtitle = root.app.library.open_subtitle();
     let view = {
@@ -48,10 +58,24 @@ pub(super) fn pane(
             .reader_view(&app.campaigns, index.as_ref(), &subtitle)
     };
     let Some((mut view, mut lines)) = view else {
-        return empty_reader(root, cx);
+        return div()
+            .size_full()
+            .max_w(measure())
+            .child(empty_reader(root, cx))
+            .into_any_element();
     };
     if let Some(addition) = &root.pages.library.fight_addition {
         lines.extend(addition.line(root));
+    }
+    // The modal has its own copy result and actions. Leave the underlying
+    // result in the model so it comes back, with Undo, when the dialog closes.
+    if let Some((_, Some(path), _)) = root
+        .app
+        .copy_dialog
+        .as_ref()
+        .and_then(|dialog| dialog.completed())
+    {
+        lines.retain(|line| !root.app.library.copy_result(line, path));
     }
     let mut footer = footer::render(&footer::reader_scope(), lines, cx);
     if let Some(duplicate) = view.duplicate.take() {
@@ -281,7 +305,7 @@ impl FightAddition {
             .filter(|step| current(root, &self.owner) && step.value().owner() == self.step)?;
         let frame = PaneFrame::new();
         let line = shown.outcome(&frame, |_| {
-            Said::new(crate::sentence!("Added {} to the fight.", self.name))
+            Said::new(crate::sentence!("Added “{}” to the fight.", self.name))
                 .undo(
                     UndoStep::of(Verb::Add, self.name.clone())
                         .pressed_as(crate::library::LibraryPress::UndoFight),
@@ -305,7 +329,7 @@ pub(super) fn undo_fight(root: &mut SplatRoot, ticket: Option<crate::design::res
     }
 }
 
-/// Keep the actions still when the source label changes.
+/// Read and Source keep the same width for every entry.
 fn toolbar_mode(
     view: &ReaderView,
     owner: ToolbarOwner,
@@ -323,9 +347,7 @@ fn toolbar_mode(
             root.app.library.set_source(*at == 1);
         }
     }));
-    let reserved = mode
-        .width(window)
-        .max(kit::Segmented::new("library-mode", ["Read", "Source"], 0).width(window));
+    let reserved = mode.width(window);
     (mode, reserved)
 }
 
@@ -348,11 +370,8 @@ fn toolbar(
     let reserve = more.width(window) + S;
     let mut items = Vec::new();
     let pin = view.entry().and_then(|entry| {
-        crate::gui::pages::screen::placement::pin_button(root, entry.id, "library-pin", cx)
+        crate::gui::pages::screen::placement::pin_controls(root, entry.id, "library-pin", cx)
     });
-    if pin.is_some() {
-        room -= S + crate::gui::pages::screen::placement::pin_width(window);
-    }
     let fight = fight_command(root, view);
     let (mode, reserved) = toolbar_mode(view, owner.clone(), window, cx);
     let mut line = kit::h_flex()
@@ -367,7 +386,7 @@ fn toolbar(
             }
         }));
     // With Lookup beside a narrow list even the mode may need the menu.
-    let extras = !bar.actions.is_empty() || fight.is_some();
+    let extras = !bar.actions.is_empty() || fight.is_some() || pin.is_some();
     if room < reserved || (extras && room < reserved + reserve) {
         mode.in_menu(window, cx);
         for (source, label) in [(false, "Read"), (true, bar.source_label)] {
@@ -407,7 +426,15 @@ fn toolbar(
             items.push(command.menu_item(cx));
         }
     }
-    line = line.children(pin);
+    if let Some((button, item)) = pin {
+        let needed = S + crate::gui::pages::screen::placement::pin_width(window);
+        if needed + reserve <= room {
+            room -= needed;
+            line = line.child(button);
+        } else {
+            items.push(item);
+        }
+    }
     let mut used = px(0.);
     let buttons = bar
         .actions
@@ -536,27 +563,76 @@ fn file_line(view: &ReaderView, width: f32, window: &Window) -> AnyElement {
 }
 
 /// The save row: the draft's word, Discard and the reason at the left, Save at the right.
-fn save_row(view: &ReaderView, owns_key: bool, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn save_row(
+    view: &mut ReaderView,
+    owns_key: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let row = view.save_row.as_ref()?;
+    let repairing = row.problem.is_some();
+    let result = view.discarded.take().map(|line| {
+        let undo = line.undo.as_ref().expect("Discard has Undo");
+        let button = kit::Button::quiet("library-undo-discard", "Undo")
+            .name(undo.label.clone())
+            .density(Density::Read);
+        let result_words = line.words.clone();
+        let words = if repairing {
+            "Discarded".into()
+        } else {
+            line.words.clone()
+        };
+        let undo = kit::Undo::new(
+            &footer::reader_scope(),
+            line.ticket_order(),
+            button,
+            super::act(cx, move |root, _, cx| {
+                if let Some(press) = line.press_undo() {
+                    let app = &mut root.app;
+                    app.library
+                        .press_footer(press, &root.ctx, &mut app.campaigns);
+                    cx.notify();
+                }
+            }),
+        );
+        kit::h_flex()
+            .gap(S)
+            .min_w_0()
+            .child(
+                div()
+                    .id("library-discard-result")
+                    .min_w_0()
+                    .with_tooltip(result_words)
+                    .child(kit::secondary_text(words).truncate()),
+            )
+            .child(if repairing { undo.fixed_width() } else { undo })
+    });
     let (icon, word, color) = &row.word;
     let save = kit::Button::primary_when(row.primary, "library-save", "Save entry")
         .density(Density::Read)
-        .key_when("Ctrl+S", owns_key)
         .blocked(row.save_blocked.clone())
         .on_click(kit::clicked(cx, |root| {
             let app = &mut root.app;
             app.library.save(&app.campaigns);
         }));
+    // Leave the room for the correction while Save is blocked by a parse error.
+    let save = if repairing {
+        save
+    } else {
+        save.key_when("Ctrl+S", owns_key)
+    };
     Some(
         kit::h_flex()
             .gap(S)
             .min_h(Density::Scan.control())
             .max_w(px(EDITOR_MAX_WIDTH))
-            .child(kit::status(&kit::Status::new(
-                SharedString::from(icon.clone()),
-                word.clone(),
-                theme::color(*color),
-            )))
+            .when(result.is_none(), |line| {
+                line.child(kit::status(&kit::Status::new(
+                    SharedString::from(icon.clone()),
+                    word.clone(),
+                    theme::color(*color),
+                )))
+            })
+            .children(result)
             .when(row.discard, |line| {
                 line.child(
                     kit::Button::quiet("library-discard", "Discard").on_click(kit::clicked(
@@ -568,14 +644,19 @@ fn save_row(view: &ReaderView, owns_key: bool, cx: &mut Context<SplatRoot>) -> O
                 )
             })
             .children(row.problem.as_ref().map(|reason| {
-                div()
-                    .id("library-parse-error")
-                    .min_w_0()
-                    .flex_shrink_1()
-                    .with_tooltip(reason.clone())
-                    .child(kit::text(Type::Small, theme::color(*color), reason.clone()).truncate())
+                kit::target(
+                    div()
+                        .id("library-parse-error")
+                        .min_w_0()
+                        .flex_1()
+                        .with_tooltip(reason.clone())
+                        .child(
+                            kit::text(Type::Small, theme::color(*color), reason.clone()).truncate(),
+                        ),
+                    "Library correction",
+                )
             }))
-            .child(div().flex_1())
+            .when(!repairing, |line| line.child(div().flex_1()))
             .child(save)
             .into_any_element(),
     )
@@ -657,11 +738,16 @@ fn entry(
                 .into_any_element()
         })
         .child(file_line(&view, width, window));
-    if let Some(row) = save_row(&view, root.pages.save.on_page(), cx) {
+    if let Some(row) = save_row(&mut view, root.pages.save.on_page(), cx) {
         head = head.child(row);
     } else if view.toolbar.source && view.origin.builtin {
         head = head.child(kit::secondary_text(
             "Built-in entries are read only. Copy to… makes one you can edit.",
+        ));
+    }
+    if view.editable && view.parsed.empty_actions && view.disk.is_none() {
+        head = head.child(kit::help(
+            "No actions yet. Add the creature’s attacks under Actions in Source.",
         ));
     }
     if let Some(discarded) = view.discarded.take() {
@@ -809,9 +895,7 @@ fn entry(
     // The mode row heads the whole entry: Ctrl+Tab from the editor or the prose steps it.
     // Keep the scroll bar next to the last column, unless a wide table needs the room.
     kit::tabs::scope(div(), "library-mode")
-        .when(!wide, |reader| {
-            reader.max_w(READER_MEASURE * 2. + theme::XL + theme::SCROLL_BAR_WIDTH)
-        })
+        .when(!wide || editing, |reader| reader.max_w(measure()))
         .on_scroll(cx.listener(|root, _, _, _| root.app.library.use_reader()))
         .flex()
         .flex_col()
@@ -981,7 +1065,7 @@ fn follow_note(
         if root.app.library.follow_link(note, link_index.as_deref())
             && let Some((id, heading)) = target
         {
-            if root.app.library.peek == Some(id) {
+            if root.app.library.peek.as_ref().map(crate::library::Peek::id) == Some(id) {
                 // Lookup beside a draft shows the entry: Lookup's reader takes the jump.
                 let column = root.pages.lookup.jump.scroll(id);
                 root.pages.lookup.jump.asked.ask(id, id, heading, &column);
@@ -1024,10 +1108,7 @@ fn disk_body(
         ("library-disk-lose", disk.lose()),
         choose,
     );
-    let mut body = kit::v_flex()
-        .w_full()
-        .gap(S)
-        .child(div().max_w(READER_MEASURE).child(message));
+    let mut body = kit::v_flex().w_full().gap(S).child(message);
     if let Some(details) = disk.details() {
         body = body.child(technical_details(details.clone()));
         return body.into_any_element();

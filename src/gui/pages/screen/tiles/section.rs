@@ -693,10 +693,7 @@ enum BodyState {
         range: std::ops::Range<usize>,
     },
     /// Two sections have the same name. Open the whole note through its owner.
-    Repeated {
-        draft: Option<NoteDraft>,
-        name: Option<String>,
-    },
+    Repeated { draft: Option<NoteDraft> },
     /// No note to show.
     Stop(Stop),
     /// The note has no such heading: `Add the heading` on a draft, when Splat can add it.
@@ -706,10 +703,7 @@ enum BodyState {
         name: Option<String>,
     },
     /// The heading has no words under it: `Write here` on a draft.
-    Empty {
-        draft: Option<NoteDraft>,
-        name: Option<String>,
-    },
+    Empty { draft: Option<NoteDraft> },
     /// The editor on the draft's words under the heading. While the DM writes in the tile it
     /// stays, whatever the words now give the heading (a heading typed on the section's first
     /// line ends the section there): its window keeps the caret's block until the caret leaves.
@@ -829,19 +823,13 @@ fn body_state(
             .as_ref()
             .is_some_and(|handle| handle.composing(window, cx));
     match found {
-        Resolved::Repeated if !composing => BodyState::Repeated {
-            draft: Some(draft),
-            name,
-        },
+        Resolved::Repeated if !composing => BodyState::Repeated { draft: Some(draft) },
         Resolved::Missing { add } if !composing => BodyState::Missing {
             draft: Some(draft),
             add,
             name,
         },
-        Resolved::Empty { .. } if !writing => BodyState::Empty {
-            draft: Some(draft),
-            name,
-        },
+        Resolved::Empty { .. } if !writing => BodyState::Empty { draft: Some(draft) },
         _ => BodyState::Editing {
             draft,
             snapshot,
@@ -886,14 +874,14 @@ fn read_only(
     read: impl FnOnce(std::ops::Range<usize>) -> BodyState,
 ) -> BodyState {
     match found {
-        Resolved::Repeated => BodyState::Repeated { draft: None, name },
+        Resolved::Repeated => BodyState::Repeated { draft: None },
         Resolved::Words(range) => read(range),
         Resolved::Missing { .. } => BodyState::Missing {
             draft: None,
             add: false,
             name,
         },
-        Resolved::Empty { .. } => BodyState::Empty { draft: None, name },
+        Resolved::Empty { .. } => BodyState::Empty { draft: None },
     }
 }
 
@@ -1009,7 +997,6 @@ pub(super) fn view(
     if !room.arranging && !matches!(state, BodyState::Editing { .. }) {
         keyboard_to_tile(root, &room.key, window, cx);
     }
-    let named = |name: Option<String>, window: &mut Window| named(name, room, window);
     let at = |what: &str| element(&room.key, what);
     // The draft the tile actually shows, including one held by a composition.
     let draft = match &state {
@@ -1023,8 +1010,8 @@ pub(super) fn view(
     let populated = matches!(state, BodyState::Read { .. } | BodyState::Editing { .. });
     let mut view = match state {
         BodyState::Stop(stop) => stopped(root, &room.key, stop, cx),
-        BodyState::Repeated { name, .. } => View {
-            actions: named(name, window),
+        BodyState::Repeated { .. } => View {
+            actions: Vec::new(),
             warning: Some(REPEATED.into()),
             body: Body::Empty {
                 words: REPEATED.into(),
@@ -1066,22 +1053,19 @@ pub(super) fn view(
                     )
                     .into_any_element(),
                 ),
-                (false, _) => Some(
-                    kit::secondary_text("Read-only. Use Change section to choose another heading.")
-                        .into_any_element(),
-                ),
+                (false, _) => change_section(root, &room.key, cx),
             };
             // The note is there and the heading is not: a wrong reference, so the title line
             // has its warning mark; the body keeps its way to mend it.
             let words: gpui::SharedString =
                 format!("No “{}” heading in {place}.", section.heading).into();
             View {
-                actions: named(name, window),
+                actions: Vec::new(),
                 warning: Some(words.clone()),
                 body: Body::Empty { words, action },
             }
         }
-        BodyState::Empty { name, .. } => {
+        BodyState::Empty { .. } => {
             let action = draft.map(|_| {
                 let (id, heading) = (room.key.clone(), section.clone());
                 kit::Link::new(at("write-here"), "Write here")
@@ -1097,11 +1081,16 @@ pub(super) fn view(
                     .into_any_element()
             });
             View {
-                actions: named(name, window),
+                actions: Vec::new(),
                 warning: None,
                 body: Body::Empty {
-                    words: if draft.is_some() { format!("Nothing under “{}” yet.", section.heading) } else { format!("Nothing under “{}”. Read-only. Use Change section to choose another heading.", section.heading) }.into(),
-                    action,
+                    words: if draft.is_some() {
+                        format!("Nothing under “{}” yet.", section.heading)
+                    } else {
+                        format!("Nothing under “{}”. Read-only.", section.heading)
+                    }
+                    .into(),
+                    action: action.or_else(|| change_section(root, &room.key, cx)),
                 },
             }
         }
@@ -1142,7 +1131,7 @@ pub(super) fn view(
                 cx,
             );
             View {
-                actions: named(Some(name), window),
+                actions: Vec::new(),
                 warning: None,
                 body: Body::Content(text),
             }
@@ -1268,18 +1257,6 @@ pub(super) fn view(
     view
 }
 
-/// The note's name at the title line's end, for a note by its path, while the line holds it.
-fn named(name: Option<String>, room: &Room, window: &mut Window) -> Vec<gpui::AnyElement> {
-    name.filter(|name| {
-        kit::measure::width(window, Type::Small, name) + theme::MIN_TARGET + theme::XS
-            <= room.actions
-    })
-    .map(|name| kit::text::one_line(Type::Small, theme::colors().muted, name))
-    .map(IntoElement::into_any_element)
-    .into_iter()
-    .collect()
-}
-
 /// The tile's editor on the note's one draft (`BodyState::Editing`).
 fn editing(
     root: &mut SplatRoot,
@@ -1288,7 +1265,6 @@ fn editing(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let actions = named(name.clone(), room, window);
     let handle = editor(root, &room.key, draft, &heading, window, cx);
     handle.follow(&snapshot, window, cx);
     let focused = handle.focused(window, cx);
@@ -1399,7 +1375,7 @@ fn editing(
             .managed(crate::world::texts::managed_block);
     }
     View {
-        actions,
+        actions: Vec::new(),
         warning: None,
         body: Body::Content(div().relative().child(editor).into_any_element()),
     }
@@ -1494,6 +1470,31 @@ fn show_file(root: &SplatRoot, id: &TabKey, target: &Target) -> Option<gpui::Any
     )
 }
 
+/// A missing note or heading can be fixed here, unless the grid is temporary.
+fn change_section(
+    root: &SplatRoot,
+    key: &TabKey,
+    cx: &Context<SplatRoot>,
+) -> Option<gpui::AnyElement> {
+    if root.app.screen.temporary() {
+        return None;
+    }
+    let selected = key.clone();
+    Some(
+        kit::Link::new(element(key, "change-section"), "Change section…")
+            .on_click(super::super::tile::on(
+                root,
+                key,
+                cx,
+                move |root, _, window, cx| {
+                    use super::super::settings::{SectionFor, choose_section};
+                    choose_section(root, SectionFor::Change(&selected), window, cx);
+                },
+            ))
+            .into_any_element(),
+    )
+}
+
 /// The body of a tile that shows no note.
 fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot>) -> View {
     let at = |what: &str| element(id, what);
@@ -1521,10 +1522,14 @@ fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot
                 action: Some(action),
             }
         }
-        Stop::NoFile(path) => Body::Missing {
-            words: format!("No note at “{path}”.").into(),
-            next: Some("Use Change section to choose another note.".into()),
-        },
+        Stop::NoFile(path) => {
+            let words: SharedString = format!("No note at “{path}”.").into();
+            return View::body(Body::Empty {
+                words: words.clone(),
+                action: change_section(root, id, cx),
+            })
+            .warning(words);
+        }
         Stop::NotOpened { label, path } => {
             let file = path
                 .file_name()
@@ -1669,7 +1674,23 @@ pub(super) fn key(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     if key == "enter" && own {
-        open(root, held, section, window, cx);
+        if matches!(&section.target, Target::Note(_))
+            && matches!(source(root, &section.target), Source::Read { .. })
+        {
+            use crate::design::results::{Cause, FailedAct, Recovery, Refusal};
+            root.app.screen.refused(
+                held,
+                Refusal::new(
+                    FailedAct::SectionEditorNotOpened,
+                    Cause::ReadOnlySection,
+                    Recovery::OpenNoteInLookup,
+                ),
+            );
+            cx.notify();
+        } else {
+            root.app.screen.end_tab_refusal(held);
+            open(root, held, section, window, cx);
+        }
         return true;
     }
     false

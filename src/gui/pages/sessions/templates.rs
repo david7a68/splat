@@ -66,6 +66,11 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         .map(|row| row.name.clone());
     // The templates as a key list (`kit::Keys`): Up and Down move, Enter shows the template,
     // Delete deletes a campaign template (with its Undo), and the row's menu lists it.
+    let editable: std::collections::HashSet<_> = rows
+        .iter()
+        .filter(|row| row.editable)
+        .map(|row| row.name.clone())
+        .collect();
     let shown = Rc::clone(&rows);
     let keys = kit::Keys::new(
         rows.len(),
@@ -79,7 +84,8 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         },
     )
     .start_at(open)
-    .rows(move |_| Rc::clone(&index), commands);
+    .rows(move |_| Rc::clone(&index), commands)
+    .row_menus(move |name| editable.contains(name));
     let row_keys = keys.clone();
     let list = keys.fill(
         "template-list",
@@ -173,7 +179,7 @@ fn editor(
     let new_form = root.app.sessions.gv_new_template_name().map(str::to_owned);
     let focus = std::mem::take(&mut root.pages.sessions.focus_template);
     let body: AnyElement = if let Some(name) = new_form {
-        new_template(name, focus, cx)
+        new_template(name, focus, super::form::owns_save(root), cx)
     } else if let Some(template) = template {
         let mut line = kit::h_flex()
             .gap(L)
@@ -307,15 +313,47 @@ fn editor(
         .into_any_element()
 }
 
-fn create_template(root: &mut SplatRoot) {
+pub(super) fn create_template(root: &mut SplatRoot) {
     root.app.sessions.gv_create_template();
     root.pages.sessions.focus_template = !root.app.sessions.gv_new_template_open();
 }
 
 /// `New template`: its name, Create template and Cancel.
-fn new_template(name: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn new_template(
+    name: String,
+    focus: bool,
+    owns_save: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let entity = cx.entity().downgrade();
-    let blocked = name.trim().is_empty().then_some("Type a name first.");
+    let stem = crate::sessions::file_safe(&name);
+    let blocked = stem.is_empty().then_some("Type a name first.");
+    let preview = blocked.map_or_else(
+        || format!("Will create {}/{stem}.md", crate::sessions::TEMPLATES),
+        str::to_owned,
+    );
+    let cancel = if name.is_empty() {
+        kit::Button::quiet("template-cancel", "Cancel")
+            .line_start()
+            .on_click(kit::clicked(cx, |root| {
+                root.app.sessions.gv_cancel_new_template()
+            }))
+            .into_any_element()
+    } else {
+        kit::MenuButton::new(
+            "template-discard-menu",
+            kit::Button::quiet("template-cancel", "Discard draft…").line_start(),
+        )
+        .item(kit::MenuItem::new("Keep the draft").on_click(|_, _, _| {}))
+        .item(
+            kit::MenuItem::new("Discard template name")
+                .destructive()
+                .on_click(kit::clicked(cx, |root| {
+                    root.app.sessions.gv_cancel_new_template()
+                })),
+        )
+        .into_any_element()
+    };
     let field = kit::TextField::new("template-name", name)
         .name("Template name")
         .focus(focus)
@@ -329,27 +367,21 @@ fn new_template(name: String, focus: bool, cx: &mut Context<SplatRoot>) -> AnyEl
             });
         });
     let create = kit::Button::primary("template-create", "Create template")
+        .key_when("Ctrl+S", owns_save)
         .blocked(blocked)
         .on_click(kit::clicked(cx, create_template));
     super::form::controls(cx)
         .pl(L - S)
         .w(theme::FORM_WIDTH)
         .max_w_full()
-        .child(kit::label("New template", 0))
+        .child(kit::heading(kit::Heading::Panel("New template"), true))
         .child(kit::field(
             "Template name",
             Some("Starts with the title line only.".into()),
             None,
             field,
         ))
-        .child(kit::button::form_actions(
-            kit::Button::quiet("template-cancel", "Cancel")
-                .line_start()
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_cancel_new_template();
-                })),
-            create,
-        ))
-        .children(blocked.map(|reason| kit::secondary_text(reason).pt(crate::gui::theme::XS)))
+        .child(kit::secondary_text(preview).pb(S))
+        .child(kit::button::form_actions(cancel, create))
         .into_any_element()
 }

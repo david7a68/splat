@@ -22,6 +22,8 @@ use crate::design::results::Ticket;
 pub enum ChoiceForm {
     /// A safe choice: bordered (secondary).
     Choice,
+    /// A secondary clipboard action with a short receipt in the same space.
+    Copy { copied: bool },
     /// The message's one commit.
     Primary,
     /// It loses something: red, `L` after the others.

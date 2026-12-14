@@ -386,12 +386,17 @@ impl NoteEditor {
         self
     }
 
+    /// Constrain prose, open fields and rules while letting a wide table use the whole pane.
+    pub(crate) fn prose_width(mut self, measure: Pixels) -> Self {
+        self.prose_measure = Some(measure);
+        self
+    }
+
     /// No rule under a heading, drawn or open, in a host whose own title rule is the only rule
     /// across it (a DM screen tile: `Markdown::unruled_headings`).
     pub(super) fn in_tile(mut self, measure: Pixels) -> Self {
         self.heading_rules = false;
-        self.prose_measure = Some(measure);
-        self
+        self.prose_width(measure)
     }
 
     /// The host's find (`kit::find`): the drawn blocks and open input mark its matches while
@@ -653,7 +658,7 @@ impl RenderOnce for NoteEditor {
         // holds more than the note: the note is as tall as its words and one line below them.
         // A section tile gives its whole scroll column to this editor. A press below
         // the final paragraph uses the same end-of-note input as the full document.
-        let room = if scrolls || self.prose_measure.is_some() {
+        let room = if scrolls || !self.heading_rules {
             scroll.bounds().size.height
         } else {
             px(0.0)
@@ -1041,6 +1046,11 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
         action: NoteKeyAct::Typed,
         chords: &[super::Chord::CtrlShift("v")],
         words: "Paste as plain text",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::Typed,
+        chords: &[super::Chord::CtrlShift("z")],
+        words: "Redo the last edit",
     },
 ];
 

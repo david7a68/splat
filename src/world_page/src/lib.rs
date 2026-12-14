@@ -5,7 +5,6 @@ use splat_content::content;
 use splat_content_ui::{
     content_workspace, design, library, lookup, npc_generator, persistence, world,
 };
-use splat_design::sentence;
 
 #[cfg(test)]
 use splat_character::character;

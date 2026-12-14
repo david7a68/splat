@@ -38,6 +38,20 @@ fn link_and_folder() {
     let mut shell = campaign("campaign-link");
     shell.click("Link and folder");
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Link));
+    run_settings_read(&mut shell);
+    let session = shell.expect_unclipped("Save session folder");
+    for button in [
+        "Save run folder",
+        "Save encounter folder",
+        "Save group folder",
+    ] {
+        assert_eq!(
+            session.size.width,
+            shell.expect_unclipped(button).size.width
+        );
+    }
+    let details = shell.expect_unclipped("Technical details");
+    assert!(details.top() >= session.bottom());
     shell.capture("campaign-link__01-link-and-folder__1200x800");
     // The tab is the campaign's for the session: another campaign opens on its own (Packages
     // first, then the one the DM chose there), and this one comes back on Link and folder.
@@ -222,6 +236,33 @@ fn packages_choose_and_discard() {
         !repeated && shell.shows_text(definition),
         "only Manage packages needs the definition when the source list has packages"
     );
+    let parent = shell.home().join("pending-choices");
+    let before = std::fs::read(shell.campaign().path.join("Campaign.md")).unwrap();
+    shell.update_app(move |app| {
+        app.library.set_package_name("Pending choices");
+        app.library
+            .set_package_folder(&parent.to_string_lossy(), &app.campaigns);
+        let form = app.library.package_form_view(&app.campaigns);
+        assert_eq!(
+            form.creation.reason(),
+            Some("Save or discard your changes in Campaign → Packages first.")
+        );
+        app.library.create_package(&mut app.campaigns);
+        assert!(!parent.exists());
+        app.library.toggle_package_used();
+        assert!(
+            app.library
+                .package_form_view(&app.campaigns)
+                .creation
+                .reason()
+                .is_none()
+        );
+        app.library.clear_package();
+    });
+    assert_eq!(
+        std::fs::read(shell.campaign().path.join("Campaign.md")).unwrap(),
+        before
+    );
     shell.click("Campaign");
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     assert!(
@@ -322,12 +363,12 @@ fn packages_choose_and_discard() {
     );
     shell.capture("campaign-content__01-packages-tab__1200x800");
     shell.type_in("Find an entry in this package", "zzzznotfound");
-    assert!(shell.shows_text("No entries match."));
+    assert!(shell.shows_text(&crate::design::no_matches("entries")));
     shell.click(&builtin);
-    assert!(shell.shows_text("No entries match."));
+    assert!(shell.shows_text(&crate::design::no_matches("entries")));
     shell.click(&row("Needed by your entries"));
     assert!(shell.read_app(|app| app.campaign_content.needed_shown()));
-    assert!(shell.shows_text("No entries match."));
+    assert!(shell.shows_text(&crate::design::no_matches("entries")));
     shell.click("Find a needed entry");
     shell.press("ctrl-a backspace");
     shell.capture("campaign-content__02-required-dependencies__1200x800");
@@ -399,7 +440,10 @@ fn packages_choose_and_discard() {
     );
     shell.click("id:content-discard");
     shell.click("Clear whole package");
-    assert!(shell.shows_text("Not used"));
+    assert!(shell.shows_text("Required entries only"));
+    assert!(!shell.shows_text("Not used"));
+    let required = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
+    assert_eq!(required[marches].detail, "0 of 6 chosen · 3 required");
     shell.click("Undo clear Ashen Marches");
     expect_mixed_package(&mut shell);
     shell.press("escape");
@@ -420,10 +464,12 @@ fn packages_choose_and_discard() {
         "the built-in package keeps its choice"
     );
     assert!(
-        !now[marches].indeterminate && now[marches].checked,
-        "Ashen Marches has every entry chosen now"
+        now[marches].indeterminate && !now[marches].checked,
+        "current entries do not include future additions"
     );
     assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
+    assert_eq!(now[marches].detail, "5 of 6 chosen · 1 required");
+    assert!(shell.shows_text("Current choices only"));
     shell.capture("campaign-content__04-selection-changed__1200x800");
     let (id, checked) = (rows[0].id, rows[0].checked);
     shell.click("id:content-discard");
@@ -655,6 +701,13 @@ fn campaign_tab_layouts() {
         |shell| {
             let save = shell.expect_unclipped("Save selections");
             let list = shell.expect_unclipped("Entries in this package");
+            let first = shell.update_app(|app| app.campaign_content.entry_ids()[0]);
+            let source = format!("id:content-entry-file-{first}");
+            if list.size.width >= crate::gui::theme::LIST_MEASURE {
+                shell.expect_unclipped(&source);
+            } else {
+                shell.expect_no_target(&source, "compact rows keep the detail");
+            }
             shell.click("Find an entry in this package");
             shell.press("down tab end");
             assert_eq!(shell.expect_unclipped("Save selections"), save);
@@ -692,7 +745,7 @@ fn campaign_tab_layouts() {
                 run_settings_read(shell);
             },
             |shell| {
-                let action = shell.expect_unclipped("Open in Library");
+                let action = shell.expect_unclipped("Open campaign entries");
                 assert!(
                     shell.texts().iter().any(|(words, bounds)| {
                         let gap = action.left() - bounds.right();
@@ -819,9 +872,18 @@ fn note_folder_keys_and_repair() {
 fn rules_and_runs_discard_and_undo() {
     let mut shell = campaign("campaign-rules");
     shell.block_campaign_drafts();
+    shell.expect_campaign_content();
+    let entries = shell.expect_unclipped("Open campaign entries");
+    let save = shell.expect_unclipped("Save selections");
     shell.click("Rules and runs");
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::RunSettings));
     run_settings_read(&mut shell);
+    assert_eq!(entries, shell.expect_unclipped("Open campaign entries"));
+    assert_eq!(
+        save.right(),
+        shell.expect_unclipped("Save run settings").right()
+    );
+    assert!(shell.shows_text("Run settings saved"));
     shell.capture("campaign-rules__01-rules-and-runs__1200x800");
     // Row 10: the stated party a fight is weighed for, while the campaign has none. Its switch
     // starts it at four at level 1, and its steppers change it.
@@ -829,6 +891,10 @@ fn rules_and_runs_discard_and_undo() {
         shell.read(|root| root.app.encounters.run_form().expect("the form").weigh_for)
     };
     assert_eq!(stated(&mut shell), None);
+    let make = crate::trackers::view::MAKE_HOUSE_RULE;
+    let before = shell.expect_unclipped(make);
+    shell.click("Increase Level");
+    assert_eq!(stated(&mut shell), None, "the stepper waits for the switch");
     let fallback = format!("id:run_weigh_for-{}", shell.campaign().id);
     shell.click(&fallback);
     assert_eq!(stated(&mut shell), Some((4, 1)));
@@ -850,6 +916,8 @@ fn rules_and_runs_discard_and_undo() {
         Some((4, 2)),
         "a temporary switch keeps the last level"
     );
+    assert_eq!(before.top(), shell.expect_unclipped(make).top());
+    assert!(shell.shows_text("Save or discard the changes in Rules and runs first."));
     shell.capture("campaign-rules__01b-stated-party__1200x800");
     let ties = |shell: &mut Shell| {
         shell.read_app(|app| app.encounters.run_form().expect("the form").roster_ties)
@@ -1144,6 +1212,7 @@ fn packages_repair_an_invalid_note() {
     assert_eq!(rows.len(), 1, "the invalid note is in repair");
     assert!(rows[0].words.starts_with("Notes/Broken.md cannot be read."));
     shell.expect_no_target("Save repaired note", "closed, no editor");
+    let repair = shell.expect_unclipped("Repair");
     shell.capture("campaign-content__11-repair-needed__1200x800");
     shell.click("Repair");
     shell.expect_bounds("Save repaired note", "Repair opens the editor");
@@ -1168,7 +1237,14 @@ fn packages_repair_an_invalid_note() {
     edit(&mut shell, valid.clone());
     assert_eq!(open(&mut shell)[0].draft, valid);
     save_label(&mut shell, "Save repaired note");
+    assert_eq!(shell.expect_unclipped("Close repair").left(), repair.left());
+    shell.expect_no_target("Package selections draft", "only a note repair is dirty");
     shell.capture("campaign-content__13-repair-dirty__1200x800");
+    shell.click("Close repair");
+    shell.click("Rules and runs");
+    shell.click("Repair draft · Broken.md");
+    shell.expect_unclipped("Save repaired note");
+    assert_eq!(open(&mut shell)[0].draft, valid);
     // Discard: the file's text comes back, with its Undo in the footer.
     shell.click("Discard");
     assert!(open(&mut shell)[0].draft.contains("splat_id: ["));
@@ -1310,6 +1386,18 @@ fn packages_review_and_apply() {
         checked(shell);
     };
     check(&mut shell);
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+        assert!(matches!(
+            app.campaign_content.review(),
+            Some(crate::campaign_content::view::Review::List {
+                refusal: Some("Checking the campaign package…"),
+                ..
+            })
+        ));
+    });
+    checked(&mut shell);
     let review = |shell: &mut Shell| {
         shell.update_app(|app| match app.campaign_content.review() {
             Some(crate::campaign_content::view::Review::List {
@@ -1352,7 +1440,7 @@ fn packages_review_and_apply() {
     shell.click("Link and folder");
     shell.click("1 to review");
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
-    shell.expect_unclipped("Kept Rod · It has personal notes.");
+    shell.expect_unclipped("Kept Rod · On hold · It has personal notes.");
     shell.expect_bounds("Apply 1 change", "the list shows with its Apply");
     // The save row above names its own subject, so it does not read as the review's.
     assert!(shell.shows_text("Selections saved"));
@@ -1472,7 +1560,12 @@ fn packages_review_and_apply() {
     assert!(active.path.join(KEPT).exists());
     let (rows, _, refusal) = review(&mut shell);
     assert_eq!(rows.len(), 1, "the blocked change stays to review");
-    assert_eq!(refusal, Some("No changes are available to apply."));
+    assert_eq!(
+        refusal,
+        Some("Use Open campaign entries to review these notes in the Library.")
+    );
+    shell.expect_no_target("Apply changes", "no available change");
+    assert!(shell.shows_text(refusal.unwrap()));
     assert_eq!(
         shell.read_app(|app| app.campaign_content.review_detail()),
         None
@@ -1657,9 +1750,9 @@ fn packages_review_and_apply() {
     assert!(
         !shell.has_target(WAITING)
             && shell.has_target(
-                "Waiting Rod · Ash has no saved D&D Beyond data. Read the sheet first."
+                "Waiting Rod · On hold · Ash has no saved D&D Beyond data. Read the sheet first."
             ),
-        "the unavailable Finish row shows only the name and reason"
+        "the unavailable Finish row names the item, its status and its reason"
     );
     shell.capture("campaign-content__21-package-finish-rows__1200x800");
     // Apply on the Finish row finishes it: the old note goes to its archive and the record goes.
@@ -2213,6 +2306,13 @@ fn list_formats_campaign() {
         shell.click("1 content issue to repair");
         shell.expect_unclipped("Repair Lost Patrol in Library · line 13");
         list_capture(shell, size, "02b-missing-entry");
+        let broken = shell.campaign().path.join("Broken.md");
+        fs::write(&broken, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
+        shell.click("Reload from disk");
+        shell.expect_campaign_content();
+        shell.expect_unclipped("Repair");
+        shell.expect_unclipped("Repair Lost Patrol in Library · line 13");
+        fs::remove_file(broken).unwrap();
         shell.click("1 content issue to repair");
         let flagged = flagged_manifest(&after);
         fs::write(&path, &flagged).unwrap();
@@ -2308,9 +2408,15 @@ fn list_formats_campaign() {
                 let lost = shell.target_starting("Lost Patrol · ");
                 assert!(lost.contains("2 broken links"), "{lost}");
             }
+            let compact_filters = |shell: &mut Shell| {
+                shell.expect_no_target("Sections", "sections fold beside Lookup");
+                for name in ["What the Library shows value", "Section value"] {
+                    let value = shell.expect_unclipped(name);
+                    assert_eq!(value.size.height, Type::Body.line_px(), "{name}");
+                }
+            };
             if size == "1200x800" {
-                shell.expect_unclipped("Sections");
-                shell.expect_unclipped("What the Library shows value");
+                compact_filters(shell);
             }
             let draft = shell.library_draft();
             let row = draft
@@ -2342,17 +2448,19 @@ fn list_formats_campaign() {
             shell.press("ctrl-z");
             assert_eq!(shell.library_draft(), draft);
             if size == "1200x800" {
-                // Widening Lookup moves both filters above the list.
+                // Widening Lookup hides the list before it squeezes the editor.
+                let before = shell.expect_unclipped("Markdown editor").size.width;
                 let edge = shell.expect_unclipped("Resize Lookup column").center();
                 shell.drag(edge, gpui::point(edge.x - gpui::px(60.), edge.y));
                 for name in ["What the Library shows value", "Section value"] {
-                    let value = shell.expect_unclipped(name);
-                    assert_eq!(value.size.height, Type::Body.line_px(), "{name}");
+                    shell.expect_no_target(name, "the editor uses the list's space");
                 }
+                assert!(shell.expect_unclipped("Markdown editor").size.width >= before);
                 let edge = shell.expect_unclipped("Resize Lookup column").center();
                 shell.click_at_count(edge, 1);
                 shell.click_at_count(edge, 2);
-                shell.expect_unclipped("Sections");
+                compact_filters(shell);
+                assert_eq!(shell.expect_unclipped("Markdown editor").size.width, before);
             }
             shell.click("Campaign");
             shell.expect_campaign_content();

@@ -258,7 +258,18 @@ fn detail(roll: &Value, private: bool) -> String {
     }
     let formula = words(&roll["diceNotationStr"]);
     if let Some(value) = formula {
-        parts.push(value.to_owned());
+        // Keep both faces and the modifier. The service names advantage
+        // explicitly, so the keep code adds no information for these rolls.
+        let shorthand = match words(&roll["rollKind"]) {
+            Some("advantage") => Some("2d20kh1"),
+            Some("disadvantage") => Some("2d20kl1"),
+            _ => None,
+        };
+        let label = shorthand
+            .and_then(|prefix| value.strip_prefix(prefix))
+            .filter(|tail| tail.is_empty() || tail.starts_with(['+', '-']))
+            .map_or_else(|| value.to_owned(), |tail| format!("2d20{tail}"));
+        parts.push(label);
     }
     let notation = &roll["diceNotation"];
     let mut dice = Vec::new();

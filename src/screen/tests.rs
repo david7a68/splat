@@ -919,8 +919,8 @@ fn a_file_that_does_not_parse_says_where() {
     assert!(empty.grids()[0].tiles().is_empty());
 }
 
-/// The built-in DM screen: one grid, `Table`, with each tile at the first free place of its
-/// leading tab's default span. The same tabs and ids survive the first write.
+/// The built-in DM screen fills three columns with seven rows each. The same tabs and ids
+/// survive the first write.
 #[test]
 fn the_built_in_screen() {
     let screen = built_in();
@@ -938,15 +938,14 @@ fn the_built_in_screen() {
         [
             ("party", 0, 0),
             ("current-scene", 4, 0),
-            ("what-happened", 8, 0),
+            ("lookup", 8, 0),
             ("fights-and-groups", 0, 3),
-            ("lookup", 4, 5)
+            ("what-happened", 4, 3)
         ],
-        "the built-in kinds at their first free places"
+        "Lookup has a column of its own"
     );
-    for tile in grid.tiles() {
-        let first = tile.tabs().as_slice()[0].kind();
-        assert_eq!(tile.place.span(), first.spec().default);
+    for (tile, rows) in grid.reading_order().into_iter().zip([3, 3, 7, 4, 4]) {
+        assert_eq!(tile.place.span(), Span { cols: 4, rows });
     }
     // The design's list (`docs/design-system.md`, The file), made from the built-in kinds in
     // their order: a kind added to or taken from the built-in screen, or a change of the

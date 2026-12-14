@@ -17,9 +17,11 @@ use serde_yaml_ng::Value;
 use splat::content::{Entry, Fields as EntryFields, layout::Flag};
 use uuid::Uuid;
 
-pub(super) const SAVED: &str = "Changes saved.";
+pub(super) fn saved(name: &str, path: &str) -> String {
+    format!("Saved “{name}” in {path}.")
+}
 /// The faint example in an empty Status field: the rule the value must follow.
-pub const STATUS_HINT: &str = "A short word, such as alive.";
+pub const STATUS_HINT: &str = "E.g. alive";
 
 /// Only the DM's own world entries change here. A shared identity must be fixed first.
 pub fn editable(item: &Item, index: &ContentIndex) -> bool {
@@ -426,7 +428,12 @@ impl EditDraft {
             })
             .map_err(&kept)?;
         written
-            .change(campaign.id, &self.path, SAVED.into(), ChangeKind::Edit)
+            .change(
+                campaign.id,
+                &self.path,
+                saved(&self.name, &self.path),
+                ChangeKind::Edit,
+            )
             .map_err(&kept)
             .map(|change| Saved::Written(change.with_created(made)))
     }
@@ -854,7 +861,7 @@ impl Reader {
     /// Drop the Log fields of this index's campaign whose entry is gone (deleted, or another
     /// note took its ID), so no guard waits on words that no field can show. Typed words are
     /// not lost without a word: the pane's footer says them, with `Copy text`, until the DM
-    /// copies or dismisses them.
+    /// dismisses them.
     pub fn forget_gone_log_lines(&mut self, index: &ContentIndex) {
         if self.held.log_fields.is_empty() {
             return;
@@ -886,7 +893,7 @@ impl Reader {
     /// The words of Log lines whose entry is gone, as footer faults (they wait for the DM), for
     /// the campaign that is open, each with `Copy text` and its close icon; then each one the DM
     /// dismissed, with its Undo (ruling R3: typed words never go without an Undo). Each shows,
-    /// whatever the reader shows, until the DM copies or dismisses it; another campaign's waits,
+    /// whatever the reader shows, until the DM dismisses it; another campaign's waits,
     /// unseen, for its campaign.
     pub fn gone_log_messages<'f>(
         &self,
@@ -956,11 +963,6 @@ impl Reader {
         {
             self.held.gone_log_lines.push(gone);
         }
-    }
-
-    /// The DM copied or dismissed the words of this notice.
-    pub(crate) fn end_gone_log(&mut self, id: u64) {
-        self.held.gone_log_lines.retain(|gone| gone.id != id);
     }
 
     /// Put the entries whose edit form is open in this reader in `out`, with no new
@@ -1065,7 +1067,7 @@ impl Reader {
         }
         // A world entry's text with unsaved words whose note no editor shows now: gone, not
         // readable, or no longer the DM's to write. Its words wait here, in the reader where
-        // the DM last wrote them, until the DM copies them or lets them go.
+        // the DM last wrote them, until the DM saves or discards them.
         let here = index_campaign(index);
         let place = self.place();
         let writable = |id: Uuid| {
@@ -2274,7 +2276,10 @@ mod tests {
         // they were saved first (`Texts::whole`), so Undo keeps them.
         assert_eq!(
             (change.before(), change.word.as_str()),
-            (format!("{before}\nOwes Nell a favour.\n").as_str(), SAVED)
+            (
+                format!("{before}\nOwes Nell a favour.\n").as_str(),
+                "Saved “Rook” in NPCs/Rook.md."
+            )
         );
         drop(texts);
 

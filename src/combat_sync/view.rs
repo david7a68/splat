@@ -16,6 +16,10 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::time::Instant;
 
+fn remaining(spent: i64, max: i64) -> String {
+    format!("{} of {max} left", (max - spent).max(0))
+}
+
 impl CombatSync {
     /// Follow the party setting and the availability of this sheet.
     pub fn set_enabled(&mut self, enabled: bool) {
@@ -98,10 +102,6 @@ impl CombatSync {
             None,
         ) {
             life.push(Row::Step(step));
-            // The help sits directly under the stepper it explains, before the death saves.
-            life.push(Row::Help(
-                "The maximum HP modifier raises or lowers maximum HP, as Aid does.",
-            ));
         }
         for (field, label) in [
             ("successCount", "Death save successes"),
@@ -162,8 +162,10 @@ impl CombatSync {
                         value,
                         range: 0..=capacity.unwrap_or(99),
                         note: Some(
-                            capacity
-                                .map_or_else(|| "Limit unknown".into(), |max| format!("of {max}")),
+                            capacity.map_or_else(
+                                || "Limit unknown".into(),
+                                |max| remaining(value, max),
+                            ),
                         ),
                     });
                 }
@@ -171,7 +173,26 @@ impl CombatSync {
         }
         let limited = remote
             .named("limited/")
-            .filter_map(|(key, label, _)| plain(key, "uses", label, 0..=MAX_COUNT, None))
+            .filter_map(|(key, label, raw_limit)| {
+                let mut step = plain(key, "uses", label, 0..=MAX_COUNT, None)?;
+                let id = groups[key]["id"].as_u64()?;
+                let limit = remote
+                    .record
+                    .as_ref()
+                    .and_then(|record| {
+                        record
+                            .definition
+                            .splat_resources
+                            .get(&format!("feature_{id}"))
+                    })
+                    .filter(|pool| pool.name == *label)
+                    .map(|pool| pool.max)
+                    .or(raw_limit);
+                step.note = Some(
+                    limit.map_or_else(|| "Limit unknown".into(), |max| remaining(step.value, max)),
+                );
+                Some(step)
+            })
             .collect();
         let currency = groups.get("currency").map(|_| {
             COINS
@@ -635,8 +656,6 @@ pub struct Step {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     Step(Step),
-    /// Help under the stepper it explains.
-    Help(&'static str),
     /// One checkbox labelled `Inspiration`.
     Inspiration(bool),
 }
@@ -722,6 +741,7 @@ mod tests {
                 "deathSaves": {"successCount": 0, "failCount": 0},
                 "conditions": [{"id": 4, "level": 2}],
                 "spellSlots": [{"level": 1, "used": 1}],
+                "actions":{"class":[{"id":9,"entityTypeId":55,"name":"Second Wind","limitedUse":{"maxUses":3,"numberUsed":1}}]},
                 "currencies": {"cp": 12, "sp": 30, "ep": 0, "gp": 145, "pp": 2},
                 "inventory": [
                     {"id": 4, "quantity": 1, "limitedUse": {"maxUses": 3, "numberUsed": 1}, "definition": {"name": "Wand of Web"}}
@@ -755,7 +775,9 @@ mod tests {
             (58, Some("of 62"))
         );
         assert!(editor.life.contains(&Row::Inspiration(true)));
-        assert!(editor.life.iter().any(|row| matches!(row, Row::Help(_))));
+        assert_eq!(life_step(&editor, "Maximum HP modifier").value, 0);
+        assert_eq!(editor.limited[0].note.as_deref(), Some("2 of 3 left"));
+        assert_eq!(remaining(4, 3), "0 of 3 left");
         let conditions = editor.conditions.as_ref().expect("conditions");
         assert_eq!(conditions.exhaustion.as_ref().map(|s| s.value), Some(2));
         assert_eq!(
@@ -807,19 +829,23 @@ mod tests {
         sync.desired.write().insert("pact".into(), pact);
         let slots = sync.editor().unwrap().slots;
         assert_eq!(slots.len(), 3);
-        for (step, (label, max)) in slots.iter().zip([
-            ("Spell slots, level 1", 4),
-            ("Spell slots, level 2", 2),
-            ("Pact slots, level 3", 1),
+        for (step, (label, max, left)) in slots.iter().zip([
+            ("Spell slots, level 1", 4, 3),
+            ("Spell slots, level 2", 2, 2),
+            ("Pact slots, level 3", 1, 1),
         ]) {
             assert_eq!(step.label, label);
             assert_eq!(step.range, 0..=max);
-            assert_eq!(step.note, Some(format!("of {max}")));
+            assert_eq!(step.note, Some(format!("{left} of {max} left")));
             sync.step(step, 99);
         }
         assert_eq!(sync.values()["slots"]["level1"], 4);
         assert_eq!(sync.values()["slots"]["level2"], 2);
         assert_eq!(sync.values()["pact"]["level3"], 1);
+        assert_eq!(
+            sync.editor().unwrap().slots[0].note.as_deref(),
+            Some("0 of 4 left")
+        );
     }
 
     #[test]

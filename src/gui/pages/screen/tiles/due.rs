@@ -16,11 +16,11 @@ use super::super::tile::{
 };
 use crate::design::memo::{Memo, Revision};
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{S, Type, colors};
+use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{ActOn, Asker, DueRow};
-use gpui::{Context, IntoElement, ParentElement, Pixels, Styled, Window};
+use gpui::{Context, IntoElement, ParentElement, Pixels, Styled, Window, px};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -48,7 +48,7 @@ pub(crate) struct DueList {
     wide: RowList,
     narrow: RowList,
     paused: bool,
-    has_details: bool,
+    has_checks: bool,
     owns_newest: bool,
 }
 
@@ -65,7 +65,7 @@ fn parts(row: &DueRow, narrow: bool) -> RowParts {
     let group = row.notice.days.len() > 1;
     RowParts {
         act: true,
-        link: checks || !row.parts.rolls.is_empty() || !row.parts.other_results.is_empty(),
+        link: true,
         asides: u8::from(group || checks),
         menu: group || (checks && narrow),
     }
@@ -111,7 +111,7 @@ fn list(
                 wide: row_list(&rows, paused, false),
                 narrow: row_list(&rows, paused, true),
                 paused,
-                has_details: paused || rows.iter().any(|row| parts(row, false).link),
+                has_checks: rows.iter().any(|row| !row.parts.checks.is_empty()),
                 rows,
                 owns_newest: trackers.newest_on() == Some(ActOn::Notice),
             })
@@ -128,21 +128,39 @@ pub(super) fn owns_newest(
     list(root, key, cx).owns_newest
 }
 
-/// The uniform list holds two lines of text (the summary counts as one)
-/// and one link when needed. A short tile can still scroll to every control.
-fn row_height(room: &Room, has_details: bool) -> (Pixels, usize) {
-    let fixed = S + if has_details {
-        crate::gui::theme::Density::Read.control()
-    } else {
-        gpui::px(0.)
-    };
-    let line = Type::Body.line_px();
-    let lines = if room.body_height >= fixed + line * WORD_LINES as f32 {
-        WORD_LINES
-    } else {
-        1
-    };
-    (fixed + line * lines as f32, lines)
+/// Every row has an Open link. Keep a separate line for proposed changes
+/// before spending the remaining height on a second line of the notice.
+#[derive(Clone, Copy)]
+struct Layout {
+    below: bool,
+    width: Pixels,
+    lines: usize,
+    summary: bool,
+}
+
+impl Layout {
+    fn fit(room: &Room, has_checks: bool) -> (Self, Pixels) {
+        let line = Type::Body.line_px();
+        let mut fixed = S + Density::Read.control();
+        let summary = has_checks && room.body_height >= fixed + line + Type::Small.line_px();
+        if summary {
+            fixed += Type::Small.line_px();
+        }
+        let lines = if room.body_height >= fixed + line * WORD_LINES as f32 {
+            WORD_LINES
+        } else {
+            1
+        };
+        (
+            Self {
+                below: room.narrow(),
+                width: room.content_width() - S * 2.0 - XS,
+                lines,
+                summary,
+            },
+            fixed + line * lines as f32,
+        )
+    }
 }
 
 /// The tile.
@@ -174,13 +192,13 @@ pub(super) fn view(
     // Each press carries the owner the rows were drawn for (`trackers::view::Asker`).
     let from = root.app.trackers.asker(super::asked_in(&room.key));
     let revision = root.app.trackers.revision();
-    let (height, lines) = row_height(room, list.has_details);
+    let (layout, height) = Layout::fit(room, list.has_checks);
     View::body(tile::rows(
         root,
         room,
         rows,
         height,
-        move |root, at, controls, _, cx| {
+        move |root, at, controls, window, cx| {
             let Some(index) = at.checked_sub(usize::from(list.paused)) else {
                 let open: tile::RowAct = Rc::new(move |root, _, cx| {
                     crate::gui::pages::trackers::show(root, None);
@@ -206,8 +224,8 @@ pub(super) fn view(
                 &from,
                 controls,
                 revision,
-                (narrow, lines),
-                cx,
+                layout,
+                (window, cx),
             )
         },
         window,
@@ -222,11 +240,11 @@ fn row(
     from: &Asker,
     controls: &RowControls,
     revision: Revision,
-    (narrow, lines): (bool, usize),
-    cx: &mut Context<SplatRoot>,
+    layout: Layout,
+    (window, cx): (&Window, &mut Context<SplatRoot>),
 ) -> RowContent {
     let c = colors();
-    let controls_shown = parts(due, narrow);
+    let controls_shown = parts(due, layout.below);
     let parts = &due.parts;
     // Ticks can change without a new ledger revision. Read them when drawing
     // the visible row, just as Done does when pressed.
@@ -236,15 +254,45 @@ fn row(
             selected.push(change.as_str());
         }
     }
-    // In a short tile keep the notice and its link whole. The link opens
-    // the complete changes and lets the DM adjust them before pressing Done.
-    let changes = if parts.checks.is_empty() || lines < 2 {
-        None
-    } else if selected.is_empty() {
-        Some("Done applies no changes".to_owned())
-    } else {
-        Some(format!("Done applies {}", selected.join(" · ")))
+    let control = |label: &str| {
+        kit::Button::quiet("measure", label.to_owned())
+            .density(Density::Read)
+            .width(window)
     };
+    let aside = if controls_shown.menu {
+        kit::Button::quiet("measure", "")
+            .icon(crate::gui::icons::EXPAND)
+            .density(Density::Read)
+            .width(window)
+            + XS
+    } else if controls_shown.asides > 0 {
+        control("Dismiss") + crate::gui::theme::L
+    } else {
+        px(0.)
+    };
+    let free = if layout.below {
+        layout.width
+    } else {
+        layout.width - control(&parts.finish) - aside
+    };
+    let all = if selected.is_empty() {
+        "no changes".to_owned()
+    } else {
+        selected.join(" · ")
+    };
+    let full = format!("Done applies {all}");
+    let fits = |words: &str| kit::measure::width(window, Type::Small, words) <= free;
+    let changes = (layout.summary && !parts.checks.is_empty()).then(|| {
+        if fits(&full) {
+            full.clone()
+        } else {
+            all.clone()
+        }
+    });
+    // Never apply changes that the DM cannot read in this row.
+    let review = (!selected.is_empty() && (!layout.summary || !fits(&all)))
+        || (layout.below && control(&parts.finish) + aside + control("Open") > layout.width);
+    let label = if review { "Review" } else { &parts.finish };
     let notice = due.notice.id.clone();
     let open: tile::RowAct = Rc::new(move |root, _, cx| {
         if root.app.trackers.revision() == revision {
@@ -252,10 +300,22 @@ fn row(
             cx.notify();
         }
     });
-    let read = controls_shown
-        .link
-        .then(|| controls.link("Open in Trackers", None, open.clone(), cx))
-        .flatten();
+    let link_room = if layout.below {
+        free - control(label) - aside - XS
+    } else {
+        free
+    };
+    let link = if kit::measure::width(window, Type::Body, "Open in Trackers") <= link_room {
+        "Open in Trackers"
+    } else {
+        "Open"
+    };
+    let mut read = controls.link(link, None, open.clone(), cx);
+    let place = if layout.below {
+        tile::Placement::Below(read.take())
+    } else {
+        tile::Placement::Beside
+    };
     let content = kit::v_flex()
         .min_w_0()
         .w_full()
@@ -263,7 +323,7 @@ fn row(
             Type::Body,
             c.text,
             parts.words.clone(),
-            lines.saturating_sub(usize::from(changes.is_some())).max(1),
+            layout.lines,
         ))
         .when_some(changes, |content, changes| {
             content.child(kit::text::one_line(Type::Small, c.muted, changes))
@@ -304,7 +364,10 @@ fn row(
                 }),
             });
         }
-        tile::RowMenu { choices }
+        tile::RowMenu {
+            choices,
+            shortcut_width: None,
+        }
     });
     let asides = (controls_shown.asides > 0)
         .then(|| Aside {
@@ -322,19 +385,32 @@ fn row(
         .into_iter()
         .collect();
     RowContent {
-        name: format!("Read notice: {}", parts.short),
-        hover: Some(parts.words.clone()),
+        name: format!("Open in Trackers: {}", parts.short),
+        hover: Some(if parts.checks.is_empty() {
+            parts.words.clone()
+        } else {
+            format!("{}\n{full}", parts.words)
+        }),
         content: content.into_any_element(),
-        act: open,
+        act: open.clone(),
         button: Some(tile::RowButton {
-            label: parts.finish.clone().into(),
+            place,
+            label: label.to_owned().into(),
             icon: None,
             hint: None,
-            name: parts.done_name.clone(),
-            act: Rc::new(move |root, _, cx| {
-                root.app.trackers.press_done(&done, &ticks, done_in.clone());
-                cx.notify();
-            }),
+            name: if review {
+                format!("Review in Trackers: {}", parts.short)
+            } else {
+                parts.done_name.clone()
+            },
+            act: if review {
+                open
+            } else {
+                Rc::new(move |root, _, cx| {
+                    root.app.trackers.press_done(&done, &ticks, done_in.clone());
+                    cx.notify();
+                })
+            },
         }),
         menu,
         asides,

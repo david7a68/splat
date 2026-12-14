@@ -25,13 +25,8 @@ pub(super) fn render(
         .sessions
         .gv_note_status()
         .filter(|_| matches!(panel, PanelState::Note { .. }))
-        .map(|status| {
-            kit::target(
-                kit::status(&kit::Status::of(&status)).ml_auto(),
-                "Notes panel state",
-            )
-        });
-    // Let a long status move below the title and date. Only Close needs a fixed slot.
+        .map(|status| kit::target(kit::status(&kit::Status::of(&status)), "Notes panel state"));
+    // A change in save state must not move the top of the note.
     let head = kit::h_flex()
         .gap(S)
         .child(
@@ -46,8 +41,7 @@ pub(super) fn render(
                         .min_w_0()
                         .max_w_full(),
                 )
-                .children(date.map(kit::secondary_text))
-                .children(status),
+                .children(date.map(kit::secondary_text)),
         )
         .child(
             kit::IconButton::new("notes-panel-close", crate::gui::icons::CLOSE, "Close Notes")
@@ -72,7 +66,7 @@ pub(super) fn render(
             "Choose Play on the Session page or Resume on the DM screen to open the note.",
         )
         .action(
-            kit::Button::secondary("notes-panel-sessions", "Open Sessions").on_click(cx.listener(
+            kit::Button::secondary("notes-panel-sessions", "Open Session").on_click(cx.listener(
                 |root, _, _, cx| {
                     root.app.sessions.notes_open = false;
                     root.app.sessions.gv_show_notes();
@@ -105,6 +99,7 @@ pub(super) fn render(
         .child(head)
         .child(kit::rule().my(S))
         .child(div().flex_1().min_h_0().child(body))
+        .children(status.map(|status| kit::h_flex().pt(S).child(status)))
         .children(footer::section(footer))
         .into_any_element();
     (panel, text)

@@ -353,7 +353,7 @@ pub(crate) fn render(
                     .key("F2")
                     .on_click(cx.listener(press("rename"))),
             )
-            .item(kit::MenuItem::new("Move up").blocked(Some("Already first.")))
+            .item(kit::key_list::move_at_edge(true, true))
             .item(
                 kit::MenuItem::new("Remove")
                     .removal()
@@ -458,7 +458,7 @@ pub(crate) fn render(
         px(320.0),
         {
             let mut helped =
-                PlainLine::for_test_undo("Removed Ash.", GALLERY_ORDERS, "Undo remove Ash", ());
+                PlainLine::for_test_undo("Removed “Ash”.", GALLERY_ORDERS, "Undo remove Ash", ());
             helped.help = vec!["Its notes stay in the campaign folder.".to_owned()];
             helped
         },
@@ -468,7 +468,12 @@ pub(crate) fn render(
     let rook_pane = undo_pane(
         "rook",
         px(420.0),
-        PlainLine::for_test_undo("Removed Rook.", GALLERY_ORDERS + 1, "Undo remove Rook", ()),
+        PlainLine::for_test_undo(
+            "Removed “Rook”.",
+            GALLERY_ORDERS + 1,
+            "Undo remove Rook",
+            (),
+        ),
         "undo-rook",
         cx,
     );

@@ -9,6 +9,24 @@ use crate::fixtures::{RUN, Seed};
 use std::time::Duration;
 
 #[test]
+fn a_failed_first_campaign_draft_leads_back_to_its_name() {
+    let mut shell = Shell::new("campaign-name-at-risk", Seed::Empty);
+    shell.block_draft_writes(None);
+    shell.type_in("Campaign name", "Salt Road");
+    shell.click("Open the Library");
+    shell.press("ctrl-q");
+    assert!(shell.shows_text("The new campaign name or folder is not saved."));
+    assert!(shell.has_text(|line| line.contains("Keep editing opens Add campaign in Settings")));
+    shell.press("escape");
+    assert_eq!(shell.page(), crate::Page::Library);
+    shell.press("ctrl-q enter");
+    assert_eq!(shell.page(), crate::Page::Settings);
+    shell.expect_unclipped("Campaign name");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Salt Road"));
+}
+
+#[test]
 fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     use super::pages::{
         lookup::tests::world_entry,
@@ -46,13 +64,13 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     let form = shell.update_app(|app| app.sessions.gv_form()).unwrap();
     assert_eq!(form.title, "Crossing the pass");
     assert_eq!(form.date, "2026-03-");
-    shell.click("Cancel");
+    shell.click("Discard draft");
     shell.click("Undo discard of new session");
     assert_eq!(
         shell.update_app(|app| app.sessions.gv_form().unwrap().date),
         "2026-03-"
     );
-    shell.click("Cancel");
+    shell.click("Discard draft");
     let mut shell = shell.reopen(NAME);
     assert!(
         !shell.read_app(|app| app.sessions.gv_form_open()),
@@ -129,7 +147,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
         "id:library-scope",
         "Ashen Marches",
         "Ash Exposure · Rule",
-        "Edit",
+        "Source",
         "Markdown editor",
     ]);
     let file = shell.read_app(|app| app.library.open_file().unwrap());

@@ -53,7 +53,9 @@ This reference describes how Splat behaves across pages. The
   last in this window; **Clear** keeps the entry it takes away among them.
   While the keyboard is in Lookup, Alt+Left and Alt+Right, or the mouse Back
   and Forward buttons over it, go back and forward in Lookup. Returning
-  to a reference restores its search and reading position.
+  to a reference restores its search and reading position. Follow a link to a heading
+  in the same note and Back returns to the passage you left. If a link matches several
+  notes, press Cancel or Escape to keep reading the original.
 - Alt+Left and Alt+Right, or the mouse Back and Forward buttons, return to
   pages, World notes, sessions, encounters, Library entries, Timeline events
   and character sheets you opened. Unsaved work stays. Right-click a history
@@ -114,7 +116,8 @@ This reference describes how Splat behaves across pages. The
   It ignores case and says `3 of 12`.
   Enter and Shift+Enter bring the next and previous match into view.
   Escape closes the bar and gives the keyboard back. After a press in a note
-  or an entry, Ctrl+F finds in it. Elsewhere,
+  or an entry, Ctrl+F finds in it. This also works after you click a Lookup result
+  or press Enter in the search. Elsewhere,
   Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
   Lookup has the keyboard), its words selected. While a dialog or a menu is
   open, Ctrl+F finds only in it, and does nothing to the page under it.
@@ -149,7 +152,7 @@ This reference describes how Splat behaves across pages. The
   link and Open in Lookup. Back
   shows the list where you left it. A World note or an encounter of the open
   campaign has **Open in World** or **Open in Encounters**. A creature has
-  **Compare in Lookup**. It stays in Lookup while you open another creature in
+  **Open in Lookup**. You can read it before choosing it for your campaign. It stays in Lookup while you open another creature in
   the Library, so you can read the two side by side. In either place, use
   **Start fight** or **Add to fight** for a creature your campaign can use.
 - The World list's groups fold: press a group's heading, or use Left and

@@ -32,7 +32,7 @@ kit::key_table::actions! {
         Half [Chord::Plain("h")] => "Half damage for the target, rounded down",
         RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu",
         Escape [Chord::Plain("escape")] =>
-            "Stop the armed action, or select the current turn again",
+            "Clear Amount, stop the armed action, close the panel or return to the current turn",
         Conditions [Chord::Plain("c")] => "Conditions, with the keyboard there",
         Concentration [Chord::Shift("c")] => "Mark or clear concentration",
         Cast [Chord::Plain("s")] =>
@@ -214,6 +214,10 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         run.return_focus = run.lookup_open;
         return Took::Yes;
     }
+    if action == RunKey::Escape && run.panel == Panel::Groups && !run.hide_panel {
+        run.close_arrivals();
+        return Took::Yes;
+    }
     // In setup, the row menu key opens the keyboard's row's Setup menu (`Correct…`, `Heal…`).
     if setup && action == RunKey::RowMenu {
         return run
@@ -222,9 +226,8 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             .get(run.key_row())
             .map_or(Took::No, |p| Took::SetupMenu(p.key.clone()));
     }
-    // Redo is the run's in Setup too: the Undo of Begin combat leaves the fight to redo.
-    // (Setup's Ctrl+Z is the app's, `kit::undo_key`; the run claims it only while it runs.)
-    if setup && action == RunKey::Redo {
+    // Setup can redo the start of a fight. Results can redo loot rolls.
+    if (setup || ended) && action == RunKey::Redo {
         run.redo();
         return Took::Yes;
     }
@@ -245,16 +248,18 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     let free = place.in_amount || place.at_page;
     match action {
         RunKey::Escape => {
-            // A row's initiative field closes, and nothing else.
-            if run.live_initiative.is_some() {
-                run.live_initiative = None;
+            // Only the initiative field's own Escape can cancel its draft.
+            if place.in_amount && !run.amount.is_empty() {
+                run.edit_amount(String::new());
             } else if run.armed.is_some() {
                 run.disarm();
             } else if run.panel != Panel::Reference {
                 run.panel = Panel::Reference;
                 run.focus_amount = true;
             } else if let Some(current) = run.current()
-                && (run.selected != current || !run.also.is_empty())
+                && (run.selected != current
+                    || !run.also.is_empty()
+                    || run.keyboard_mark().is_some())
             {
                 // Back to whose turn it is, after a look at someone else.
                 run.select(current);
@@ -276,7 +281,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),
         RunKey::Damage | RunKey::Heal if free => run.enter(if action == RunKey::Heal {
-            Press::ShiftEnter
+            Press::Heal
         } else {
             Press::Enter
         }),

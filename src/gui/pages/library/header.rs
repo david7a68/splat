@@ -28,6 +28,8 @@ pub(super) fn render(
         width >= f32::from(READER_MEASURE),
     );
     let mut actions = Vec::new();
+    let defer_new =
+        header.no_campaign.is_some() && header.new_entry.as_ref().is_some_and(Option::is_some);
     if let Some(blocked) = header.new_entry {
         actions.push(
             kit::Button::secondary("library-new", "New entry")
@@ -57,6 +59,9 @@ pub(super) fn render(
             }))
             .into_any_element(),
     );
+    if defer_new {
+        actions.rotate_left(1);
+    }
     if let Some(issues) = header.issues {
         let (icon, color) = if issues.unreadable {
             (icons::ERROR, c.result.error)
@@ -150,6 +155,11 @@ pub(super) fn render(
                 .gap(S)
                 .pb(S)
                 .child(kit::secondary_text(crate::Page::Library.purpose()))
+                .child(kit::secondary_text(if root.app.campaigns.modules().is_empty() {
+                    "Open a campaign or add a package to create and copy entries. NPC notes need a campaign."
+                } else {
+                    "Open a campaign to make NPC notes or use entries in a fight."
+                }))
                 .child(
                     kit::Button::quiet("library-no-campaign", action)
                         .density(Density::Read)

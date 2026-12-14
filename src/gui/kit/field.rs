@@ -199,7 +199,7 @@ pub struct TextField {
     disabled: bool,
     width: Option<gpui::Pixels>,
     on_change: Option<Change>,
-    suggestions: Vec<String>,
+    suggestions: Option<(SharedString, Vec<String>, Option<AnyElement>)>,
     on_enter: Option<super::OnAct>,
     on_escape: Option<super::OnAct>,
     on_blur: Option<super::OnAct>,
@@ -217,6 +217,7 @@ enum Trailing {
     Clear {
         id: ElementId,
         name: &'static str,
+        when_empty: bool,
         /// Lookup's Clear also closes its reader. Escape still belongs to the panel.
         custom: Option<super::OnAct>,
     },
@@ -253,7 +254,7 @@ impl TextField {
             disabled: false,
             width: None,
             on_change: None,
-            suggestions: Vec::new(),
+            suggestions: None,
             on_enter: None,
             on_escape: None,
             on_blur: None,
@@ -275,13 +276,23 @@ impl TextField {
     );
 
     properties! {
-        /// Completions under the field. Choosing one edits this input, just like a paste.
-        suggestions(Vec<String>),
         /// A search field: the magnifier in muted at its left, then the words.
         search,
         /// The words `XS` in from the edge, not `S`: a narrow field (an amount, dice, an initiative
         /// total) shows its whole placeholder and number.
         tight,
+    }
+
+    /// Keep a completion or an exact-match link beside the caption. Neither changes
+    /// the input's position while typing. A choice is one undoable text edit.
+    pub fn suggestion_field(
+        mut self,
+        caption: impl Into<SharedString>,
+        names: Vec<String>,
+        exact: Option<AnyElement>,
+    ) -> Self {
+        self.suggestions = Some((caption.into(), names, exact));
+        self
     }
 
     /// A control inside the field's frame, after the words: an editable combo's chevron.
@@ -295,6 +306,7 @@ impl TextField {
         self.trailing = Some(Trailing::Clear {
             id: id.into(),
             name,
+            when_empty: false,
             custom: None,
         });
         self
@@ -304,11 +316,17 @@ impl TextField {
     pub fn clear_with(
         mut self,
         id: impl Into<ElementId>,
+        has_entry: bool,
         clear: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.trailing = Some(Trailing::Clear {
             id: id.into(),
-            name: "Clear",
+            name: if has_entry && self.value.is_empty() {
+                "Clear entry"
+            } else {
+                "Clear"
+            },
+            when_empty: has_entry,
             custom: Some(Rc::new(clear)),
         });
         self
@@ -421,6 +439,14 @@ enum FocusAt {
     All,
 }
 
+/// A nonempty local filter owns Escape before its containing picker, panel or dialog.
+pub(crate) fn clears_on_escape(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains("FilledSearch"))
+}
+
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (placeholder, masked) = (self.placeholder.clone(), self.masked);
@@ -496,12 +522,25 @@ impl RenderOnce for TextField {
                 )
             });
         let mut escape = self.on_escape;
-        let trailing = match self.trailing {
-            Some(Trailing::Clear { id, name, custom }) => {
+        let trailing = self.trailing.or_else(|| {
+            self.search.then(|| Trailing::Clear {
+                id: ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "clear".into()),
+                name: "Clear search",
+                when_empty: false,
+                custom: None,
+            })
+        });
+        let trailing = match trailing {
+            Some(Trailing::Clear {
+                id,
+                name,
+                when_empty,
+                custom,
+            }) => {
                 let mut slot = div()
                     .flex_none()
                     .w(crate::gui::theme::Density::Read.control());
-                if !value.is_empty() {
+                if !self.disabled && (when_empty || !value.is_empty()) {
                     let field = input.clone();
                     let local = custom.is_none();
                     let clear: super::OnAct = Rc::new(move |window, cx| {
@@ -518,6 +557,9 @@ impl RenderOnce for TextField {
                         field.update(cx, |input, cx| input.focus(window, cx));
                     });
                     if local {
+                        if self.search {
+                            frame = frame.key_context("SplatTextField FilledSearch");
+                        }
                         escape = Some(clear.clone());
                     }
                     slot = slot.child(
@@ -594,31 +636,62 @@ impl RenderOnce for TextField {
         let keyboard = input.read(cx).focus_handle(cx);
         let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
         let frame = target(target(frame, name), element_name(&self.id));
-        if self.suggestions.is_empty() || self.disabled {
+        let Some((caption, suggestions, exact)) = self.suggestions else {
             return frame.into_any_element();
-        }
-        let id = std::sync::Arc::new(self.id);
-        let choices =
-            super::button::line(self.suggestions.into_iter().enumerate().map(|(at, words)| {
-                let key = ElementId::NamedChild(id.clone(), at.to_string().into());
+        };
+        let density = crate::gui::theme::Density::Read;
+        let mut heading = super::h_flex()
+            .gap(S)
+            .min_h(density.control())
+            .child(super::secondary_text(caption).flex_none())
+            .children(exact);
+        if !self.disabled && !suggestions.is_empty() {
+            let id = std::sync::Arc::new(self.id);
+            let choose = |words: SharedString| {
                 let input = input.clone();
                 let before = value.clone();
-                let words = SharedString::from(words);
-                super::Button::quiet(key, words.clone()).on_click(move |_, window, cx| {
+                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                     input.update(cx, |input, cx| {
                         if input.value() == before && input.is_editable() && !input.is_composing() {
-                            // One atomic edit. InputEvent::Change is the only path to the owner.
+                            // InputEvent::Change is the only path to the owner.
                             input.replace_all(words.clone(), window, cx);
                             input.focus(window, cx);
                         }
                     });
-                })
-            }));
-        // A quiet button hangs its padding into the gutter. Keep that
-        // gutter inside the field, even at the edge of a scroll area.
+                }
+            };
+            let mut names = suggestions.into_iter();
+            if let Some(first) = names.next() {
+                heading = heading.child(
+                    super::Button::quiet(
+                        ElementId::NamedChild(id.clone(), "first".into()),
+                        first.clone(),
+                    )
+                    .density(density)
+                    .fit()
+                    .on_click(choose(first.into())),
+                );
+            }
+            if names.len() > 0 {
+                let mut more = super::MenuButton::new(
+                    ElementId::NamedChild(id.clone(), "suggestions".into()),
+                    super::Button::quiet(ElementId::NamedChild(id, "more".into()), "")
+                        .icon(crate::gui::icons::EXPAND)
+                        .name("More suggestions")
+                        .density(density),
+                );
+                for name in names {
+                    more =
+                        more.item(super::MenuItem::new(name.clone()).on_click(choose(name.into())));
+                }
+                heading = heading.child(more);
+            }
+        }
         v_flex()
+            .gap(XS)
+            .pb(L)
+            .child(heading)
             .child(frame)
-            .child(div().pl(S).child(choices))
             .into_any_element()
     }
 }
@@ -631,6 +704,7 @@ pub struct TextEditor {
     placeholder: SharedString,
     name: Option<SharedString>,
     rows: usize,
+    wrapped_line: Option<super::OnAct>,
     mono: bool,
     fill: bool,
     on_change: Option<OnChange>,
@@ -819,6 +893,7 @@ impl TextEditor {
             placeholder: SharedString::default(),
             name: None,
             rows: 4,
+            wrapped_line: None,
             mono: false,
             fill: false,
             on_change: None,
@@ -831,6 +906,14 @@ impl TextEditor {
             links: None,
             indent: false,
         }
+    }
+
+    /// A form value that may wrap. Two rows keep nearby actions still for most edits.
+    /// Plain Enter submits the form. Longer values grow up to four rows, then scroll.
+    pub(crate) fn wrapped_line(mut self, enter: super::OnAct) -> Self {
+        self.rows = 2;
+        self.wrapped_line = Some(enter);
+        self
     }
 
     /// Tab and Shift+Tab indent and outdent the line, for words where a tab is part of the text.
@@ -934,9 +1017,12 @@ impl RenderOnce for TextEditor {
             Some(handle) => handle.0.clone(),
             None => window.use_keyed_state(self.id.clone(), cx, |window, cx| {
                 let input = cx.new(|cx| {
-                    TextareaState::new(window, cx)
-                        .placeholder(placeholder)
-                        .rows(rows)
+                    let input = TextareaState::new(window, cx).placeholder(placeholder);
+                    if self.wrapped_line.is_some() {
+                        input.auto_grow(rows, 4)
+                    } else {
+                        input.rows(rows)
+                    }
                 });
                 FieldState::<TextareaState>::create(input, window, cx)
             }),
@@ -982,7 +1068,9 @@ impl RenderOnce for TextEditor {
                     .appearance(false)
                     .readonly(self.read_only)
                     .aria_label(name.clone());
-                let area = if self.fill {
+                let area = if self.wrapped_line.is_some() {
+                    area
+                } else if self.fill {
                     area.h_full()
                 } else {
                     area.h(ty.line_px() * self.rows as f32
@@ -999,6 +1087,22 @@ impl RenderOnce for TextEditor {
             // A filled editor scrolls within the height its parent gave it.
             // A row minimum here would paint over the next control in a short pane.
             frame = frame.h_full().min_h_0();
+        }
+        if let Some(enter) = self.wrapped_line {
+            let field = input.clone();
+            frame =
+                frame.capture_action(move |action: &gpui_component::input::Enter, window, cx| {
+                    use gpui::EntityInputHandler as _;
+                    if !action.secondary
+                        && !action.shift
+                        && field
+                            .update(cx, |input, cx| input.marked_text_range(window, cx))
+                            .is_none()
+                    {
+                        enter(window, cx);
+                        cx.stop_propagation();
+                    }
+                });
         }
         if let Some(links) = self.links.clone() {
             let whole = field_link_at(&input, links.from.clone());
