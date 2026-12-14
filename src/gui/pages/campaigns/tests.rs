@@ -701,7 +701,7 @@ fn campaign_tab_layouts() {
         |shell| {
             let reload = shell.expect_unclipped("Reload from disk");
             assert!(
-                reload.bottom() <= shell.expect_unclipped("Packages").top(),
+                reload.bottom() <= shell.expect_unclipped("id:campaign-tabs-Packages").top(),
                 "Campaign keeps Reload above the tabs and out of the save row"
             );
             let save = shell.expect_unclipped("Save selections");

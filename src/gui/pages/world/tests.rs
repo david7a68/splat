@@ -6904,6 +6904,13 @@ fn world_continuity() {
         }
         shell.reload_index(Some(keeper));
         // The sailors belong to Ira's crew but have no place. They form a second group.
+        // Reload keeps the first visible note in place. Scroll up to the new heading.
+        let list = shell.scroll_into_view("No place 42");
+        shell.scroll(
+            list,
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(height as f32))),
+            gpui::Modifiers::default(),
+        );
         shell.expect_bounds("Places 4", "the tree has its own count beside other groups");
         shell.update_app(|app| app.lookup.open_id(keeper));
         shell.click("id:lookup-world-next");
