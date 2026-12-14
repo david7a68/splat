@@ -693,7 +693,7 @@ pub struct Book {
     /// The last local copy of an edit the file refused. A word edit updates just its row.
     failed_rows: Option<FailedRows>,
     /// A folder change replaces the editor while the campaign still owns its drafts.
-    reopen_drafts: bool,
+    draft_editor: splat_content::recovery::Editor,
     /// A damaged file must become readable before merging the draft and updating its fight.
     pending_write: Option<FailedWrite<Event>>,
     /// Goes up at each edit, read and write, so a reader can keep what it worked out from the
@@ -1188,7 +1188,6 @@ impl Book {
         // and coming back shows them again.
         *self = Self {
             path,
-            reopen_drafts: true,
             session_links: std::mem::take(&mut self.session_links),
             results: std::mem::take(&mut self.results),
             ..Default::default()
@@ -1903,23 +1902,26 @@ impl Book {
     }
 
     fn recover_failed_edits(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        const KEY: &str = splat_content::recovery::key::TIMELINE_FAILED;
         // A campaign has one Timeline. Its session folder can move while Splat is closed.
-        if let Some(saved) = drafts.restore::<FailedWrite<Event>>(KEY) {
+        let (failure, failure_work) = drafts.claim::<FailedWrite<Event>>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::TIMELINE_FAILED,
+        );
+        if let Some(saved) = failure_work {
             if self.unreadable().is_some() {
-                drafts.keep(KEY, Some(&saved));
+                failure.unchanged(drafts);
                 self.pending_write = Some(saved);
-            } else {
-                self.restore_failed_write(saved);
+                return;
             }
+            self.restore_failed_write(saved);
         }
         if self.unreadable().is_some() {
-            drafts.unchanged(KEY);
+            failure.unchanged(drafts);
             return;
         }
         if !self.not_saved() {
             self.failed_rows = None;
-            drafts.keep::<()>(KEY, None);
+            failure.resolved(drafts);
             return;
         }
 
@@ -1935,9 +1937,9 @@ impl Book {
             .failed_rows
             .as_ref()
             .is_some_and(|rows| rows.revision == revision)
-            && drafts.is_open(KEY)
+            && failure.is_open(drafts)
         {
-            drafts.unchanged(KEY);
+            failure.unchanged(drafts);
             return;
         }
         let changed = match self.failed_rows.take() {
@@ -1962,15 +1964,15 @@ impl Book {
                 }),
         };
         let rows = FailedRows { revision, changed };
-        drafts.keep(
-            KEY,
-            Some(FailedWrite {
+        failure.update(
+            drafts,
+            FailedWrite {
                 before: rows.pick(before),
                 edited: rows.pick(&self.events),
                 reordered: self.reordered.clone(),
                 retry: self.retry_message().map(str::to_owned),
                 run_write: self.run_write,
-            }),
+            },
         );
         self.failed_rows = Some(rows);
     }

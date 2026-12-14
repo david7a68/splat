@@ -325,6 +325,7 @@ struct Names {
 
 #[derive(Default)]
 struct Store {
+    draft_editor: splat_content::recovery::Editor,
     texts: Vec<Text>,
     /// A pending rename follows the note's identity in both readers.
     names: std::collections::HashMap<Uuid, Names>,
@@ -425,20 +426,25 @@ impl Texts {
     pub fn recover(&self, drafts: &mut splat_content::recovery::Drafts, campaign: &Campaign) {
         use std::collections::BTreeMap;
         let mut store = self.store.borrow_mut();
-        const NAMES: &str = "world-renames";
+        let (renames, saved_names) = drafts.claim::<std::collections::HashMap<Uuid, String>>(
+            &store.draft_editor,
+            splat_content::recovery::Kind::WORLD_RENAMES,
+        );
         let names = store.names.entry(campaign.id).or_default();
-        if !names.changed && drafts.is_open(NAMES) {
-            drafts.unchanged(NAMES);
+        if !names.changed && renames.is_open(drafts) {
+            renames.unchanged(drafts);
         } else {
-            if let Some(kept) = drafts.restore::<std::collections::HashMap<Uuid, String>>(NAMES) {
+            if let Some(kept) = saved_names {
                 names.by_note.extend(kept);
             }
-            drafts.keep(NAMES, (!names.by_note.is_empty()).then_some(&names.by_note));
+            renames.changes(drafts, !names.by_note.is_empty(), || &names.by_note);
             names.changed = false;
         }
-        if let Some(mut saved) =
-            drafts.restore::<BTreeMap<Uuid, SavedText>>(splat_content::recovery::key::WORLD_TEXT)
-        {
+        let (texts, texts_work) = drafts.claim::<BTreeMap<Uuid, SavedText>>(
+            &store.draft_editor,
+            splat_content::recovery::Kind::WORLD_TEXT,
+        );
+        if let Some(mut saved) = texts_work {
             store.texts.retain(|text| {
                 if text.campaign != campaign.id {
                     return true;
@@ -481,10 +487,7 @@ impl Texts {
                 )
             })
             .collect();
-        drafts.keep(
-            splat_content::recovery::key::WORLD_TEXT,
-            (!work.is_empty()).then_some(work),
-        );
+        texts.changes(drafts, !work.is_empty(), || work);
     }
 
     #[cfg(test)]

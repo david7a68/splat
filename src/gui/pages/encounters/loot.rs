@@ -183,6 +183,7 @@ impl LootState {
 /// campaign data. A replacement needs the same list it was reviewed against.
 #[derive(Default)]
 pub(super) struct Rolls {
+    draft_editor: splat_content::recovery::Editor,
     pub(super) campaign: Option<Uuid>,
     open: Option<(Uuid, Uuid)>,
     waiting: BTreeMap<Uuid, tables::Tables>,
@@ -227,26 +228,28 @@ pub(super) fn recover(
     page: &Encounters,
     drafts: &mut Drafts,
 ) -> DraftChoices {
-    const WAITING: &str = "encounter-loot-rolls";
     if rolls.campaign != drafts.campaign() {
         *rolls = Rolls {
             campaign: drafts.campaign(),
             ..Rolls::default()
         };
     }
-    if let Some(restored) = drafts.restore(WAITING) {
+    let (waiting, waiting_work) = drafts.claim(
+        &rolls.draft_editor,
+        splat_content::recovery::Kind::ENCOUNTER_LOOT_ROLLS,
+    );
+    if let Some(restored) = waiting_work {
         rolls.waiting = restored;
         rolls.open = None;
     }
     rolls.follow(page, lists);
-    drafts.keep(
-        WAITING,
-        (!rolls.waiting.is_empty()).then_some(&rolls.waiting),
+    waiting.changes(drafts, !rolls.waiting.is_empty(), || &rolls.waiting);
+    let (loot, restored) = drafts.claim::<BTreeMap<String, LootState>>(
+        &rolls.draft_editor,
+        splat_content::recovery::Kind::LOOT,
     );
-    const KEY: &str = "loot";
-    let restored = drafts.restore::<BTreeMap<String, LootState>>(KEY);
     if restored.is_none() && !lists.values().any(LootState::pending) {
-        drafts.keep::<()>(KEY, None);
+        loot.resolved(drafts);
         return DraftChoices::None;
     }
     let owners = page.loot_watches();
@@ -278,7 +281,7 @@ pub(super) fn recover(
         }
         _ => DraftChoices::Editing(PendingChoice::Loot),
     };
-    drafts.keep(KEY, (!active.is_empty()).then_some(active));
+    loot.changes(drafts, !active.is_empty(), || active);
     choices
 }
 

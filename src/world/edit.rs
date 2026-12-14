@@ -2245,10 +2245,20 @@ mod tests {
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
         let mut reader = Reader::default();
         reader.edits.insert(id, draft);
-        reader.recover(&mut drafts, "world-reader", &campaign, Some(&index));
+        reader.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::WORLD_READER,
+            &campaign,
+            Some(&index),
+        );
         drafts.restart();
         let mut restored = Reader::default();
-        restored.recover(&mut drafts, "world-reader", &campaign, Some(&index));
+        restored.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::WORLD_READER,
+            &campaign,
+            Some(&index),
+        );
         let mut draft = restored.edits.remove(&id).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         let change = draft

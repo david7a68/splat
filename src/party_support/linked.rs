@@ -89,12 +89,15 @@ impl crate::design::results::Kept for DiscardedSheet {
 
 impl Party {
     pub fn recover(&mut self, drafts: &mut Drafts) {
-        const KEY: &str = "party/sheet-edits";
         self.by_hand.recover(drafts);
         let Some(local) = self.campaign.filter(|&id| Some(id) == drafts.campaign()) else {
             return;
         };
-        if let Some(saved) = drafts.restore::<Vec<Draft>>(KEY) {
+        let (draft, draft_work) = drafts.claim::<Vec<Draft>>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::PARTY_SHEET_EDITS,
+        );
+        if let Some(saved) = draft_work {
             // A single stop in older drafts is enough to keep the entire party off.
             // Do this before restoring even the first edit, independent of file order.
             if saved.iter().any(|draft| draft.stopped) {
@@ -132,7 +135,7 @@ impl Party {
                 });
             }
         }
-        drafts.keep(KEY, (!edits.is_empty()).then_some(edits));
+        draft.changes(drafts, !edits.is_empty(), || edits);
     }
 
     pub fn selected_owner(&self) -> Option<SheetOwner> {

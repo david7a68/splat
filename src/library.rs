@@ -302,6 +302,7 @@ enum PendingEntry {
 
 #[derive(Default)]
 pub struct Library {
+    draft_editor: splat_content::recovery::Editor,
     link_check: Option<LinkCheck>,
     /// The draft as last parsed, with its path. The editor needs the parse on every frame,
     /// and parsing a long note each time took most of the frame.
@@ -4495,7 +4496,12 @@ mod tests {
         assert_eq!(dialog.folder(), "Guards");
         assert_eq!(dialog.destination(), Some((false, destination)));
         assert!(!dialog.used() && dialog.plan().is_none() && dialog.completed().is_none());
-        CopyDialog::recover(&mut None, &mut drafts, &campaigns, &ctx);
+        drop(dialog);
+        let mut rebuilt = None;
+        CopyDialog::recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
+        rebuilt
+            .expect("dropping an editor parks the copy")
+            .dismiss(&mut drafts);
         assert!(drafts.is_empty());
 
         // A missing copy gets one answer. A later refresh must not silently open it.

@@ -4447,6 +4447,7 @@ impl LinkVisit {
 }
 
 pub struct Lookup {
+    draft_editor: splat_content::recovery::Editor,
     /// The side panel is open: the DM opened Lookup beside the page. While Lookup is drawn in a
     /// tile ([`Place::Tile`]) it stays as the DM left it, so a page without the tile shows the
     /// panel as before. Read where Lookup is drawn from [`Lookup::place`], never from this.
@@ -4643,6 +4644,7 @@ impl Default for Lookup {
 impl Lookup {
     pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
         Self {
+            draft_editor: Default::default(),
             open: false,
             host: Default::default(),
             query: Default::default(),
@@ -5111,18 +5113,21 @@ impl Lookup {
         }
         self.reader.recover(
             drafts,
-            splat_content::recovery::key::LOOKUP_READER,
+            splat_content::recovery::Kind::LOOKUP_READER,
             active,
             self.index.as_deref(),
         );
-        if let Some(card) =
-            drafts.restore::<GeneratedCard>(splat_content::recovery::key::LOOKUP_NPC)
+        let (draft, draft_work) = drafts.claim::<GeneratedCard>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::LOOKUP_NPC,
+        );
+        if let Some(card) = draft_work
             && card.campaign == campaign
             && !self.held.is_held()
         {
             self.keep_generated(card);
         }
-        drafts.keep(splat_content::recovery::key::LOOKUP_NPC, self.held.card());
+        draft.changes(drafts, self.held.card().is_some(), || self.held.card());
     }
 
     /// The name of the NPC this panel rolled and has not saved.

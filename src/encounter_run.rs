@@ -716,6 +716,7 @@ pub struct RunPage {
 }
 
 pub struct Run {
+    draft_editor: splat_content::recovery::Editor,
     fight: Fight,
     pub page: RunPage,
     pub name: String,
@@ -1475,6 +1476,7 @@ impl Run {
             casts: BTreeMap::new(),
             sheet_inspiration: BTreeMap::new(),
             recovery: Recovery::default(),
+            draft_editor: Default::default(),
             draft_owner: id,
             portraits: BTreeMap::new(),
             portraits_read: None,
@@ -2302,16 +2304,19 @@ impl Run {
         {
             return;
         }
+        use splat_content::recovery::{Kind, RunField};
         let owner = format!("run/{}", self.id);
         if self.draft_owner != self.id {
-            drafts.move_prefix(&format!("run/{}/", self.draft_owner), &format!("{owner}/"));
+            drafts.move_run(self.draft_owner, self.id);
             self.draft_owner = self.id;
         }
         for index in 0..self.fight.rows().len() {
             let p = &self.fight.rows()[index];
             let row = format!("{owner}/{}/{}", p.definition.id, p.key);
-            let key = format!("{row}/note");
-            if let Some((mut before, words)) = drafts.restore::<(String, String)>(&key) {
+            let field = |field| Kind::run(&row, field);
+            let (note_copy, saved) =
+                drafts.claim::<(String, String)>(&self.draft_editor, field(RunField::Note));
+            if let Some((mut before, words)) = saved {
                 // A crash between Add note and the next checkpoint can leave
                 // the draft of a line that already reached the run.
                 Fight::append_note(&mut before, &words);
@@ -2325,83 +2330,85 @@ impl Run {
                 .filter(|words| !words.is_empty());
             // Keep a submitted line until the run has actually saved.
             if note.is_some() || !self.fight.saving.pending() {
-                drafts.keep(&key, note.map(|words| (&p.notes, words)));
+                note_copy.changes(drafts, note.is_some(), || {
+                    note.map(|words| (&p.notes, words))
+                });
             }
-            let setup = format!("{row}/initiative");
+            let (setup, saved) =
+                drafts.claim::<String>(&self.draft_editor, field(RunField::Initiative));
             if self.fight.state.phase == Phase::Setup
-                && let Some(words) = drafts.restore::<String>(&setup)
+                && let Some(words) = saved
                 && Self::invalid_total(&words)
             {
                 self.setup_inputs.entry(index).or_insert(words);
             }
-            drafts.keep(
-                &setup,
-                self.setup_inputs
-                    .get(&index)
-                    .filter(|text| Self::invalid_total(text)),
-            );
-            for (suffix, totals) in [
-                ("inline-total", &mut self.inline_totals),
-                ("correct-total", &mut self.correct_totals),
+            let input = self
+                .setup_inputs
+                .get(&index)
+                .filter(|text| Self::invalid_total(text));
+            setup.changes(drafts, input.is_some(), || input);
+            for (which, totals) in [
+                (RunField::InlineTotal, &mut self.inline_totals),
+                (RunField::CorrectTotal, &mut self.correct_totals),
             ] {
-                let key = format!("{row}/{suffix}");
-                if let Some(words) = drafts.restore::<String>(&key)
+                let (total, saved) = drafts.claim::<String>(&self.draft_editor, field(which));
+                if let Some(words) = saved
                     && Self::total_pending(&words, p.initiative)
                 {
                     totals.entry(p.key.clone()).or_insert(words);
                 }
-                drafts.keep(&key, totals.get(&p.key));
+                let input = totals.get(&p.key);
+                total.changes(drafts, input.is_some(), || input);
             }
-            let tag = format!("{row}/tag");
-            if let Some(words) = drafts.restore::<String>(&tag)
+            let (tag, saved) = drafts.claim::<String>(&self.draft_editor, field(RunField::Tag));
+            if let Some(words) = saved
                 && words.trim() != p.tag
             {
                 self.tag_fields.entry(p.key.clone()).or_insert(words);
             }
-            drafts.keep(
-                &tag,
-                self.tag_fields
-                    .get(&p.key)
-                    .filter(|words| words.trim() != p.tag),
-            );
-            let effect = format!("{row}/effect");
-            if let Some(words) = drafts.restore(&effect) {
+            let input = self
+                .tag_fields
+                .get(&p.key)
+                .filter(|words| words.trim() != p.tag);
+            tag.changes(drafts, input.is_some(), || input);
+            let (effect, saved) = drafts.claim(&self.draft_editor, field(RunField::Effect));
+            if let Some(words) = saved {
                 let field = self.effect_fields.entry(p.key.clone()).or_default();
                 if field.words.is_empty() {
                     field.words = words;
                 }
             }
-            drafts.keep(
-                &effect,
-                self.effect_fields
-                    .get(&p.key)
-                    .map(|field| &field.words)
-                    .filter(|words| !words.is_empty()),
-            );
+            let words = self
+                .effect_fields
+                .get(&p.key)
+                .map(|field| &field.words)
+                .filter(|words| !words.is_empty());
+            effect.changes(drafts, words.is_some(), || words);
             if let Some(sync) = self.fight.syncs.get_mut(&index) {
                 sync.recover_rest(drafts, &row);
             }
         }
         self.ad_hoc.recover(
             drafts,
-            &format!("{owner}/arrival"),
+            &self.draft_editor,
+            Kind::run(&owner, RunField::Arrival),
             &self.fight.state,
             !self.fight.saving.pending(),
         );
-        let outcome = format!("{owner}/outcome");
         if self.ended() && self.fight.saving.pending() {
             return;
         }
+        let (outcome, saved) =
+            drafts.claim(&self.draft_editor, Kind::run(&owner, RunField::Outcome));
         if !self.ended()
             && self.outcome.is_empty()
-            && let Some(words) = drafts.restore(&outcome)
+            && let Some(words) = saved
         {
             self.outcome = words;
         }
-        drafts.keep(
-            &outcome,
-            (!self.ended() && !self.outcome.is_empty()).then_some(&self.outcome),
-        );
+        outcome.changes(drafts, !self.ended() && !self.outcome.is_empty(), || {
+            &self.outcome
+        });
     }
 
     pub fn ended(&self) -> bool {

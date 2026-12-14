@@ -4114,6 +4114,7 @@ struct HistoryRead {
 
 #[derive(Default)]
 pub struct Encounters {
+    draft_editor: splat_content::recovery::Editor,
     world_texts: Option<crate::world::texts::Texts>,
     active: Option<Campaign>,
     snapshot: Option<Snapshot>,

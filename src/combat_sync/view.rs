@@ -386,7 +386,11 @@ impl CombatSync {
         else {
             return;
         };
-        self.keep_rest(drafts, &format!("{owner}/rest/{}", sheet.id), None);
+        self.keep_rest(
+            drafts,
+            splat_content::recovery::Kind::rest(owner, sheet.id),
+            None,
+        );
     }
 
     /// A stopped Party sheet still owns its draft. Older drafts name only
@@ -401,7 +405,7 @@ impl CombatSync {
         if live || self.preparing_rest() {
             self.keep_rest(
                 drafts,
-                &format!("party/{campaign}/rest/{id}"),
+                splat_content::recovery::Kind::rest(&format!("party/{campaign}"), id),
                 live.then_some(id),
             );
         }
@@ -410,21 +414,20 @@ impl CombatSync {
     fn keep_rest(
         &mut self,
         drafts: &mut splat_content::recovery::Drafts,
-        key: &str,
+        key: splat_content::recovery::Kind,
         legacy_character: Option<u64>,
     ) {
+        let (rest, saved) = drafts.claim(&self.draft_editor, key);
         if self.rest_form.is_none() {
-            self.rest_form = drafts.restore(key).or_else(|| {
-                let old = format!("party/rest/{}", legacy_character?);
-                let form = drafts.restore(&old)?;
-                drafts.keep::<()>(&old, None);
+            self.rest_form = saved.or_else(|| {
+                let old = splat_content::recovery::Kind::rest("party", legacy_character?);
+                let (legacy, form) = drafts.claim(&self.draft_editor, old);
+                let form = form?;
+                legacy.resolved(drafts);
                 Some(form)
             });
         }
-        drafts.keep(
-            key,
-            self.rest_form.as_ref().filter(|_| self.preparing_rest()),
-        );
+        rest.changes(drafts, self.preparing_rest(), || &self.rest_form);
     }
 
     fn changed_dice(&self) -> Option<&'static str> {

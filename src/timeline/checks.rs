@@ -755,19 +755,15 @@ impl Book {
         if self.path().is_none() {
             return;
         }
-        const LENGTHS: &str = "journey-lengths";
-        if std::mem::take(&mut self.reopen_drafts) {
-            drafts.reopen(splat_content::recovery::key::TIMELINE_FAILED);
-            drafts.reopen(LENGTHS);
-        }
         self.recover_failed_edits(drafts);
-        if let Some(lines) = drafts.restore(LENGTHS) {
+        let (lengths, saved) = drafts.claim(
+            &self.draft_editor,
+            splat_content::recovery::Kind::JOURNEY_LENGTHS,
+        );
+        if let Some(lines) = saved {
             self.length.lines = lines;
         }
-        drafts.keep(
-            LENGTHS,
-            (!self.length.lines.is_empty()).then_some(&self.length.lines),
-        );
+        lengths.changes(drafts, !self.length.lines.is_empty(), || &self.length.lines);
     }
 }
 

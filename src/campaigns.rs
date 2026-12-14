@@ -174,6 +174,7 @@ impl Folder {
 pub struct CopyTicket(design::memo::Revision);
 
 pub struct Campaigns {
+    draft_editor: splat_content::recovery::Editor,
     store: Option<Store>,
     data: UserData,
     /// Positions in registration order. A new catalogue gets a new revision, including on rename.
@@ -275,6 +276,7 @@ impl Campaigns {
 
     fn from_data(store: Option<Store>, data: UserData, writable: bool) -> Self {
         Self {
+            draft_editor: Default::default(),
             store,
             module_positions: index_modules(&data.modules),
             data,
@@ -310,8 +312,6 @@ impl Campaigns {
         if !self.writable {
             return;
         }
-        use splat_content::recovery::key::CAMPAIGN_ADD as ADD;
-        const IMPORT: &str = "campaign-import";
         // A pending Add can return after a failed reload while another form owns the fields.
         let adding = matches!(self.owner, FormOwner::Local);
         let (name, path) = if adding {
@@ -320,7 +320,11 @@ impl Campaigns {
             (&mut self.add_name, &mut self.add_path)
         };
         let mut restored_local = false;
-        if let Some((saved_name, saved_path)) = drafts.restore::<(String, String)>(ADD)
+        let (add, add_work) = drafts.claim::<(String, String)>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::CAMPAIGN_ADD,
+        );
+        if let Some((saved_name, saved_path)) = add_work
             && name.is_empty()
             && path.is_empty()
             && !self.data.campaigns.iter().any(|c| {
@@ -332,10 +336,9 @@ impl Campaigns {
             self.focus_name |= adding;
             restored_local = adding;
         }
-        drafts.keep(
-            ADD,
-            (!name.is_empty() || !path.is_empty()).then_some((name, path)),
-        );
+        add.changes(drafts, !name.is_empty() || !path.is_empty(), || {
+            (name, path)
+        });
 
         if restored_local {
             self.inspect_folder();
@@ -344,7 +347,11 @@ impl Campaigns {
 
         // Wait for the matching remote row. A restart never connects an account or adds a
         // campaign. A local Add typed while the list was loading stays behind the import.
-        if let Some(imports) = drafts.restore(IMPORT) {
+        let (import, import_work) = drafts.claim(
+            &self.draft_editor,
+            splat_content::recovery::Kind::CAMPAIGN_IMPORT,
+        );
+        if let Some(imports) = import_work {
             self.imports = imports;
             self.imports
                 .retain(|id, _| !self.data.campaigns.iter().any(|c| links_to(c, id)));
@@ -362,16 +369,20 @@ impl Campaigns {
         if let FormOwner::Import { id, .. } = &self.owner {
             imports.insert(id.clone(), (self.name.clone(), self.path.clone()));
         }
-        drafts.keep(IMPORT, (!imports.is_empty()).then_some(imports));
+        import.changes(drafts, !imports.is_empty(), || imports);
     }
 
     fn recover_details(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        const PREFIX: &str = splat_content::recovery::key::CAMPAIGN_DETAILS;
-        for key in drafts.keys(PREFIX) {
-            let Ok(id) = Uuid::parse_str(&key[PREFIX.len()..]) else {
-                continue;
-            };
-            if let Some(fields) = drafts.restore(&key)
+        use splat_content::recovery::Kind;
+        let ids = drafts
+            .campaign_details()
+            .chain(self.held_details.keys().copied())
+            .chain(self.editing())
+            .collect::<std::collections::BTreeSet<_>>();
+        for id in ids {
+            let (details, saved) =
+                drafts.claim::<DetailEdits>(&self.draft_editor, Kind::details(id));
+            if let Some(fields) = saved
                 && self.editing() != Some(id)
             {
                 self.held_details.entry(id).or_insert(fields);
@@ -381,15 +392,13 @@ impl Campaigns {
                     self.start_edit(&saved, false);
                 }
             }
-            if self.editing() != Some(id) && !self.held_details.contains_key(&id) {
-                drafts.keep::<()>(&key, None);
+            if self.editing() == Some(id) {
+                let edits = self.details_edits();
+                details.changes(drafts, edits.is_some(), || edits);
+            } else {
+                let held = self.held_details.get(&id);
+                details.changes(drafts, held.is_some(), || held);
             }
-        }
-        for (id, fields) in &self.held_details {
-            drafts.keep(&format!("{PREFIX}{id}"), Some(fields));
-        }
-        if let Some(id) = self.editing() {
-            drafts.keep(&format!("{PREFIX}{id}"), self.details_edits());
         }
     }
 

@@ -5,9 +5,7 @@ use splat_content::recovery::Drafts;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-const REVIEW: &str = "package-review";
-const CHOICES: &str = splat_content::recovery::key::PACKAGE_CHOICES;
-const REPAIRS: &str = splat_content::recovery::key::PACKAGE_REPAIRS;
+use splat_content::recovery::Kind;
 
 pub(super) const CHANGED: &str = "Package selections changed on disk. Review your selections, then discard them to see the file.";
 
@@ -74,7 +72,9 @@ impl CampaignContent {
     pub fn recover(&mut self, drafts: &mut Drafts) {
         let Some(id) = drafts.campaign() else { return };
         if self.reconcile.campaign.is_none_or(|owner| owner == id) {
-            if let Some(declined) = drafts.restore::<BTreeSet<String>>(REVIEW) {
+            let (review, review_work) =
+                drafts.claim::<BTreeSet<String>>(&self.draft_editor, Kind::PACKAGE_REVIEW);
+            if let Some(declined) = review_work {
                 self.set_check_owner(Some(id));
                 self.reconcile.declined = declined;
                 if let super::LastCheck::Changes(changes) = &mut self.reconcile.latest {
@@ -82,7 +82,7 @@ impl CampaignContent {
                 }
             }
             let declined = &self.reconcile.declined;
-            drafts.keep(REVIEW, (!declined.is_empty()).then_some(declined));
+            review.changes(drafts, !declined.is_empty(), || declined);
         }
 
         let Some(active) = self.active.as_ref().filter(|c| c.id == id) else {
@@ -91,15 +91,17 @@ impl CampaignContent {
         if self.loading() && self.snapshot.is_none() && self.repairs.is_empty() {
             // Only Save, Discard or an explicit Reload can replace a dirty page.
             // A first load leaves the unopened drafts alone.
-            for key in [CHOICES, REPAIRS] {
-                if drafts.is_open(key) {
-                    drafts.keep(key, None::<()>);
+            for kind in [Kind::PACKAGE_CHOICES, Kind::PACKAGE_REPAIRS] {
+                if let Some(claim) = drafts.open(&self.draft_editor, kind) {
+                    claim.resolved(drafts);
                 }
             }
             return;
         }
         if let Some(snapshot) = &mut self.snapshot {
-            if let Some((before, choices, disabled)) = drafts.restore::<Choices>(CHOICES) {
+            let (selection, selection_work) =
+                drafts.claim::<Choices>(&self.draft_editor, Kind::PACKAGE_CHOICES);
+            if let Some((before, choices, disabled)) = selection_work {
                 snapshot.conflicting_choices = (before != self.saved_selections
                     && choices != self.saved_selections)
                     .then_some(before);
@@ -107,26 +109,23 @@ impl CampaignContent {
                 self.disabled_selections = disabled;
             }
             if snapshot.document.checkpointed {
-                drafts.unchanged(CHOICES);
+                selection.unchanged(drafts);
             } else {
                 let selected = &snapshot.document.selections;
                 let before = snapshot
                     .conflicting_choices
                     .as_ref()
                     .unwrap_or(&self.saved_selections);
-                drafts.keep(
-                    CHOICES,
-                    (*selected != self.saved_selections).then_some((
-                        before,
-                        selected,
-                        &self.disabled_selections,
-                    )),
-                );
+                selection.changes(drafts, *selected != self.saved_selections, || {
+                    (before, selected, &self.disabled_selections)
+                });
                 snapshot.document.checkpointed = true;
             }
         }
 
-        if let Some(mut recovered) = drafts.restore::<Repairs>(REPAIRS) {
+        let (editing, editing_work) =
+            drafts.claim::<Repairs>(&self.draft_editor, Kind::PACKAGE_REPAIRS);
+        if let Some(mut recovered) = editing_work {
             for repair in &mut self.repairs {
                 if let Some((before, words)) = recovered.remove(&repair.path)
                     && repair.baseline.as_str() != words
@@ -161,6 +160,6 @@ impl CampaignContent {
             .filter(|r| r.dirty())
             .map(|r| (&r.path, (r.baseline.as_str(), r.draft.as_str())))
             .collect();
-        drafts.keep(REPAIRS, (!repairs.is_empty()).then_some(repairs));
+        editing.changes(drafts, !repairs.is_empty(), || repairs);
     }
 }

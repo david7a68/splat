@@ -318,7 +318,7 @@ impl PageTab {
 }
 
 mod unsaved;
-use unsaved::{CloseWork, SettingsForm};
+use unsaved::SettingsForm;
 impl Page {
     fn name(self) -> &'static str {
         match self {
@@ -1240,6 +1240,14 @@ impl Splat {
             self.lookup.refresh();
         }
         if !open {
+            if let Some(file) = self
+                .recovery
+                .campaign
+                .as_mut()
+                .or(self.recovery.global.as_mut())
+            {
+                dialog.dismiss(&mut file.drafts);
+            }
             self.copy_dialog = None;
         }
     }

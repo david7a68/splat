@@ -3640,6 +3640,7 @@ struct StatusDraft {
 }
 
 pub struct Reader {
+    draft_editor: splat_content::recovery::Editor,
     /// What the reader holds for the DM across every reset (`Held`).
     held: Held,
     showing: Option<Uuid>,
@@ -4148,6 +4149,7 @@ impl Default for Reader {
 impl Reader {
     fn new(texts: texts::Texts, renames: rename_file::Renames) -> Self {
         Self {
+            draft_editor: Default::default(),
             held: Held::new(texts, renames),
             showing: None,
             linked_reminder: None,
@@ -8728,11 +8730,21 @@ mod tests {
         let fire = &index.items[index.position(story.id).unwrap()];
         lookup.open_reminder(campaign.id, fire, fire.reminders[0].clone(), None);
         lookup.set_log_words(campaign.id, story.id, "Hob saw smoke.");
-        lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        lookup.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         fs::write(&path, &edited).unwrap();
         drafts.restart();
         lookup = reader();
-        lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        lookup.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         let prompt = lookup.log_view(fire, &index, &campaign).unwrap();
         assert_eq!(
             prompt.reminder.as_deref(),
@@ -8768,7 +8780,12 @@ mod tests {
         // Crash between writing the note and retiring its local draft.
         drafts.restart();
         let mut after = reader();
-        after.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        after.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         assert!(
             after.log_view(item, &index, &campaign).is_none(),
             "the submitted line cannot return"
@@ -8781,7 +8798,12 @@ mod tests {
         assert_eq!(after.status_field(), Some("on the run"));
         // A deliberate repeat starts from the new file and remains a draft.
         after.open_log(campaign.id, hob, "Hob", "Told who burned the ropes.");
-        after.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        after.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         drafts.restart();
         let oren_path = dir.path().join("NPCs/Oren.md");
         let outside = fs::read_to_string(&oren_path)
@@ -8791,7 +8813,12 @@ mod tests {
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let other = &index.items[index.position(oren).unwrap()];
         let mut repeat = reader();
-        repeat.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        repeat.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         assert_eq!(
             repeat.log_view(item, &index, &campaign).unwrap().words,
             "Told who burned the ropes."
@@ -9122,7 +9149,12 @@ mod tests {
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         drafts.restart();
         let mut reopened = reader();
-        reopened.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        reopened.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         reopened.forget_gone_log_lines(&index);
         assert!(!reopened.has_unsaved_edits());
         assert!(reopened.gone_logs(campaign.id).any(|gone| {

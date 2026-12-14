@@ -1195,6 +1195,7 @@ impl SheetEdits {
 
 #[derive(Default)]
 pub struct CombatSync {
+    draft_editor: splat_content::recovery::Editor,
     pub enabled: bool,
     scope: Option<(u64, String, String)>,
     remote: Option<Remote>,
@@ -2474,11 +2475,13 @@ mod tests {
             if first == b {
                 // Older copies could stop just one sheet. Either stop becomes
                 // a stop for both, including the one chosen at startup.
-                let key = "party/sheet-edits";
-                let mut old = drafts.restore::<Vec<Value>>(key).unwrap();
+                let editor = splat_content::recovery::Editor::default();
+                let (claim, old) = drafts
+                    .claim::<Vec<Value>>(&editor, splat_content::recovery::Kind::PARTY_SHEET_EDITS);
+                let mut old = old.unwrap();
                 assert_eq!(old.len(), 2);
                 old[1]["stopped"] = true.into();
-                drafts.keep(key, Some(old));
+                claim.update(&mut drafts, old);
                 drafts.restart();
             }
             party.recover(&mut drafts);

@@ -114,7 +114,7 @@ impl Reader {
     pub fn recover(
         &mut self,
         drafts: &mut Drafts,
-        key: &str,
+        key: splat_content::recovery::Kind,
         active: &Campaign,
         index: Option<&ContentIndex>,
     ) {
@@ -124,7 +124,8 @@ impl Reader {
             let index = index?;
             Some(index.items[index.position(id)?].entry.path.as_str())
         };
-        if let Some(saved) = drafts.restore::<ReaderDraft>(key) {
+        let (draft, draft_work) = drafts.claim::<ReaderDraft>(&self.draft_editor, key);
+        if let Some(saved) = draft_work {
             for (id, edit) in saved.forms {
                 if edit.campaign == campaign {
                     self.edits.entry(id).or_insert(edit);
@@ -253,6 +254,6 @@ impl Reader {
             || !work.gone.is_empty()
             || !work.types.is_empty()
             || !work.adding.is_empty();
-        drafts.keep(key, any.then_some(work));
+        draft.changes(drafts, any, || work);
     }
 }

@@ -87,6 +87,7 @@ impl Tonight {
 
 #[derive(Default)]
 pub struct Party {
+    draft_editor: splat_content::recovery::Editor,
     /// HP from the current session's fights and restoring long rest.
     tonight: crate::design::memo::Revised<Option<Tonight>>,
     pub reader: Reader,

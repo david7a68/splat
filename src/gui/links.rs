@@ -45,7 +45,7 @@ enum Card {
 type Cards = Rc<RefCell<BTreeMap<Host, Card>>>;
 
 #[derive(Default)]
-pub(crate) struct NpcDrafts(BTreeMap<Uuid, Cards>);
+pub(crate) struct NpcDrafts(BTreeMap<Uuid, Cards>, splat_content::recovery::Editor);
 
 impl NpcDrafts {
     pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
@@ -53,8 +53,9 @@ impl NpcDrafts {
             return;
         };
         let mut cards = self.0.entry(campaign).or_default().borrow_mut();
-        const KEY: &str = "slash-npcs";
-        if let Some(saved) = drafts.restore::<Vec<(Host, Generated)>>(KEY) {
+        let (draft, draft_work) = drafts
+            .claim::<Vec<(Host, Generated)>>(&self.1, splat_content::recovery::Kind::SLASH_NPCS);
+        if let Some(saved) = draft_work {
             for (host, npc) in saved {
                 cards
                     .entry(host)
@@ -70,7 +71,7 @@ impl NpcDrafts {
                 Card::Discarded(..) => None,
             })
             .collect();
-        drafts.keep(KEY, (!held.is_empty()).then_some(held));
+        draft.changes(drafts, !held.is_empty(), || held);
     }
 }
 

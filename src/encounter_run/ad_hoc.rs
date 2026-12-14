@@ -292,12 +292,14 @@ impl AdHoc {
     pub(super) fn recover(
         &mut self,
         drafts: &mut splat_content::recovery::Drafts,
-        key: &str,
+        editor: &splat_content::recovery::Editor,
+        key: splat_content::recovery::Kind,
         run: &super::State,
         saved: bool,
     ) {
+        let (claim, pending) = drafts.claim::<Self>(editor, key);
         if !self.has_input()
-            && let Some(form) = drafts.restore::<Self>(key)
+            && let Some(form) = pending
             && !run.participants.iter().any(|p| {
                 p.added_from
                     .as_ref()
@@ -308,9 +310,9 @@ impl AdHoc {
         }
         if self.has_input() {
             self.arrival.get_or_insert_with(crate::hermetic::new_uuid);
-            drafts.keep(key, Some(self));
+            claim.update(drafts, self);
         } else if saved {
-            drafts.keep::<Self>(key, None);
+            claim.resolved(drafts);
         }
     }
 

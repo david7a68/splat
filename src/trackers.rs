@@ -586,6 +586,7 @@ pub struct Added {
 /// acts' results. The shell owns one, beside Lookup, and the rail reads its count.
 #[derive(Default)]
 pub struct Trackers {
+    draft_editor: splat_content::recovery::Editor,
     campaign: Option<Campaign>,
     /// Where the campaign's manifest is, as the content found it, or why it cannot be read.
     manifest: Option<Result<String, String>>,

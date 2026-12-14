@@ -58,6 +58,7 @@ pub(crate) struct TabState<Kind: ViewState = tiles::Kept> {
 
 /// A campaign switch starts fresh. A new read drops state for grids, tiles and tabs that left.
 pub(crate) struct Loaded {
+    draft_editor: splat_content::recovery::Editor,
     campaign: Option<uuid::Uuid>,
     file: screen::ScreenFile,
     /// The revision of the read it was matched to.
@@ -71,6 +72,7 @@ pub(crate) struct Loaded {
 impl Loaded {
     fn new(file: screen::ScreenFile, campaign: Option<uuid::Uuid>) -> Self {
         Self {
+            draft_editor: Default::default(),
             file,
             campaign,
             seen: None,

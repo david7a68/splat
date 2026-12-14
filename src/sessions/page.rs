@@ -28,6 +28,8 @@ use crate::{
 };
 use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
+use splat_content::recovery::Kind as DraftKind;
+#[cfg(test)]
 use splat_content::recovery::key as draft_key;
 use splat_content_ui::file_act::{FileUndoLock, UNDO_WAITS_FOR_DRAFT};
 use splat_session_records::encounters::PlannedGroups;
@@ -1165,6 +1167,7 @@ struct TonightLinks {
 
 #[derive(Default)]
 pub struct Sessions {
+    draft_editor: splat_content::recovery::Editor,
     /// `<file> is now a separate session.` and its Undo.
     separate: design::Results<splat_content_ui::file_act::SeparationOwner<PathBuf>, kept::Separate>,
     /// The DM showed or hid the party bar. Otherwise it shows while a session is played.
@@ -2728,6 +2731,7 @@ impl Sessions {
 
     fn open_campaign(&mut self, active: Option<&Campaign>) {
         self.flush();
+        self.draft_editor = Default::default();
         // A live recording blocks a campaign switch, so none is lost here.
         self.draft = None;
         self.template_draft = None;
@@ -4407,13 +4411,12 @@ impl Sessions {
             return;
         }
 
-        if let Some(folder) = drafts.restore::<String>(draft_key::SESSION_FOLDER) {
+        let (location, location_work) =
+            drafts.claim::<String>(&self.draft_editor, DraftKind::SESSION_FOLDER);
+        if let Some(folder) = location_work {
             self.set_folder_text(&folder);
         }
-        drafts.keep(
-            draft_key::SESSION_FOLDER,
-            self.folder_unsaved().then_some(&self.folder_text),
-        );
+        location.changes(drafts, self.folder_unsaved(), || &self.folder_text);
 
         // A missing folder can only show its repair. Leave the other drafts
         // pending until there is a place to show them.
@@ -4421,7 +4424,9 @@ impl Sessions {
             return;
         };
         type Lines = (Option<(Uuid, String)>, BTreeMap<Uuid, String>);
-        if let Some((active, mut others)) = drafts.restore::<Lines>(draft_key::SESSION_SCENES) {
+        let (scenes, scenes_work) =
+            drafts.claim::<Lines>(&self.draft_editor, DraftKind::SESSION_SCENES);
+        if let Some((active, mut others)) = scenes_work {
             if let Some((id, words)) = active {
                 others.insert(id, words);
                 if self.gv_note_of(id).is_some() {
@@ -4431,14 +4436,16 @@ impl Sessions {
             }
             self.scene_drafts.restore(others, self.selected);
         }
-        if let Some(name) = drafts.restore::<String>(draft_key::SESSION_TEMPLATE) {
+        let (new_template, new_template_work) =
+            drafts.claim::<String>(&self.draft_editor, DraftKind::SESSION_TEMPLATE);
+        if let Some(name) = new_template_work {
             self.new_template = Some(name);
             self.keep_editing(CloseWork::NewTemplate);
         }
 
-        if let Some((active, others)) =
-            drafts.restore::<(Option<Form>, Vec<Form>)>(draft_key::SESSION_FORM)
-        {
+        let (session, session_work) =
+            drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
+        if let Some((active, others)) = session_work {
             *self.parked_forms_mut() = others;
             if let Some(form) = active {
                 if let Some(note) = &form.editing
@@ -4454,22 +4461,23 @@ impl Sessions {
         self.recover_note(drafts, &folder);
         self.recover_template(drafts, &folder.join(super::TEMPLATES));
         let forms = self.unsent_forms();
-        drafts.keep(
-            draft_key::SESSION_FORM,
-            (forms.session.is_some() || !self.other_forms.is_empty())
-                .then_some((forms.session, &self.other_forms)),
+        session.changes(
+            drafts,
+            forms.session.is_some() || !self.other_forms.is_empty(),
+            || (forms.session, &self.other_forms),
         );
-        drafts.keep(draft_key::SESSION_TEMPLATE, forms.template);
-        drafts.keep(draft_key::SESSION_SCENES, self.scene_drafts.backup());
+        new_template.changes(drafts, forms.template.is_some(), || forms.template);
+        let lines = self.scene_drafts.backup();
+        scenes.changes(drafts, lines.is_some(), || lines);
     }
 
     /// Files can move while the app is closed. Look up a note by its ID.
     /// For a duplicate or missing note, try only its last relative path.
     fn recover_note(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
         use splat_content_ui::note_draft::{Backup, FileDraft};
-        if let Some((id, relative, backup)) =
-            drafts.restore::<(Uuid, PathBuf, Backup)>(draft_key::SESSION_NOTE)
-        {
+        let (note_copy, note_copy_work) =
+            drafts.claim::<(Uuid, PathBuf, Backup)>(&self.draft_editor, DraftKind::SESSION_NOTE);
+        if let Some((id, relative, backup)) = note_copy_work {
             let path = self
                 .gv_note_of(id)
                 .filter(|note| note.also.is_empty())
@@ -4491,23 +4499,22 @@ impl Sessions {
             .selected
             .zip(self.draft.as_ref())
             .filter(|(_, draft)| draft.unsaved());
-        drafts.keep(
-            draft_key::SESSION_NOTE,
+        note_copy.changes(drafts, note.is_some(), || {
             note.map(|(id, draft)| {
                 (
                     id,
                     draft.path.strip_prefix(folder).unwrap_or(&draft.path),
                     draft.backup(),
                 )
-            }),
-        );
+            })
+        });
     }
 
     fn recover_template(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
         use splat_content_ui::note_draft::{Backup, FileDraft};
-        if let Some((name, file_name, backup)) =
-            drafts.restore::<(String, PathBuf, Backup)>(draft_key::TEMPLATE_BODY)
-        {
+        let (template_copy, template_copy_work) =
+            drafts.claim::<(String, PathBuf, Backup)>(&self.draft_editor, DraftKind::TEMPLATE_BODY);
+        if let Some((name, file_name, backup)) = template_copy_work {
             let path = folder.join(file_name);
             if path.parent() != Some(folder)
                 || self
@@ -4528,16 +4535,15 @@ impl Sessions {
             .as_ref()
             .zip(self.template_draft.as_ref())
             .filter(|(_, draft)| draft.unsaved());
-        drafts.keep(
-            draft_key::TEMPLATE_BODY,
+        template_copy.changes(drafts, template.is_some(), || {
             template.map(|(name, draft)| {
                 (
                     name,
                     draft.path.strip_prefix(folder).unwrap_or(&draft.path),
                     draft.backup(),
                 )
-            }),
-        );
+            })
+        });
     }
 
     fn unsent_forms(&self) -> UnsentForms<'_> {
@@ -9334,6 +9340,11 @@ mod tests {
         sessions.poll(&ctx, Some(&b), &mut book);
         sessions.recover(&mut drafts);
         assert!(!sessions.has_unsent_forms());
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.recover(&mut drafts);
+        // The editor can be rebuilt between two polls, without a pass that sees it absent.
+        drafts.finish();
+        sessions = Sessions::default();
         sessions.poll(&ctx, Some(&a), &mut book);
         sessions.recover(&mut drafts);
         assert_eq!(sessions.folder_text(), "Elsewhere");
