@@ -1048,7 +1048,8 @@ Library's `LibraryKept`).
 
 - A whole-file action keeps the `FileAct` that the guarded write returns. It holds the files, their exact
   bytes before and after, and any warning. Undo reverses the changes while those bytes match.
-  On reload, call `Results::sweep_files` for a `FileResult`, or `sweep_slot` or `sweep_marked` for data kept
+  A successful write ends earlier file results on the paths it wrote (`FileEvent::Written`).
+  A reload checks the bytes (`FileEvent::Reload`). Use `Results::sweep_files` for a `FileResult`, or `sweep_slot` or `sweep_marked` for data kept
   beside marks. A result for part of a file checks its own part, so a change elsewhere can leave it in place.
 - `record` at the action issues its order, and the entry keeps it, so a draw cannot issue one. A new
   action of the same owner ends its earlier result. Each kind says what each end event does to it

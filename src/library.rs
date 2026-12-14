@@ -1203,7 +1203,7 @@ impl Library {
     /// frame: it reads the files.
     fn forget_changed_undos(&mut self) {
         use crate::content_workspace::CampaignDocument;
-        self.kept.sweep_files();
+        self.kept.sweep_files(&design::results::FileEvent::Reload);
         // Its Undo checks the package choices only, so other campaign edits keep it. It ends
         // only when a read proves the choices differ: a campaign file that cannot be read now
         // keeps it, as its failed Undo does (note §4), so the DM can try again once it reads.
@@ -1234,6 +1234,8 @@ impl Library {
     fn write_manifest(&mut self, module: Module, path: &str, exists: bool) {
         match crate::content_workspace::ManifestWrite::write_as(&module, path, exists) {
             Ok(write) => {
+                self.kept
+                    .sweep_files(&design::results::FileEvent::written(write.act()));
                 self.kept.set_manifest(write);
                 self.stale = true;
                 self.content_changed.reload(Some(module.path));
@@ -1268,6 +1270,8 @@ impl Library {
     fn separate_entries(&mut self, root: PathBuf, paths: &[String]) -> Result<(), String> {
         let edits = crate::content_workspace::ContentEdits::new_identities(&root, paths)?;
         let folder = root.file_name().unwrap_or_default().to_string_lossy();
+        self.kept
+            .sweep_files(&design::results::FileEvent::written(edits.act()));
         self.kept.set_identities((
             edits,
             crate::sentence!(
@@ -2673,11 +2677,12 @@ impl Library {
             None => {
                 let baseline = (!file_gone).then_some(note.text.as_str());
                 splat_content_ui::file_act::save_entry(&root, &note.path, baseline, &self.draft)
-                    .map(|(entry, _)| entry)
             }
         };
         match result {
-            Ok(entry) => {
+            Ok((entry, wrote)) => {
+                self.kept
+                    .sweep_files(&design::results::FileEvent::written(wrote.act()));
                 let l = self.loaded.as_mut().unwrap();
                 // A saved edit of the entry ends its link update's result and its earlier offer,
                 // whatever this save offers. A rename that passes the check gives a new offer.
@@ -5966,19 +5971,19 @@ mod tests {
         let mut kept = LibraryKept::default();
         kept.set_manifest(ManifestWrite::write(&module).unwrap());
         // The reload just after the write keeps the result and its Undo.
-        kept.sweep_files();
+        kept.sweep_files(&design::results::FileEvent::Reload);
         assert!(kept.manifest().is_some_and(ManifestWrite::on_disk));
         // The written file becomes a README: the result and its Undo go.
         let readme = "Notes on this adventure.\n";
         fs::write(&path, readme).unwrap();
-        kept.sweep_files();
+        kept.sweep_files(&design::results::FileEvent::Reload);
         assert!(kept.manifest().is_none());
         assert_eq!(fs::read(&path).unwrap(), readme.as_bytes());
         // A deleted file also ends the result.
         fs::remove_file(&path).unwrap();
         kept.set_manifest(ManifestWrite::write(&module).unwrap());
         fs::remove_file(&path).unwrap();
-        kept.sweep_files();
+        kept.sweep_files(&design::results::FileEvent::Reload);
         assert!(kept.manifest().is_none());
         // A replacement whose file changed back to the broken text also ends.
         let broken = "---\nsplat_kind: [\n---\n";
@@ -5986,7 +5991,7 @@ mod tests {
         kept.set_manifest(ManifestWrite::write(&module).unwrap());
         assert!(kept.manifest().unwrap().replaced());
         fs::write(&path, broken).unwrap();
-        kept.sweep_files();
+        kept.sweep_files(&design::results::FileEvent::Reload);
         assert!(kept.manifest().is_none());
         assert_eq!(fs::read(&path).unwrap(), broken.as_bytes());
     }
@@ -6599,6 +6604,35 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("Brand.md is now a separate entry.")),
             "Brand keeps its result line"
+        );
+        let brand_ticket = library.kept.ticket_of(KeptKind::Identity).unwrap();
+        let brand_before = library.kept.separated()[0].write.replaced().to_owned();
+        library.loaded = Some(load_all(&[m.clone(), source.clone()], None).unwrap());
+        library.set_open(Some(at(&library, "Ash")));
+        library.give_new_identity().unwrap();
+        let ash_ticket = library.kept.ticket_of(KeptKind::Identity).unwrap();
+        library.loaded = Some(load_all(&[m.clone(), source.clone()], None).unwrap());
+        library.set_open(Some(at(&library, "Ash")));
+        let _ = library
+            .draft
+            .replace(format!("{}\nSaved edit.\n", library.draft.as_str()));
+        library.save_selected(false);
+        assert!(
+            library.kept.identity_at(&ash_ticket).is_none(),
+            "Saving Ash ends its ticket without a reload"
+        );
+        library.press_footer(
+            Press {
+                id: LibraryPress::Undo,
+                ticket: Some(brand_ticket),
+            },
+            &crate::state_context::StateContext::new(),
+            &mut campaigns,
+        );
+        assert_eq!(
+            fs::read_to_string(m.path.join("Brand.md")).unwrap(),
+            brand_before,
+            "Saving Ash leaves Brand's Undo working"
         );
         let mut other = Library::default();
         let local = campaign.path.join("Local.md");

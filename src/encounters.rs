@@ -7392,6 +7392,7 @@ impl Encounters {
     fn refresh_file_results(&mut self) {
         if let Some(active) = &self.active {
             self.kept.sweep_slot(
+                &design::results::FileEvent::Reload,
                 &KeptOwner {
                     root: active.path.clone(),
                     kind: KeptResult::HouseRuleMade,
@@ -7400,7 +7401,8 @@ impl Encounters {
                 |made| &made.act,
             );
         }
-        self.separations.sweep_files();
+        self.separations
+            .sweep_files(&design::results::FileEvent::Reload);
     }
 
     /// A separation of this copy, or its Undo, worked: that copy's failure ends (another copy's

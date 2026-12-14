@@ -7,19 +7,18 @@
 //! (data and mark in one call) or `take` it (data out, mark ended). No writer can store data
 //! without its mark, and no mark outlives its data.
 //!
-//! Every kind but a copy, a made entry and a deleted entry holds one result at a time: a new act
+//! Copies, separations, creations and deletions have a result per file. For other kinds a new act
 //! of that kind replaces the older result, whose order (and ticket) ends with it. Copies are
 //! several per file, each owned by the file it linked and the path it copied. Made and deleted
 //! entries are one per file (`keyed!`): a new act on that file replaces its result, and an act on
-//! another file leaves it. Scope is `()`: a campaign switch hides none of them;
-//! each kind's own end events decide. See `KeptMark::ENDS` and `forget_changed_undos`.
+//! another file leaves it. The mark store spans campaigns. The reader filters each file by its owner. See `KeptMark::ENDS` and `forget_changed_undos`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use super::{DependencyUndo, FileId, IdentityUndo, LetGo, OwnerKey, Scope, SelectionUndo};
 use crate::content_workspace::{ContentEdits, ManifestWrite};
 use crate::design::{
     self,
     outcome::{KeptLine, KeptOutcome, PaneFrame, Sentence},
-    results::{Ends, Kept, Ticket, result_scope},
+    results::{Ends, FileEvent, Kept, Ticket, result_scope},
 };
 use crate::persistence::Module;
 use std::path::PathBuf;
@@ -193,15 +192,15 @@ macro_rules! slot {
 /// replaces the older one, with its mark), its `take` (data out, mark ended), its
 /// place by ticket and its footer line.
 macro_rules! keyed {
-    ($($kind:ident: $field:ident: $ty:ty, $key:ident => $all:ident, $set:ident, $take:ident, $at:ident, $line:ident;)*) => {$(
+    ($($kind:ident: $field:ident: $ty:ty, $key:ident, $arg:ident => $act:expr; $all:ident, $set:ident, $take:ident, $at:ident, $line:ident;)*) => {$(
         pub(super) fn $all(&self) -> &[$ty] {
             &self.$field
         }
 
         pub(super) fn $set(&mut self, value: $ty) {
+            let $arg = &value;
+            self.sweep_files(&FileEvent::written($act));
             let owner = KeptOwner::file(KeptKind::$kind, $key(&value));
-            self.$field
-                .retain(|old| KeptOwner::file(KeptKind::$kind, $key(old)) != owner);
             // `record` ends the older mark of the same owner.
             self.marks.record(KeptMark(owner));
             self.$field.push(value);
@@ -243,9 +242,9 @@ fn identity_file(undo: &IdentityUndo) -> &std::path::Path {
 
 impl LibraryKept {
     keyed! {
-        Identity: identity: IdentityUndo, identity_file => separated, set_identity, take_identity, identity_at, identity_line;
-        Made: made: MadeResult, made_file => made, set_made, take_made, made_at, made_line;
-        Deleted: deleted: DeletedEntry, deleted_file => deleted, set_deleted, take_deleted, deleted_at, deleted_line;
+        Identity: identity: IdentityUndo, identity_file, v => v.write.act(); separated, set_identity, take_identity, identity_at, identity_line;
+        Made: made: MadeResult, made_file, v => v.0.act(); made, set_made, take_made, made_at, made_line;
+        Deleted: deleted: DeletedEntry, deleted_file, v => &v.1; deleted, set_deleted, take_deleted, deleted_at, deleted_line;
     }
 
     slot! {
@@ -275,35 +274,42 @@ impl LibraryKept {
         }
     }
 
-    /// Check the files once, when the catalogue reloads.
-    pub(super) fn sweep_files(&mut self) {
+    /// End the affected results before recording the new one.
+    pub(super) fn sweep_files(&mut self, event: &FileEvent<'_>) {
         self.marks.sweep_slot(
+            event,
             &KeptOwner::of(KeptKind::Manifest),
             &mut self.manifest,
             ManifestWrite::act,
         );
         self.marks.sweep_slot(
+            event,
             &KeptOwner::of(KeptKind::Identities),
             &mut self.identities,
             |(edits, _)| edits.act(),
         );
         self.marks.sweep_marked(
+            event,
             &mut self.identity,
             |undo| KeptOwner::file(KeptKind::Identity, identity_file(undo)),
             |undo| undo.write.act(),
         );
         self.marks.sweep_marked(
+            event,
             &mut self.made,
             |value| KeptOwner::file(KeptKind::Made, made_file(value)),
             |value| value.0.act(),
         );
         self.marks.sweep_marked(
+            event,
             &mut self.deleted,
             |value| KeptOwner::file(KeptKind::Deleted, deleted_file(value)),
             |value| &value.1,
         );
         self.marks
-            .sweep_marked(&mut self.copies, KeptOwner::copy, |copy| copy.made.act());
+            .sweep_marked(event, &mut self.copies, KeptOwner::copy, |copy| {
+                copy.made.act()
+            });
     }
 
     /// The copies, oldest first.
@@ -313,6 +319,7 @@ impl LibraryKept {
 
     /// A new copy, the newest result: its own mark.
     pub(super) fn push_copy(&mut self, undo: DependencyUndo) {
+        self.sweep_files(&FileEvent::written(undo.made.act()));
         self.marks.record(KeptMark(KeptOwner::copy(&undo)));
         self.copies.push(undo);
     }

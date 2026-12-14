@@ -262,11 +262,38 @@ pub trait Kept {
     const LIFE: Option<Duration> = None;
 }
 
+/// A reload checks the disk. A successful write ends earlier actions on those
+/// paths even if the new action happened to write identical bytes.
+pub enum FileEvent<'a> {
+    Reload,
+    Written(std::collections::HashSet<&'a std::path::Path>),
+}
+
+impl<'a> FileEvent<'a> {
+    pub fn written<B, A>(act: &'a FileAct<B, A>) -> Self
+    where
+        B: FileBytes,
+        A: FileBytes,
+    {
+        Self::Written(act.files().iter().map(|file| file.path.as_path()).collect())
+    }
+
+    fn ends<B: FileBytes, A: FileBytes>(&self, act: &FileAct<B, A>) -> bool {
+        match self {
+            Self::Reload => act.changed_file().is_some(),
+            Self::Written(paths) => act
+                .files()
+                .iter()
+                .any(|file| paths.contains(file.path.as_path())),
+        }
+    }
+}
+
 /// A kept result that depends on every byte its act left on disk.
 /// The sweep requires a kind that checks the disk on reload.
 ///
 /// ```
-/// # use splat_design::ownership::{Ends, Kept, Owner, Results, FileResult};
+/// # use splat_design::ownership::{Ends, FileEvent, Kept, Owner, Results, FileResult};
 /// # use splat_campaign::file_batch::FileAct;
 /// # #[derive(Clone, PartialEq, Eq)] struct Note;
 /// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
@@ -281,11 +308,11 @@ pub trait Kept {
 /// #     type After = Option<Vec<u8>>;
 /// #     fn act(&self) -> &FileAct { &self.0 }
 /// # }
-/// Results::<Note, Saved>::new().sweep_files();
+/// Results::<Note, Saved>::new().sweep_files(&FileEvent::Reload);
 /// ```
 ///
 /// ```compile_fail
-/// # use splat_design::ownership::{Ends, Kept, Owner, Results, FileResult};
+/// # use splat_design::ownership::{Ends, FileEvent, Kept, Owner, Results, FileResult};
 /// # use splat_campaign::file_batch::FileAct;
 /// # #[derive(Clone, PartialEq, Eq)] struct Note;
 /// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
@@ -300,7 +327,7 @@ pub trait Kept {
 /// #     type After = Option<Vec<u8>>;
 /// #     fn act(&self) -> &FileAct { &self.0 }
 /// # }
-/// Results::<Note, Saved>::new().sweep_files();
+/// Results::<Note, Saved>::new().sweep_files(&FileEvent::Reload);
 /// ```
 pub trait FileResult: Kept {
     type Before: FileBytes;
@@ -1057,7 +1084,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// caller can show it without a mark.
     ///
     /// ```
-    /// # use splat_design::ownership::{Ends, Kept, Owner, OwnerChanged, Results};
+    /// # use splat_design::ownership::{Ends, FileEvent, Kept, Owner, OwnerChanged, Results};
     /// # use splat_campaign::file_batch::FileAct;
     /// # #[derive(Clone, PartialEq, Eq)] struct Note;
     /// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
@@ -1067,11 +1094,11 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     ///     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     /// #     fn owner(&self) -> Note { Note }
     /// # }
-    /// Results::<Note, Mark>::new().sweep_slot(&Note, &mut None::<FileAct>, |act| act);
+    /// Results::<Note, Mark>::new().sweep_slot(&FileEvent::Reload, &Note, &mut None::<FileAct>, |act| act);
     /// ```
     ///
     /// ```compile_fail
-    /// # use splat_design::ownership::{Ends, Kept, Owner, OwnerChanged, Results};
+    /// # use splat_design::ownership::{Ends, FileEvent, Kept, Owner, OwnerChanged, Results};
     /// # use splat_campaign::file_batch::FileAct;
     /// # #[derive(Clone, PartialEq, Eq)] struct Note;
     /// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
@@ -1081,19 +1108,17 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     ///     const ENDS: Ends = Ends { owner_changed: OwnerChanged::Stays, ..Ends::UNDO_UNTIL_OWNER_CHANGE };
     /// #     fn owner(&self) -> Note { Note }
     /// # }
-    /// Results::<Note, Mark>::new().sweep_slot(&Note, &mut None::<FileAct>, |act| act);
+    /// Results::<Note, Mark>::new().sweep_slot(&FileEvent::Reload, &Note, &mut None::<FileAct>, |act| act);
     /// ```
     pub fn sweep_slot<V, B: FileBytes, A: FileBytes>(
         &mut self,
+        event: &FileEvent<'_>,
         owner: &O,
         slot: &mut Option<V>,
         act: impl Fn(&V) -> &FileAct<B, A>,
     ) {
         const { assert!(matches!(T::ENDS.owner_changed, OwnerChanged::Ends)) };
-        if slot
-            .take_if(|value| act(value).changed_file().is_some())
-            .is_some()
-        {
+        if slot.take_if(|value| event.ends(act(value))).is_some() {
             self.owner_changed(owner);
         }
     }
@@ -1102,6 +1127,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// whole folder has gone away.
     pub fn sweep_marked<V, B: FileBytes, A: FileBytes>(
         &mut self,
+        event: &FileEvent<'_>,
         values: &mut Vec<V>,
         owner: impl Fn(&V) -> O,
         act: impl Fn(&V) -> &FileAct<B, A>,
@@ -1110,7 +1136,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     {
         let mut ended = std::collections::HashSet::new();
         values.retain(|value| {
-            let keep = act(value).changed_file().is_none();
+            let keep = !event.ends(act(value));
             if !keep {
                 ended.insert(owner(value));
             }
@@ -1121,13 +1147,13 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         }
     }
 
-    /// A reload checks all whole-file results with the same guard as Undo.
-    pub fn sweep_files(&mut self)
+    /// A write ends earlier acts on its files. A reload checks the bytes as Undo does.
+    pub fn sweep_files(&mut self, event: &FileEvent<'_>)
     where
         T: FileResult,
     {
         const { assert!(matches!(T::ENDS.disk_changed, DiskChanged::Checked)) };
-        self.disk_changed(|result| result.act().changed_file().is_none());
+        self.disk_changed(|result| !event.ends(result.act()));
     }
 
     /// The files changed on disk (a reload, a file event). `holds` says whether a result still
@@ -2034,7 +2060,7 @@ mod tests {
         write(&a, None, old);
         let ticket = results.record_ticketed(Saved(A, write(&a, Some(old), "new")));
         let other = results.record_ticketed(Saved(B, write(&b, None, "B")));
-        results.sweep_files();
+        results.sweep_files(&FileEvent::Reload);
         results
             .undo_by(ticket, |value| value.act().undo())
             .ok()
@@ -2056,7 +2082,7 @@ mod tests {
             matches!(refusal, Err(ByTicket::Failed(words)) if words.contains("B.md")),
             "Undo names the changed file"
         );
-        results.sweep_files();
+        results.sweep_files(&FileEvent::Reload);
         assert!(results.is_empty(), "Reload ends the changed result");
         assert_eq!(
             fs::read(&b).unwrap(),

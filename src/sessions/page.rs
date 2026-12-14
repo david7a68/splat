@@ -2847,8 +2847,10 @@ impl Sessions {
         // the folder again, and a result whose folder is gone ends.
         self.end_folder_listing();
         self.folder_moves.disk_changed(|moved| moved.to.is_dir());
-        self.separate.sweep_files();
-        self.deleted_templates.sweep_files();
+        self.separate
+            .sweep_files(&design::results::FileEvent::Reload);
+        self.deleted_templates
+            .sweep_files(&design::results::FileEvent::Reload);
         let Some(folder) = &self.folder else {
             if !self.notes.is_empty() {
                 self.notes_revision += 1;
@@ -2978,10 +2980,10 @@ impl Sessions {
         let path = draft.path.clone();
         self.followed_write = Some((path.clone(), writes));
         if writes > 0 {
-            self.separate.owner_changed(&kept::FolderFile {
-                root: self.page().root,
-                path: path.clone(),
-            });
+            self.separate
+                .sweep_files(&design::results::FileEvent::Written(
+                    [path.as_path()].into(),
+                ));
             self.read_file_again(&path);
         }
     }
