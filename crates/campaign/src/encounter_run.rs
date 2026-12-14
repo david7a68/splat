@@ -667,8 +667,7 @@ impl Phase {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(bound = "")]
-pub struct State<C = ()> {
+pub struct State {
     pub participants: Vec<Participant>,
     #[serde(default, skip_serializing_if = "Sides::is_empty")]
     pub sides: Sides,
@@ -687,14 +686,9 @@ pub struct State<C = ()> {
     /// belongs to the step, so Undo takes it back with the HP. Not saved.
     #[serde(skip)]
     pub roll_results: BTreeMap<usize, String>,
-    /// The save as it stood before the next step applied its damage, so Undo of that step
-    /// arms the save again with its results. Only the state before a save's damage step has
-    /// one. Not saved.
-    #[serde(skip)]
-    pub cast: Option<C>,
 }
 
-impl<C> State<C> {
+impl State {
     /// A side already in the fight keeps its role even if a group names it differently.
     pub fn keep_sides(&mut self) {
         for p in &self.participants {
@@ -1033,8 +1027,7 @@ impl Recovery {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(bound = "")]
-pub struct SavedRun<C = ()> {
+pub struct SavedRun {
     #[serde(default)]
     pub rest_order: u64,
     pub version: u32,
@@ -1049,7 +1042,7 @@ pub struct SavedRun<C = ()> {
     /// Saves from before this have none, and offer no inspiration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inspiration: Option<Inspiration>,
-    pub state: State<C>,
+    pub state: State,
     pub setup_details: String,
     /// Saves from before this choice load with it off. The DM can start sync from the run.
     #[serde(default)]
@@ -1066,7 +1059,7 @@ pub struct SavedRun<C = ()> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<Box<serde_json::value::RawValue>>,
 }
-impl<C> SavedRun<C> {
+impl SavedRun {
     /// A run file's text as a run: of this campaign, or of any campaign when a folder is
     /// checked with no campaign open. Every reader of a run file comes through here.
     fn parse(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
@@ -1109,7 +1102,7 @@ impl<C> SavedRun<C> {
     }
 }
 /// What `Run::open` requires of a saved state, and of each state an Undo step gives back.
-fn valid_state<C>(state: &State<C>) -> bool {
+fn valid_state(state: &State) -> bool {
     let count = state.participants.len();
     let order: BTreeSet<_> = state.order.iter().copied().collect();
     count > 0
@@ -1202,7 +1195,7 @@ impl From<&Participant> for FightRow {
 
 /// Check the same saved-run model as normal loading, without opening a campaign.
 pub fn check_saved_text(text: &str) -> Result<(), String> {
-    SavedRun::<()>::reopen(text.as_bytes(), None).map(drop)
+    SavedRun::reopen(text.as_bytes(), None).map(drop)
 }
 
 /// A saved run's file, within the size limit, including a file that grows during the read.
@@ -1230,12 +1223,12 @@ pub fn read_saved_bytes(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Every reader of a run file by its path comes through here, so a file that does not read is
 /// named in the reason.
-pub fn read_saved<C>(path: &Path, campaign: Uuid) -> Result<SavedRun<C>, String> {
+pub fn read_saved(path: &Path, campaign: Uuid) -> Result<SavedRun, String> {
     reopen_file(path, &read_saved_bytes(path)?, campaign)
 }
 
 /// The run in this file's bytes, of this campaign, with the file named in a reason.
-pub fn reopen_file<C>(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun<C>, String> {
+pub fn reopen_file(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun, String> {
     SavedRun::reopen(bytes, Some(campaign)).map_err(|reason| {
         let file = path.file_name().map_or_else(
             || path.display().to_string(),
@@ -1282,7 +1275,7 @@ fn invalid_run(bytes: &[u8], error: &serde_json::Error) -> String {
 
 /// How the players stood when this run was last saved.
 pub fn party_at_end(path: &Path, campaign: Uuid) -> Result<BTreeMap<Uuid, (i64, i64)>, String> {
-    Ok(read_saved::<()>(path, campaign)?
+    Ok(read_saved(path, campaign)?
         .state
         .participants
         .iter()
@@ -1293,7 +1286,7 @@ pub fn party_at_end(path: &Path, campaign: Uuid) -> Result<BTreeMap<Uuid, (i64, 
 
 /// A finished or interrupted fight, to read in place.
 pub fn fight_summary(path: &Path, campaign: Uuid) -> Result<FightSummary, String> {
-    let run = read_saved::<()>(path, campaign)?;
+    let run = read_saved(path, campaign)?;
     Ok(saved_summary(&run))
 }
 

@@ -33,7 +33,7 @@ pub fn plain_roll(times: u32, key: &str) -> String {
 
 /// Everyone with loot: the encounter first, then participants in turn order. `prep` is the
 /// run's read-aloud text and notes, whose `## Loot` list is the encounter's.
-pub fn holders<C>(name: &str, prep: &str, state: &State<C>) -> Vec<Holder> {
+pub fn holders(name: &str, prep: &str, state: &State) -> Vec<Holder> {
     let mut holders = Vec::new();
     let own = loot::items(prep);
     if !own.is_empty() {
@@ -63,7 +63,7 @@ pub fn holders<C>(name: &str, prep: &str, state: &State<C>) -> Vec<Holder> {
 /// encounter's, each creature's at 0 HP, and each standing creature with a line the DM rolled.
 /// A rolled roll is a reward the DM chose to make, so it is never left out of the record; the
 /// standing creature's other lines stay with it (`note_lines`).
-pub fn reward_holders<C>(holders: Vec<Holder>, state: &State<C>) -> Vec<Holder> {
+pub fn reward_holders(holders: Vec<Holder>, state: &State) -> Vec<Holder> {
     let (open, standing): (Vec<Holder>, Vec<Holder>) =
         holders.into_iter().partition(|holder| holder.open);
     let rolled = standing.into_iter().filter(|holder| {
@@ -76,7 +76,7 @@ pub fn reward_holders<C>(holders: Vec<Holder>, state: &State<C>) -> Vec<Holder> 
 /// `(not rolled)`, and words as the note has them. The flag marks a roll not made. A creature
 /// still standing gives only its rolled lines' results: its items and its rolls not made are
 /// still its own.
-pub fn note_lines<C>(state: &State<C>, holder: &Holder) -> Vec<(String, bool)> {
+pub fn note_lines(state: &State, holder: &Holder) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for (at, line) in holder.lines.iter().enumerate() {
         let found = state.loot.get(&place(&holder.key, at));
@@ -116,7 +116,7 @@ pub fn rewards(
     campaign: uuid::Uuid,
     run: uuid::Uuid,
 ) -> Result<Rewards, String> {
-    let saved = read_saved::<()>(path, campaign)?;
+    let saved = read_saved(path, campaign)?;
     if saved.id != run
         || !matches!(
             saved.state.phase,
@@ -136,7 +136,7 @@ impl Rewards {
 
     /// The rewards of a fight named `name`, with its prep text, from its state: the saved run
     /// (`rewards`) and the open run's ended view read this one function.
-    pub fn of<C>(name: &str, prep: &str, state: &State<C>) -> Self {
+    pub fn of(name: &str, prep: &str, state: &State) -> Self {
         let mut out = Rewards::default();
         for p in &state.participants {
             let role = state.sides.role(&p.side);

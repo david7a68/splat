@@ -447,14 +447,14 @@ const NEEDS_HP: &str = "Type its HP. A creature made up here has no stat block."
 impl Run {
     /// An ended fight shows its summary, with no panel to add from.
     pub fn takes_arrivals(&self) -> bool {
-        !matches!(self.state.phase, Phase::Ended { .. })
+        !matches!(self.fight.state.phase, Phase::Ended { .. })
     }
 
     /// The panel for what joins the fight, in place of whatever was open beside the list.
     pub fn show_arrivals(&mut self) {
-        self.panel = super::Panel::Groups;
-        self.close_lookup = true;
-        self.focus_amount = false;
+        self.page.panel = super::Panel::Groups;
+        self.page.close_lookup = true;
+        self.page.focus_amount = false;
         self.ad_hoc.focus.set(Some(if self.ad_hoc.picked.is_some() {
             ArrivalFocus::Hp
         } else {
@@ -464,8 +464,8 @@ impl Run {
 
     /// Leave the unfinished form with its fight. The next opening restores it.
     pub fn close_arrivals(&mut self) {
-        self.panel = super::Panel::Reference;
-        self.focus_amount = self.state.phase == super::Phase::Running;
+        self.page.panel = super::Panel::Reference;
+        self.page.focus_amount = self.fight.state.phase == super::Phase::Running;
     }
 
     /// An NPC with no stat block joins as a creature made up at the table: the form, with its
@@ -538,14 +538,15 @@ impl Run {
     /// The name in the made-up form, while Arrivals shows it.
     #[cfg(test)]
     pub fn made_up_name(&self) -> Option<&str> {
-        (self.panel == super::Panel::Groups && self.ad_hoc.focus.get() == Some(ArrivalFocus::Hp))
-            .then_some(self.ad_hoc.query.as_str())
+        (self.page.panel == super::Panel::Groups
+            && self.ad_hoc.focus.get() == Some(ArrivalFocus::Hp))
+        .then_some(self.ad_hoc.query.as_str())
     }
 
     /// The sides this run already has, so that a new creature joins one and not a misspelling.
     pub fn sides_to_join(&self) -> Vec<String> {
         let mut sides = vec![DEFAULT_SIDE.to_owned()];
-        for participant in &self.state.participants {
+        for participant in &self.fight.state.participants {
             if !sides.contains(&participant.side) {
                 sides.push(participant.side.clone());
             }
@@ -642,7 +643,7 @@ impl Run {
         self.run_command(Command::AddCreature(group, total));
         if self.error.is_none() {
             self.ad_hoc = AdHoc::default();
-            self.return_focus = self.lookup_open;
+            self.page.return_focus = self.page.lookup_open;
         }
     }
 
@@ -684,7 +685,7 @@ impl Run {
             return Vec::new();
         };
         let mut rows = std::collections::BTreeMap::new();
-        for (index, p) in self.state.participants.iter().enumerate() {
+        for (index, p) in self.fight.state.participants.iter().enumerate() {
             let row = rows.entry(p.definition.id).or_insert(index);
             if p.present {
                 *row = index;
@@ -693,7 +694,7 @@ impl Run {
         party
             .iter()
             .filter_map(|member| match rows.get(&member.entry.id) {
-                Some(&index) if self.state.participants[index].present => None,
+                Some(&index) if self.fight.state.participants[index].present => None,
                 row => Some(MemberToJoin {
                     member: member.clone(),
                     absent: row.copied(),
@@ -749,7 +750,7 @@ impl Run {
         self.run_command(Command::MemberJoins(group, total, carry.cloned()));
         if self.error.is_none() {
             self.member_totals.remove(&id);
-            self.return_focus = self.lookup_open;
+            self.page.return_focus = self.page.lookup_open;
         }
     }
 }

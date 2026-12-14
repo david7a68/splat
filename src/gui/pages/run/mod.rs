@@ -46,7 +46,7 @@ pub(crate) fn review_conflict(root: &mut SplatRoot, key: Option<&str>) {
     if let Some(run) = root.app.encounters.run_mut()
         && let Some(index) = run.review_conflict(key)
     {
-        let id = panel::body_id(run, run.panel, index);
+        let id = panel::body_id(run, run.page.panel, index);
         root.pages
             .run
             .panel_scroll(&id)
@@ -59,7 +59,7 @@ fn review_error(root: &mut SplatRoot) {
     if let Some(run) = root.app.encounters.run_mut()
         && let Some(index) = run.review_error()
     {
-        let id = panel::body_id(run, run.panel, index);
+        let id = panel::body_id(run, run.page.panel, index);
         root.pages
             .run
             .panel_scroll(&id)
@@ -111,7 +111,7 @@ impl State {
             CopyOf::Log(_) => ("run-log-copy", "Copy log"),
             CopyOf::Loot => ("run-loot-copy", "Copy loot"),
         };
-        let owner = (run.id(), *run.revision, what);
+        let owner = (run.id(), **run.revision(), what);
         let copied = self.copied.as_ref().and_then(kit::Copied::owner) == Some(&owner);
         kit::Button::quiet(id, if copied { "Copied" } else { label })
             .name(label)
@@ -121,8 +121,8 @@ impl State {
             .on_click(cx.listener(move |root: &mut SplatRoot, _, window, cx| {
                 if let Some(run) = root.app.encounters.run().filter(|run| {
                     run.id() == owner.0
-                        && *run.revision == owner.1
-                        && !matches!(what, CopyOf::Log(count) if count != run.state.log.len())
+                        && **run.revision() == owner.1
+                        && !matches!(what, CopyOf::Log(count) if count != run.state().log.len())
                 }) {
                     let text = match what {
                         CopyOf::Log(_) => run.log_text(),
@@ -207,14 +207,10 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         run.autosave();
         // A question opens its row's menu once; when that menu closes (Escape, a press outside,
         // another menu) the question is cancelled.
-        let asked = run
-            .asking
-            .as_ref()
-            .map(|asking| asking.row)
-            .and_then(|row| {
-                let key = run.state.participants.get(row)?.key.clone();
-                Some(roster::row_menu_id(&key))
-            });
+        let asked = run.asking().map(|asking| asking.row).and_then(|row| {
+            let key = run.state().participants.get(row)?.key.clone();
+            Some(roster::row_menu_id(&key))
+        });
         if let Some(id) = asked {
             if run.take_ask_menu() {
                 kit::menu::open_popup(id, window, cx);
@@ -223,8 +219,8 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
             }
         }
         // A key asked for the keyboard on Begin combat or on the Conditions tab.
-        let begin = std::mem::take(&mut run.focus_begin);
-        let conditions = std::mem::take(&mut run.focus_conditions);
+        let begin = std::mem::take(&mut run.page.focus_begin);
+        let conditions = std::mem::take(&mut run.page.focus_conditions);
         let pages = &root.pages.run;
         if let Some(handle) = begin.then_some(pages.begin_focus.as_ref()).flatten() {
             window.focus(handle, cx);
@@ -271,7 +267,12 @@ pub(crate) fn render(
         cx.notify();
         return div().into_any_element();
     }
-    let Some(phase) = root.app.encounters.run().map(|run| run.state.phase.clone()) else {
+    let Some(phase) = root
+        .app
+        .encounters
+        .run()
+        .map(|run| run.state().phase.clone())
+    else {
         return div().into_any_element();
     };
     // The live reading column takes only room beyond the roster and card. Resizing
@@ -280,7 +281,7 @@ pub(crate) fn render(
     let reading = (phase == Phase::Running && spare >= theme::PANEL_MIN_WIDTH)
         .then(|| spare.min(theme::PANEL_MAX_WIDTH));
     if let Some(run) = root.app.encounters.run_mut() {
-        run.reading_column = reading.is_some();
+        run.page.reading_column = reading.is_some();
     }
     let body = match phase {
         Phase::Setup => setup::render(root, window, cx),
@@ -288,7 +289,7 @@ pub(crate) fn render(
         Phase::Ended { .. } => ended::render(root, window, cx),
     };
     let dialog = footer::close_dialog(root, window, cx).or_else(|| {
-        let pending = root.app.encounters.run()?.stopping.as_ref()?;
+        let pending = root.app.encounters.run()?.stopping()?;
         Some(super::party::sync_editor::stop_dialog(
             pending,
             "Stop sync for this fight?",
@@ -303,13 +304,13 @@ pub(crate) fn render(
     });
     // Each focus request is for the frame that drew its field.
     if let Some(run) = root.app.encounters.run_mut() {
-        run.focus_amount = false;
-        run.focus_outcome = false;
-        run.focus_field = None;
-        run.focus_other_effect = false;
-        run.focus_heal = false;
-        run.focus_tag = false;
-        run.focus_note = false;
+        run.page.focus_amount = false;
+        run.page.focus_outcome = false;
+        run.page.focus_field = None;
+        run.page.focus_other_effect = false;
+        run.page.focus_heal = false;
+        run.page.focus_tag = false;
+        run.page.focus_note = false;
         for field in run.effect_fields.values_mut() {
             field.focus = false;
         }
@@ -387,12 +388,9 @@ pub(super) fn side_width(side: Side, room: Pixels, window: Pixels, cx: &App) -> 
 fn arrivals_prepare(
     root: &mut SplatRoot,
 ) -> Vec<crate::design::outcome::plain::PlainLine<view::ArrivalPress>> {
-    let Some(run) = root
-        .app
-        .encounters
-        .run_mut()
-        .filter(|run| run.panel == crate::encounter_run::Panel::Groups && !run.hide_panel)
-    else {
+    let Some(run) = root.app.encounters.run_mut().filter(|run| {
+        run.page.panel == crate::encounter_run::Panel::Groups && !run.page.hide_panel
+    }) else {
         return Vec::new();
     };
     run.keep_offered_lines();
@@ -444,7 +442,7 @@ pub(crate) fn pause_for_recording(
     cx: &mut Context<SplatRoot>,
 ) {
     if root.app.encounters.run().is_some_and(|run| {
-        run.id() == id && run.state.phase == Phase::Running && run.close_block().is_none()
+        run.id() == id && run.state().phase == Phase::Running && run.close_block().is_none()
     }) {
         root.app.run_origin = Page::Sessions;
         root.show_page(Page::Run, cx);
@@ -472,7 +470,7 @@ fn closed(root: &mut SplatRoot, discard: bool, cx: &mut Context<SplatRoot>) {
         && loses_draft(root)
         && let Some(run) = root.app.encounters.run_mut()
     {
-        run.closing.open();
+        run.ask_close();
         cx.notify();
         return;
     }
@@ -526,7 +524,7 @@ fn claims_undo_key(root: &SplatRoot) -> bool {
     root.app
         .encounters
         .run()
-        .is_some_and(|run| matches!(run.state.phase, Phase::Running))
+        .is_some_and(|run| matches!(run.state().phase, Phase::Running))
 }
 
 /// The run's Undo (`kit::Undo`, in `scope`) with the run's rules: its key while the keys work,
@@ -557,8 +555,8 @@ fn undo_button_keyed(
         .hint(label);
     let button = if key
         && run.step_count() > 0
-        && matches!(run.state.phase, Phase::Running)
-        && !run.lookup_open
+        && matches!(run.state().phase, Phase::Running)
+        && !run.page.lookup_open
     {
         button.key(kit::undo_key::KEY)
     } else {

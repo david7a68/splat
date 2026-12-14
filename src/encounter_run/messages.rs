@@ -10,7 +10,7 @@ impl Run {
     /// What a footer choice does, but the step's Undo, which goes by its ticket (`run_press`
     /// undoes it before it calls this). A command it gives the caller runs as the view's other
     /// commands do.
-    pub fn press_message(&mut self, press: RunPress) -> Option<Command> {
+    pub(super) fn press_message(&mut self, press: RunPress) -> Option<Command> {
         match press {
             RunPress::UndoStep => None,
             RunPress::SaveAsNew => {
@@ -29,15 +29,15 @@ impl Run {
             }
             RunPress::DismissRefusal => {
                 self.unend_refused = None;
-                self.undo_refused = None;
+                self.fight.undo_refused = None;
                 None
             }
             RunPress::ToPackages => {
-                self.wants_packages = true;
+                self.page.wants_packages = true;
                 None
             }
             RunPress::DismissUnread => {
-                self.undo_unread = false;
+                self.fight.undo_unread = false;
                 None
             }
             RunPress::UseSaved => {
@@ -58,24 +58,24 @@ impl Run {
                 .setup_inputs
                 .iter()
                 .find_map(|(&index, value)| {
-                    let row = self.state.participants.get(index)?;
+                    let row = self.fight.state.participants.get(index)?;
                     (row.present && Self::invalid_total(value)).then(|| {
                         format!("Enter a whole initiative total for {}.", row.shown_name())
                     })
                 })
-                .or_else(|| self.state.not_ready()),
+                .or_else(|| self.fight.state.not_ready()),
         }
     }
 
     /// The close step's note about what stays saved, in each phase.
     pub fn close_note(&self) -> String {
-        match self.state.phase {
+        match self.fight.state.phase {
             super::Phase::Setup if self.untouched_setup() => {
                 "Nothing was done, so no run is kept.".to_owned()
             }
             super::Phase::Setup => "The fight stays saved, in setup.".to_owned(),
             super::Phase::Running => {
-                close_saved_words(self.syncs.values().any(|sync| sync.enabled))
+                close_saved_words(self.fight.syncs.values().any(|sync| sync.enabled))
             }
             super::Phase::Ended { .. } => "The fight stays saved.".to_owned(),
         }

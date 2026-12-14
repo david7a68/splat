@@ -10,7 +10,7 @@ use theme::Density;
 
 /// All phases leave by the same action. Pause opens the decision if sync needs attention.
 pub(super) fn close_button(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Button {
-    let button = if run.state.phase == crate::encounter_run::Phase::Running {
+    let button = if run.state().phase == crate::encounter_run::Phase::Running {
         kit::Button::quiet("run-pause", "Pause fight")
     } else {
         kit::Button::quiet("run-close", "Close fight").blocked(run.close_reason())
@@ -38,15 +38,7 @@ pub(super) fn request_close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 pub(super) fn end_fight(cx: &mut Context<SplatRoot>) -> kit::Button {
     kit::Button::quiet("run-end", "End fight…")
         .density(Density::Read)
-        .on_click(on_run(cx, |run| {
-            if run.outcome.is_empty()
-                && let Some(outcome) = run.outcome_before_continue()
-            {
-                run.outcome = outcome.to_owned();
-            }
-            run.ending = true;
-            run.focus_outcome = true;
-        }))
+        .on_click(on_run(cx, Run::ask_end))
 }
 
 /// `Start combat sync` or `Stop sync`, while the run has linked characters (`party_sync_action`).
@@ -85,7 +77,7 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
             .on_click(on_run(cx, move |run| {
                 if stopping == matches!(run.party_sync_plan(), PartySync::Stop(_)) {
                     run.toggle_party_sync();
-                    run.return_focus = run.lookup_open;
+                    run.page.return_focus = run.page.lookup_open;
                 }
             })),
     )
@@ -95,19 +87,16 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
 fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let end = |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
         if let Some(run) = root.app.encounters.run_mut()
-            && run.ending
-            && run.state.phase == crate::encounter_run::Phase::Running
+            && run.ending()
+            && run.state().phase == crate::encounter_run::Phase::Running
         {
             let outcome = run.outcome.trim().to_owned();
-            run.ending = false;
+            run.dismiss_dialog();
             run.run_command(Command::End(outcome));
         }
         cx.notify();
     };
-    let keep = |run: &mut Run| {
-        run.ending = false;
-        run.return_focus = run.lookup_open;
-    };
+    let keep = Run::back_to_fight;
     kit::Dialog::new("run-end-dialog", "End fight?")
         .child(kit::secondary_text("Outcome (optional)"))
         .child(
@@ -117,7 +106,7 @@ fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyEleme
                     run.outcome.clone(),
                 )
                 .name("Outcome")
-                .focus_selected(run.focus_outcome)
+                .focus_selected(run.page.focus_outcome)
                 .on_change(kit::on_edit(cx, |root, words: &str| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         words.clone_into(&mut run.outcome);
@@ -180,10 +169,10 @@ pub(super) fn close_dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let run = root.app.encounters.run()?;
-    if !run.closing.is_open() {
-        return run.ending.then(|| end_step(run, window, cx));
+    if !run.closing() {
+        return run.ending().then(|| end_step(run, window, cx));
     }
-    let pausing = run.state.phase == crate::encounter_run::Phase::Running;
+    let pausing = run.state().phase == crate::encounter_run::Phase::Running;
     let cannot_save = run.strip().not_saved;
     let loses_draft = super::loses_draft(root);
     let stranded = run.stranded_names();
@@ -196,7 +185,7 @@ pub(super) fn close_dialog(
     } else if let Some(index) = conflict {
         format!(
             "{} has a sync conflict",
-            run.state.participants[index].shown_name()
+            run.state().participants[index].shown_name()
         )
     } else if signed_out {
         "Changes not sent to D&D Beyond".to_owned()
@@ -256,7 +245,7 @@ pub(super) fn close_dialog(
     }
     let keep = |root: &mut SplatRoot| {
         if let Some(run) = root.app.encounters.run_mut() {
-            run.closing.shut();
+            run.dismiss_dialog();
         }
     };
     let mut recovery = kit::flex_row().gap(theme::S);
@@ -267,7 +256,7 @@ pub(super) fn close_dialog(
             kit::Button::secondary("run-close-connect", "Connect D&D Beyond").on_click(
                 kit::clicked(cx, move |root| {
                     if let Some(run) = root.app.encounters.run_mut() {
-                        run.wants_sign_in = true;
+                        run.page.wants_sign_in = true;
                     }
                     keep(root);
                 }),
@@ -349,7 +338,7 @@ pub(super) fn close_dialog(
                         let closed = root.app.encounters.run_mut().is_some_and(|run| {
                             match run.save_as_new_run() {
                                 Ok(()) if keep_open => {
-                                    run.closing.shut();
+                                    run.dismiss_dialog();
                                     false
                                 }
                                 Ok(()) => run.close_run(),

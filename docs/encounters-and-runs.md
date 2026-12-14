@@ -123,6 +123,7 @@ Moving the current participant takes effect after **Next turn**.
   heals 5, `-7` deals 7 and `=20` sets current HP to 20. A sum such as `3+4`
   deals its total. Ctrl+click adds or removes a target. You can type the
   amount before you choose the targets. A rolled amount stays with its original targets.
+  **Next turn** clears Amount and the targets.
   If a change fails, Splat keeps the amount and targets and says why.
   Use a row's half mark to round its damage down for a save.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.

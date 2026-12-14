@@ -44,7 +44,7 @@ impl LootPick {
     }
 
     fn prepare(&self, run: &Run) -> Result<LootRoll, String> {
-        if self.revision != run.revision.revision() {
+        if self.revision != run.fight.revision.revision() {
             return Err("The fight changed. Choose the loot again.".into());
         }
         let (Some((revision, _)), Some(index)) = (&self.sources, &run.content) else {
@@ -144,18 +144,18 @@ fn values(found: &[Found]) -> String {
 impl Run {
     /// Everyone with loot: the encounter first, then participants in turn order.
     pub fn holders(&self) -> Vec<Holder> {
-        holders(&self.name, self.prep().0, &self.state)
+        holders(&self.name, self.prep().0, &self.fight.state)
     }
 
     /// What this fight gives its session note, from its state now: the ended view's XP line
     /// is the one `Add rewards` writes (`Rewards::xp_line`).
     pub fn rewards(&self) -> splat_session_records::rewards::Rewards {
-        splat_session_records::rewards::Rewards::of(&self.name, self.prep().0, &self.state)
+        splat_session_records::rewards::Rewards::of(&self.name, self.prep().0, &self.fight.state)
     }
 
     /// The loot `Copy loot` copies, as `Add rewards` writes it (`reward_holders`).
     pub fn reward_holders(&self) -> Vec<Holder> {
-        reward_holders(self.holders(), &self.state)
+        reward_holders(self.holders(), &self.fight.state)
     }
 
     /// A single Roll and Roll all read the very same line and table.
@@ -169,11 +169,11 @@ impl Run {
                 return LootLine::Text(line);
             };
             let place = place(&holder.key, at);
-            if let Some(found) = self.state.loot.get(&place) {
+            if let Some(found) = self.fight.state.loot.get(&place) {
                 return LootLine::Found { key, times, found };
             }
             LootLine::Waiting(LootPick {
-                revision: self.revision.revision(),
+                revision: self.fight.revision.revision(),
                 sources: sources.clone(),
                 place,
                 owner: holder.name.clone(),
@@ -215,7 +215,7 @@ impl Run {
         let mut out = String::new();
         for holder in holders {
             out.push_str(&format!("**{}**\n", holder.name));
-            for (line, _) in note_lines(&self.state, holder) {
+            for (line, _) in note_lines(&self.fight.state, holder) {
                 out.push_str(&format!("- {line}\n"));
             }
             out.push('\n');

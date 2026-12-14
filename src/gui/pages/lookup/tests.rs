@@ -1187,7 +1187,7 @@ fn npc_in_lookup() {
     shell.click("Add Rook Ambry to the fight");
     assert!(
         shell.read_app(|app| app.encounters.run().is_some_and(|run| run
-            .state
+            .state()
             .participants
             .iter()
             .any(|p| p.name == "Rook Ambry"))),
@@ -1201,7 +1201,7 @@ fn npc_in_lookup() {
     shell.click(&undo);
     assert!(
         shell.read_app(|app| app.encounters.run().is_some_and(|run| !run
-            .state
+            .state()
             .participants
             .iter()
             .any(|p| p.name == "Rook Ambry"))),
@@ -1386,7 +1386,7 @@ fn npc_joins_from_world() {
             app.encounters
                 .run()
                 .unwrap()
-                .state
+                .state()
                 .participants
                 .iter()
                 .filter(|p| p.name == "Mill Warden")

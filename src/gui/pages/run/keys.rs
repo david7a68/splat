@@ -181,8 +181,8 @@ enum Took {
 
 /// What the run does with a key of its table.
 fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
-    let ended = matches!(run.state.phase, Phase::Ended { .. });
-    let setup = run.state.phase == Phase::Setup;
+    let ended = matches!(run.state().phase, Phase::Ended { .. });
+    let setup = run.state().phase == Phase::Setup;
     // Ctrl keys a text field does not use: the run's wherever the keyboard is.
     match action {
         RunKey::AddToFight if !ended => {
@@ -190,14 +190,14 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             return Took::Yes;
         }
         RunKey::RollNpcs if setup => {
-            run.roll_npcs(run.initiative.grouping);
+            run.roll_npcs(run.initiative().grouping);
             return Took::Yes;
         }
         _ => {}
     }
     // Another field's keys are its own. Beside Notes, words typed with nothing focused and
     // letters in Amount are the note's.
-    let note_takes = run.notes_open && (place.at_page || place.in_amount);
+    let note_takes = run.page.notes_open && (place.at_page || place.in_amount);
     // A focused control outside the fight must never forward ordinary typing,
     // navigation or its own Undo command to the roster.
     if place.typing || place.beside {
@@ -209,19 +209,17 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     }
     // Escape backs out of a footer's second step, in every phase.
     if action == RunKey::Escape && run.footer_step_open() {
-        run.closing.shut();
-        run.ending = false;
-        run.return_focus = run.lookup_open;
+        run.back_to_fight();
         return Took::Yes;
     }
-    if action == RunKey::Escape && run.panel == Panel::Groups && !run.hide_panel {
+    if action == RunKey::Escape && run.page.panel == Panel::Groups && !run.page.hide_panel {
         run.close_arrivals();
         return Took::Yes;
     }
     // In setup, the row menu key opens the keyboard's row's Setup menu (`Correct…`, `Heal…`).
     if setup && action == RunKey::RowMenu {
         return run
-            .state
+            .state()
             .participants
             .get(run.key_row())
             .map_or(Took::No, |p| Took::SetupMenu(p.key.clone()));
@@ -231,15 +229,15 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         run.redo();
         return Took::Yes;
     }
-    if run.state.phase != Phase::Running {
+    if run.state().phase != Phase::Running {
         return Took::No;
     }
     // Arrivals owns the entire card. Never apply an amount the DM cannot see.
-    if run.panel == Panel::Groups && !run.hide_panel {
+    if run.page.panel == Panel::Groups && !run.page.hide_panel {
         match action {
             RunKey::Enter | RunKey::Heal | RunKey::TempHp => return Took::No,
             RunKey::Effect | RunKey::TypeAmount | RunKey::FocusAmount | RunKey::Arm => {
-                run.panel = Panel::Reference
+                run.page.panel = Panel::Reference
             }
             _ => {}
         }
@@ -249,21 +247,21 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     match action {
         RunKey::Escape => {
             // Only the initiative field's own Escape can cancel its draft.
-            if place.in_amount && !run.amount.is_empty() {
+            if place.in_amount && !run.amount().is_empty() {
                 run.edit_amount(String::new());
-            } else if run.armed.is_some() {
+            } else if run.armed().is_some() {
                 run.disarm();
-            } else if run.panel != Panel::Reference {
-                run.panel = Panel::Reference;
-                run.focus_amount = true;
+            } else if run.page.panel != Panel::Reference {
+                run.page.panel = Panel::Reference;
+                run.page.focus_amount = true;
             } else if let Some(current) = run.current()
-                && (run.selected != current
-                    || !run.also.is_empty()
+                && (run.page.selected != current
+                    || !run.page.also.is_empty()
                     || run.keyboard_mark().is_some())
             {
                 // Back to whose turn it is, after a look at someone else.
                 run.select(current);
-                run.panel = Panel::Reference;
+                run.page.panel = Panel::Reference;
             } else {
                 return Took::No;
             }
@@ -286,26 +284,26 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         RunKey::Half => run.toggle_key_row_half(),
         RunKey::RowMenu => {
             let row = run.key_row();
-            return Took::Menu(run.state.participants[row].key.clone());
+            return Took::Menu(run.state().participants[row].key.clone());
         }
-        RunKey::FocusAmount => run.focus_amount = true,
+        RunKey::FocusAmount => run.page.focus_amount = true,
         RunKey::TypeAmount if !place.in_amount => {
             // Outside the field a sign starts a fresh instruction. Appending
             // +5 to an old 3 would turn healing into 8 damage.
             let words = if key.chars().all(|c| c.is_ascii_digit()) {
-                format!("{}{key}", run.amount)
+                format!("{}{key}", run.amount())
             } else {
                 key.to_owned()
             };
             run.edit_amount(words);
-            run.focus_amount = true;
+            run.page.focus_amount = true;
         }
         RunKey::Conditions => run.open_conditions_tab(),
         RunKey::Effect => run.open_effect_field(),
         RunKey::TempHp => run.use_amount(Press::TempHp),
         RunKey::Concentration => {
             let row = run.key_row();
-            let on = run.state.participants[row].concentrates();
+            let on = run.state().participants[row].concentrates();
             run.run_command(crate::encounter_run::Command::Concentration(row, !on));
         }
         RunKey::Cast => {
@@ -315,7 +313,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         }
         RunKey::Absent => {
             let row = run.key_row();
-            let present = run.state.participants[row].present;
+            let present = run.state().participants[row].present;
             run.run_command(crate::encounter_run::Command::Presence(row, !present));
         }
         RunKey::HitOffer if run.hit_offer().is_some() => run.take_hit_offer(),

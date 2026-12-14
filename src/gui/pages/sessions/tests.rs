@@ -1406,7 +1406,7 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     assert!(shell.read_app(|app| app.sessions.play_lock().is_none()));
     shell.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
-        for index in 0..run.state.participants.len() {
+        for index in 0..run.state().participants.len() {
             run.apply(Command::Initiative(index, Some(20 - index as i64)))
                 .unwrap();
         }
@@ -8246,7 +8246,7 @@ fn plan_fight_picker_search() {
             .iter()
             .find(|row| row.name == group)
             .unwrap();
-        (group.id, run.state.participants.len())
+        (group.id, run.state().participants.len())
     });
     shell.show_page(Page::Sessions);
     shell.click(&format!("Add {group} to fight"));
@@ -8255,7 +8255,7 @@ fn plan_fight_picker_search() {
     shell.type_text("13");
     assert!(
         shell.read_run(|run| {
-            run.state.participants.len() == before
+            run.state().participants.len() == before
                 && run.group_totals.get(&id).is_some_and(|words| words == "13")
         }),
         "the chosen group takes the keyboard without joining"
@@ -8587,7 +8587,7 @@ fn prep_to_table() {
         root.show_page(crate::Page::Run, cx);
     });
     let phase = |shell: &mut Shell| {
-        shell.read_app(|app| app.encounters.run().map(|run| run.state.phase.clone()))
+        shell.read_app(|app| app.encounters.run().map(|run| run.state().phase.clone()))
     };
     assert_eq!(phase(&mut shell), Some(crate::encounter_run::Phase::Setup));
     shell.capture("prep-to-table__01-run-setup__1200x800");
@@ -8596,8 +8596,12 @@ fn prep_to_table() {
     // 03: the menu's Correct… opens that participant's correction fields in the panel; ties
     // stay on the roster.
     shell.click("Correct");
-    let (panel, selected) =
-        shell.read_run(|run| (run.panel, run.state.participants[run.selected].name.clone()));
+    let (panel, selected) = shell.read_run(|run| {
+        (
+            run.page.panel,
+            run.state().participants[run.page.selected].name.clone(),
+        )
+    });
     assert_eq!(panel, crate::encounter_run::Panel::Record);
     assert_eq!(selected, "Brannoch Vale");
     let (bonus, view) = crate::gui::kit::probe::find_in_view("Initiative bonus")
@@ -8625,7 +8629,7 @@ fn prep_to_table() {
     // With values of one and four digits (HP 9 of 1,000), each Clear still starts at one x.
     shell.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
-        let at = run.selected;
+        let at = run.page.selected;
         run.run_command(crate::encounter_run::Command::Health(
             at,
             Some(9),
@@ -8635,7 +8639,7 @@ fn prep_to_table() {
     clears_line_up(&mut shell);
     shell.update_and_notify(|root| root.app.encounters.run_mut().unwrap().undo());
     shell.update_and_notify(|root| {
-        root.app.encounters.run_mut().unwrap().panel = crate::encounter_run::Panel::Encounter;
+        root.app.encounters.run_mut().unwrap().page.panel = crate::encounter_run::Panel::Encounter;
     });
 
     // 04: a player who did not arrive is marked in setup: no field moves, Add to fight keeps
@@ -8653,7 +8657,7 @@ fn prep_to_table() {
     shell.click(&format!("Here: {absent}"));
     assert!(
         shell.read_run(|run| {
-            run.state
+            run.state()
                 .participants
                 .iter()
                 .any(|p| p.name == absent && !p.present)
@@ -8684,7 +8688,7 @@ fn prep_to_table() {
     shell.click(&format!("Here: {absent}"));
     assert!(
         shell.read_run(|run| {
-            run.state
+            run.state()
                 .participants
                 .iter()
                 .any(|p| p.name == absent && p.present)
@@ -8708,7 +8712,7 @@ fn prep_to_table() {
         }
     }
     let totals = shell.read_run(|run| {
-        run.state
+        run.state()
             .participants
             .iter()
             .filter(|p| !p.npc)

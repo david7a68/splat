@@ -238,16 +238,16 @@ fn half_mark(
         return None;
     }
     let c = colors();
-    let p = &run.state.participants[index];
+    let p = &run.state().participants[index];
     let half = run.takes_half(index);
-    let action = if run.also.is_empty() && !half {
+    let action = if run.page.also.is_empty() && !half {
         "Press for half the roll, rounded down"
     } else if half {
         "Half damage, rounded down. Press for full damage"
     } else {
         "Full damage. Press for half damage, rounded down"
     };
-    let key_hint = if run.lookup_open { "" } else { " (H)" };
+    let key_hint = if run.page.lookup_open { "" } else { " (H)" };
     let key = p.key.clone();
     Some(
         kit::named_target(
@@ -324,7 +324,7 @@ fn plan_key(run: &Run, order: &[usize], width: f32, room: f32, spare: Spare) -> 
     }
     order.hash(&mut hash);
     run.current().hash(&mut hash);
-    for (index, p) in run.state.participants.iter().enumerate() {
+    for (index, p) in run.state().participants.iter().enumerate() {
         p.name.hash(&mut hash);
         p.tag.hash(&mut hash);
         p.side.hash(&mut hash);
@@ -422,7 +422,7 @@ fn live_plan(
         let need = order
             .iter()
             .map(|&index| {
-                let name = run.state.participants[index].shown_name();
+                let name = run.state().participants[index].shown_name();
                 f32::from(measure::width_at(
                     window,
                     Type::Name,
@@ -629,7 +629,7 @@ fn parts(
     short: Option<&str>,
 ) -> Vec<Part> {
     let c = colors();
-    let p = &run.state.participants[index];
+    let p = &run.state().participants[index];
     let part = |words: String, color: Hsla, act: Act| Part {
         words,
         color,
@@ -785,11 +785,11 @@ fn parts(
 /// this turn leads), then the plain conditions (section 1.4). Each is its place in the row's
 /// conditions.
 fn condition_order(run: &Run, index: usize) -> Vec<usize> {
-    let conditions = &run.state.participants[index].conditions;
+    let conditions = &run.state().participants[index].conditions;
     let turn = run.current() == Some(index);
     let mut effects: Vec<usize> = (0..conditions.len())
         .filter(|&at| conditions[at].is_effect())
-        .filter(|&at| !matches!(&conditions[at],Condition::Effect(e) if run.state.phase==Phase::Running && e.from.is_some() && matches!(e.time,Time::Uses{left,uses} if left==uses)))
+        .filter(|&at| !matches!(&conditions[at],Condition::Effect(e) if run.state().phase==Phase::Running && e.from.is_some() && matches!(e.time,Time::Uses{left,uses} if left==uses)))
         .collect();
     // A due reminder leads. A count with a direct action takes priority over
     // plain words so folding a long effect cannot hide the only visible counter.
@@ -929,7 +929,7 @@ fn fit_line(
     window: &Window,
     two_lines: bool,
 ) -> Line {
-    let p = &run.state.participants[index];
+    let p = &run.state().participants[index];
     let role = Type::Body;
     let size = px(scale.condition);
     let room = if columns.state_width > 1.0 {
@@ -1203,7 +1203,7 @@ fn second_line(
                             }
                             Act::Changes => {
                                 run.select(index);
-                                run.panel = crate::encounter_run::Panel::Reference;
+                                run.page.panel = crate::encounter_run::Panel::Reference;
                             }
                             Act::Initiative => {
                                 run.open_initiative(index);
@@ -1216,14 +1216,14 @@ fn second_line(
                                     .as_deref()
                                     .and_then(|content| content.condition_rule(&name));
                                 match rule {
-                                    Some(rule) => run.lookup_request = Some(rule),
+                                    Some(rule) => run.page.lookup_request = Some(rule),
                                     None => run.open_conditions_tab(),
                                 }
                             }
                             // A press on a counter or a concentration mark acts on its own row
                             // and keeps the selection, its targets and the rolled damage.
                             Act::Effect(act, at, name) => {
-                                let condition = run.state.participants[index]
+                                let condition = run.state().participants[index]
                                     .conditions
                                     .get(at)
                                     .filter(|condition| condition.name() == name);
@@ -1378,7 +1378,7 @@ pub(super) fn row(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let p = &run.state.participants[index];
+    let p = &run.state().participants[index];
     let layout = &plan.rows[at];
     let columns = &plan.columns;
     let scale = plan.scale;
@@ -1413,7 +1413,7 @@ pub(super) fn row(
 
         let text = run.total_text(index);
         let name = format!("Initiative for {}", p.name);
-        let focus = run.focus_field == Some(index);
+        let focus = run.page.focus_field == Some(index);
         // The field keeps the column's place, so the name after it does not move; it stays
         // inside the column, clear of the side's mark, and is tight, so a whole total shows.
         div()
@@ -1499,7 +1499,7 @@ pub(super) fn row(
         let column = column.children(word).child(number);
         // The whole column, number and turn word, is the initiative's place in the row.
         let column = kit::target(column, format!("Initiative of {}", p.name));
-        if live && run.state.phase == Phase::Running && (!selected || run.also.is_empty()) {
+        if live && run.state().phase == Phase::Running && (!selected || run.page.also.is_empty()) {
             let key = p.key.clone();
             // The number's own press: the row under it does not also select, so the keyboard goes to the field, not to Amount.
             let column = column.cursor_pointer().on_click(cx.listener(
@@ -1508,7 +1508,7 @@ pub(super) fn row(
                     let Some(run) = root.app.encounters.run_mut() else {
                         return;
                     };
-                    let Some(index) = run.state.participants.iter().position(|p| p.key == key)
+                    let Some(index) = run.state().participants.iter().position(|p| p.key == key)
                     else {
                         return;
                     };
@@ -1839,7 +1839,7 @@ pub(super) fn row(
                 let Some(run) = root.app.encounters.run_mut() else {
                     return;
                 };
-                let Some(index) = run.state.participants.iter().position(|p| p.key == key) else {
+                let Some(index) = run.state().participants.iter().position(|p| p.key == key) else {
                     return;
                 };
                 let modifiers = event.modifiers();
@@ -1853,8 +1853,8 @@ pub(super) fn row(
                         view::RowClick::Plain
                     },
                 );
-                if run.panel == crate::encounter_run::Panel::Conditions {
-                    run.focus_amount = false;
+                if run.page.panel == crate::encounter_run::Panel::Conditions {
+                    run.page.focus_amount = false;
                     if let Some(focus) = &root.pages.run.roster_focus {
                         window.focus(focus, cx);
                     }
@@ -1915,7 +1915,7 @@ fn row_menu(
     if !kit::menu::is_open(id, window, cx) {
         return None;
     }
-    let p = &run.state.participants[index];
+    let p = &run.state().participants[index];
     let shown = run.shown_row(index);
     let key = p.key.as_str();
     // Each choice is known by the row's key and its words; the kit closes the menu as it acts.
@@ -1964,7 +1964,7 @@ fn row_menu(
                 on_run(cx, move |run| {
                     if let Some(index) = shown.resolve(run) {
                         run.select(index);
-                        run.focus_amount = false;
+                        run.page.focus_amount = false;
                         act(run, index);
                     }
                 })
@@ -1978,17 +1978,17 @@ fn row_menu(
                 )
                 .item(kit::MenuItem::new("Correct").on_click(for_row(
                     |run, index| {
-                        run.panel = crate::encounter_run::Panel::Record;
-                        run.close_lookup = true;
-                        run.focus_field = Some(index);
+                        run.page.panel = crate::encounter_run::Panel::Record;
+                        run.page.close_lookup = true;
+                        run.page.focus_field = Some(index);
                     },
                     cx,
                 )))
                 .item(kit::MenuItem::new("Tag").on_click(for_row(
                     |run, _| {
-                        run.panel = crate::encounter_run::Panel::Record;
-                        run.close_lookup = true;
-                        run.focus_tag = true;
+                        run.page.panel = crate::encounter_run::Panel::Record;
+                        run.page.close_lookup = true;
+                        run.page.focus_tag = true;
                     },
                     cx,
                 )))

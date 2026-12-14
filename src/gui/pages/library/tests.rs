@@ -5675,7 +5675,7 @@ fn package_to_table() {
     shell.click("Save and start");
     assert!(
         shell.read_app(|app| app.encounters.run().is_some_and(|run| run
-            .state
+            .state()
             .participants
             .iter()
             .any(|p| p.name == "Copper Drake"))),
@@ -6379,18 +6379,18 @@ fn reader_more_follows_the_open_file() {
             reader_action(&mut shell, "Start a fight with Cinder Wolf");
             assert_eq!(shell.page(), Page::Run);
             assert!(shell.read_run(|run| {
-                run.state
+                run.state()
                     .participants
                     .iter()
                     .any(|p| p.name == "Cinder Wolf")
             }));
-            let before = shell.read_run(|run| run.state.participants.len());
+            let before = shell.read_run(|run| run.state().participants.len());
             library(&mut shell);
             open(&mut shell, "Ember Cultist", "ember_cultist");
             reader_action(&mut shell, "Add Ember Cultist to the fight");
             assert_eq!(shell.page(), Page::Library);
             assert_eq!(
-                shell.read_run(|run| run.state.participants.len()),
+                shell.read_run(|run| run.state().participants.len()),
                 before + 1
             );
             let undo = crate::gui::kit::probe::first_name(|name| {
@@ -6402,7 +6402,7 @@ fn reader_more_follows_the_open_file() {
             shell.expect_no_target(&undo, "the wolf did not add the cultist");
             open(&mut shell, "Ember Cultist", "ember_cultist");
             shell.click(&undo);
-            assert_eq!(shell.read_run(|run| run.state.participants.len()), before);
+            assert_eq!(shell.read_run(|run| run.state().participants.len()), before);
             shell.expect_no_target(&undo, "Undo ends the addition");
         }
     }

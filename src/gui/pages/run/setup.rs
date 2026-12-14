@@ -22,9 +22,9 @@ pub(super) fn render(
     let window_width = window.viewport_size().width;
     if let Some(run) = root.app.encounters.run_mut() {
         run.refresh_roster_faults();
-        if std::mem::take(&mut run.focus_first_missing) && !run.lookup_open {
-            run.focus_field = run
-                .state
+        if std::mem::take(&mut run.page.focus_first_missing) && !run.page.lookup_open {
+            run.page.focus_field = run
+                .state()
                 .participants
                 .iter()
                 .position(|p| p.initiative.is_none() && p.present);
@@ -36,14 +36,14 @@ pub(super) fn render(
     let reading = (spare >= theme::PANEL_MIN_WIDTH).then(|| spare.min(theme::PANEL_MAX_WIDTH));
     let room = room - reading.map_or(px(0.0), |width| width + theme::M);
     if let Some(run) = root.app.encounters.run_mut() {
-        run.reading_column = reading.is_some() && !run.hide_panel;
+        run.page.reading_column = reading.is_some() && !run.page.hide_panel;
     }
     let side = super::side_width(Side::Setup, room, window_width, cx);
     let arrivals = super::arrivals_prepare(root);
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };
-    let width = if run.hide_panel {
+    let width = if run.page.hide_panel {
         (room - theme::M).min(px(theme::RUN_LARGE.max_width))
     } else {
         room - side - theme::M
@@ -80,9 +80,9 @@ pub(super) fn render(
         )
         .child(kit::layer::room_end());
     let mut page = kit::flex_row().size_full().child(main);
-    if !run.hide_panel {
-        let card = match run.panel {
-            Panel::Log | Panel::Encounter if run.reading_column => Panel::Reference,
+    if !run.page.hide_panel {
+        let card = match run.page.panel {
+            Panel::Log | Panel::Encounter if run.page.reading_column => Panel::Reference,
             panel => panel,
         };
         let panel = panel::render(root, run, card, side, arrivals, window, cx);
@@ -126,7 +126,7 @@ fn header(
 ) -> impl IntoElement {
     let c = colors();
     let blocked = run.setup_blocked();
-    let default_roll = run.initiative.grouping;
+    let default_roll = run.initiative().grouping;
     let tied = run.tied_count();
     let title =
         kit::v_flex()
@@ -178,7 +178,7 @@ fn header(
             .when_some(begin_focus, |button, handle| button.focus_handle(handle))
             .blocked(blocked.clone())
             .on_click(on_run(cx, |run| {
-                run.panel = Panel::Reference;
+                run.page.panel = Panel::Reference;
                 run.run_command(Command::Begin);
             })),
     );
@@ -197,17 +197,17 @@ fn header(
             .into_any_element()
     } else {
         let first = run
-            .state
+            .state()
             .order
             .iter()
             .copied()
-            .find(|i| run.state.participants[*i].present);
+            .find(|i| run.state().participants[*i].present);
         let words = first.map_or_else(
             || "Everyone is ready".to_owned(),
             |i| {
                 format!(
                     "Everyone is ready · {} goes first",
-                    run.state.participants[i].shown_name()
+                    run.state().participants[i].shown_name()
                 )
             },
         );
@@ -305,7 +305,7 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement 
                     .when(wide, |name| name.max_w(roster::NAME_LIMIT))
                     .pl(theme::S)
                     .overflow_hidden()
-                    .child(kit::label("PARTICIPANTS", run.state.participants.len())),
+                    .child(kit::label("PARTICIPANTS", run.state().participants.len())),
             )
             .when(wide, |line| {
                 line.child(stats(None))
@@ -321,19 +321,24 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement 
     // Each row's place in the order, worked out once for the list (`None` until every present
     // row has an initiative): a row never scans the roster, so a frame grows with the roster,
     // not with its square.
-    let everyone_set = run.state.participants.iter().enumerate().all(|(index, p)| {
-        !p.present
-            || (p.initiative.is_some()
-                && !run
-                    .setup_inputs
-                    .get(&index)
-                    .is_some_and(|value| Run::invalid_total(value)))
-    });
-    let mut places = vec![None; run.state.participants.len()];
+    let everyone_set = run
+        .state()
+        .participants
+        .iter()
+        .enumerate()
+        .all(|(index, p)| {
+            !p.present
+                || (p.initiative.is_some()
+                    && !run
+                        .setup_inputs
+                        .get(&index)
+                        .is_some_and(|value| Run::invalid_total(value)))
+        });
+    let mut places = vec![None; run.state().participants.len()];
     let mut active = 0;
     let mut shared = std::collections::HashMap::new();
-    for (place, &index) in run.state.order.iter().enumerate() {
-        let row = &run.state.participants[index];
+    for (place, &index) in run.state().order.iter().enumerate() {
+        let row = &run.state().participants[index];
         if row.present {
             active += 1;
             places[index] = Some((place, active));
@@ -343,7 +348,7 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement 
         }
     }
     for (index, &place) in places.iter().enumerate() {
-        let shared_roll = run.state.participants[index]
+        let shared_roll = run.state().participants[index]
             .shared_roll
             .as_deref()
             .and_then(|key| shared.get(key))
@@ -402,7 +407,7 @@ const HERE: gpui::Pixels = px(88.0);
 
 /// Reserve the widest possible ordinal before anyone rolls, even with absent rows.
 fn place_width(run: &Run) -> gpui::Pixels {
-    if run.state.participants.len() < 100 {
+    if run.state().participants.len() < 100 {
         theme::XL + theme::XS
     } else {
         theme::XL + theme::M
@@ -420,14 +425,14 @@ pub(super) fn row_menu_id(key: &str) -> ElementId {
 /// Selecting a name or its details replaces fight notes with the participant's card.
 /// Keep the correction tools open while the DM works down the list.
 fn select(run: &mut Run, index: usize) {
-    run.selected = index;
-    if run.panel == Panel::Groups
-        || (!run.reading_column && matches!(run.panel, Panel::Encounter | Panel::Log))
+    run.page.selected = index;
+    if run.page.panel == Panel::Groups
+        || (!run.page.reading_column && matches!(run.page.panel, Panel::Encounter | Panel::Log))
     {
-        run.panel = Panel::Reference;
+        run.page.panel = Panel::Reference;
     }
-    run.close_lookup |= run.hide_panel;
-    run.return_focus = run.lookup_open && !run.hide_panel;
+    run.page.close_lookup |= run.page.hide_panel;
+    run.page.return_focus = run.page.lookup_open && !run.page.hide_panel;
 }
 
 /// One participant's row in setup; `place` is its place in the order once every present row
@@ -441,12 +446,12 @@ fn row(
     wide: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let p = &run.state.participants[index];
-    let selected = run.selected == index
+    let p = &run.state().participants[index];
+    let selected = run.page.selected == index
         && (matches!(
-            run.panel,
+            run.page.panel,
             Panel::Reference | Panel::Conditions | Panel::Record
-        ) || (run.reading_column && run.panel != Panel::Groups));
+        ) || (run.page.reading_column && run.page.panel != Panel::Groups));
     let mut detail = detail_line(run, p, wide);
     if shared_roll && p.present {
         detail.push(("Shared roll".to_owned(), colors().muted));
@@ -553,24 +558,24 @@ fn row(
     )
     .item(
         kit::MenuItem::new("Correct").on_click(on_run(cx, move |run| {
-            run.selected = index;
-            run.panel = Panel::Record;
-            run.close_lookup = true;
+            run.page.selected = index;
+            run.page.panel = Panel::Record;
+            run.page.close_lookup = true;
         })),
     )
     // A heal before combat (a short rest): Correct, with the keyboard in its `Heal` field.
     .item(kit::MenuItem::new("Heal").on_click(on_run(cx, move |run| {
-        run.selected = index;
-        run.panel = Panel::Record;
-        run.close_lookup = true;
-        run.focus_heal = true;
+        run.page.selected = index;
+        run.page.panel = Panel::Record;
+        run.page.close_lookup = true;
+        run.page.focus_heal = true;
     })))
     // A short tag that matches a miniature: Correct, with the keyboard in its `Tag` field.
     .item(kit::MenuItem::new("Tag").on_click(on_run(cx, move |run| {
-        run.selected = index;
-        run.panel = Panel::Record;
-        run.close_lookup = true;
-        run.focus_tag = true;
+        run.page.selected = index;
+        run.page.panel = Panel::Record;
+        run.page.close_lookup = true;
+        run.page.focus_tag = true;
     })));
     // How this creature's group starts: its initiative and its HP, for every row of it.
     if p.npc {
@@ -581,7 +586,7 @@ fn row(
             (
                 start::InitiativeBy::Roll,
                 "Roll initiative".to_owned(),
-                start::creature_initiative_refusal(&run.state, index),
+                start::creature_initiative_refusal(run.state(), index),
             ),
             (
                 start::InitiativeBy::Score,
@@ -589,7 +594,7 @@ fn row(
                     || "Initiative score".to_owned(),
                     |score| format!("Initiative score ({score})"),
                 ),
-                start::creature_initiative_refusal(&run.state, index),
+                start::creature_initiative_refusal(run.state(), index),
             ),
         ];
         for (at, (by, words, blocked)) in choices.into_iter().enumerate() {
@@ -736,7 +741,7 @@ fn detail_line(run: &Run, p: &Participant, wide: bool) -> Vec<(String, gpui::Hsl
 
 /// The initiative field: a typed total is a step; Enter goes on to the next missing one.
 fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let p = &run.state.participants[index];
+    let p = &run.state().participants[index];
     let typed = run.setup_inputs.get(&index).cloned();
     let value = match typed {
         Some(text)
@@ -746,7 +751,7 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
         }
         _ => p.initiative.map_or_else(String::new, |n| n.to_string()),
     };
-    let focus = run.focus_field == Some(index);
+    let focus = run.page.focus_field == Some(index);
     div()
         .key_context("RunField")
         .w(super::roster::INITIATIVE_FIELD)
@@ -764,9 +769,9 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
                     let text = words.to_owned();
                     let parsed = crate::design::parse_signed(&text);
                     run.setup_inputs.insert(index, text);
-                    run.focus_field = None;
+                    run.page.focus_field = None;
                     if !Run::invalid_total(words)
-                        && parsed != run.state.participants[index].initiative
+                        && parsed != run.state().participants[index].initiative
                     {
                         run.run_command(Command::Initiative(index, parsed));
                     }
@@ -799,7 +804,7 @@ fn tie_controls(
     else {
         return Vec::new();
     };
-    let p = &run.state.participants[index];
+    let p = &run.state().participants[index];
     let mut controls = Vec::new();
     for (destination, icon, relation) in [
         (up, icons::MOVE_UP, "before"),
@@ -808,7 +813,8 @@ fn tie_controls(
         if let Some(destination) = destination {
             let name = format!(
                 "Move {} {relation} {}",
-                p.name, run.state.participants[run.state.order[destination]].name
+                p.name,
+                run.state().participants[run.state().order[destination]].name
             );
             controls.push(
                 kit::IconButton::new(

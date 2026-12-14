@@ -412,7 +412,7 @@ impl CloseReview {
             || app
                 .encounters
                 .run()
-                .is_some_and(|run| run.syncs.values().any(|sync| sync.awaiting_action()));
+                .is_some_and(|run| run.syncs().values().any(|sync| sync.awaiting_action()));
 
         let failure = if only_run_unsaved {
             app.encounters

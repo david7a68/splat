@@ -2747,7 +2747,7 @@ fn party_bar_holds_through_a_fight() {
     shell.update_app(|app| {
         let run = app.encounters.run_mut().expect("the run");
         let at = run
-            .state
+            .state()
             .participants
             .iter()
             .position(|p| p.name == "Brannoch Vale")
@@ -2756,7 +2756,7 @@ fn party_bar_holds_through_a_fight() {
     });
     assert_eq!(
         shell.read_run(|run| {
-            run.state
+            run.state()
                 .participants
                 .iter()
                 .find(|p| p.name == "Brannoch Vale")
@@ -2823,12 +2823,12 @@ fn crowded_fight(shell: &mut Shell) {
         let run = root.app.encounters.run_mut().expect("the run");
         for (name, damage) in [("Iselle Marrowind", 8), ("Oren Thistlewick", 23)] {
             let at = run
-                .state
+                .state()
                 .participants
                 .iter()
                 .position(|p| p.name == name)
                 .expect("a party member");
-            let p = &run.state.participants[at];
+            let p = &run.state().participants[at];
             let (hp, max) = (p.hp().map(|hp| hp - damage), p.max_hp);
             run.run_command(crate::encounter_run::Command::Health(at, hp, max));
         }

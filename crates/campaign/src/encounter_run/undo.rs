@@ -30,16 +30,16 @@ const DECODED: usize = 64;
 
 /// One step as `save` writes it, borrowed from the run: the state before it, its name, and
 /// whether a sheet made it. One value per step, so a step's parts cannot fall out of line.
-pub struct Kept<'a, C> {
-    pub before: &'a State<C>,
+pub struct Kept<'a> {
+    pub before: &'a State,
     pub label: &'a str,
     pub from_sheet: bool,
 }
 
 /// One step as `read` gives it back: the state before it, its name, whether a sheet made it,
 /// and the words in its name that name the row it acted on (`Step::target`).
-pub struct Opened<C> {
-    pub before: State<C>,
+pub struct Opened {
+    pub before: State,
     pub label: String,
     pub from_sheet: bool,
     pub target: Option<String>,
@@ -212,7 +212,7 @@ impl Step {
     /// place, named as the run names that row (what a row is stays the run's, as in `before`),
     /// when the step's name names it at its start or end (`7 damage to Guard 1`, `Guard 1
     /// absent`). The file keeps no more; a step on no row, or on several, has none.
-    fn target<C>(&self, after: &State<C>) -> Option<String> {
+    fn target(&self, after: &State) -> Option<String> {
         let [at] = self.rows.keys().collect::<Vec<_>>()[..] else {
             return None;
         };
@@ -220,7 +220,7 @@ impl Step {
         (self.label.ends_with(name.as_str()) || self.label.starts_with(name.as_str()))
             .then(|| name.clone())
     }
-    fn of<C>(before: &State<C>, after: &State<C>, label: &str, from_sheet: bool) -> Self {
+    fn of(before: &State, after: &State, label: &str, from_sheet: bool) -> Self {
         // Every field is named, so that a new field of a state is a decision here. The two
         // left out are never saved: the run file does not keep them for its own state either.
         let State {
@@ -235,7 +235,6 @@ impl Step {
             loot,
             sides,
             roll_results: _,
-            cast: _,
         } = before;
         let rows = participants
             .iter()
@@ -273,7 +272,7 @@ impl Step {
     /// of its rows is a row the state after it has, in the same place, with the same key. A
     /// row the state before it lacks is one that arrived later. Anything else is not a step
     /// this version wrote.
-    fn row_weights<C>(&self, after: &State<C>, after_weights: &[usize]) -> Option<Vec<usize>> {
+    fn row_weights(&self, after: &State, after_weights: &[usize]) -> Option<Vec<usize>> {
         let arrived = after.participants.get(self.count..)?;
         if !arrived.iter().all(|row| row.added_from.is_some()) {
             return None;
@@ -292,7 +291,7 @@ impl Step {
     /// What the state before this step weighs when it is kept: its rows, as `row_weights`
     /// gives them, and everything else it owns. This is the one count that the memory budget
     /// uses, and it is made before the state is built.
-    fn weight<C>(&self, after: &State<C>, rows: &[usize]) -> usize {
+    fn weight(&self, after: &State, rows: &[usize]) -> usize {
         // The log is the log after the step, less the lines the step added, with its own.
         let lines = after
             .log
@@ -318,7 +317,7 @@ impl Step {
     /// A step can change what a row has now. What a row is stays the run's: its name, side,
     /// AC, definition, starting values, changes and arrival come from the row after the step,
     /// whatever the file says.
-    fn before<C>(self, after: &State<C>) -> Option<State<C>> {
+    fn before(self, after: &State) -> Option<State> {
         let mut rows = self.rows;
         let participants = after
             .participants
@@ -352,7 +351,6 @@ impl Step {
             random: self.random,
             loot: self.loot,
             roll_results: BTreeMap::new(),
-            cast: None,
         };
         state.keep_sides();
         super::valid_state(&state).then_some(state)
@@ -361,11 +359,7 @@ impl Step {
 
 /// The steps for the run file, oldest first. `now` is the run's current state, which the file
 /// holds whole. When the steps are more than the file may hold, the oldest stay out of it.
-pub fn save<C>(
-    kept: &[Kept<'_, C>],
-    now: &State<C>,
-    saved_bytes: usize,
-) -> Result<Box<RawValue>, String> {
+pub fn save(kept: &[Kept<'_>], now: &State, saved_bytes: usize) -> Result<Box<RawValue>, String> {
     let mut steps = Vec::new();
     let mut bytes = 0;
     // The newest step is the one the DM needs first, so the budget is spent from that end.
@@ -422,12 +416,12 @@ impl<'de: 'a, 'a> Deserialize<'de> for Newest<'a> {
 /// keeps, or states that would take too much memory: then the newest steps that fit are read.
 /// One step is decoded at a time, and only while its text can fit. Its state is built only
 /// after its weight is known to fit.
-pub fn read<C>(saved: &RawValue, now: &State<C>, memory_bytes: usize) -> Option<Vec<Opened<C>>> {
+pub fn read(saved: &RawValue, now: &State, memory_bytes: usize) -> Option<Vec<Opened>> {
     let saved: Saved<Newest<'_>> = serde_json::from_str(saved.get()).ok()?;
     if saved.version != VERSION {
         return None;
     }
-    let mut history: Vec<Opened<C>> = Vec::new();
+    let mut history: Vec<Opened> = Vec::new();
     let mut memory: usize = 0;
     let mut weights: Vec<usize> = now
         .participants

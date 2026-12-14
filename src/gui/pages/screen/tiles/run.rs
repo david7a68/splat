@@ -54,7 +54,7 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
         use crate::design::{HpState, hp_state};
         for (state, label) in [(HpState::Zero, "At 0 HP"), (HpState::Bloodied, "Bloodied")] {
             let names = run
-                .state
+                .state()
                 .participants
                 .iter()
                 .filter(|p| p.present && hp_state(p.hp(), p.max_hp) == state)

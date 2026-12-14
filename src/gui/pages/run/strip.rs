@@ -51,7 +51,7 @@ pub(crate) fn render_strip(
     };
     let strip = run.strip();
     let reminders = run.turn_reminders();
-    let back = match run.state.phase {
+    let back = match run.state().phase {
         Phase::Setup => "Back to setup",
         Phase::Running => crate::encounters::BACK_TO_FIGHT,
         Phase::Ended { .. } => "Back to results",
@@ -109,7 +109,7 @@ pub(crate) fn render_strip(
                 gpui::Role::Label,
                 format!("Current turn: {turn}"),
             ));
-        } else if run.state.nobody_present() {
+        } else if run.state().nobody_present() {
             line = line.child(
                 div()
                     .id("run-strip-empty")
@@ -144,7 +144,7 @@ pub(crate) fn render_strip(
         || strip.not_saved
         || strip.sync_stopped
         || reminders.is_some()
-        || run.undo_refused.is_some()
+        || run.undo_refused().is_some()
     {
         line.child(div().flex_1())
     } else {
@@ -215,7 +215,7 @@ pub(crate) fn render_strip(
         // only while that step is a Next turn: the strip's Undo takes back only what the strip
         // does. Another step is undone on the Run page. A refusal stands before it in words,
         // until the next Undo or step.
-        if let Some(refusal) = &run.undo_refused {
+        if let Some(refusal) = run.undo_refused() {
             let words = format!("Not undone: {}", refusal.words());
             line = line.child(kit::target(
                 div()
@@ -272,7 +272,7 @@ pub(crate) fn render_strip(
             kit::Button::secondary("run-strip-next-turn", "Next turn")
                 .icon(icons::NEXT)
                 .density(Density::Read)
-                .blocked(run.state.nobody_present().then_some(NOBODY_PRESENT))
+                .blocked(run.state().nobody_present().then_some(NOBODY_PRESENT))
                 .on_click(kit::clicked(cx, |root| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         run.next_turn();

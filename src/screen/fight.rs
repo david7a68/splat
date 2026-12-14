@@ -48,7 +48,7 @@ pub fn side_lines<'a>(combatants: impl IntoIterator<Item = Combatant<'a>>) -> Ve
 
 /// The side lines of the open run.
 pub fn of_run(run: &crate::encounter_run::Run) -> Vec<String> {
-    side_lines(run.state.participants.iter().map(|p| Combatant {
+    side_lines(run.state().participants.iter().map(|p| Combatant {
         side: &p.side,
         hp: p.hp(),
         max_hp: p.max_hp,

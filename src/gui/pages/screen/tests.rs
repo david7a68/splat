@@ -1806,7 +1806,7 @@ fn play_to_the_end(shell: &mut Shell, name: &str) {
         .expect("the planned fight");
         root.app.encounters.run_path(&path, &campaign, &modules);
         let run = root.app.encounters.run_mut().expect("the fight started");
-        for index in 0..run.state.participants.len() {
+        for index in 0..run.state().participants.len() {
             run.apply(Command::Initiative(index, Some(20 - index as i64)))
                 .expect("an initiative");
         }
@@ -2254,13 +2254,13 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         let before = shell.read_app(|app| {
             app.encounters
                 .run()
-                .map_or(0, |run| run.state.participants.len())
+                .map_or(0, |run| run.state().participants.len())
         });
         shell.press("tab tab enter");
         let after = shell.read_app(|app| {
             app.encounters
                 .run()
-                .map_or(0, |run| run.state.participants.len())
+                .map_or(0, |run| run.state().participants.len())
         });
         assert!(after > before, "the group joined the fight");
         assert!(
@@ -2283,7 +2283,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             shell.read_app(|app| {
                 app.encounters
                     .run()
-                    .map_or(0, |run| run.state.participants.len())
+                    .map_or(0, |run| run.state().participants.len())
             })
         };
         // A sync changes the run's file before Undo. The group stays in the fight and the
@@ -2320,7 +2320,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                 .encounters
                 .run_mut()
                 .expect("the run")
-                .disk_conflict = false;
+                .fixture_disk_conflict(false);
         });
         shell.click(&undo);
         assert_eq!(
@@ -2349,7 +2349,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         fs::write(&run_file, saved).unwrap();
         shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().expect("the run");
-            run.disk_conflict = false;
+            run.fixture_disk_conflict(false);
             run.apply(crate::encounter_run::Command::Initiative(0, Some(3)))
                 .expect("an initiative");
         });
@@ -2600,7 +2600,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         // other fight continues. With no plan line left, nothing is still to come.
         shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().expect("the run");
-            for index in 0..run.state.participants.len() {
+            for index in 0..run.state().participants.len() {
                 run.apply(crate::encounter_run::Command::Initiative(
                     index,
                     Some(20 - index as i64),

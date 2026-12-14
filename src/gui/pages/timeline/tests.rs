@@ -2476,7 +2476,7 @@ fn an_open_fights_result_links_back_to_its_run() {
 
     // The run file advanced a round, but the first write of its Timeline event
     // failed. The restored run must find that event before it reports its round.
-    let (run, round) = shell.read_run(|run| (run.id(), run.state.round));
+    let (run, round) = shell.read_run(|run| (run.id(), run.state().round));
     shell.update(|root, _, _| {
         let book = &mut root.app.timeline;
         let path = book.path().unwrap().to_owned();

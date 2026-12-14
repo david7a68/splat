@@ -142,8 +142,8 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     shell.type_in("DM note", NOTE);
     let (key, log) = shell.read_run(|run| {
         (
-            run.state.participants[run.selected].key.clone(),
-            run.state.log.clone(),
+            run.state().participants[run.page.selected].key.clone(),
+            run.state().log.clone(),
         )
     });
 
@@ -186,7 +186,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     std::fs::write(&file, &outside).unwrap();
     shell.read_run(|run| {
         assert_eq!(run.note_fields.get(&key).map(String::as_str), Some(NOTE));
-        assert_eq!(run.state.log, log, "recovery never submits the note");
+        assert_eq!(run.state().log, log, "recovery never submits the note");
     });
     shell.click_through(&["Ember Cultist", "Correct", "Add note"]);
     assert!(shell.read_run(|run| !run.note_fields.contains_key(&key)));
@@ -195,7 +195,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     shell.read_run(|run| {
         assert!(!run.note_fields.contains_key(&key), "Add retired this note");
         assert_eq!(
-            run.state
+            run.state()
                 .log
                 .iter()
                 .filter(|line| line.contains(NOTE))
