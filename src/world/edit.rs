@@ -724,6 +724,10 @@ impl Reader {
     /// question (`unsaved_edits` names the same sources). A look-up by the note's id over what
     /// the DM has open, never over the notes.
     pub fn unsaved(&self, id: Uuid) -> bool {
+        self.unsaved_in(id, self.place())
+    }
+
+    pub fn unsaved_in(&self, id: Uuid, place: super::texts::Place) -> bool {
         self.edits.get(&id).is_some_and(EditDraft::dirty)
             || self.status_drafts.contains_key(&id)
             || (self.showing == Some(id) && self.status_unsaved_now())
@@ -732,7 +736,7 @@ impl Reader {
                 .log_fields
                 .iter()
                 .any(|((_, at), open)| *at == id && !open.field.words.trim().is_empty())
-            || self.held.texts.unsaved_at(id, self.place())
+            || self.held.texts.unsaved_at(id, place)
     }
 
     /// An Undo of New must also keep links the DM has not saved yet, including
@@ -779,8 +783,12 @@ impl Reader {
 
     /// Stop at the first match. A closed rail needs only the first two
     /// distinct destinations and never copies or sorts their names.
-    pub fn any_edit_in_reader(&self, mut found: impl FnMut(Uuid, &str) -> bool) -> bool {
-        self.any_unsaved_field(&mut found) || self.held.texts.any_edit_in(self.place(), found)
+    pub fn any_edit_in_reader(
+        &self,
+        place: super::texts::Place,
+        mut found: impl FnMut(Uuid, &str) -> bool,
+    ) -> bool {
+        self.any_unsaved_field(&mut found) || self.held.texts.any_edit_in(place, found)
     }
 
     fn any_unsaved_field(&self, mut found: impl FnMut(Uuid, &str) -> bool) -> bool {
@@ -798,9 +806,14 @@ impl Reader {
     }
 
     /// Name every pending edit on an explicit request to choose or close.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn unsaved_edits(&self) -> Vec<(Uuid, String)> {
+        self.unsaved_edits_in(self.place())
+    }
+
+    pub fn unsaved_edits_in(&self, place: super::texts::Place) -> Vec<(Uuid, String)> {
         let mut names = Vec::new();
-        self.any_edit_in_reader(|id, name| {
+        self.any_edit_in_reader(place, |id, name| {
             names.push((id, name.to_owned()));
             false
         });
@@ -1088,7 +1101,7 @@ impl Reader {
     }
 
     /// This reader's place for a world entry's text: Lookup's compact reader, else World's.
-    pub fn place(&self) -> super::texts::Place {
+    fn place(&self) -> super::texts::Place {
         if self.compact {
             super::texts::Place::Lookup
         } else {

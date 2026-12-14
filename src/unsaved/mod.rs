@@ -60,7 +60,20 @@ pub(crate) struct Edit {
 struct Reader<'a> {
     source: &'a world::Reader,
     name: &'static str,
-    open: fn(uuid::Uuid) -> CloseWork,
+    place: Place,
+    key: &'static str,
+    open: fn(&mut SplatRoot, uuid::Uuid),
+}
+
+impl Reader<'_> {
+    fn destination(&self, id: uuid::Uuid) -> CloseWork {
+        let open = self.open;
+        CloseWork::new(
+            self.name,
+            Protection::Reader(self.key, id, self.place),
+            move |root| open(root, id),
+        )
+    }
 }
 
 /// The action belongs to the owner that supplied a rail line. Its displayed
@@ -544,15 +557,11 @@ fn register(editor: Editor) -> Registration {
             reader: Some(|app| Reader {
                 source: &app.world_page.reader,
                 name: "World",
-                open: |id| {
-                    CloseWork::new(
-                        "World",
-                        Protection::Reader(key::WORLD_READER, id, Place::World),
-                        move |root| {
-                            root.app.page = Page::World;
-                            root.app.world_page.press_note(id);
-                        },
-                    )
+                place: Place::World,
+                key: key::WORLD_READER,
+                open: |root, id| {
+                    root.app.page = Page::World;
+                    root.app.world_page.press_note(id);
                 },
             }),
             recover: checkpoint!(Campaign(|app, _, d, active| {
@@ -621,13 +630,9 @@ fn register(editor: Editor) -> Registration {
             reader: Some(|app| Reader {
                 source: &app.lookup.reader,
                 name: "Lookup",
-                open: |id| {
-                    CloseWork::new(
-                        "Lookup",
-                        Protection::Reader(key::LOOKUP_READER, id, Place::Lookup),
-                        move |root| root.app.open_in_lookup(id),
-                    )
-                },
+                place: Place::Lookup,
+                key: key::LOOKUP_READER,
+                open: |root, id| root.app.open_in_lookup(id),
             }),
             recover: checkpoint!(Campaign(|app, _, d, _| app.lookup.recover(d))),
             flush: None,
@@ -1143,8 +1148,8 @@ impl Splat {
         }
         let mut first = None;
         let many = self.world_readers().any(|reader| {
-            reader.source.any_edit_in_reader(|id, _| {
-                let work = (reader.open)(id);
+            reader.source.any_edit_in_reader(reader.place, |id, _| {
+                let work = reader.destination(id);
                 *first.get_or_insert_with(|| work.clone()) != work
             })
         });
@@ -1168,22 +1173,17 @@ impl Splat {
     /// Resolve names only for an explicit request, never to paint a closed rail link.
     pub(crate) fn world_edits(&self) -> Vec<Edit> {
         let mut edits = Vec::new();
-        for Reader {
-            source: reader,
-            name: place,
-            open: owner,
-        } in self.world_readers()
-        {
+        for reader in self.world_readers() {
             // A field and the prose can remember different names after a rename.
             // A reader has only one destination for the two edits.
             let mut seen = std::collections::HashSet::new();
-            for (id, name) in reader.unsaved_edits() {
+            for (id, name) in reader.source.unsaved_edits_in(reader.place) {
                 if seen.insert(id) {
                     edits.push(Edit {
-                        reader: place,
+                        reader: reader.name,
                         id,
                         name,
-                        owner: owner(id),
+                        owner: reader.destination(id),
                     });
                 }
             }
@@ -1195,7 +1195,8 @@ impl Splat {
     /// for its list row's mark and the reader's title (`world::Reader::unsaved`); the leave
     /// question (`unsaved_items`) names the same sources.
     pub(crate) fn world_note_unsaved(&self, id: uuid::Uuid) -> bool {
-        self.world_readers().any(|reader| reader.source.unsaved(id))
+        self.world_readers()
+            .any(|reader| reader.source.unsaved_in(id, reader.place))
     }
 
     pub(crate) fn file_links(&self) -> impl Iterator<Item = FileLink> {

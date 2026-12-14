@@ -4424,6 +4424,25 @@ fn the_world_draft_link_opens_its_reader() {
         assert!(shell.read_app(
             |app| app.lookup.reader.unsaved(watch) && app.world_page.reader.unsaved(ferry)
         ));
+
+        // Clear resets Lookup's view. Its saved Log cannot protect a conflicting prose edit.
+        shell.click("Library");
+        look_up(&mut shell, "Garrow Watch");
+        shell.click("Discard status");
+        shell.type_in("Add to Log", "The watch has returned.");
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.type_text(" The bridge is closed.");
+        let path = shell.campaign().path.join("Factions/Garrow Watch.md");
+        let outside = std::fs::read_to_string(&path).unwrap() + "\nOutside edit.\n";
+        std::fs::write(path, outside).unwrap();
+        shell.update_app(|app| app.lookup.reader.texts().save_pending());
+        shell.click("Clear");
+        assert!(
+            !shell.close_window()
+                && shell.has_text(|line| line.contains("Edits to “Garrow Watch” are not saved.")),
+            "Lookup keeps the prose conflict after Clear"
+        );
     }
 }
 

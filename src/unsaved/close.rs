@@ -204,7 +204,7 @@ impl Protection {
     fn direct(&self, app: &Splat) -> bool {
         match self {
             Self::Reader(_, id, place) => app.world_readers().any(|reader| {
-                reader.source.place() == *place && reader.source.texts().unsaved_at(*id, *place)
+                reader.place == *place && reader.source.texts().unsaved_at(*id, reader.place)
             }),
             Self::Decision | Self::Draft(_) | Self::Backup(_) | Self::Credential => false,
         }
