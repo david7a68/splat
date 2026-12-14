@@ -169,12 +169,16 @@ pub(super) struct LibraryKept {
 /// For each one-result kind: its read, its `set` (data and mark in one call: the newest order)
 /// and its `take` (data out, mark ended).
 macro_rules! slot {
-    ($($kind:ident: $field:ident: $ty:ty => $get:ident, $set:ident, $take:ident;)*) => {$(
+    ($($kind:ident: $field:ident: $ty:ty $(, $arg:ident => $act:expr)? => $get:ident, $set:ident, $take:ident;)*) => {$(
         pub(super) fn $get(&self) -> Option<&$ty> {
             self.$field.as_ref()
         }
 
         pub(super) fn $set(&mut self, value: $ty) {
+            $(
+                let $arg = &value;
+                self.sweep_files(&FileEvent::written($act));
+            )?
             self.$field = Some(value);
             self.marks.record(KeptMark(KeptOwner::of(KeptKind::$kind)));
         }
@@ -202,6 +206,8 @@ macro_rules! keyed {
             let $arg = &value;
             self.sweep_files(&FileEvent::written($act));
             let owner = KeptOwner::file(KeptKind::$kind, $key(&value));
+            self.$field
+                .retain(|old| KeptOwner::file(KeptKind::$kind, $key(old)) != owner);
             // `record` ends the older mark of the same owner.
             self.marks.record(KeptMark(owner));
             self.$field.push(value);
@@ -247,9 +253,9 @@ impl LibraryKept {
         ScopeNotice: scope_notice: ScopeWidened => scope_notice, set_scope_notice, take_scope_notice;
         Unregistered: unregistered: Module => unregistered, set_unregistered, take_unregistered;
         PackageUse: package_use: SelectionUndo => package_use, set_package_use, take_package_use;
-        Manifest: manifest: ManifestWrite => manifest, set_manifest, take_manifest;
-        Identities: identities: (ContentEdits, Sentence) => identities, set_identities, take_identities;
-        Identity: identity: IdentityUndo => identity, set_identity, take_identity;
+        Manifest: manifest: ManifestWrite, v => v.act() => manifest, set_manifest, take_manifest;
+        Identities: identities: (ContentEdits, Sentence), v => v.0.act() => identities, set_identities, take_identities;
+        Identity: identity: IdentityUndo, v => v.write.act() => identity, set_identity, take_identity;
         NewDraft: new_draft: (Option<Uuid>, super::NewEntry) => new_draft, set_new_draft, take_new_draft;
         Discarded: discarded: DiscardedDraft => discarded, set_discarded, take_discarded;
         Removed: removed: LetGo => removed, set_removed, take_removed;

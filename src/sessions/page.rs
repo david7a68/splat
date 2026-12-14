@@ -7743,6 +7743,73 @@ mod tests {
     }
 
     #[test]
+    fn a_delete_press_cannot_restore_files_in_another_campaign() {
+        let (_dirs, [a, b]) = two_campaigns_with_sessions("Mine");
+        let ctx = StateContext::new();
+        let mut book = Book::default();
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.select_template("Mine");
+        let (path, _, _, delete) = sessions.gv_template().unwrap().file.unwrap();
+        sessions.gv_delete_template(&delete);
+        let here = sessions.page();
+        let deleted = sessions
+            .deleted_templates
+            .newest_first(&here.root)
+            .next()
+            .unwrap();
+        let template = deleted.ticket_for_caller_test();
+        let stale = deleted.ticket_for_caller_test();
+        sessions.poll(&ctx, Some(&b), &mut book);
+        sessions.undo_delete_template(stale);
+        assert!(
+            !path.exists() && sessions.deleted_templates.get_by(&template).is_some(),
+            "A stale template press leaves the file absent and its ticket live"
+        );
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.undo_delete_template(template);
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            "Mine",
+            "The template ticket works at home"
+        );
+
+        #[cfg(target_os = "linux")]
+        {
+            use splat_campaign::file_batch::trash;
+            let note = sessions.notes[0].clone();
+            let before = fs::read(&note.path).unwrap();
+            sessions.select(Some(note.id));
+            trash::set_test_trash(trash::TestTrash {
+                data: Some(a.path.join(".data")),
+                top: None,
+            });
+            sessions.press_delete_session(&book);
+            trash::set_test_trash(Default::default());
+            let deleted = sessions
+                .deleted_sessions
+                .newest_first(&here.root)
+                .next()
+                .unwrap();
+            let session = deleted.ticket_for_caller_test();
+            let stale = deleted.ticket_for_caller_test();
+            sessions.poll(&ctx, Some(&b), &mut book);
+            sessions.undo_delete_session(stale);
+            assert!(
+                !note.path.exists() && sessions.deleted_sessions.get_by(&session).is_some(),
+                "A stale Trash press leaves the file absent and its ticket live"
+            );
+            sessions.poll(&ctx, Some(&a), &mut book);
+            sessions.undo_delete_session(session);
+            assert_eq!(
+                fs::read(note.path).unwrap(),
+                before,
+                "The Trash ticket works at home"
+            );
+        }
+    }
+
+    #[test]
     fn integrity_d9_identity_undo_stays_with_its_campaign() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Copy.md");
@@ -7811,12 +7878,20 @@ mod tests {
             "A stale press leaves the first campaign untouched"
         );
         sessions.folder = Some(dir.path().into());
+        splat_campaign::file_batch::fail_folder_sync(true);
         let _ = sessions.kept_press(
             Press {
                 id: SessionAct::UndoIdentity,
                 ticket: Some(ticket),
             },
             &mut Book::default(),
+        );
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            sessions
+                .notice()
+                .is_some_and(|notice| notice.words.contains("the system did not confirm it")),
+            "Sessions reports a failed folder sync after Undo separate session"
         );
         assert_eq!(
             fs::read_to_string(first).unwrap(),

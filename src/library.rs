@@ -1223,8 +1223,6 @@ impl Library {
     fn write_manifest(&mut self, module: Module, path: &str, exists: bool) {
         match crate::content_workspace::ManifestWrite::write_as(&module, path, exists) {
             Ok(write) => {
-                self.kept
-                    .sweep_files(&design::results::FileEvent::written(write.act()));
                 self.kept.set_manifest(write);
                 self.stale = true;
                 self.content_changed.reload(Some(module.path));
@@ -1259,8 +1257,6 @@ impl Library {
     fn separate_entries(&mut self, root: PathBuf, paths: &[String]) -> Result<(), String> {
         let edits = crate::content_workspace::ContentEdits::new_identities(&root, paths)?;
         let folder = root.file_name().unwrap_or_default().to_string_lossy();
-        self.kept
-            .sweep_files(&design::results::FileEvent::written(edits.act()));
         self.kept.set_identities((
             edits,
             crate::sentence!(
@@ -1346,8 +1342,6 @@ impl Library {
         )]
         let (updated, write) =
             splat_content_ui::file_act::replace_entry(&root, &note.path, &before, &after)?;
-        self.kept
-            .sweep_files(&design::results::FileEvent::written(write.act()));
         self.kept.set_identity(IdentityUndo {
             campaign: match &note.owner {
                 Owner::Campaign(c) => Some(c.id),
@@ -4524,7 +4518,16 @@ mod tests {
                 .entries
                 .contains_key(&id)
         );
+        splat_campaign::file_batch::fail_folder_sync(true);
         library.undo_new_identity().unwrap();
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            library
+                .error
+                .as_ref()
+                .is_some_and(|error| error.words().contains("the system did not confirm it")),
+            "Library reports a failed folder sync after Undo separate entry"
+        );
         assert_eq!(
             fs::read_to_string(module.path.join("Wolf copy.md")).unwrap(),
             saved_copy
