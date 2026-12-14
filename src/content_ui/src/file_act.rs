@@ -95,7 +95,7 @@ impl Restore<'_> {
             };
             #[allow(
                 clippy::disallowed_methods,
-                reason = "restore a replacement at the note's current guarded path"
+                reason = "restore the note at its current guarded path"
             )]
             let wrote = write_guarded(root, target, Some(undo.written()), undo.replaced())?;
             Ok(wrote.unsynced().map(str::to_owned))
