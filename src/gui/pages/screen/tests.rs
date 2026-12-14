@@ -9944,6 +9944,17 @@ fn beyond_rolls_during_play() {
                 6
             );
             assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 0);
+            shell.click("Arrange");
+            beyond_packet(shell, 5, "Iselle", "Insight", 7);
+            assert!(shell.shows_text("Insight check"));
+            assert_eq!(
+                shell.read_app(|app| app.party.reader.rolls.unread()),
+                1,
+                "arranging the layout leaves new rolls unread"
+            );
+            shell.capture(&format!("screen-beyond-rolls__arrange__{size}"));
+            shell.click("Done");
+            assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 0);
         },
         |shell| {
             shell.expect_unclipped("tab Rolls");

@@ -210,8 +210,7 @@ pub(super) fn view(
             let top = tab.body.offset().y >= gpui::px(0.0);
             View::body(Body::Content(crate::gui::live_rolls::history(
                 &root.app.party.reader,
-                &mut tab.kind.rolls,
-                top,
+                (!room.arranging).then_some((&mut tab.kind.rolls, top)),
                 cx,
             )))
         }

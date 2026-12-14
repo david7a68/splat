@@ -40,7 +40,7 @@ pub(crate) enum Host {
 
 enum Card {
     Held(NpcCard),
-    Discarded(Rc<Generated>),
+    Discarded(Uuid, Rc<Generated>),
 }
 type Cards = Rc<RefCell<BTreeMap<Host, Card>>>;
 
@@ -54,9 +54,11 @@ impl NpcDrafts {
         };
         let mut cards = self.0.entry(campaign).or_default().borrow_mut();
         const KEY: &str = "slash-npcs";
-        if let Some(saved) = drafts.restore::<Vec<(Host, NpcCard)>>(KEY) {
-            for (host, card) in saved {
-                cards.entry(host).or_insert(Card::Held(card));
+        if let Some(saved) = drafts.restore::<Vec<(Host, Generated)>>(KEY) {
+            for (host, npc) in saved {
+                cards
+                    .entry(host)
+                    .or_insert_with(|| Card::Held(NpcCard::new(npc)));
             }
         }
         // Only unfinished cards survive a restart. Discard Undo lasts for
@@ -64,8 +66,8 @@ impl NpcDrafts {
         let held: Vec<_> = cards
             .iter()
             .filter_map(|(host, card)| match card {
-                Card::Held(npc) => Some((host, npc)),
-                Card::Discarded(_) => None,
+                Card::Held(card) => Some((host, &card.draft)),
+                Card::Discarded(..) => None,
             })
             .collect();
         drafts.keep(KEY, (!held.is_empty()).then_some(held));
@@ -750,15 +752,15 @@ impl kit::LinkSource for CampaignLinks {
         let (host, cards) = self.owner.as_ref()?;
         match cards.borrow().get(host)? {
             Card::Held(card) => Some(card.clone()),
-            Card::Discarded(_) => None,
+            Card::Discarded(..) => None,
         }
     }
 
-    fn discarded_npc(&self) -> Option<Rc<Generated>> {
+    fn discarded_npc(&self) -> Option<(Uuid, Rc<Generated>)> {
         let (host, cards) = self.owner.as_ref()?;
         match cards.borrow().get(host)? {
             Card::Held(_) => None,
-            Card::Discarded(card) => Some(card.clone()),
+            Card::Discarded(id, card) => Some((*id, card.clone())),
         }
     }
 
@@ -766,20 +768,20 @@ impl kit::LinkSource for CampaignLinks {
         let (host, cards) = self.owner.as_ref()?;
         let mut cards = cards.borrow_mut();
         match (cards.get(host), action) {
-            (None | Some(Card::Discarded(_)), NpcAction::Rolled(card)) => {
+            (None | Some(Card::Discarded(..)), NpcAction::Rolled(card)) => {
                 cards.insert(host.clone(), Card::Held(card));
             }
-            (Some(Card::Held(_)), NpcAction::Saved) => {
+            (Some(Card::Held(current)), NpcAction::Saved(id)) if current.id == id => {
                 cards.remove(host);
             }
-            (Some(Card::Held(current)), NpcAction::Discard(card)) if Rc::ptr_eq(current, &card) => {
-                let snapshot = Rc::new(card.borrow().clone());
-                cards.insert(host.clone(), Card::Discarded(snapshot));
+            (Some(Card::Held(current)), NpcAction::Discard(id)) if current.id == id => {
+                let snapshot = Rc::new(current.draft.borrow().clone());
+                cards.insert(host.clone(), Card::Discarded(id, snapshot));
             }
-            (Some(Card::Discarded(current)), NpcAction::UndoDiscard(snapshot))
-                if Rc::ptr_eq(current, &snapshot) =>
+            (Some(Card::Discarded(current, snapshot)), NpcAction::UndoDiscard(id))
+                if *current == id =>
             {
-                let card = Rc::new(RefCell::new((*snapshot).clone()));
+                let card = NpcCard::new((**snapshot).clone());
                 cards.insert(host.clone(), Card::Held(card.clone()));
                 return Some(card);
             }

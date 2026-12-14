@@ -332,6 +332,56 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
             gap: 16.0,
         },
     ];
+    // Keep the pointer still as Fight moves out of the way, then back into Party's
+    // resize before the next frame can draw it.
+    {
+        let (dir, mut screen) = following();
+        let path = dir.path().join(FILE);
+        fs::write(&path, first).unwrap();
+        screen.read_file();
+        let mut mode = Mode::<()>::default();
+        let gauge = gauges[0];
+        let held = screen.hold(tile_key(&screen, "party")).unwrap();
+        mode.go(Move::Arrange, &screen);
+        mode.go(
+            Move::Grab {
+                held: Box::new(held),
+                resize: true,
+                cell: Cell { col: 3, row: 2 },
+                gauge,
+            },
+            &screen,
+        );
+        mode.go(
+            Move::Over {
+                cell: Cell { col: 7, row: 3 },
+                gauge,
+            },
+            &screen,
+        );
+        let span = |cols| Span { cols, rows: 4 };
+        let move_fight = |screen: &mut DmScreen, col| {
+            assert_eq!(
+                act(
+                    screen,
+                    |s| tile_key(s, "fight"),
+                    OnTile::Move { col, row: 0 }
+                ),
+                Ok(Committed::Written)
+            );
+        };
+        assert_eq!(mode.drag().unwrap().to().span(), span(4));
+        move_fight(&mut screen, 8);
+        mode.go(Move::Read, &screen);
+        assert_eq!(mode.drag().unwrap().to().span(), span(8));
+        move_fight(&mut screen, 6);
+        let Release { held, act } = mode.go(Move::Release { gauge }, &screen).unwrap();
+        assert_eq!(act, OnTile::Resize(span(6)));
+        assert_eq!(
+            checked(&mut screen, &path, held, act, 0),
+            Ok(Committed::Written)
+        );
+    }
     for seed in 1..=60_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let (dir, mut screen) = following();

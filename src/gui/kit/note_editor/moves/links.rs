@@ -22,7 +22,7 @@
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
 use super::super::link_source::{
-    BEST, Made, MadeFile, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction,
+    BEST, Made, MadeFile, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
 };
 use super::{Key, NoteState, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
@@ -41,7 +41,7 @@ use splat_content_ui::note_editor::{
     InsertPlace, LinkContext, NoteByte, NoteModel, Selection, Stamped, Toward, slice,
 };
 use splat_content_ui::npc_generator::Generated;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -216,7 +216,7 @@ pub(crate) struct LinkView {
 }
 
 impl LinkView {
-    fn held_npc(&self) -> Option<Rc<RefCell<Generated>>> {
+    fn held_npc(&self) -> Option<NpcCard> {
         self.links.as_ref()?.held_npc()
     }
 }
@@ -369,7 +369,7 @@ enum Stage {
         selected: Range<usize>,
     },
     /// `Generate NPC`: the NPC rolled (or why none was), to save and link at the range's start.
-    Npc(Result<Rc<RefCell<Generated>>, String>),
+    Npc(Result<NpcCard, String>),
 }
 
 /// An open picker.
@@ -433,7 +433,7 @@ enum MadeStage {
 }
 
 impl Links {
-    fn discarded_npc(&self, cx: &App) -> Option<Rc<Generated>> {
+    fn discarded_npc(&self, cx: &App) -> Option<(uuid::Uuid, Rc<Generated>)> {
         self.view.as_ref()?.read(cx).links.as_ref()?.discarded_npc()
     }
 
@@ -702,7 +702,7 @@ impl NoteState {
                 .view
                 .as_ref()
                 .and_then(|view| view.read(cx).held_npc())
-                .filter(|current| Rc::ptr_eq(current, card))
+                .filter(|current| current.id == card.id)
                 .and_then(|_| model.read(&open.range).cloned()),
             Stage::Storyline | Stage::Npc(Err(_)) => model.read(&open.range).cloned(),
             Stage::Link | Stage::Command(_) => model.typed_range(&open.range).filter(|range| {
@@ -788,7 +788,7 @@ impl NoteState {
                     let card = match links.held_npc() {
                         Some(card) => Ok(card),
                         None => links.roll_npc().map(|npc| {
-                            let card = Rc::new(RefCell::new(npc));
+                            let card = NpcCard::new(npc);
                             links.npc_action(NpcAction::Rolled(card.clone()));
                             card
                         }),
@@ -868,10 +868,14 @@ impl NoteState {
         let Some(links) = self.links_source(cx) else {
             return;
         };
-        let Some(context) = self.links_state.open.as_ref().map(|open| open.context) else {
+        let Some(open) = self.links_state.open.as_ref() else {
             return;
         };
-        let new = match links.plan(made, context, cx) {
+        let saved = match (&made, &open.stage) {
+            (Made::Npc(_), Stage::Npc(Ok(card))) => Some(card.id),
+            _ => None,
+        };
+        let new = match links.plan(made, open.context, cx) {
             Ok(new) => new,
             Err(error) => return self.links_error(error, cx),
         };
@@ -881,8 +885,8 @@ impl NoteState {
         };
         match links.make(&new, cx) {
             Ok(made) => {
-                if matches!(new.made, Made::Npc(_)) {
-                    links.npc_action(NpcAction::Saved);
+                if let Some(id) = saved {
+                    links.npc_action(NpcAction::Saved(id));
                 }
                 // The result keeps its one edit: where the link went, and the words it replaced.
                 let model = self.note.read();
@@ -1290,7 +1294,7 @@ impl NoteState {
     }
 
     /// Save and Discard both require the card that is still open in this note.
-    fn links_card(&mut self, cx: &mut Context<Self>) -> Option<Rc<RefCell<Generated>>> {
+    fn links_card(&mut self, cx: &mut Context<Self>) -> Option<NpcCard> {
         self.links_check(cx);
         match &self.links_state.open.as_ref()?.stage {
             Stage::Npc(Ok(card)) => Some(card.clone()),
@@ -1301,21 +1305,16 @@ impl NoteState {
     /// `Save to World`: the rolled NPC becomes a World note, and its link goes in.
     fn links_save_npc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(card) = self.links_card(cx) {
-            self.links_make(Made::Npc(card.borrow().clone()), window, cx);
+            self.links_make(Made::Npc(card.draft.borrow().clone()), window, cx);
         }
     }
 
     /// Restore only the card this button named. A future Save uses the current
     /// caret. Undo never writes a note or replaces a selection.
-    fn links_undo_discard(
-        &mut self,
-        snapshot: Rc<Generated>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn links_undo_discard(&mut self, id: uuid::Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let Some(card) = self
             .links_source(cx)
-            .and_then(|links| links.npc_action(NpcAction::UndoDiscard(snapshot)))
+            .and_then(|links| links.npc_action(NpcAction::UndoDiscard(id)))
         else {
             return;
         };
@@ -1343,7 +1342,7 @@ impl NoteState {
         {
             open.error = match links.roll_npc() {
                 Ok(next) => {
-                    open.rerolled.rerolled(npc.replace(next));
+                    open.rerolled.rerolled(npc.draft.replace(next));
                     None
                 }
                 Err(why) => Some(why),
@@ -1365,7 +1364,9 @@ impl NoteState {
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
             open.rerolled.end();
-            open.error = links.reroll_npc_part(&mut npc.borrow_mut(), part).err();
+            open.error = links
+                .reroll_npc_part(&mut npc.draft.borrow_mut(), part)
+                .err();
             cx.notify();
         }
     }
@@ -1375,7 +1376,7 @@ impl NoteState {
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
-            npc.borrow_mut().rename(words);
+            npc.draft.borrow_mut().rename(words);
             open.rerolled.end();
             cx.notify();
         }
@@ -1389,7 +1390,7 @@ impl NoteState {
             && let Stage::Npc(Ok(npc)) = &open.stage
             && let Some(before) = open.rerolled.take()
         {
-            npc.replace(before);
+            npc.draft.replace(before);
             open.error = None;
             self.keyboard_to_note(window, cx);
             cx.notify();
@@ -1533,7 +1534,7 @@ pub(super) fn made_lines(
     // A message centres its 28 px actions on the words. Give their top
     // edges room to clear the editor and any result on the previous line.
     let mut column = crate::gui::kit::v_flex().gap(S).pt(S);
-    if let Some(card) = discarded {
+    if let Some((draft_id, card)) = discarded {
         let name = card.name.trim();
         let name = if name.is_empty() { "NPC" } else { name };
         let label = UndoStep::of(Verb::Discard, name).label();
@@ -1545,7 +1546,7 @@ pub(super) fn made_lines(
             kit::Message::new(kit::Tone::Info, format!("{name} draft discarded.")).action(
                 kit::Undo::new(&scope, None, button, move |window, cx| {
                     state.update(cx, |state, cx| {
-                        state.links_undo_discard(card.clone(), window, cx)
+                        state.links_undo_discard(draft_id, window, cx)
                     });
                 }),
             ),
@@ -1647,7 +1648,7 @@ pub(super) fn layer(
             list: open.list.clone(),
             error: open.error.clone(),
             npc: match &open.stage {
-                Stage::Npc(npc) => Some(npc.clone().map(|npc| npc.borrow().clone())),
+                Stage::Npc(npc) => Some(npc.clone().map(|npc| npc.draft.borrow().clone())),
                 _ => None,
             },
             can_undo_reroll: open.rerolled.can_undo(),
@@ -1819,7 +1820,7 @@ pub(super) fn layer(
                                             if let Some(card) = state.links_card(cx)
                                                 && let Some(links) = state.links_source(cx)
                                             {
-                                                links.npc_action(NpcAction::Discard(card));
+                                                links.npc_action(NpcAction::Discard(card.id));
                                             }
                                             state.links_dismiss(window, cx);
                                         });

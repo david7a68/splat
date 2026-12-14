@@ -4167,7 +4167,8 @@ fn encounter_copy_layout() {
             let pane = shell.expect_unclipped(&format!("column {}", super::editor::ADD_PANE));
             let save = shell.expect_unclipped("Save creature");
             let name = shell.expect_unclipped("Name");
-            // The field target is just inside its painted border.
+            // Only Name has a border here. Its probe is inside that hairline.
+            shell.expect_unclipped("primary:Save creature");
             assert_eq!(save.right(), name.right() + HAIRLINE_WIDTH);
             let discard = shell.expect_unclipped("Discard creature changes");
             assert!(discard.right() <= save.left() || discard.bottom() <= save.top());
@@ -4177,7 +4178,9 @@ fn encounter_copy_layout() {
             shell.expect_unclipped("Use a new row");
             let save = shell.expect_unclipped("Save creature");
             let name = shell.expect_unclipped("Name");
-            assert_eq!(save.right(), name.right() + HAIRLINE_WIDTH);
+            // Blocked Save and Name are both outlined. Both probes have the inset.
+            shell.expect_no_target("primary:Save creature", "the copy has no destination");
+            assert_eq!(save.right(), name.right());
             let size = shell.size();
             shell.capture(&format!(
                 "encounter-copy__missing-row__{}x{}",

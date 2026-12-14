@@ -3198,12 +3198,15 @@ fn a_list_keeps_its_place_after_a_visit() {
         Some(place),
         "Timeline: the list without its search is where it was"
     );
-    // Sessions, half a row in (a real column's scroll): another campaign, then back, with two
-    // sessions written meanwhile (one sorts above the row, one below). The row and the pixels into
-    // it come back: from the new layout, not the rows' old bounds.
+    // Leave the first session row partly scrolled out of view. While the DM is in another
+    // campaign, a sync adds one session above that row and another below it.
     shell.click("Session");
     let name = first(&mut shell, Page::Sessions);
-    let place = shell.bounds(&name).expect("the session row");
+    let mut place = shell.bounds(&name).expect("the session row");
+    let list = shell.expect_unclipped("id:session-list-keys");
+    let today = Some(uuid::Uuid::from_u128(0x5e55_0001));
+    assert_eq!(shell.selected_session(), today);
+    shell.expect_no_target("id:last-time-link", "today is the first session");
     let here = shell.read_app(|app| app.campaigns.active_id());
     let other = shell.read_app(|app| {
         app.campaigns
@@ -3216,8 +3219,6 @@ fn a_list_keeps_its_place_after_a_visit() {
     for campaign in [Some(other), here] {
         shell.update_and_notify(move |root| root.app.campaigns.choose(campaign));
         if campaign == Some(other) {
-            // Long titles wrap: the new rows are taller than the rest, so the rows' old bounds
-            // do not match the new layout.
             for (number, date) in [(0_u32, "2025-12-31"), (21, "2026-01-21")] {
                 std::fs::write(
                     sessions.join(format!("Session {number}.md")),
@@ -3235,13 +3236,23 @@ fn a_list_keeps_its_place_after_a_visit() {
         root.app.sessions.gv_notes().len() == 22
     });
     shell.settle();
+    // Session 0 gives today's session a Last time line. That line moves the whole list
+    // down. The same part of the same row must still be visible at the top of the list.
+    assert_eq!(shell.selected_session(), today);
+    let last = shell.expect_unclipped("id:last-time-link");
+    let shift = last.size.height + super::theme::XS;
+    assert_eq!(
+        shell.expect_unclipped("id:session-list-keys").top(),
+        list.top() + shift,
+        "only the new Last time line moves the list"
+    );
+    place.origin.y += shift;
     assert_eq!(
         shell.bounds(&name),
         Some(place),
         "Session: the row and the pixels into it come back after another campaign"
     );
-    // A quiet frame asks the place for one or two row keys, whatever the count of rows: 20
-    // sessions here.
+    // A quiet frame asks the place for one or two row keys, whatever the count of rows.
     let keys = crate::design::list_place::keys_made();
     shell.settle();
     let per_frame = (crate::design::list_place::keys_made() - keys) / 4;

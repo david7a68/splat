@@ -6455,7 +6455,7 @@ fn link_picker_in_the_note() {
             let host = crate::gui::links::Host::Session(session);
             crate::gui::links::note_links(root, cx, host)
                 .held_npc()
-                .map(|npc| npc.borrow().clone())
+                .map(|npc| npc.draft.borrow().clone())
         })
     };
     let a = shell.read_app(|app| app.sessions.gv_selected());
@@ -7790,7 +7790,20 @@ fn discarded_npc_layout() {
     );
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
-    assert!(views.compact.0 < views.desktop.0 && views.tall.0 < views.full_4k.0);
+    assert_eq!(views.tall.1, views.full_4k.1);
+    // The first session has no comparison. Its draft takes the width of
+    // a single column once there is room for the full measure.
+    let measure = crate::gui::theme::LIST_MEASURE - super::note::splitter_gutter();
+    assert!(views.minimum.0 < views.compact.0);
+    assert_eq!(views.minimum.0, views.narrow.0);
+    for width in [
+        views.compact.0,
+        views.desktop.0,
+        views.tall.0,
+        views.full_4k.0,
+    ] {
+        assert_eq!(width, measure);
+    }
 }
 
 #[test]

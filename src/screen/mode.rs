@@ -87,12 +87,17 @@ pub struct Dragging {
     held: Held<TileKey>,
     /// Where the pointer would put it now.
     to: Place,
-    resize: bool,
-    /// The cell of the tile the pointer grabbed, from its top left cell (a move keeps it under
-    /// the pointer).
-    grab: (u16, u32),
+    grip: Grip,
     /// The measures that made its cells.
     gauge: Gauge,
+}
+
+#[derive(Clone, Copy)]
+enum Grip {
+    /// A move keeps the grabbed cell under the pointer.
+    Body { col: u16, row: u32 },
+    /// Keep the pointer's last cell even if a neighbouring tile stops the resize short.
+    Corner(Option<Cell>),
 }
 
 impl Dragging {
@@ -109,6 +114,50 @@ impl Dragging {
     /// Where the pointer would put it now.
     pub fn to(&self) -> Place {
         self.to
+    }
+
+    fn over(&mut self, cell: Cell, screen: &DmScreen) {
+        match self.grip {
+            Grip::Body { col, row } => {
+                let span = self.from().span();
+                self.to = Place::inside(
+                    i64::from(cell.col) - i64::from(col),
+                    i64::from(cell.row) - i64::from(row),
+                    i64::from(span.cols),
+                    i64::from(span.rows),
+                    self.held.was().tabs().least(),
+                );
+            }
+            Grip::Corner(_) => {
+                self.grip = Grip::Corner(Some(cell));
+                self.resize(screen);
+            }
+        }
+    }
+
+    /// Another tile may enter or leave the requested span while the pointer stays still.
+    fn resize(&mut self, screen: &DmScreen) {
+        let Grip::Corner(Some(cell)) = self.grip else {
+            return;
+        };
+        let from = self.from();
+        self.to = screen
+            .screen()
+            .ok()
+            .and_then(|screen| {
+                screen
+                    .grids()
+                    .iter()
+                    .find(|grid| grid.id == *self.key().grid())
+            })
+            .and_then(|grid| {
+                grid.reach(
+                    self.key().tile(),
+                    i64::from(cell.col) - i64::from(from.col()) + 1,
+                    i64::from(cell.row) - i64::from(from.row()) + 1,
+                )
+            })
+            .unwrap_or(from);
     }
 }
 
@@ -130,7 +179,7 @@ pub enum Move {
     /// The page shows grid `0`: a drag on another grid drops; a form that waited comes back
     /// only on its own grid.
     Shown(GridId),
-    /// The file was read again: a drag whose tile changed or went drops.
+    /// A new read drops a drag whose tile changed or went, and updates a resize outline.
     Read,
     /// The pointer went down on a tile (`resize`: on its corner handle) at `cell`, a cell of
     /// `gauge`.
@@ -160,7 +209,7 @@ impl<F> Mode<F> {
     }
 
     /// Whether the mode needs the grid shown whether or not a session is played: Arrange, or
-    /// Arrange waiting for its file. Arrange draws no tile's content, so it needs no session.
+    /// Arrange waiting for its file. Arrange can show the grid without a session.
     pub fn holds_grid(&self) -> bool {
         matches!(self, Self::Arrange(_) | Self::Waiting { .. })
     }
@@ -309,13 +358,13 @@ impl<F: ScreenForm> Mode<F> {
             {
                 arranging.drag = None;
             }
-            (Self::Arrange(arranging), Move::Read)
-                if arranging
-                    .drag
-                    .as_ref()
-                    .is_some_and(|drag| !screen.still_as_held(&drag.held)) =>
-            {
-                arranging.drag = None;
+            (Self::Arrange(arranging), Move::Read) => {
+                let drag = arranging.drag.as_deref_mut()?;
+                if screen.still_as_held(&drag.held) {
+                    drag.resize(screen);
+                } else {
+                    arranging.drag = None;
+                }
             }
             // A form open takes the pointer: no drag starts under it.
             (
@@ -328,15 +377,18 @@ impl<F: ScreenForm> Mode<F> {
                 },
             ) if arranging.form.is_none() => {
                 let from = held.was().place;
-                let grab = (
-                    cell.col.saturating_sub(from.col()),
-                    cell.row.saturating_sub(from.row()),
-                );
+                let grip = if resize {
+                    Grip::Corner(None)
+                } else {
+                    Grip::Body {
+                        col: cell.col.saturating_sub(from.col()),
+                        row: cell.row.saturating_sub(from.row()),
+                    }
+                };
                 arranging.drag = Some(Box::new(Dragging {
                     held: *held,
                     to: from,
-                    resize,
-                    grab,
+                    grip,
                     gauge,
                 }));
             }
@@ -352,21 +404,22 @@ impl<F: ScreenForm> Mode<F> {
             }
             (Self::Arrange(arranging), Move::Over { cell, .. }) => {
                 if let Some(drag) = arranging.drag.as_deref_mut() {
-                    drag.to = over(drag, cell, screen);
+                    drag.over(cell, screen);
                 }
             }
             (Self::Arrange(arranging), Move::Release { .. }) => {
-                let ended = arranging.drag.take()?;
+                let mut ended = arranging.drag.take()?;
+                // A release may precede the next frame's Read.
+                ended.resize(screen);
                 if ended.to == ended.from() {
                     return None;
                 }
-                let act = if ended.resize {
-                    OnTile::Resize(ended.to.span())
-                } else {
-                    OnTile::Move {
+                let act = match ended.grip {
+                    Grip::Corner(_) => OnTile::Resize(ended.to.span()),
+                    Grip::Body { .. } => OnTile::Move {
                         col: ended.to.col(),
                         row: ended.to.row(),
-                    }
+                    },
                 };
                 return Some(Release {
                     held: ended.held,
@@ -379,40 +432,7 @@ impl<F: ScreenForm> Mode<F> {
     }
 }
 
-/// Where the pointer over `cell` would put the drag: a move keeps the grabbed cell under the
-/// pointer; a resize spans from the tile's corner to the pointer's cell, as far as it reaches
-/// (`Grid::reach`: it stops at another tile).
-fn over(drag: &Dragging, cell: Cell, screen: &DmScreen) -> Place {
-    let from = drag.from();
-    if drag.resize {
-        let grid = screen.screen().ok().and_then(|screen| {
-            screen
-                .grids()
-                .iter()
-                .find(|grid| grid.id == *drag.key().grid())
-        });
-        grid.and_then(|grid| {
-            grid.reach(
-                drag.key().tile(),
-                i64::from(cell.col) - i64::from(from.col()) + 1,
-                i64::from(cell.row) - i64::from(from.row()) + 1,
-            )
-        })
-        .unwrap_or(drag.to)
-    } else {
-        let span = from.span();
-        Place::inside(
-            i64::from(cell.col) - i64::from(drag.grab.0),
-            i64::from(cell.row) - i64::from(drag.grab.1),
-            i64::from(span.cols),
-            i64::from(span.rows),
-            drag.held.was().tabs().least(),
-        )
-    }
-}
-
-/// What the page stands on at an event: a grid (and whether its room stacks it), a file that
-/// cannot be read, or no grid at all.
+/// What the page stands on at an event: a grid, a file that cannot be read, or no grid at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ground {
     /// No grid: no campaign is open, or no session is being played.

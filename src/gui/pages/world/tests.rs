@@ -1302,11 +1302,16 @@ fn world_edit_round_trip() {
     assert!(editing(&mut shell));
     shell.press("ctrl-s");
     assert!(editing(&mut shell), "Ctrl+S keeps a clean field open");
-    let save = shell.expect_unclipped("Save status").top_right();
+    // The probe reports the inside of a button's border. Enabling this save
+    // replaces its border with a primary fill. Compare the outer corners.
+    let save = shell
+        .expect_unclipped("Save status")
+        .dilate(crate::gui::theme::HAIRLINE_WIDTH)
+        .top_right();
     shell.type_text("ready");
     shell.capture("world-edit-round-trip__04-world-edit-without-run__1200x800");
     assert_eq!(
-        shell.expect_unclipped("Save status").top_right(),
+        shell.expect_unclipped("primary:Save status").top_right(),
         save,
         "Typing keeps Save status in place"
     );
@@ -6202,7 +6207,7 @@ fn world_continuity() {
         }
         shell.reload_index(Some(keeper));
         shell.update_app(|app| app.lookup.open_id(keeper));
-        shell.click("id:lookup-world-connections-page-1");
+        shell.click("id:lookup-world-next");
         let (_, body) = crate::sessions::split_note(&saved).unwrap();
         for when in ["dusk", "dawn", "dusk"] {
             let note = body.replace(
@@ -6216,7 +6221,12 @@ fn world_continuity() {
             shell.settle();
             assert!(std::fs::read_to_string(&fourth).unwrap().contains(&note));
             assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ira"));
-            shell.expect_bounds("id:lookup-world-connections-page-0", "Lookup kept page two");
+            // Previous is present on every page. Only the second shows member 25.
+            let last_member = shell.read_app(|app| app.lookup.index().unwrap().members(keeper)[24]);
+            shell.expect_bounds(
+                &format!("id:lookup-world-member-{last_member}"),
+                "Lookup kept page two",
+            );
             shell.read_app(|app| {
                 let index = app.lookup.index().unwrap();
                 let ira = &index.items[index.position(keeper).unwrap()];

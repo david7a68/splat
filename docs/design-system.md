@@ -5677,7 +5677,8 @@ a change it did not see.
   - **Resize.** A 24 px handle at the tile's bottom right corner changes its spans; its grip is drawn
     12 px, muted, and in the text colour on hover. It stops at the tile kind's least span, at column 12, and
     at another tile: the outline (with the title, as for a move) shows the span the tile reaches, the tile is
-    faded, and a release writes that span.
+    faded, and a release writes that span. If another tile moves during the resize,
+    update the outline and the saved span from the pointer's last cell.
   - **Keys.** With a tile focused, the arrows move it by one cell, Shift with an arrow changes its span, and
     Delete removes it. A move or a span that is not free does nothing.
   - **Add.** `Add tile` in the band is a menu of the tile kinds, at least as wide as its button. Each kind
@@ -5876,7 +5877,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 
 ### D&D Beyond rolls
 
-The built-in screen has **Rolls** beside **What happened**. On a saved grid use **Add tab**
+The built-in screen has **Rolls** beside **What happened**. An Arrange preview keeps new rolls unread. On a saved grid use **Add tab**
 or **Arrange → Add tile**. The unread count replaces the die beside Rolls in the same
 space. Seeing the newest row clears the count. Up, Down, Page Up, Page Down, Home and
 End scroll the tile.

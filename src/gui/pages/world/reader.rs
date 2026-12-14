@@ -155,6 +155,22 @@ impl Host {
         }
     }
 
+    /// A Status field can be open on both surfaces. Only the field that has
+    /// the keyboard claims Ctrl+S, including when a button in it has focus.
+    fn status_context(self) -> &'static str {
+        match self {
+            Host::World => "WorldStatus",
+            Host::Lookup => "LookupStatus",
+        }
+    }
+
+    fn status_focused(self, window: &Window) -> bool {
+        window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(self.status_context()))
+    }
+
     /// The host's scroll and its heading jump.
     pub(crate) fn jump(self, root: &mut SplatRoot) -> &mut Jump {
         match self {
@@ -179,21 +195,17 @@ pub(crate) struct Jump {
     /// This reader's find in the note it shows (`kit::find`): the pane's bar and the note's
     /// documents share it.
     pub(crate) find: kit::FindHandle,
-    /// The fields of the reader that own Escape while they have the keyboard (the Log field,
-    /// Status, the entry's text), each in a box that tracks this focus handle:
-    /// the reader asks whether one of them holds the keyboard.
+    /// The reader's Log, text and draft review controls, each with its own focus handle.
     fields: Vec<(Field, gpui::FocusHandle)>,
     /// Keep the caret when following a link back from another note. Only the
     /// current editor (last) can own the reader's keys. History belongs to the draft.
     editors: Vec<((Uuid, Uuid), kit::NoteHandle)>,
 }
 
-/// A field of the reader that owns Escape while it has the keyboard.
+/// Controls whose focus the reader checks when routing Escape or Save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Field {
+pub(super) enum Field {
     Log,
-    Status,
-    Generated,
     Review,
     /// The world entry's text (its `NoteEditor`).
     Text,
@@ -238,7 +250,7 @@ impl Jump {
     }
 
     /// The focus handle of `field`'s box, made once.
-    pub(crate) fn field(&mut self, field: Field, cx: &mut gpui::App) -> gpui::FocusHandle {
+    pub(super) fn field(&mut self, field: Field, cx: &mut gpui::App) -> gpui::FocusHandle {
         if let Some((_, handle)) = self.fields.iter().find(|(kept, _)| *kept == field) {
             return handle.clone();
         }
@@ -278,9 +290,8 @@ impl Jump {
 
 /// Ctrl+S is local to the visible reader. A clean or blocked field still takes the key.
 fn field_save_key(root: &mut SplatRoot, host: Host, window: &Window, cx: &gpui::App) -> bool {
-    let jump = host.jump(root);
-    let status = jump.focused(&[Field::Status], window, cx);
-    let review = jump.focused(&[Field::Review], window, cx);
+    let status = host.status_focused(window);
+    let review = host.jump(root).focused(&[Field::Review], window, cx);
     if !status && !review {
         return false;
     }
@@ -319,11 +330,7 @@ pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::
         return false;
     }
     if root.app.lookup.generated_on_screen()
-        && root
-            .pages
-            .lookup
-            .jump
-            .focused(&[Field::Generated], window, cx)
+        && super::super::lookup::panel::generated_focused(window)
     {
         root.app
             .lookup
@@ -418,7 +425,7 @@ pub(crate) fn render_reader(
     let landing = jump.asked.landing().clone();
     let find = jump.find.clone();
     let log_focused = jump.focused(&[Field::Log], window, cx);
-    let status_focused = jump.focused(&[Field::Status], window, cx);
+    let status_focused = host.status_focused(window);
     let text_focused = jump.focused(&[Field::Text], window, cx);
     let compact = host.reader(root).compact;
     let mut column = kit::v_flex().w_full().pb(theme::L);
@@ -1387,7 +1394,7 @@ fn values(
             column = column.child(picker(root, host, item, index, window, cx));
         }
     }
-    let focused = host.jump(root).focused(&[Field::Status], window, cx);
+    let focused = host.status_focused(window);
     column = column.child(status_field(root, host, item, focused, cx));
     if crate::world::fights(&item.entry) {
         let reader = &host.reader(root);
@@ -1845,7 +1852,7 @@ fn status_field(
     kit::v_flex()
         .max_w(theme::FORM_WIDTH)
         .gap(theme::XS)
-        .track_focus(&host.jump(root).field(Field::Status, cx))
+        .key_context(host.status_context())
         .child(
             kit::wrapping_row()
                 .pl(theme::XS)

@@ -138,15 +138,28 @@ pub type Check = Rc<dyn Fn(&App) -> Result<(), String>>;
 /// A made note's Undo (`MadeFile::unmake`): `Err` is why it refused, in the DM's words.
 pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), String>>;
 
-/// A generated card belongs to its note. All editors of the note see the
-/// same card and the same one-use Undo for its discard.
-pub type NpcCard = Rc<std::cell::RefCell<Generated>>;
+/// All editors of one note share a card. Each roll, recovery or Undo
+/// starts a new draft, even if every word is the same as before.
+#[derive(Clone)]
+pub struct NpcCard {
+    pub(crate) id: uuid::Uuid,
+    pub(crate) draft: Rc<std::cell::RefCell<Generated>>,
+}
+
+impl NpcCard {
+    pub(crate) fn new(npc: Generated) -> Self {
+        Self {
+            id: crate::hermetic::new_uuid(),
+            draft: Rc::new(std::cell::RefCell::new(npc)),
+        }
+    }
+}
 
 pub enum NpcAction {
     Rolled(NpcCard),
-    Saved,
-    Discard(NpcCard),
-    UndoDiscard(Rc<Generated>),
+    Saved(uuid::Uuid),
+    Discard(uuid::Uuid),
+    UndoDiscard(uuid::Uuid),
 }
 
 /// The campaign's notes and Timeline events as the link picker reads them. Each call reads the
@@ -234,7 +247,7 @@ pub trait LinkSource: 'static {
         None
     }
 
-    fn discarded_npc(&self) -> Option<Rc<Generated>> {
+    fn discarded_npc(&self) -> Option<(uuid::Uuid, Rc<Generated>)> {
         None
     }
 

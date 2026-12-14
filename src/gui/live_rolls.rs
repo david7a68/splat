@@ -42,8 +42,7 @@ pub(super) fn layer(
             .child(kit::text(Type::Heading, colors().text, "D&D Beyond rolls"))
             .child(history(
                 &root.app.party.reader,
-                &mut root.pages.rolls,
-                at_top,
+                Some((&mut root.pages.rolls, at_top)),
                 cx,
             )),
         "Recent D&D Beyond rolls",
@@ -156,12 +155,15 @@ fn report_row(entry: &Entry, newest: bool) -> gpui::Div {
 /// until the DM scrolls to the top. A new message takes no keyboard or pointer action.
 pub(crate) fn history(
     reader: &Reader,
-    reading: &mut Reading,
-    at_top: bool,
+    reading: Option<(&mut Reading, bool)>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let mut list = kit::v_flex().min_w_0().w_full();
-    let entries = reading.rows(&reader.rolls, at_top);
+    // Arrange previews the latest rows without moving the reader or marking a roll read.
+    let (entries, at_top) = match reading {
+        Some((reading, top)) => (reading.rows(&reader.rolls, top), top),
+        None => (reader.rolls.entries(), false),
+    };
     if entries.is_empty() {
         let words = if reader.stream_open() {
             "Waiting for rolls from D&D Beyond."

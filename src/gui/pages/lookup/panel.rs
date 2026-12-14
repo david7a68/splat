@@ -14,6 +14,16 @@ use gpui::{
 /// A result row's height (`RESULT_ROW`): its title line and its quiet match line.
 const RESULT_ROW: gpui::Pixels = gpui::px(40.0);
 
+const GENERATED: &str = "LookupGeneratedNpc";
+
+/// The same keyboard context controls the shortcut and the hint on the card.
+pub(crate) fn generated_focused(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(GENERATED))
+}
+
 /// Where Lookup's view is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Host {
@@ -213,17 +223,12 @@ pub(crate) fn view(
     column = column.children(creation(root, window, cx));
     let lookup = &root.app.lookup;
     if lookup.generated_on_screen() {
-        let focus = root
-            .pages
-            .lookup
-            .jump
-            .field(crate::gui::pages::world::reader::Field::Generated, cx);
         return column
-            .child(div().track_focus(&focus).child(card(
-                root,
-                focus.contains_focused(window, cx),
-                cx,
-            )))
+            .child(
+                div()
+                    .key_context(GENERATED)
+                    .child(card(root, generated_focused(window), cx)),
+            )
             .into_any_element();
     }
     column = column.child(kit::rule());
