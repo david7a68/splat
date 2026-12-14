@@ -68,10 +68,27 @@ impl WriteUndo {
 
 pub static UNDO_WAITS_FOR_DRAFT: Sentence = crate::sentence!("Save or discard this draft to undo.");
 
-/// The open file whose draft or disk conflict needs a decision.
+/// Drafts that block Undo for the same reason. A note can have a new path after a rename,
+/// and a file with an unreadable header may have no ID.
 pub struct FileUndoLock {
-    pub path: std::path::PathBuf,
-    pub reason: &'static Sentence,
+    notes: std::collections::HashSet<uuid::Uuid>,
+    paths: std::collections::HashSet<std::path::PathBuf>,
+    reason: &'static Sentence,
+}
+
+impl FileUndoLock {
+    pub fn new(reason: &'static Sentence) -> Self {
+        Self {
+            notes: Default::default(),
+            paths: Default::default(),
+            reason,
+        }
+    }
+
+    pub fn add(&mut self, note: Option<uuid::Uuid>, path: std::path::PathBuf) {
+        self.notes.extend(note);
+        self.paths.insert(path);
+    }
 }
 
 /// A separated copy belongs to the new note, never to the shared identity it left.
@@ -174,13 +191,25 @@ impl Separated for WriteUndo {
 
 impl<S: Clone + Eq, T: Separated> Separation<S, T> {
     /// Check the same file when drawing Undo and when acting on a ticket from an earlier frame.
-    pub fn undo_lock(&self, lock: Option<&FileUndoLock>) -> Option<&'static Sentence> {
-        lock.filter(|lock| lock.path == self.data.write().files()[0].path)
+    pub fn undo_lock<'a>(
+        &self,
+        locks: impl IntoIterator<Item = &'a FileUndoLock>,
+    ) -> Option<&'static Sentence> {
+        locks
+            .into_iter()
+            .find(|lock| {
+                lock.notes.contains(&self.owner.note)
+                    || lock.paths.contains(&self.data.write().files()[0].path)
+            })
             .map(|lock| lock.reason)
     }
 
-    pub fn undo_step<A>(&self, undo: Undo<A>, lock: Option<&FileUndoLock>) -> Undo<A> {
-        match self.undo_lock(lock) {
+    pub fn undo_step<'a, A>(
+        &self,
+        undo: Undo<A>,
+        locks: impl IntoIterator<Item = &'a FileUndoLock>,
+    ) -> Undo<A> {
+        match self.undo_lock(locks) {
             Some(reason) => undo.blocked(reason.clone()),
             None => undo,
         }

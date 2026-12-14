@@ -1388,13 +1388,6 @@ impl Library {
         Ok(())
     }
 
-    fn separation_lock(&self) -> Option<splat_content_ui::file_act::FileUndoLock> {
-        Some(splat_content_ui::file_act::FileUndoLock {
-            reason: self.undo_lock()?,
-            path: self.open_file()?,
-        })
-    }
-
     fn undo_new_identity(&mut self, ticket: Ticket, campaigns: &Campaigns) -> Result<(), String> {
         use splat_content_ui::file_act::Restore;
         let lock = self.separation_lock();
@@ -6678,6 +6671,28 @@ mod tests {
         );
         let unsaved = format!("{saved}\nUnsaved words.\n");
         let _ = library.draft.replace(unsaved.clone());
+        // A broken header still has a path, even when it cannot supply an ID.
+        let index = library.selected().unwrap();
+        library
+            .loaded
+            .as_mut()
+            .unwrap()
+            .edit(index, |note| note.entry = None);
+        let no_id = library.form_footer(&campaigns);
+        assert!(
+            no_id
+                .iter()
+                .any(|line| line.words == "Brand.md is now a separate entry."
+                    && line.undo.as_ref().unwrap().lock.reason()
+                        == Some(UNDO_WAITS_FOR_DRAFT.as_str())),
+            "The original path still protects a draft without a readable ID"
+        );
+
+        // Both spellings reach the same bytes on a case-sensitive disk, too.
+        let alias = m.path.join("Alias.md");
+        fs::hard_link(m.path.join("Brand.md"), &alias).unwrap();
+        library.loaded = Some(load_all(&[m.clone(), source.clone()], None).unwrap());
+        library.set_open(Some(at(&library, "Alias")));
         let form = library.form_footer(&campaigns);
         let locked: Vec<_> = form
             .iter()
@@ -6689,7 +6704,7 @@ mod tests {
                     == Some(UNDO_WAITS_FOR_DRAFT.as_str())
                 && locked[0].press_undo().is_none()
                 && locked[1].press_undo().is_some(),
-            "Only the open Library entry waits for its draft"
+            "Only the open Library entry waits for its draft through another path"
         );
         library.press_footer(
             repairs[0].press_undo().unwrap(),
@@ -6720,6 +6735,7 @@ mod tests {
                 && fs::read_to_string(m.path.join("Brand.md")).unwrap() == saved,
             "Undo restores the earlier entry and keeps the open entry and its ticket"
         );
+        fs::remove_file(alias).unwrap();
         library.loaded = Some(load_all(&[m.clone(), source.clone()], None).unwrap());
         library.set_open(Some(at(&library, "Brand")));
         let _ = library

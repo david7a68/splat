@@ -1751,6 +1751,13 @@ impl Library {
         })
     }
 
+    pub(super) fn separation_lock(&self) -> Option<splat_content_ui::file_act::FileUndoLock> {
+        let mut lock = splat_content_ui::file_act::FileUndoLock::new(self.undo_lock()?);
+        let id = self.open_note()?.entry.as_ref().map(|entry| entry.id);
+        lock.add(id, self.open_file()?);
+        Some(lock)
+    }
+
     /// The open entry's file, whole (its owner's folder and its path), or its path for a
     /// built-in entry: as a test names the entry it expects open.
     pub fn open_file(&self) -> Option<std::path::PathBuf> {

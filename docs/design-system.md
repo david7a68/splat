@@ -1020,9 +1020,9 @@ icon, at the right end of the message's first line; `Lost::TypedWords` records a
 `.locked_when(condition, reason)` for a lock that comes and goes, which keeps the reason's line while it is
 open so nothing below moves (ruling R29). A locked control is disabled, with its reason as its description
 and in muted `Small` words on a line of its own at the message's words. A locked Undo keeps its place. A
-locked control gives no press. In Library and Sessions, a draft blocks Undo of a separation only
-for the file open in that draft. Show `Save or discard this draft to undo.` Check the file and its
-draft again on the press.
+locked control gives no press. In Library and Sessions, a draft blocks Undo of a separation when
+the note ID or the file path matches. This includes changes to a session’s number, title or date,
+even after leaving the form. Show `Save or discard this draft to undo.` Check again on the press.
 
 **Presses.** A press is a `Press { id, ticket }` (`PlainLine::press_undo()`, `press_choice(at)`). The id is
 the caller's kind of action. A kept line's ticket reaches only the entry that the line showed: the store

@@ -29,6 +29,7 @@ use crate::{
 use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
 use splat_content::recovery::key as draft_key;
+use splat_content_ui::file_act::{FileUndoLock, UNDO_WAITS_FOR_DRAFT};
 use splat_session_records::encounters::PlannedGroups;
 use std::{
     collections::BTreeMap,
@@ -1300,6 +1301,8 @@ pub struct Sessions {
     /// Changed forms hidden by navigation, keyed by the session being edited
     /// (or None for New session). Only Cancel or a successful save ends one.
     other_forms: Vec<Form>,
+    /// Rebuild the ID and path index only when a details form enters or leaves the parked list.
+    parked_details: std::cell::OnceCell<Arc<FileUndoLock>>,
     /// Only the toolbar needs the set of sessions with an unfinished date.
     parked_dates: std::cell::OnceCell<std::collections::HashSet<Uuid>>,
     /// Each form's last Cancel. The footer looks up only the displayed
@@ -4329,6 +4332,7 @@ impl Sessions {
 
     fn parked_forms_mut(&mut self) -> &mut Vec<Form> {
         self.parked_dates.take();
+        self.parked_details.take();
         &mut self.other_forms
     }
 
@@ -6114,15 +6118,33 @@ impl Sessions {
             .filter(|shown| shown.value().event().own_session() == self.selected)
     }
 
-    fn separation_lock(&self) -> Option<splat_content_ui::file_act::FileUndoLock> {
-        let draft = self
-            .draft
+    fn separation_lock(&self) -> (FileUndoLock, Arc<FileUndoLock>) {
+        let mut open = FileUndoLock::new(&UNDO_WAITS_FOR_DRAFT);
+        if let Some(draft) = &self.draft
+            && (draft.unsaved() || self.draft_held())
+        {
+            open.add(draft.owner(), draft.path.clone());
+        }
+        if let Some(note) = self
+            .form
             .as_ref()
-            .filter(|draft| draft.unsaved() || self.draft_held())?;
-        Some(splat_content_ui::file_act::FileUndoLock {
-            path: draft.path.clone(),
-            reason: &splat_content_ui::file_act::UNDO_WAITS_FOR_DRAFT,
-        })
+            .filter(|form| form.changed())
+            .and_then(|form| form.editing.as_ref())
+        {
+            open.add(Some(note.id), note.path.clone());
+        }
+        let parked = self.parked_details.get_or_init(|| {
+            let mut lock = FileUndoLock::new(&UNDO_WAITS_FOR_DRAFT);
+            for note in self
+                .other_forms
+                .iter()
+                .filter_map(|form| form.editing.as_ref())
+            {
+                lock.add(Some(note.id), note.path.clone());
+            }
+            Arc::new(lock)
+        });
+        (open, parked.clone())
     }
 
     /// The page's kept results with their Undo, each from its own store, in the footer of the
@@ -6136,7 +6158,7 @@ impl Sessions {
         let page = self.page();
         // A copy that claims this session arrives from the folder, so it sits in the bottom
         // banner; its result is here.
-        let lock = self.separation_lock();
+        let (open, parked) = self.separation_lock();
         for (shown, filename, step) in splat_content_ui::file_act::named_separations(
             self.separate.newest_first(&page.root),
             |_| &page.root,
@@ -6144,9 +6166,10 @@ impl Sessions {
         ) {
             messages.kept(shown.outcome(frame, |result| {
                 Said::new(crate::sentence!("{} is now a separate session.", filename))
-                    .undo(
-                        result.undo_step(step.pressed_as(SessionAct::UndoIdentity), lock.as_ref()),
-                    )
+                    .undo(result.undo_step(
+                        step.pressed_as(SessionAct::UndoIdentity),
+                        [&open, parked.as_ref()],
+                    ))
                     .into()
             }));
         }
@@ -6234,11 +6257,11 @@ impl Sessions {
             SessionAct::UndoIdentity => {
                 use splat_content_ui::file_act::Restore;
                 if let Some(ticket) = press.ticket {
-                    let lock = self.separation_lock();
+                    let (open, parked) = self.separation_lock();
                     match self
                         .separate
                         .undo_in(&self.page().root, ticket, |separate| {
-                            if let Some(reason) = separate.undo_lock(lock.as_ref()) {
+                            if let Some(reason) = separate.undo_lock([&open, parked.as_ref()]) {
                                 return Err(reason.as_str().to_owned());
                             }
                             Restore::Session(&separate.data).put_back(super::Refusal::session_words)
@@ -7944,13 +7967,74 @@ mod tests {
         sessions.folder = Some(dir.path().into());
         sessions.refresh();
         sessions.select(Some(id));
+        let reason = "Save or discard this draft to undo.";
+        let lock_state = |sessions: &Sessions| {
+            let mut messages = Messages::new();
+            sessions.kept_lines(&frame, &Book::default(), &mut messages);
+            let current = messages.into_plain();
+            // Cancel also leaves its own Undo. Follow the two original tickets.
+            let repair = |index: usize| {
+                current
+                    .iter()
+                    .find(|line| line.ticket_order() == lines[index].ticket_order())
+                    .unwrap()
+            };
+            let later = repair(0);
+            (
+                later
+                    .undo
+                    .as_ref()
+                    .unwrap()
+                    .lock
+                    .reason()
+                    .map(str::to_owned),
+                later.press_undo().is_some(),
+                repair(1).press_undo().is_some(),
+            )
+        };
+        let blocked = (Some(reason.to_owned()), false, true);
+        // The body is clean. Each details field can hold the only unsaved words.
+        use super::gpui_facade::FormField;
+        for (field, words) in [
+            (FormField::Title, "New title"),
+            (FormField::Number, "17"),
+            (FormField::Date, "2026-"),
+        ] {
+            sessions.gv_edit_details();
+            sessions.gv_form_set(field, words);
+            let visible = lock_state(&sessions);
+            sessions.leave_form();
+            let parked = lock_state(&sessions);
+            sessions.end_notice();
+            let _ = sessions.kept_press(lines[0].press_undo().unwrap(), &mut Book::default());
+            assert!(
+                sessions
+                    .notice()
+                    .is_some_and(|notice| notice.words == reason)
+                    && sessions.separate.get_by(&later).is_some()
+                    && fs::read(&path).unwrap() == after,
+                "A stale Undo keeps the session with parked details ({words})"
+            );
+            sessions.gv_edit_details();
+            sessions.gv_form_cancel();
+            assert!(
+                visible == blocked
+                    && parked == blocked
+                    && lock_state(&sessions) == (None, true, true),
+                "Unsent details block only their session until cancelled ({words})"
+            );
+        }
+        sessions.end_notice();
+        // A second name for the same bytes also works on a case-sensitive disk.
+        let alias = dir.path().join("Alias.md");
+        fs::hard_link(&path, &alias).unwrap();
         let saved_draft = sessions.draft.clone();
+        sessions.draft = Some(Draft::open(&alias, id).unwrap());
         let draft = sessions.draft.as_mut().unwrap();
         draft.body.own(|words| words.push_str("Unsaved work"));
         draft.edited();
         let unsaved = draft.body.as_str().to_owned();
         let _ = sessions.kept_press(lines[0].press_undo().unwrap(), &mut Book::default());
-        let reason = "Save or discard this draft to undo.";
         assert!(
             sessions
                 .notice()
@@ -7961,14 +8045,9 @@ mod tests {
                 && sessions.draft.as_ref().unwrap().body.as_str() == unsaved,
             "A stale Undo explains the draft lock and keeps the session and ticket"
         );
-        let mut messages = Messages::new();
-        sessions.kept_lines(&frame, &Book::default(), &mut messages);
-        let locked = messages.into_plain();
         assert!(
-            locked[0].undo.as_ref().unwrap().lock.reason() == Some(reason)
-                && locked[0].press_undo().is_none()
-                && locked[1].press_undo().is_some(),
-            "Only the open session waits for its draft"
+            lock_state(&sessions) == blocked,
+            "Only the open session waits for its draft through another path"
         );
         splat_campaign::file_batch::fail_folder_sync(true);
         let _ = sessions.kept_press(
@@ -8003,6 +8082,7 @@ mod tests {
             "Undo of the earlier copy keeps the later selection and unsaved words"
         );
         // Leave the later file unchanged when the next selection flushes the draft.
+        fs::remove_file(alias).unwrap();
         sessions.draft = saved_draft;
         for (filename, direct) in [("Direct.md", true), ("Switch.md", false)] {
             let edit = dir.path().join(filename);
