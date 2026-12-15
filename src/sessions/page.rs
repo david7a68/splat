@@ -6740,7 +6740,7 @@ impl Sessions {
                         warnings.push(session_file_warning("Restored", path, &warning));
                     }
                 }
-                Ok::<_, String>(())
+                Ok(())
             });
         match taken {
             Ok((deleted, ())) => {
@@ -8033,13 +8033,23 @@ mod tests {
         assert!(
             fs::read_to_string(first).unwrap() == edited
                 && !second.exists()
+                && sessions
+                    .notice()
+                    .is_some_and(|notice| notice.words.contains("in its place now")
+                        && notice.words.contains(&super::super::path_name(first)))
                 && sessions.deleted_sessions.get_by(&undo()).is_some(),
             "A byte edit at the restored name stops the retry"
         );
         fs::write(first, &before).unwrap();
+        fail_folder_sync(true);
         sessions.undo_delete_session(undo());
+        fail_folder_sync(false);
         assert!(
             fs::read_to_string(second).ok().as_ref() == Some(&before)
+                && sessions
+                    .notice()
+                    .is_some_and(|notice| notice.words.contains("did not confirm")
+                        && notice.words.contains(&super::super::path_name(second)))
                 && sessions.deleted_sessions.get_by(&undo()).is_none(),
             "The exact first file lets the retry finish"
         );

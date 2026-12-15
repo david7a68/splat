@@ -719,7 +719,10 @@ pub fn take_back(trashed: &Trashed) -> Result<Option<io::Error>, Refusal> {
     let expected = Some(Seen::BytesPrint(&trashed.print));
     match holds(in_trash, None) {
         Ok(()) => {
-            holds(&trashed.from, expected)?;
+            match holds(&trashed.from, expected) {
+                Err(Refusal::Changed) => return Err(Refusal::Exists),
+                result => result?,
+            }
             trashed.slot.forget();
             return Ok(None);
         }
@@ -769,7 +772,7 @@ fn discard_into(
             }
         }
     };
-    let mut written = write_seen_into(
+    let written = write_seen_into(
         path,
         Some(seen),
         None,
@@ -779,10 +782,8 @@ fn discard_into(
     if let Some(slot) = into {
         match &written {
             Written::Done(_) | Written::Unsynced(..) => {
-                if let Err(error) = parent(&slot.file).and_then(synced)
-                    && let Written::Done(bytes) = written
-                {
-                    written = Written::Unsynced(bytes, error);
+                if let Some(files) = slot.file.parent() {
+                    let _ = synced(files);
                 }
                 moved = Some(slot);
             }
