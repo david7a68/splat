@@ -27,9 +27,9 @@ pub(super) fn render(
         Pane::Repair => repair(root, campaign, window, cx),
         Pane::Unread => unread(root, campaign, index, cx),
         Pane::Creation => creation(root, index, cx),
-        Pane::Checks(view) => checks(root, campaign, index, view, cx),
+        Pane::Checks(view) => checks(root, campaign, index, view, window, cx),
         Pane::Note(at) => super::reader::render(root, campaign, index, at, window, cx),
-        Pane::Empty => empty(root, campaign, index, cx),
+        Pane::Empty => empty(root, campaign, index, window, cx),
     };
     kit::v_flex()
         .size_full()
@@ -70,13 +70,15 @@ fn empty(
     root: &mut SplatRoot,
     campaign: &Campaign,
     index: &ContentIndex,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let history = kit::messages::Footer::new("world-footer", window, cx);
     let lines = root
         .app
         .world_page
-        .footer_plain(None, index, campaign, |_, _| {});
-    let footer = footer::render(root, lines, cx);
+        .footer_plain(&history.frame, None, index, campaign, |_, _| {});
+    let footer = footer::render(root, history, lines, cx);
     use crate::world::page::Layout;
     let (title, help) = match root.app.world_page.layout() {
         Layout::Storylines => (
@@ -102,7 +104,7 @@ fn empty(
 /// A creation form, the held NPC's card, or the page's error with its Dismiss button.
 fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRoot>) -> AnyElement {
     let lines = root.app.world_page.creation_footer();
-    let footer = footer::render(root, lines, cx);
+    let footer = footer::render(root, "world-footer", lines, cx);
     let mut column = kit::v_flex().max_w(theme::FORM_WIDTH + px(160.0));
     if let Some(id) = root.app.world_page.new_id() {
         column = column.child(new_form(root, id, index, cx));
@@ -467,13 +469,15 @@ fn checks(
     campaign: &Campaign,
     index: &ContentIndex,
     view: View,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let history = kit::messages::Footer::new("world-footer", window, cx);
     let lines = root
         .app
         .world_page
-        .footer_plain(None, index, campaign, |_, _| {});
-    let footer = footer::render(root, lines, cx);
+        .footer_plain(&history.frame, None, index, campaign, |_, _| {});
+    let footer = footer::render(root, history, lines, cx);
     let c = theme::colors();
     let Some(checks) = root.app.world_page.checks() else {
         return pane("world-checks", footer, div());

@@ -40,6 +40,13 @@ enum FormResult {
 
 crate::design::results::result_scope!(FormResult, ());
 
+#[derive(Default)]
+struct FormRows {
+    added: Option<design::results::Position>,
+    discarded: HashMap<Uuid, design::results::Position>,
+    removed: Vec<design::results::Position>,
+}
+
 /// What a kept result's act left: the dropped draft, or the add's words.
 enum FormKept {
     Discarded {
@@ -197,6 +204,7 @@ pub struct Campaigns {
     path: String,
     /// The discarded details draft and the add's result, each with the order its act took.
     results: crate::design::Results<FormResult, FormKept>,
+    rows: design::results::FooterIndex<(), FormRows>,
     /// Import forms waiting for their remote row or for the shared fields to be free.
     imports: std::collections::BTreeMap<String, (String, String)>,
     folder: Folder,
@@ -295,6 +303,7 @@ impl Campaigns {
             name: String::new(),
             path: String::new(),
             results: Default::default(),
+            rows: Default::default(),
             imports: Default::default(),
             folder: Folder::New,
             suggested_path: false,
@@ -1232,8 +1241,30 @@ impl Campaigns {
         })
     }
 
+    fn form_rows(&self) -> std::sync::Arc<FormRows> {
+        self.rows.get(self.results.revision(), (), || {
+            let mut rows = FormRows::default();
+            for (at, shown) in self.results.positions(&()) {
+                match shown.value() {
+                    FormKept::Discarded { campaign, .. } => {
+                        rows.discarded.insert(*campaign, at);
+                    }
+                    FormKept::Added { .. } | FormKept::CopyRegistered { .. } => {
+                        rows.added = Some(at)
+                    }
+                    FormKept::Removed(_) => rows.removed.push(at),
+                }
+            }
+            rows
+        })
+    }
+
+    fn added_result(&self) -> Option<design::results::Shown<'_, FormKept>> {
+        self.results.at_position(self.form_rows().added?)
+    }
+
     fn added_id(&self) -> Option<Uuid> {
-        match self.results.get(&FormResult::Added)?.value() {
+        match self.added_result()?.value() {
             FormKept::Added { id, .. } | FormKept::CopyRegistered { id, .. } => Some(*id),
             FormKept::Discarded { .. } | FormKept::Removed(_) => None,
         }
@@ -1258,7 +1289,7 @@ impl Campaigns {
 
     /// The add's or the copy's result words, while the result stands.
     fn added(&self) -> Option<&str> {
-        match self.results.get(&FormResult::Added)?.value() {
+        match self.added_result()?.value() {
             FormKept::Added { words, .. } | FormKept::CopyRegistered { words, .. } => Some(words),
             FormKept::Discarded { .. } | FormKept::Removed(_) => None,
         }
@@ -1266,8 +1297,7 @@ impl Campaigns {
 
     /// The standing add result is a copy's registration, with its Undo.
     fn copy_registered(&self) -> bool {
-        self.results
-            .get(&FormResult::Added)
+        self.added_result()
             .is_some_and(|shown| matches!(shown.value(), FormKept::CopyRegistered { .. }))
     }
 
@@ -1403,10 +1433,12 @@ impl Campaigns {
         };
         let locked =
             blocked.or((!self.writable).then_some("Reload valid campaign settings first."));
+        let rows = self.form_rows();
         let form_shown = list || self.editing_active();
         if form_shown
             && let Some(editing) = self.editing()
-            && let Some(shown) = self.results.get(&FormResult::Discarded(editing))
+            && let Some(&at) = rows.discarded.get(&editing)
+            && let Some(shown) = self.results.at_position(at)
         {
             messages.kept(shown.outcome(frame, |_| {
                 KeptOutcome::Notice(
@@ -1416,10 +1448,7 @@ impl Campaigns {
                 )
             }));
         }
-        let mut added = self
-            .results
-            .get(&FormResult::Added)
-            .filter(|_| list && self.added().is_some());
+        let mut added = self.added_result().filter(|_| list);
         let copy = self.copy_registered();
         // Build an encounter is another choice after the result's words; only Undo is quiet.
         let build = |result: Said<A>| {
@@ -1460,7 +1489,7 @@ impl Campaigns {
                     "Save or discard your changes to change campaigns."
                 ))
             });
-            for shown in self.results.newest_first(&()) {
+            for shown in self.results.visible(frame, &rows.removed) {
                 let FormKept::Removed(removal) = shown.value() else {
                     continue;
                 };

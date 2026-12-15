@@ -6412,14 +6412,9 @@ impl Sessions {
 
     fn template_lines<'f>(&self, frame: &'f PaneFrame, messages: &mut Messages<'f, SessionAct>) {
         let page = self.page();
-        let rows =
-            self.template_rows
-                .get(self.deleted_templates.revision(), page.root.clone(), || {
-                    self.deleted_templates
-                        .positions(&page.root)
-                        .map(|(at, _)| at)
-                        .collect()
-                });
+        let rows = self
+            .template_rows
+            .positions(&self.deleted_templates, page.root.clone());
         for shown in self.deleted_templates.visible(frame, &rows) {
             messages.kept(shown.outcome(frame, |deleted| {
                 Said::new(crate::sentence!("Deleted “{}”.", deleted.name))
@@ -6758,14 +6753,9 @@ impl Sessions {
                 }
             }
         }
-        let rows =
-            self.deleted_rows
-                .get(self.deleted_sessions.revision(), page.root.clone(), || {
-                    self.deleted_sessions
-                        .positions(&page.root)
-                        .map(|(at, _)| at)
-                        .collect()
-                });
+        let rows = self
+            .deleted_rows
+            .positions(&self.deleted_sessions, page.root.clone());
         for shown in self.deleted_sessions.visible(frame, &rows) {
             messages.kept(shown.outcome(frame, |deleted| {
                 let words = if deleted.stays.is_empty() {

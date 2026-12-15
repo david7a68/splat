@@ -174,14 +174,15 @@ pub fn older_lines<A: Clone + 'static>(
 /// A panel can put the newest result's one secondary action in a menu if it
 /// would wrap. Reserve Ctrl+Z even while a text field owns the shortcut.
 pub fn panel_lines<A: Clone + 'static>(
-    id: impl Into<ElementId>,
+    id: impl Into<Footer>,
     scope: &UndoScope,
     lines: Vec<PlainLine<A>>,
     window: &Window,
     width: gpui::Pixels,
     on_press: impl Fn(Press<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
-    let id = id.into();
+    let footer = id.into();
+    let id = &footer.id;
     let wraps = lines.iter().any(|line| {
         let Some(undo) = &line.undo else { return false };
         if !line
@@ -191,7 +192,7 @@ pub fn panel_lines<A: Clone + 'static>(
         {
             return false;
         }
-        let button = undo_button(undo_id(&id), &undo.label, &undo.visible, UndoLabel::Whole)
+        let button = undo_button(undo_id(id), &undo.label, &undo.visible, UndoLabel::Whole)
             .key(super::undo_key::KEY);
         let mut required = Message::lead(window) + button.width(window) - button.hang();
         for choice in &line.choices {
@@ -204,7 +205,7 @@ pub fn panel_lines<A: Clone + 'static>(
         required > width
     });
     footer_lines(
-        id.into(),
+        footer,
         scope,
         lines,
         Rc::new(on_press),

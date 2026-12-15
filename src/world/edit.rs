@@ -972,7 +972,9 @@ impl Reader {
                     )),
             );
         }
-        for shown in self.held.dismissed.newest_first(&campaign) {
+        let results = &self.held.dismissed;
+        let rows = self.held.dismissed_rows.positions(results, campaign);
+        for shown in results.visible(frame, &rows) {
             messages.kept(shown.outcome(frame, |dismissed| {
                 let label = match dismissed.0.field {
                     super::GoneField::Status => "status",

@@ -438,6 +438,7 @@ pub struct WorldPage {
     new: Option<OpenNew>,
     kept_forms: std::collections::BTreeMap<String, NewForm>,
     discarded_forms: design::Results<FormSlot, DiscardedForm>,
+    form_rows: design::results::FooterIndex<Uuid>,
     repair: Option<crate::world::repair::Repair>,
     kept_repairs: Vec<crate::world::repair::Repair>,
     campaign: Option<Uuid>,
@@ -466,6 +467,8 @@ pub struct WorldPage {
     broken_details: std::collections::BTreeMap<String, BrokenDetail>,
     /// Ticked questions with a live `Undo tick`.
     ticks: design::Results<TickOwner, Tick>,
+    tick_rows: design::results::FooterIndex<(Uuid, Option<Uuid>)>,
+    answer_rows: design::results::FooterIndex<(Uuid, Option<Uuid>)>,
     discarded_answers: design::Results<TickOwner, DiscardedAnswer>,
     answer: Option<AnswerDraft>,
     pub show_resolved: bool,
@@ -747,6 +750,9 @@ impl WorldPage {
             kept_empty: Default::default(),
             broken_details: Default::default(),
             ticks: Default::default(),
+            tick_rows: Default::default(),
+            form_rows: Default::default(),
+            answer_rows: Default::default(),
             discarded_answers: Default::default(),
             answer: None,
             show_resolved: false,
@@ -1386,22 +1392,37 @@ impl WorldPage {
         campaign: &Campaign,
         note: Option<Uuid>,
     ) {
+        let key = (campaign.id, note);
         if self.answer.is_none() {
-            for shown in self.discarded_answers.newest_first(&campaign.id) {
-                if note.is_none_or(|id| id == shown.value().0.note) {
-                    messages.kept(shown.outcome(frame, |answer| {
-                        crate::world::discarded_outcome(
-                            &answer.0.question,
-                            crate::world::FooterAct::UndoAnswerDraft,
-                        )
-                    }));
-                }
+            let rows = self
+                .answer_rows
+                .get(self.discarded_answers.revision(), key, || {
+                    self.discarded_answers
+                        .positions(&campaign.id)
+                        .filter_map(|(at, shown)| {
+                            note.is_none_or(|id| id == shown.value().0.note)
+                                .then_some(at)
+                        })
+                        .collect()
+                });
+            for shown in self.discarded_answers.visible(frame, &rows) {
+                messages.kept(shown.outcome(frame, |answer| {
+                    crate::world::discarded_outcome(
+                        &answer.0.question,
+                        crate::world::FooterAct::UndoAnswerDraft,
+                    )
+                }));
             }
         }
-        for shown in self.ticks.newest_first(&campaign.id) {
-            if note.is_some_and(|id| id != shown.value().note) {
-                continue;
-            }
+        let rows = self.tick_rows.get(self.ticks.revision(), key, || {
+            self.ticks
+                .positions(&campaign.id)
+                .filter_map(|(at, shown)| {
+                    note.is_none_or(|id| id == shown.value().note).then_some(at)
+                })
+                .collect()
+        });
+        for shown in self.ticks.visible(frame, &rows) {
             messages.kept(shown.outcome(frame, |tick| {
                 Done::new(
                     if tick.reopening() {
@@ -2660,6 +2681,7 @@ impl WorldPage {
     /// page's result, the ticks of Open questions, then the trackers' history (`more`).
     pub fn footer_plain(
         &mut self,
+        frame: &PaneFrame,
         item: Option<(&crate::lookup::Item, Option<String>)>,
         index: &ContentIndex,
         campaign: &Campaign,
@@ -2668,17 +2690,17 @@ impl WorldPage {
         let (item, run_problem) = item
             .map(|(item, problem)| (Some(item), problem))
             .unwrap_or_default();
-        let frame = design::outcome::PaneFrame::new();
         let mut messages = Messages::new();
         self.files.messages(
-            &frame,
+            frame,
             &mut messages,
             index,
             campaign,
             item.map(|item| item.entry.id),
         );
-        for shown in self.discarded_forms.newest_first(&campaign.id) {
-            messages.kept(shown.outcome(&frame, |dropped| {
+        let rows = self.form_rows.positions(&self.discarded_forms, campaign.id);
+        for shown in self.discarded_forms.visible(frame, &rows) {
+            messages.kept(shown.outcome(frame, |dropped| {
                 let form = &dropped.1;
                 let label = if form.name.trim().is_empty() {
                     "New note"
@@ -2690,30 +2712,30 @@ impl WorldPage {
         }
         match (item, self.view()) {
             (_, View::Questions) => {
-                self.page_messages(&frame, &mut messages, None);
-                self.questions_messages(&frame, &mut messages, campaign, None)
+                self.page_messages(frame, &mut messages, None);
+                self.questions_messages(frame, &mut messages, campaign, None)
             }
             (Some(item), _) => {
                 self.creations
-                    .messages(&frame, &mut messages, item, index, &self.reader);
+                    .messages(frame, &mut messages, item, index, &self.reader);
                 self.reader.footer(
-                    &frame,
+                    frame,
                     &mut messages,
                     item,
                     index,
                     Some(campaign),
                     run_problem,
                 );
-                self.page_messages(&frame, &mut messages, Some(item.entry.id));
-                self.questions_messages(&frame, &mut messages, campaign, Some(item.entry.id));
+                self.page_messages(frame, &mut messages, Some(item.entry.id));
+                self.questions_messages(frame, &mut messages, campaign, Some(item.entry.id));
             }
             (None, _) => {
-                self.page_messages(&frame, &mut messages, None);
+                self.page_messages(frame, &mut messages, None);
                 self.reader
-                    .gone_log_messages(&frame, &mut messages, Some(campaign.id));
+                    .gone_log_messages(frame, &mut messages, Some(campaign.id));
             }
         }
-        more(&frame, &mut messages);
+        more(frame, &mut messages);
         messages.into_plain()
     }
 
@@ -3064,7 +3086,7 @@ mod tests {
 
     /// The pane's footer words and Undo labels, with no note open.
     fn footer(page: &mut WorldPage, index: &ContentIndex, campaign: &Campaign) -> Vec<String> {
-        page.footer_plain(None, index, campaign, |_, _| ())
+        page.footer_plain(&PaneFrame::new(), None, index, campaign, |_, _| ())
             .into_iter()
             .flat_map(|line| {
                 std::iter::once(line.words.clone()).chain(line.undo.map(|undo| undo.label))
@@ -3354,7 +3376,7 @@ mod tests {
         page.leave_new();
         let undo = design::outcome::UndoStep::of(Verb::Discard, "Court").label();
         let press = page
-            .footer_plain(None, &index, &campaign, |_, _| ())
+            .footer_plain(&PaneFrame::new(), None, &index, &campaign, |_, _| ())
             .iter()
             .find_map(|line| {
                 line.undo
@@ -3509,7 +3531,7 @@ mod tests {
         assert!(words.contains(&notice), "AD1-discard-notice: {words:?}");
         assert!(words.contains(&undo), "AD1-discard-undo: {words:?}");
         let press = page
-            .footer_plain(None, &index, &campaign, |_, _| ())
+            .footer_plain(&PaneFrame::new(), None, &index, &campaign, |_, _| ())
             .iter()
             .find_map(|line| {
                 line.undo

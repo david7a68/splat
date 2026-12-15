@@ -259,17 +259,18 @@ pub(crate) fn render(
     let page = kit::v_flex()
         .size_full()
         .child(kit::page_header("Party", None, actions));
+    let history = kit::messages::Footer::new("party-footer", window, cx);
     let lines = {
         let crate::Splat {
             party_page, party, ..
         } = &mut root.app;
-        party_page.footer_lines(party, connected, linked)
+        party_page.footer_lines(party, &history.frame, connected, linked)
     };
     // The page's results (an add, a removal) are the whole page's: list and sheet. A sheet or
     // form has a scope of its own inside it.
     let scope = kit::UndoScope::new("party-page");
     let footer = kit::messages::lines(
-        "party-footer",
+        history,
         &scope,
         lines,
         kit::messages::handler(cx, |root, press, _, cx| {

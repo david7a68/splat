@@ -5,7 +5,7 @@
 //! entry as the reader shows every entry (stat block, facts, sections, related entries, the end
 //! sections), what other notes say, and a house rule note's tracker history. Its results and
 //! their Undo, and the history's, sit in the pane's footer, so a result never moves the text.
-use crate::design::outcome::{Messages, PaneFrame, Press};
+use crate::design::outcome::{Messages, Press};
 use crate::gui::pages::world::reader::{Host, render_reader};
 use crate::gui::theme::S;
 use crate::gui::{SplatRoot, kit};
@@ -35,14 +35,16 @@ pub(super) fn render(
     app.lookup.reader.compact = true;
     app.lookup.reader.open_item(item);
     app.lookup.reader.check_disk(&index, Some(&campaign));
+    let history =
+        kit::messages::Footer::new(("lookup-reader-footer", id.as_u128() as u64), window, cx);
     let lines = {
-        let frame = PaneFrame::new();
+        let frame = &history.frame;
         let mut messages = Messages::new();
         app.world_page
             .creations
-            .messages(&frame, &mut messages, item, &index, &app.lookup.reader);
+            .messages(frame, &mut messages, item, &index, &app.lookup.reader);
         app.lookup.reader.footer(
-            &frame,
+            frame,
             &mut messages,
             item,
             &index,
@@ -52,21 +54,20 @@ pub(super) fn render(
         crate::world::TrackerUi::history_footer(
             &crate::trackers::Reader(&mut app.trackers),
             id,
-            &frame,
+            frame,
             &mut messages,
         );
         messages.into_plain()
     };
     let lines = Host::Lookup.receipts(root, lines);
-    let footer_id = ("lookup-reader-footer", id.as_u128() as u64);
     let press = kit::messages::handler(cx, move |root, press, window, cx| {
         footer_press(root, press, Some(id), window, cx);
     });
     let footer = if root.app.page == crate::Page::Screen {
-        super::super::screen::embedded_results(root, window, cx, footer_id, lines, press)
+        super::super::screen::embedded_results(root, window, cx, history, lines, press)
     } else {
         kit::messages::lines_in(
-            footer_id,
+            history,
             &root.pages.lookup.undo_scope(),
             lines,
             root.pages.lookup.jump.footer_room(width),
@@ -170,17 +171,18 @@ fn without_campaign(
 /// footer with `Copy text`, until the DM dismisses them.
 pub(super) fn gone_lines(
     root: &mut SplatRoot,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let campaign = root.app.lookup.campaign().map(|campaign| campaign.id);
+    let history = kit::messages::Footer::new("lookup-footer", window, cx);
     let lines = {
-        let frame = PaneFrame::new();
+        let frame = &history.frame;
         let mut messages = Messages::new();
         root.app
             .lookup
             .reader
-            .gone_log_messages(&frame, &mut messages, campaign);
+            .gone_log_messages(frame, &mut messages, campaign);
         messages.into_plain()
     };
     let lines = Host::Lookup.receipts(root, lines);
@@ -188,7 +190,7 @@ pub(super) fn gone_lines(
         root,
         window,
         cx,
-        "lookup-footer",
+        history,
         lines,
         kit::messages::handler(cx, |root, press, window, cx| {
             footer_press(root, press, None, window, cx);

@@ -409,7 +409,28 @@ pub struct Position {
 /// Positions or other lookups derived from one store and a page's current
 /// selection. Keep only the last selection. A position never carries a ticket.
 pub struct FooterIndex<K, V = Vec<Position>> {
-    last: std::cell::RefCell<Option<(Revision, K, std::sync::Arc<V>)>>,
+    last: std::cell::RefCell<Option<Selection<K, V>>>,
+}
+
+type Selection<K, V> = (Revision, K, std::sync::Arc<V>);
+
+impl<K: Clone + Eq> FooterIndex<K> {
+    /// All the results of a scope, with no further eligibility check.
+    pub fn positions<O: Owner, T: Kept<Owner = O>>(
+        &self,
+        results: &Results<O, T>,
+        scope: K,
+    ) -> std::sync::Arc<Vec<Position>>
+    where
+        K: std::borrow::Borrow<O::Scope>,
+    {
+        self.get(results.revision(), scope.clone(), || {
+            results
+                .positions(scope.borrow())
+                .map(|(at, _)| at)
+                .collect()
+        })
+    }
 }
 
 impl<K, V> Default for FooterIndex<K, V> {

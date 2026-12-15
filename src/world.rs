@@ -3645,6 +3645,7 @@ pub struct Held {
     /// Log lines the DM dismissed with their typed words, each with its Undo (ruling R3): the
     /// only copy of those words.
     dismissed: design::Results<GoneOwner, DismissedLog>,
+    dismissed_rows: design::results::FooterIndex<Uuid>,
     /// The kept results with an Undo, one of each kind (`Slot`), each with its order. A
     /// discarded draft's Undo holds the only copy of its words.
     results: kept::Kept,
@@ -3661,6 +3662,7 @@ impl Held {
             log_fields: LogFields::default(),
             gone_log_lines: Vec::new(),
             dismissed: design::Results::default(),
+            dismissed_rows: Default::default(),
             results: kept::Kept::default(),
             texts,
             renames,

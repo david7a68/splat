@@ -611,6 +611,7 @@ pub struct Trackers {
     pub(crate) results: crate::design::Results<Played, NewestAct>,
     /// Each line's typed value, with its own Undo (`SetKept`).
     pub(crate) set_results: crate::design::Results<SetLine, SetKept>,
+    set_rows: crate::design::results::FooterIndex<(Played, crate::design::memo::Revision)>,
     last_check: Option<Instant>,
     /// Why the last act wrote nothing, with the view that asked for that act: only that view
     /// shows it (`view::reason`). The next act replaces it, a change of `Trackers.md` read from

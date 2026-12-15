@@ -13,7 +13,7 @@ pub(crate) mod measure;
 pub(crate) mod tests;
 
 use crate::design::memo::Revision;
-use crate::design::outcome::{PaneFrame, fault_words, plain::fault_tone};
+use crate::design::outcome::{fault_words, plain::fault_tone};
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, FOCUS_WIDTH, L, M, RADIUS_CONTROL, S, Type, XS, colors,
 };
@@ -615,9 +615,13 @@ pub(crate) fn render_body(
 
 /// The footer's messages (`view::messages`): why the last act recorded nothing, then the last
 /// act with `Undo: <label>` and `Add to Timeline`, or `Added to the Timeline.` with `Undo add`.
-fn footer(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    let frame = PaneFrame::new();
-    let lines = crate::trackers::view::messages(&frame, &root.app.trackers);
+fn footer(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let history = kit::messages::Footer::new("trackers-footer", window, cx);
+    let lines = crate::trackers::view::messages(&history.frame, &root.app.trackers);
     let press = kit::messages::handler(cx, |root: &mut SplatRoot, press, _, cx| {
         if let Some(ticket) = &press.ticket {
             press_footer(root, AskedIn::Trackers, press.id, ticket);
@@ -625,11 +629,11 @@ fn footer(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
         }
     });
     let mut footer = if root.app.page == crate::Page::Screen {
-        super::screen::embedded_results(root, window, cx, "trackers-footer", lines, press)
+        super::screen::embedded_results(root, window, cx, history, lines, press)
     } else {
         let width = root.pages.trackers.scroll.bounds().size.width - M * 2.0;
         kit::messages::panel_lines(
-            "trackers-footer",
+            history,
             &root.pages.lookup.undo_scope(),
             lines,
             window,

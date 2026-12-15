@@ -502,16 +502,30 @@ impl DmScreen {
             messages.outcome(FaultMessage::new(&WriteFault(&answer.said)));
         }
         if let Some(file) = self.file() {
-            let mut counts = std::collections::HashMap::new();
-            for shown in self.history.results.newest_first(&file) {
-                let told = &shown.value().told;
-                *counts.entry((told.verb.word(), &told.object)).or_insert(0) += 1;
-            }
-            for shown in self.history.results.newest_first(&file) {
+            let results = &self.history.results;
+            let rows = self.history.rows.get(results.revision(), file.clone(), || {
+                let mut counts = std::collections::HashMap::new();
+                let rows: Vec<_> = results
+                    .positions(&file)
+                    .map(|(at, shown)| {
+                        let told = &shown.value().told;
+                        let key = (told.verb.word(), &told.object);
+                        *counts.entry(key).or_insert(0) += 1;
+                        (at, key)
+                    })
+                    .collect();
+                rows.into_iter()
+                    .map(|(at, key)| (at, counts[&key] > 1))
+                    .collect()
+            });
+            for &(at, repeated) in frame.visible(&rows) {
+                let Some(shown) = results.at_position(at) else {
+                    continue;
+                };
                 messages.kept(shown.outcome(frame, |kept| {
                     let told = &kept.told;
                     let mut done = Done::new(told.verb, told.object.clone());
-                    if counts[&(told.verb.word(), &told.object)] > 1 {
+                    if repeated {
                         done = done.within(kept.location.clone());
                     }
                     KeptOutcome::Done(done.undo(undo.clone()))
