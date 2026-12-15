@@ -970,7 +970,10 @@ impl RenderOnce for IconButton {
         let enable = |button| {
             let mut button = with_hint(button, hint, focused)
                 .cursor_pointer()
-                .hover(|s| s.bg(c.hover).text_color(c.text));
+                .hover(|s| {
+                    let s = s.text_color(c.text);
+                    if self.listed { s } else { s.bg(c.hover) }
+                });
             if let Some(on_click) = self.on_click {
                 button = button.on_click(move |event, window, cx| on_click(event, window, cx));
             }

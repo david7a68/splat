@@ -209,7 +209,17 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
             kit::key_list::ORDER_KEYS,
         )],
         Page::Timeline => pages::timeline::key_sections(),
-        Page::World | Page::Party | Page::Campaign | Page::Settings => Vec::new(),
+        Page::World => vec![Section::in_mode(
+            "In the Places tree",
+            "the tree has the keyboard",
+            kit::key_list::TREE_KEYS,
+        )],
+        Page::Party => vec![Section::in_mode(
+            "In party inventory",
+            "the unfiltered inventory has the keyboard",
+            kit::key_list::TREE_KEYS,
+        )],
+        Page::Campaign | Page::Settings => Vec::new(),
     };
     if let Some(action) = pages::new_item(page) {
         let new = KeyRow {

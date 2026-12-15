@@ -1885,7 +1885,7 @@ impl WorldPage {
         self.tree_shown() && on_tree(index, position)
     }
 
-    fn tree_shown(&self) -> bool {
+    pub fn tree_shown(&self) -> bool {
         self.layout() == Layout::Places
             && self.search.trim().is_empty()
             && self.list_view().is_none_or(|view| view.filter.is_empty())

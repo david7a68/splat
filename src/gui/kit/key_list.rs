@@ -58,7 +58,7 @@ struct Objects {
     /// A list of rows of their own heights (`Keys::measured`): its state, which a move scrolls.
     measured: Option<gpui::ListState>,
     columns: Option<Rc<Columns>>,
-    /// A visible row to keep in view once the resized list has its new line count.
+    /// A row to reveal after a resize or a keyboard fold changes the line count.
     reflow: Option<usize>,
 }
 
@@ -88,6 +88,11 @@ impl KeyList {
     /// The scroll bar sits inside the list's focus border, even without focus.
     pub fn menu_room(column: impl IntoElement) -> Div {
         super::layer::scroll_room(column, FOCUS_WIDTH)
+    }
+
+    /// Width left for a row with an actions button in a scrolling list.
+    pub fn menu_row_width(width: Pixels) -> Pixels {
+        width - FOCUS_WIDTH * 2.0 - crate::gui::theme::SCROLL_BAR_WIDTH - super::IconButton::SIZE
     }
 
     /// A full set of rows needs room for the list's focus ring on both edges.
@@ -174,6 +179,16 @@ impl KeyList {
             .and_then(|plan| plan.positions.get(row))
             .copied()
             .unwrap_or(row)
+    }
+
+    /// Focus and tree keys start on the first object of the top visible line.
+    fn top_row(&self, state: &gpui::ListState) -> usize {
+        let top = state.logical_scroll_top().item_ix;
+        self.objects
+            .columns
+            .as_ref()
+            .and_then(|plan| plan.lines.get(top))
+            .map_or(top, |line| line.first)
     }
 
     /// A measured list can only give focus to a row it draws.
@@ -391,6 +406,37 @@ impl KeyList {
 
 /// What a row of a view's key list does.
 type RowAct<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)>;
+
+/// A tree in display order. An open branch's first child immediately follows it.
+pub struct TreeNode {
+    pub parent: Option<usize>,
+    /// None for a leaf.
+    pub open: Option<bool>,
+}
+
+struct Tree<V> {
+    node: fn(&V, usize) -> Option<TreeNode>,
+    set_open: fn(&mut V, usize, bool),
+}
+
+#[derive(Clone, Copy)]
+pub enum TreeKey {
+    Left,
+    Right,
+}
+
+pub const TREE_KEYS: &[KeyRow<TreeKey>] = &[
+    KeyRow::new(
+        TreeKey::Left,
+        &[Chord::Plain("left")],
+        "Collapse or move to the parent",
+    ),
+    KeyRow::new(
+        TreeKey::Right,
+        &[Chord::Plain("right")],
+        "Expand or move to the first child",
+    ),
+];
 
 /// What a key, a row's menu or a pointer gesture asks of a key list's row: the rows of
 /// [`ROW_KEYS`].
@@ -719,6 +765,11 @@ pub struct KeptIndex {
 }
 
 impl KeptIndex {
+    /// Find a parent in the same visible rows as the keyboard.
+    pub fn row_of(&self, id: &str) -> Option<usize> {
+        self.index.row_of(id)
+    }
+
     /// The index of `source`'s rows, whose ids `ids` gives, in row order.
     pub fn of<T: 'static>(
         &mut self,
@@ -770,7 +821,7 @@ impl KeptIndex {
 struct Rows<V> {
     index: RowIndexOf<V>,
     commands: RowCommands<V>,
-    trigger: Option<RowMenu>,
+    trigger: Option<(RowMenu, super::list::MenuSlot)>,
 }
 
 /// The page's current index of its rows (`Keys::rows`).
@@ -790,6 +841,7 @@ pub struct Keys<V> {
     start: Option<SharedString>,
     /// What a move does to the row it lands on (`opens_as_it_moves`).
     live: Option<RowAct<V>>,
+    tree: Option<Rc<Tree<V>>>,
 }
 
 impl<V> Clone for Keys<V> {
@@ -802,6 +854,7 @@ impl<V> Clone for Keys<V> {
             rows: self.rows.clone(),
             start: self.start.clone(),
             live: self.live.clone(),
+            tree: self.tree.clone(),
         }
     }
 }
@@ -843,7 +896,12 @@ fn menu_id(list: &ElementId, id: &str) -> ElementId {
 impl<V: 'static> Keys<V> {
     /// The mark its rows take (`Row::listed`): a row with it is one of this list's.
     pub fn listed(&self) -> super::list::Listed {
-        super::list::Listed::made()
+        let slot = self
+            .rows
+            .as_ref()
+            .and_then(|rows| rows.trigger.as_ref())
+            .map(|(_, slot)| slot.clone());
+        super::list::Listed::in_list(self.tree.is_some(), slot)
     }
 
     /// A list of `count` rows, `page` of them in view at most, kept at `owner`; `act` is what a
@@ -862,6 +920,7 @@ impl<V: 'static> Keys<V> {
             rows: None,
             start: None,
             live: None,
+            tree: None,
         }
     }
 
@@ -917,7 +976,7 @@ impl<V: 'static> Keys<V> {
     ) -> Self {
         self.rows = Some(Rc::new(Rows {
             index: Box::new(move |view| index(view) as Rc<dyn RowIds>),
-            trigger,
+            trigger: trigger.map(|show| (show, super::list::MenuSlot::default())),
             commands: Box::new(commands),
         }));
         self
@@ -931,6 +990,57 @@ impl<V: 'static> Keys<V> {
     ) -> Self {
         self.live = Some(Rc::new(open));
         self
+    }
+
+    /// Add Left and Right to a tree list. Read only the current node and its neighbour.
+    pub fn tree(
+        mut self,
+        node: fn(&V, usize) -> Option<TreeNode>,
+        set_open: fn(&mut V, usize, bool),
+    ) -> Self {
+        self.tree = Some(Rc::new(Tree { node, set_open }));
+        self
+    }
+
+    fn tree_key(&self, view: &mut V, tree: &Tree<V>, key: TreeKey) -> bool {
+        let Some(at) = self.active(view).or_else(|| {
+            let list = (self.owner)(view);
+            let top = list.top_row(list.objects.measured.as_ref()?);
+            (top < self.count).then(|| self.object_row(view, top, true))
+        }) else {
+            return false;
+        };
+        let Some(node) = (tree.node)(view, at) else {
+            return false;
+        };
+        match (key, node.open) {
+            (TreeKey::Left, Some(true)) | (TreeKey::Right, Some(false)) => {
+                self.track_active(view, at);
+                // Keep a visible branch still. Reveal an offscreen branch after
+                // the rebuilt list restores its position from before the fold.
+                let list = (self.owner)(view);
+                if list.objects.measured.is_none() {
+                    list.reveal(at);
+                } else if list.visible_active().is_none() {
+                    list.objects.reflow = Some(at);
+                }
+                (tree.set_open)(view, at, matches!(key, TreeKey::Right));
+            }
+            (TreeKey::Left, _) => {
+                if let Some(parent) = node.parent {
+                    self.set_active(view, parent);
+                }
+            }
+            (TreeKey::Right, Some(true)) => {
+                if at + 1 < self.count
+                    && (tree.node)(view, at + 1).is_some_and(|child| child.parent == Some(at))
+                {
+                    self.set_active(view, at + 1);
+                }
+            }
+            (TreeKey::Right, None) => {}
+        }
+        true
     }
 
     /// The object the arrows start from while no row is active: the open object.
@@ -1157,6 +1267,13 @@ impl<V: 'static> Keys<V> {
     ) -> bool {
         // The active row is its object's row now, before any key reads it.
         self.follow(view);
+        if !from_field
+            && let Some(tree) = &self.tree
+            && let Some(key) =
+                super::key_table::find(TREE_KEYS, &keystroke.key, keystroke.modifiers, false)
+        {
+            return self.tree_key(view, tree, key);
+        }
         // In search, preserve the field's editing commands. The active row may
         // also offer a distinct Ctrl+Enter action alongside Enter.
         let ctrl = keystroke.modifiers.secondary(cx);
@@ -1260,15 +1377,7 @@ impl<V: 'static> Keys<V> {
                     visit();
                     let c = colors();
                     let object = index.as_ref().and_then(|index| index.id(at));
-                    let row = if copied.is_some() && copied == object {
-                        super::h_flex()
-                            .gap(crate::gui::theme::XS)
-                            .child(div().flex_1().min_w_0().child(row))
-                            .child(super::secondary_text("Copied").flex_none())
-                            .into_any_element()
-                    } else {
-                        row.into_any_element()
-                    };
+                    let receipt = copied.is_some() && copied == object;
                     let gesture = |object: &SharedString, key: RowGesture| {
                         let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
                         move |window: &mut Window, cx: &mut App| {
@@ -1282,13 +1391,11 @@ impl<V: 'static> Keys<V> {
                     const GROUP: &str = "list-actions";
                     let toggle = object
                         .as_ref()
-                        .filter(|id| {
-                            keys.rows
-                                .as_ref()
-                                .and_then(|rows| rows.trigger.as_ref())
-                                .is_some_and(|show| show(id))
+                        .and_then(|id| {
+                            let (show, slot) = keys.rows.as_ref()?.trigger.as_ref()?;
+                            show(id).then_some((id, slot))
                         })
-                        .map(|id| {
+                        .map(|(id, slot)| {
                             let menu = gesture(id, RowGesture::Menu);
                             let menu_id = menu_id(&list_id, id);
                             let expanded = super::menu::is_open(&menu_id, window, cx);
@@ -1307,18 +1414,30 @@ impl<V: 'static> Keys<V> {
                                 menu(window, cx);
                                 cx.stop_propagation();
                             });
-                            div()
+                            let button = div()
                                 .flex_none()
                                 .child(button)
                                 .when(active != Some(at) && !expanded, |slot| {
                                     slot.invisible().group_hover(GROUP, |slot| slot.visible())
-                                })
+                                });
+                            (slot, button)
                         });
+                    let row = row.into_any_element();
                     let row = match toggle {
-                        Some(button) => super::h_flex()
-                            .w_full()
+                        Some((slot, button)) => {
+                            let menu = super::h_flex()
+                                .flex_none()
+                                .when(receipt, |slot| {
+                                    slot.pl(crate::gui::theme::XS)
+                                        .child(super::secondary_text("Copied"))
+                                })
+                                .child(button);
+                            slot.attach(row, menu)
+                        }
+                        None if receipt => super::h_flex()
+                            .gap(crate::gui::theme::XS)
                             .child(div().flex_1().min_w_0().child(row))
-                            .child(button)
+                            .child(super::secondary_text("Copied").flex_none())
                             .into_any_element(),
                         None => row,
                     };
@@ -1500,7 +1619,11 @@ impl<V: 'static> Keys<V> {
                 std::sync::Arc::new(id.clone()),
                 "keys".into(),
             ))
-            .role(gpui::Role::ListBox)
+            .role(if self.tree.is_some() {
+                gpui::Role::Tree
+            } else {
+                gpui::Role::ListBox
+            })
             .aria_label(name.clone())
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
@@ -1591,14 +1714,9 @@ impl<V: 'static> Keys<V> {
             list.reveal(row);
         }
         // The list must still receive keys if the active row is offscreen.
-        let top = state.logical_scroll_top().item_ix;
-        let first = columns
-            .as_ref()
-            .and_then(|plan| plan.lines.get(top))
-            .map_or(top, |line| line.first);
         let holder = list
             .visible_active()
-            .map_or(Holder::Top(first), Holder::Active);
+            .map_or_else(|| Holder::Top(list.top_row(state)), Holder::Active);
         let rows = self.framed(
             &id,
             view,

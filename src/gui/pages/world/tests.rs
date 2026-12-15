@@ -490,6 +490,29 @@ fn world_location_folds_keep_the_list_in_place() {
     let child = note_id(&mut shell, "Keeper 17");
     assert_eq!(shell.selected_world_note(), Some(child));
     shell.expect_unclipped(&format!("id:world-note-{}", child.as_u128() as u64));
+
+    // In the list, move to the parent, fold it and re-enter the branch without opening a note.
+    shell.click_starting("Keeper 17 ·");
+    shell.press("left left");
+    shell.expect_unclipped("Expand Town 17");
+    assert!(!row_shown(&mut shell, "Keeper 17"));
+    assert_eq!(shell.selected_world_note(), Some(child));
+    shell.press("right right");
+    let keeper = shell.target_starting("Keeper 17 ·");
+    assert_eq!(
+        shell.expect_unclipped("Keyboard row").center().y,
+        shell.expect_unclipped(&keeper).center().y,
+        "Right opens a closed branch, then moves to its first child"
+    );
+    shell.press("left enter");
+    assert_eq!(shell.selected_world_note(), Some(selected));
+    shell.expect_unclipped("Collapse Town 17");
+
+    // A keyboard fold reveals its row even if the wheel moved it out of sight.
+    scroll(&mut shell, 420.);
+    assert!(!row_shown(&mut shell, "Town 17"));
+    shell.press("left");
+    shell.expect_unclipped("Expand Town 17");
 }
 
 /// Whether the list shows the row of the note `name` (its target is `<name> · <second line>`).
@@ -809,7 +832,7 @@ fn list_tools(mut shell: Shell, size: &str) {
 #[test]
 fn world_places_change_and_undo() {
     let mut shell = world("world-places", default_size());
-    entry(
+    let keep_id = entry(
         &mut shell,
         "Locations/Ashfall Keep.md",
         "Ashfall Keep",
@@ -851,18 +874,79 @@ fn world_places_change_and_undo() {
     );
     shell.reload_index(Some(rook));
     shell.update_app(|app| app.world_page.press_note(rook));
+    let places = shell.target_starting("Fold caret: Places ");
+    let heading = shell.expect_unclipped(&places);
+    let toggle = shell.expect_unclipped("Collapse Ashfall Keep");
+    let name = shell.target_starting("Ashfall Keep · ");
+    let row = shell.expect_unclipped(&name);
+    shell.pointer_batch(vec![crate::gui::harness::pointer::hover(row.center())]);
+    let more = shell.expect_unclipped(Query::child(
+        "world-list",
+        format!("menu:{keep_id}"),
+        "More row actions",
+    ));
+    let fill = |shell: &mut Shell, point| {
+        shell.pointer_batch(vec![crate::gui::harness::pointer::hover(point)]);
+        let image = shell.screenshot();
+        let sample =
+            |x| *image.get_pixel(f32::from(x) as u32, f32::from(row.top() + px(3.)) as u32);
+        let arrow = image::imageops::crop_imm(
+            &image,
+            f32::from(toggle.left()) as u32,
+            f32::from(toggle.top()) as u32,
+            f32::from(toggle.size.width) as u32,
+            f32::from(toggle.size.height) as u32,
+        );
+        let brightest = arrow
+            .to_image()
+            .pixels()
+            .map(|pixel| pixel[0])
+            .max()
+            .unwrap();
+        (
+            [
+                sample(toggle.center().x),
+                sample(row.center().x),
+                sample(more.center().x),
+            ],
+            brightest,
+        )
+    };
+    let (rest, _) = fill(&mut shell, heading.center());
+    let (arrow_hover, bright) = fill(&mut shell, toggle.center());
+    let (menu_hover, _) = fill(&mut shell, more.center());
+    let (name_hover, muted) = fill(&mut shell, row.center());
+    assert!(
+        toggle.left() > heading.left()
+            && arrow_hover == name_hover
+            && menu_hover == name_hover
+            && arrow_hover == [arrow_hover[0]; 3]
+            && arrow_hover != rest,
+        "the arrow, name and menu share one hover fill: {toggle:?} {heading:?} {rest:?} {arrow_hover:?} {name_hover:?} {menu_hover:?}"
+    );
     shell.capture("world-places__01-npc-place__1200x800");
     let [keep, other, child, loose] =
         ["Ashfall Keep", "Loop One", "Vell Orrin", "Visitors"].map(|name| {
             let target = shell.target_starting(&format!("{name} · "));
-            shell.expect_unclipped(&target).left()
+            let bounds = shell.expect_unclipped(&target);
+            let (_, text) = shell
+                .unique_text(|text, at| text == name && bounds.contains(&at.center()))
+                .expect("the name in this row");
+            (bounds.left(), text.left())
         });
+    assert!(
+        bright > muted
+            && [keep, other, child, loose]
+                .iter()
+                .all(|(left, _)| *left == heading.left())
+            && child.1 - keep.1 == crate::gui::theme::M,
+        "only the arrow brightens ({bright} > {muted}), rows share the left edge and names indent by M: {keep:?} {child:?} {loose:?}"
+    );
     assert_eq!(
-        keep, other,
+        keep.1, other.1,
         "root places align with or without a fold button"
     );
-    assert_eq!(child - keep, crate::gui::theme::S, "one step per level");
-    assert!(loose < keep, "No place needs no fold column");
+    assert!(loose.1 < keep.1, "No place needs no fold column");
     shell.expect_no_target("Edit Rook Ambry", "fields are edited in place");
     shell.expect_no_target("Save changes", "each selection commits one field");
     shell.capture("world-places__03-inline-values__1200x800");
@@ -957,6 +1041,39 @@ fn world_places_change_and_undo() {
         "Undo change to Stat block",
         "the other note keeps its own Undo",
     );
+
+    // Even with the splitter at its minimum, leave room for a deep name and a draft mark.
+    let mut parent = "Ashfall Keep".to_owned();
+    let mut last = rook;
+    for level in 1..=6 {
+        let name = format!("Room {level}");
+        last = entry(
+            &mut shell,
+            &format!("Locations/{name}.md"),
+            &name,
+            "location",
+            &format!("  in: '[[{parent}]]'\n"),
+        );
+        parent = name;
+    }
+    shell.reload_index(Some(last));
+    shell.update_app(|app| app.world_page.press_note(last));
+    let divider = shell.expect_unclipped("Resize World notes column").center();
+    shell.drag(divider, gpui::point(divider.x - px(100.), divider.y));
+    let room = shell.target_starting("Room 6 ·");
+    let bounds = shell.expect_unclipped(&room);
+    assert!(
+        bounds.size.width <= px(super::LIST_RANGE.start),
+        "the pane shrank: {bounds:?}"
+    );
+    let (_, title) = shell
+        .unique_text(|words, at| words == "Room 6" && bounds.contains(&at.center()))
+        .expect("deep place name");
+    assert!(
+        bounds.right() - title.left() >= crate::gui::theme::MIN_TARGET * 2.0,
+        "space for the name and draft mark: {bounds:?} {title:?}"
+    );
+    shell.capture("world-places__05-narrow-tree__1200x800");
 }
 
 /// Two presses at one point always turn two pages in the same direction.
@@ -1882,6 +1999,8 @@ fn inline_world_fields_layout() {
                     shell.update_and_notify(|root| root.app.lookup.open_id(id));
                 } else {
                     shell.update_app(|app| app.world_page.press_note(id));
+                    let toggle = shell.expect_unclipped("Collapse North Gate");
+                    shell.pointer_batch(vec![crate::gui::harness::pointer::hover(toggle.center())]);
                 }
             },
             |shell| {
@@ -3440,6 +3559,22 @@ fn world_at_960() {
     assert!(
         second != first && (second == rook || second == keep),
         "Down skipped the heading to the other note"
+    );
+    let more = shell.expect_unclipped("More actions for the selected row");
+    let selected_row =
+        shell.expect_unclipped(&format!("id:world-note-{}", second.as_u128() as u64));
+    shell.pointer_batch(vec![crate::gui::harness::pointer::hover(more.center())]);
+    let image = shell.screenshot();
+    let sample = |x| {
+        *image.get_pixel(
+            f32::from(x) as u32,
+            f32::from(selected_row.top() + px(4.)) as u32,
+        )
+    };
+    assert_eq!(
+        sample(selected_row.center().x),
+        sample(more.center().x),
+        "the selection continues behind the menu"
     );
     shell.click("More actions for the selected row");
     shell.expect_unclipped("Open in Lookup");
