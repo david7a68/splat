@@ -197,7 +197,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     }
     // Another field's keys are its own. Beside Notes, words typed with nothing focused and
     // letters in Amount are the note's.
-    let note_takes = run.page.notes_open && (place.at_page || place.in_amount);
+    let note_takes = run.page.notes_open() && (place.at_page || place.in_amount);
     // A focused control outside the fight must never forward ordinary typing,
     // navigation or its own Undo command to the roster.
     if place.typing || place.beside {
@@ -212,7 +212,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         run.back_to_fight();
         return Took::Yes;
     }
-    if action == RunKey::Escape && run.page.panel == Panel::Groups && !run.page.hide_panel {
+    if action == RunKey::Escape && run.page.panel() == Panel::Groups && !run.page.hide_panel() {
         run.close_arrivals();
         return Took::Yes;
     }
@@ -233,11 +233,11 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         return Took::No;
     }
     // Arrivals owns the entire card. Never apply an amount the DM cannot see.
-    if run.page.panel == Panel::Groups && !run.page.hide_panel {
+    if run.page.panel() == Panel::Groups && !run.page.hide_panel() {
         match action {
             RunKey::Enter | RunKey::Heal | RunKey::TempHp => return Took::No,
             RunKey::Effect | RunKey::TypeAmount | RunKey::FocusAmount | RunKey::Arm => {
-                run.page.panel = Panel::Reference
+                run.page.show(Panel::Reference)
             }
             _ => {}
         }
@@ -251,17 +251,17 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                 run.edit_amount(String::new());
             } else if run.armed().is_some() {
                 run.disarm();
-            } else if run.page.panel != Panel::Reference {
-                run.page.panel = Panel::Reference;
-                run.page.focus_amount = true;
+            } else if run.page.panel() != Panel::Reference {
+                run.page.show(Panel::Reference);
+                run.page.focus_on_amount(true);
             } else if let Some(current) = run.current()
-                && (run.page.selected != current
-                    || !run.page.also.is_empty()
+                && (run.page.selected() != current
+                    || !run.page.also().is_empty()
                     || run.keyboard_mark().is_some())
             {
                 // Back to whose turn it is, after a look at someone else.
                 run.select(current);
-                run.page.panel = Panel::Reference;
+                run.page.show(Panel::Reference);
             } else {
                 return Took::No;
             }
@@ -286,7 +286,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             let row = run.key_row();
             return Took::Menu(run.state().participants[row].key.clone());
         }
-        RunKey::FocusAmount => run.page.focus_amount = true,
+        RunKey::FocusAmount => run.page.focus_on_amount(true),
         RunKey::TypeAmount if !place.in_amount => {
             // Outside the field a sign starts a fresh instruction. Appending
             // +5 to an old 3 would turn healing into 8 damage.
@@ -296,7 +296,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                 key.to_owned()
             };
             run.edit_amount(words);
-            run.page.focus_amount = true;
+            run.page.focus_on_amount(true);
         }
         RunKey::Conditions => run.open_conditions_tab(),
         RunKey::Effect => run.open_effect_field(),
