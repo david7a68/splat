@@ -727,6 +727,19 @@ fn escape_in_the_field_closes() {
         "reopen on the selected row"
     );
     shell.expect_unclipped(&format!("id:lookup-result-{chosen}"));
+    // A fresh reading of the same files keeps both the search's keyboard
+    // choice and the place the user has scrolled to.
+    shell.update(|root, _, _| {
+        root.pages
+            .lookup
+            .result_keys
+            .scroll()
+            .scroll_to_item_strict(50, gpui::ScrollStrategy::Top);
+    });
+    let anchor = shell.expect_unclipped("id:lookup-result-51");
+    shell.reload_index(None);
+    assert_eq!(shell.expect_unclipped("id:lookup-result-51"), anchor);
+    assert_eq!(selected(&mut shell).as_ref(), Some(&reference));
     shell.press("enter");
     assert_eq!(
         selected(&mut shell),

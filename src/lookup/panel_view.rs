@@ -283,9 +283,15 @@ impl Lookup {
             && (self.current.is_some() || self.reading_written.is_some())
     }
 
+    /// Once for a search or an explicit open, including a delayed answer.
+    pub fn take_result_request(&mut self) -> bool {
+        self.results_shown() && std::mem::take(&mut self.query.requested)
+    }
+
     /// `Show N results`.
     pub fn open_results(&mut self) {
         self.results_open = true;
+        self.query.requested = true;
         if let Some(row) = &mut self.selected {
             row.open = true;
         }

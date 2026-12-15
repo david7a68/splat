@@ -6,7 +6,7 @@
 //! - Up, Down, Page Up and Page Down move the active row, from the field and from the list.
 //! - Home and End move it from the list (in the field they move the caret).
 //! - Enter acts on the active row, from the field and from the list; Space from the list.
-//! - Tab leaves the list. The active row always comes into view.
+//! - Tab leaves the list. A keyboard move brings the active row into view.
 use super::key_table::{Chord, Held, KeyRow};
 use super::virtual_list::{uniform_column, visible_rows};
 use super::{ListCommand, ListEffect, Row};
@@ -58,8 +58,8 @@ struct Objects {
     /// A list of rows of their own heights (`Keys::measured`): its state, which a move scrolls.
     measured: Option<gpui::ListState>,
     columns: Option<Rc<Columns>>,
-    /// The same object can move to another line when the columns reflow.
-    selected_line: usize,
+    /// A visible row to keep in view once the resized list has its new line count.
+    reflow: Option<usize>,
 }
 
 /// Bind actions once, when the menu opens. A reload may move the row but
@@ -105,6 +105,11 @@ impl KeyList {
         minimum: usize,
         item: impl Fn(usize) -> bool,
     ) -> usize {
+        // A resize can put the active object on another line. Check the old
+        // viewport before the caller splices the list to its new length.
+        if !changed && wide != self.objects.columns.is_some() {
+            self.objects.reflow = self.visible_active();
+        }
         if !wide {
             self.objects.columns = None;
             return count;
@@ -171,6 +176,14 @@ impl KeyList {
             .unwrap_or(row)
     }
 
+    /// A measured list can only give focus to a row it draws.
+    fn visible_active(&self) -> Option<usize> {
+        let row = self.active?;
+        let list = self.objects.measured.as_ref()?;
+        let bounds = list.bounds_for_item(self.line_for(row))?;
+        list.viewport_bounds().intersects(&bounds).then_some(row)
+    }
+
     /// The active row of a list of `count` rows, if a key chose one.
     pub fn active(&self, count: usize) -> Option<usize> {
         self.active.filter(|&row| row < count)
@@ -180,6 +193,7 @@ impl KeyList {
     pub fn reset(&mut self) {
         self.active = None;
         self.objects.active_id = None;
+        self.objects.reflow = None;
         self.objects.copied = None;
     }
 
@@ -226,14 +240,41 @@ impl KeyList {
 
     /// Open a list on this row and bring it into view.
     pub fn select(&mut self, row: usize) {
-        self.select_object(row, None);
+        self.track_row(row, None);
+        self.reveal(row);
     }
 
-    fn select_object(&mut self, row: usize, id: Option<SharedString>) {
-        self.objects.active_id = id;
+    /// Bind a fresh result set to the row its source chose. Only a new search
+    /// or an explicit open brings it into view. A picker keeps its own typed
+    /// identity, while an indexed list needs the id from this set of results.
+    pub fn replace_results(
+        &mut self,
+        row: Option<usize>,
+        index: Option<&RowIndex>,
+        requested: bool,
+    ) {
+        self.reset();
+        let Some(row) = row else { return };
+        let id = match index {
+            Some(index) => {
+                let Some(id) = index.id(row) else { return };
+                Some(id)
+            }
+            None => None,
+        };
+        self.track_row(row, id);
+        if requested {
+            self.reveal(row);
+        }
+    }
+
+    fn track_row(&mut self, row: usize, id: Option<SharedString>) {
         self.active = Some(row);
+        self.objects.active_id = id;
+    }
+
+    fn reveal(&self, row: usize) {
         let row = self.line_for(row);
-        self.objects.selected_line = row;
         match &self.objects.measured {
             // A row the list has measured comes into view at the nearest edge. GPUI counts a row
             // it has not measured yet as no height, so its reveal stops short: such a row comes
@@ -775,8 +816,10 @@ enum Holder {
     Frame,
     /// A row in view (`Keys::fill`): so a press on the blank room under the rows is the page's.
     FirstInRange,
-    /// A measured list builds one row at a time. Start at the active row or
-    /// at the scroll top, skipping empty slots when the list has no active row.
+    /// A visible active row holds focus so its menu can return the keyboard to it.
+    Active(usize),
+    /// A measured list builds one row at a time. When the active row is
+    /// offscreen or gone, the first visible object holds the list's focus.
     Top(usize),
 }
 
@@ -896,10 +939,10 @@ impl<V: 'static> Keys<V> {
         self
     }
 
-    /// Row `row` is the active one (a page's own move: Lookup's new matches start on the match
-    /// it opened).
+    /// Move the keyboard to a row and bring it into view.
     pub fn set_active(&self, view: &mut V, row: usize) {
-        self.choose(view, row);
+        self.track_active(view, row);
+        (self.owner)(view).reveal(row);
     }
 
     /// The active row, as the page draws it.
@@ -917,21 +960,21 @@ impl<V: 'static> Keys<V> {
 
     /// What row `row` does, from a key: the keyboard stays where it is (the list, or its search).
     fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
-        self.choose(view, row);
+        self.set_active(view, row);
         (self.act)(view, row, window, cx);
     }
 
-    /// Row `row` becomes the active one, known by its object.
-    fn choose(&self, view: &mut V, row: usize) {
+    /// Move the keyboard to a row without scrolling, e.g. after a refresh or a pointer press.
+    pub fn track_active(&self, view: &mut V, row: usize) {
         let id = self
             .rows
             .as_ref()
             .and_then(|rows| (rows.index)(view).id(row));
-        (self.owner)(view).select_object(row, id);
+        (self.owner)(view).track_row(row, id);
     }
 
-    /// The active row's object, now: its row in the page's current index, or no active row when
-    /// it went. Costs one lookup in the index.
+    /// The keyboard follows the object by id. A fold or a background update
+    /// can change its row while the user is reading elsewhere in the list.
     fn follow(&self, view: &mut V) {
         let Some(rows) = &self.rows else {
             return;
@@ -942,12 +985,7 @@ impl<V: 'static> Keys<V> {
         let now = (rows.index)(view).row_of(&id);
         let list = (self.owner)(view);
         match now {
-            Some(row)
-                if list.active != Some(row) || list.objects.selected_line != list.line_for(row) =>
-            {
-                list.select_object(row, Some(id))
-            }
-            Some(_) => {}
+            Some(row) => list.active = Some(row),
             None => list.reset(),
         }
     }
@@ -1005,7 +1043,7 @@ impl<V: 'static> Keys<V> {
             if commands.is_empty() {
                 return false;
             }
-            self.choose(view, row);
+            self.set_active(view, row);
             let list = (self.owner)(view);
             let Some(list_id) = list.objects.id.clone() else {
                 return false;
@@ -1146,7 +1184,7 @@ impl<V: 'static> Keys<V> {
         .filter(|&row| row < self.count);
         if let Some(row) = start {
             // The first move starts at the open object's row.
-            self.choose(view, row);
+            self.set_active(view, row);
             if let Some(open) = self.live.clone() {
                 open(view, row, window, cx);
             }
@@ -1158,7 +1196,7 @@ impl<V: 'static> Keys<V> {
             Some(ListEffect::Select(row)) => {
                 let down = !matches!(keystroke.key.as_str(), "up" | "pageup" | "home");
                 let row = self.object_row(view, row, down);
-                self.choose(view, row);
+                self.set_active(view, row);
                 if let Some(open) = self.live.clone() {
                     open(view, row, window, cx);
                 }
@@ -1303,7 +1341,7 @@ impl<V: 'static> Keys<V> {
                             || stop && *range_stop.get_or_insert(at) == at,
                             |row| row == at,
                         ),
-                        Holder::Top(row) if active.is_some() => row == at,
+                        Holder::Active(row) => row == at,
                         Holder::Top(first) => {
                             at >= first && stop && *measured_stop.get_or_init(|| at) == at
                         }
@@ -1546,18 +1584,21 @@ impl<V: 'static> Keys<V> {
         let columns = list.objects.columns.clone();
         list.objects.id = Some(id.clone());
         self.follow(view);
-        // Read before the list lays out: the active row at or under the top, else the top row.
+        let list = (self.owner)(view);
+        if let Some(row) = list.objects.reflow.take()
+            && list.active == Some(row)
+        {
+            list.reveal(row);
+        }
+        // The list must still receive keys if the active row is offscreen.
         let top = state.logical_scroll_top().item_ix;
         let first = columns
             .as_ref()
             .and_then(|plan| plan.lines.get(top))
             .map_or(top, |line| line.first);
-        let list = (self.owner)(view);
-        let holder = Holder::Top(
-            list.active(self.count)
-                .filter(|&row| list.line_for(row) >= top)
-                .unwrap_or(first),
-        );
+        let holder = list
+            .visible_active()
+            .map_or(Holder::Top(first), Holder::Active);
         let rows = self.framed(
             &id,
             view,
