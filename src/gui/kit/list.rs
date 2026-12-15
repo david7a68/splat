@@ -2,10 +2,12 @@
 //! fill and mark when chosen (`selected_mark`), and a focus ring. Use `Row` for any list whose rows are chosen by a press
 //! (Library entries, sessions, events); put the row's facts and actions in its `child`ren. A row's
 //! actions go in one column `L` after its widest facts (`docs/design-system.md`, Action rows).
-use super::{OnClick, button::element_name, target};
-use crate::gui::kit::v_flex;
+use super::{
+    FoldHeading, IconButton, OnClick, button::element_name, h_flex, label, target, v_flex,
+};
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, colors,
+    Density, FOCUS_WIDTH, ICON_SLOT, L, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt,
+    XS, colors,
 };
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
@@ -53,6 +55,12 @@ pub struct Row {
 }
 
 impl Row {
+    /// Room for a title and detail on one line. Keep the two insets, two gaps and
+    /// space for the unsaved mark even when clean, so edits do not move rows.
+    pub fn title_detail_width(width: Pixels) -> Pixels {
+        width - S * 4.0 - MIN_TARGET
+    }
+
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
@@ -251,6 +259,66 @@ pub fn selected_look<E: Styled + ParentElement>(row: E) -> E {
 /// How far a [`Row::steady`] row's content starts in from its edge: its padding, with its ring's
 /// room in it.
 pub const STEADY_INSET: Pixels = S;
+
+/// Space before a tree label. Use the same column for every sibling, even a
+/// top-level leaf with no button of its own.
+pub enum TreeRow {
+    /// No fold column, as in a session outline or search results.
+    Plain,
+    /// A fold button beside the row, or its empty place for a leaf.
+    Fold(Option<FoldHeading>),
+    /// Space for an icon button inside a row and the gap after it.
+    Icon,
+}
+
+impl TreeRow {
+    /// Indent the label only, keeping the row's selection and trailing actions in place.
+    pub fn inset(&self, depth: usize) -> Pixels {
+        let indent = S * depth.min(6) as f32;
+        match self {
+            Self::Plain => indent,
+            Self::Fold(_) => indent + MIN_TARGET,
+            Self::Icon => indent + IconButton::SIZE + S,
+        }
+    }
+
+    /// Indent the whole row. The caller receives the remaining width.
+    pub fn show<E: IntoElement>(
+        self,
+        width: Pixels,
+        depth: usize,
+        row: impl FnOnce(Pixels) -> E,
+    ) -> AnyElement {
+        let inset = self.inset(depth);
+        let row = row(width - inset);
+        if let Self::Fold(Some(fold)) = self {
+            h_flex()
+                .items_center()
+                .pl(inset - MIN_TARGET)
+                .child(div().w(MIN_TARGET).flex_none().child(fold))
+                .child(div().min_w_0().flex_1().child(row))
+                .into_any_element()
+        } else {
+            div().pl(inset).child(row).into_any_element()
+        }
+    }
+}
+
+/// Keep the heading's words in the same column when folding is unavailable.
+pub fn tree_heading(
+    title: impl Into<SharedString>,
+    count: usize,
+    first: bool,
+    fold: Option<FoldHeading>,
+) -> AnyElement {
+    let body = label(title, count);
+    let place = div().pt(if first { XS } else { L }).pb(XS);
+    match fold {
+        Some(fold) => place.child(fold.child(body)),
+        None => place.pl(ICON_SLOT).min_h(MIN_TARGET).child(body),
+    }
+    .into_any_element()
+}
 
 /// A row of a title (`Strong` when chosen) over a muted `Small` detail, both cut to one line.
 pub fn two_line_row(

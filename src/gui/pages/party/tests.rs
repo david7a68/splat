@@ -2987,9 +2987,10 @@ fn shared_inventory_layout() {
                         .text_bounds(|s| s == "Backpack #201")
                         .expect("bag name");
                     let item = shell.text_bounds(|s| s == "Lantern").expect("item name");
-                    assert!(
-                        item.left() >= heading.left() + crate::gui::theme::L,
-                        "the item name must sit one level inside its container"
+                    assert_eq!(
+                        item.left() - heading.left(),
+                        crate::gui::theme::S,
+                        "the item name must sit one step inside its container"
                     );
                     shell.expect_unclipped("id:inventory-row-203");
                     let two = shell.expect_unclipped("id:inventory-row-18");

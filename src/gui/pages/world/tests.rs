@@ -800,6 +800,17 @@ fn world_places_change_and_undo() {
     shell.reload_index(Some(rook));
     shell.update_app(|app| app.world_page.press_note(rook));
     shell.capture("world-places__01-npc-place__1200x800");
+    let [keep, other, child, loose] =
+        ["Ashfall Keep", "Loop One", "Vell Orrin", "Visitors"].map(|name| {
+            let target = shell.target_starting(&format!("{name} · "));
+            shell.expect_unclipped(&target).left()
+        });
+    assert_eq!(
+        keep, other,
+        "root places align with or without a fold button"
+    );
+    assert_eq!(child - keep, crate::gui::theme::S, "one step per level");
+    assert!(loose < keep, "No place needs no fold column");
     shell.expect_no_target("Edit Rook Ambry", "fields are edited in place");
     shell.expect_no_target("Save changes", "each selection commits one field");
     shell.capture("world-places__03-inline-values__1200x800");

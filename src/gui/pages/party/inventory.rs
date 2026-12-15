@@ -1,6 +1,7 @@
 //! The inventory shares the sheet pane. A quantity stays local until the DM confirms it.
 use super::{Button, SplatRoot, icons, kit};
-use crate::gui::theme::{Density, L, LIST_MEASURE, S, Type, XS, colors};
+use crate::gui::kit::list::TreeRow;
+use crate::gui::theme::{Density, LIST_MEASURE, S, Type, XS, colors};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, prelude::*, px,
@@ -505,9 +506,7 @@ fn stock_row(
     let Some(choice) = inv.row(at) else {
         return kit::h_flex()
             .h(Density::Read.row())
-            .px(S)
-            .pl(S + Density::Read.control() + S)
-            .pr(S + Density::Read.control() + S)
+            .px(S + TreeRow::Icon.inset(0))
             .gap(S)
             .child(kit::text(Type::Name, c.text, "Loose items"))
             .child(div().flex_1().child(kit::rule()))
@@ -570,7 +569,7 @@ fn stock_row(
                 })),
             );
         } else {
-            line = line.child(div().w(Density::Read.control()).flex_none());
+            line = line.child(div().w(kit::IconButton::SIZE).flex_none());
         }
         let line = line
             .child(
@@ -579,7 +578,7 @@ fn stock_row(
             )
             .child(kit::secondary_text(count).flex_none())
             .child(div().flex_1().min_w_0().child(kit::rule()))
-            .child(div().w(Density::Read.control()).flex_none().when_some(
+            .child(div().w(kit::IconButton::SIZE).flex_none().when_some(
                 bag.filter(|_| {
                     revealed && reader.inventory_blocked().is_none() && inv.adjustment().is_none()
                 }),
@@ -642,7 +641,7 @@ fn stock_row(
         cx,
     );
     let indent = if !location_only && inv.containers() > 0 {
-        Density::Read.control() + S + L
+        TreeRow::Icon.inset(1)
     } else {
         S
     };
