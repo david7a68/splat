@@ -25,7 +25,7 @@ fn active_reader<'a>(
     item: &Item,
     index: &ContentIndex,
 ) -> &'a mut Reader {
-    let state = &mut root.pages.sessions.canvas.properties;
+    let state = &mut root.pages.sessions.canvas.active.properties;
     let reader = state
         .reader
         .get_or_insert_with(|| Box::new(root.app.world_notes.reader()));
@@ -55,6 +55,7 @@ fn subject(root: &SplatRoot, card: &str, campaign: &Campaign, item: &Item) -> Su
             .pages
             .sessions
             .canvas
+            .active
             .current
             .clone()
             .unwrap_or_default(),

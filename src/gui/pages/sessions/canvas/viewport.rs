@@ -36,7 +36,7 @@ impl State {
 }
 
 pub(super) fn reveal(root: &mut SplatRoot, id: &str) {
-    root.pages.sessions.canvas.viewport.reveal = Some(id.to_owned());
+    root.pages.sessions.canvas.active.viewport.reveal = Some(id.to_owned());
 }
 
 /// The shortest column that fits the current panel. A card the DM has
@@ -49,6 +49,7 @@ pub(super) fn next_position(root: &SplatRoot) -> (i32, i32) {
         .pages
         .sessions
         .canvas
+        .active
         .viewport
         .scroll
         .bounds()
@@ -89,7 +90,7 @@ struct Drag {
 
 fn drop_card(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if super::board(root).is_some_and(|board| board.revision() == drag.revision) {
-        let state = &root.pages.sessions.canvas.viewport;
+        let state = &root.pages.sessions.canvas.active.viewport;
         let to = window.mouse_position()
             - state.scroll.bounds().origin
             - state.scroll.offset()
@@ -146,7 +147,7 @@ fn header(
     let c = colors();
     let target = ElementId::Name(format!("canvas-header-{id}").into());
     let focus = kit::focus::own_stop(&target, window, cx);
-    let keyboard = &mut root.pages.sessions.canvas.viewport.keyboard;
+    let keyboard = &mut root.pages.sessions.canvas.active.viewport.keyboard;
     if keyboard.as_ref() == Some(id) {
         *keyboard = None;
         window.focus(&focus, cx);
@@ -190,7 +191,7 @@ fn header(
             MouseButton::Left,
             cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
                 window.focus(&pressed, cx);
-                let state = &mut root.pages.sessions.canvas.viewport;
+                let state = &mut root.pages.sessions.canvas.active.viewport;
                 state.grab =
                     event.position - state.scroll.bounds().origin - state.scroll.offset() - at;
             }),
@@ -289,7 +290,7 @@ fn outgoing(
                     )
                     .on_click(kit::clicked(cx, move |root| {
                         super::remove_edge(root, &remove);
-                        root.pages.sessions.canvas.viewport.return_to(&from);
+                        root.pages.sessions.canvas.active.viewport.return_to(&from);
                     })),
                 ),
         );
@@ -420,7 +421,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let state = &mut root.pages.sessions.canvas.viewport;
+    let state = &mut root.pages.sessions.canvas.active.viewport;
     let scroll = state.scroll.clone();
     let gesture = state.gesture.clone();
     let mut reveal = state.reveal.take();
@@ -441,7 +442,7 @@ pub(super) fn render(
     let front = reveal.as_deref().or_else(|| super::selected(root));
     let (cards, lines) = layout.visible(board, view, front);
     let revision = layout.revision;
-    root.pages.sessions.canvas.viewport.layout = Some(layout.clone());
+    root.pages.sessions.canvas.active.viewport.layout = Some(layout.clone());
     let mut plane = div()
         .relative()
         .min_w_full()

@@ -21,14 +21,25 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use uuid::Uuid;
 
+type Owner = (Uuid, PathBuf);
+
+/// A board and the World reader each own an Undo. Keep them with the
+/// campaign until their files change, even while another campaign is open.
 #[derive(Default)]
-pub(crate) struct State {
-    owner: Option<(Uuid, PathBuf)>,
-    names: Vec<String>,
+struct Workspace {
     open: HashMap<String, Tab>,
     current: Option<String>,
     viewport: viewport::State,
     properties: properties::State,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    owner: Option<Owner>,
+    active: Workspace,
+    parked: HashMap<Owner, Workspace>,
+    names: Vec<String>,
+    read_error: Option<String>,
     actions: actions::State,
     mode: Mode,
     error: Option<String>,
@@ -86,12 +97,32 @@ impl State {
         });
     }
 
+    fn visit(&mut self, owner: Option<Owner>) {
+        if self.owner == owner {
+            return;
+        }
+        let mut parked = std::mem::take(&mut self.parked);
+        if let Some(previous) = self.owner.take() {
+            parked.insert(previous, std::mem::take(&mut self.active));
+        }
+        *self = Self {
+            active: owner
+                .as_ref()
+                .and_then(|id| parked.remove(id))
+                .unwrap_or_default(),
+            owner,
+            parked,
+            ..Default::default()
+        };
+        self.reload();
+    }
+
     fn tab(&self) -> Option<&Tab> {
-        self.open.get(self.current.as_ref()?)
+        self.active.open.get(self.active.current.as_ref()?)
     }
 
     fn tab_mut(&mut self) -> Option<&mut Tab> {
-        self.open.get_mut(self.current.as_ref()?)
+        self.active.open.get_mut(self.active.current.as_ref()?)
     }
 
     fn reset(&mut self) {
@@ -102,19 +133,20 @@ impl State {
 
     fn switch(&mut self, name: Option<String>) {
         self.reset();
-        let previous = std::mem::take(&mut self.viewport);
+        self.read_error = None;
+        let previous = std::mem::take(&mut self.active.viewport);
         if let Some(tab) = self.tab_mut() {
             tab.parked = previous;
         }
-        self.current = name;
+        self.active.current = name;
         if let Some(tab) = self.tab_mut() {
-            self.viewport = std::mem::take(&mut tab.parked);
+            self.active.viewport = std::mem::take(&mut tab.parked);
         }
     }
 
     fn install(&mut self, board: Board) {
         let name = board.name().to_owned();
-        self.open.insert(
+        self.active.open.insert(
             name.clone(),
             Tab {
                 board,
@@ -125,44 +157,50 @@ impl State {
         self.switch(Some(name));
     }
 
-    fn load(&mut self, name: String) -> Result<(), String> {
-        if let Some(tab) = self.open.get_mut(&name) {
+    fn load(&mut self, name: String) {
+        if let Some(tab) = self.active.open.get_mut(&name) {
             let refresh = tab.board.refresh();
             if matches!(refresh, Ok(true)) {
                 tab.selection = None;
             }
             self.switch(Some(name));
-            refresh?;
+            self.read_error = refresh.err();
         } else if let Some((_, folder)) = &self.owner {
             match Board::open(folder, &name) {
                 Ok(board) => self.install(board),
                 Err(why) => {
                     self.switch(Some(name));
-                    return Err(why);
+                    self.read_error = Some(why);
                 }
             }
         }
-        Ok(())
     }
 
-    fn reload(&mut self) -> Result<(), String> {
+    fn reload(&mut self) {
         let Some((_, folder)) = &self.owner else {
-            return Ok(());
+            return;
         };
-        self.names = canvas::list(folder)?;
-        self.open
+        self.names = match canvas::list(folder) {
+            Ok(names) => names,
+            Err(why) => {
+                self.read_error = Some(why);
+                return;
+            }
+        };
+        self.active
+            .open
             .retain(|key, _| self.names.binary_search(key).is_ok());
         let next = self
+            .active
             .current
             .clone()
             .filter(|name| self.names.binary_search(name).is_ok())
             .or_else(|| self.names.first().cloned());
         if let Some(name) = next {
-            self.load(name)?;
+            self.load(name);
         } else {
             self.switch(None);
         }
-        Ok(())
     }
 
     fn submit(&mut self) -> Result<(), String> {
@@ -183,13 +221,14 @@ impl State {
             }
             Input::Arrow { board, from, to } => {
                 let tab = self
+                    .active
                     .open
                     .get_mut(board)
                     .ok_or("Open the canvas before adding this arrow.")?;
                 tab.board.connect(from, to, words)?;
                 tab.selection = Some(from.clone());
                 self.reset();
-                self.viewport.return_to(from);
+                self.active.viewport.return_to(from);
             }
         }
         Rc::make_mut(&mut self.pending).remove(&field);
@@ -242,7 +281,7 @@ fn finish_editing(root: &mut SplatRoot) {
 fn cancel(root: &mut SplatRoot) {
     let state = &mut root.pages.sessions.canvas;
     if let Some(id) = state.tab().and_then(|tab| tab.selection.clone()) {
-        state.viewport.return_to(&id);
+        state.active.viewport.return_to(&id);
     }
     state.reset();
 }
@@ -336,8 +375,10 @@ fn place(root: &mut SplatRoot, file: &str, note_id: Option<Uuid>, new: bool) {
             choose_card(root, &id);
             if new {
                 root.pages.sessions.canvas.mode = Mode::Editing(note::State::New);
+                viewport::reveal(root, &id);
+            } else {
+                root.pages.sessions.canvas.active.viewport.return_to(&id);
             }
-            viewport::reveal(root, &id);
         }
         Err(reason) if new => error(
             root,
@@ -376,13 +417,7 @@ pub(super) fn render(
 ) -> AnyElement {
     let state = &mut root.pages.sessions.canvas;
     let owner = root.app.campaigns.active_campaign().map(|c| (c.id, c.path));
-    if state.owner != owner {
-        *state = State {
-            owner,
-            ..Default::default()
-        };
-        state.error = state.reload().err();
-    }
+    state.visit(owner);
     let scope = kit::UndoScope::new("session-canvas");
     let mut panel = kit::v_flex()
         .size_full()

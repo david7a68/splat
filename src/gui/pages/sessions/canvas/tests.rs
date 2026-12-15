@@ -211,6 +211,38 @@ fn canvas_preparation() {
             && fs::read(&canvas).unwrap() == moved,
         "Place alone changes when Mara goes home"
     );
+
+    // Neither Undo belongs to the other campaign, even on a canvas with the same name.
+    let first = shell.campaign().id;
+    let second = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .find(|c| c.id != first)
+            .unwrap()
+            .clone()
+    });
+    let other = second.path.join(BOARD);
+    fs::create_dir_all(second.path.join("Canvases")).unwrap();
+    outside::write(&other, r#"{"nodes":[{}]}"#).unwrap();
+    shell.update_and_notify(|root| root.app.campaigns.choose(Some(second.id)));
+    new_session_on_page(&mut shell, "High water");
+    shell.choose_menu("Left panel view", "Canvas");
+    shell.click_through(&["New canvas", "Cancel"]);
+    assert!(
+        shell.has_text(|line| line.contains("Low water.canvas")),
+        "a failed read still names the file after cancelling another action"
+    );
+    outside::write(&other, "{}").unwrap();
+    shell.click("Reload canvases");
+    assert!(
+        shell.has_target("Add note") && !shell.has_text(|line| line.contains("Low water.canvas")),
+        "the repaired canvas replaces the read fault"
+    );
+    shell.update_and_notify(|root| root.app.campaigns.choose(Some(first)));
+    shell.click("Session");
+    shell.choose_menu("Left panel view", "Canvas");
+    shell.click("Card Mara Venn");
     shell.click("Undo move card");
     assert!(
         fs::read(&canvas).unwrap() == original && fs::read_to_string(&mara).unwrap() == home,
@@ -249,6 +281,12 @@ fn canvas_creation() {
     shell.click("Add note");
     shell.type_text("inner sea");
     shell.press("enter");
+    shell.press("enter");
+    assert!(
+        shell.has_target("Canvas note text"),
+        "Enter edits the card just added from search"
+    );
+    shell.press("escape");
     shell.click("Add note");
     shell.type_text("Missing cargo");
     shell.click("Create storyline");

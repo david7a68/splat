@@ -98,7 +98,7 @@ impl kit::PickerSource<SplatRoot> for List {
 
 fn switch(root: &mut SplatRoot, name: String) {
     let state = &mut root.pages.sessions.canvas;
-    state.error = state.load(name).err();
+    state.load(name);
 }
 
 fn tabs(
@@ -108,7 +108,7 @@ fn tabs(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let state = &root.pages.sessions.canvas;
-    let Some(current) = &state.current else {
+    let Some(current) = &state.active.current else {
         return div().into_any_element();
     };
     // Beyond a handful of open boards, switching is always by name.
@@ -387,8 +387,7 @@ pub(super) fn render(
     head = head.child(
         kit::IconButton::new("canvas-reload", icons::REFRESH, "Reload canvases").on_click(
             kit::clicked(cx, |root| {
-                let state = &mut root.pages.sessions.canvas;
-                state.error = state.reload().err();
+                root.pages.sessions.canvas.reload();
             }),
         ),
     );
@@ -407,7 +406,7 @@ fn undo(state: &mut State, ticket: crate::design::results::Ticket) -> Result<(),
         return Ok(());
     };
     if tab.board.undo(ticket)? {
-        state.reload()?;
+        state.reload();
     } else {
         tab.selection = tab
             .selection
@@ -424,7 +423,8 @@ pub(super) fn footer(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let mut lines = Vec::new();
-    if let Some(why) = &root.pages.sessions.canvas.error {
+    let state = &root.pages.sessions.canvas;
+    for why in [&state.read_error, &state.error].into_iter().flatten() {
         lines.push(
             kit::Message::new(kit::Tone::Error, why.clone())
                 .small()
