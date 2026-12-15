@@ -1890,9 +1890,7 @@ fn campaign_copy_registered() {
     shell.expect_no_target("Undo discard of Campaign details", "Undo changed campaigns");
 
     // Register again. Saving the copy's own details spends only the file Undo.
-    if !shell.has_target("Campaign name") {
-        shell.click("Add campaign");
-    }
+    add_from_switcher(&mut shell);
     shell.update_app(|app| app.campaigns.set_form_path(&path));
     shell.click("id:campaign-add");
     shell.type_in("Campaign name", NAME);
