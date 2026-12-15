@@ -1,10 +1,11 @@
 //! A small World reader for the selected card. It shares the window's drafts
 //! and uses World's checked picker and Undo, without opening a note on another page.
+use super::Subject;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::world::{self, reader};
 use crate::gui::theme::{Density, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::lookup::{ContentIndex, Item, NoteFile};
+use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
 use crate::world::model::{FINISH_FIELD_EDIT, NOT_FOUND_WORDS, PickAct, ValueShown, missing_text};
 use crate::world::{Nav, Reader, edit};
@@ -41,23 +42,6 @@ fn editing(root: &SplatRoot, id: Uuid, campaign: &Campaign) -> bool {
     root.app.world_page.reader.editing(id, campaign) || root.app.lookup.reader.editing(id, campaign)
 }
 
-#[derive(PartialEq)]
-struct Subject {
-    board: String,
-    card: String,
-    campaign: Uuid,
-    file: NoteFile,
-}
-
-fn subject(root: &SplatRoot, card: &str, campaign: &Campaign, item: &Item) -> Subject {
-    Subject {
-        board: root.pages.canvas.active.current.clone().unwrap_or_default(),
-        card: card.to_owned(),
-        campaign: campaign.id,
-        file: NoteFile::of(&item.entry),
-    }
-}
-
 /// Re-resolve the placement and the note on a press. A switch of canvas,
 /// campaign, selection or file must never redirect a pick or an Undo.
 fn act(
@@ -72,7 +56,7 @@ fn act(
         return kit::Answer::Took;
     };
     let item = &index.items[at];
-    if subject(root, &owner.card, &campaign, item) != *owner || !edit::editable(item, &index) {
+    if Subject::new(root, &owner.card, &campaign, item) != *owner || !edit::editable(item, &index) {
         return kit::Answer::Took;
     }
     if editing(root, item.entry.id, &campaign) {
@@ -106,7 +90,7 @@ pub(super) fn result(
     if !edit::editable(item, &index) {
         return Vec::new();
     }
-    let owner = subject(root, card, &campaign, item);
+    let owner = Subject::new(root, card, &campaign, item);
     let blocked = editing(root, item.entry.id, &campaign);
     let reader = active_reader(root, &campaign, item, &index);
     let lines = reader.place_feedback(item, &campaign, blocked);
@@ -172,7 +156,7 @@ pub(super) fn render(
             ValueShown::Words(words) | ValueShown::PlaceChoices(words) => (words, None),
         };
         let value = if change {
-            let owner = subject(root, card, &campaign, item);
+            let owner = Subject::new(root, card, &campaign, item);
             kit::Picker::new(
                 ElementId::Name(
                     format!("canvas-place-{}-{}-{card}-{id}", campaign.id, owner.board).into(),

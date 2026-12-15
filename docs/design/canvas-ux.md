@@ -25,11 +25,11 @@ Switching canvases returns to the last view of each one during this visit.
 
 ## Work with the notes
 
-1. **Add note** opens a focused search. Show the name and path of each
+1. **Add note** opens a focused search. Show the name, type and path of each
    match. Enter on a match puts that note in view. Offer **Create note**
-   and **Create storyline** using the same words. A new note opens ready
-   to type. Start under the first empty heading in a storyline. Creating
-   a note leaves the draft alone.
+   for a plain note and **Create by type** for built-in and custom types.
+   Use the search words as the title. Start under the first empty heading
+   in the template. Creating a note leaves the draft and Timeline alone.
 2. Drag the title to move a card. Press the body to edit its Markdown
    in place. Keep the note’s own autosave, history and conflict warnings.
    Use one active editor. Switching cards leaves the other draft safe.

@@ -22,37 +22,68 @@ fn bounds(card: &Card, limit: Pixels) -> Rect {
 
 pub(super) struct Layout {
     pub revision: Revision,
-    pub limit: Pixels,
+    pub view: View,
     pub extent: Size<Pixels>,
+    scale: f32,
     shift: Point<Pixels>,
     cell: Size<Pixels>,
     cards: HashMap<(i32, i32), Vec<usize>>,
     edges: HashMap<String, Vec<usize>>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum View {
+    Reading(Pixels),
+    Overview(Size<Pixels>),
+}
+
+impl View {
+    fn limit(self) -> Pixels {
+        match self {
+            Self::Reading(limit) => limit,
+            Self::Overview(_) => px(i32::MAX as f32),
+        }
+    }
+}
+
 impl Layout {
-    pub fn new(board: &Board, limit: Pixels) -> Self {
-        let mut left = px(0.);
-        let mut top = px(0.);
-        let mut right = px(0.);
-        let mut bottom = px(0.);
+    pub fn new(board: &Board, view: View) -> Self {
+        let limit = view.limit();
+        // Fit the cards themselves, even on imported boards far from (0, 0).
+        let mut spread = match view {
+            View::Overview(_) => board
+                .cards()
+                .first()
+                .map(|c| bounds(c, limit))
+                .unwrap_or_default(),
+            View::Reading(_) => Rect::default(),
+        };
         let mut cell = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
         for card in board.cards() {
             let rect = bounds(card, limit);
-            left = left.min(rect.left());
-            top = top.min(rect.top());
-            right = right.max(rect.right());
-            bottom = bottom.max(rect.bottom());
+            spread = spread.union(&rect);
             cell.width = cell.width.max(rect.size.width);
             cell.height = cell.height.max(rect.size.height);
         }
-        let shift = point(S - left, S - top);
+        // Scale positions and frames together. Keep type and targets usable
+        // on large boards, where the DM can still pan and use Cards.
+        let scale = match view {
+            View::Reading(_) => 1.,
+            View::Overview(room) => ((room.width - S * 2.) / spread.size.width)
+                .min((room.height - S * 2.) / spread.size.height)
+                .clamp(0.25, 0.60),
+        };
+        let shift = point(S, S) - spread.origin * scale;
         let mut layout = Self {
             revision: board.revision(),
-            limit,
-            extent: size(right + shift.x + S, bottom + shift.y + S),
+            view,
+            scale,
+            extent: size(
+                spread.size.width * scale + S * 2.,
+                spread.size.height * scale + S * 2.,
+            ),
             shift,
-            cell,
+            cell: size(cell.width * scale, cell.height * scale),
             cards: HashMap::new(),
             edges: HashMap::new(),
         };
@@ -77,7 +108,29 @@ impl Layout {
     }
 
     pub fn rect(&self, card: &Card) -> Rect {
-        bounds(card, self.limit) + self.shift
+        let rect = bounds(card, self.view.limit());
+        Rect::new(
+            rect.origin * self.scale + self.shift,
+            size(rect.size.width * self.scale, rect.size.height * self.scale),
+        )
+    }
+
+    pub fn position(&self, at: Point<Pixels>) -> (i32, i32) {
+        let world = at - self.shift;
+        (
+            (f32::from(world.x) / self.scale).round() as i32,
+            (f32::from(world.y) / self.scale).round() as i32,
+        )
+    }
+
+    pub fn placement(&self, (x, y): (i32, i32)) -> Rect {
+        Rect::new(
+            point(px(x as f32), px(y as f32)) + self.shift,
+            size(
+                px(CARD_WIDTH as f32).min(self.view.limit()),
+                px(CARD_HEIGHT as f32),
+            ),
+        )
     }
 
     /// Keep the file's stacking order, with the selected card on top. A card

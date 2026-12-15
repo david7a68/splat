@@ -1,15 +1,17 @@
 //! Find or create a World note for this canvas. The session is only ever a
 //! destination for Insert link, never the source of the card's text.
-use crate::design::memo::Revised;
+use crate::design::memo::{Revised, Revision};
 use crate::design::outcome::{Messages, PaneFrame};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::filters;
 use crate::gui::pages::sessions::note::visible_editor;
-use crate::gui::theme::{Density, LIST_MEASURE, S};
-use crate::gui::{SplatRoot, kit};
+use crate::gui::theme::{Density, LIST_MEASURE, S, Type, XS, colors};
+use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::{ContentIndex, filters::Query};
 use crate::world::{self, FooterAct, WorldType};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, IntoElement, ParentElement, Pixels, Styled, Window, div,
+    AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Styled, Window, div,
 };
 use std::rc::Rc;
 
@@ -97,25 +99,25 @@ pub(super) fn render(
                 return;
             }
             let entry = &source.items[pick[row]].entry;
-            let found = root.app.lookup.index().is_some_and(|now| {
-                now.campaign == source.campaign
-                    && root
-                        .app
-                        .campaigns
-                        .active_id()
-                        .and_then(|campaign| now.campaign_file(campaign, &entry.path))
-                        .is_some_and(|at| {
-                            let item = &now.items[at];
-                            item.entry.id == entry.id && world::is_world(item)
-                        })
-            });
-            if found {
-                super::place(
-                    root,
-                    &entry.path,
-                    (entry.kind == "world").then_some(entry.id),
-                    false,
-                );
+            if let Some((campaign, now)) = super::super::world::world(root)
+                && now.campaign == source.campaign
+                && let Some(at) = now.campaign_file(campaign.id, &entry.path)
+                && now.items[at].entry.id == entry.id
+                && world::is_world(&now.items[at])
+            {
+                let item = &now.items[at];
+                // Sync copies use temporary lookup IDs until the DM repairs them.
+                if now.duplicate_copies(item).is_some() {
+                    super::error(
+                        root,
+                        format!(
+                            "{} shares an ID with another file. Repair the copies in World first.",
+                            entry.path
+                        ),
+                    );
+                } else {
+                    super::place(root, super::Source::Existing(item));
+                }
             } else {
                 super::error(root, "The note changed. Choose it again.".into());
             }
@@ -146,24 +148,7 @@ pub(super) fn render(
             cx.notify();
         });
     });
-    let mut buttons = vec![cancel];
-    if creation_title(root).is_some() {
-        for (label, kind) in [
-            ("Create note", WorldType::NONE),
-            ("Create storyline", WorldType::STORYLINE),
-        ] {
-            buttons.push(
-                kit::Button::quiet(label, label)
-                    .density(Density::Read)
-                    .blocked(words.trim().is_empty().then_some("Type a title first."))
-                    .on_click(kit::clicked(cx, move |root| {
-                        if root.pages.canvas.actions.query.revision() == query {
-                            create(root, &kind);
-                        }
-                    })),
-            );
-        }
-    }
+    let actions = creation_actions(root, &index, cancel, window, cx);
     let content = kit::v_flex()
         .flex_1()
         .max_w(LIST_MEASURE)
@@ -177,8 +162,13 @@ pub(super) fn render(
             window,
             cx,
         ))
-        .child(kit::button::flush_line(buttons));
+        .child(actions);
     if matches.is_empty() {
+        if creation_title(root).is_some_and(|title| !title.is_empty()) {
+            return content
+                .child(kit::secondary_text("No matches. Create a note above."))
+                .into_any_element();
+        }
         return content
             .child(kit::secondary_text(filters::empty(
                 &words,
@@ -196,14 +186,46 @@ pub(super) fn render(
             let active = rows.active(root);
             range
                 .map(|row| {
-                    let entry = &index.items[matches[row]].entry;
-                    kit::two_line_row(
-                        ("canvas-found", row),
-                        entry.name.clone(),
-                        entry.path.clone(),
-                        active == Some(row),
-                    )
-                    .bind(&rows, row, cx.weak_entity())
+                    let item = &index.items[matches[row]];
+                    let entry = &item.entry;
+                    let placed = matches!(
+                        root.pages.canvas.mode,
+                        super::Mode::Search {
+                            placement: super::Placement::Add(_),
+                            ..
+                        }
+                    ) && super::board(root)
+                        .is_some_and(|board| board.placement(&entry.path, entry.id).is_some());
+                    let kind = super::note::type_name(item);
+                    let mut name = entry.name.clone();
+                    let mut detail = kit::h_flex().gap(XS).min_w_0();
+                    if let Some(kind) = kind {
+                        name.push_str(&format!(" · {kind}"));
+                        detail = detail.child(kit::secondary_text(format!("{kind} ·")).truncate());
+                    }
+                    name.push_str(&format!(" · {}", entry.path));
+                    if placed {
+                        name.push_str(" · On canvas");
+                    }
+                    let path =
+                        kit::text::path_line(Type::Small, colors().muted, entry.path.clone())
+                            .min_w_0()
+                            .id(("canvas-found-path", row))
+                            .with_tooltip(entry.path.clone());
+                    let selected = active == Some(row);
+                    let found = kit::Row::new(("canvas-found", row), name)
+                        .height(Density::Glance.row())
+                        .selected(selected)
+                        .child(kit::list::two_lines(
+                            kit::list::title(entry.name.clone(), selected, &[]),
+                            detail.child(path),
+                        ));
+                    let found = if placed {
+                        found.child(kit::secondary_text("On canvas").flex_none())
+                    } else {
+                        found
+                    };
+                    found.bind(&rows, row, cx.weak_entity())
                 })
                 .collect::<Vec<_>>()
         }),
@@ -214,40 +236,135 @@ pub(super) fn render(
         .into_any_element()
 }
 
+fn creation_actions(
+    root: &SplatRoot,
+    index: &ContentIndex,
+    cancel: kit::Button,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let Some(title) = creation_title(root) else {
+        return kit::button::flush_line([cancel]).into_any_element();
+    };
+    let query = root.pages.canvas.actions.query.revision();
+    let blocked = title.is_empty().then_some("Type a title first.");
+    let conflict = |kind: &WorldType| {
+        let path = world::new_entry_path(Some(index), title, kind);
+        world::entry_path_problem(index, &path)
+    };
+    let make = |kind| {
+        cx.listener(move |root, _, window, cx| {
+            if let Err(reason) = create(root, query, &kind, window, cx) {
+                super::error(root, reason);
+            }
+            cx.notify();
+        })
+    };
+    let plain = kit::Button::quiet("canvas-create-note", "Create note")
+        .density(Density::Read)
+        .blocked(
+            blocked
+                .map(str::to_owned)
+                .or_else(|| conflict(&WorldType::NONE)),
+        )
+        .on_click(make(WorldType::NONE));
+    const OTHER: &str = "canvas-custom-type";
+    let types = if kit::menu::is_open(&OTHER.into(), window, cx) {
+        let source = kit::picker::Indexed::new(|root: &SplatRoot| root.app.lookup.custom_types());
+        kit::Picker::new(OTHER, "Create by type", source, cx)
+            .chosen("Another type", None)
+            .search_name("Find or enter a type")
+            .width(gpui::px(136.))
+            .create("Use")
+            .on_pick(move |root, pick, window, cx| {
+                let kind = match pick {
+                    kit::Pick::Row(kind) => kind,
+                    kit::Pick::Create(words) => WorldType::from_words(&words),
+                    kit::Pick::Clear => return kit::Answer::Took,
+                };
+                match create(root, query, &kind, window, cx) {
+                    Ok(()) => kit::Answer::Took,
+                    Err(reason) => kit::Answer::Refused(reason.into()),
+                }
+            })
+            .into_any_element()
+    } else {
+        let mut types = kit::MenuButton::new(
+            "canvas-types",
+            kit::Button::quiet("canvas-create-type", "Create by type")
+                .density(Density::Read)
+                .icon_after(icons::DOWN)
+                .blocked(blocked),
+        );
+        for entry in world::BUILTINS {
+            types = types.item(
+                kit::MenuItem::new(world::type_label(&entry.kind()))
+                    .accessible_name(entry.command)
+                    .detail(entry.description)
+                    .blocked(conflict(&entry.kind()))
+                    .on_click(make(entry.kind())),
+            );
+        }
+        types
+            .item(
+                kit::MenuItem::new("Another type…")
+                    .rule_before()
+                    .detail("Find or enter a type")
+                    .on_click(|_, window, cx| kit::picker::open(OTHER, window, cx)),
+            )
+            .into_any_element()
+    };
+    kit::wrapping_row()
+        .gap(S)
+        .child(kit::button::flush_line([cancel, plain]))
+        .child(types)
+        .into_any_element()
+}
+
 /// A structured query is only a search. Even a partial operator must
 /// disappear from the field before creation can use its words as a title.
 fn creation_title(root: &SplatRoot) -> Option<&str> {
     let state = &root.pages.canvas;
-    let super::Mode::Search { replace: None } = state.mode else {
+    let super::Mode::Search {
+        placement: super::Placement::Add(_),
+        ..
+    } = state.mode
+    else {
         return None;
     };
     let title = state.actions.query.trim();
     (!Query::parse(title).filtered()).then_some(title)
 }
 
-fn create(root: &mut SplatRoot, kind: &WorldType) {
-    let (Some(campaign), Some(index)) = (
-        root.app.campaigns.active_campaign(),
-        root.app.lookup.index(),
-    ) else {
-        return;
+fn create(
+    root: &mut SplatRoot,
+    query: Revision,
+    kind: &WorldType,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Result<(), String> {
+    let Some((campaign, index)) = super::super::world::world(root) else {
+        return Ok(());
     };
     let Some(name) = creation_title(root) else {
-        return;
+        return Ok(());
     };
-    if index.campaign.as_ref() != Some(&campaign) {
-        return;
+    if index.campaign.as_ref() != Some(&campaign)
+        || root.pages.canvas.actions.query.revision() != query
+    {
+        return Ok(());
     }
-    match world::create_placed(&campaign, Some(&index), None, name, kind, "") {
-        Ok(made) => {
-            let path = made.relative.clone();
-            let id = root.app.world_page.creations.record(&campaign, made, None);
-            root.app.lookup.refresh();
-            root.app.lookup.files_changed = true;
-            super::place(root, &path, (!kind.is_none()).then_some(id), true);
-        }
-        Err(reason) => super::error(root, reason),
-    }
+    let made = world::create_placed(&campaign, Some(&index), None, name, kind, "")?;
+    let path = made.relative.clone();
+    let id = root.app.world_page.creations.record(&campaign, made, None);
+    root.app.lookup.refresh();
+    root.app.lookup.files_changed = true;
+    window.focus(&root.focus, cx);
+    super::place(
+        root,
+        super::Source::Created(&path, (!kind.is_none()).then_some(id)),
+    );
+    Ok(())
 }
 
 /// The same creation receipt as World and Lookup. Removing a placement

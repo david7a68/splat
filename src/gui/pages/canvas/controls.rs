@@ -1,98 +1,55 @@
 //! Canvas controls stay outside the scroll plane. The same card picker
 //! reveals a hidden card and chooses the far end of a new arrow.
-use super::{
-    Input, Mode, Purpose, State, actions, board, choose_card, properties, selected, title, viewport,
-};
+use super::{Input, Mode, Purpose, State, actions, board, go_to, properties, selected, title};
 use crate::design::memo::Revision;
 use crate::design::outcome::{Messages, PaneFrame};
 use crate::gui::theme::{Density, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
-use std::ops::Range;
+use splat_content::matching::choices::ChoiceList;
 use std::rc::Rc;
 
 pub(super) const TABS: &str = "campaign-canvas-tabs";
 
-#[derive(Clone, Copy)]
-enum List {
-    Canvases,
-    Cards,
+/// Search the board once per revision, then use the name index as the DM types.
+#[derive(Default)]
+pub(super) struct Cards {
+    source: Option<(Revision, Option<u64>)>,
+    choices: ChoiceList<String>,
+    rows: Vec<(String, String, String)>,
 }
 
-impl kit::PickerSource<SplatRoot> for List {
-    type Key = String;
-    type Matches = Vec<String>;
-    type Revision = (Option<Revision>, Option<u64>, Option<String>);
-
-    fn revision(&self, root: &SplatRoot) -> Self::Revision {
-        (
-            board(root).map(|b| b.revision()),
-            root.app.lookup.index().map(|i| i.generation()),
-            super::connect_mode(root)
-                .then(|| selected(root).map(str::to_owned))
-                .flatten(),
-        )
+fn index_cards(root: &mut SplatRoot) {
+    let Some(board) = board(root) else { return };
+    let source = (
+        board.revision(),
+        root.app.lookup.index().map(|i| i.generation()),
+    );
+    if root.pages.canvas.cards.source == Some(source) {
+        return;
     }
-
-    fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
-        match self {
-            Self::Canvases => root
-                .pages
-                .canvas
-                .names
-                .iter()
-                .filter(|name| name.to_lowercase().contains(words))
-                .cloned()
-                .collect(),
-            Self::Cards => board(root)
-                .into_iter()
-                .flat_map(|b| b.cards())
-                .filter(|c| !(super::connect_mode(root) && selected(root) == Some(c.id.as_str())))
-                .filter(|c| {
-                    title(root, &c.id).to_lowercase().contains(words)
-                        || c.file.to_lowercase().contains(words)
-                })
-                .map(|c| c.id.clone())
-                .collect(),
-        }
-    }
-
-    fn count(&self, found: &Self::Matches) -> usize {
-        found.len()
-    }
-
-    fn rows(
-        &self,
-        root: &SplatRoot,
-        found: &Self::Matches,
-        range: Range<usize>,
-    ) -> Vec<kit::PickerRow<String>> {
-        found[range]
-            .iter()
-            .map(|key| {
-                let (name, detail) = match self {
-                    Self::Canvases => (key.clone(), None),
-                    Self::Cards => (
-                        title(root, key),
-                        board(root).and_then(|b| b.card(key)).map(|c| {
-                            kit::picker::Detail::Words(
-                                format!("{} · {}, {}", c.file, c.x, c.y).into(),
-                            )
-                        }),
-                    ),
-                };
-                kit::PickerRow {
-                    key: key.clone(),
-                    words: name.into(),
-                    detail,
-                }
-            })
-            .collect()
-    }
-
-    fn position(&self, _: &SplatRoot, found: &Self::Matches, key: &String) -> Option<usize> {
-        found.iter().position(|k| k == key)
-    }
+    let mut rows = Vec::with_capacity(board.cards().len());
+    let choices = ChoiceList::new(board.cards().iter().map(|card| {
+        let name = title(root, &card.id);
+        let kind = super::note::card_type(root, &card.id);
+        let words = format!(
+            "{name}\n{}\n{}",
+            card.file,
+            kind.as_deref().unwrap_or_default()
+        );
+        let position = format!("{} · {}, {}", card.file, card.x, card.y);
+        let detail = match kind {
+            Some(kind) => format!("{kind} · {position}"),
+            None => position,
+        };
+        rows.push((card.id.clone(), name, detail));
+        (card.id.clone(), words, None)
+    }));
+    root.pages.canvas.cards = Cards {
+        source: Some(source),
+        choices,
+        rows,
+    };
 }
 
 fn switch(root: &mut SplatRoot, name: String) {
@@ -125,7 +82,11 @@ fn tabs(
         }
         tabs.in_menu(window, cx);
     }
-    kit::Picker::new("canvas-switch", "Choose canvas", List::Canvases, cx)
+    let choices = kit::picker::Indexed::new(|root: &SplatRoot| {
+        let names = &root.pages.canvas.name_choices;
+        Some((names.revision(), &**names))
+    });
+    kit::Picker::new("canvas-switch", "Choose canvas", choices, cx)
         .chosen(current.clone(), Some(current.clone()))
         .one_line()
         .width(width)
@@ -296,15 +257,31 @@ fn remove(root: &mut SplatRoot, id: &str) {
 fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let picking = super::connect_mode(root);
     let label = if picking { "Choose target" } else { "Cards" };
-    let picker = kit::Picker::new("canvas-cards", label, List::Cards, cx)
+    let mut choices = kit::picker::Indexed::new(|root: &SplatRoot| {
+        let cards = &root.pages.canvas.cards;
+        Some((cards.source?, &cards.choices))
+    })
+    .row_at(|root, at| {
+        let (key, words, detail) = &root.pages.canvas.cards.rows[at];
+        kit::PickerRow {
+            key: key.clone(),
+            words: words.clone().into(),
+            detail: Some(kit::picker::Detail::Words(detail.clone().into())),
+        }
+    });
+    if picking && let Some(id) = selected(root) {
+        choices = choices.excluding(id.to_owned());
+    }
+    let picker = kit::Picker::new("canvas-cards", label, choices, cx)
         .one_line()
+        .search_name("Find by name, type or file")
+        .choices_width(crate::gui::theme::FORM_WIDTH)
         .chosen(label, None)
         .density(Density::Read)
         .width(if picking { px(128.) } else { px(84.) })
         .on_pick(|root, pick, _, cx| {
             if let kit::Pick::Row(id) = pick {
-                choose_card(root, &id);
-                viewport::reveal(root, &id);
+                go_to(root, &id);
                 cx.notify();
             }
             kit::Answer::Took
@@ -329,12 +306,45 @@ fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -
         kit::Button::quiet("canvas-add", "Add note")
             .icon(icons::ADD)
             .compact()
-            .on_click(kit::clicked(cx, |root| super::search(root, None))),
+            .hint("Double-click empty space to choose where the card goes.")
+            .on_click(kit::clicked(cx, |root| {
+                super::search(root, super::Placement::Add(None))
+            })),
     );
     if let Some(board) = board(root)
         && !board.cards().is_empty()
     {
         row = row.child(picker);
+        let overview = matches!(root.pages.canvas.mode, Mode::Overview(_));
+        let toggle = kit::clicked(cx, |root: &mut SplatRoot| {
+            if matches!(root.pages.canvas.mode, Mode::Overview(_)) {
+                super::cancel(root);
+            } else {
+                root.pages.canvas.reset();
+                root.pages.canvas.mode = Mode::Overview(Box::default());
+            }
+        });
+        let hint = "See the layout. Choose a card to read it.";
+        row = if width < px(320.) {
+            row.child(
+                kit::IconButton::new("canvas-overview", icons::SCREEN, "Overview")
+                    .toggled(overview)
+                    .hint(hint)
+                    .on_click(toggle),
+            )
+        } else {
+            row.child(
+                kit::Button::quiet("canvas-overview", "Overview")
+                    .compact()
+                    .icon(icons::SCREEN)
+                    .selected(overview)
+                    .hint(hint)
+                    .on_click(toggle),
+            )
+        };
+        if overview {
+            return row.into_any_element();
+        }
         if let Some(id) = selected(root) {
             let id = id.to_owned();
             row = row.child(
@@ -353,7 +363,7 @@ fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -
             let name = "Remove from canvas";
             let hint = format!("Remove {} and its arrows. Keep the note.", title(root, &id));
             let click = kit::clicked(cx, move |root| remove(root, &id));
-            if width < px(480.) {
+            if width < px(600.) {
                 row = row.child(
                     kit::IconButton::new("canvas-remove", icons::REMOVE, name)
                         .hint(hint)
@@ -416,6 +426,9 @@ pub(super) fn render(
     );
     let mut controls = kit::v_flex().gap(XS).flex_none().child(head);
     if board(root).is_some() && !matches!(root.pages.canvas.mode, Mode::Search { .. }) {
+        if kit::menu::is_open(&"canvas-cards".into(), window, cx) {
+            index_cards(root);
+        }
         controls = controls.child(card_controls(root, width, cx));
     }
     if matches!(root.pages.canvas.mode, Mode::Browse) {

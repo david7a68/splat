@@ -76,13 +76,30 @@ to remove a filter. Clear all filters before using the search to create a note.
 ## Arrange notes on a canvas
 
 Open **World** and select **Canvases**. You can start before the first
-session. Select **New canvas**, type a name and press Enter. Use **Add note**
-to find an existing note or to create a note or storyline. You can also
-open **⋯** on a World note or its row and choose **Add to canvas**.
-If that note already has a card, Splat shows you the card.
+session. Select **New canvas**, type a name and press Enter. Choose **Add note**
+and type a name. Pick an existing note, choose **Create note** for a plain
+note, or open **Create by type** and choose **NPC**, **Location**,
+**Organization**, **Event** or **Storyline**. Choose **Another type…**
+to find a campaign type or enter one of your own. The new card opens for writing
+with the [starter headings or template for that type](#create-a-world-note).
+A World event leaves the play Timeline unchanged.
 
-Drag a card by its title. Select its text to edit the note. Choose
-**Draw arrow** to connect two cards without changing either note’s fields.
+You can also open **⋯** on a World note or its row and choose **Add to canvas**.
+Double-click empty space to put the top left corner of a new card there.
+When the board fits beside search, an outline shows where the card will go.
+Matches marked **On canvas** take you to the existing card. Search stays
+beside the board when there is room for both.
+
+Drag empty space to pan. Select **Overview** to see how the cards connect.
+Choose a card to return to reading size, or use **Cards** to find it by
+name, type or file. Drag a title to move a card. With the title focused, use the arrow
+keys to move it, or Shift and an arrow key to move it five steps.
+
+Select the card’s text or press Enter on its title to edit. For the full
+note and its connections, use **Open in World** on the card. Press Alt+Left
+to return. **Draw arrow** connects two cards without changing either
+note’s fields. Select the arrow label to go to the other card.
+
 To plan the session, open [**Canvas** beside the session draft](sessions-and-timeline.md#plan-a-session).
 You can continue on the same canvas and insert links from its cards.
 

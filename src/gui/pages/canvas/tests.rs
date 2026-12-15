@@ -130,8 +130,11 @@ fn canvas_layout() {
         },
         |shell| {
             shell.expect_unclipped("Insert link to Mara Venn");
+            shell.expect_unclipped("Open Mara Venn in World");
             shell.expect_unclipped("Note text");
-            kit::probe::whole_targets("Card ", shell.expect_unclipped("Canvas area"))
+            let count = kit::probe::whole_targets("Card ", shell.expect_unclipped("Canvas area"));
+            controls(shell, "session", 9);
+            count
         },
     );
     assert!(
@@ -142,6 +145,50 @@ fn canvas_layout() {
         views.tall > views.desktop && views.narrow > views.minimum,
         "more height reveals additional card titles: {views:?}"
     );
+}
+
+fn controls(shell: &mut Shell, host: &str, cards: usize) {
+    let size = shell.size();
+    let capture = |shell: &mut Shell, view: &str| {
+        shell.capture(&format!(
+            "{host}-canvas__{view}__{}x{}",
+            f32::from(size.width),
+            f32::from(size.height)
+        ));
+    };
+    shell.click("Overview");
+    let count = kit::probe::whole_targets("Show card ", shell.expect_unclipped("Canvas area"));
+    capture(shell, "overview");
+    assert_eq!(count, cards, "every card fits in Overview at {size:?}");
+    shell.click("Show card Mara Venn");
+    shell.expect_unclipped("Card Mara Venn");
+    shell.click("Cards");
+    shell.insert_text("faction");
+    let field = shell.expect_unclipped("Find by name, type or file");
+    let area = shell.expect_unclipped("Canvas area");
+    assert!(
+        field.right() < area.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+        "the card picker clears the canvas scroll bar at {size:?}"
+    );
+    capture(shell, "cards");
+    shell.press("escape escape");
+    shell.click("Add note");
+    shell.insert_text("The winter market");
+    shell.expect_unclipped("Create note");
+    shell.expect_unclipped("Create by type");
+    shell.click("Create by type");
+    for kind in crate::world::BUILTINS {
+        shell.expect_unclipped(kind.command);
+    }
+    shell.expect_unclipped("Another type…");
+    assert!(shell.shows_text("World history"));
+    capture(shell, "types");
+    shell.click("Another type…");
+    shell.expect_unclipped("Find or enter a type");
+    capture(shell, "custom");
+    shell.press("escape");
+    shell.expect_unclipped("Find a World note");
+    shell.click("Cancel");
 }
 
 #[test]
@@ -188,6 +235,14 @@ fn canvas_preparation() {
             && shell.has_text(|line| line.contains("Select words on one line")),
         "a multiline selection cannot be replaced by a link"
     );
+    shell.click("Open Mara Venn in World");
+    assert_eq!(
+        shell.read(super::super::world::reading),
+        Some(stable_id(MARA))
+    );
+    shell.press("alt-left");
+    shell.expect_unclipped("Insert link to Mara Venn");
+    assert_eq!(note_words(&mut shell), DRAFT);
 
     // Layout and Place have different owners, even when the arrow ends at the new place.
     shell.click("Card Mara Venn");
@@ -255,6 +310,25 @@ fn canvas_preparation() {
         "Place Undo keeps the new prose"
     );
 
+    // A sync copy is searchable under a temporary ID. Never save that ID on the board.
+    let copy = shell.campaign().path.join("Notes/Copy.md");
+    outside::write(&copy, &edited).unwrap();
+    shell.reload_index(None);
+    shell.click("Add note");
+    shell.insert_text("Mara Venn");
+    shell.click("Mara Venn · NPC · Notes/Mara Venn.md");
+    assert!(
+        shell.has_text(|line| line.contains("shares an ID"))
+            && fs::read(&canvas).unwrap() == original,
+        "choosing a sync copy names the conflict without adding a broken card"
+    );
+    shell.click("Cancel");
+    outside::write(
+        &copy,
+        edited.replace(&stable_id(MARA).to_string(), &stable_id("copy").to_string()),
+    )
+    .unwrap();
+
     // A sync reused Mara’s path for another entry with the same name.
     let replacement = stable_id("another Mara");
     outside::write(
@@ -264,7 +338,9 @@ fn canvas_preparation() {
     .unwrap();
     shell.reload_index(Some(replacement));
     assert!(
-        shell.has_target("Reconnect") && !shell.has_target("Insert link to Mara Venn"),
+        shell.has_target("Reconnect")
+            && !shell.has_target("Insert link to Mara Venn")
+            && !shell.has_target("Open Mara Venn in World"),
         "a reused path needs reconnection"
     );
 }
@@ -289,7 +365,7 @@ fn canvas_creation() {
     shell.press("escape");
     shell.click("Add note");
     shell.type_text("Missing cargo");
-    shell.click("Create storyline");
+    shell.choose_menu("Create by type", "Create storyline");
     shell.insert_text("A barge missed the tide.");
     shell.press("ctrl-s");
     shell.click_through(&["Draw arrow", "Card Setting"]);
@@ -313,6 +389,135 @@ fn canvas_creation() {
             }),
         "the new storyline keeps its prose and points to the note found by its body"
     );
+
+    let timeline = shell.read_app(|app| app.timeline.events().len());
+    shell.click("Add note");
+    shell.type_text("The great flood");
+    shell.click("Create by type");
+    shell.press("e enter");
+    shell.capture("session-canvas__new-event__1200x800");
+    shell.expect_unclipped("Canvas note text");
+    shell.insert_text("The river changed course.");
+    shell.press("ctrl-s");
+    let saved = crate::canvas::Board::open(&dir, "Low water").unwrap();
+    let event = saved.cards().last().unwrap();
+    let text = fs::read_to_string(dir.join(&event.file)).unwrap();
+    assert!(
+        event.note_id.is_some()
+            && text.contains("splat_type: event")
+            && text.contains("## What happened\n\nThe river changed course.\n\n## Causes")
+            && shell.shows_text("Event")
+            && note_words(&mut shell) == draft
+            && shell.read_app(|app| app.timeline.events().len()) == timeline,
+        "the card edits a World event and leaves the draft and play Timeline alone"
+    );
+    shell.click("Open The great flood in World");
+    assert_eq!(shell.read(super::super::world::reading), event.note_id);
+    shell.press("alt-left");
+    for (name, kind, first) in [
+        ("Luna", crate::world::WorldDefinition::NPC, "Appearance"),
+        (
+            "Ferrymen",
+            crate::world::WorldDefinition::ORGANIZATION,
+            "Purpose",
+        ),
+    ] {
+        shell.click("Add note");
+        shell.insert_text(name);
+        shell.choose_menu("Create by type", kind.command);
+        shell.insert_text("Wears red.");
+        shell.press("ctrl-s");
+        let board = crate::canvas::Board::open(&dir, "Low water").unwrap();
+        let card = board.cards().last().unwrap();
+        let text = fs::read_to_string(dir.join(&card.file)).unwrap();
+        assert!(
+            text.contains(&format!("splat_type: {}", kind.key))
+                && text.contains(&format!("## {first}\n\nWears red.")),
+            "{name} starts in its World template"
+        );
+    }
+    // The index can finish loading a new card after the DM returns to the draft.
+    shell.update(|root, window, cx| {
+        root.pages.canvas.mode = super::Mode::Editing(super::note::State::New);
+        super::super::sessions::note::visible_editor(root)
+            .unwrap()
+            .focus(window, cx);
+        cx.notify();
+    });
+    shell.insert_text("Ask about the river.");
+    assert!(note_words(&mut shell).contains("Ask about the river."));
+}
+
+#[test]
+fn world_canvas_navigation() {
+    let mut shell = Shell::new("world-canvas-navigation", Seed::Campaign);
+    low_water(&mut shell);
+    let dir = shell.campaign().path;
+    let mut board = crate::canvas::Board::open(&dir, "Low water").unwrap();
+    board.connect("reach", "mara", "Who lives here?").unwrap();
+    let original = fs::read(dir.join(BOARD)).unwrap();
+    shell.click_through(&["World", "Canvases"]);
+    for step in 0..20 {
+        let (link, id) = if step % 2 == 0 {
+            ("Goes home? · Fallow Reach", "reach")
+        } else {
+            ("Who lives here? · Mara Venn", "mara")
+        };
+        let at = shell.expect_unclipped(link).center();
+        shell.click_at(at);
+        assert!(shell.read(|root| super::selected(root) == Some(id)));
+        if step == 0 || step == 19 {
+            shell.capture(&format!("world-canvas__follow-{step}"));
+        }
+    }
+    shell.press("enter");
+    shell.expect_unclipped("Canvas note text");
+    shell.press("escape");
+    shell.click("Card Fallow Reach");
+    shell.click("Remove arrow to Fallow Reach");
+    assert!(shell.read(|root| super::selected(root) == Some("mara")));
+    shell.click("Undo remove arrow");
+    shell.click("Cards");
+    shell.insert_text("faction");
+    shell.press("enter");
+    shell.expect_unclipped("Card Iron Factors");
+    assert!(shell.read(|root| super::selected(root) == Some("guild")));
+    shell.click("Cards");
+    shell.insert_text("Bridge toll");
+    shell.press("enter");
+    let toll = shell.expect_unclipped("Card Bridge toll");
+    shell.press("enter");
+    assert!(
+        shell.has_target("Canvas note text"),
+        "picking a card leaves its title ready to edit"
+    );
+    shell.press("escape");
+    shell.click("Add note");
+    shell.expect_unclipped("Card Bridge toll");
+    shell.click("Cancel");
+    assert_eq!(shell.expect_unclipped("Card Bridge toll"), toll);
+    shell.press("enter");
+    assert!(
+        shell.has_target("Canvas note text"),
+        "Cancel restores the title keyboard"
+    );
+    // A press in the temporary view must also land in the reading view.
+    shell.press("escape");
+    shell.click("Add note");
+    let at = shell.expect_unclipped("Canvas area").center();
+    shell.scroll(
+        at,
+        gpui::ScrollDelta::Pixels(gpui::point(gpui::px(1800.), gpui::px(0.))),
+        gpui::Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+    );
+    let edit = shell.expect_unclipped("Edit Mara Venn").center();
+    shell.click_at(edit);
+    shell.expect_unclipped("Canvas note text");
+    shell.expect_unclipped("Card Mara Venn");
+    assert_eq!(fs::read(dir.join(BOARD)).unwrap(), original);
 }
 
 #[test]
@@ -334,6 +539,7 @@ fn world_canvas_layout() {
         |shell| {
             shell.expect_unclipped("Add note");
             let titles = kit::probe::whole_targets("Card ", shell.expect_unclipped("Canvas area"));
+            controls(shell, "world", 11);
             shell.click("Add note");
             shell.insert_text("type:npc ");
             let size = shell.size();
@@ -343,16 +549,27 @@ fn world_canvas_layout() {
                 f32::from(size.height)
             ));
             shell.expect_unclipped("Find a World note");
-            titles
+            let beside = kit::probe::whole_targets("Card ", shell.expect_unclipped("Canvas area"));
+            shell.expect_unclipped("Card Mara Venn");
+            assert!(shell.shows_text("On canvas"));
+            (titles, beside)
         },
     );
     assert!(
-        views.desktop > views.narrow && views.full_4k > views.tall,
+        views.desktop.0 > views.narrow.0 && views.full_4k.0 > views.tall.0,
         "a wider World canvas reveals more card titles: {views:?}"
     );
     assert!(
-        views.narrow > views.minimum && views.tall > views.desktop,
+        views.narrow.0 > views.minimum.0 && views.tall.0 > views.desktop.0,
         "a taller World canvas reveals more card titles: {views:?}"
+    );
+    assert!(
+        views.minimum.1 < views.narrow.1
+            && views.narrow.1 < views.compact.1
+            && views.compact.1 < views.desktop.1
+            && views.desktop.1 < views.tall.1
+            && views.tall.1 < views.full_4k.1,
+        "a larger canvas keeps more titles beside the same search: {views:?}"
     );
 }
 
@@ -399,6 +616,15 @@ fn world_canvas_before_a_session() {
                 .contains("The lantern is dark."),
         "the board Undo survives both page changes and keeps the note created before prep"
     );
+    shell.click("Open Lighthouse in World");
+    assert!(shell.has_target("More actions for Lighthouse"));
+    shell.press("alt-left");
+    shell.expect_unclipped("Card Lighthouse");
+    shell.press("enter");
+    assert!(
+        shell.has_target("Canvas note text"),
+        "Back restores the card keyboard"
+    );
 }
 
 #[test]
@@ -432,20 +658,35 @@ fn world_canvas_add_note() {
     shell.click_through(&["Canvases", "Add note"]);
     shell.insert_text("type:npc ");
     let search_only = |shell: &mut Shell| {
-        !shell.has_target("Create note") && !shell.has_target("Create storyline")
+        !shell.has_target("Create note")
+            && !shell.has_target("Create storyline")
+            && !shell.has_target("Create by type")
     };
-    let two_npcs = shell.has_target("Nell · Notes/Nell.md") && search_only(&mut shell);
+    let two_npcs = shell.has_target("Nell · NPC · Notes/Nell.md") && search_only(&mut shell);
     shell.insert_text("in:\"Old quay\" mentions:Nell vote");
     assert!(
         two_npcs
-            && shell.has_target("Mara Venn · Notes/Mara Venn.md")
-            && !shell.has_target("Nell · Notes/Nell.md")
+            && shell.has_target("Mara Venn · NPC · Notes/Mara Venn.md · On canvas")
+            && !shell.has_target("Nell · NPC · Notes/Nell.md")
             && search_only(&mut shell),
         "filters narrow the canvas matches and never become titles, even with free text"
     );
 
     // A note can leave the filter while its card and Lookup are both open.
     shell.click("Cancel");
+    let ferry = dir.join("Canvases/The ferry.canvas");
+    let before = fs::read(&ferry).unwrap();
+    shell.click("Add note");
+    shell.insert_text("Mara Venn");
+    shell.click("Create by type");
+    assert!(shell.has_text(|line| line.contains("Mara Venn.md already exists")));
+    shell.press("escape");
+    shell.click("Find a World note");
+    shell.press("enter");
+    assert!(
+        fs::read(&ferry).unwrap() == before && shell.has_target("Undo add card"),
+        "finding a placed note keeps its only card and Undo"
+    );
     shell.press("ctrl-k");
     shell.insert_text(r#"in:"Old quay" type:npc"#);
     let found = shell.lookup_entry_name().as_deref() == Some("Mara Venn")
@@ -464,4 +705,133 @@ fn world_canvas_add_note() {
             && shell.shows_text("Outside these results"),
         "Lookup keeps the reader and explains when its only match moves away"
     );
+}
+
+#[test]
+fn world_canvas_panning() {
+    let mut shell = Shell::new("world-canvas-pan", Seed::Campaign);
+    low_water(&mut shell);
+    shell.click_through(&["World", "Canvases"]);
+    shell.click("Card Mara Venn");
+    let area = shell.expect_unclipped("Canvas area");
+    let first = shell.expect_unclipped("Card Mara Venn");
+    let start = gpui::point(area.left() + gpui::px(302.), first.center().y);
+    let delta = gpui::point(gpui::px(127.), gpui::px(81.));
+    let path = shell.campaign().path.join(BOARD);
+    let original = fs::read(&path).unwrap();
+    let before = shell.expect_unclipped("Card Old quay");
+    shell.drag(start, start - delta);
+    assert_eq!(
+        shell.expect_unclipped("Card Old quay").origin,
+        before.origin - delta
+    );
+    shell.click_through(&["Overview", "Overview"]);
+    assert_eq!(
+        shell.expect_unclipped("Card Old quay").origin,
+        before.origin - delta,
+        "closing the overview keeps the reading position after a pan"
+    );
+    assert_eq!(fs::read(path).unwrap(), original);
+    shell.click("Card Old quay");
+    shell.press("shift-right");
+    assert_eq!(
+        shell.expect_unclipped("Card Old quay").left(),
+        before.left() - delta.x + gpui::px(80.)
+    );
+}
+
+#[test]
+fn world_canvas_place_here() {
+    use crate::gui::theme::{FOCUS_WIDTH, S, XS};
+    use gpui::{point, px};
+    let mut shell = Shell::new("world-canvas-place", Seed::World);
+    low_water(&mut shell);
+    let dir = shell.campaign().path;
+    let mut board = crate::canvas::Board::open(&dir, "Low water").unwrap();
+    board.move_card("witness", -64, -100).unwrap();
+    let original = fs::read(dir.join(BOARD)).unwrap();
+    shell.click_through(&["World", "Canvases"]);
+    let origin = shell.expect_unclipped("Card Mara Venn").origin;
+    let gap = origin + point(px(286.), px(0.));
+    shell.drag(gap, gap - point(px(127.), px(81.)));
+    // Revealing an added card can pan the board. Locate the same empty
+    // point from the current position of its neighbour each time.
+    let beside_quay = |shell: &mut Shell| {
+        let marker = shell.expect_unclipped("Card Old quay").origin;
+        marker - point(S + FOCUS_WIDTH, XS + FOCUS_WIDTH) + point(px(624.), px(0.))
+    };
+    let at = beside_quay(&mut shell);
+    shell.click_at_count(at, 2);
+    shell.click("Cancel");
+    shell.click_at_count(at, 2);
+    shell.expect_unclipped("Find a World note");
+    shell.capture("world-canvas__placement__1200x800");
+    shell.expect_unclipped("New card position");
+    shell.insert_text("Setting");
+    shell.press("enter");
+    let saved = crate::canvas::Board::open(&dir, "Low water").unwrap();
+    let card = saved.cards().last().unwrap();
+    assert_eq!((&*card.file, card.x, card.y), ("Setting.md", 936, 312));
+    shell.click("Undo add card");
+    assert_eq!(fs::read(dir.join(BOARD)).unwrap(), original);
+    shell.click("Add note");
+    shell.insert_text("Setting");
+    shell.press("enter");
+    let saved = crate::canvas::Board::open(&dir, "Low water").unwrap();
+    let card = saved.cards().last().unwrap();
+    assert_ne!(
+        (card.x, card.y),
+        (936, 312),
+        "the next search places cards automatically"
+    );
+    shell.click("Undo add card");
+    let at = beside_quay(&mut shell);
+    shell.click_at_count(at, 2);
+    shell.insert_text("The sandbar");
+    shell.choose_menu("Create by type", "Location");
+    shell.capture("world-canvas__new-location__1200x800");
+    shell.expect_unclipped("Canvas note text");
+    shell.insert_text("Visible at low tide.");
+    shell.press("ctrl-s");
+    let saved = crate::canvas::Board::open(&dir, "Low water").unwrap();
+    let card = saved.cards().last().unwrap();
+    let text = fs::read_to_string(dir.join(&card.file)).unwrap();
+    assert_eq!((card.x, card.y), (936, 312));
+    assert!(
+        card.note_id.is_some()
+            && text.contains("splat_type: location")
+            && text.contains("## Description\n\nVisible at low tide.\n\n## First impressions"),
+        "a new location keeps the double-click position and World starter headings"
+    );
+    shell.click("Undo add card");
+    assert_eq!(fs::read(dir.join(BOARD)).unwrap(), original);
+    assert_eq!(fs::read_to_string(dir.join(&card.file)).unwrap(), text);
+    for name in ["Red boats", "Blue boats"] {
+        shell.click("Add note");
+        shell.insert_text(name);
+        shell.choose_menu("Create by type", "Another type…");
+        shell.insert_text(if name == "Red boats" {
+            "River Fleet"
+        } else {
+            "fleet"
+        });
+        shell.press("enter");
+        let saved = crate::canvas::Board::open(&dir, "Low water").unwrap();
+        let file = &saved.cards().last().unwrap().file;
+        let text = fs::read_to_string(dir.join(file)).unwrap();
+        assert!(
+            text.contains("splat_type: river fleet"),
+            "{name} uses the campaign type"
+        );
+    }
+}
+
+#[test]
+fn world_canvas_overview_jump() {
+    let mut shell = Shell::new("world-canvas-jump", Seed::Campaign);
+    low_water(&mut shell);
+    shell.click_through(&["World", "Canvases", "Overview", "Show card Bridge toll"]);
+    shell.expect_unclipped("Card Bridge toll");
+    shell.press("enter");
+    assert!(shell.has_target("Canvas note text"));
 }

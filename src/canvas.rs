@@ -97,6 +97,7 @@ struct Layout {
     document: Document,
     cards: Vec<Card>,
     positions: HashMap<String, usize>,
+    placements: HashMap<String, HashMap<Option<Uuid>, usize>>,
     edges: Vec<Edge>,
 }
 
@@ -110,6 +111,7 @@ impl Layout {
     fn of(document: Document) -> Result<Self, String> {
         let mut cards = Vec::new();
         let mut positions = HashMap::new();
+        let mut placements = HashMap::<_, HashMap<_, _>>::new();
         let mut edges = Vec::new();
         for items in [&document.nodes, &document.edges] {
             let mut ids = HashSet::new();
@@ -134,6 +136,11 @@ impl Layout {
                     ));
                 }
                 positions.insert(card.id.clone(), cards.len());
+                placements
+                    .entry(card.file.clone())
+                    .or_default()
+                    .entry(card.note_id)
+                    .or_insert(cards.len());
                 cards.push(card);
             }
         }
@@ -148,6 +155,7 @@ impl Layout {
             document,
             cards,
             positions,
+            placements,
             edges,
         })
     }
@@ -255,6 +263,18 @@ impl Board {
 
     pub fn edges(&self) -> &[Edge] {
         &self.layout.edges
+    }
+
+    /// A file card with no ID follows its path. A typed card also has to
+    /// match the note at that path. Leave existing duplicates in file order.
+    pub fn placement(&self, file: &str, note: Uuid) -> Option<&Card> {
+        let positions = self.layout.placements.get(file)?;
+        let at = positions
+            .get(&Some(note))
+            .into_iter()
+            .chain(positions.get(&None))
+            .min()?;
+        self.cards().get(*at)
     }
 
     pub fn warning(&self) -> Option<&str> {
