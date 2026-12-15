@@ -22,8 +22,7 @@ pub(super) fn on_session_press() -> footer::OnPress {
     })
 }
 
-/// Every view uses the same splitter and the same saved width. The list’s
-/// existing key also keeps widths chosen before the other views were resizable.
+/// The ordinary notebook views share a saved width. A spatial canvas has its own.
 pub(super) fn left_column(width: Pixels, limit: Pixels) -> kit::EdgeColumn {
     // Keep the picker’s full minimum beside both arrows. The other views
     // share that minimum so switching them never shifts the draft.
@@ -70,10 +69,20 @@ pub(super) fn render(
     let shown = open;
     let expanded = root.app.sessions.agenda_open();
     let paired = shown && panel == Panel::Editor;
+    let canvas = shown && panel == Panel::Canvas;
     // At a narrow width, two full-width views are easier to read than two
     // columns in which even a short sentence wraps four times.
     let stacked = paired && width < theme::PANEL_MIN_WIDTH * 2. + S + L;
-    let left = if paired && !stacked {
+    let left = if canvas {
+        let least = super::LIST_MIN + Density::Read.control() * 2. + XS;
+        kit::EdgeColumn::new(
+            kit::edge::CANVAS,
+            kit::edge::Side::Left,
+            ((width - L) * (2. / 3.)).max(least),
+            least..=width,
+        )
+        .page_keeps((width - least).min(theme::PANEL_MIN_WIDTH + L))
+    } else if paired && !stacked {
         let least = theme::PANEL_MIN_WIDTH + S;
         kit::EdgeColumn::new(
             kit::edge::SESSIONS,
@@ -99,7 +108,7 @@ pub(super) fn render(
         .then(|| super::note::versions(root, true))
         .flatten();
     let comparing = versions.is_some();
-    let beside = expanded && !paired && !comparing && spare >= READER_MEASURE;
+    let beside = expanded && !paired && !canvas && !comparing && spare >= READER_MEASURE;
     let start = offset + if beside { spare + L } else { px(0.) };
     let edge = width - start - if comparing { spare + L } else { px(0.) };
     let last = with_plan(root, |sessions, _, book, plan| {
@@ -164,6 +173,7 @@ pub(super) fn render(
             Panel::Compare => comparison::render(root, cx),
             Panel::Editor => super::note::render(root, NoteView::Left, false, window, cx),
             Panel::Outline => super::planner::outline(root, cx),
+            Panel::Canvas => super::canvas::render(root, content_width, window, cx),
             Panel::Recordings => super::recordings::render(root, content_width, window, cx),
             Panel::List => super::list::render(root, content_width, cx),
         };

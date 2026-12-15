@@ -1,0 +1,202 @@
+//! Cards borrow World's draft and its typing history. A preview reads the held
+//! words without opening a draft or keeping an editor alive.
+use crate::gui::pages::world::{self, reader};
+use crate::gui::{SplatRoot, kit, theme};
+use crate::lookup::NoteFile;
+use crate::sessions;
+use crate::world::texts::{Place, TextState};
+use gpui::{
+    AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Styled, Window, div, prelude::FluentBuilder as _,
+};
+use uuid::Uuid;
+
+pub(super) enum State {
+    Existing,
+    New,
+    Open(Editor),
+}
+
+pub(super) struct Editor {
+    campaign: Uuid,
+    card: String,
+    file: NoteFile,
+    handle: kit::NoteHandle,
+}
+
+pub(crate) fn save_key(root: &SplatRoot, window: &Window, cx: &App) -> bool {
+    if let super::Mode::Editing(State::Open(editor)) = &root.pages.sessions.canvas.mode
+        && root.app.campaigns.active_id() == Some(editor.campaign)
+        && super::selected(root) == Some(&editor.card)
+        && editor.handle.focused(window, cx)
+    {
+        root.app
+            .world_notes
+            .texts()
+            .save_now(editor.campaign, editor.file.id());
+        return true;
+    }
+    false
+}
+
+pub(super) fn render(
+    root: &mut SplatRoot,
+    card: &str,
+    at: usize,
+    (width, height): (Pixels, Pixels),
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let Some((campaign, index)) = world::world(root) else {
+        return div().into_any_element();
+    };
+    let item = &index.items[at];
+    let file = NoteFile::of(&item.entry);
+    let texts = root.app.world_notes.texts();
+    let selected = super::selected(root) == Some(card);
+    let state = match &mut root.pages.sessions.canvas.mode {
+        super::Mode::Editing(state) if selected => state,
+        _ => {
+            let held = texts.held_view(&campaign, &file);
+            let words: &str = match &held {
+                Some(view) => &view.words,
+                None => item
+                    .entry
+                    .body
+                    .strip_prefix(&crate::world::new_body(&item.entry.name))
+                    .unwrap_or(&item.entry.body),
+            };
+            let preview = if words.is_empty() {
+                kit::secondary_text("Write here").into_any_element()
+            } else {
+                kit::TileProse::preview(words, width, height)
+            };
+            return match held {
+                Some(view) if view.state != TextState::Writing => kit::v_flex()
+                    .gap(theme::XS)
+                    .child(kit::secondary_text("Check the unsaved draft."))
+                    .child(preview)
+                    .into_any_element(),
+                _ => preview,
+            };
+        }
+    };
+    if !crate::world::edit::editable_text(item, &index) {
+        return kit::secondary_text("Open World to check this note.").into_any_element();
+    }
+    let view = match texts.view(&campaign, item, Place::World) {
+        Ok(view) => view,
+        Err(error) => {
+            return kit::Message::new(kit::Tone::Error, error)
+                .small()
+                .into_any_element();
+        }
+    };
+    let campaign = campaign.id;
+    let id = file.id();
+    let warning = match view.state {
+        TextState::Conflict { .. } => {
+            let to = crate::lookup::card::Destination::Object {
+                id,
+                path: file.path().to_owned(),
+                heading: None,
+            };
+            return kit::v_flex()
+                .items_start()
+                .child(kit::secondary_text(
+                    "The file changed on disk. Your draft is safe.",
+                ))
+                .child(
+                    kit::Link::new("canvas-conflict", "Choose in Lookup").on_click(kit::clicked(
+                        cx,
+                        move |root| {
+                            if root.app.campaigns.active_id() == Some(campaign) {
+                                root.app.lookup.open_destination(&to);
+                            }
+                        },
+                    )),
+                )
+                .into_any_element();
+        }
+        TextState::Missing => Some("The file is missing. Your draft is safe.".to_owned()),
+        TextState::Failed(words) => Some(words),
+        TextState::Writing => None,
+    };
+    let handle = match state {
+        State::Open(held)
+            if held.campaign == campaign && held.card == card && held.file == file =>
+        {
+            held.handle.clone()
+        }
+        _ => {
+            let handle = kit::NoteHandle::new("", window, cx);
+            handle.follow(&view.snapshot, window, cx);
+            handle.focus(window, cx);
+            // The first words go under the first blank prompt in the campaign’s
+            // template. Opening the card alone writes no blank lines.
+            if matches!(state, State::New) && !view.words.is_empty() {
+                let next = sessions::empty_sections(&view.words, &view.snapshot.headings())
+                    .first()
+                    .map_or(view.words.len(), |prompt| prompt.end);
+                handle.open_line(sessions::fresh_line_at(&view.words, next), window, cx);
+            }
+            *state = State::Open(Editor {
+                campaign,
+                file: file.clone(),
+                card: card.to_owned(),
+                handle: handle.clone(),
+            });
+            handle
+        }
+    };
+    if handle.focused(window, cx) {
+        texts.writing(campaign, id);
+    }
+    // A final edit on blur still belongs to the draft that supplied this
+    // snapshot, even when the next card already has the keyboard.
+    let (write, step) = (cx.weak_entity(), cx.weak_entity());
+    let editor = kit::NoteEditor::new(
+        ElementId::Name(format!("canvas-body-{card}-{id}").into()),
+        view.snapshot,
+        crate::gui::links::note_links(root, cx, crate::gui::links::Host::World(id)),
+    )
+    .name("Canvas note text")
+    .handle(&handle)
+    .fill()
+    .document(file.clone())
+    .file(std::path::Path::new(file.path()))
+    .entry(item.entry.name.clone())
+    .when(!item.is_world_note(), |editor| {
+        editor.managed(crate::world::texts::managed_block)
+    })
+    .on_note_link(super::super::note::follow_link(Some(file), cx))
+    .on_edit(move |edit, base, _, cx| {
+        write
+            .update(cx, |root, cx| {
+                reader::text_edited(root, campaign, id, Place::World, base, edit, cx)
+            })
+            .ok()
+            .flatten()
+    })
+    .on_step(move |back, _, cx| {
+        step.update(cx, |root, cx| {
+            reader::text_stepped(root, campaign, id, Place::World, back, cx)
+        })
+        .ok()
+        .flatten()
+    });
+    kit::v_flex()
+        .size_full()
+        .gap(theme::XS)
+        .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
+            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                window.focus(&root.focus, cx);
+                super::finish_editing(root);
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
+        .child(div().flex_1().min_h_0().child(editor))
+        .children(warning.map(|words| kit::Message::new(kit::Tone::Error, words).small()))
+        .into_any_element()
+}

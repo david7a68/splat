@@ -1,0 +1,465 @@
+//! Canvas controls stay outside the scroll plane. The same card picker
+//! reveals a hidden card and chooses the far end of a new arrow.
+use super::{
+    Input, Mode, State, actions, board, choose_card, properties, selected, title, viewport,
+};
+use crate::design::memo::Revision;
+use crate::design::outcome::{Messages, PaneFrame};
+use crate::gui::theme::{Density, S, XS};
+use crate::gui::{SplatRoot, icons, kit};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
+use std::ops::Range;
+use std::rc::Rc;
+
+pub(super) const TABS: &str = "session-canvas-tabs";
+
+#[derive(Clone, Copy)]
+enum List {
+    Canvases,
+    Cards,
+}
+
+impl kit::PickerSource<SplatRoot> for List {
+    type Key = String;
+    type Matches = Vec<String>;
+    type Revision = (Option<Revision>, Option<u64>, Option<String>);
+
+    fn revision(&self, root: &SplatRoot) -> Self::Revision {
+        (
+            board(root).map(|b| b.revision()),
+            root.app.lookup.index().map(|i| i.generation()),
+            super::connect_mode(root)
+                .then(|| selected(root).map(str::to_owned))
+                .flatten(),
+        )
+    }
+
+    fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
+        match self {
+            Self::Canvases => root
+                .pages
+                .sessions
+                .canvas
+                .names
+                .iter()
+                .filter(|name| name.to_lowercase().contains(words))
+                .cloned()
+                .collect(),
+            Self::Cards => board(root)
+                .into_iter()
+                .flat_map(|b| b.cards())
+                .filter(|c| !(super::connect_mode(root) && selected(root) == Some(c.id.as_str())))
+                .filter(|c| {
+                    title(root, &c.id).to_lowercase().contains(words)
+                        || c.file.to_lowercase().contains(words)
+                })
+                .map(|c| c.id.clone())
+                .collect(),
+        }
+    }
+
+    fn count(&self, found: &Self::Matches) -> usize {
+        found.len()
+    }
+
+    fn rows(
+        &self,
+        root: &SplatRoot,
+        found: &Self::Matches,
+        range: Range<usize>,
+    ) -> Vec<kit::PickerRow<String>> {
+        found[range]
+            .iter()
+            .map(|key| {
+                let (name, detail) = match self {
+                    Self::Canvases => (key.clone(), None),
+                    Self::Cards => (
+                        title(root, key),
+                        board(root).and_then(|b| b.card(key)).map(|c| {
+                            kit::picker::Detail::Words(
+                                format!("{} · {}, {}", c.file, c.x, c.y).into(),
+                            )
+                        }),
+                    ),
+                };
+                kit::PickerRow {
+                    key: key.clone(),
+                    words: name.into(),
+                    detail,
+                }
+            })
+            .collect()
+    }
+
+    fn position(&self, _: &SplatRoot, found: &Self::Matches, key: &String) -> Option<usize> {
+        found.iter().position(|k| k == key)
+    }
+}
+
+fn switch(root: &mut SplatRoot, name: String) {
+    let state = &mut root.pages.sessions.canvas;
+    state.load(name);
+}
+
+fn tabs(
+    root: &SplatRoot,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let state = &root.pages.sessions.canvas;
+    let Some(current) = &state.active.current else {
+        return div().into_any_element();
+    };
+    // Beyond a handful of open boards, switching is always by name.
+    if state.names.len() <= 6 {
+        let chosen = state.names.iter().position(|s| s == current).unwrap_or(0);
+        let names = state.names.clone();
+        let tabs = kit::Segmented::new(TABS, names.clone(), chosen)
+            .small()
+            .on_select(cx.listener(move |root, i: &usize, _, cx| {
+                switch(root, names[*i].clone());
+                cx.notify();
+            }));
+        if tabs.width(window) <= width {
+            return tabs.into_any_element();
+        }
+        tabs.in_menu(window, cx);
+    }
+    kit::Picker::new("canvas-switch", "Choose canvas", List::Canvases, cx)
+        .chosen(current.clone(), Some(current.clone()))
+        .one_line()
+        .width(width)
+        .on_pick(|root, pick, _, cx| {
+            if let kit::Pick::Row(name) = pick {
+                switch(root, name);
+                cx.notify();
+            }
+            kit::Answer::Took
+        })
+        .into_any_element()
+}
+
+fn name(root: &mut SplatRoot) {
+    root.pages.sessions.canvas.reset();
+    root.pages.sessions.canvas.mode = Mode::Form {
+        field: Input::Name,
+        focus: true,
+    };
+}
+
+/// Drafts can be resumed from a different canvas after a restart. Naming
+/// both the board and the label also distinguishes arrows with the same ends.
+fn parked(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    let state = &root.pages.sessions.canvas;
+    let (Input::Arrow { .. }, _) = state.pending.last_key_value()? else {
+        return None;
+    };
+    let pending = state.pending.clone();
+    let entity = cx.weak_entity();
+    let menu = kit::MenuButton::new(
+        "canvas-arrows",
+        kit::Button::quiet("canvas-resume", "Resume arrow")
+            .compact()
+            .icon_after(icons::DOWN),
+    )
+    .items_when_open(move || {
+        let mut entries = Vec::new();
+        for (key, words) in pending.iter() {
+            let Input::Arrow { board, .. } = key else {
+                continue;
+            };
+            let field = key.clone();
+            let board = board.clone();
+            let entity = entity.clone();
+            entries.push(
+                kit::MenuItem::keyed(format!("draft-{field:?}"), words.clone())
+                    .detail(board.clone())
+                    .on_click(move |_, _, cx| {
+                        let _ = entity.update(cx, |root, cx| {
+                            switch(root, board.clone());
+                            root.pages.sessions.canvas.mode = Mode::Form {
+                                field: field.clone(),
+                                focus: true,
+                            };
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        entries
+    });
+    Some(kit::h_flex().flex_none().child(menu).into_any_element())
+}
+
+fn submit(root: &mut SplatRoot) {
+    let state = &mut root.pages.sessions.canvas;
+    state.error = state.submit().err();
+}
+
+fn form(
+    root: &mut SplatRoot,
+    field: Input,
+    focus: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let state = &root.pages.sessions.canvas;
+    let (heading, label, commit) = match &field {
+        Input::Name => ("New canvas".to_owned(), "Canvas name", "Create canvas"),
+        Input::Arrow { from, to, .. } => (
+            format!("{} → {}", title(root, from), title(root, to)),
+            "Arrow label (optional)",
+            "Add arrow",
+        ),
+    };
+    let words = state.pending.get(&field).cloned().unwrap_or_default();
+    let enter = cx.weak_entity();
+    let leave = cx.weak_entity();
+    let input = kit::TextField::new("canvas-input", words)
+        .name(label)
+        .placeholder(label)
+        .focus(focus)
+        .on_change(kit::on_edit(cx, |root: &mut SplatRoot, words: &str| {
+            let state = &mut root.pages.sessions.canvas;
+            if let Mode::Form { field, .. } = &state.mode {
+                if words.is_empty() {
+                    Rc::make_mut(&mut state.pending).remove(field);
+                } else {
+                    Rc::make_mut(&mut state.pending).insert(field.clone(), words.to_owned());
+                }
+                state.error = None;
+            }
+        }))
+        .on_enter(move |_, cx| {
+            let _ = enter.update(cx, |root, cx| {
+                submit(root);
+                cx.notify();
+            });
+        })
+        .on_escape(move |_, cx| {
+            let _ = leave.update(cx, |root, cx| {
+                super::cancel(root);
+                cx.notify();
+            });
+        });
+    let back = kit::Button::quiet("canvas-cancel", "Cancel")
+        .compact()
+        .hint("Keep the draft for next time")
+        .on_click(kit::clicked(cx, super::cancel));
+    let ok = kit::Button::primary("canvas-submit", commit)
+        .compact()
+        .on_click(kit::clicked(cx, submit));
+    kit::v_flex()
+        .gap(XS)
+        .flex_none()
+        .child(kit::secondary_text(heading).truncate())
+        .child(input)
+        .child(kit::button::inline_form_actions(back, ok))
+        .into_any_element()
+}
+
+fn remove(root: &mut SplatRoot, id: &str) {
+    let state = &mut root.pages.sessions.canvas;
+    let Some(tab) = state.tab_mut() else { return };
+    match tab.board.remove_card(id) {
+        Ok(()) => {
+            tab.selection = None;
+            state.reset();
+        }
+        Err(why) => state.error = Some(why),
+    }
+}
+
+fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let picking = super::connect_mode(root);
+    let label = if picking { "Choose target" } else { "Cards" };
+    let picker = kit::Picker::new("canvas-cards", label, List::Cards, cx)
+        .one_line()
+        .chosen(label, None)
+        .density(Density::Read)
+        .width(if picking { px(128.) } else { px(84.) })
+        .on_pick(|root, pick, _, cx| {
+            if let kit::Pick::Row(id) = pick {
+                choose_card(root, &id);
+                viewport::reveal(root, &id);
+                cx.notify();
+            }
+            kit::Answer::Took
+        });
+    let mut row = kit::wrapping_row().gap_x(S).gap_y(XS).flex_none();
+    if picking {
+        let source = selected(root).map(|id| title(root, id)).unwrap_or_default();
+        return kit::v_flex()
+            .gap(XS)
+            .flex_none()
+            .child(kit::secondary_text(format!("Arrow from {source}")).truncate())
+            .child(
+                row.child(picker).child(
+                    kit::Button::quiet("canvas-arrow-cancel", "Cancel")
+                        .compact()
+                        .on_click(kit::clicked(cx, super::cancel)),
+                ),
+            )
+            .into_any_element();
+    }
+    row = row.child(
+        kit::Button::quiet("canvas-add", "Add note")
+            .icon(icons::ADD)
+            .compact()
+            .on_click(kit::clicked(cx, |root| super::search(root, None))),
+    );
+    if let Some(board) = board(root)
+        && !board.cards().is_empty()
+    {
+        row = row.child(picker);
+        if let Some(id) = selected(root) {
+            let id = id.to_owned();
+            row = row.child(
+                kit::Button::quiet("canvas-arrow", "Draw arrow")
+                    .compact()
+                    .blocked((board.cards().len() < 2).then_some("Add a second note first."))
+                    .on_click(cx.listener(|root, event: &gpui::ClickEvent, window, cx| {
+                        root.pages.sessions.canvas.reset();
+                        root.pages.sessions.canvas.mode = Mode::Target;
+                        if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                            kit::picker::open("canvas-cards", window, cx);
+                        }
+                        cx.notify();
+                    })),
+            );
+            let name = "Remove from canvas";
+            let hint = format!("Remove {} and its arrows. Keep the note.", title(root, &id));
+            let click = kit::clicked(cx, move |root| remove(root, &id));
+            if width < px(480.) {
+                row = row.child(
+                    kit::IconButton::new("canvas-remove", icons::REMOVE, name)
+                        .hint(hint)
+                        .on_click(click),
+                );
+            } else {
+                row = row.child(
+                    kit::Button::quiet("canvas-remove", name)
+                        .compact()
+                        .hint(hint)
+                        .on_click(click),
+                );
+            }
+        }
+    }
+    row.into_any_element()
+}
+
+pub(super) fn render(
+    root: &mut SplatRoot,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    if let Mode::Form { field, focus } = &mut root.pages.sessions.canvas.mode {
+        let field = field.clone();
+        let focus = std::mem::take(focus);
+        return form(root, field, focus, cx);
+    }
+    let first = root.pages.sessions.canvas.names.is_empty();
+    let mut head = kit::h_flex().gap(XS).flex_none();
+    let new = kit::Button::quiet("canvas-new", "New canvas")
+        .icon(icons::ADD)
+        .compact()
+        .on_click(kit::clicked(cx, name));
+    let space = (width - new.width(window) - Density::Read.control() - S * 2.).max(px(80.));
+    if first {
+        head = head.child(new);
+    } else if width < px(288.) {
+        head = head
+            .child(tabs(
+                root,
+                width - Density::Read.control() * 2. - S * 2.,
+                window,
+                cx,
+            ))
+            .child(
+                kit::IconButton::new("canvas-new", icons::ADD, "New canvas")
+                    .on_click(kit::clicked(cx, name)),
+            );
+    } else {
+        head = head.child(tabs(root, space, window, cx)).child(new);
+    }
+    head = head.child(
+        kit::IconButton::new("canvas-reload", icons::REFRESH, "Reload canvases").on_click(
+            kit::clicked(cx, |root| {
+                root.pages.sessions.canvas.reload();
+            }),
+        ),
+    );
+    let mut controls = kit::v_flex().gap(XS).flex_none().child(head);
+    if board(root).is_some() && !matches!(root.pages.sessions.canvas.mode, Mode::Search { .. }) {
+        controls = controls.child(card_controls(root, width, cx));
+    }
+    if matches!(root.pages.sessions.canvas.mode, Mode::Browse) {
+        controls = controls.children(parked(root, cx));
+    }
+    controls.into_any_element()
+}
+
+fn undo(state: &mut State, ticket: crate::design::results::Ticket) -> Result<(), String> {
+    let Some(tab) = state.tab_mut() else {
+        return Ok(());
+    };
+    if tab.board.undo(ticket)? {
+        state.reload();
+    } else {
+        tab.selection = tab
+            .selection
+            .take()
+            .filter(|id| tab.board.card(id).is_some());
+        state.reset();
+    }
+    Ok(())
+}
+
+pub(super) fn footer(
+    root: &mut SplatRoot,
+    scope: &kit::UndoScope,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let mut lines = Vec::new();
+    let state = &root.pages.sessions.canvas;
+    for why in [&state.read_error, &state.error].into_iter().flatten() {
+        lines.push(
+            kit::Message::new(kit::Tone::Error, why.clone())
+                .small()
+                .into_any_element(),
+        );
+    }
+    if let Some(board) = board(root) {
+        if let Some(why) = board.warning() {
+            lines.push(
+                kit::Message::new(kit::Tone::Warning, why.to_owned())
+                    .small()
+                    .into_any_element(),
+            );
+        }
+        let frame = PaneFrame::new();
+        if let Some(line) = board.result(&frame) {
+            let mut messages = Messages::new();
+            messages.kept(line);
+            lines.extend(kit::messages::lines(
+                "canvas-result",
+                scope,
+                messages.into_plain(),
+                kit::messages::handler(cx, |root, press, _, cx| {
+                    let state = &mut root.pages.sessions.canvas;
+                    if let Some(ticket) = press.ticket {
+                        state.error = undo(state, ticket).err();
+                        cx.notify();
+                    }
+                }),
+            ));
+        }
+        if let Some(id) = selected(root).map(str::to_owned) {
+            lines.extend(properties::result(root, &id, scope, cx));
+            lines.extend(actions::creation(root, &id, scope, cx));
+        }
+    }
+    lines
+}

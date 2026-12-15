@@ -1773,6 +1773,14 @@ struct ValueChoices {
     leave_out: Vec<Uuid>,
 }
 
+/// The same indexed list and exclusions as the World reader's Place picker.
+pub(crate) fn place_choices(note: Uuid) -> impl kit::PickerSource<SplatRoot, Key = Uuid> {
+    ValueChoices {
+        key: "in",
+        leave_out: vec![note],
+    }
+}
+
 impl ValueChoices {
     fn list<'a>(&self, index: &'a ContentIndex) -> &'a ChoiceList<Uuid> {
         let choices = index.world_lists();

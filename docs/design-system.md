@@ -4752,6 +4752,22 @@ even when the panel is closed. Keep both buttons visible when the panel closes.
   of the editor scroll bars. Open Find and Replace at the foot of the editor
   that has the keyboard. Keep the other editor’s full height.
 - **Outline** shows the headings and links in the draft.
+- **Canvas** places World notes beside the draft. Give the canvas its own
+  splitter width, initially two thirds of the page when the draft has room.
+  Keep Plan above the draft. Keep the canvas names and actions above the
+  scrolling area. When the names do not fit, offer a searchable picker.
+  Each canvas keeps its own scroll position and selection during a visit.
+  Select a card to bring it forward. Drag its title or use the arrow keys on
+  the title to move it. **Cards** finds a card by name, even behind another.
+  Show **Place**, **Home base** and **Part of** separately. Use the same
+  Place edit and Undo as World. An arrow records an idea on this canvas.
+  Open the target picker directly for a keyboard user. Give each outgoing
+  arrow a named remove button on its source. Return focus to the source
+  after adding or removing an arrow. **Resume arrow** offers unfinished
+  labels with the names of their canvases.
+  Use the shared World draft for inline editing and keep **Insert link**
+  on each resolved card. The action returns keyboard focus to the visible
+  session draft. Keep a selection intact if it cannot be used as link text.
 - **Recordings** holds audio, transcripts and processing actions. The count beside the date and
   **All recordings** return to the list. Use left and right arrows to step between transcript parts.
   Mark the live file with an icon. Keep the microphone and clock in the header. Show progress
@@ -4769,7 +4785,7 @@ Keep the chosen panel and whether it is open for each campaign, through Create a
 An automatic layout stays automatic until the DM chooses a view or toggles the panel.
 
 Keep the left panel, draft and Lookup side by side except for stacked editors.
-All five views use one saved width. The editor keeps its minimum width even
+The five views other than Canvas share one saved width. The editor keeps its minimum width even
 if a narrower list width is saved. In a narrow window, let the columns shrink
 and their controls wrap. Reserve space for Lookup when it fits at its saved
 width. Keep a draft the DM resized in place when Lookup opens if it still fits.

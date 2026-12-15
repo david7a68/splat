@@ -320,6 +320,7 @@ pub enum Panel {
     Compare,
     Editor,
     Outline,
+    Canvas,
     Recordings,
     List,
 }

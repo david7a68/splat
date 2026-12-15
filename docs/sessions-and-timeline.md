@@ -56,12 +56,32 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Select **New…** to start a draft. With the **Standard session** template, you can
   start typing under **Plan for tonight** straight away.
 - Use the menu at the top left to choose **Compare**, **Editor**, **Outline**,
-  **Recordings** or **All sessions**. The button beside the menu hides or
+  **Canvas**, **Recordings** or **All sessions**. The button beside the menu hides or
   shows the panel. You can also press `Ctrl+Shift+\`. Use `Ctrl+\` to open or
   close **All sessions** directly. The list stays open when you select a
-  note. Drag the divider to set the width for all five views. The panel stays
+  note. Drag the divider to set the width. Canvas keeps its own width. The panel stays
   beside the draft even in a narrow window. Use **Left** or **Right** on
   the divider to resize it. Double-click it or press **Home** to reset it.
+- Choose **Canvas** to arrange notes beside the draft. Select **New canvas**,
+  type a name and press Enter. **Add note** finds a note by its name or text.
+  You can also use the search words to create a note or storyline.
+  Select a card’s text to edit the note. Drag its title to move the card.
+  With the keyboard, focus the title. Use the arrow keys to move the card,
+  press Enter to edit it and press Escape to return to the title.
+  Use **Cards** to find a card outside the view.
+- To try an idea, select a card, choose **Draw arrow** and select a second
+  card. Give the arrow a label if useful, then press Enter. If you leave a
+  label unfinished, **Resume arrow** brings it back. To change where a
+  character is, select the value beside **Place** and choose a location.
+  An arrow alone leaves the character’s place unchanged.
+- Select words in the draft or place the cursor where a link belongs.
+  **Insert link** on a card links the draft to that note. **Remove from
+  canvas** leaves the note intact.
+- Splat stores the layouts in `Canvases/` in the campaign folder. Each
+  `.canvas` file uses [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/).
+  Splat shows Markdown file cards and keeps unsupported items in the file.
+  After outside edits, choose **Reload canvases**. If a note moved, choose
+  **Reconnect** on its card and select the file in its new location.
 - Choose **Editor** to see two parts of the same note. Scroll and search each
   side independently. An edit on either side appears in both. Ctrl+Z undoes
   the last edit to the note from either side.

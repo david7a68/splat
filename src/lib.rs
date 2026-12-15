@@ -30,6 +30,7 @@ pub mod auth {
 }
 use splat_campaign_packages::campaign_content;
 use splat_content_ui::campaigns;
+mod canvas;
 #[cfg(test)]
 use splat_party::combat_sync;
 mod commands;

@@ -813,6 +813,7 @@ impl SplatRoot {
         if matches!(self.pages.save, pages::save::Focus::SessionNote) {
             self.app.sessions.gv_save_note();
         } else if !pages::screen::save_key(self, window, cx)
+            && !pages::sessions::canvas_save_key(self, window, cx)
             && !pages::world::reader::text_save_key(self, window, cx)
             && !pages::world::reader::lookup_save_key(self, window, cx)
             && self.pages.save.on_page()
