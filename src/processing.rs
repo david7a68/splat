@@ -637,7 +637,8 @@ impl Output {
             Written::Done(()) | Written::Unsynced((), _) => {
                 after.map_or(Base::Absent, |bytes| Base::Wrote(bytes.to_vec()))
             }
-            Written::Refused(Refusal::Changed | Refusal::Exists) => Base::Kept(Kept::Changed),
+            Written::Refused(Refusal::Changed) => Base::Kept(Kept::Changed),
+            Written::Refused(Refusal::Exists) => Base::Kept(Kept::There),
             outcome => Base::Kept(Kept::Fault(outcome.words(&self.path).unwrap_or_default())),
         };
         self.held_back = matches!(self.base, Base::Kept(_));
@@ -653,12 +654,10 @@ impl Output {
         }
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         Some(match why {
-            Kept::There => {
-                format!("{name} is there already, so Splat kept it. Process again to replace it.")
-            }
-            Kept::Changed => format!(
-                "{name} changed on disk, so Splat kept your edit. Process again to replace it."
-            ),
+            Kept::There => splat_campaign::file_batch::Refusal::Exists
+                .explain(&self.path, splat_campaign::file_batch::Action::KeepEdit),
+            Kept::Changed => splat_campaign::file_batch::Refusal::Changed
+                .explain(&self.path, splat_campaign::file_batch::Action::KeepEdit),
             Kept::Fault(words) => format!("{words} Splat left {name} as it is."),
         })
     }
@@ -771,16 +770,13 @@ impl Transcript {
             self.body
         );
         // The one conditional write: it checks the very file it replaces (`file_batch`).
-        use splat_campaign::file_batch::{Refusal, Written, write};
+        use splat_campaign::file_batch::{Action, Written, write};
         match write(path, baseline, text.as_bytes()) {
             // On disk: the next part's baseline is these bytes. A folder the system did not
             // confirm is not shown: a transcript part has no notice for a done write (a gap
             // the PR names), and the next part's write meets the same folder.
             Written::Done(()) | Written::Unsynced((), _) => Ok(text.into_bytes()),
-            Written::Refused(Refusal::Changed | Refusal::Exists) => Err(format!(
-                "{} changed on disk. Processing stopped and kept your edit.",
-                splat_content::file_fault::shown(path)
-            )),
+            Written::Refused(reason) => Err(reason.explain(path, Action::Process)),
             outcome => Err(outcome.words(path).unwrap_or_default()),
         }
     }

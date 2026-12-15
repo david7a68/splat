@@ -145,7 +145,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
                     before: Some(referring.clone()),
                 },
             ],
-            |_, error, path| error.words(path),
+            |_| splat_campaign::file_batch::Action::Write,
         )
         .unwrap();
         library.kept.push_copy(DependencyUndo {

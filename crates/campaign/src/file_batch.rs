@@ -113,25 +113,37 @@ impl<B: FileBytes, A: FileBytes> Change<B, A> {
 /// A reload can prove a change even when another file could not be read.
 pub enum FileState<'a> {
     Holds,
-    Changed(&'a Path),
+    Changed(&'a Path, Refusal),
     Unknown(&'a Path, Refusal),
 }
 
 impl<'a> FileState<'a> {
+    /// One file of a result, or its expected absence. Keep the reason for the press.
+    pub fn read(path: &'a Path, expected: Option<&[u8]>) -> Self {
+        match holds(path, expected.map(Seen::Bytes)) {
+            Ok(()) => Self::Holds,
+            Err(reason @ Refusal::Unreadable(_)) if !reason.missing() => {
+                Self::Unknown(path, reason)
+            }
+            Err(reason) => Self::Changed(path, reason),
+        }
+    }
+
     /// Only a confirmed change ends a result. Undo checks the files again.
     pub fn changed_file(self) -> Option<&'a Path> {
         match self {
             Self::Holds | Self::Unknown(..) => None,
-            Self::Changed(path) => Some(path),
+            Self::Changed(path, _) => Some(path),
         }
     }
 
     /// An action that depends on the bytes must wait for a successful read.
-    pub fn verify(self, changed: impl FnOnce(&Path) -> String) -> Result<(), String> {
+    pub fn verify(self, action: Action<'_>) -> Result<(), String> {
         match self {
             Self::Holds => Ok(()),
-            Self::Changed(path) => Err(changed(path)),
-            Self::Unknown(path, reason) => Err(reason.words(path)),
+            Self::Changed(path, reason) | Self::Unknown(path, reason) => {
+                Err(reason.explain(path, action))
+            }
         }
     }
 }
@@ -311,23 +323,159 @@ pub enum Refusal {
     Changed,
     /// A new file's path is taken.
     Exists,
-    /// The file is there and cannot be read: its error.
+    /// The read failed. A batch or Undo also keeps NotFound here.
     Unreadable(io::Error),
     /// The system refused: its error, with the act that failed (save, delete, make the
     /// folder), set where the call failed.
     Io(Failed),
 }
 
+/// What the DM was doing when the guard refused. A caller supplies names, never a sentence.
+#[derive(Clone, Copy, Debug)]
+pub enum Action<'a> {
+    Write,
+    Edit(&'a str),
+    Manifest(&'a str),
+    Entry,
+    CopyInto(&'a Path),
+    UndoLink { root: &'a Path, link: &'a Path },
+    UpdateLinks,
+    SeparateSession,
+    RestoreSession,
+    RestoreEntry,
+    RestoreTemplate(&'a str),
+    RestoreTrash,
+    Delete(&'a str),
+    RemoveNote,
+    DeleteRun,
+    UndoCreation,
+    ChooseCopy,
+    RemoveEncounter(&'a str),
+    RemoveNoteNamed(&'a str),
+    RemoveImage(&'a str),
+    CreateNote(&'a str),
+    Rename,
+    Move,
+    Process,
+    KeepEdit,
+}
+
+pub const ENTRY_CHANGED: &str = "This entry changed on disk.";
+
+/// A save row already names its note. Give the cause and recovery once.
+pub fn not_saved_because(fault: &FileFault) -> String {
+    format!("Not saved. {}. {}", fault.cause(), fault.recovery())
+}
+
+pub fn not_created_because(fault: &FileFault) -> String {
+    format!("Not created. {}. {}", fault.cause(), fault.recovery())
+}
+
 impl Refusal {
-    /// The refusal in words that name `path` as fault words name a file (`file_fault::shown`).
     pub fn words(&self, path: &Path) -> String {
-        match self.fault(path) {
-            Some(fault) => fault.message(),
-            None => format!(
-                "{} changed on disk. No outside edit was replaced.",
-                shown(path)
-            ),
+        self.explain(path, Action::Write)
+    }
+
+    /// Preserve the failed operation and recovery. Only a conflict needs the action’s
+    /// own next step. A missing input to a batch is a read fault, even on Undo.
+    pub fn explain(&self, file: &Path, action: Action<'_>) -> String {
+        use Action::*;
+        let path = match action {
+            Edit(name) | Manifest(name) | CreateNote(name) => Path::new(name),
+            CopyInto(root) | UndoLink { root, .. } => file.strip_prefix(root).unwrap_or(file),
+            _ => file,
+        };
+        let name = shown(path);
+        if let Some(fault) = self.fault(path) {
+            return match action {
+                RestoreTrash => format!("Not put back. {}", fault.message()),
+                Delete(_) => format!("Not deleted. {}", fault.message()),
+                RestoreTemplate(_) => not_created_because(&fault),
+                SeparateSession | RestoreSession if matches!(self, Self::Io(_)) => {
+                    not_saved_because(&fault)
+                }
+                Rename => format!("{} Nothing was renamed.", fault.headline()),
+                _ => fault.message(),
+            };
         }
+        if matches!(self, Self::Exists) {
+            return match action {
+                Entry | CopyInto(_) => {
+                    "A note with this name already exists. Choose another name.".into()
+                }
+                RestoreEntry => format!(
+                    "{} is taken by another file now. Nothing was undone.",
+                    path.display()
+                ),
+                RestoreTemplate(title) => format!("A template named “{title}” already exists."),
+                RestoreTrash => format!(
+                    "Not put back. A file named “{name}” is in its place now. Look at it first."
+                ),
+                Rename => format!("{name} already exists. Nothing was renamed."),
+                KeepEdit => format!(
+                    "{name} is there already, so Splat kept it. Process again to replace it."
+                ),
+                Process => format!("{name} already exists. Processing stopped and kept your edit."),
+                _ => FileFault::write(path, &io::ErrorKind::AlreadyExists.into()).message(),
+            };
+        }
+        match action {
+            Edit(_) => format!("{name} changed on disk. Reload before trying again."),
+            Manifest(_) => format!("{name} changed on disk. Reload before undoing."),
+            UndoLink { link, .. } if file != link => {
+                "The copy changed on disk. Keep it, and change the link in Markdown.".into()
+            }
+            Entry | CopyInto(_) | UndoLink { .. } => ENTRY_CHANGED.into(),
+            UpdateLinks => {
+                "It changed on disk since Splat read it, so its links stay as they are.".into()
+            }
+            SeparateSession => "This session changed on disk. Reload before trying again.".into(),
+            RestoreSession => "This session changed on disk. Undo did not replace it.".into(),
+            RestoreTrash => format!(
+                "Not put back. “{name}” is no longer in the Trash as Splat left it. Look for it in the Trash."
+            ),
+            Delete(title) => {
+                format!("Not deleted. “{title}” changed on disk. Look at it again, then delete it.")
+            }
+            RemoveNote => "The note changed on disk. Nothing was removed.".into(),
+            DeleteRun => "The saved run changed on disk. Nothing was deleted.".into(),
+            ChooseCopy => format!("{} changed since the copy was saved.", path.display()),
+            UndoCreation => format!(
+                "{} changed since it was made. Nothing was undone.",
+                path.display()
+            ),
+            RemoveEncounter(title) => {
+                format!("{title} changed since it was made. Nothing was removed.")
+            }
+            RemoveNoteNamed(title) => {
+                format!("“{title}” changed or moved since Splat made it, so it stays.")
+            }
+            RemoveImage(title) => {
+                format!("“{title}” changed or moved since Splat saved it, so it stays.")
+            }
+            Rename => format!("{name} changed on disk. Nothing was renamed."),
+            Move => format!(
+                "{} changed during the move and stays in the old folder.",
+                path.display()
+            ),
+            Process => format!("{name} changed on disk. Processing stopped and kept your edit."),
+            KeepEdit => format!(
+                "{name} changed on disk, so Splat kept your edit. Process again to replace it."
+            ),
+            Write | RestoreEntry | RestoreTemplate(_) | CreateNote(_) => {
+                format!("{name} changed on disk. No outside edit was replaced.")
+            }
+        }
+    }
+
+    /// A single write may have unsaved words. Ask the editor to resolve a missing
+    /// baseline as a conflict. Batches and Undo have no new words and report the read.
+    fn single(self) -> Self {
+        if self.missing() { Self::Changed } else { self }
+    }
+
+    fn missing(&self) -> bool {
+        matches!(self, Self::Unreadable(error) if error.kind() == io::ErrorKind::NotFound)
     }
 
     /// The system's fault, with the act that failed; `None` for a changed or taken file.
@@ -496,7 +644,7 @@ pub fn remove_seen(path: &Path, seen: &Print) -> Written<Removed> {
 /// Removes the attachment at `path` (an image Splat saved) only while it holds exactly the bytes
 /// `seen` was made from, and gives back the exact bytes it removed in a [`Removed`].
 pub fn remove_seen_bytes(path: &Path, seen: &BytesPrint) -> Written<Removed> {
-    removed(write_seen(path, Some(Seen::BytesPrint(seen)), None))
+    removed(guarded(path, Some(Seen::BytesPrint(seen)), None, None))
 }
 
 impl Written<Removed> {
@@ -570,7 +718,7 @@ pub fn trash_seen(path: &Path, seen: &Print, bin: &trash::Bin) -> Written<Option
 
 /// The file `trashed` names, back at its path with the exact bytes it had, and its record in
 /// the Trash gone. Only while the file in the Trash holds the words it went with
-/// (`Refusal::Changed` when they changed or the file left the Trash), and never over a file at
+/// (`Refusal::Changed` for other bytes, a read fault if gone), and never over a file at
 /// its path (`Refusal::Exists`): the move is the no-clobber rename. A file that is back already
 /// (an Undo that stopped part way, pressed again) is back.
 pub fn take_back(trashed: &Trashed) -> Result<(), Refusal> {
@@ -620,7 +768,7 @@ fn discard_into(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written<Option
         None => None,
         Some(trash) => {
             if let Err(refusal) = holds(path, Some(seen)) {
-                return Written::Refused(refusal);
+                return Written::Refused(refusal.single());
             }
             match trash.slot(path) {
                 Ok(slot) => Some(slot),
@@ -736,6 +884,18 @@ fn write_seen_into(
     after: Option<&[u8]>,
     into: Option<&Path>,
 ) -> Written<Option<Vec<u8>>> {
+    match guarded(path, expected, after, into) {
+        Written::Refused(reason) => Written::Refused(reason.single()),
+        outcome => outcome,
+    }
+}
+
+fn guarded(
+    path: &Path,
+    expected: Option<Seen<'_>>,
+    after: Option<&[u8]>,
+    into: Option<&Path>,
+) -> Written<Option<Vec<u8>>> {
     let pending = match holds(path, expected).and_then(|()| stage(path, expected, after)) {
         Ok(pending) => Pending { into, ..pending },
         Err(refusal) => return Written::Refused(refusal),
@@ -775,21 +935,18 @@ pub struct FileAct<B = Option<Vec<u8>>, A = Option<Vec<u8>>> {
 
 impl FileAct {
     pub fn write(files: Vec<Change>) -> Result<Self, String> {
-        Self::write_with(files, |_, error, path| error.words(path))
+        Self::write_with(files, |_| Action::Write)
     }
 
     /// A listing kept a fingerprint. Keep the actual bytes taken at the press.
-    pub fn delete_seen(path: &Path, seen: &Print, changed: Option<&str>) -> Result<Self, String> {
+    pub fn delete_seen(path: &Path, seen: &Print, action: Action<'_>) -> Result<Self, String> {
         let removed = remove_seen(path, seen);
         let (bytes, warning) = match removed {
             Written::Done(file) => (file.into_undo(), None),
             Written::Unsynced(file, error) => {
                 (file.into_undo(), Some(unsynced_words(path, &error)))
             }
-            Written::Refused(Refusal::Changed | Refusal::Exists) if let Some(words) = changed => {
-                return Err(words.to_owned());
-            }
-            Written::Refused(error) => return Err(error.words(path)),
+            Written::Refused(reason) => return Err(reason.explain(path, action)),
             Written::NotRestored { kept, error } => {
                 return Err(not_restored_words(path, &kept, &error));
             }
@@ -841,6 +998,24 @@ impl<B: FileBytes> FileAct<B, String> {
     }
 }
 
+impl FileAct<String, String> {
+    /// Put one replacement back at the editor’s current path. A batch has no single target.
+    pub fn restore_at(&self, path: &Path) -> Option<Written> {
+        let [file] = self.files.as_slice() else {
+            return None;
+        };
+        Some(
+            guarded(
+                path,
+                Some(Seen::Bytes(file.after.as_bytes())),
+                Some(file.before.as_bytes()),
+                None,
+            )
+            .map(drop),
+        )
+    }
+}
+
 impl FileAct<Option<String>, String> {
     pub fn replacement(&self) -> Option<FileAct<String, String>> {
         let [change] = self.files.as_slice() else {
@@ -858,11 +1033,12 @@ impl FileAct<Option<String>, String> {
 }
 
 impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
-    pub fn write_with(
+    pub fn write_with<'a>(
         files: Vec<Change<B, A>>,
-        words: impl Fn(usize, &Refusal, &Path) -> String,
+        action: impl Fn(usize) -> Action<'a>,
     ) -> Result<Self, String> {
-        let warning = apply_with(&files, words).done()?;
+        let warning =
+            apply_with(&files, |i, reason, path| reason.explain(path, action(i))).done()?;
         Ok(Self { files, warning })
     }
 
@@ -877,29 +1053,26 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
     pub fn file_state(&self) -> FileState<'_> {
         let mut state = FileState::Holds;
         for file in &self.files {
-            match observe(&file.path, file.after.bytes().map(Seen::Bytes)) {
-                Ok(Found::Holds(_)) => {}
-                Ok(Found::Other) => return FileState::Changed(&file.path),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    return FileState::Changed(&file.path);
-                }
-                Err(error) => state = FileState::Unknown(&file.path, Refusal::Unreadable(error)),
+            match FileState::read(&file.path, file.after.bytes()) {
+                FileState::Holds => {}
+                unknown @ FileState::Unknown(..) => state = unknown,
+                changed @ FileState::Changed(..) => return changed,
             }
         }
         state
     }
 
     pub fn undo(&self) -> Result<Option<String>, String> {
-        self.undo_with(|_, refusal, path| refusal.words(path))
+        self.undo_with(|_, _| Action::Write)
     }
 
-    pub fn undo_with(
+    pub fn undo_with<'a>(
         &self,
-        mut words: impl FnMut(usize, &Refusal, &Path) -> String,
+        mut action: impl FnMut(usize, &Refusal) -> Action<'a>,
     ) -> Result<Option<String>, String> {
         let back: Vec<_> = self.files.iter().rev().map(Change::inverse).collect();
         apply_with(&back, |i, refusal, path| {
-            words(back.len() - 1 - i, refusal, path)
+            refusal.explain(path, action(back.len() - 1 - i, refusal))
         })
         .done()
     }
@@ -1088,13 +1261,12 @@ fn observe(path: &Path, expected: Option<Seen<'_>>) -> io::Result<Found> {
     }
 }
 
-/// A conditional write reports a missing input as a change.
+/// Keep the cause until the caller knows whether there are unsaved words.
 fn holds(path: &Path, expected: Option<Seen<'_>>) -> Result<(), Refusal> {
     match observe(path, expected) {
         Ok(Found::Holds(_)) => Ok(()),
         Ok(Found::Other) if expected.is_none() => Err(Refusal::Exists),
         Ok(Found::Other) => Err(Refusal::Changed),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Refusal::Changed),
         Err(error) => Err(Refusal::Unreadable(error)),
     }
 }
@@ -1225,7 +1397,7 @@ fn commit_once(pending: Pending<'_>) -> Committed {
     };
     match swap::take(path, staged, into) {
         Taken::Displaced(displaced) => displaced.settle(expected),
-        Taken::Gone => Committed::Refused(Refusal::Changed),
+        Taken::Gone => Committed::Refused(Refusal::Unreadable(io::ErrorKind::NotFound.into())),
         Taken::Failed(error) => Committed::Refused(Refusal::Io(Failed::new(act)(error))),
         // A move to the Trash is never the compare-then-rename: `take` refuses it there.
         Taken::Unsupported(staged) => compare_then_move(path, expected, staged),
@@ -1273,9 +1445,6 @@ fn compare_then_move(
     let held = match expected.found(path) {
         Ok(Found::Holds(held)) => held,
         Ok(Found::Other) => return Committed::Refused(Refusal::Changed),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Committed::Refused(Refusal::Changed);
-        }
         Err(error) => return Committed::Refused(Refusal::Unreadable(error)),
     };
     #[cfg(test)]
@@ -1666,9 +1835,25 @@ mod tests {
             panic!("not refused: {applied:?}");
         };
         assert!(error.contains("two.md"));
-        assert_eq!(fs::read_to_string(first).unwrap(), "one");
-        assert_eq!(fs::read_to_string(second).unwrap(), "DM's edit");
+        assert_eq!(fs::read_to_string(&first).unwrap(), "one");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "DM's edit");
         assert_eq!(names(dir.path()), ["one.md", "two.md"]);
+        fs::write(&second, "two").unwrap();
+        let target = second.clone();
+        let applied = with_hook(
+            move |moment, path| {
+                if moment == Moment::BeforeMove && path == target {
+                    fs::remove_file(path).unwrap();
+                }
+            },
+            || apply(&changes),
+        );
+        assert!(
+            matches!(&applied, Applied::Refused(reason) if reason.starts_with("Splat cannot find two.md."))
+                && fs::read(&first).unwrap() == b"one"
+                && !second.exists(),
+            "A missing file at commit names the read fault and rolls back the first: {applied:?}"
+        );
     }
 
     /// #1007: a sync that installs a file at the moment Splat moves a file it read keeps its
@@ -2052,12 +2237,33 @@ mod tests {
         let missing = Err(io::ErrorKind::NotFound);
         let blocked = Err(io::ErrorKind::PermissionDenied);
         let absent = dir.path().join("missing/note.md");
+        assert!(
+            matches!(
+                write(&absent, Some(b"read"), b"draft"),
+                Written::Refused(Refusal::Changed)
+            ),
+            "A single save asks about a missing baseline"
+        );
+        let replacement = FileAct::write_with(
+            vec![Change {
+                path: new.clone(),
+                before: "words".to_owned(),
+                after: "saved".to_owned(),
+            }],
+            |_| Action::Write,
+        )
+        .unwrap();
+        assert!(
+            matches!(replacement.restore_at(&absent), Some(Written::Refused(reason)) if reason.missing()),
+            "A replacement Undo keeps the missing read cause"
+        );
+        replacement.undo().unwrap();
         for (path, expected, denied, observed, guard) in [
             (&new, Some("words"), false, Ok(true), "holds"),
             (&new, Some("words\r\n"), false, Ok(false), "changed"),
             (&new, None, false, Ok(false), "exists"),
             (&absent, None, false, Ok(true), "holds"),
-            (&absent, Some(""), false, missing, "changed"),
+            (&absent, Some(""), false, missing, "missing"),
             (&new, Some("words"), true, blocked, "unreadable"),
             (&new, None, true, blocked, "unreadable"),
         ] {
@@ -2070,6 +2276,7 @@ mod tests {
                 Ok(()) => "holds",
                 Err(Refusal::Changed) => "changed",
                 Err(Refusal::Exists) => "exists",
+                Err(reason) if reason.missing() => "missing",
                 Err(Refusal::Unreadable(_)) => "unreadable",
                 Err(Refusal::Io(_)) => "write error",
             };
@@ -2083,7 +2290,7 @@ mod tests {
         assert!(
             joined
                 .file_state()
-                .verify(|_| "Changed".into())
+                .verify(Action::Write)
                 .unwrap_err()
                 .contains("new.md"),
             "A dependent action waits for the unreadable file"
@@ -2101,6 +2308,43 @@ mod tests {
             "A missing member confirms a change despite another read fault"
         );
         fail_read(None);
+        assert!(
+            joined
+                .file_state()
+                .verify(Action::Write)
+                .unwrap_err()
+                .starts_with("Splat cannot find other.md."),
+            "A missing member names the file on verification"
+        );
+        let kept = dir.path().join("kept.md");
+        let rollback: Written = Written::NotRestored {
+            kept,
+            error: io::ErrorKind::PermissionDenied.into(),
+        };
+        for (words, expected) in [
+            (Refusal::Exists.words(&new), "new.md already exists."),
+            (
+                Refusal::Exists.explain(&new, Action::Entry),
+                "A note with this name already exists. Choose another name.",
+            ),
+            (
+                Refusal::Changed.words(&new),
+                "new.md changed on disk. No outside edit was replaced.",
+            ),
+            (
+                Refusal::Unreadable(io::ErrorKind::PermissionDenied.into()).words(&new),
+                "Splat has no permission to read new.md.",
+            ),
+            (
+                rollback.words(&new).unwrap(),
+                "kept.md. Compare the two files.",
+            ),
+        ] {
+            assert!(
+                words.contains(expected),
+                "Refusal words for {expected} got {words}"
+            );
+        }
         assert!(matches!(outcome, Written::Unsynced((), _)), "{outcome:?}");
         assert_eq!(
             fs::read_to_string(&run).unwrap(),

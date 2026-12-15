@@ -36,7 +36,7 @@ crates/content/src/markdown_events.rs ban-allow 1
 src/campaign_content.rs ban-allow 5
 src/campaigns.rs ban-allow 2
 src/combat_sync.rs ban-allow 1
-src/content_ui/src/file_act.rs ban-allow 4
+src/content_ui/src/file_act.rs ban-allow 3
 src/content_ui/src/roster.rs ban-allow 1
 src/content_ui/src/session_notes.rs ban-allow 1
 src/content_workspace.rs ban-allow 2

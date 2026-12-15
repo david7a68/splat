@@ -3720,17 +3720,8 @@ impl Duplicated {
         {
             return Err("The campaign changed. Nothing was undone.".into());
         }
-        self.made.undo_with(|_, error, path| {
-            error.fault(path).map_or_else(
-                || {
-                    format!(
-                        "{} changed since it was made. Nothing was removed.",
-                        self.name
-                    )
-                },
-                |fault| fault.message(),
-            )
-        })
+        self.made
+            .undo_with(|_, _| splat_campaign::file_batch::Action::RemoveEncounter(&self.name))
     }
 }
 

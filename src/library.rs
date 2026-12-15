@@ -2908,7 +2908,11 @@ impl Library {
         let scope =
             crate::content_workspace::EntryScope::Campaign(campaign.id, campaign_path.clone());
         let file: FileId = (note.owner.key(), note.path.clone());
-        match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()), None) {
+        match FileAct::delete_seen(
+            &path,
+            &Print::of(note.text.as_bytes()),
+            splat_campaign::file_batch::Action::Write,
+        ) {
             Ok(act) => {
                 if let Some(words) = act.warning() {
                     self.error = Some(words.to_owned().into());
@@ -2935,15 +2939,9 @@ impl Library {
         }
         let (path, file) = (path.clone(), file.clone());
         let mut taken = false;
-        let result = act.undo_with(|_, refusal, path| match refusal {
-            Refusal::Exists | Refusal::Changed => {
-                taken = true;
-                format!(
-                    "{} is taken by another file now. Nothing was undone.",
-                    path.display()
-                )
-            }
-            _ => refusal.words(path),
+        let result = act.undo_with(|_, refusal| {
+            taken = matches!(refusal, Refusal::Exists | Refusal::Changed);
+            splat_campaign::file_batch::Action::RestoreEntry
         });
         let words = match result {
             Ok(warning) => {
@@ -7205,25 +7203,77 @@ mod tests {
                 "each copy's own ticket"
             );
         }
+        let copy = &library.kept.copies()[0];
+        let ticket = library.kept.copy_ticket_for_test(copy).unwrap();
+        let path = copy.root.join(&copy.copied_path);
+        let source = copy.root.join(&copy.path);
+        let linked = fs::read(&source).unwrap();
+        let copied = fs::read(&path).unwrap();
+        let missing = format!("Splat cannot find {}.", copy.copied_path);
+        let press = |library: &mut Library, campaigns: &mut Campaigns| {
+            let copy = &library.kept.copies()[library.kept.copy_at(&ticket).unwrap()];
+            let press = undo(library.kept.copy_ticket_for_test(copy).unwrap());
+            library.error = None;
+            library.press_footer(press, &StateContext::new(), campaigns);
+        };
+        for (outside, expected) in [
+            (None, missing.as_str()),
+            (
+                Some("outside"),
+                "The copy changed on disk. Keep it, and change the link in Markdown.",
+            ),
+        ] {
+            if let Some(words) = outside {
+                fs::write(&path, words).unwrap();
+            } else {
+                fs::remove_file(&path).unwrap();
+            }
+            press(&mut library, &mut campaigns);
+            assert!(
+                library
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| error.words().starts_with(expected))
+                    && fs::read(&source).unwrap() == linked
+                    && fs::read_to_string(&path).ok().as_deref() == outside
+                    && library.kept.copy_at(&ticket).is_some(),
+                "Copy Undo names the refusal and keeps both paths: {expected}"
+            );
+        }
+        fs::write(&path, &copied).unwrap();
         #[cfg(unix)]
         {
-            let copy = &library.kept.copies()[0];
-            let ticket = library.kept.copy_ticket_for_test(copy).unwrap();
-            let path = copy.root.join(&copy.copied_path);
-            let source = copy.root.join(&copy.path);
-            let linked = fs::read(&source).unwrap();
             let moved = path.with_extension("moved");
             fs::rename(&path, &moved).unwrap();
             std::os::unix::fs::symlink(&moved, &path).unwrap();
-            library.press_footer(undo(ticket), &StateContext::new(), &mut campaigns);
+            let intact = |stage: &str| {
+                assert_eq!(
+                    fs::read_link(&path).unwrap(),
+                    moved,
+                    "Copy link target at {stage}"
+                );
+                assert_eq!(
+                    fs::read(&moved).unwrap(),
+                    copied,
+                    "Moved copy bytes at {stage}"
+                );
+                assert_eq!(
+                    fs::read(&source).unwrap(),
+                    linked,
+                    "Source bytes at {stage}"
+                );
+            };
+            intact("setup");
+            press(&mut library, &mut campaigns);
             assert!(
                 library.error.as_ref().is_some_and(
                     |error| error.words() == "Editing through symbolic links is not supported."
-                ) && path.is_symlink()
-                    && fs::read(source).unwrap() == linked,
+                ) && path.is_symlink(),
                 "Undo refuses a symbolic link before changing either note"
             );
+            intact("refusal");
             library.forget_changed_undos();
+            intact("reload");
             assert_eq!(
                 (copies(&library), library.kept.copies().len()),
                 (1, 1),

@@ -1166,6 +1166,4 @@ pub fn not_saved(error: &std::io::Error) -> String {
 }
 
 /// The same words for a fault whose act is known (a read of the file before the write).
-pub fn not_saved_because(fault: &crate::world::file_fault::FileFault) -> String {
-    format!("Not saved. {}. {}", fault.cause(), fault.recovery())
-}
+pub use crate::file_batch::not_saved_because;

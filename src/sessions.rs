@@ -788,13 +788,13 @@ use splat_campaign::file_batch::sync_folder as sync_folder_io;
 /// A new session note that could not be written (Create session), in the same plain words.
 fn not_created(error: &std::io::Error) -> String {
     let fault = crate::world::file_fault::FileFault::write("", error);
-    format!("Not created. {}. {}", fault.cause(), fault.recovery())
+    file_batch::not_created_because(&fault)
 }
 
 /// A note that could not be read before a change to it (Save details), in the same plain words.
 fn not_read(error: &std::io::Error) -> String {
     let fault = crate::world::file_fault::FileFault::read("", error);
-    format!("Not saved. {}. {}", fault.cause(), fault.recovery())
+    file_batch::not_saved_because(&fault)
 }
 
 #[derive(Debug, PartialEq)]
@@ -874,7 +874,9 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
     }
     let path = templates.join(format!("{name}.md"));
     if path.exists() {
-        return Err(format!("A template named “{name}” already exists."));
+        return Err(
+            file_batch::Refusal::Exists.explain(&path, file_batch::Action::RestoreTemplate(&name))
+        );
     }
     write_new_io(&path, body).map_err(|error| not_created(&error))?;
     Ok(Template {
@@ -895,30 +897,13 @@ fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<Option<Stri
     for folder in act.files().iter().filter_map(|file| file.path.parent()) {
         fs::metadata(folder).map_err(|error| not_created(&error))?;
     }
-    act.undo_with(|_, refusal, _| {
-        refusal.error().map_or_else(
-            || format!("A template named “{name}” already exists."),
-            not_created,
-        )
-    })
+    act.undo_with(|_, _| file_batch::Action::RestoreTemplate(name))
 }
 
 /// A deleted session's file that did not come back from the Trash (`file_batch::take_back`), in
 /// words that name it and say what to do.
 pub(crate) fn not_put_back(path: &Path, refusal: &file_batch::Refusal) -> String {
-    let name = path_name(path);
-    match refusal {
-        file_batch::Refusal::Exists => {
-            format!("Not put back. A file named “{name}” is in its place now. Look at it first.")
-        }
-        file_batch::Refusal::Changed => format!(
-            "Not put back. “{name}” is no longer in the Trash as Splat left it. Look for it in the Trash."
-        ),
-        _ => match refusal.fault(name.clone()) {
-            Some(fault) => format!("Not put back. {}", fault.message()),
-            None => refusal.words(path),
-        },
-    }
+    refusal.explain(path, file_batch::Action::RestoreTrash)
 }
 
 /// A recording's file name as the DM reads it, with the time written as a time.
@@ -1037,10 +1022,7 @@ pub(crate) fn not_deleted(path: &Path, error: &std::io::Error) -> String {
 /// A removal the checked write refused, in the words of the act that failed (a read of the
 /// file before the removal, or the removal).
 pub(crate) fn not_deleted_by(path: &Path, refusal: &file_batch::Refusal) -> String {
-    match refusal.fault(path_name(path)) {
-        Some(fault) => format!("Not deleted. {}", fault.message()),
-        None => refusal.words(path),
-    }
+    refusal.explain(path, file_batch::Action::Delete(&path_name(path)))
 }
 
 /// What the system refused, by its file name: the act, the cause and the recovery.
@@ -1202,9 +1184,7 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             }
             Written::Refused(Refusal::Changed | Refusal::Exists) => put(&mut result.missing, path),
             Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
-                let words = refusal
-                    .fault(path_name(path))
-                    .map_or_else(|| refusal.words(path), |fault| fault.message());
+                let words = refusal.words(path);
                 stop(&mut result, words);
                 return result;
             }
@@ -3870,10 +3850,7 @@ mod tests {
         let (_, undo) = new_identity(dir.path(), &copy, note.id).unwrap();
         assert_eq!(list_notes(dir.path()).len(), 2);
         assert!(fs::read_to_string(&copy).unwrap().contains("DM's words"));
-        use splat_content_ui::file_act::Restore;
-        Restore::Session(&undo)
-            .put_back(Refusal::session_words)
-            .unwrap();
+        undo.restore_session().unwrap();
         assert_eq!(fs::read(copy).unwrap(), before);
         assert_eq!(list_notes(dir.path()).len(), 1);
     }

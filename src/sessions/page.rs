@@ -6255,7 +6255,6 @@ impl Sessions {
                 }
             }
             SessionAct::UndoIdentity => {
-                use splat_content_ui::file_act::Restore;
                 if let Some(ticket) = press.ticket {
                     let (open, parked) = self.separation_lock();
                     match self
@@ -6264,7 +6263,7 @@ impl Sessions {
                             if let Some(reason) = separate.undo_lock([&open, parked.as_ref()]) {
                                 return Err(reason.as_str().to_owned());
                             }
-                            Restore::Session(&separate.data).put_back(super::Refusal::session_words)
+                            separate.data.restore_session()
                         }) {
                         Ok((_, warning)) => {
                             self.refresh();
@@ -6625,12 +6624,8 @@ impl Sessions {
                 (Some(draft), true) => draft.file_text().map(|text| Print::of(text.as_bytes())),
                 _ => *print,
             };
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let changed = || {
-                format!("Not deleted. “{name}” changed on disk. Look at it again, then delete it.")
-            };
             let Some(seen) = seen else {
-                error = Some(changed());
+                error = Some(super::not_deleted_by(path, &Refusal::Changed));
                 break;
             };
             if let Some(failed) = super::failing_remove(path) {
@@ -6642,11 +6637,7 @@ impl Sessions {
                     gone += 1;
                     trashed.extend(slot);
                 }
-                Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                    error = Some(changed());
-                    break;
-                }
-                Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+                Written::Refused(refusal) => {
                     error = Some(super::not_deleted_by(path, &refusal));
                     break;
                 }
@@ -6866,18 +6857,13 @@ impl Sessions {
             self.template_error = Some(super::not_deleted(path, &error));
             return;
         }
-        use splat_campaign::file_batch::{Change, FileAct, Refusal};
+        use splat_campaign::file_batch::{Action, Change, FileAct};
         let change = Change {
             path: path.clone(),
             before: Some(read.into_bytes()),
             after: None,
         };
-        match FileAct::write_with(vec![change], |_, refusal, file| match refusal {
-            Refusal::Changed | Refusal::Exists => {
-                format!("Not deleted. “{name}” changed on disk. Look at it again, then delete it.")
-            }
-            _ => super::not_deleted_by(file, refusal),
-        }) {
+        match FileAct::write_with(vec![change], |_| Action::Delete(&name)) {
             Ok(act) => {
                 if owns_draft {
                     self.template_draft = None;
@@ -7892,10 +7878,7 @@ mod tests {
         let after = fs::read(&path).unwrap();
         failing(Some(28));
         assert_eq!(
-            splat_content_ui::file_act::Restore::Session(&undo)
-                .put_back(super::super::Refusal::session_words)
-                .err()
-                .as_deref(),
+            undo.restore_session().err().as_deref(),
             Some("Not saved. Disk is full. Free some space on the disk, then try again.")
         );
         failing(None);

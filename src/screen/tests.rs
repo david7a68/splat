@@ -1601,6 +1601,20 @@ fn a_write_keeps_a_change_from_outside() {
         &crate::state_context::StateContext::new(),
     );
     assert!(footer_of(&screen).1.is_none());
+    rename(&mut screen, "Evening").unwrap();
+    let ticket = footer_of(&screen).1.unwrap();
+    fs::remove_file(&path).unwrap();
+    let undone = screen.undo(ticket);
+    let (words, ticket) = footer_of(&screen);
+    assert!(
+        undone == Undone::NothingPutBack
+            && ticket.is_none()
+            && words
+                .iter()
+                .any(|word| word.contains("Splat cannot find DM screen.json."))
+            && !path.exists(),
+        "A missing screen ends Undo and names the file: {words:?}"
+    );
     // A write over a change Splat has not read yet keeps it and says so.
     let (dir, mut screen) = following();
     let path = dir.path().join(FILE);

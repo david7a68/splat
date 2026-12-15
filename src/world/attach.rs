@@ -339,10 +339,7 @@ pub fn save(
 
 /// Why a saved image is not as Splat saved it, in the DM's words.
 fn changed(made: &MadeImage) -> String {
-    format!(
-        "“{}” changed or moved since Splat saved it, so it stays.",
-        made.name
-    )
+    batch::Refusal::Changed.explain(&made.path, batch::Action::RemoveImage(&made.name))
 }
 
 /// Whether the saved image still holds exactly the bytes Splat wrote: the check before its Undo
@@ -350,7 +347,8 @@ fn changed(made: &MadeImage) -> String {
 pub fn unchanged(made: &MadeImage) -> Result<(), String> {
     match std::fs::read(&made.path) {
         Ok(bytes) if batch::BytesPrint::of(&bytes) == made.print => Ok(()),
-        _ => Err(changed(made)),
+        Ok(_) => Err(changed(made)),
+        Err(error) => Err(batch::Refusal::Unreadable(error).words(&made.path)),
     }
 }
 
@@ -359,7 +357,9 @@ pub fn unchanged(made: &MadeImage) -> Result<(), String> {
 pub fn unmake(made: &MadeImage) -> Result<(), String> {
     match batch::remove_seen_bytes(&made.path, &made.print).forget_own(batch::OwnFile::Undone) {
         batch::Written::Done(()) | batch::Written::Unsynced((), _) => Ok(()),
-        batch::Written::Refused(batch::Refusal::Changed) => Err(changed(made)),
+        batch::Written::Refused(reason) => {
+            Err(reason.explain(&made.path, batch::Action::RemoveImage(&made.name)))
+        }
         other => Err(other
             .words(&made.path)
             .unwrap_or_else(|| format!("“{}” could not be removed.", made.name))),
@@ -491,6 +491,13 @@ mod tests {
         fs::write(&made.path, PNG).unwrap();
         assert_eq!(unmake(&made), Ok(()));
         assert!(!made.path.exists());
+        let missing = |result: Result<(), String>| {
+            result.is_err_and(|reason| reason.starts_with("Splat cannot find map 1.png."))
+        };
+        assert!(
+            missing(unchanged(&made)) && missing(unmake(&made)),
+            "Both image Undo checks name a missing file"
+        );
         // At the campaign's root the path is the name; a mark that cuts a link is not kept.
         let root = save(campaign, campaign, "Ford|night #2", "png", PNG).unwrap();
         assert_eq!(root.embed, "![[Ford-night -2.png]]");
