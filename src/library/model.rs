@@ -1401,24 +1401,23 @@ impl Library {
     // Footers.
 
     /// The footer of a pane with no reader (a form, the empty campaign scope): `form_messages`.
-    pub fn form_footer(&self, campaigns: &Campaigns) -> Vec<FooterLine<LibraryPress>> {
-        let frame = PaneFrame::new();
-        self.form_messages(&frame, campaigns).into_plain()
-    }
-
-    /// The copy dialog owns this result while it is open. Other results stay in place.
-    pub fn copy_result(&self, line: &FooterLine<LibraryPress>, path: &Path) -> bool {
-        line.press_undo()
-            .and_then(|press| press.ticket)
-            .is_some_and(|ticket| self.kept.made_for(&ticket, path))
+    pub fn form_footer(
+        &self,
+        frame: &PaneFrame,
+        campaigns: &Campaigns,
+    ) -> Vec<FooterLine<LibraryPress>> {
+        self.form_messages(frame, campaigns).into_plain()
     }
 
     /// The empty reader's footer: Remove's notice and the page's results and error.
-    pub fn empty_reader_footer(&self, campaigns: &Campaigns) -> Vec<FooterLine<LibraryPress>> {
-        let frame = PaneFrame::new();
+    pub fn empty_reader_footer(
+        &self,
+        frame: &PaneFrame,
+        campaigns: &Campaigns,
+    ) -> Vec<FooterLine<LibraryPress>> {
         let results = self.reader_results(campaigns);
         let mut messages = Messages::new();
-        self.page_messages(&frame, &mut messages, &results, campaigns);
+        self.page_messages(frame, &mut messages, &results, campaigns, None);
         page_faults(&mut messages, &[self.error.as_ref()]);
         messages.into_plain()
     }
@@ -1768,6 +1767,8 @@ impl Library {
     /// entry open. `index` is the link index (`reader_link_index`).
     pub fn reader_view(
         &mut self,
+        frame: &PaneFrame,
+        dialog: Option<&Path>,
         campaigns: &Campaigns,
         index: Option<&Arc<crate::lookup::ContentIndex>>,
         subtitle: &str,
@@ -2323,12 +2324,11 @@ impl Library {
         if !self.saved_is_draft(note) {
             let _ = self.kept.take_discarded();
         }
-        let frame = PaneFrame::new();
         let mut messages = Messages::new();
         let undo = |step: UndoStep| step.pressed_as(LibraryPress::Undo);
         let discarded = if discard_is_for(self.kept.discarded(), note) {
             self.kept
-                .outcome(&frame, KeptKind::Discarded, || {
+                .outcome(frame, KeptKind::Discarded, || {
                     Some(KeptOutcome::Notice(
                         Notice::new(crate::design::outcome::discarded_draft(note.name())),
                         undo(UndoStep::of(Verb::Discard, note.name())),
@@ -2339,7 +2339,7 @@ impl Library {
             None
         };
         if let Some(words) = &heading.undo
-            && let Some(line) = self.kept.outcome(&frame, KeptKind::Heading, || {
+            && let Some(line) = self.kept.outcome(frame, KeptKind::Heading, || {
                 Some(
                     Said::new(words.clone())
                         .undo(undo(HEADING_CHANGE_UNDO))
@@ -2350,18 +2350,14 @@ impl Library {
             messages.kept(line);
         }
         if let Some(words) = vital_result
-            && let Some(line) = self.kept.outcome(&frame, KeptKind::Vital, || {
+            && let Some(line) = self.kept.outcome(frame, KeptKind::Vital, || {
                 Some(Said::new(words).undo(undo(STAT_CHANGE_UNDO)).into())
             })
         {
             messages.kept(line);
         }
-        for copy in self.kept.copies().iter().rev().filter(|copy| {
-            choices_in_reader
-                && copy.path == note.path
-                && note.owner.root() == Some(copy.root.as_path())
-        }) {
-            if let Some(line) = self.kept.copy_outcome(&frame, copy, || {
+        if choices_in_reader && let Some(root) = note.owner.root() {
+            for line in self.kept.copy_lines(frame, root, &note.path, |copy| {
                 Said::new(crate::sentence!(
                     "{} copied to {} and linked.",
                     copy.name,
@@ -2373,7 +2369,7 @@ impl Library {
                 messages.kept(line);
             }
         }
-        self.page_messages(&frame, &mut messages, &results, campaigns);
+        self.page_messages(frame, &mut messages, &results, campaigns, dialog);
         // During a repair, the current line belongs with Save and the editor's caret.
         // A manifest's recovery choices stay together with their message in the footer.
         if edit {
@@ -2598,7 +2594,13 @@ impl Library {
         if self.toolbar_owner().as_ref() != Some(owner) {
             return;
         }
-        let Some((view, _)) = self.reader_view(campaigns, index, &self.open_subtitle()) else {
+        let Some((view, _)) = self.reader_view(
+            &PaneFrame::footer(false),
+            None,
+            campaigns,
+            index,
+            &self.open_subtitle(),
+        ) else {
             return;
         };
         if !view

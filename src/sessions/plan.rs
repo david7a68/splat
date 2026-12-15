@@ -1898,6 +1898,13 @@ fn write_plan_line(
     }
 }
 
+/// Timeline puts a refused Undo in the list even with an event open.
+#[derive(Default)]
+struct PlanRows {
+    live: Vec<design::results::Position>,
+    refused: Vec<design::results::Position>,
+}
+
 /// A journey's encounter checks in the plan: typed rolls and the plan line's Undo.
 /// The Timeline book owns the length being typed and the journey's last result.
 #[derive(Default)]
@@ -1912,6 +1919,7 @@ pub(super) struct Travel {
     /// what the act left, as every note act's Undo does; a page change keeps it. The one store
     /// both readers read.
     planned: design::Results<PlanLineOwner, PlannedLine>,
+    footer: design::results::FooterIndex<(Option<Uuid>, Option<Option<Uuid>>), PlanRows>,
     /// Row 123: the plan that Timeline's open journey offers to, while its session, its note,
     /// the Timeline and the campaign's names are as they were.
     journey_plan: Option<(JourneyKey, Arc<JourneyPlan>)>,
@@ -2050,6 +2058,7 @@ pub(super) struct Rewards {
     /// Each result of `done` in the plan's store: its footer order (issued at the act, so the
     /// footer lists results newest first) and its Undo's ticket.
     marks: design::Results<RewardsOwner, RewardsMark>,
+    rows: design::results::FooterIndex<Uuid>,
     /// What an act could not do: the note, the fight, the whole words (with the fight's name,
     /// read at the act), the draft's revision it met, and its tone (R41: a run folder's cause
     /// keeps its own). A change of the note ends it.
@@ -2179,13 +2188,14 @@ impl Rewards {
         if revision.is_none() {
             return;
         }
-        // One walk of the store, each entry's data found by its key: no lookup of the store per
-        // result (review of PR 658, P2).
-        for shown in self.marks.newest_first(&()) {
+        let rows = self.rows.get(self.marks.revision(), note, || {
+            self.marks
+                .positions(&())
+                .filter_map(|(at, shown)| (shown.value().0.note == note).then_some(at))
+                .collect()
+        });
+        for shown in self.marks.visible(frame, &rows) {
             let owner = &shown.value().0;
-            if owner.note != note {
-                continue;
-            }
             let event = &owner.event;
             let Some(done) = self.done.get(owner) else {
                 continue;
@@ -3436,20 +3446,33 @@ impl Sessions {
     fn plan_line_kept<'f, A: Clone>(
         &mut self,
         frame: &'f PaneFrame,
+        live: &PaneFrame,
         in_session: Option<Option<Uuid>>,
         undo: A,
     ) -> Vec<KeptLine<'f, A>> {
         self.follow_plan_line();
         let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
-        let lines: Vec<_> = self
+        let planned = &self.travel.planned;
+        let rows = self
             .travel
-            .planned
-            .newest_first(&campaign)
-            .filter(|shown| in_session.is_none_or(|session| session == Some(shown.value().note)))
-            .collect();
-        let several = lines.len() > 1;
-        lines
-            .into_iter()
+            .footer
+            .get(planned.revision(), (campaign, in_session), || {
+                let mut rows = PlanRows::default();
+                for (at, shown) in planned.positions(&campaign) {
+                    if in_session.is_none_or(|session| session == Some(shown.value().note)) {
+                        if shown.refusal().is_some() {
+                            rows.refused.push(at);
+                        } else {
+                            rows.live.push(at);
+                        }
+                    }
+                }
+                rows
+            });
+        let several = rows.live.len() + rows.refused.len() > 1;
+        planned
+            .visible(live, &rows.live)
+            .chain(planned.visible(frame, &rows.refused))
             .map(|shown| {
                 // R45: a refused line offers no Undo again.
                 let refused = shown.refusal().is_some();
@@ -3474,9 +3497,10 @@ impl Sessions {
     pub fn plan_line_lines<'f, A: Clone>(
         &mut self,
         frame: &'f PaneFrame,
+        live: &PaneFrame,
         undo: A,
     ) -> Vec<KeptLine<'f, A>> {
-        self.plan_line_kept(frame, None, undo)
+        self.plan_line_kept(frame, live, None, undo)
     }
 
     /// A plan line written: its result, with its order and its Undo, which replaces an earlier
@@ -4103,7 +4127,12 @@ impl Sessions {
         // Round 27 FE7: `Plan “<name>”`'s result and `Undo plan line`, in the plan of its
         // journey's session, while the note is as the act left it; a refused Undo's answer,
         // until its own events end it. The same stored line as Timeline's footer.
-        for line in self.plan_line_kept(frame, Some(session), pressed(FooterAct::UndoPlanLine)) {
+        for line in self.plan_line_kept(
+            frame,
+            frame,
+            Some(session),
+            pressed(FooterAct::UndoPlanLine),
+        ) {
             messages.kept(line);
         }
         messages
@@ -4890,7 +4919,12 @@ mod tests {
             "a stale press cannot open the other occurrence"
         );
         let undo = page
-            .gv_plan_footer(&mut book, &plan, None)
+            .gv_plan_footer(
+                &crate::design::outcome::PaneFrame::new(),
+                &mut book,
+                &plan,
+                None,
+            )
             .into_iter()
             .find(|line| line.words == "Removed “Bridge Ambush” from the plan.")
             .and_then(|line| line.press_undo())
@@ -4942,13 +4976,18 @@ mod tests {
             "a stale press cannot take back a group's removal"
         );
         assert!(
-            page.gv_plan_footer(&mut book, &plan, None)
-                .iter()
-                .any(|line| {
-                    line.undo
-                        .as_ref()
-                        .is_some_and(|undo| undo.label == "Undo remove Ash Pack")
-                })
+            page.gv_plan_footer(
+                &crate::design::outcome::PaneFrame::new(),
+                &mut book,
+                &plan,
+                None
+            )
+            .iter()
+            .any(|line| {
+                line.undo
+                    .as_ref()
+                    .is_some_and(|undo| undo.label == "Undo remove Ash Pack")
+            })
         );
         assert!(
             page.tonight_groups(still, || plan.targets.clone())
@@ -6593,8 +6632,8 @@ mod tests {
         // refused line offers no Undo, the other line does.
         let draw = |sessions: &mut Sessions| {
             let frame = PaneFrame::new();
-            let timeline = sessions.plan_line_kept(&frame, None, ());
-            let plan = sessions.plan_line_kept(&frame, Some(Some(b)), ());
+            let timeline = sessions.plan_line_kept(&frame, &frame, None, ());
+            let plan = sessions.plan_line_kept(&frame, &frame, Some(Some(b)), ());
             assert_eq!((timeline.len(), plan.len()), (2, 1));
         };
         draw(&mut sessions);
@@ -6857,7 +6896,7 @@ mod tests {
         let footer = |page: &mut Sessions, book: &mut Book, runs: &Revised<Vec<SavedRunInfo>>| {
             page.settle_timed(&ctx);
             with_bare_plan(runs, runs.revision(), None, |plan| {
-                page.gv_plan_footer(book, plan, None)
+                page.gv_plan_footer(&crate::design::outcome::PaneFrame::new(), book, plan, None)
             })
         };
         let keeps = |lines: &[crate::sessions::page::gpui_facade::FooterLine]| {
@@ -7282,7 +7321,7 @@ mod tests {
             page.do_rewards_act((RewardsAct::Add(event.to_owned(), run), None), book, &plan);
         };
         let press_of = |page: &mut Sessions, book: &mut Book, fight: &str| {
-            page.gv_plan_footer(book, &plan, None)
+            page.gv_plan_footer(&crate::design::outcome::PaneFrame::new(), book, &plan, None)
                 .iter()
                 .find(|line| line.words.contains(&format!("Rewards for “{fight}”")))
                 .and_then(crate::design::outcome::plain::PlainLine::press_undo)
@@ -7503,7 +7542,12 @@ mod tests {
                 );
                 assert!(
                     !page
-                        .gv_plan_footer(&mut book, &plan, None)
+                        .gv_plan_footer(
+                            &crate::design::outcome::PaneFrame::new(),
+                            &mut book,
+                            &plan,
+                            None
+                        )
                         .iter()
                         .any(|line| line.words.contains(NOT_SAVED))
                 );
@@ -7550,7 +7594,12 @@ mod tests {
         let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
         page.gv_plan_press(undo, &mut book, &plan);
         assert_eq!(read(), updated, "a refused Undo changes no byte");
-        let footer = page.gv_plan_footer(&mut book, &plan, None);
+        let footer = page.gv_plan_footer(
+            &crate::design::outcome::PaneFrame::new(),
+            &mut book,
+            &plan,
+            None,
+        );
         let refused =
             "Rewards for “Bridge” not taken back. The note changed after they were added.";
         assert!(
@@ -7599,7 +7648,12 @@ mod tests {
             if typed {
                 add_rewards(&mut page, &mut book, &b, shrine.id);
             }
-            let footer = page.gv_plan_footer(&mut book, &plan, None);
+            let footer = page.gv_plan_footer(
+                &crate::design::outcome::PaneFrame::new(),
+                &mut book,
+                &plan,
+                None,
+            );
             let undo_of = |words: &str| {
                 footer
                     .iter()
@@ -7637,7 +7691,12 @@ mod tests {
             page.gv_plan_press(undo, &mut book, &plan);
             if let Some(undo_b) = undo_b {
                 page.gv_plan_press(undo_b, &mut book, &plan);
-                let footer = page.gv_plan_footer(&mut book, &plan, None);
+                let footer = page.gv_plan_footer(
+                    &crate::design::outcome::PaneFrame::new(),
+                    &mut book,
+                    &plan,
+                    None,
+                );
                 assert!(
                     footer
                         .iter()
@@ -7702,7 +7761,12 @@ mod tests {
         );
         let with_both = with_a.replace(&block_a, &format!("{block_a}{block_b}"));
         assert_eq!(read(), with_both);
-        let lines = page.gv_plan_footer(&mut book, &plan, None);
+        let lines = page.gv_plan_footer(
+            &crate::design::outcome::PaneFrame::new(),
+            &mut book,
+            &plan,
+            None,
+        );
         let undo_of = |words: &str| {
             lines
                 .iter()

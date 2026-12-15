@@ -3440,7 +3440,7 @@ fn package_delete_entry() {
         shell.update_app(|app| {
             let path = app.campaigns.active_campaign().unwrap().path;
             app.encounters
-                .editor_footer(&path)
+                .editor_footer(&crate::design::outcome::PaneFrame::new(), &path)
                 .into_iter()
                 .map(|line| line.words)
                 .collect::<Vec<_>>()

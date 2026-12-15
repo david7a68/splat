@@ -34,13 +34,17 @@ pub(super) fn pane(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let footer = kit::messages::Footer::new("library-footer", window, cx);
     if let Some(body) = forms::active(root, window, cx) {
         // A form has no reader: the page's results sit in the pane's message footer.
-        let lines = root.app.library.form_footer(&root.app.campaigns);
+        let lines = root
+            .app
+            .library
+            .form_footer(&footer.frame, &root.app.campaigns);
         let scope = footer::reader_scope();
         let pane = kit::Pane::form("library-form", &scope)
             .child(body)
-            .messages(footer::render(&scope, lines, cx));
+            .messages(footer::render(footer, &scope, lines, cx));
         return div()
             .size_full()
             .max_w(measure())
@@ -50,42 +54,50 @@ pub(super) fn pane(
     let subtitle = root.app.library.open_subtitle();
     let view = {
         let app = &mut root.app;
-        app.library
-            .reader_view(&app.campaigns, index.as_ref(), &subtitle)
+        // The modal owns the available Undo for its copy until it closes.
+        let dialog = app
+            .copy_dialog
+            .as_ref()
+            .and_then(|dialog| dialog.completed())
+            .and_then(|(_, path, _)| path);
+        app.library.reader_view(
+            &footer.frame,
+            dialog,
+            &app.campaigns,
+            index.as_ref(),
+            &subtitle,
+        )
     };
     let Some((view, mut lines)) = view else {
         return div()
             .size_full()
             .max_w(measure())
-            .child(empty_reader(root, cx))
+            .child(empty_reader(root, footer, cx))
             .into_any_element();
     };
     if let Some(addition) = &root.pages.library.fight_addition {
         lines.extend(addition.line(root));
     }
-    // The modal has its own copy result and actions. Leave the underlying
-    // result in the model so it comes back, with Undo, when the dialog closes.
-    if let Some((_, Some(path), _)) = root
-        .app
-        .copy_dialog
-        .as_ref()
-        .and_then(|dialog| dialog.completed())
-    {
-        lines.retain(|line| !root.app.library.copy_result(line, path));
-    }
-    let footer = footer::render(&footer::reader_scope(), lines, cx);
+    let footer = footer::render(footer, &footer::reader_scope(), lines, cx);
     entry(root, view, width, footer, index, window, cx)
 }
 
 /// No entry open: the empty reader, with the page's results in its footer.
-fn empty_reader(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn empty_reader(
+    root: &mut SplatRoot,
+    footer: kit::messages::Footer,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let campaigns = &root.app.campaigns;
     let body = if campaigns.active_campaign().is_some() || !campaigns.modules().is_empty() {
         "Choose one from the list, or make a new one."
     } else {
         "Choose one from the list."
     };
-    let lines = root.app.library.empty_reader_footer(&root.app.campaigns);
+    let lines = root
+        .app
+        .library
+        .empty_reader_footer(&footer.frame, &root.app.campaigns);
     let scope = footer::reader_scope();
     kit::Pane::form("library-empty-reader", &scope)
         .child(kit::empty_state(
@@ -94,7 +106,7 @@ fn empty_reader(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             body,
             None::<AnyElement>,
         ))
-        .messages(footer::render(&scope, lines, cx))
+        .messages(footer::render(footer, &scope, lines, cx))
         .into_any_element()
 }
 
@@ -223,10 +235,13 @@ impl FightCommand {
             return;
         };
         let app = &mut root.app;
-        let Some((view, _)) =
-            app.library
-                .reader_view(&app.campaigns, Some(&index), &app.library.open_subtitle())
-        else {
+        let Some((view, _)) = app.library.reader_view(
+            &crate::design::outcome::PaneFrame::footer(false),
+            None,
+            &app.campaigns,
+            Some(&index),
+            &app.library.open_subtitle(),
+        ) else {
             return;
         };
         if fight_command(root, &view).as_ref() != Some(self) {

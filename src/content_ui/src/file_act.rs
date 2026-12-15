@@ -110,10 +110,18 @@ pub struct SeparationOwner<S> {
 crate::design::results::result_scope!(SeparationOwner<std::path::PathBuf>, scope: Path);
 crate::design::results::result_scope!(SeparationOwner<()>, ());
 
-/// Name the visible repairs together. Two Library roots can contain the same relative path.
-pub fn named_separations<'a, S: 'a, T: Separated + 'a>(
-    visible: impl Iterator<Item = crate::design::results::Shown<'a, Separation<S, T>>>,
-    root: impl Fn(&'a T) -> &'a Path,
+/// Resolve path collisions once per scope and revision. Locks and Undo
+/// tickets always come from the live result in the current frame.
+pub type SeparationIndex<K> =
+    crate::design::results::FooterIndex<K, Vec<(crate::design::results::Position, String, bool)>>;
+
+pub fn named_separations<'a, K: Eq, S: 'a, T: Separated + 'a>(
+    frame: &crate::design::outcome::PaneFrame,
+    index: &SeparationIndex<K>,
+    key: K,
+    store: &'a crate::design::Results<SeparationOwner<S>, Separation<S, T>>,
+    scope: &'a <SeparationOwner<S> as crate::design::results::Owner>::Scope,
+    root: impl Fn(&'a T) -> Option<&'a Path>,
     single_noun: Option<&'static str>,
 ) -> impl Iterator<
     Item = (
@@ -121,23 +129,36 @@ pub fn named_separations<'a, S: 'a, T: Separated + 'a>(
         String,
         crate::design::outcome::UndoStep,
     ),
-> {
-    let repairs: Vec<_> = visible
-        .map(|shown| {
-            let data = &shown.value().data;
-            let path = data.write().files()[0].path.as_path();
-            (shown, path, root(data))
-        })
-        .collect();
-    separation_names(repairs).map(move |(shown, file, many)| {
+>
+where
+    SeparationOwner<S>: crate::design::results::Owner,
+    Separation<S, T>: crate::design::results::Kept<Owner = SeparationOwner<S>>,
+{
+    let names = index.get(store.revision(), key, || {
+        let repairs = store
+            .positions(scope)
+            .filter_map(|(position, shown)| {
+                let data = &shown.value().data;
+                Some((
+                    position,
+                    data.write().files()[0].path.as_path(),
+                    root(data)?,
+                ))
+            })
+            .collect();
+        separation_names(repairs).collect()
+    });
+    let count = frame.visible(&names).len();
+    (0..count).filter_map(move |at| {
         use crate::design::outcome::{UndoStep, Verb};
-        let object = if many {
-            &file
+        let (position, file, many) = &names[at];
+        let object = if *many {
+            file
         } else {
-            single_noun.unwrap_or(&file)
+            single_noun.unwrap_or(file)
         };
         let step = UndoStep::of(Verb::Separate, object);
-        (shown, file, step)
+        Some((store.at_position(*position)?, file.clone(), step))
     })
 }
 

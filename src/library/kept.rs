@@ -17,14 +17,15 @@
 //! separation. See `KeptMark::ENDS` and `forget_changed_undos`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use super::{DependencyUndo, FileId, IdentityUndo, LetGo, OwnerKey, Scope, SelectionUndo};
-use crate::content_workspace::{ContentEdits, ManifestWrite, RepairKey};
+use crate::content_workspace::{ContentEdits, ManifestWrite, RepairKey, ResultScope};
 use crate::design::{
     self,
     outcome::{KeptLine, KeptOutcome, PaneFrame, Sentence},
-    results::{Ends, FileEvent, Kept, Ticket, result_scope},
+    results::{Ends, FileEvent, FooterIndex, Kept, Position, Ticket, result_scope},
 };
 use crate::persistence::Module;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// Which kept result a mark is.
@@ -151,10 +152,24 @@ fn deleted_key(deleted: &DeletedEntry) -> KeptOwner {
     KeptOwner::Deleted(deleted.0.clone())
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum FileRow {
+    Made(usize),
+    Deleted(usize),
+    Repair(usize),
+}
+
+type FileIndex = FooterIndex<(ResultScope, bool, Option<PathBuf>), Vec<(Position, FileRow)>>;
+type Copies = HashMap<(PathBuf, String), Vec<(Position, usize)>>;
+
 /// The Library's kept results, behind the one boundary that changes data and mark together.
 #[derive(Default)]
 pub(super) struct LibraryKept {
     marks: design::Results<KeptOwner, KeptMark>,
+    slots: FooterIndex<(), HashMap<KeptKind, Position>>,
+    files: FileIndex,
+    linked: FooterIndex<(), Copies>,
+    pub(super) names: splat_content_ui::file_act::SeparationIndex<ResultScope>,
     scope_notice: Option<ScopeWidened>,
     unregistered: Option<Module>,
     package_use: Option<SelectionUndo>,
@@ -203,9 +218,9 @@ macro_rules! slot {
 
 /// For each kind with one result per key: its list, its `set` (a result on the same key
 /// replaces the older one, with its mark), its `take` (data out, mark ended), its
-/// place by ticket and its footer line.
+/// place by ticket.
 macro_rules! keyed {
-    ($($field:ident: $ty:ty, $key:ident, $arg:ident => $act:expr; $all:ident, $set:ident, $take:ident, $at:ident, $line:ident;)*) => {$(
+    ($($field:ident: $ty:ty, $key:ident, $arg:ident => $act:expr; $all:ident, $set:ident, $take:ident, $at:ident;)*) => {$(
         pub(super) fn $all(&self) -> &[$ty] {
             &self.$field
         }
@@ -233,25 +248,14 @@ macro_rules! keyed {
                 .iter()
                 .position(|value| $key(value) == owner)
         }
-
-        /// The typed footer line of `value`, made by `make`, or `None` when it has no mark.
-        pub(super) fn $line<'f, A>(
-            &self,
-            frame: &'f PaneFrame,
-            value: &$ty,
-            make: impl FnOnce() -> KeptOutcome<A>,
-        ) -> Option<KeptLine<'f, A>> {
-            let shown = self.marks.get(&$key(value))?;
-            Some(shown.outcome(frame, |_| make()))
-        }
     )*};
 }
 
 impl LibraryKept {
     keyed! {
-        identities: FolderRepair, repair_key, v => v.edits.act(); identities, set_identities, take_identities, identities_at, identities_line;
-        made: MadeResult, made_key, v => v.made.act(); made, set_made, take_made, made_at, made_line;
-        deleted: DeletedEntry, deleted_key, v => &v.1; deleted, set_deleted, take_deleted, deleted_at, deleted_line;
+        identities: FolderRepair, repair_key, v => v.edits.act(); identities, set_identities, take_identities, identities_at;
+        made: MadeResult, made_key, v => v.made.act(); made, set_made, take_made, made_at;
+        deleted: DeletedEntry, deleted_key, v => &v.1; deleted, set_deleted, take_deleted, deleted_at;
     }
 
     slot! {
@@ -367,27 +371,107 @@ impl LibraryKept {
         kind: KeptKind,
         make: impl FnOnce() -> Option<KeptOutcome<A>>,
     ) -> Option<KeptLine<'f, A>> {
-        let shown = self.marks.get(&KeptOwner::Slot(kind))?;
+        let slots = self.slots.get(self.marks.revision(), (), || {
+            self.marks
+                .positions(&())
+                .filter_map(|(at, shown)| match shown.value().0 {
+                    KeptOwner::Slot(kind) => Some((kind, at)),
+                    _ => None,
+                })
+                .collect()
+        });
+        let shown = self.marks.at_position(*slots.get(&kind)?)?;
         let outcome = make()?;
         Some(shown.outcome(frame, |_| outcome))
     }
 
-    /// The typed footer line of one copy, made by `make`, or `None` when it has no mark.
-    pub(super) fn copy_outcome<'f, A>(
+    /// Join marks and payloads once. Walking the marks last keeps all kinds
+    /// in ticket order, even when the page changes campaign or opens a modal.
+    pub(super) fn file_lines<'f, A>(
         &self,
         frame: &'f PaneFrame,
-        undo: &DependencyUndo,
-        make: impl FnOnce() -> KeptOutcome<A>,
-    ) -> Option<KeptLine<'f, A>> {
-        let shown = self.marks.get(&KeptOwner::copy(undo))?;
-        Some(shown.outcome(frame, |_| make()))
+        campaigns: &super::Campaigns,
+        scope: &ResultScope,
+        identities: bool,
+        dialog: Option<&Path>,
+        mut make: impl FnMut(FileRow) -> KeptOutcome<A>,
+    ) -> Vec<KeptLine<'f, A>> {
+        let key = (scope.clone(), identities, dialog.map(Path::to_owned));
+        let rows = self.files.get(self.marks.revision(), key, || {
+            let mut entries = HashMap::new();
+            for (at, result) in self.made.iter().enumerate() {
+                if result.made.scope().current_in(scope)
+                    && dialog.is_none_or(|path| result.made.file() != Some(path))
+                {
+                    entries.insert(made_key(result), FileRow::Made(at));
+                }
+            }
+            for (at, deleted) in self.deleted.iter().enumerate() {
+                if deleted.4.current_in(scope) {
+                    entries.insert(deleted_key(deleted), FileRow::Deleted(at));
+                }
+            }
+            if identities {
+                for (at, repair) in self.identities.iter().enumerate() {
+                    if repair.key.current_in(campaigns, scope) {
+                        entries.insert(repair_key(repair), FileRow::Repair(at));
+                    }
+                }
+            }
+            self.marks
+                .positions(&())
+                .filter_map(|(at, shown)| Some((at, *entries.get(&shown.value().0)?)))
+                .collect()
+        });
+        frame
+            .visible(&rows)
+            .iter()
+            .filter_map(|&(at, row)| {
+                Some(self.marks.at_position(at)?.outcome(frame, |_| make(row)))
+            })
+            .collect()
     }
 
-    pub(super) fn made_for(&self, ticket: &Ticket, path: &std::path::Path) -> bool {
-        self.marks.get_by(ticket).is_some_and(|shown| {
-            let owner = &shown.value().0;
-            matches!(owner, KeptOwner::Made(file) if file == path)
-        })
+    pub(super) fn copy_lines<'f, A>(
+        &self,
+        frame: &'f PaneFrame,
+        root: &Path,
+        path: &str,
+        mut make: impl FnMut(&DependencyUndo) -> KeptOutcome<A>,
+    ) -> Vec<KeptLine<'f, A>> {
+        let linked = self.linked.get(self.marks.revision(), (), || {
+            let mut linked = Copies::new();
+            let copies: HashMap<_, _> = self
+                .copies
+                .iter()
+                .enumerate()
+                .map(|(at, copy)| (KeptOwner::copy(copy), at))
+                .collect();
+            for (at, shown) in self.marks.positions(&()) {
+                if let Some(&i) = copies.get(&shown.value().0) {
+                    let copy = &self.copies[i];
+                    linked
+                        .entry((copy.root.clone(), copy.path.clone()))
+                        .or_default()
+                        .push((at, i));
+                }
+            }
+            linked
+        });
+        let Some(rows) = linked.get(&(root.to_owned(), path.to_owned())) else {
+            return Vec::new();
+        };
+        frame
+            .visible(rows)
+            .iter()
+            .filter_map(|&(at, i)| {
+                Some(
+                    self.marks
+                        .at_position(at)?
+                        .outcome(frame, |_| make(&self.copies[i])),
+                )
+            })
+            .collect()
     }
 
     /// The place in `copies` of the copy `ticket` names, while it stands.
@@ -437,5 +521,77 @@ impl LibraryKept {
     #[cfg(feature = "test-support")]
     pub(super) fn marks(&self) -> usize {
         self.marks.newest_first(&()).count() + self.separations.newest_first(&()).count()
+    }
+}
+
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "write independent notes in a temporary Library"
+)]
+fn folded_file_results_only_build_the_newest() {
+    use crate::design::{
+        outcome::{UndoStep, Verb},
+        results::projection_work,
+    };
+    use splat_campaign::file_batch::{Action, Change, FileAct};
+    let folder = tempfile::tempdir().unwrap();
+    let campaigns = super::Campaigns::default();
+    let mut library = super::Library::default();
+    let draw = |library: &super::Library, open| {
+        let frame = PaneFrame::footer(open);
+        let before = projection_work();
+        let lines = library.empty_reader_footer(&frame, &campaigns);
+        let after = projection_work();
+        (
+            after.looked - before.looked,
+            after.outcomes - before.outcomes,
+            frame.folded(),
+            lines,
+        )
+    };
+    for i in 1..=1000 {
+        let name = format!("Note {i}");
+        let path = folder.path().join(format!("{name}.md"));
+        let act = FileAct::write_with(
+            vec![Change {
+                path,
+                before: None,
+                after: name.clone(),
+            }],
+            |_| Action::Write,
+        )
+        .unwrap();
+        library.kept.set_made(MadeResult {
+            made: crate::content_workspace::Made::new(act, folder.path(), &campaigns),
+            words: crate::sentence!("Made {}.", name),
+            step: UndoStep::of(Verb::Add, name),
+        });
+        if i == 1 || i == 1000 {
+            let (cold, built, _, _) = draw(&library, false);
+            let (idle, again, hidden, lines) = draw(&library, false);
+            let (_, expanded, _, all) = draw(&library, true);
+            let (_, closed, _, _) = draw(&library, false);
+            assert!(
+                cold <= 2 * i && idle == 0,
+                "mark visits at {i}: {cold}, {idle}"
+            );
+            assert_eq!(
+                (built, again, expanded, closed),
+                (1, 1, i, 1),
+                "outcomes before sorting"
+            );
+            assert_eq!(
+                (
+                    hidden,
+                    lines.len(),
+                    all.len(),
+                    lines[0].ticket_order(),
+                    all.last().unwrap().words.as_str()
+                ),
+                (i - 1, 1, i, all[0].ticket_order(), "Made Note 1."),
+                "the folded count and open ticket order"
+            );
+        }
     }
 }

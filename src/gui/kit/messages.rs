@@ -21,7 +21,7 @@
 use super::undo_key::{Undo, UndoScope};
 use super::{Button, IconButton, Link, Message};
 use crate::design::outcome::plain::{ChoiceForm, PlainLine};
-use crate::design::outcome::{Lock, Press};
+use crate::design::outcome::{Lock, PaneFrame, Press};
 use crate::gui::icons;
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{Density, Type, colors};
@@ -64,32 +64,76 @@ fn fold<A>(lines: Vec<PlainLine<A>>) -> (Placed<A>, Placed<A>) {
         .partition(|(_, line)| line.ticket_order().is_none() || line.ticket_order() == newest)
 }
 
+/// A footer that knows whether to build older results before the page
+/// makes its lines. Plain ids still work for small, already-built footers.
+pub struct Footer {
+    id: ElementId,
+    pub frame: PaneFrame,
+    open: Option<Rc<std::cell::Cell<bool>>>,
+}
+
+impl<I: Into<ElementId>> From<I> for Footer {
+    fn from(id: I) -> Self {
+        Self {
+            id: id.into(),
+            frame: PaneFrame::new(),
+            open: None,
+        }
+    }
+}
+
+impl Footer {
+    pub fn new(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Self {
+        let id = id.into();
+        let key = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "older-open".into());
+        let open = window
+            .use_keyed_state(key, cx, |_, _| Rc::new(std::cell::Cell::new(false)))
+            .read(cx)
+            .clone();
+        Self {
+            id,
+            frame: PaneFrame::footer(open.get()),
+            open: Some(open),
+        }
+    }
+}
+
 /// The quiet section that holds the `count` folded results (`fold`), when there are any. `make`
 /// makes their messages only while it is open: a closed section costs a frame none of them.
 fn folded(
-    id: &ElementId,
+    footer: Footer,
     count: usize,
     make: impl FnOnce(&mut Window, &mut App) -> Vec<AnyElement> + 'static,
 ) -> Option<AnyElement> {
+    let count = count + footer.frame.folded();
+    if count == 0
+        && let Some(open) = &footer.open
+    {
+        open.set(false);
+    }
     (count > 0).then(|| {
         let title = if count == 1 {
             "1 older result".to_owned()
         } else {
             format!("{count} older results")
         };
-        super::QuietSection::new(
-            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "older".into()),
+        let mut section = super::QuietSection::new(
+            ElementId::NamedChild(std::sync::Arc::new(footer.id), "older".into()),
             title,
-        )
-        .children_when_open(make)
-        .into_any_element()
+        );
+        if let Some(open) = footer.open {
+            section = section
+                .open(open.get())
+                .on_toggle(move |next, _, _| open.set(*next));
+        }
+        section.children_when_open(make).into_any_element()
     })
 }
 
 /// Every line, in the order given, each with its own id under `id`, its Undo in `scope`; the
 /// kept results past the newest `KEPT_SHOWN` fold under one quiet section at the end.
 pub fn lines<A: Clone + 'static>(
-    id: impl Into<ElementId>,
+    id: impl Into<Footer>,
     scope: &UndoScope,
     lines: Vec<PlainLine<A>>,
     on_press: impl Fn(Press<A>, &mut Window, &mut App) + 'static,
@@ -113,7 +157,7 @@ enum FooterLayout {
 
 /// Keep results for other objects reachable without displacing the selected object's result.
 pub fn older_lines<A: Clone + 'static>(
-    id: impl Into<ElementId>,
+    id: impl Into<Footer>,
     scope: &UndoScope,
     lines: Vec<PlainLine<A>>,
     on_press: impl Fn(Press<A>, &mut Window, &mut App) + 'static,
@@ -160,7 +204,7 @@ pub fn panel_lines<A: Clone + 'static>(
         required > width
     });
     footer_lines(
-        id,
+        id.into(),
         scope,
         lines,
         Rc::new(on_press),
@@ -173,12 +217,13 @@ pub fn panel_lines<A: Clone + 'static>(
 }
 
 fn footer_lines<A: Clone + 'static>(
-    id: ElementId,
+    footer: Footer,
     scope: &UndoScope,
     lines: Vec<PlainLine<A>>,
     on_press: OnPress<A>,
     layout: FooterLayout,
 ) -> Vec<AnyElement> {
+    let id = &footer.id;
     let (shown, mut older) = if layout == FooterLayout::Older {
         (Vec::new(), lines.into_iter().enumerate().collect())
     } else {
@@ -199,7 +244,7 @@ fn footer_lines<A: Clone + 'static>(
             .into_any_element()
         }
     };
-    let older = folded(&id, older.len(), {
+    let older = folded(footer, older.len(), {
         let make = make.clone();
         move |_, _| {
             older.sort_by_key(|(_, line)| std::cmp::Reverse(line.ticket_order()));
@@ -218,7 +263,7 @@ pub struct Room<'a> {
 /// Every line, as `lines`, with each Undo fitted to the footer's `room`. `scope` may be a
 /// surface far from the footer (a DM screen tile's, for its results in the page's footer).
 pub fn lines_in<A: Clone + 'static>(
-    id: impl Into<ElementId>,
+    id: impl Into<Footer>,
     scope: &UndoScope,
     lines: Vec<PlainLine<A>>,
     room: Room<'_>,
@@ -226,7 +271,8 @@ pub fn lines_in<A: Clone + 'static>(
     cx: &App,
     on_press: impl Fn(Press<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
-    let id: ElementId = id.into();
+    let footer = id.into();
+    let id = footer.id.clone();
     let on_press: OnPress<A> = Rc::new(on_press);
     let Room { width, widths } = room;
     let (shown, mut older) = fold(lines);
@@ -247,7 +293,7 @@ pub fn lines_in<A: Clone + 'static>(
     };
     let mut made: Vec<AnyElement> = shown.into_iter().map(&mut make).collect();
     // The folded results' Undos are fitted when the DM opens them, with widths of their own.
-    let older = folded(&id, older.len(), {
+    let older = folded(footer, older.len(), {
         let (id, scope) = (id.clone(), scope.clone());
         move |window, cx| {
             let mut widths = UndoWidths::default();

@@ -896,10 +896,9 @@ impl Encounters {
     }
 
     /// The list's footer lines (`list_lines`), in the footer's order.
-    pub fn list_footer(&mut self) -> Vec<Line> {
-        let frame = design::outcome::PaneFrame::new();
+    pub fn list_footer(&mut self, frame: &design::outcome::PaneFrame) -> Vec<Line> {
         let mut messages = design::outcome::Messages::new();
-        self.list_lines(&mut messages, &frame);
+        self.list_lines(&mut messages, frame);
         messages.into_plain()
     }
 
@@ -1829,14 +1828,17 @@ impl Encounters {
     }
 
     /// The encounter editor's footer (`editor_lines`), in the footer's order.
-    pub fn editor_footer(&mut self, root: &std::path::Path) -> Vec<Line> {
+    pub fn editor_footer(
+        &mut self,
+        frame: &design::outcome::PaneFrame,
+        root: &std::path::Path,
+    ) -> Vec<Line> {
         let dirty = self.encounter_dirty();
         let groups = self.owned_groups_diagnosis();
         let groups_reason = groups.footer.zip(groups.cause).filter(|_| dirty);
         let unread = self.unread_rows();
-        let frame = design::outcome::PaneFrame::new();
         let mut messages = design::outcome::Messages::new();
-        self.editor_lines(&mut messages, &frame, root, groups_reason, unread);
+        self.editor_lines(&mut messages, frame, root, groups_reason, unread);
         messages.into_plain()
     }
 

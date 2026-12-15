@@ -1170,6 +1170,7 @@ struct TonightLinks {
 pub struct Sessions {
     draft_editor: splat_content::recovery::Editor,
     /// `<file> is now a separate session.` and its Undo.
+    separation_names: splat_content_ui::file_act::SeparationIndex<PathBuf>,
     separate: design::Results<splat_content_ui::file_act::SeparationOwner<PathBuf>, kept::Separate>,
     /// The DM showed or hid the party bar. Otherwise it shows while a session is played.
     pub party_bar: Option<bool>,
@@ -1324,8 +1325,10 @@ pub struct Sessions {
     new_template: Option<String>,
     template_error: Option<String>,
     /// Each deleted template's result and Undo, by its file.
+    template_rows: design::results::FooterIndex<PathBuf>,
     deleted_templates: design::Results<kept::Template, kept::DeletedTemplate>,
     /// Each deleted session's result and Undo, by the session (`kept::DeletedSession`).
+    deleted_rows: design::results::FooterIndex<PathBuf>,
     deleted_sessions: design::Results<kept::OfSession, kept::DeletedSession>,
     /// Each note move's result and `Undo move`, by campaign and session, so a session's
     /// footer reads only its own (`kept::MovedRow`).
@@ -5113,16 +5116,7 @@ impl Sessions {
             add_dropped(frame, &mut messages, draft, &name.unwrap_or_default(), self);
         }
         if template {
-            for shown in self.deleted_templates.newest_first(&self.page().root) {
-                messages.kept(shown.outcome(frame, |deleted| {
-                    Said::new(crate::sentence!("Deleted “{}”.", deleted.name))
-                        .undo(
-                            UndoStep::of(Verb::Delete, deleted.name.clone())
-                                .pressed_as(SessionAct::UndoDeleteTemplate),
-                        )
-                        .into()
-                }));
-            }
+            self.template_lines(frame, &mut messages);
             if let Some(error) = &self.template_error {
                 messages.outcome(FaultMessage::new(&PageFault::Failed(notice_sentence(
                     error,
@@ -6170,8 +6164,12 @@ impl Sessions {
         // banner; its result is here.
         let (open, parked) = self.separation_lock();
         for (shown, filename, step) in splat_content_ui::file_act::named_separations(
-            self.separate.newest_first(&page.root),
-            |_| &page.root,
+            frame,
+            &self.separation_names,
+            page.root.clone(),
+            &self.separate,
+            &page.root,
+            |_| Some(&page.root),
             Some("session"),
         ) {
             messages.kept(shown.outcome(frame, |result| {
@@ -6408,7 +6406,21 @@ impl Sessions {
     /// The template list's footer, with the list alone on screen: the delete result.
     fn list_messages<'f>(&self, frame: &'f PaneFrame) -> Messages<'f, SessionAct> {
         let mut messages = Messages::new();
-        for shown in self.deleted_templates.newest_first(&self.page().root) {
+        self.template_lines(frame, &mut messages);
+        messages
+    }
+
+    fn template_lines<'f>(&self, frame: &'f PaneFrame, messages: &mut Messages<'f, SessionAct>) {
+        let page = self.page();
+        let rows =
+            self.template_rows
+                .get(self.deleted_templates.revision(), page.root.clone(), || {
+                    self.deleted_templates
+                        .positions(&page.root)
+                        .map(|(at, _)| at)
+                        .collect()
+                });
+        for shown in self.deleted_templates.visible(frame, &rows) {
             messages.kept(shown.outcome(frame, |deleted| {
                 Said::new(crate::sentence!("Deleted “{}”.", deleted.name))
                     .undo(
@@ -6418,7 +6430,6 @@ impl Sessions {
                     .into()
             }));
         }
-        messages
     }
 
     /// `Undo delete`: the deleted template's file comes back at its own path with the exact
@@ -6747,7 +6758,15 @@ impl Sessions {
                 }
             }
         }
-        for shown in self.deleted_sessions.newest_first(&page.root) {
+        let rows =
+            self.deleted_rows
+                .get(self.deleted_sessions.revision(), page.root.clone(), || {
+                    self.deleted_sessions
+                        .positions(&page.root)
+                        .map(|(at, _)| at)
+                        .collect()
+                });
+        for shown in self.deleted_sessions.visible(frame, &rows) {
             messages.kept(shown.outcome(frame, |deleted| {
                 let words = if deleted.stays.is_empty() {
                     crate::sentence!("Deleted “{}”.", deleted.label)

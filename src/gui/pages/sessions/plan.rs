@@ -315,8 +315,9 @@ pub(super) fn render(
         probes.now.details = vec![px(0.0); view.rows.len()];
         probes.now.folded = view.folded;
     }
+    let history = kit::messages::Footer::new("plan-footer", window, cx);
     let mut lines = with_plan(root, |sessions, _, book, plan| {
-        sessions.gv_plan_footer(book, plan, index.as_deref())
+        sessions.gv_plan_footer(&history.frame, book, plan, index.as_deref())
     })
     .unwrap_or_default();
     let on_press: footer::OnPress = Rc::new(|root, press, _, cx| {
@@ -338,7 +339,7 @@ pub(super) fn render(
         on_press.clone(),
         cx,
     );
-    let footer = footer::lines("plan-footer", &plan_scope(), lines, on_press, cx);
+    let footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
     let scroll = root.pages.sessions.plan.scroll.clone();
     // A new session is for prep: the keyboard starts at the Add strip's Fight.
     let fight_focus = root

@@ -1558,7 +1558,7 @@ impl Book {
         read(index)
     }
 
-    fn event_act(&self, id: &str) -> Option<crate::design::results::Shown<'_, EventAct>> {
+    pub fn event_act(&self, id: &str) -> Option<crate::design::results::Shown<'_, EventAct>> {
         let position = self.with_act_index(|index| index.events.get(id).copied())?;
         self.results.acts.at_position(position)
     }

@@ -129,7 +129,11 @@ pub(super) fn render(
     let repairs = root.app.encounters.duplicate_repairs(&ctx);
     let creature = root.app.encounters.creature_view();
     let owned = root.app.encounters.owned_groups(&ctx);
-    let lines = root.app.encounters.editor_footer(&active.path);
+    let history = kit::messages::Footer::new("encounter-editor-footer", window, cx);
+    let lines = root
+        .app
+        .encounters
+        .editor_footer(&history.frame, &active.path);
     let choices = kit::menu::is_open(&super::filter::menu_id(), window, cx)
         .then(|| root.app.encounters.filter_choices(Roster::Encounter));
     let focus_name = root.app.encounters.take_focus_name();
@@ -223,7 +227,7 @@ pub(super) fn render(
         _ => reading(),
     };
     editor_frame(
-        ("encounter-editor", "encounter-editor-footer"),
+        ("encounter-editor", history),
         root,
         head,
         body,
