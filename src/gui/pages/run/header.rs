@@ -79,13 +79,41 @@ fn connect_button() -> kit::Button {
         .density(Density::Read)
 }
 
-fn connect_width(window: &Window, connect: bool) -> Pixels {
+/// The parts of sync_status beside its words. Only a review link has side padding.
+fn sync_extras(window: &Window, icon: &str, review: bool, connect: bool) -> Pixels {
+    let mut width = kit::measure::icon_width(window, Type::Small, icon) + theme::XS;
+    if review {
+        width += theme::XS * 2.;
+    }
     if connect {
         // The spacer and a gap on each side.
-        theme::XS * 3.0 + connect_button().width(window)
-    } else {
-        px(0.)
+        width += theme::XS * 3. + connect_button().width(window);
     }
+    width
+}
+
+fn recording_width(window: &Window, with_separator: bool) -> Pixels {
+    let mut width = kit::measure::icon_width(window, Type::Small, icons::WARN)
+        + theme::XS
+        + measure::width(window, Type::Small, "Recording silence");
+    if with_separator {
+        width += measure::width(window, Type::Small, "·") + theme::XS * 2.;
+    }
+    width
+}
+
+/// Only the live header shares the sync line with Undo, Redo and recording.
+fn live_sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
+    let undo = if run.step_count() == 0 {
+        empty_undo_min_width(run, window)
+    } else {
+        undo_width(window, "Undo", false)
+    };
+    let mut room = width - undo - redo_width(window) - theme::L;
+    if run.recording_notice.is_some() && run.strip().conflict.is_none() {
+        room -= recording_width(window, true);
+    }
+    sync_alert(run, room, window)
 }
 
 /// The sync alert the notice line shows, if any, by its order of importance.
@@ -96,32 +124,11 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     let offline = run
         .account_status
         .map_or(c.connection.offline, |status| theme::color(status.color));
-    // A name wider than the line beside the bare Undo shortens, as the dock's name does; its words
-    // before it stay, and the whole words are its hover and name.
-    let needs_connection =
-        strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
+    let needs_connection = strip.sync_stopped || (run.sync_needs_sign_in() && !party_sync_off);
     let small = |words: &str| measure::width(window, Type::Small, words);
-    // The Undo the line really draws at its shortest (with `Nothing to undo` beside it while
-    // the history is empty), and a recording notice before the alert.
-    let undo = if run.step_count() == 0 {
-        empty_undo_min_width(run, window)
-    } else {
-        undo_width(window, "Undo", false)
-    };
-    let recording = if run.recording_notice.is_some() && strip.conflict.is_none() {
-        small("Recording silence") + theme::ICON_SLOT + theme::L
-    } else {
-        px(0.0)
-    };
-    let room = width
-        - undo
-        - redo_width(window)
-        - recording
-        - theme::L
-        - theme::S
-        - theme::ICON_SLOT
-        - connect_width(window, needs_connection);
-    let named = |review, icon, prefix: &str, name: &str, color| {
+    let room = |icon, review| width - sync_extras(window, icon, review, needs_connection);
+    let named = |review, icon: &'static str, prefix: &str, name: &str, color| {
+        let room = room(icon, true);
         let full = format!("{prefix}{name}");
         let words = if small(&full) <= room {
             full.clone()
@@ -167,7 +174,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     } else if strip.sync_stopped {
         alert(
             icons::OFFLINE,
-            if room < small("Signed out of D&D Beyond") {
+            if room(icons::OFFLINE, false) < small("Signed out of D&D Beyond") {
                 "Signed out"
             } else {
                 "Signed out of D&D Beyond"
@@ -178,7 +185,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     } else if run.sync_needs_sign_in() && !party_sync_off {
         alert(
             icons::OFFLINE,
-            if room < small("Sync on · Not connected") {
+            if room(icons::OFFLINE, false) < small("Sync on · Not connected") {
                 "Sync offline"
             } else {
                 "Sync on · Not connected"
@@ -533,7 +540,7 @@ fn notice_line(
     let c = colors();
     let strip = run.strip();
     let nobody_present = run.state().nobody_present();
-    let alert = sync_alert(run, width, window);
+    let alert = live_sync_alert(run, width, window);
     let mut left = kit::h_flex()
         .gap(theme::XS)
         .flex_1()
@@ -707,23 +714,25 @@ fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
     room.max(undo_width(window, &shortest, false))
 }
 
-/// The notice's width on the line with its gap (`S`), and whether it is a state notice, which
-/// stays whole.
+/// Width before the gap to Undo, and whether the notice must stay whole.
 fn notice_width(run: &Run, width: Pixels, window: &Window) -> (Pixels, bool) {
     let strip = run.strip();
     let nobody_present = run.state().nobody_present();
-    let alert = sync_alert(run, width, window);
+    let alert = live_sync_alert(run, width, window);
     let small = |words: &str| measure::width(window, Type::Small, words);
-    let state = alert.is_some() || run.recording_notice.is_some() || nobody_present;
-    let notice = if run.recording_notice.is_some() && strip.conflict.is_none() {
-        small("Recording silence")
-            + theme::ICON_SLOT
-            + alert.as_ref().map_or(px(0.0), |alert| {
-                small(&alert.words) + theme::L + connect_width(window, alert.connect)
-            })
-    } else if let Some(alert) = &alert {
-        small(&alert.words) + theme::ICON_SLOT + connect_width(window, alert.connect)
-    } else if nobody_present {
+    let recording = run.recording_notice.is_some() && strip.conflict.is_none();
+    if let Some(alert) = &alert {
+        let mut width = small(&alert.words)
+            + sync_extras(window, alert.icon, alert.review.is_some(), alert.connect);
+        if recording {
+            width += recording_width(window, true);
+        }
+        return (width, true);
+    }
+    if recording {
+        return (recording_width(window, false), true);
+    }
+    let notice = if nobody_present {
         small("No participants are present") + theme::ICON_SLOT
     } else {
         strip
@@ -731,7 +740,7 @@ fn notice_width(run: &Run, width: Pixels, window: &Window) -> (Pixels, bool) {
             .as_ref()
             .map_or(px(0.0), |next| small(&format!("Next: {next}")))
     };
-    (notice + theme::S, state)
+    (notice + theme::S, nobody_present)
 }
 
 /// Keep the target of Undo. Drop the shortcut before shortening the label.

@@ -20,7 +20,7 @@
 //! where the keyboard is in that scope's surface.
 use super::undo_key::{Undo, UndoScope};
 use super::{Button, IconButton, Link, Message};
-use crate::design::outcome::plain::{ChoiceForm, PlainLine};
+use crate::design::outcome::plain::{ChoiceForm, PlainChoice, PlainLine};
 use crate::design::outcome::{Lock, PaneFrame, Press};
 use crate::gui::icons;
 use crate::gui::kit::wrapping_row;
@@ -174,6 +174,17 @@ pub fn older_lines<A: Clone + 'static>(
     )
 }
 
+fn choice_button(id: impl Into<ElementId>, choice: &PlainChoice) -> Button {
+    let words = choice.words.clone();
+    match choice.form {
+        ChoiceForm::Primary => Button::primary(id, words),
+        ChoiceForm::Lose => Button::destructive(id, words),
+        ChoiceForm::Copy { copied } => Button::secondary(id, words).copied(copied),
+        _ => Button::secondary(id, words),
+    }
+    .density(Density::Read)
+}
+
 /// A panel can put the newest result's one secondary action in a menu if it
 /// would wrap. Reserve Ctrl+Z even while a text field owns the shortcut.
 pub fn panel_lines<A: Clone + 'static>(
@@ -202,7 +213,8 @@ pub fn panel_lines<A: Clone + 'static>(
             required += crate::gui::theme::S
                 + match choice.form {
                     ChoiceForm::Link => super::measure::width(window, Type::Body, &choice.words),
-                    _ => Button::secondary("choice", choice.words.clone()).width(window),
+                    ChoiceForm::Dismiss => Density::Read.control(),
+                    _ => choice_button("choice", choice).width(window),
                 };
         }
         required > width
@@ -638,18 +650,10 @@ fn message_in<A: Clone + 'static>(
                     IconButton::new(id, icons::CLOSE, choice.words.clone()).on_click(press),
                 );
             }
-            form => {
-                let button = match form {
-                    ChoiceForm::Primary => Button::primary(id, choice.words.clone()),
-                    ChoiceForm::Lose => Button::destructive(id, choice.words.clone()),
-                    ChoiceForm::Copy { copied } => {
-                        Button::secondary(id, choice.words.clone()).copied(copied)
-                    }
-                    _ => Button::secondary(id, choice.words.clone()),
-                }
-                .density(Density::Read)
-                .blocked(choice.lock.reason().map(str::to_owned))
-                .on_click(press);
+            _ => {
+                let button = choice_button(id, choice)
+                    .blocked(choice.lock.reason().map(str::to_owned))
+                    .on_click(press);
                 let button = match choice.help.as_ref().or(choice.hover.as_ref()) {
                     Some(hover) if choice.lock.reason().is_none() => button.hint(hover.clone()),
                     _ => button,

@@ -1701,6 +1701,7 @@ fn fight_phases_layout() {
                 shell.expect_unclipped(name);
             }
             shell.expect_unclipped("Add to fight…");
+            shell.expect_unclipped("Sync on · Not connected");
             capture(shell, "01-setup");
             open_saved(shell, RUN);
             check_back(shell);
@@ -2893,6 +2894,7 @@ fn run_absent_player() {
         shell.read_run(|run| run.state().participants[at].initiative),
         None
     );
+    shell.expect_unclipped("Undo: mark present");
     shell.capture("run-absent-player__03-back-with-no-initiative__1200x800");
 
     shell.click(&format!("No initiative for {ABSENT}"));
