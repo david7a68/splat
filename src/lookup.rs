@@ -3370,7 +3370,7 @@ impl ContentIndex {
     }
 
     /// The campaign's world notes and entries, in name order.
-    pub(crate) fn world_pages(&self) -> &[usize] {
+    pub fn world_pages(&self) -> &[usize] {
         &self.world
     }
 
@@ -4084,7 +4084,7 @@ impl ContentIndex {
 
     /// A file action needs an exact campaign path. Link resolution can
     /// also return a sibling that differs in case or has one more extension.
-    pub(crate) fn campaign_file(&self, campaign: Uuid, path: &str) -> Option<usize> {
+    pub fn campaign_file(&self, campaign: Uuid, path: &str) -> Option<usize> {
         self.locations
             .get(&(
                 crate::library::OwnerKey::Campaign(campaign),

@@ -1,0 +1,517 @@
+//! A campaign canvas owns placements and hand-drawn arrows. World owns the
+//! notes. Only a checked write installs a new layout, with one Undo per canvas.
+use crate::design::memo::{Revised, Revision};
+use crate::design::outcome::{Done, KeptLine, PaneFrame, Verb};
+use crate::design::results::{
+    ByTicket, Ends, FileEvent, FileResult, Kept, Results, Ticket, result_scope,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use splat_campaign::file_batch::{Change, FileAct};
+use splat_content::file_fault::FileFault;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+const FOLDER: &str = "Canvases";
+
+/// Discover only names here. A broken canvas can still have its own tab.
+pub fn list(root: &Path) -> Result<Vec<String>, String> {
+    let folder = root.join(FOLDER);
+    let entries = match fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(FileFault::read(&folder, &error).message()),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| FileFault::read(&folder, &error).message())?;
+        if let Some(name) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.strip_suffix(".canvas"))
+            && !name.is_empty()
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn path(root: &Path, name: &str) -> Result<PathBuf, String> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) {
+        return Err("Choose a canvas name without a folder.".into());
+    }
+    Ok(root.join(FOLDER).join(format!("{name}.canvas")))
+}
+
+/// A JSON Canvas node ID is local to the file. A typed World note can
+/// additionally identify itself if another file takes its former path.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Card {
+    pub id: String,
+    pub file: String,
+    #[serde(rename = "splatNoteId")]
+    pub note_id: Option<Uuid>,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Edge {
+    pub id: String,
+    #[serde(rename = "fromNode")]
+    pub from: String,
+    #[serde(rename = "toNode")]
+    pub to: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+/// Keep stacking order, unfamiliar fields and nodes we cannot display.
+/// An edit patches just the fields it owns in the original objects.
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct Document {
+    #[serde(default)]
+    nodes: Vec<Value>,
+    #[serde(default)]
+    edges: Vec<Value>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+fn note_path(file: &str) -> bool {
+    file.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        && !file.contains('\\')
+        && Path::new(file)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+#[derive(Default)]
+struct Layout {
+    document: Document,
+    cards: Vec<Card>,
+    positions: HashMap<String, usize>,
+    edges: Vec<Edge>,
+}
+
+impl Layout {
+    fn read(name: &str, bytes: &[u8]) -> Result<Self, String> {
+        let document = serde_json::from_slice(bytes)
+            .map_err(|error| format!("Cannot read {name}.canvas. {error}"))?;
+        Self::of(document).map_err(|why| format!("Cannot read {name}.canvas. {why}"))
+    }
+
+    fn of(document: Document) -> Result<Self, String> {
+        let mut cards = Vec::new();
+        let mut positions = HashMap::new();
+        let mut edges = Vec::new();
+        for items in [&document.nodes, &document.edges] {
+            let mut ids = HashSet::new();
+            for item in items {
+                let id = item["id"].as_str().ok_or("An item needs a text ID.")?;
+                if !ids.insert(id) {
+                    return Err(format!("Several items have the ID “{id}”."));
+                }
+            }
+        }
+        for node in &document.nodes {
+            if node["type"] == "file"
+                && node["subpath"].is_null()
+                && node["file"].as_str().is_some_and(note_path)
+            {
+                let card = Card::deserialize(node)
+                    .map_err(|error| format!("Card {}. {error}", node["id"]))?;
+                if card.width <= 0 || card.height <= 0 {
+                    return Err(format!(
+                        "Card “{}” needs a positive width and height.",
+                        card.file
+                    ));
+                }
+                positions.insert(card.id.clone(), cards.len());
+                cards.push(card);
+            }
+        }
+        for raw in &document.edges {
+            let edge =
+                Edge::deserialize(raw).map_err(|error| format!("Arrow {}. {error}", raw["id"]))?;
+            if positions.contains_key(&edge.from) && positions.contains_key(&edge.to) {
+                edges.push(edge);
+            }
+        }
+        Ok(Self {
+            document,
+            cards,
+            positions,
+            edges,
+        })
+    }
+}
+
+/// The result store belongs to exactly one file, even when tabs switch.
+#[derive(Clone, PartialEq, Eq)]
+struct ThisCanvas;
+result_scope!(ThisCanvas, ());
+
+struct Saved {
+    act: FileAct,
+    verb: Verb,
+    object: &'static str,
+}
+
+impl Kept for Saved {
+    type Owner = ThisCanvas;
+    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
+    fn owner(&self) -> ThisCanvas {
+        ThisCanvas
+    }
+}
+
+impl FileResult for Saved {
+    type Before = Option<Vec<u8>>;
+    type After = Option<Vec<u8>>;
+    fn act(&self) -> &FileAct {
+        &self.act
+    }
+}
+
+pub struct Board {
+    name: String,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    layout: Revised<Layout>,
+    saved: Results<ThisCanvas, Saved>,
+    warning: Option<String>,
+}
+
+impl Board {
+    pub fn open(root: &Path, name: &str) -> Result<Self, String> {
+        let mut board = Self::empty(root, name)?;
+        board.refresh()?;
+        Ok(board)
+    }
+
+    pub fn create(root: &Path, name: &str) -> Result<Self, String> {
+        let name = name.trim();
+        if crate::sessions::file_safe(name) != name || name.chars().any(char::is_control) {
+            return Err("Choose a canvas name that can be a file name.".into());
+        }
+        let mut board = Self::empty(root, name)?;
+        board.save(None, Layout::default(), Verb::Create, "canvas")?;
+        Ok(board)
+    }
+
+    fn empty(root: &Path, name: &str) -> Result<Self, String> {
+        Ok(Self {
+            name: name.to_owned(),
+            path: path(root, name)?,
+            bytes: Vec::new(),
+            layout: Revised::default(),
+            saved: Results::new(),
+            warning: None,
+        })
+    }
+
+    /// Call on reopening a tab. A failed read leaves the last good layout in
+    /// place. Its bytes still guard any subsequent edit.
+    pub fn refresh(&mut self) -> Result<bool, String> {
+        let bytes = fs::read(&self.path)
+            .inspect_err(|_| self.saved.sweep_files(&FileEvent::Reload))
+            .map_err(|error| FileFault::read(&self.path, &error).message())?;
+        if bytes == self.bytes && !bytes.is_empty() {
+            self.saved.sweep_files(&FileEvent::Superseded);
+            return Ok(false);
+        }
+        self.saved.owner_changed(&ThisCanvas);
+        self.layout = Revised::new(Layout::read(&self.name, &bytes)?);
+        self.bytes = bytes;
+        self.warning = None;
+        Ok(true)
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn revision(&self) -> Revision {
+        self.layout.revision()
+    }
+
+    pub fn cards(&self) -> &[Card] {
+        &self.layout.cards
+    }
+
+    pub fn card(&self, id: &str) -> Option<&Card> {
+        self.layout
+            .positions
+            .get(id)
+            .map(|&i| &self.layout.cards[i])
+    }
+
+    pub fn edges(&self) -> &[Edge] {
+        &self.layout.edges
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref().or_else(|| {
+            let file = &self.layout.document;
+            (file.nodes.len() != self.cards().len() || file.edges.len() != self.edges().len())
+                .then_some("This canvas has items Splat keeps but cannot show.")
+        })
+    }
+
+    pub fn result<'f>(&self, frame: &'f PaneFrame) -> Option<KeptLine<'f, ()>> {
+        self.saved.get(&ThisCanvas).map(|shown| {
+            shown.outcome(frame, |saved| {
+                Done::new(saved.verb, saved.object).undo(()).into()
+            })
+        })
+    }
+
+    /// True when undoing creation removed this file. A stale press never
+    /// reaches a different tab or a more recent action.
+    pub fn undo(&mut self, ticket: Ticket) -> Result<bool, String> {
+        let (saved, warning) = match self.saved.undo_by(ticket, |saved| saved.act.undo()) {
+            Ok(undone) => undone,
+            Err(ByTicket::Gone) => return Err("This canvas action has ended.".into()),
+            Err(ByTicket::Failed(why)) => {
+                self.saved.sweep_files(&FileEvent::Reload);
+                return Err(why);
+            }
+        };
+        self.warning = warning;
+        let Some(bytes) = &saved.act.files()[0].before else {
+            return Ok(true);
+        };
+        self.layout = Revised::new(Layout::read(&self.name, bytes)?);
+        self.bytes.clone_from(bytes);
+        Ok(false)
+    }
+
+    fn save(
+        &mut self,
+        before: Option<Vec<u8>>,
+        layout: Layout,
+        verb: Verb,
+        object: &'static str,
+    ) -> Result<(), String> {
+        let mut bytes = serde_json::to_vec_pretty(&layout.document)
+            .map_err(|error| format!("Cannot save {}.canvas. {error}", self.name))?;
+        bytes.push(b'\n');
+        let act = FileAct::write(vec![Change {
+            path: self.path.clone(),
+            before,
+            after: Some(bytes.clone()),
+        }])
+        .inspect_err(|_| self.saved.sweep_files(&FileEvent::Reload))?;
+        self.warning = act.warning().map(str::to_owned);
+        self.saved.record(Saved { act, verb, object });
+        self.layout = Revised::new(layout);
+        self.bytes = bytes;
+        Ok(())
+    }
+
+    fn change(
+        &mut self,
+        document: Document,
+        verb: Verb,
+        object: &'static str,
+    ) -> Result<(), String> {
+        self.save(
+            Some(self.bytes.clone()),
+            Layout::of(document)?,
+            verb,
+            object,
+        )
+    }
+
+    pub fn add(
+        &mut self,
+        file: &str,
+        note_id: Option<Uuid>,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> Result<String, String> {
+        let mut document = self.layout.document.clone();
+        let id = crate::hermetic::new_uuid().simple().to_string();
+        let mut node = json!({
+            "type": "file", "id": id, "x": x, "y": y, "width": width, "height": height
+        });
+        link(&mut node, file, note_id)?;
+        document.nodes.push(node);
+        self.change(document, Verb::Add, "card")?;
+        Ok(id)
+    }
+
+    fn require(&self, id: &str) -> Result<&Card, String> {
+        self.card(id)
+            .ok_or_else(|| "Choose a card on this canvas.".into())
+    }
+
+    pub fn move_card(&mut self, id: &str, x: i32, y: i32) -> Result<(), String> {
+        let card = self.require(id)?;
+        if (card.x, card.y) == (x, y) {
+            return Ok(());
+        }
+        let mut document = self.layout.document.clone();
+        for node in &mut document.nodes {
+            if node["id"] == id {
+                node["x"] = x.into();
+                node["y"] = y.into();
+            }
+        }
+        self.change(document, Verb::Move, "card")
+    }
+
+    pub fn reconnect(&mut self, id: &str, file: &str, note_id: Option<Uuid>) -> Result<(), String> {
+        self.require(id)?;
+        let mut document = self.layout.document.clone();
+        for node in &mut document.nodes {
+            if node["id"] == id {
+                link(node, file, note_id)?;
+            }
+        }
+        self.change(document, Verb::Change, "card")
+    }
+
+    pub fn remove_card(&mut self, id: &str) -> Result<(), String> {
+        self.require(id)?;
+        let mut document = self.layout.document.clone();
+        document.nodes.retain(|node| node["id"] != id);
+        document
+            .edges
+            .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
+        self.change(document, Verb::Remove, "card")
+    }
+
+    pub fn connect(&mut self, from: &str, to: &str, label: &str) -> Result<(), String> {
+        self.require(from)?;
+        self.require(to)?;
+        let mut document = self.layout.document.clone();
+        document.edges.push(json!({
+            "id": crate::hermetic::new_uuid().simple().to_string(),
+            "fromNode": from, "toNode": to, "label": label,
+        }));
+        self.change(document, Verb::Add, "arrow")
+    }
+
+    pub fn remove_edge(&mut self, id: &str) -> Result<(), String> {
+        if !self.edges().iter().any(|edge| edge.id == id) {
+            return Err("Choose an arrow on this canvas.".into());
+        }
+        let mut document = self.layout.document.clone();
+        document.edges.retain(|edge| edge["id"] != id);
+        self.change(document, Verb::Remove, "arrow")
+    }
+}
+
+fn link(node: &mut Value, file: &str, note_id: Option<Uuid>) -> Result<(), String> {
+    if !note_path(file) {
+        return Err("Choose a Markdown note in this campaign.".into());
+    }
+    node["file"] = file.into();
+    if let Some(id) = note_id {
+        node["splatNoteId"] = id.to_string().into();
+    } else if let Some(fields) = node.as_object_mut() {
+        fields.shift_remove("splatNoteId");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use splat_campaign::file_batch::outside;
+
+    #[test]
+    fn reconnect_keeps_the_other_data_and_undo_restores_exact_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut board = Board::create(root.path(), "River").unwrap();
+        let before = r#"{
+          "nodes":[
+            {"id":"map","type":"text","text":"At high tide","x":0,"y":0,"width":80,"height":64},
+            {"id":"a","type":"file","file":"Gone.md","x":-42,"y":24,"width":200,"height":150,
+             "color":"4","splatNoteId":"6cebc32d-4aa5-4f31-94f4-e417831f0b7d"},
+            {"id":"b","type":"file","file":"Quay.md","x":240,"y":24,"width":190,"height":155}
+          ],
+          "edges":[{"id":"ab","fromNode":"a","fromSide":"right","toNode":"b"}],
+          "other":{"text":"Keep the order"}
+        }"#;
+        outside::write(&board.path, before).unwrap();
+        board.refresh().unwrap();
+        board.reconnect("a", "Places/Bank.md", None).unwrap();
+        let mut expected: Value = serde_json::from_str(before).unwrap();
+        expected["nodes"][1]["file"] = "Places/Bank.md".into();
+        expected["nodes"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("splatNoteId");
+        let after: Value = serde_json::from_slice(&fs::read(&board.path).unwrap()).unwrap();
+        assert_eq!(
+            after, expected,
+            "reconnecting changes only the note reference"
+        );
+
+        let ticket = board
+            .saved
+            .get(&ThisCanvas)
+            .unwrap()
+            .ticket_for_caller_test();
+        let other = Board::create(root.path(), "Vote").unwrap();
+        board.undo(ticket).unwrap();
+        assert_eq!(
+            (
+                fs::read(&board.path).unwrap(),
+                fs::read(&other.path).unwrap()
+            ),
+            (before.as_bytes().to_vec(), other.bytes),
+            "Undo restores the exact canvas bytes and leaves the other canvas alone"
+        );
+    }
+
+    #[test]
+    fn a_stale_canvas_cannot_overwrite_an_outside_edit() {
+        let root = tempfile::tempdir().unwrap();
+        let mut board = Board::create(root.path(), "Vote").unwrap();
+        let edit = r#"{"nodes":[],"edges":[],"notes":"Keep my work"}"#;
+        outside::write(&board.path, edit).unwrap();
+        let save = board.add("Nell.md", None, 0, 0, 200, 180);
+        assert_eq!(
+            (
+                save.is_err(),
+                board.cards().len(),
+                fs::read_to_string(&board.path).unwrap()
+            ),
+            (true, 0, edit.to_owned()),
+            "a stale write leaves both layouts alone"
+        );
+    }
+
+    #[test]
+    fn malformed_items_name_the_canvas_and_the_fault() {
+        let root = tempfile::tempdir().unwrap();
+        let board = Board::create(root.path(), "Bridge").unwrap();
+        for (nodes, fault) in [
+            (json!([{"type":"text"}]), "text ID"),
+            (json!([{"id":"a"},{"id":"a"}]), "Several items"),
+            (
+                json!([{"id":"a","type":"file","file":"A.md","x":0,"y":10,"width":30,"height":0}]),
+                "positive width and height",
+            ),
+        ] {
+            outside::write(&board.path, json!({"nodes":nodes}).to_string()).unwrap();
+            let problem = Board::open(root.path(), "Bridge").err().unwrap_or_default();
+            assert!(
+                problem.contains("Bridge.canvas") && problem.contains(fault),
+                "Bridge.canvas should report {fault}, got {problem}"
+            );
+        }
+    }
+}

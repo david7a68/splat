@@ -407,7 +407,10 @@ fn register(editor: Editor) -> Registration {
                     .collect()
             }),
             reader: None,
-            recover: checkpoint!(Campaign(|app, _, d, _| app.sessions.recover(d))),
+            recover: checkpoint!(Campaign(|app, pages, d, _| {
+                app.sessions.recover(d);
+                pages.sessions.canvas.recover(d);
+            })),
             flush: Some((Flush::Sessions, |app| app.sessions.flush())),
             lock: |app, switching| {
                 if app.sessions.recording() {

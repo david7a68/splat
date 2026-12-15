@@ -12397,7 +12397,14 @@ fn notebook_layout() {
             shell.click("Left panel view");
             capture(shell, "selector");
             shell.expect_no_target("Add a fight", "planning actions stay closed in the draft");
-            for item in ["Compare", "Editor", "Outline", "Recordings", "All sessions"] {
+            for item in [
+                "Compare",
+                "Editor",
+                "Outline",
+                "Canvas",
+                "Recordings",
+                "All sessions",
+            ] {
                 shell.expect_unclipped(Query::menu(item));
             }
             shell.click(Query::menu("Compare"));

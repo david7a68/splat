@@ -10,6 +10,7 @@ fn label(panel: Panel) -> &'static str {
         Panel::Compare => "Compare",
         Panel::Editor => "Editor",
         Panel::Outline => "Outline",
+        Panel::Canvas => "Canvas",
         Panel::Recordings => "Recordings",
         Panel::List => "All sessions",
     }
@@ -63,6 +64,7 @@ pub(super) fn render(
                 .blocked((!available).then_some("Add another session to compare.")),
             item(Editor, icons::EDIT).detail("Edit this note in two places"),
             item(Outline, icons::OUTLINE).detail("Jump to a section"),
+            item(Canvas, icons::SCREEN).detail("Arrange notes beside the draft"),
             item(Recordings, icons::RECORD).detail(if recordings == 0 {
                 "No audio yet".to_owned()
             } else {

@@ -1191,6 +1191,9 @@ impl NoteState {
                 },
                 Some(shown),
             )
+        } else if model.selection().is_some_and(|s| !s.range().is_empty()) {
+            // insert_place replaces the selection. Keep words a link cannot show.
+            return Err(LINK_SELECTION.to_owned());
         } else {
             (model.insert_place(), None)
         };

@@ -96,6 +96,9 @@ pub enum ValueShown {
     Groups(Vec<(String, Option<usize>)>),
 }
 
+pub const FINISH_FIELD_EDIT: Sentence =
+    crate::sentence!("Finish editing this note’s fields in World or Lookup first.");
+
 /// One labelled value of an entry, with its Change.
 pub struct ValueRow {
     pub key: &'static str,
@@ -1443,6 +1446,36 @@ impl Reader {
             }
         }
         None
+    }
+
+    /// A card has room for the Place action on its own note. Unrelated recovery
+    /// and file actions stay in the full reader.
+    pub fn place_feedback(
+        &self,
+        item: &Item,
+        campaign: &Campaign,
+        editing: bool,
+    ) -> Vec<plain::PlainLine<FooterAct>> {
+        let frame = PaneFrame::new();
+        let mut messages = Messages::new();
+        if let Some(error) = &self.error {
+            messages.outcome(FaultMessage::new(&ReaderFault::Action(error.clone())));
+        }
+        if let Some(owner) = NoteOwner::of(item, campaign)
+            && let Some(shown) = self.held.results.get(&Slot::Note(owner))
+            && let ReaderResult::Change(_, change) = shown.value()
+            && change.kind == ChangeKind::Place
+        {
+            messages.kept(shown.outcome(&frame, |_| {
+                let undo = change
+                    .undo_step(&item.entry.name)
+                    .pressed_as(FooterAct::Undo);
+                Said::new(said(change.message()))
+                    .undo(undo.locked_when(editing, FINISH_FIELD_EDIT))
+                    .into()
+            }));
+        }
+        messages.into_plain()
     }
 
     /// This reader's footer for the open note (`footer`), as plain lines, with the lines a
