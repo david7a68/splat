@@ -786,7 +786,7 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), changed);
             fs::rename(&path, &moved).unwrap();
             trial.start();
-            trial.refused("changed or moved");
+            trial.refused("Splat cannot find Rook.md");
             assert!(!path.exists());
             assert_eq!(fs::read_to_string(&moved).unwrap(), changed);
             fs::write(&path, trial.made.text()).unwrap();
