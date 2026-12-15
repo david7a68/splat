@@ -5419,6 +5419,52 @@ fn a_section_tile_is_a_window_with_two_edges() {
     );
 }
 
+#[test]
+fn a_section_tile_opens_a_table_in_its_cells() {
+    let mut shell = plain_session_screen("screen-section-table", (1920.0, 1080.0));
+    write_screen(
+        &mut shell,
+        &sections_file(&[("people", 0, 0, 6, 8, r#""heading": "Important NPCs""#)]),
+    );
+    let words = "## Important NPCs\n\n| Name | Race | Features |\n|------|------|----------|\n\
+        | [[Gale]] | Elf | A [[Ring\\|silver ring]] |\n| Guard | Human | |\n## Plans\n\nWait.\n";
+    load_session(&mut shell, words);
+    let note = section_note(&mut shell, "people");
+    let cell = |shell: &mut Shell| {
+        shell.inspect(|cx| note.model(cx, |m| m.active_cell().map(|c| (c.row, c.column))))
+    };
+    shell.press("alt-1 enter");
+    assert_eq!(cell(&mut shell), Some((2, 2)), "Enter opens the empty cell");
+    shell.type_text("Tall");
+    assert_eq!(
+        session_words(&mut shell),
+        words.replace("Human | |", "Human |Tall |")
+    );
+    shell.press("ctrl-z");
+    assert_eq!(session_words(&mut shell), words);
+
+    let race = shell.text_bounds(|s| s == "Elf").expect("formatted row");
+    let divider = race.left() - XS - crate::gui::kit::markdown::table::TABLE_GAP / 2.;
+    shell.click_at(gpui::point(divider, race.center().y));
+    assert_eq!(cell(&mut shell), Some((2, 2)), "a divider keeps the grid");
+    shell.click_at(race.center());
+    assert_eq!(cell(&mut shell), Some((1, 1)));
+    shell.press("tab");
+    assert_eq!(cell(&mut shell), Some((1, 2)));
+    let body = tile(&mut shell, "Important NPCs");
+    shell.click_at(gpui::point(
+        body.center().x,
+        body.bottom() - crate::gui::theme::L,
+    ));
+    assert_eq!(cell(&mut shell), Some((2, 2)), "below the last row");
+    shell.capture("screen-section-table__01-last-cell__1920x1080");
+
+    shell.click("Open note");
+    assert_eq!(shell.page(), Page::Sessions);
+    crate::gui::pages::sessions::tests::expect_table_caret(&mut shell, 0, 0, "Name");
+    assert_eq!(session_words(&mut shell), words);
+}
+
 /// Two section tiles on one section and one on another, with the Notes panel: an edit in one
 /// shows in the others, Ctrl+Z in tile A takes back the step made in tile B's section (A shows
 /// no change), and no view writes the file: the draft's autosave does, once. Then an outside

@@ -1846,6 +1846,16 @@ impl NoteState {
             .read(cx)
             .input_bounds()
             .contains(&held.origin);
+        // A divider has a row byte for dragging, but no cell to open on a click.
+        if press == Press::At
+            && !shift
+            && clicks <= 1
+            && !in_input
+            && hit.is_none()
+            && self.probe.on_cell_row(held.origin)
+        {
+            return Pointer::Released { record };
+        }
         let pointer = (clicks <= 1).then_some(pressed);
         let placed = self.dm_at(pointer, window, cx, |model, _, _| {
             let selection = model.read(&grip)?.selection;
@@ -3817,6 +3827,25 @@ impl NoteHandle {
         self.select_with_direction(at..at, false, window, cx);
     }
 
+    /// Show the target in its cell when jumping into a formatted table.
+    pub(crate) fn jump_to(&self, at: usize, window: &mut Window, cx: &mut App) {
+        self.0.update(cx, |state, cx| {
+            state.note.program(window, cx, |model| model.jump_to(at));
+            state.note.reveal_caret(cx);
+            state.defer_flush(window, cx);
+        });
+    }
+
+    /// Like Ctrl+End, stop inside the last cell if the window ends in a table.
+    pub(crate) fn move_to_end(&self, window: &mut Window, cx: &mut App) {
+        self.0.update(cx, |state, cx| {
+            state
+                .note
+                .program(window, cx, |model| model.move_to_edge(Toward::End));
+            state.defer_flush(window, cx);
+        });
+    }
+
     /// Show a line for the first insertion without editing the note.
     pub fn open_line(&self, line: FreshLine, window: &mut Window, cx: &mut App) {
         self.0.update(cx, |state, cx| {
@@ -3944,7 +3973,7 @@ impl NoteHandle {
             .update(cx, |state, cx| state.note.composing(window, cx))
     }
 
-    /// Give it the keyboard, opening it at byte 0 when at rest.
+    /// Give it the keyboard, opening at the first editable position when at rest.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.0.update(cx, |state, cx| {
             state.note.program(window, cx, |model| model.open());

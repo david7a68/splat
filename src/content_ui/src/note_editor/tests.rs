@@ -486,8 +486,9 @@ proptest! {
         let mut doc = Doc::new(&source);
         let source = doc.words.clone();
         doc.model.open();
-        // The state before each edit, and the state after the last one.
-        let mut befores: Vec<(String, Option<Selection>)> = Vec::new();
+        // Undo must also restore whether the DM was editing one cell or the whole block.
+        let state = |model: &NoteModel| (model.source().to_owned(), model.selection(), model.seat());
+        let mut befores = Vec::new();
         let mut last = None;
         for op in ops {
             match op {
@@ -496,7 +497,7 @@ proptest! {
                     doc.model.set_selection(Selection::caret(at));
                 }
                 Op::Edit(a, b, words) => {
-                    let before = (doc.model.source().to_owned(), doc.model.selection());
+                    let before = state(&doc.model);
                     let text = doc.model.view().unwrap().text.to_owned();
                     let (a, b) = (boundary(&text, a), boundary(&text, b));
                     let (low, high) = (a.min(b), a.max(b));
@@ -517,12 +518,14 @@ proptest! {
         prop_assert!(doc.versions.replays(&doc.words));
         let mut index = befores.len();
         while doc.undo() {
-            let state = (doc.model.source().to_owned(), doc.model.selection());
+            let restored = state(&doc.model);
             // The state is one of the befores, older than the last one found.
-            let found = befores[..index].iter().rposition(|before| *before == state);
-            prop_assert!(found.is_some(), "Undo gave a state no edit started from: {:?}", state);
+            let found = befores[..index].iter().rposition(|before| *before == restored);
+            prop_assert!(found.is_some(), "Undo gave a state no edit started from: {:?}", restored);
             index = found.unwrap();
-            prop_assert_eq!(doc.model.seat(), Some(super::seat(doc.model.source(), doc.model.selection().unwrap())));
+            if doc.model.active_cell().is_none() {
+                prop_assert_eq!(doc.model.seat(), Some(super::seat(doc.model.source(), doc.model.selection().unwrap())));
+            }
         }
         prop_assert_eq!(doc.model.source(), source.as_str(), "Undo went back to the start");
         while doc.redo() {}

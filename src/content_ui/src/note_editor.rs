@@ -1878,12 +1878,14 @@ impl NoteModel {
     /// Open an empty row. A move or a change of the draft cancels the pending breaks.
     pub fn open_line(&mut self, line: FreshLine) {
         let caret = self.caret(line.at);
-        if caret.head.0 != line.at || (line.before.is_empty() && line.then.is_empty()) {
+        if caret.head.0 != line.at {
             self.set_selection(caret);
-            return;
+        } else if line.before.is_empty() && line.then.is_empty() {
+            self.jump_to(line.at);
+        } else {
+            self.since = Since::FreshLine(line);
+            self.go(ModeMove::Open(caret));
         }
-        self.since = Since::FreshLine(line);
-        self.go(ModeMove::Open(caret));
     }
 
     /// A row that is visible but still shares its source position with a
@@ -1898,7 +1900,13 @@ impl NoteModel {
     /// A click or plain vertical move to a row's typing position. Starting to type here can
     /// supply the separator of a bare list mark as part of the first edit.
     pub fn set_typing_caret(&mut self, at: NoteByte) {
-        self.set_selection(self.caret(at.0));
+        // Below the last row, the window ends past the final pipe. Follow Ctrl+End
+        // into the last cell unless the table is already open as source.
+        if at == self.window().end && self.uses_cells() {
+            self.move_to_edge(Toward::End);
+        } else {
+            self.set_selection(self.caret(at.0));
+        }
         self.since = Since::TypingPosition;
     }
 
@@ -1906,7 +1914,7 @@ impl NoteModel {
     /// changes.
     pub fn open(&mut self) {
         match self.mode {
-            Mode::AtRest => self.go(ModeMove::Open(self.caret(self.window().start.0))),
+            Mode::AtRest => self.move_to_edge(Toward::Start),
             // A hold ends at the DM's next move (`settle`), before this.
             Mode::Open { .. } | Mode::Holding { .. } => {}
         }
