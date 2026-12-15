@@ -5,12 +5,14 @@ mod geometry;
 use crate::canvas::Card;
 use crate::design::memo::Revision;
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{self, Density, S, Type, XS, colors};
+use crate::gui::kit::{Chord, key_table};
+use crate::gui::theme::{self, Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
     AnyElement, Bounds, Context, ElementId, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, Window, div, point, px,
 };
+use std::cell::Cell;
 use std::rc::Rc;
 
 // Dimensions in the JSON Canvas coordinate system.
@@ -27,11 +29,32 @@ pub(super) struct State {
     reveal: Option<String>,
     keyboard: Option<String>,
     grab: Point<Pixels>,
+    hand: Rc<Cell<Option<Point<Pixels>>>>,
 }
 
 impl State {
-    pub(super) fn return_to(&mut self, id: &str) {
+    pub(super) fn width(&self) -> Pixels {
+        self.scroll.bounds().size.width
+    }
+
+    pub(super) fn title_visible(&self, card: &Card) -> bool {
+        let Some(layout) = &self.layout else {
+            return false;
+        };
+        let rect = layout.rect(card) + self.scroll.offset();
+        let room = self.scroll.bounds().size;
+        rect.left() >= Pixels::ZERO
+            && rect.right() <= room.width
+            && rect.top() >= Pixels::ZERO
+            && rect.top() + Density::Read.control() + S <= room.height
+    }
+
+    pub(super) fn resume(&mut self, id: &str) {
         self.keyboard = Some(id.to_owned());
+    }
+
+    pub(super) fn return_to(&mut self, id: &str) {
+        self.resume(id);
         self.reveal = self.keyboard.clone();
     }
 }
@@ -42,11 +65,7 @@ pub(super) fn reveal(root: &mut SplatRoot, id: &str) {
 
 /// The shortest column that fits the current panel. A card the DM has
 /// moved across two columns occupies both for the next automatic placement.
-pub(super) fn next_position(root: &SplatRoot) -> (i32, i32) {
-    let Some(board) = super::board(root) else {
-        return (0, 0);
-    };
-    let room = root.pages.canvas.active.viewport.scroll.bounds().size.width;
+pub(super) fn next_position(board: &crate::canvas::Board, room: Pixels) -> (i32, i32) {
     let columns = ((f32::from(room - S * 2.) as i32 + GAP) / (CARD_WIDTH + GAP)).max(1);
     (0..columns)
         .map(|col| {
@@ -82,7 +101,7 @@ struct Drag {
 
 fn drop_card(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if super::board(root).is_some_and(|board| board.revision() == drag.revision) {
-        let state = &root.pages.canvas.active.viewport;
+        let state = root.pages.canvas.viewport();
         let to = window.mouse_position()
             - state.scroll.bounds().origin
             - state.scroll.offset()
@@ -98,15 +117,42 @@ fn drop_card(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut Co
 }
 
 fn place(root: &mut SplatRoot, id: &str, x: i32, y: i32) {
-    if super::selected(root) != Some(id) {
+    if super::selected(root) != Some(id)
+        || matches!(root.pages.canvas.mode, super::Mode::Search { .. })
+    {
         super::choose_card(root, id);
     }
     super::move_card(root, id, x, y);
     reveal(root, id);
 }
 
-fn header_key(root: &mut SplatRoot, id: &str, key: &str) -> bool {
-    let step = f32::from(theme::L) as i32;
+key_table::actions! {
+    CardKey, CARD_KEYS {
+        Move [Chord::Arrows] => "Move the card",
+        Far [Chord::ShiftArrows] => "Move the card five steps",
+    }
+}
+
+pub(crate) fn key_section() -> key_table::Section {
+    key_table::Section::in_mode(
+        "On a canvas card",
+        "the card title has the keyboard",
+        CARD_KEYS,
+    )
+    .note("Press Enter to edit the note. Escape returns to its title. Drag empty space to pan.")
+}
+
+fn header_key(root: &mut SplatRoot, id: &str, event: &gpui::KeyDownEvent, cx: &gpui::App) -> bool {
+    let key = event.keystroke.key.as_str();
+    let modifiers = event.keystroke.modifiers;
+    let Some(action) = key_table::find(CARD_KEYS, key, modifiers, modifiers.secondary(cx)) else {
+        return false;
+    };
+    let step = (f32::from(theme::L) as i32)
+        * match action {
+            CardKey::Move => 1,
+            CardKey::Far => 5,
+        };
     let (dx, dy) = match key {
         "left" => (-step, 0),
         "right" => (step, 0),
@@ -139,7 +185,7 @@ fn header(
     let c = colors();
     let target = ElementId::Name(format!("canvas-header-{id}").into());
     let focus = kit::focus::own_stop(&target, window, cx);
-    let keyboard = &mut root.pages.canvas.active.viewport.keyboard;
+    let keyboard = &mut root.pages.canvas.viewport().keyboard;
     if keyboard.as_ref() == Some(id) {
         *keyboard = None;
         window.focus(&focus, cx);
@@ -177,13 +223,15 @@ fn header(
         .with_tooltip(if connecting {
             format!("Draw arrow to {title}")
         } else {
-            format!("{title} · Drag or use the arrow keys to move. Press Enter to edit.")
+            format!(
+                "{title} · Drag or use arrows to move. Hold Shift for larger steps. Enter edits."
+            )
         })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
                 window.focus(&pressed, cx);
-                let state = &mut root.pages.canvas.active.viewport;
+                let state = root.pages.canvas.viewport();
                 state.grab =
                     event.position - state.scroll.bounds().origin - state.scroll.offset() - at;
             }),
@@ -202,8 +250,7 @@ fn header(
             }
         }))
         .on_key_down(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
-            if !event.keystroke.modifiers.modified() && header_key(root, &key, &event.keystroke.key)
-            {
+            if header_key(root, &key, event, cx) {
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -220,6 +267,21 @@ fn header(
             kit::Button::quiet(ElementId::Name(format!("canvas-done-{id}").into()), "Done")
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, super::finish_editing)),
+        );
+    }
+    if !connecting && let Some(owner) = super::Subject::current(root, id) {
+        bar = bar.child(
+            kit::IconButton::new(
+                ElementId::Name(format!("canvas-open-{id}").into()),
+                icons::OPEN_OUT,
+                format!("Open {title} in World"),
+            )
+            .hint(format!(
+                "Open {title} in World. Alt+Left returns to the canvas."
+            ))
+            .on_click(cx.listener(move |root, _, window, cx| {
+                owner.open(root, window, cx);
+            })),
         );
     }
     if !connecting
@@ -258,6 +320,8 @@ fn outgoing(
             format!("{} · {target}", edge.label)
         };
         let remove = edge.id.clone();
+        let to = edge.to.clone();
+        let revision = layout.revision;
         let from = id.to_owned();
         rows = rows.child(
             kit::h_flex()
@@ -269,11 +333,20 @@ fn outgoing(
                     colors().accent,
                 ))
                 .child(
-                    kit::text::one_line(Type::Small, colors().muted, words.clone())
-                        .id(ElementId::Name(format!("canvas-line-{}", edge.id).into()))
-                        .min_w_0()
-                        .flex_1()
-                        .with_tooltip(words),
+                    div().min_w_0().flex_1().child(
+                        kit::Link::new(
+                            ElementId::Name(format!("canvas-line-{}", edge.id).into()),
+                            words.clone(),
+                        )
+                        .small()
+                        .cut()
+                        .hint(format!("Show card · {words}"))
+                        .on_click(kit::clicked(cx, move |root| {
+                            if super::board(root).is_some_and(|b| b.revision() == revision) {
+                                super::go_to(root, &to);
+                            }
+                        })),
+                    ),
                 )
                 .child(
                     kit::IconButton::new(
@@ -282,8 +355,10 @@ fn outgoing(
                         format!("Remove arrow to {target}"),
                     )
                     .on_click(kit::clicked(cx, move |root| {
-                        super::remove_edge(root, &remove);
-                        root.pages.canvas.active.viewport.return_to(&from);
+                        if super::board(root).is_some_and(|b| b.revision() == revision) {
+                            super::go_to(root, &from);
+                            super::change(root, |b| b.remove_edge(&remove));
+                        }
                     })),
                 ),
         );
@@ -313,8 +388,15 @@ fn render_card(
     let title = super::title(root, id);
     let chosen = super::selected(root) == Some(id.as_str());
     let editing = super::editing(root, id);
+    let new_note = chosen
+        && matches!(
+            root.pages.canvas.mode,
+            super::Mode::Editing(super::note::State::New)
+        );
     let rect = layout.rect(card);
     let c = colors();
+    let resolved = super::resolved(root, id);
+    let kind = super::note::card_type(root, id);
     let mut frame = kit::v_flex()
         .id(ElementId::Name(format!("canvas-card-{id}").into()))
         .absolute()
@@ -324,16 +406,62 @@ fn render_card(
         .h(rect.size.height)
         .overflow_hidden()
         .occlude()
-        .px(S)
-        .py(XS)
         .gap(XS)
         .bg(c.raised)
         .rounded(theme::RADIUS_LAYER)
         .border(theme::FOCUS_WIDTH)
-        .border_color(if chosen { c.accent } else { c.rule })
+        .border_color(if chosen { c.accent } else { c.rule });
+    if matches!(layout.view, geometry::View::Overview(_)) {
+        let to = id.clone();
+        let revision = layout.revision;
+        let target = ElementId::Name(format!("canvas-overview-{id}").into());
+        let focus = kit::focus::own_stop(&target, window, cx);
+        let kind = kind.unwrap_or_else(|| {
+            if resolved.is_some() {
+                crate::world::type_label(&crate::world::WorldType::NONE)
+            } else {
+                "Check path".into()
+            }
+        });
+        // Resize the card, never its text. Use the last line for the type
+        // only when there is already room for three lines of title.
+        let title_height = Type::Strong.line_px() * 3. + theme::FOCUS_WIDTH * 2.;
+        let roomy = rect.size.height >= title_height + Type::Small.line_px() + XS + S * 2.;
+        let ty = if rect.size.height < title_height + XS * 2. {
+            Type::Small
+        } else {
+            Type::Strong
+        };
+        let mut jump = frame
+            .p(if roomy { S } else { XS })
+            .cursor_pointer()
+            .hover(|style| style.bg(c.hover))
+            .child(kit::text::lines(ty, c.text, title.clone(), 3))
+            .with_tooltip(format!("{title} · {kind} · {}", card.file))
+            .on_click(kit::clicked(cx, move |root| {
+                if super::board(root).is_some_and(|b| b.revision() == revision) {
+                    super::go_to(root, &to);
+                }
+            }));
+        if roomy {
+            jump = jump.child(kit::secondary_text(kind).truncate());
+        }
+        if reveal {
+            jump = jump.child(kit::reveal::reveal(kit::reveal::Align::Least));
+        }
+        let jump = kit::named_target(jump, gpui::Role::Button, format!("Show card {title}"));
+        return kit::focus::tab_stop(jump, &focus, kit::focus::Ring::Border, window, cx)
+            .into_any_element();
+    }
+    frame = frame
+        .px(S)
+        .py(XS)
         .child(header(root, card, &title, layout.revision, window, cx))
         .child(kit::rule());
-    if let Some(at) = super::resolved(root, id) {
+    if let Some(at) = resolved {
+        if let Some(kind) = kind {
+            frame = frame.child(kit::secondary_text(kind).truncate().flex_none());
+        }
         frame = frame.child(super::properties::render(
             root,
             id,
@@ -403,10 +531,80 @@ fn render_card(
     } else {
         frame = frame.children(outgoing(root, layout, id, cx));
     }
-    if reveal {
+    // The new note and its creation result appear together after indexing.
+    // Reveal once when the editor opens in the space left above that result.
+    if reveal
+        || (new_note
+            && matches!(
+                root.pages.canvas.mode,
+                super::Mode::Editing(super::note::State::Open(_))
+            ))
+    {
         frame = frame.child(kit::reveal::reveal(kit::reveal::Align::Least));
     }
     frame.into_any_element()
+}
+
+/// Only the exposed background can start a pan. Follow the pointer across
+/// cards and outside the plane until it lifts, including between frames.
+fn background(
+    scroll: gpui::ScrollHandle,
+    hand: Rc<Cell<Option<Point<Pixels>>>>,
+    layout: Rc<geometry::Layout>,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
+    let start = hand.clone();
+    let view = scroll.clone();
+    div()
+        .id("canvas-background")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .cursor_grab()
+        .on_mouse_down(MouseButton::Left, move |event, _, _| {
+            start.set(Some(event.position));
+        })
+        .on_click(
+            cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
+                if event.click_count() == 2
+                    && matches!(
+                        root.pages.canvas.mode,
+                        super::Mode::Browse | super::Mode::Editing(_)
+                    )
+                    && super::board(root).is_some_and(|board| board.revision() == layout.revision)
+                {
+                    let at = layout
+                        .position(window.mouse_position() - view.bounds().origin - view.offset());
+                    super::search(root, super::Placement::Add(Some(at)));
+                    cx.notify();
+                }
+            }),
+        )
+        .child(kit::on_paint(move |_, window, _| {
+            let moves = hand.clone();
+            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                if !phase.capture() || moves.get().is_none() {
+                    return;
+                }
+                if event.pressed_button != Some(MouseButton::Left) || cx.has_active_drag() {
+                    moves.set(None);
+                } else if let Some(last) = moves.replace(Some(event.position)) {
+                    kit::scroll::pan_by(&scroll, event.position - last, window);
+                }
+            });
+            let up = hand.clone();
+            window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, _| {
+                if phase.capture() {
+                    up.set(None);
+                }
+            });
+            window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, _| {
+                if phase.capture() {
+                    hand.set(None);
+                }
+            });
+        }))
 }
 
 pub(super) fn render(
@@ -414,10 +612,19 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let state = &mut root.pages.canvas.active.viewport;
+    let overview = matches!(root.pages.canvas.mode, super::Mode::Overview(_));
+    let position = match root.pages.canvas.mode {
+        super::Mode::Search {
+            placement: super::Placement::Add(at),
+            ..
+        } => at,
+        _ => None,
+    };
+    let state = root.pages.canvas.viewport();
     let previous_host = state.host.replace(root.app.page);
     let scroll = state.scroll.clone();
     let gesture = state.gesture.clone();
+    let hand = state.hand.clone();
     let mut reveal = state.reveal.take();
     let previous = state.layout.take();
     let Some(board) = super::board(root) else {
@@ -433,21 +640,36 @@ pub(super) fn render(
     }
     // At the smallest window size with Lookup open, keep both the
     // title and its Insert link button in view. File geometry is untouched.
-    let limit = (scroll.bounds().size.width - S * 2.).max(px(180.));
-    let layout = previous
-        .filter(|layout| layout.revision == board.revision() && layout.limit == limit)
-        .unwrap_or_else(|| Rc::new(geometry::Layout::new(board, limit)));
+    let projection = if overview {
+        geometry::View::Overview(scroll.bounds().size)
+    } else {
+        geometry::View::Reading((scroll.bounds().size.width - S * 2.).max(px(180.)))
+    };
+    let previous =
+        previous.filter(|layout| layout.revision == board.revision() && layout.view == projection);
+    let show_position = previous.is_none();
+    if position.is_some() {
+        reveal = None;
+    }
+    let layout = previous.unwrap_or_else(|| Rc::new(geometry::Layout::new(board, projection)));
     let view = Bounds::new(Point::default() - scroll.offset(), scroll.bounds().size);
     let front = reveal.as_deref().or_else(|| super::selected(root));
     let (cards, lines) = layout.visible(board, view, front);
     let revision = layout.revision;
-    root.pages.canvas.active.viewport.layout = Some(layout.clone());
+    let state = root.pages.canvas.viewport();
+    // A new plane gets its real width during layout. Repeat the reveal on
+    // that first measured frame, when a full-width card may need more room.
+    if scroll.bounds().size.width == Pixels::ZERO {
+        state.reveal = reveal.clone();
+    }
+    state.layout = Some(layout.clone());
     let mut plane = div()
         .relative()
         .min_w_full()
         .min_h_full()
         .w(layout.extent.width)
         .h(layout.extent.height)
+        .child(background(scroll.clone(), hand, layout.clone(), cx))
         .child(kit::on_paint(move |bounds, window, _| {
             if lines.is_empty() {
                 return;
@@ -460,6 +682,31 @@ pub(super) fn render(
                 window.paint_path(path, colors().accent);
             }
         }));
+    if let Some(at) = position {
+        let rect = layout.placement(at);
+        let mut marker = div()
+            .absolute()
+            .left(rect.left())
+            .top(rect.top())
+            .w(rect.size.width)
+            .h(rect.size.height)
+            .border(theme::FOCUS_WIDTH)
+            .border_color(colors().accent)
+            .rounded(theme::RADIUS_LAYER)
+            .p(S)
+            .child(kit::secondary_text("New card"));
+        if show_position {
+            marker = marker.child(kit::reveal::reveal(kit::reveal::Align::Least));
+        }
+        plane = plane
+            .w(layout.extent.width.max(rect.right() + S))
+            .h(layout.extent.height.max(rect.bottom() + S))
+            .child(kit::target(marker, "New card position"));
+    } else if super::board(root).is_some_and(|board| board.cards().is_empty()) {
+        plane = plane.child(
+            kit::secondary_text("Double-click here or choose Add note to start.").m(theme::L),
+        );
+    }
     for card in cards {
         plane = plane.child(render_card(
             root,

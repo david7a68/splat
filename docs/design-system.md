@@ -2973,6 +2973,32 @@ selected card. Show **Insert link** only beside the session draft. Limit the
 **Add note** search and results to `LIST_MEASURE`. The canvas works before
 the first session.
 
+In both World and Session, keep search beside the board when a full card
+and the search column fit. Mark matches already **On canvas**. Choosing
+one brings its card forward and keeps the last Undo. **Reconnect** always
+acts on the broken card. Give search and **Overview** temporary scroll
+positions so leaving them can restore the reading view.
+
+Show a note’s type on its card and before its path in search results.
+With a title in **Add note**, offer **Create note** for a plain note and
+**Create by type** for the built-in World types. Use the same choices and
+descriptions as the note editor. Block only the choices whose files are
+already taken. **Another type…** searches the campaign’s own types and
+accepts a new one. Keep filtered searches and **Reconnect**
+free of creation actions. Open the new card at the first empty heading of
+its World template. A World event leaves the play Timeline unchanged.
+
+Drag empty space to pan. Double-click it to start **Add note** at that
+point. Show the new card’s outline when the board fits beside search.
+Use the point only for this search and only for a new placement.
+**Overview** fits the card layout and arrows to
+the available space, down to a quarter scale. Keep the text at a readable
+size. Give the title up to three lines before adding the note type. On
+larger boards, keep panning and **Cards** available. Selecting a card here,
+choosing it in **Cards** or following an arrow label returns to the title
+at reading size. **Open in World** opens that exact file in the World
+reader. Back returns to the card.
+
 ### Storylines
 
 **Storylines** opens a **Journal** grouped by party status. **By place** lists the people and
@@ -4855,7 +4881,8 @@ even when the panel is closed. Keep both buttons visible when the panel closes.
   scrolling area. When the names do not fit, offer a searchable picker.
   Each canvas keeps its own scroll position and selection during a visit.
   Select a card to bring it forward. Drag its title or use the arrow keys on
-  the title to move it. **Cards** finds a card by name, even behind another.
+  the title to move it. Hold Shift for five steps at once. **Cards** finds
+  a card by name, type or file, even behind another. Use the same [canvas controls](#canvases) as World.
   Show **Place**, **Home base** and **Part of** separately. Use the same
   Place edit and Undo as World. An arrow records an idea on this canvas.
   Open the target picker directly for a keyboard user. Give each outgoing

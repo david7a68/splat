@@ -4859,6 +4859,12 @@ impl Lookup {
         self.index.clone()
     }
 
+    /// Creation needs the actual type key. Distinct types can share a display label.
+    pub fn custom_types(&self) -> Option<(u64, &ChoiceList<world::WorldType>)> {
+        let index = self.index.as_ref()?;
+        Some((index.generation(), &index.world_lists.custom_types))
+    }
+
     /// A test's read of the index that stops before it gives an answer, as a failed read does.
     #[cfg(any(test, feature = "test-support"))]
     pub fn stop_reading(&mut self) {
@@ -5850,6 +5856,7 @@ pub use held::{HeldEnd, HeldNpc};
 pub struct WorldLists {
     filter: filtered::Options,
     type_folders: BTreeMap<world::WorldType, String>,
+    custom_types: ChoiceList<world::WorldType>,
     pub notes: Arc<ChoiceList<Uuid>>,
     pub places: Arc<ChoiceList<Uuid>>,
     pub creatures: Arc<ChoiceList<Uuid>>,
@@ -5891,12 +5898,21 @@ impl WorldLists {
             Some(before) => Arc::new(ChoiceList::follow(before, rows)),
             None => Arc::new(ChoiceList::new(rows)),
         };
+        let type_folders = world::type_folders(notes.iter().map(|&at| {
+            let entry = &index.items[at].entry;
+            (entry.path.as_str(), world::world_type(entry))
+        }));
+        let custom = type_folders
+            .keys()
+            .filter(|kind| kind.definition().is_none())
+            .map(|kind| (kind.clone(), kind.as_str().to_owned(), None));
         Self {
             filter: filtered::Options::follow(before.map(|b| &b.filter), index, &places),
-            type_folders: world::type_folders(notes.iter().map(|&at| {
-                let entry = &index.items[at].entry;
-                (entry.path.as_str(), world::world_type(entry))
-            })),
+            custom_types: match before {
+                Some(before) => ChoiceList::follow(&before.custom_types, custom.collect()),
+                None => ChoiceList::new(custom),
+            },
+            type_folders,
             notes: kept(
                 before.map(|b| &b.notes),
                 notes.iter().map(|&at| row(at)).collect(),

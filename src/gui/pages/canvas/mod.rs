@@ -7,15 +7,20 @@ mod properties;
 #[cfg(test)]
 mod tests;
 mod viewport;
+pub(crate) use viewport::key_section;
 
 use crate::canvas::{self, Board};
+use crate::design::memo::Revised;
 use crate::gui::{SplatRoot, kit, theme};
+use crate::lookup::{Item, NoteFile};
+use crate::persistence::Campaign;
 use crate::sessions::page::Panel;
 use crate::world::files::Note;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
 };
 use serde::{Deserialize, Serialize};
+use splat_content::matching::choices::ChoiceList;
 use splat_content::recovery::{Drafts, Editor, Kind};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -40,6 +45,8 @@ pub(crate) struct State {
     active: Workspace,
     parked: HashMap<Owner, Workspace>,
     names: Vec<String>,
+    name_choices: Revised<ChoiceList<String>>,
+    cards: controls::Cards,
     read_error: Option<String>,
     actions: actions::State,
     mode: Mode,
@@ -60,13 +67,23 @@ enum Mode {
     Browse,
     Editing(note::State),
     Search {
-        replace: Option<String>,
+        placement: Placement,
+        preview: Box<viewport::State>,
     },
+    Overview(Box<viewport::State>),
     Target,
     Form {
         purpose: Purpose,
         focus: bool,
     },
+}
+
+/// The destination lasts for one search. Discarding the search also
+/// discards the point chosen on the board.
+#[derive(Clone)]
+enum Placement {
+    Add(Option<(i32, i32)>),
+    Reconnect(String),
 }
 
 /// The draft holds only the words. A note selected in World is part of
@@ -98,6 +115,15 @@ enum Input {
 }
 
 impl State {
+    /// A temporary view can pan to show the selected card without changing
+    /// the reading position or the room used for the next placement.
+    fn viewport(&mut self) -> &mut viewport::State {
+        match &mut self.mode {
+            Mode::Search { preview, .. } | Mode::Overview(preview) => preview,
+            _ => &mut self.active.viewport,
+        }
+    }
+
     pub(crate) fn recover(&mut self, drafts: &mut Drafts) {
         let Some((campaign, _)) = &self.owner else {
             return;
@@ -193,6 +219,14 @@ impl State {
         }
     }
 
+    fn index_names(&mut self) {
+        self.name_choices = Revised::new(ChoiceList::new(
+            self.names
+                .iter()
+                .map(|name| (name.clone(), name.clone(), None)),
+        ));
+    }
+
     fn reload(&mut self) {
         let Some((_, folder)) = &self.owner else {
             return;
@@ -204,6 +238,7 @@ impl State {
                 return;
             }
         };
+        self.index_names();
         self.active
             .open
             .retain(|key, _| self.names.binary_search(key).is_ok());
@@ -234,6 +269,7 @@ impl State {
                 let board = Board::create(folder, words)?;
                 self.names.push(board.name().to_owned());
                 self.names.sort();
+                self.index_names();
                 self.install(board);
             }
             Input::Arrow { board, from, to } => {
@@ -277,12 +313,64 @@ fn title(root: &SplatRoot, id: &str) -> String {
     if let Some(at) = resolved(root, id)
         && let Some(index) = root.app.lookup.index()
     {
-        return index.items[at].entry.name.clone();
+        return index.shown_name(at);
     }
     board(root)
         .and_then(|b| b.card(id))
         .map(|c| c.file.clone())
         .unwrap_or_default()
+}
+
+/// Identify both the placement and the file it showed when pressed.
+#[derive(PartialEq)]
+struct Subject {
+    board: String,
+    card: String,
+    campaign: Uuid,
+    file: NoteFile,
+}
+
+impl Subject {
+    fn new(root: &SplatRoot, card: &str, campaign: &Campaign, item: &Item) -> Self {
+        Self {
+            board: root.pages.canvas.active.current.clone().unwrap_or_default(),
+            card: card.to_owned(),
+            campaign: campaign.id,
+            file: NoteFile::of(&item.entry),
+        }
+    }
+
+    fn current(root: &SplatRoot, card: &str) -> Option<Self> {
+        let (campaign, index) = super::world::world(root)?;
+        let item = &index.items[resolved(root, card)?];
+        Some(Self::new(root, card, &campaign, item))
+    }
+
+    fn open(&self, root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+        // The World reader navigates by ID. A sync copy with that same ID
+        // must never take this card to the other file.
+        if Self::current(root, &self.card).as_ref() != Some(self)
+            || !root
+                .app
+                .lookup
+                .index()
+                .is_some_and(|index| index.position(self.file.id()) == resolved(root, &self.card))
+        {
+            error(
+                root,
+                format!(
+                    "Check {}. The note changed or shares its ID with another file.",
+                    self.file.path()
+                ),
+            );
+            cx.notify();
+            return;
+        }
+        go_to(root, &self.card);
+        root.app.world_page.reveal(self.campaign, self.file.id());
+        root.show_page(crate::Page::World, cx);
+        window.focus(&root.focus, cx);
+    }
 }
 
 fn error(root: &mut SplatRoot, reason: String) {
@@ -298,7 +386,13 @@ fn finish_editing(root: &mut SplatRoot) {
 fn cancel(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
     if let Some(id) = state.tab().and_then(|tab| tab.selection.clone()) {
-        state.active.viewport.return_to(&id);
+        if !matches!(state.mode, Mode::Search { .. } | Mode::Overview(_)) {
+            state.active.viewport.return_to(&id);
+        } else if let Some(card) = state.tab().and_then(|tab| tab.board.card(&id))
+            && state.active.viewport.title_visible(card)
+        {
+            state.active.viewport.resume(&id);
+        }
     }
     state.reset();
 }
@@ -314,6 +408,7 @@ fn editing(root: &SplatRoot, id: &str) -> bool {
 fn choose_card(root: &mut SplatRoot, id: &str) {
     let state = &mut root.pages.canvas;
     let target = matches!(state.mode, Mode::Target);
+    let preview = matches!(state.mode, Mode::Search { .. });
     let Some(tab) = state.tab_mut() else { return };
     if tab.board.card(id).is_none() {
         return;
@@ -336,6 +431,22 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
     } else {
         tab.selection = Some(id.to_owned());
         state.reset();
+        // The temporary view can be looking at a different part of the
+        // board. A press on the preview's title or text leaves that view.
+        if preview {
+            viewport::reveal(root, id);
+        }
+    }
+}
+
+/// Navigation lands on the actual placement, ready for the next keystroke.
+/// An arrow target instead gives the keyboard to the label field.
+fn go_to(root: &mut SplatRoot, id: &str) {
+    choose_card(root, id);
+    if matches!(root.pages.canvas.mode, Mode::Browse) && selected(root) == Some(id) {
+        root.pages.canvas.active.viewport.return_to(id);
+    } else if matches!(root.pages.canvas.mode, Mode::Form { .. }) {
+        viewport::reveal(root, id);
     }
 }
 
@@ -350,25 +461,33 @@ fn edit_card(root: &mut SplatRoot, id: &str) {
     }
 }
 
-fn search(root: &mut SplatRoot, replace: Option<String>) {
+fn search(root: &mut SplatRoot, placement: Placement) {
     let state = &mut root.pages.canvas;
     state.reset();
-    state.mode = Mode::Search { replace };
+    state.mode = Mode::Search {
+        placement,
+        preview: Box::default(),
+    };
 }
 
 fn reconnect(root: &mut SplatRoot, id: &str) {
     if connect_mode(root) {
         choose_card(root, id);
     } else {
-        search(root, Some(id.to_owned()));
+        search(root, Placement::Reconnect(id.to_owned()));
     }
 }
 
-fn place(root: &mut SplatRoot, file: &str, note_id: Option<Uuid>, new: bool) {
-    let Mode::Search { replace } = &root.pages.canvas.mode else {
+enum Source<'a> {
+    Existing(&'a Item),
+    Created(&'a str, Option<Uuid>),
+}
+
+fn place(root: &mut SplatRoot, source: Source<'_>) {
+    let Mode::Search { placement, .. } = &root.pages.canvas.mode else {
         return;
     };
-    place_on_board(root, file, note_id, new, replace.clone());
+    place_on_board(root, source, placement.clone());
 }
 
 /// Both World menus name the destination shown at the time of the press.
@@ -429,53 +548,61 @@ fn from_world(root: &mut SplatRoot, note: &Note) {
         );
         return;
     };
-    let Some(board) = board(root) else { return };
-    if let Some(card) = board
-        .cards()
-        .iter()
-        .find(|card| card.file == note.path && card.note_id.is_none_or(|id| id == note.id))
-    {
-        let id = card.id.clone();
-        choose_card(root, &id);
-        root.pages.canvas.active.viewport.return_to(&id);
-    } else {
-        let hint = (index.items[at].entry.kind == "world").then_some(note.id);
-        place_on_board(root, &note.path, hint, false, None);
-    }
+    place_on_board(
+        root,
+        Source::Existing(&index.items[at]),
+        Placement::Add(None),
+    );
 }
 
-fn place_on_board(
-    root: &mut SplatRoot,
-    file: &str,
-    note_id: Option<Uuid>,
-    new: bool,
-    replace: Option<String>,
-) {
-    let (x, y) = viewport::next_position(root);
+fn place_on_board(root: &mut SplatRoot, source: Source<'_>, placement: Placement) {
+    // The outline, reader and Add note all find the same placement. A
+    // reconnect is an explicit edit to a particular card, even for a file
+    // that already appears elsewhere on this board.
+    let (file, note_id) = match source {
+        Source::Existing(item) => {
+            let entry = &item.entry;
+            if matches!(placement, Placement::Add(_))
+                && let Some(card) = board(root).and_then(|b| b.placement(&entry.path, entry.id))
+            {
+                let id = card.id.clone();
+                go_to(root, &id);
+                return;
+            }
+            (
+                entry.path.as_str(),
+                (entry.kind == "world").then_some(entry.id),
+            )
+        }
+        Source::Created(path, id) => (path, id),
+    };
+    let room = root.pages.canvas.active.viewport.width();
     let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
-    let result = match replace {
-        Some(id) => tab.board.reconnect(&id, file, note_id).map(|()| id),
-        None => tab.board.add(
-            file,
-            note_id,
-            x,
-            y,
-            viewport::CARD_WIDTH,
-            viewport::CARD_HEIGHT,
-        ),
+    let result = match placement {
+        Placement::Reconnect(id) => tab.board.reconnect(&id, file, note_id).map(|()| id),
+        Placement::Add(at) => {
+            let (x, y) = at.unwrap_or_else(|| viewport::next_position(&tab.board, room));
+            tab.board.add(
+                file,
+                note_id,
+                x,
+                y,
+                viewport::CARD_WIDTH,
+                viewport::CARD_HEIGHT,
+            )
+        }
     };
     match result {
         Ok(id) => {
-            choose_card(root, &id);
-            if new {
+            if matches!(source, Source::Created(..)) {
+                choose_card(root, &id);
                 root.pages.canvas.mode = Mode::Editing(note::State::New);
-                viewport::reveal(root, &id);
             } else {
-                root.pages.canvas.active.viewport.return_to(&id);
+                go_to(root, &id);
             }
         }
-        Err(reason) if new => error(
+        Err(reason) if matches!(source, Source::Created(..)) => error(
             root,
             format!("Created {file}. Could not add its card. {reason}"),
         ),
@@ -488,10 +615,6 @@ fn change(root: &mut SplatRoot, write: impl FnOnce(&mut Board) -> Result<(), Str
     if let Some(tab) = state.tab_mut() {
         state.error = write(&mut tab.board).err();
     }
-}
-
-fn remove_edge(root: &mut SplatRoot, id: &str) {
-    change(root, |b| b.remove_edge(id));
 }
 
 fn move_card(root: &mut SplatRoot, id: &str, x: i32, y: i32) {
@@ -528,13 +651,32 @@ pub(super) fn render(
         .gap(theme::XS)
         .child(controls::render(root, width, window, cx));
     if matches!(root.pages.canvas.mode, Mode::Search { .. }) {
-        panel = panel.child(actions::render(root, width, window, cx));
-    } else if let Some(board) = board(root) {
-        if board.cards().is_empty() {
-            panel = panel.child(kit::secondary_text("Add a note to start this canvas."));
+        // Keep the board in sight when both a full search and a card fit.
+        let column = (width * 0.4).clamp(theme::PANEL_MIN_WIDTH, theme::FORM_WIDTH);
+        let room = width - column - theme::L;
+        if room >= gpui::px(viewport::CARD_WIDTH as f32) + theme::SCROLL_BAR_WIDTH + theme::L * 2.
+            && board(root).is_some_and(|b| !b.cards().is_empty())
+        {
+            let search = actions::render(root, column, window, cx);
+            panel = panel.child(
+                kit::h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .gap(theme::L)
+                    .child(
+                        kit::v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(viewport::render(root, window, cx)),
+                    )
+                    .child(kit::v_flex().w(column).flex_none().child(search)),
+            );
         } else {
-            panel = panel.child(viewport::render(root, window, cx));
+            panel = panel.child(actions::render(root, width, window, cx));
         }
+    } else if board(root).is_some() {
+        panel = panel.child(viewport::render(root, window, cx));
     } else if root.pages.canvas.names.is_empty() {
         panel = panel.child(kit::secondary_text(
             "Create a canvas to arrange notes and connect ideas.",
@@ -544,13 +686,13 @@ pub(super) fn render(
     let panel = panel.on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
         if event.keystroke.key == "escape"
             && !event.keystroke.modifiers.modified()
-            && connect_mode(root)
+            && (connect_mode(root) || matches!(root.pages.canvas.mode, Mode::Overview(_)))
         {
             cancel(root);
             cx.stop_propagation();
             cx.notify();
         }
     }));
-    let surface = scope.surface(panel);
+    let surface = scope.surface(kit::layer::scroll_room(panel, theme::FOCUS_WIDTH));
     kit::tabs::scope(kit::v_flex().size_full().child(surface), controls::TABS).into_any_element()
 }

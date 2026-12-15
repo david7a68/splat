@@ -221,6 +221,9 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
         )],
         Page::Campaign | Page::Settings => Vec::new(),
     };
+    if matches!(page, Page::World | Page::Sessions) {
+        sections.push(pages::canvas::key_section());
+    }
     if let Some(action) = pages::new_item(page) {
         let new = KeyRow {
             words: action.label,

@@ -2,7 +2,7 @@
 //! words without opening a draft or keeping an editor alive.
 use crate::gui::pages::world::{self, reader};
 use crate::gui::{SplatRoot, kit, theme};
-use crate::lookup::NoteFile;
+use crate::lookup::{Item, NoteFile};
 use crate::sessions;
 use crate::world::texts::{Place, TextState};
 use gpui::{
@@ -10,6 +10,20 @@ use gpui::{
     Styled, Window, div, prelude::FluentBuilder as _,
 };
 use uuid::Uuid;
+
+/// Types belong to the World file, including when a DM changes one outside Splat.
+pub(super) fn type_name(item: &Item) -> Option<String> {
+    if item.is_world_note() {
+        return None;
+    }
+    let kind = crate::world::world_type(&item.entry);
+    (!kind.is_none()).then(|| crate::world::type_label(&kind))
+}
+
+pub(super) fn card_type(root: &SplatRoot, id: &str) -> Option<String> {
+    let index = root.app.lookup.index()?;
+    type_name(&index.items[super::resolved(root, id)?])
+}
 
 pub(super) enum State {
     Existing,
@@ -131,7 +145,11 @@ pub(super) fn render(
         _ => {
             let handle = kit::NoteHandle::new("", window, cx);
             handle.follow(&view.snapshot, window, cx);
-            handle.focus(window, cx);
+            // Creation parked focus on the page until the index found the new file.
+            // Leave it alone if the DM has since moved to the draft or Lookup.
+            if !matches!(state, State::New) || root.focus.is_focused(window) {
+                handle.focus(window, cx);
+            }
             // The first words go under the first blank prompt in the campaign’s
             // template. Opening the card alone writes no blank lines.
             if matches!(state, State::New) && !view.words.is_empty() {

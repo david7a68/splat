@@ -13,7 +13,7 @@ Make each action available by mouse and keyboard.
   last time’s notes. Create named campaign canvases and switch tabs
   without losing the draft’s selection, scroll position or unsaved words.
 - Find an existing World note by name or words. Show paths for matches.
-  Create a plain note or a storyline here. A title is enough to start.
+  Create a plain note, a built-in World type or a type of your own here.
   Paste a paragraph from the draft or write directly on the card. All views
   of a note share its text, autosave and typing history.
 - Move cards freely and reach cards outside the view. Draw a connection,

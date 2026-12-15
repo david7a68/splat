@@ -65,14 +65,20 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Choose **Canvas** to arrange notes beside the draft. It shares your
   [World canvases](world-and-loot.md#arrange-notes-on-a-canvas). Select **New canvas**,
   type a name and press Enter. **Add note** finds a note by its name or text.
-  You can also use the search words to create a note or storyline.
+  To use the name for a new card, select **Create note** for a plain note
+  or **Create by type** for a World entry. **Another type…** lets you find
+  or enter a custom type. **Event** creates a World history
+  note and leaves the play Timeline unchanged.
   Select a card’s text to edit the note. Drag its title to move the card.
   With the keyboard, focus the title. Use the arrow keys to move the card,
   press Enter to edit it and press Escape to return to the title.
-  Use **Cards** to find a card outside the view.
+  Drag empty space to pan. Use **Overview** to see the layout or **Cards**
+  to find a card by name. You can open a card in World and press Alt+Left
+  to return to your draft.
 - To try an idea, select a card, choose **Draw arrow** and select a second
   card. Give the arrow a label if useful, then press Enter. If you leave a
-  label unfinished, **Resume arrow** brings it back. To change where a
+  label unfinished, **Resume arrow** brings it back. Select a saved arrow
+  label to go to the other card. To change where a
   character is, select the value beside **Place** and choose a location.
   An arrow alone leaves the character’s place unchanged.
 - Select words in the draft or place the cursor where a link belongs.
