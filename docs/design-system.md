@@ -2481,9 +2481,14 @@ Library confirms the addition and offers Open draft to reach the separate Undo u
 The warning action (`Copy Captain Varra to Ashen Marches`) copies and reconnects one entry; its result
 names both in the button's words (`Captain Varra copied to Ashen Marches and linked.`), and `Undo copy Captain Varra`
 (the whole label where its line has room, else `Undo copy`: ruling M9) restores the reference and removes the
-unchanged copy.
+unchanged copy. If the copy is missing, name the file Splat cannot find. If the copy has other
+bytes, keep it and explain how to change the link in Markdown.
 
 ## Files and recovery
+
+When a single save finds its input missing, keep the draft and ask the DM how to proceed.
+A batch or Undo has no new words to save. Refuse it and name the missing file.
+When another file occupies a new path, say that the file already exists.
 
 Move a single session note to Trash at once and offer Undo. Ask first if deletion is
 permanent or covers several files. Show which files will go and what will stay.

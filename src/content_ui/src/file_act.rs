@@ -2,8 +2,8 @@
 //! and its Undo share that record even when the draft moves to another revision.
 
 use crate::design::outcome::{Sentence, Undo};
-use crate::file_batch::{self, FileAct, Written};
-use crate::library::{NOTE_CHANGED, ReadOnly, note_path};
+use crate::file_batch::{self, Action, FileAct, Written};
+use crate::library::{ReadOnly, note_path};
 use crate::note_draft::{not_saved_because, not_saved_for_sure};
 use splat_content::content::Entry;
 use std::{path::Path, sync::Arc};
@@ -39,6 +39,11 @@ pub struct WriteUndo(Arc<FileAct<String, String>>);
 impl WriteUndo {
     pub fn of(wrote: &Wrote) -> Option<Self> {
         Some(Self(Arc::new(wrote.0.replacement()?)))
+    }
+
+    pub fn restore_session(&self) -> Result<Option<String>, String> {
+        Restore::Draft(self, None, self.path())
+            .put_back(|reason| reason.explain(self.path(), Action::RestoreSession))
     }
 
     pub fn replaced(&self) -> &str {
@@ -284,7 +289,6 @@ where
 /// A draft follows its current file. A package note must still resolve inside its
 /// root. Ready can include other files in the same batch.
 pub enum Restore<'a> {
-    Session(&'a WriteUndo),
     Draft(&'a WriteUndo, Option<&'a Path>, &'a Path),
     Entry(&'a WriteUndo, &'a Path, &'a str),
     Ready(&'a FileAct, &'a Path, &'a str),
@@ -295,7 +299,6 @@ impl Restore<'_> {
         let restore = || {
             let path;
             let (undo, root, target) = match self {
-                Self::Session(undo) => (undo, None, undo.path()),
                 Self::Draft(undo, root, path) => (undo, root, path),
                 Self::Entry(undo, root, relative) => {
                     path = note_path(root, relative).map_err(Refusal::Reason)?;
@@ -305,16 +308,21 @@ impl Restore<'_> {
                     let path = note_path(root, relative).map_err(Refusal::Reason)?;
                     writable(Some(root), &path)?;
                     return act
-                        .undo_with(|_, error, _| entry_fault(error, Path::new(relative)))
+                        .undo_with(|_, _| Action::CopyInto(root))
                         .map_err(Refusal::Reason);
                 }
             };
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "restore the note at its current guarded path"
-            )]
-            let wrote = write_guarded(root, target, Some(undo.written()), undo.replaced())?;
-            Ok(wrote.unsynced().map(str::to_owned))
+            writable(root, target)?;
+            let result = undo
+                .act()
+                .restore_at(target)
+                .expect("WriteUndo holds one replacement");
+            let warning = match &result {
+                Written::Unsynced(_, error) => Some(not_saved_for_sure(error)),
+                _ => None,
+            };
+            completed(target, result)?;
+            Ok(warning)
         };
         restore().map_err(words)
     }
@@ -325,11 +333,7 @@ impl Restore<'_> {
     reason = "assign a session identity against its original bytes"
 )]
 pub fn replace_session(path: &Path, before: &str, after: &str) -> Result<WriteUndo, String> {
-    replace(None, path, before, after).map_err(|error| {
-        error
-            .save_words()
-            .unwrap_or_else(|| "This session changed on disk. Reload before trying again.".into())
-    })
+    replace(None, path, before, after).map_err(|error| error.explain(path, Action::SeparateSession))
 }
 
 pub fn replace_entry(
@@ -363,7 +367,26 @@ pub enum Refusal {
     Reason(String),
 }
 
+/// A confirmed change ends the overwrite ticket. Other faults allow another press.
+#[derive(Debug)]
+pub enum OverwriteRefusal {
+    Changed,
+    Missing(String),
+    Retry(String),
+}
+
 impl Refusal {
+    pub(crate) fn overwrite(self, path: &Path) -> OverwriteRefusal {
+        use file_batch::Refusal::{Changed, Exists};
+        match self {
+            Self::Disk(Changed | Exists) => OverwriteRefusal::Changed,
+            Self::Disk(reason) if reason.missing() => {
+                OverwriteRefusal::Missing(reason.explain(path, Action::RestoreSession))
+            }
+            other => OverwriteRefusal::Retry(other.explain(path, Action::RestoreSession)),
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn failed(code: i32) -> Self {
         Self::Disk(file_batch::Refusal::Io(file_batch::Failed::new(
@@ -381,41 +404,20 @@ impl Refusal {
         }
     }
 
-    pub fn session_words(self) -> String {
-        self.save_words()
-            .unwrap_or_else(|| "This session changed on disk. Undo did not replace it.".into())
+    fn explain(self, path: &Path, action: Action<'_>) -> String {
+        match self {
+            Self::Reason(words) => words,
+            Self::Disk(error) => error.explain(path, action),
+        }
     }
 
     pub fn note_words(self, relative: &str) -> String {
-        match self {
-            Self::Reason(words) => words,
-            Self::Disk(error) => entry_fault(&error, Path::new(relative)),
-        }
+        let path = Path::new(relative);
+        self.explain(path, Action::Entry)
     }
 
     pub(crate) fn link_words(self, relative: &str) -> String {
-        match self {
-            Self::Disk(error) => link_fault(&error, relative),
-            Self::Reason(words) => words,
-        }
-    }
-}
-
-fn link_fault(error: &file_batch::Refusal, relative: &str) -> String {
-    error.fault(relative).map_or_else(
-        || "It changed on disk since Splat read it, so its links stay as they are.".into(),
-        |fault| fault.message(),
-    )
-}
-
-pub(crate) fn entry_fault(error: &file_batch::Refusal, relative: &Path) -> String {
-    match error {
-        file_batch::Refusal::Exists => {
-            "A note with this name already exists. Choose another name.".into()
-        }
-        _ => error
-            .fault(relative)
-            .map_or_else(|| NOTE_CHANGED.as_str().to_owned(), |fault| fault.message()),
+        self.explain(Path::new(relative), Action::UpdateLinks)
     }
 }
 
@@ -446,8 +448,15 @@ fn save<B: file_batch::FileBytes>(
     after: &str,
 ) -> Result<FileAct<B, String>, Refusal> {
     writable(root, path)?;
-    let act = match FileAct::save(path, expected, after, not_saved_for_sure) {
-        Written::Done(act) | Written::Unsynced(act, _) => act,
+    completed(
+        path,
+        FileAct::save(path, expected, after, not_saved_for_sure),
+    )
+}
+
+fn completed<T>(path: &Path, outcome: Written<T>) -> Result<T, Refusal> {
+    let result = match outcome {
+        Written::Done(value) | Written::Unsynced(value, _) => value,
         Written::Refused(error) => return Err(Refusal::Disk(error)),
         Written::NotRestored { kept, error } => {
             return Err(Refusal::Reason(file_batch::not_restored_words(
@@ -457,7 +466,7 @@ fn save<B: file_batch::FileBytes>(
     };
     #[cfg(any(test, feature = "test-support"))]
     crate::note_draft::WRITES.with(|writes| writes.set(writes.get() + 1));
-    Ok(act)
+    Ok(result)
 }
 
 pub fn save_entry(

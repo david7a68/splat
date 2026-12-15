@@ -1858,9 +1858,9 @@ pub fn create_made(
 
 /// Why a made note's file is not as Splat made it, in the DM's words.
 fn made_changed(made: &MadeNote) -> String {
-    format!(
-        "“{}” changed or moved since Splat made it, so it stays.",
-        made.name
+    batch::Refusal::Changed.explain(
+        Path::new(&made.relative),
+        batch::Action::RemoveNoteNamed(&made.name),
     )
 }
 
@@ -1870,7 +1870,9 @@ pub fn made_unchanged(campaign_root: &Path, made: &MadeNote) -> Result<(), Strin
     if !made_here(campaign_root, &made.relative, &made.act)? {
         return Err(made_changed(made));
     }
-    made.act.file_state().verify(|_| made_changed(made))
+    made.act
+        .file_state()
+        .verify(batch::Action::RemoveNoteNamed(&made.name))
 }
 
 fn made_here(
@@ -1904,7 +1906,7 @@ impl UnmakeError {
 fn removed_creation(
     path: &Path,
     removed: batch::Written<batch::Removed>,
-    changed: impl FnOnce() -> String,
+    action: batch::Action<'_>,
 ) -> Result<Option<String>, UnmakeError> {
     use batch::Written;
     match removed.forget_own(batch::OwnFile::Undone) {
@@ -1913,8 +1915,14 @@ fn removed_creation(
             "Removed {}. The system did not confirm the change to its folder.",
             path.display()
         ))),
-        Written::Refused(batch::Refusal::Changed) => Err(UnmakeError::Ended(changed())),
-        Written::Refused(reason) => Err(UnmakeError::Retry(reason.words(path))),
+        Written::Refused(reason) => {
+            let words = reason.explain(path, action);
+            if matches!(reason, batch::Refusal::Changed) || reason.missing() {
+                Err(UnmakeError::Ended(words))
+            } else {
+                Err(UnmakeError::Retry(words))
+            }
+        }
         Written::NotRestored { kept, error } => Err(UnmakeError::Ended(batch::not_restored_words(
             path, &kept, &error,
         ))),
@@ -1936,8 +1944,8 @@ pub fn unmake(
     let file = &made.act.files()[0];
     removed_creation(
         &file.path,
-        batch::remove_read(&file.path, file.after.as_bytes()),
-        || made_changed(made),
+        batch::remove_created(&file.path, file.after.as_bytes()),
+        batch::Action::RemoveNoteNamed(&made.name),
     )
 }
 
@@ -2079,10 +2087,7 @@ fn create_at(
                 before: None,
                 after: text,
             }],
-            |_, refusal, _| match refusal {
-                batch::Refusal::Exists => failed(std::io::ErrorKind::AlreadyExists.into()),
-                _ => refusal.words(Path::new(&relative)),
-            },
+            |_| batch::Action::CreateNote(&relative),
         )?
     } else {
         crate::file_act::save_entry(&campaign.path, &relative, None, &text)?
@@ -2253,15 +2258,15 @@ impl Created {
 
     /// Why Undo cannot remove the file now, or none.
     fn changed(&self, campaign: &Campaign) -> Option<String> {
-        let changed = || {
-            format!(
-                "{} changed since it was made, so nothing was undone.",
-                self.path
-            )
-        };
         match made_here(&campaign.path, &self.path, &self.act) {
-            Ok(true) => self.act.file_state().verify(|_| changed()).err(),
-            Ok(false) => Some(changed()),
+            Ok(true) => self
+                .act
+                .file_state()
+                .verify(batch::Action::UndoCreation)
+                .err(),
+            Ok(false) => Some(
+                batch::Refusal::Changed.explain(Path::new(&self.path), batch::Action::UndoCreation),
+            ),
             Err(error) => Some(error),
         }
     }
@@ -2270,7 +2275,9 @@ impl Created {
         if !made_here(&campaign.path, &self.path, &self.act)? {
             return Err(format!("Splat could not remove {}.", self.path));
         }
-        self.act.undo().map(drop)
+        self.act
+            .undo_with(|_, _| batch::Action::UndoCreation)
+            .map(drop)
     }
 }
 
@@ -2686,10 +2693,9 @@ impl Owned<'_, '_, FileRename> {
         // The move back must be able to work before any link goes back: the old path is free,
         // and the file holds what the rename left in it.
         if campaign.path.join(&rename.from).exists() {
-            return Err(format!(
-                "{} already exists. Nothing was renamed.",
-                rename.from
-            ));
+            return Err(
+                batch::Refusal::Exists.explain(Path::new(&rename.from), batch::Action::Rename)
+            );
         }
         let left = rename
             .links
@@ -2698,15 +2704,10 @@ impl Owned<'_, '_, FileRename> {
         if let Some(id) = texts::file_id(&rename.to, left) {
             texts.guard_rename(campaign.id, id)?;
         }
-        if file_fault::read_note(&campaign.path, &rename.to)
-            .ok()
-            .as_deref()
-            != Some(left)
-        {
-            return Err(format!(
-                "{} changed on disk. Nothing was renamed.",
-                rename.to
-            ));
+        if file_fault::read_note(&campaign.path, &rename.to)? != left {
+            return Err(
+                batch::Refusal::Changed.explain(Path::new(&rename.to), batch::Action::Rename)
+            );
         }
         if let Some(after) = &rename.retitled {
             if texts.writing_files(
@@ -2922,7 +2923,9 @@ impl FileRename {
         let at = index
             .at_path(from)
             .filter(|&at| index.items[at].entry.path == from && !index.items[at].is_heading())
-            .ok_or_else(|| format!("{from} changed on disk. Nothing was renamed."))?;
+            .ok_or_else(|| {
+                batch::Refusal::Changed.explain(Path::new(from), batch::Action::Rename)
+            })?;
         let seen = index.read_as_seen(from)?.ok_or_else(|| changed(from))?;
         let (old_path, old_stem) = path_and_stem(from);
         let (new_path, new_stem) = path_and_stem(to);
@@ -3063,7 +3066,7 @@ impl FileRename {
     ) -> Result<Self, String> {
         let plan = Self::plan(campaign, (from, to), &index)?;
         if plan.seen != seen {
-            return Err(format!("{from} changed on disk. Nothing was renamed."));
+            return Err(batch::Refusal::Changed.explain(Path::new(from), batch::Action::Rename));
         }
         Self::write(texts, campaign, plan)
     }
@@ -3198,9 +3201,9 @@ fn move_note_with(
     let source = crate::library::note_path(root, from)?;
     let target = crate::library::note_path(root, to)?;
     if file_fault::read_note(root, from)? != expected {
-        return Err(format!("{from} changed on disk. Nothing was renamed."));
+        return Err(batch::Refusal::Changed.explain(Path::new(from), batch::Action::Rename));
     }
-    let exists = || format!("{to} already exists. Nothing was renamed.");
+    let exists = || batch::Refusal::Exists.explain(Path::new(to), batch::Action::Rename);
     if std::fs::symlink_metadata(&target).is_ok() {
         return Err(exists());
     }
@@ -3224,16 +3227,9 @@ fn move_note_with(
                 let seen = batch::Print::of(expected.as_bytes());
                 let why = match (moves.remove)(&source, &seen) {
                     batch::Written::Done(_) | batch::Written::Unsynced(..) => return Ok(()),
-                    batch::Written::Refused(batch::Refusal::Changed | batch::Refusal::Exists) => {
-                        format!("{from} changed on disk. Nothing was renamed.")
+                    batch::Written::Refused(reason) => {
+                        reason.explain(Path::new(from), batch::Action::Rename)
                     }
-                    batch::Written::Refused(refusal) => format!(
-                        "{} Nothing was renamed.",
-                        refusal
-                            .fault(from)
-                            .map(|fault| fault.headline())
-                            .unwrap_or_default()
-                    ),
                     outcome @ batch::Written::NotRestored { .. } => {
                         outcome.words(&source).unwrap_or_default()
                     }
@@ -5744,6 +5740,14 @@ mod tests {
             "a refused Undo leaves the links"
         );
         std::fs::remove_file(&from).unwrap();
+        std::fs::remove_file(&to).unwrap();
+        assert!(
+            rename
+                .undo(&crate::world::texts::Texts::new(), &campaign)
+                .is_err_and(|words| words.starts_with("Splat cannot find Notes/Rook.md."))
+                && !from.exists(),
+            "Rename Undo names a missing destination"
+        );
         // Undo refuses when the renamed file changed since.
         std::fs::write(&to, format!("{renamed_own}\nAn outside edit.\n")).unwrap();
         assert!(

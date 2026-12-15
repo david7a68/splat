@@ -337,20 +337,15 @@ pub fn save(
     ))
 }
 
-/// Why a saved image is not as Splat saved it, in the DM's words.
-fn changed(made: &MadeImage) -> String {
-    format!(
-        "“{}” changed or moved since Splat saved it, so it stays.",
-        made.name
-    )
-}
-
 /// Compare the save receipt with the file without consuming Undo in a test.
 #[cfg(test)]
 fn unchanged(made: &MadeImage) -> Result<(), String> {
     match std::fs::read(&made.path) {
         Ok(bytes) if batch::BytesPrint::of(&bytes) == made.print => Ok(()),
-        _ => Err(changed(made)),
+        Ok(_) => {
+            Err(batch::Refusal::Changed.explain(&made.path, batch::Action::RemoveImage(&made.name)))
+        }
+        Err(error) => Err(batch::Refusal::Unreadable(error).words(&made.path)),
     }
 }
 
@@ -360,7 +355,7 @@ pub fn unmake(made: &MadeImage) -> Result<Option<String>, super::UnmakeError> {
     super::removed_creation(
         &made.path,
         batch::remove_seen_bytes(&made.path, &made.print),
-        || changed(made),
+        batch::Action::RemoveImage(&made.name),
     )
 }
 
@@ -494,8 +489,24 @@ mod tests {
             Err(super::super::UnmakeError::Ended(kept.to_owned()))
         );
         fs::write(&made.path, PNG).unwrap();
+        batch::fail_read(Some(&made.path));
+        let blocked = unmake(&made);
+        batch::fail_read(None);
+        assert!(
+            matches!(blocked, Err(super::super::UnmakeError::Retry(reason)) if reason.contains("no permission to read map 1.png")),
+            "An unreadable image keeps Undo for another press"
+        );
         assert_eq!(unmake(&made), Ok(None));
         assert!(!made.path.exists());
+        let missing = |reason: &str| reason.starts_with("Splat cannot find map 1.png.");
+        assert!(
+            unchanged(&made).is_err_and(|reason| missing(&reason)),
+            "The image check names a missing file"
+        );
+        assert!(
+            matches!(unmake(&made), Err(super::super::UnmakeError::Ended(reason)) if missing(&reason)),
+            "Image Undo ends and names a missing file"
+        );
         // At the campaign's root the path is the name; a mark that cuts a link is not kept.
         let root = save(campaign, campaign, "Ford|night #2", "png", PNG).unwrap();
         assert_eq!(root.embed, "![[Ford-night -2.png]]");

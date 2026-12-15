@@ -1718,14 +1718,11 @@ impl RemovedNote {
                 "This note is not a group.".to_owned()
             });
         }
+        use splat_campaign::file_batch::{Action, FileAct, Refusal};
         let print = shown
             .print(campaign)
-            .ok_or("The note changed on disk. Nothing was removed.")?;
-        let act = splat_campaign::file_batch::FileAct::delete_seen(
-            &path,
-            &print,
-            Some("The note changed on disk. Nothing was removed."),
-        )?;
+            .ok_or_else(|| Refusal::Changed.explain(&path, Action::RemoveNote))?;
+        let act = FileAct::delete_seen(&path, &print, Action::RemoveNote)?;
         Ok(Self {
             act,
             id: shown.id,

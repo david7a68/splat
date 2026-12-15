@@ -330,10 +330,8 @@ impl Owner {
                         if checking.pressed != Some(crate::lookup::text_hash(plan.seen()))
                             && !texts.holds(open, checking.key.id, plan.seen())
                         {
-                            return Err(format!(
-                                "{} changed on disk. Nothing was renamed.",
-                                plan.from
-                            ));
+                            return Err(batch::Refusal::Changed
+                                .explain(Path::new(&plan.from), batch::Action::Rename));
                         }
                         FileRename::write(texts, open, plan)
                     })(),

@@ -2,7 +2,7 @@
 use crate::{
     campaigns::Campaigns,
     file_act::{Wrote, save_entry, writable},
-    file_batch::{Change, FileAct},
+    file_batch::{Action as FileAction, Change, FileAct},
     library::{OwnerKey, note_path, note_text},
     persistence::{Campaign, Module},
 };
@@ -505,7 +505,7 @@ impl ContentEdits {
         }
         match self.act.file_state() {
             FileState::Holds => true,
-            FileState::Changed(_) | FileState::Unknown(..) => false,
+            FileState::Changed(..) | FileState::Unknown(..) => false,
         }
     }
 
@@ -600,7 +600,7 @@ impl ContentEdits {
             });
             names.push((root, path));
         }
-        let act = FileAct::write_with(changes, |i, error, _| edit_fault(&names[i].1, error))?;
+        let act = FileAct::write_with(changes, |i| FileAction::Edit(&names[i].1))?;
         Ok(Self { files: names, act })
     }
 
@@ -616,16 +616,9 @@ impl ContentEdits {
             }
         }
         self.act
-            .undo_with(|i, error, _| edit_fault(&self.files[i].1, error))
+            .undo_with(|i, _| FileAction::Edit(&self.files[i].1))
             .map(drop)
     }
-}
-
-fn edit_fault(path: &str, error: &crate::file_batch::Refusal) -> String {
-    error.fault(path).map_or_else(
-        || format!("{path} changed on disk. Reload before trying again."),
-        |fault| fault.message(),
-    )
 }
 
 pub struct ManifestWrite {
@@ -735,12 +728,9 @@ impl ManifestWrite {
     }
     pub fn undo(&self) -> Result<PathBuf, String> {
         note_path(&self.root, &self.path)?;
-        self.write.act().undo_with(|_, error, path| match error {
-            crate::file_batch::Refusal::Changed | crate::file_batch::Refusal::Exists => {
-                format!("{} changed on disk. Reload before undoing.", self.path)
-            }
-            _ => error.words(path),
-        })?;
+        self.write
+            .act()
+            .undo_with(|_, _| FileAction::Manifest(&self.path))?;
         Ok(self.root.clone())
     }
 }
@@ -3464,10 +3454,7 @@ impl CopyPlan {
                 after: after.to_owned(),
             });
         }
-        let act = FileAct::write_with(changes, |_, error, path| {
-            let relative = path.strip_prefix(&self.root).unwrap_or(path);
-            crate::file_act::entry_fault(error, relative)
-        })?;
+        let act = FileAct::write_with(changes, |_| FileAction::CopyInto(&self.root))?;
         Ok((entry, act))
     }
 
@@ -5096,15 +5083,6 @@ mod tests {
     }
 }
 
-/// Why an Undo of a create, a copy or a choice wrote nothing: a file it wrote holds other bytes
-/// now.
-pub fn made_note_changed(path: &Path) -> String {
-    format!(
-        "{} changed since it was made. Nothing was undone.",
-        path.display()
-    )
-}
-
 /// The campaign where a Library action was taken. A copied folder can have
 /// the same campaign ID without owning the original folder's Undo.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -5162,21 +5140,8 @@ impl Made {
     pub fn undo_linked(&self, root: &Path, path: &str) -> Result<Option<String>, String> {
         let link = note_path(root, path)?;
         writable(Some(root), &link).map_err(|e| e.note_words(path))?;
-        self.act.undo_with(|_, error, file| {
-            if file == link {
-                crate::file_act::entry_fault(error, Path::new(path))
-            } else {
-                error
-                    .fault(file.strip_prefix(root).unwrap_or(file))
-                    .map_or_else(
-                        || {
-                            "The copy changed on disk. Keep it, and change the link in Markdown."
-                                .into()
-                        },
-                        |fault| fault.message(),
-                    )
-            }
-        })
+        self.act
+            .undo_with(|_, _| FileAction::UndoLink { root, link: &link })
     }
 
     pub fn choice(choice: ChoiceWrite) -> Self {
@@ -5254,13 +5219,15 @@ impl Made {
             })
             .map_err(Retry)?;
         }
-        if let Some(path) = self.act.file_state().changed_file() {
-            return Err(Changed(made_note_changed(path)));
+        if let crate::file_batch::FileState::Changed(path, reason) = self.act.file_state() {
+            return Err(Changed(reason.explain(path, FileAction::UndoCreation)));
         }
         if matches!(self.scope, EntryScope::Choice(..)) {
             campaigns.check_choice().map_err(Retry)?;
         }
-        self.act.undo().map_err(Retry)
+        self.act
+            .undo_with(|_, _| FileAction::UndoCreation)
+            .map_err(Retry)
     }
 }
 

@@ -234,27 +234,18 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
     }
 }
 
-/// What `DM screen.json` holds on disk, against the bytes expected (`None`: no file).
-pub(super) enum OnDisk {
-    /// The bytes expected.
-    Same,
-    /// Other bytes, no file where one was expected, or a file where none was.
-    Other,
-    /// The file could not be read, with the system's cause: what it holds is not known.
-    Unread(String),
-}
-
-/// The one look at what the file holds, against `expected`.
-pub(super) fn on_disk(path: &Path, expected: Option<&[u8]>) -> OnDisk {
-    let now = match std::fs::read(path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return OnDisk::Unread(splat_content::file_fault::cause(&error)),
-    };
-    if now.as_deref() == expected {
-        OnDisk::Same
-    } else {
-        OnDisk::Other
+/// A changed file ends its ticket. A read failure keeps the ticket for another try.
+fn on_disk(path: &Path, expected: Option<&[u8]>) -> Result<(), Checked> {
+    use splat_campaign::file_batch::FileState;
+    match FileState::read(path, expected) {
+        FileState::Holds => Ok(()),
+        FileState::Changed(_, reason) => Err(Checked::ChangedSince(reason)),
+        FileState::Unknown(_, reason) => Err(Checked::Unread(
+            reason
+                .error()
+                .map(splat_content::file_fault::cause)
+                .unwrap_or_else(|| reason.words(path)),
+        )),
     }
 }
 
@@ -262,7 +253,7 @@ pub(super) fn on_disk(path: &Path, expected: Option<&[u8]>) -> OnDisk {
 pub(super) enum Checked {
     Written,
     /// The file held other bytes than expected: nothing was written.
-    ChangedSince,
+    ChangedSince(splat_campaign::file_batch::Refusal),
     /// The file could not be read: nothing was written, and whether it changed is not known.
     Unread(String),
     /// The system refused the write.
@@ -296,11 +287,9 @@ pub(super) fn write_checked(
         }
         outcome => outcome.words(path).unwrap_or_default(),
     };
-    match on_disk(path, expected.as_deref()) {
-        OnDisk::Same => Checked::NotSaved(error),
-        OnDisk::Other => Checked::ChangedSince,
-        OnDisk::Unread(cause) => Checked::Unread(cause),
-    }
+    on_disk(path, expected.as_deref())
+        .err()
+        .unwrap_or(Checked::NotSaved(error))
 }
 
 /// What the screen shows again when an act's Undo puts its bytes back: the act names it when
@@ -460,12 +449,11 @@ impl DmScreen {
                 bytes,
             ),
             Err(said) => match on_disk(file.path(), Some(&after)) {
-                OnDisk::Same => {
+                Ok(()) => {
                     self.answer = Some(Answer { said });
                     return Undone::Blocked;
                 }
-                OnDisk::Other => (Checked::ChangedSince, None),
-                OnDisk::Unread(cause) => (Checked::Unread(cause), None),
+                Err(checked) => (checked, None),
             },
         };
         // The one transition from the checked write's outcome: the ticket ends when the bytes
@@ -473,7 +461,13 @@ impl DmScreen {
         // keeps it, with its own words.
         let (undone, said) = match checked {
             Checked::Written => (Undone::PutBack(shows), None),
-            Checked::ChangedSince => (Undone::NothingPutBack, Some(Said::NothingPutBack)),
+            Checked::ChangedSince(reason) => {
+                let said = match reason {
+                    splat_campaign::file_batch::Refusal::Changed => Said::NothingPutBack,
+                    _ => Said::NotPutBack(reason.words(file.path())),
+                };
+                (Undone::NothingPutBack, Some(said))
+            }
             Checked::Unread(cause) => (Undone::NotRead, Some(Said::NotRead(cause))),
             Checked::NotSaved(error) => (Undone::NotSaved, Some(Said::NotPutBack(error))),
         };

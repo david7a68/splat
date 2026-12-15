@@ -373,7 +373,7 @@ const fn ends_with_mark(words: &str) -> bool {
 /// A sentence whose template is checked at compile time. See `Sentence`.
 #[macro_export]
 macro_rules! sentence {
-    ($template:literal $(,)?) => {{
+    ($template:expr $(,)?) => {{
         #[allow(clippy::disallowed_methods, reason = "the macro's own check of its template")]
         const SENTENCE: $crate::outcome::Sentence = $crate::outcome::Sentence::__literal($template);
         SENTENCE

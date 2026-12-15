@@ -127,7 +127,7 @@ impl Vocabulary {
 }
 
 use crate::world::Stamp;
-use splat_campaign::file_batch::{self, OwnFile, Written};
+use splat_campaign::file_batch::{self, FileAct};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -140,7 +140,7 @@ pub struct File {
     stamp: Option<Stamp>,
     read: Result<Option<String>, String>,
     words: HashSet<String>,
-    undo: Option<(String, Option<String>)>,
+    undo: Option<(String, FileAct<Option<String>, String>)>,
 }
 
 pub const FILE: &str = "Campaign words.txt";
@@ -209,7 +209,7 @@ impl File {
             Ok(text) => text,
             Err(problem) => return Some(problem.clone()),
         };
-        let after = if let Some(word) = add {
+        let problem = if let Some(word) = add {
             if self.contains(&key(word)) {
                 return None;
             }
@@ -219,24 +219,33 @@ impl File {
             }
             text.push_str(word);
             text.push('\n');
-            Some(text)
-        } else {
-            self.undo.as_ref()?.1.clone()
-        };
-        let expected = before.as_deref().map(str::as_bytes);
-        let result = match (&after, expected) {
-            (Some(text), _) => file_batch::write(&self.path, expected, text.as_bytes()),
-            (None, Some(bytes)) => {
-                file_batch::remove_read(&self.path, bytes).forget_own(OwnFile::Undone)
+            let change = file_batch::Change {
+                path: self.path.clone(),
+                before: before.clone(),
+                after: text.clone(),
+            };
+            match FileAct::write_with(vec![change], |_| file_batch::Action::Write) {
+                Ok(act) => {
+                    let warning = act.warning().map(str::to_owned);
+                    self.undo = Some((word.to_owned(), act));
+                    self.read = Ok(Some(text));
+                    self.index();
+                    warning
+                }
+                Err(reason) => Some(reason),
             }
-            (None, None) => return None,
+        } else {
+            let (_, act) = self.undo.as_ref()?;
+            match act.undo() {
+                Ok(warning) => {
+                    self.read = Ok(act.files()[0].before.clone());
+                    self.undo = None;
+                    self.index();
+                    warning
+                }
+                Err(reason) => Some(reason),
+            }
         };
-        let problem = result.words(&self.path);
-        if matches!(result, Written::Done(()) | Written::Unsynced(..)) {
-            self.undo = add.map(|word| (word.to_owned(), before.clone()));
-            self.read = Ok(after);
-            self.index();
-        }
         // A sync can already have replaced a successful write. Check it on the next poll.
         self.stamp = None;
         problem
@@ -246,6 +255,7 @@ impl File {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use file_batch::Written;
 
     #[test]
     fn dictionary_and_campaign_words() {
@@ -257,6 +267,19 @@ mod tests {
         let mut file = File::open(root.path());
         assert_eq!(file.change(Some("Zyrrith")), None);
         assert!(accepted("Zyrrith’s", |s| file.contains(s)));
+        let saved = std::fs::read(&path).unwrap();
+        let Written::Done(removed) = file_batch::remove_read(&path, &saved) else {
+            panic!("remove the test dictionary")
+        };
+        assert!(
+            file.change(None)
+                .is_some_and(|words| words.starts_with("Splat cannot find Campaign words.txt."))
+                && file.added() == Some("Zyrrith"),
+            "A missing dictionary refuses Undo with its file name"
+        );
+        let Written::Done(()) = file_batch::write(&path, None, &removed.into_undo()) else {
+            panic!("restore the test dictionary")
+        };
         assert_eq!(file.change(None), None);
         assert!(!path.exists());
         let old = "\u{feff}Thraxx\r\nBelvar";

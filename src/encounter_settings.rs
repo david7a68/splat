@@ -636,7 +636,7 @@ pub fn move_runs(
     })();
     // Each copy and each source goes only while it holds the bytes this move read
     // (`file_batch::write`, the one conditional write).
-    use crate::file_batch::{OwnFile, Refusal, Written, remove_read};
+    use crate::file_batch::{Action, OwnFile, Written, remove_read};
     let manifest_warning = match result {
         Ok(warning) => warning,
         Err(error) => {
@@ -675,13 +675,7 @@ pub fn move_runs(
         }
         match remove_read(&source, &bytes).forget_own(OwnFile::Moved) {
             Written::Done(()) => {}
-            Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
-                warnings.push(refusal.words(&source));
-            }
-            Written::Refused(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
-                "{} changed during the move and stays in the old folder.",
-                source.display()
-            )),
+            Written::Refused(reason) => warnings.push(reason.explain(&source, Action::Move)),
             outcome @ (Written::Unsynced(..) | Written::NotRestored { .. }) => {
                 warnings.extend(outcome.words(&source));
             }

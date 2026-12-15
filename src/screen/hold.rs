@@ -636,7 +636,7 @@ impl DmScreen {
                 self.wrote(file, told, shows, &next, bytes);
                 Ok(committed)
             }
-            Checked::ChangedSince => {
+            Checked::ChangedSince(_) => {
                 self.answer = Some(Answer {
                     said: Said::ChangedOutside,
                 });

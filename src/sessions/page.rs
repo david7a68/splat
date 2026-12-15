@@ -5167,20 +5167,21 @@ impl Sessions {
         let Some(results) = self.overwrites.get_mut(&draft.path) else {
             return;
         };
-        let error = match results.undo_by(ticket, |result| {
-            draft
-                .undo_overwrite(&result.write)
-                .map_err(super::Refusal::save_words)
-        }) {
+        use splat_content_ui::file_act::OverwriteRefusal;
+        let error = match results.undo_by(ticket, |result| draft.undo_overwrite(&result.write)) {
             Ok((_, warning)) => {
                 self.overwrites.remove(&draft.path);
                 warning
             }
-            Err(ByTicket::Failed(None)) => {
+            Err(ByTicket::Failed(OverwriteRefusal::Retry(error))) => Some(error),
+            Err(ByTicket::Failed(OverwriteRefusal::Changed)) => {
                 self.overwrites.remove(&draft.path);
                 Some(super::NOTE_CHANGED.to_owned())
             }
-            Err(ByTicket::Failed(Some(error))) => Some(error),
+            Err(ByTicket::Failed(OverwriteRefusal::Missing(error))) => {
+                self.overwrites.remove(&draft.path);
+                Some(error)
+            }
             Err(ByTicket::Gone) => return,
         };
         if template {
@@ -6264,7 +6265,6 @@ impl Sessions {
                 }
             }
             SessionAct::UndoIdentity => {
-                use splat_content_ui::file_act::Restore;
                 if let Some(ticket) = press.ticket {
                     let (open, parked) = self.separation_lock();
                     match self
@@ -6273,7 +6273,7 @@ impl Sessions {
                             if let Some(reason) = separate.undo_lock([&open, parked.as_ref()]) {
                                 return Err(reason.as_str().to_owned());
                             }
-                            Restore::Session(&separate.data).put_back(super::Refusal::session_words)
+                            separate.data.restore_session()
                         }) {
                         Ok((_, warning)) => {
                             self.refresh();
@@ -6634,12 +6634,8 @@ impl Sessions {
                 (Some(draft), true) => draft.file_text().map(|text| Print::of(text.as_bytes())),
                 _ => *print,
             };
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let changed = || {
-                format!("Not deleted. “{name}” changed on disk. Look at it again, then delete it.")
-            };
             let Some(seen) = seen else {
-                error = Some(changed());
+                error = Some(super::not_deleted_by(path, &Refusal::Changed));
                 break;
             };
             if let Some(failed) = super::failing_remove(path) {
@@ -6651,11 +6647,7 @@ impl Sessions {
                     gone += 1;
                     trashed.extend(slot);
                 }
-                Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                    error = Some(changed());
-                    break;
-                }
-                Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+                Written::Refused(refusal) => {
                     error = Some(super::not_deleted_by(path, &refusal));
                     break;
                 }
@@ -6875,18 +6867,13 @@ impl Sessions {
             self.template_error = Some(super::not_deleted(path, &error));
             return;
         }
-        use splat_campaign::file_batch::{Change, FileAct, Refusal};
+        use splat_campaign::file_batch::{Action, Change, FileAct};
         let change = Change {
             path: path.clone(),
             before: Some(read.into_bytes()),
             after: None,
         };
-        match FileAct::write_with(vec![change], |_, refusal, file| match refusal {
-            Refusal::Changed | Refusal::Exists => {
-                format!("Not deleted. “{name}” changed on disk. Look at it again, then delete it.")
-            }
-            _ => super::not_deleted_by(file, refusal),
-        }) {
+        match FileAct::write_with(vec![change], |_| Action::Delete(&name)) {
             Ok(act) => {
                 if owns_draft {
                     self.template_draft = None;
@@ -7796,6 +7783,54 @@ mod tests {
             Some(super::super::NOTE_CHANGED)
         );
         assert!(sessions.overwrites.is_empty());
+
+        let draft = sessions.template_draft.as_mut().unwrap();
+        draft.body.own(|body| body.push_str(" again"));
+        draft.edited();
+        sessions.flush();
+        let revision = sessions.template_draft.as_ref().unwrap().revision();
+        sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
+        let press = |sessions: &Sessions| {
+            sessions
+                .draft_messages(&PaneFrame::new(), true)
+                .into_plain()
+                .iter()
+                .find_map(|line| line.press_undo())
+                .unwrap()
+        };
+        let retry = press(&sessions);
+        splat_campaign::file_batch::fail_read(Some(&a));
+        sessions.gv_draft_press(retry, true);
+        splat_campaign::file_batch::fail_read(None);
+        assert!(
+            sessions.overwrites.contains_key(&a)
+                && sessions
+                    .template_error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("no permission to read A.md")),
+            "A retryable read fault names the file and keeps Undo overwrite"
+        );
+
+        let stale = press(&sessions);
+        fs::remove_file(&a).unwrap();
+        sessions.gv_draft_press(stale, true);
+        assert!(
+            sessions
+                .template_error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("Splat cannot find A.md.")),
+            "Undo overwrite names the missing file"
+        );
+        assert!(!a.exists(), "Undo overwrite leaves the missing file absent");
+        assert_eq!(
+            sessions.template_draft.as_ref().unwrap().body.as_str(),
+            "Saved and edited again",
+            "Undo overwrite keeps the draft after the file disappears"
+        );
+        assert!(
+            sessions.overwrites.is_empty(),
+            "A missing file ends Undo overwrite"
+        );
     }
 
     #[test]
@@ -7913,10 +7948,7 @@ mod tests {
         let after = fs::read(&path).unwrap();
         failing(Some(28));
         assert_eq!(
-            splat_content_ui::file_act::Restore::Session(&undo)
-                .put_back(super::super::Refusal::session_words)
-                .err()
-                .as_deref(),
+            undo.restore_session().err().as_deref(),
             Some("Not saved. Disk is full. Free some space on the disk, then try again.")
         );
         failing(None);

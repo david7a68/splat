@@ -788,7 +788,14 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), changed);
             fs::rename(&path, &moved).unwrap();
             trial.start();
-            trial.refused("changed or moved");
+            trial.refused("Splat cannot find Rook.md");
+            assert!(
+                matches!(
+                    super::super::unmake(&trial.campaign, &trial.made, &trial.world.held.texts),
+                    Err(super::super::UnmakeError::Ended(reason)) if reason.starts_with("Splat cannot find Rook.md.")
+                ),
+                "Linked note Undo ends and names a missing file"
+            );
             assert!(!path.exists());
             assert_eq!(fs::read_to_string(&moved).unwrap(), changed);
             fs::write(&path, trial.made.text()).unwrap();

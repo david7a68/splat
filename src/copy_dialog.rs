@@ -457,7 +457,7 @@ impl CopyDialog {
             notes
                 .act()
                 .file_state()
-                .verify(|path| format!("{} changed since the copy was saved.", path.display()))?;
+                .verify(splat_campaign::file_batch::Action::ChooseCopy)?;
             campaigns
                 .choose_in_campaign(active.id, package.id, Some(saved.entry.id))
                 .map(|choice| (active, choice))

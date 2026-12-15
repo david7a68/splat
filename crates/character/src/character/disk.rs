@@ -356,21 +356,21 @@ impl Writes {
             })
         };
         for (path, net) in self.files.iter().filter(|(_, net)| net.made == Made::File) {
-            if !path.parent().is_some_and(Path::is_dir) {
-                return changed(path, Refusal::Changed);
+            use file_batch::FileState;
+            if net.after.is_none()
+                && let Some(parent) = path.parent()
+            {
+                match std::fs::metadata(parent) {
+                    Ok(folder) if folder.is_dir() => {}
+                    Ok(_) => return changed(path, Refusal::Changed),
+                    Err(error) => return changed(path, Refusal::Unreadable(error)),
+                }
             }
-            let now = match std::fs::read(path) {
-                Ok(bytes) => Some(bytes),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => return changed(path, Refusal::Unreadable(error)),
-            };
-            if now != net.after {
-                let refusal = if net.after.is_none() {
-                    Refusal::Exists
-                } else {
-                    Refusal::Changed
-                };
-                return changed(path, refusal);
+            match FileState::read(path, net.after.as_deref()) {
+                FileState::Holds => {}
+                FileState::Changed(_, reason) | FileState::Unknown(_, reason) => {
+                    return changed(path, reason);
+                }
             }
         }
         None
@@ -635,10 +635,14 @@ mod tests {
         );
         assert_eq!(outer.not_known(), None);
         std::fs::remove_file(&one).unwrap();
-        assert!(matches!(
-            outer.undo(|_| None),
-            Undone::Changed { path, refusal: splat_campaign::file_batch::Refusal::Changed } if path == one
-        ));
+        assert!(
+            matches!(
+                outer.undo(|_| None),
+                Undone::Changed { path, refusal: splat_campaign::file_batch::Refusal::Unreadable(error) }
+                    if path == one && error.kind() == std::io::ErrorKind::NotFound
+            ),
+            "Apply Undo keeps the missing member’s read cause"
+        );
         assert_eq!(
             std::fs::read_to_string(&two).unwrap(),
             "P",

@@ -381,7 +381,7 @@ impl DmScreen {
         let after = file::write(screen);
         match write_checked(path.path(), Some(before.clone()), Some(after.clone())) {
             Checked::Written => self.take(Some(after)),
-            Checked::ChangedSince => self.read_file(),
+            Checked::ChangedSince(_) => self.read_file(),
             Checked::Unread(_) | Checked::NotSaved(_) => {}
         }
     }

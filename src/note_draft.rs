@@ -1072,9 +1072,9 @@ impl<F: NoteFile> FileDraft<F> {
     /// Restore the outside file while keeping the DM's words in the editor. The draft
     /// remains based on what Overwrite wrote, so the restored file is a conflict even
     /// after a restart. A failed write leaves the draft and its history untouched.
-    pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<Option<String>, Refusal> {
+    pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<Option<String>, OverwriteRefusal> {
         if self.has_unwritten_changes() || self.file_text() != Some(undo.written()) {
-            return Err(Refusal::Disk(crate::file_batch::Refusal::Changed));
+            return Err(OverwriteRefusal::Changed);
         }
         let Ok(disk) = Own::parse(
             &self.file,
@@ -1083,10 +1083,10 @@ impl<F: NoteFile> FileDraft<F> {
             undo.replaced().to_owned(),
             None,
         ) else {
-            return Err(Refusal::Disk(crate::file_batch::Refusal::Changed));
+            return Err(OverwriteRefusal::Changed);
         };
         let warning = crate::file_act::Restore::Draft(undo, self.root.as_deref(), &self.path)
-            .put_back(std::convert::identity)?;
+            .put_back(|reason| reason.overwrite(&self.path))?;
         self.writes += 1;
         self.wrote = None;
         self.record = None;
@@ -1265,7 +1265,7 @@ impl<F: NoteFile> FileDraft<F> {
     }
 }
 
-use crate::file_act::{Refusal, WriteUndo, Wrote, write_guarded};
+use crate::file_act::{OverwriteRefusal, Refusal, WriteUndo, Wrote, write_guarded};
 
 /// Why a write's Undo did nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1337,6 +1337,4 @@ pub fn not_saved(error: &std::io::Error) -> String {
 }
 
 /// The same words for a fault whose act is known (a read of the file before the write).
-pub fn not_saved_because(fault: &crate::world::file_fault::FileFault) -> String {
-    format!("Not saved. {}. {}", fault.cause(), fault.recovery())
-}
+pub use crate::file_batch::not_saved_because;
