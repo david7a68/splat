@@ -205,6 +205,8 @@ pub struct Store {
     // A load error blocks writes. Saving also detects changes made by another instance.
     baseline: Option<Vec<u8>>,
     loaded: bool,
+    /// The last completed settings write, including Undo. A refusal leaves it alone.
+    pub(crate) warning: Option<String>,
 }
 
 impl Store {
@@ -226,6 +228,7 @@ impl Store {
             path,
             baseline: None,
             loaded: false,
+            warning: None,
         }
     }
 
@@ -283,11 +286,7 @@ impl Store {
             before: Some(written.to_vec()),
             after: Some(before.to_vec()),
         };
-        use crate::file_batch::Applied;
-        match crate::file_batch::apply(&[change]) {
-            Applied::Done | Applied::Unsynced(_) => {}
-            Applied::Refused(words) | Applied::NeedsRepair(words) => return Err(words),
-        }
+        self.warning = crate::file_batch::apply(&[change]).done()?;
         self.baseline = Some(before.to_vec());
         Ok(data)
     }
@@ -313,13 +312,7 @@ impl Store {
             before: self.baseline.clone(),
             after: Some(bytes.clone()),
         });
-        use crate::file_batch::Applied;
-        match crate::file_batch::apply(&changes) {
-            // On disk: the baseline moves. A folder the system did not confirm is not shown:
-            // a settings save has no notice for a done write (a gap the PR names).
-            Applied::Done | Applied::Unsynced(_) => {}
-            Applied::Refused(words) | Applied::NeedsRepair(words) => return Err(words),
-        }
+        self.warning = crate::file_batch::apply(&changes).done()?;
         self.baseline = Some(bytes);
         Ok(())
     }

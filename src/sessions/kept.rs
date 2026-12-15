@@ -32,6 +32,30 @@ pub(super) struct DiscardedForm {
     pub source: Option<splat_campaign::file_batch::Print>,
 }
 
+impl DiscardedForm {
+    /// Check the same print the session list read, including when a partial scan lost its row.
+    pub fn check_source(&self) -> Result<bool, splat_content::file_fault::FileFault> {
+        let Some(note) = &self.form.editing else {
+            return Ok(true);
+        };
+        match std::fs::read(&note.path) {
+            Ok(bytes) => Ok(match self.source {
+                Some(print) => splat_campaign::file_batch::Print::of(&bytes) == print,
+                // The list could already be incomplete at Cancel. The details form
+                // still knows the session it opened and Save checks its fields.
+                None => std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|text| splat_content_ui::session_notes::parse_note(&note.path, text))
+                    .is_some_and(|current| current.id == note.id),
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(splat_content::file_fault::FileFault::read(
+                &note.path, &error,
+            )),
+        }
+    }
+}
+
 impl Kept for DiscardedForm {
     type Owner = OfSession;
     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
@@ -330,6 +354,17 @@ impl LinkWrites {
 }
 
 impl LinkUpdate {
+    /// A later write ends just that member, even during a partial retry.
+    pub fn still_owned(&mut self) -> bool {
+        match &mut self.state {
+            LinkState::Blocked(_) => true,
+            LinkState::Written { writes, .. } => {
+                writes.0.retain(|write| !write.saved.act().superseded());
+                !writes.0.is_empty()
+            }
+        }
+    }
+
     /// The notes its Undo puts back, while it has an Undo.
     pub fn writes(&self) -> Option<&LinkWrites> {
         match &self.state {
@@ -369,7 +404,7 @@ impl Kept for LinkUpdate {
     type Owner = Page;
     // A new update ends it. Note or Timeline edits and leaving Timeline also end it
     // unless a partial update or refused Undo still needs a retry.
-    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
+    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> Page {
         self.page.clone()
     }

@@ -4,7 +4,7 @@
 use crate::design::outcome::{Sentence, Undo};
 use crate::file_batch::{self, Action, FileAct, Written};
 use crate::library::{ReadOnly, note_path};
-use crate::note_draft::{not_saved_because, not_saved_for_sure};
+use crate::note_draft::not_saved_because;
 use splat_content::content::Entry;
 use std::{path::Path, sync::Arc};
 
@@ -339,7 +339,7 @@ impl Restore<'_> {
                 .restore_at(target)
                 .expect("WriteUndo holds one replacement");
             let warning = match &result {
-                Written::Unsynced(_, error) => Some(not_saved_for_sure(error)),
+                Written::Unsynced(_, error) => Some(file_batch::unconfirmed(error)),
                 _ => None,
             };
             completed(target, result)?;
@@ -471,7 +471,7 @@ fn save<B: file_batch::FileBytes>(
     writable(root, path)?;
     completed(
         path,
-        FileAct::save(path, expected, after, not_saved_for_sure),
+        FileAct::save(path, expected, after, file_batch::unconfirmed),
     )
 }
 

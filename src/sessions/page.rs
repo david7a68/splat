@@ -1115,6 +1115,14 @@ pub struct SessionRemoval {
     bin: splat_campaign::file_batch::trash::Bin,
 }
 
+fn session_file_warning(action: &str, path: &Path, error: &std::io::Error) -> String {
+    format!(
+        "{action} {}. The system did not confirm the change to its folder. {}",
+        super::path_name(path),
+        splat_content::file_fault::cause(error)
+    )
+}
+
 impl SessionRemoval {
     /// A menu can see copies. Only a press can probe the disk for Trash support.
     fn reason(
@@ -2217,6 +2225,18 @@ impl Sessions {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
     }
 
+    pub fn end_superseded(&mut self) {
+        let event = design::results::FileEvent::Superseded;
+        self.link_updates
+            .disk_changed(kept::LinkUpdate::still_owned);
+        self.separate.sweep_files(&event);
+        self.deleted_templates.sweep_files(&event);
+        self.overwrites.retain(|_, results| {
+            results.disk_changed(|result| !result.write.act().superseded());
+            !results.is_empty()
+        });
+    }
+
     /// Closing a draft releases a Reload or Discard result. A saved overwrite remains
     /// with the file. Check only the open files, once per revision.
     fn end_dropped(&mut self) {
@@ -2853,7 +2873,12 @@ impl Sessions {
         // The disk event of the folder's listing and of a move's result: the next draw lists
         // the folder again, and a result whose folder is gone ends.
         self.end_folder_listing();
-        self.folder_moves.disk_changed(|moved| moved.to.is_dir());
+        self.folder_moves.disk_changed(|moved| {
+            moved.to.metadata().map_or_else(
+                |error| error.kind() != std::io::ErrorKind::NotFound,
+                |meta| meta.is_dir(),
+            )
+        });
         self.separate
             .sweep_files(&design::results::FileEvent::Reload);
         self.deleted_templates
@@ -2907,7 +2932,12 @@ impl Sessions {
                 || results.get(owner).is_some_and(|shown| {
                     let discard = shown.value();
                     discard.form.editing.as_ref().is_none_or(|note| {
-                        self.folder_read.note_print(&note.path) == discard.source
+                        match self.folder_read.note_print(&note.path) {
+                            Some(print) if discard.source.is_some() => {
+                                Some(print) == discard.source
+                            }
+                            _ => discard.check_source().unwrap_or(true),
+                        }
                     })
                 })
         });
@@ -3047,11 +3077,12 @@ impl Sessions {
     // Changing tools can dismiss the footer before the rail's word expires.
     // Both still end with their own WAV, whichever session is open.
     fn check_saved_recordings(&mut self) {
-        self.saved.disk_changed(|saved| saved.path.exists());
+        let gone = |path: &Path| matches!(path.try_exists(), Ok(false));
+        self.saved.disk_changed(|saved| !gone(&saved.path));
         if self
             .saved_at
             .as_ref()
-            .is_some_and(|(_, path, _)| !path.exists())
+            .is_some_and(|(_, path, _)| gone(path))
         {
             self.saved_at = None;
         }
@@ -3972,6 +4003,9 @@ impl Sessions {
         let mut remaining = Vec::new();
         let mut refused = None;
         for write in writes.as_slice() {
+            if write.saved.act().superseded() {
+                continue;
+            }
             // Undo writes only into the file it wrote: the draft it saves through must hold the
             // same bytes and the same session, and `save` checks the file against them again
             // right before writing.
@@ -4385,7 +4419,14 @@ impl Sessions {
         let Some(result) = self.discarded_forms.get_mut(&owner) else {
             return;
         };
-        if let Ok((discarded, ())) = result.undo_by(ticket, |_| Ok::<(), ()>(())) {
+        let undone = result.undo_by(ticket, |discard| match discard.check_source() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(super::NOTE_CHANGED.to_owned()),
+            Err(error) => Err(error.message()),
+        });
+        if let Err(ByTicket::Failed(error)) = undone {
+            self.say(Tone::Error, error, session);
+        } else if let Ok((discarded, ())) = undone {
             self.discarded_forms.remove(&owner);
             self.form = Some(Form {
                 date_only: false,
@@ -6634,6 +6675,7 @@ impl Sessions {
         }
         use splat_campaign::file_batch::{Print, Refusal, Written, trash_seen};
         let (mut trashed, mut gone) = (Vec::new(), 0);
+        let mut warnings = Vec::new();
         let mut error = None;
         for (path, print) in &ask.files {
             let seen = match (&self.draft, open && *path == note.path) {
@@ -6648,10 +6690,11 @@ impl Sessions {
                 error = Some(super::not_deleted(path, &failed));
                 break;
             }
-            match trash_seen(path, &seen, &ask.bin) {
-                Written::Done(slot) | Written::Unsynced(slot, _) => {
-                    gone += 1;
-                    trashed.extend(slot);
+            let slot = match trash_seen(path, &seen, &ask.bin) {
+                Written::Done(slot) => slot,
+                Written::Unsynced(slot, warning) => {
+                    warnings.push(session_file_warning("Deleted", path, &warning));
+                    slot
                 }
                 Written::Refused(refusal) => {
                     error = Some(super::not_deleted_by(path, &refusal));
@@ -6661,7 +6704,9 @@ impl Sessions {
                     error = outcome.words(path);
                     break;
                 }
-            }
+            };
+            gone += 1;
+            trashed.extend(slot);
         }
         if gone == 0 {
             if let Some(words) = error {
@@ -6695,8 +6740,9 @@ impl Sessions {
             self.gv_end_play();
         }
         self.select(next);
-        if let Some(words) = error {
-            self.say(Tone::Error, words, next);
+        warnings.extend(error);
+        if !warnings.is_empty() {
+            self.say(Tone::Error, warnings.join(" "), next);
         }
     }
 
@@ -6705,13 +6751,19 @@ impl Sessions {
     /// Undo says why; the files still in the Trash keep the Undo, and a file already back stays
     /// back (`file_batch::take_back`).
     fn undo_delete_session(&mut self, ticket: design::results::Ticket) {
+        let mut warnings = Vec::new();
         let taken = self
             .deleted_sessions
             .undo_in(&self.page().root, ticket, |deleted| {
-                deleted.trashed.iter().try_for_each(|trashed| {
-                    splat_campaign::file_batch::take_back(trashed)
-                        .map_err(|refusal| super::not_put_back(trashed.path(), &refusal))
-                })
+                for trashed in &deleted.trashed {
+                    let path = trashed.path();
+                    if let Some(warning) = splat_campaign::file_batch::take_back(trashed)
+                        .map_err(|refusal| super::not_put_back(path, &refusal))?
+                    {
+                        warnings.push(session_file_warning("Restored", path, &warning));
+                    }
+                }
+                Ok(())
             });
         match taken {
             Ok((deleted, ())) => {
@@ -6724,9 +6776,12 @@ impl Sessions {
             Err(ByTicket::Failed(error)) => {
                 // Some files may be back: the list shows them, and the Undo stays for the rest.
                 self.refresh();
-                self.say(Tone::Error, error, self.selected);
+                warnings.push(error);
             }
             Err(ByTicket::Gone) => {}
+        }
+        if !warnings.is_empty() {
+            self.say(Tone::Error, warnings.join(" "), self.selected);
         }
     }
 
@@ -6780,6 +6835,18 @@ impl Sessions {
     /// The empty page's footer (no session left): the deleted sessions' results with their Undo.
     fn deleted_messages<'f>(&self, frame: &'f PaneFrame) -> Messages<'f, SessionAct> {
         let mut messages = Messages::new();
+        if self.selected.is_none()
+            && let Some(notice) = self.notice()
+            && notice.session.is_none()
+            && !notice.arrived
+            && notice.tone == Tone::Error
+        {
+            messages.outcome(
+                FaultMessage::new(&PageFault::Failed(notice_sentence(&notice.words))).choice(
+                    Choice::new(MessageChoice::Dismiss(Lost::Nothing), SessionAct::Dismiss),
+                ),
+            );
+        }
         self.deleted_lines(frame, &mut messages);
         messages
     }
@@ -6787,6 +6854,7 @@ impl Sessions {
     /// A press in the empty page's footer.
     fn deleted_press(&mut self, press: Press<SessionAct>) {
         match (press.id, press.ticket) {
+            (SessionAct::Dismiss, None) => self.end_notice(),
             (SessionAct::UndoDeleteSession, Some(ticket)) => self.undo_delete_session(ticket),
             (SessionAct::UndoDiscardForm(session), Some(ticket)) => {
                 self.undo_discard_form(session, ticket)
@@ -7337,6 +7405,30 @@ mod tests {
             assert_eq!(list_recordings(dir.path(), session).len(), 2);
             assert!(list_recordings(dir.path(), other).is_empty());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_lookup_keeps_both_recording_notices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Morning.wav");
+        let id = Uuid::new_v4();
+        let mut sessions = Sessions {
+            folder: Some(dir.path().into()),
+            selected: Some(id),
+            saved_at: Some((id, path.clone(), crate::frame_clock::now())),
+            ..Default::default()
+        };
+        sessions.saved.record(RecordingSaved {
+            owner: sessions.of_session(Some(id)),
+            path: path.clone(),
+        });
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        sessions.check_saved_recordings();
+        assert!(
+            sessions.saved_at.is_some() && sessions.recording_saved_shown(),
+            "the unreadable WAV keeps both notices"
+        );
     }
 
     #[test]
@@ -7924,6 +8016,91 @@ mod tests {
                 "The Trash ticket works at home"
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_partial_session_restore_checks_the_first_file_on_retry() {
+        use splat_campaign::file_batch::{fail_folder_sync, trash};
+        let (_dirs, [campaign, _]) = two_campaigns_with_sessions("Mine");
+        let mut sessions = Sessions::default();
+        let mut book = Book::default();
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        let note = &sessions.notes[0];
+        let before = fs::read_to_string(&note.path).unwrap();
+        fs::write(note.path.with_file_name("Copy.md"), &before).unwrap();
+        sessions.refresh();
+        let note = sessions.notes[0].clone();
+        let (first, second) = (&note.path, &note.also[0]);
+        sessions.select(Some(note.id));
+        trash::set_test_trash(trash::TestTrash {
+            data: Some(campaign.path.join(".data")),
+            top: None,
+        });
+        sessions.press_delete_session(&book);
+        trash::set_test_trash(Default::default());
+        let ask = sessions.delete_ask().unwrap().question;
+        fail_folder_sync(true);
+        sessions.confirm_delete_session(&book, ask);
+        fail_folder_sync(false);
+        let lines = sessions.gv_deleted_footer(&PaneFrame::new());
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.words.contains("did not confirm"))
+                && !first.exists()
+                && !second.exists(),
+            "The empty page reports an unconfirmed delete"
+        );
+        let undo = || {
+            lines
+                .iter()
+                .find_map(|line| line.press_undo())
+                .unwrap()
+                .ticket
+                .unwrap()
+        };
+        fs::write(second, "Occupied").unwrap();
+        fail_folder_sync(true);
+        sessions.undo_delete_session(undo());
+        fail_folder_sync(false);
+        assert!(
+            sessions
+                .notice()
+                .is_some_and(|notice| notice.words.contains("Restored")
+                    && notice.words.contains("did not confirm")
+                    && notice.words.contains("in its place now"))
+                && fs::read_to_string(first).unwrap() == before
+                && fs::read(second).unwrap() == b"Occupied",
+            "The partial restore reports both the folder warning and the blocked file"
+        );
+        fs::remove_file(second).unwrap();
+        let edited = format!("\u{feff}{before}");
+        fs::write(first, &edited).unwrap();
+        sessions.undo_delete_session(undo());
+        assert!(
+            fs::read_to_string(first).unwrap() == edited
+                && !second.exists()
+                && sessions
+                    .notice()
+                    .is_some_and(|notice| notice.words.contains("in its place now")
+                        && notice.words.contains(&super::super::path_name(first)))
+                && sessions.deleted_sessions.get_by(&undo()).is_some(),
+            "A byte edit at the restored name stops the retry"
+        );
+        fs::write(first, &before).unwrap();
+        fail_folder_sync(true);
+        sessions.undo_delete_session(undo());
+        fail_folder_sync(false);
+        assert!(
+            fs::read_to_string(second).ok().as_ref() == Some(&before)
+                && sessions
+                    .notice()
+                    .is_some_and(|notice| notice.words.contains("did not confirm")
+                        && notice.words.contains(&super::super::path_name(second)))
+                && sessions.deleted_sessions.get_by(&undo()).is_none(),
+            "The exact first file lets the retry finish"
+        );
     }
 
     #[test]
@@ -9365,6 +9542,44 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_session_form_waits_for_its_source() {
+        let (_dirs, [campaign, _]) = two_campaigns_with_sessions("Mine");
+        let mut sessions = Sessions::default();
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut Book::default());
+        let path = sessions.gv_selected_note().unwrap().path.clone();
+        let owner = sessions.of_session(sessions.selected);
+        sessions.gv_edit_details();
+        sessions.gv_form_set(gpui_facade::FormField::Date, "2026-");
+        sessions.gv_form_cancel();
+        let ticket = |sessions: &Sessions| {
+            sessions.discarded_forms[&owner]
+                .get(&owner)
+                .unwrap()
+                .ticket_for_caller_test()
+        };
+        let press = ticket(&sessions);
+        let aside = path.with_extension("aside");
+        fs::rename(&path, &aside).unwrap();
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        sessions.refresh();
+        sessions.undo_discard_form(owner.session, press);
+        fs::remove_file(&path).unwrap();
+        fs::rename(&aside, &path).unwrap();
+        assert!(
+            sessions.form.is_none() && sessions.discarded_forms.contains_key(&owner),
+            "an unreadable source keeps the cancelled form for retry"
+        );
+        sessions.refresh();
+        sessions.undo_discard_form(owner.session, ticket(&sessions));
+        assert_eq!(
+            sessions.gv_form().unwrap().date,
+            "2026-",
+            "retry restores the incomplete date"
+        );
+    }
+
     #[test]
     fn recovered_session_work_keeps_its_owner_and_the_details_it_opened_with() {
         use gpui_facade::FormField;
@@ -9756,6 +9971,16 @@ mod tests {
         let moved_a = a.path.join("Moved A");
         let aside = a.path.join("Kept aside");
         fs::rename(&moved_a, &aside).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&moved_a, &moved_a).unwrap();
+            sessions.refresh();
+            fs::remove_file(&moved_a).unwrap();
+            assert!(
+                shows(&mut sessions, &book, A_MOVED),
+                "a failed lookup keeps the move"
+            );
+        }
         sessions.refresh();
         assert!(
             !shows(&mut sessions, &book, A_MOVED),

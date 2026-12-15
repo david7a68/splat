@@ -167,6 +167,7 @@ struct Splat {
     notes_gave_way: bool,
     started: bool,
     close_state: CloseState,
+    file_writes: splat_campaign::changes::FileWrites,
     library: library::Library,
     campaign_content: campaign_content::CampaignContent,
     copy_dialog: Option<copy_dialog::CopyDialog>,
@@ -226,6 +227,7 @@ impl Default for Splat {
             notes_gave_way: false,
             started: false,
             close_state: CloseState::Open,
+            file_writes: Default::default(),
             library: library::Library::default(),
             campaign_content: Default::default(),
             copy_dialog: None,
@@ -1258,6 +1260,18 @@ impl Splat {
     /// A frame starts to draw, after its frame logic: the readers' edit forms on screen are the
     /// ones this frame draws (`world::Reader::begin_draw`).
     pub fn begin_draw(&mut self) {
+        // Also cover writes from another page or a worker before showing any Undo.
+        if self.file_writes.changed() {
+            self.library.end_superseded();
+            self.campaigns.end_superseded();
+            self.campaign_content.end_superseded();
+            self.sessions.end_superseded();
+            self.encounters.end_superseded();
+            self.world_page.reader.end_superseded();
+            self.lookup.reader.end_superseded();
+            self.world_page.creations.end_superseded();
+            self.world_page.files.end_superseded();
+        }
         self.world_page.reader.begin_draw();
         self.lookup.reader.begin_draw();
         // The world texts' facts of this draw (`Texts::begin_draw`).

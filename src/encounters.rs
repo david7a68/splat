@@ -1355,13 +1355,7 @@ impl Draft {
         }
     }
     /// Write the draft: `Refused` when its check against a read made now finds a fault.
-    fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), ActFault> {
-        let act = self.save_act(campaign, modules)?;
-        act.warning()
-            .map_or(Ok(()), |words| Err(words.to_owned().into()))
-    }
-
-    fn save_act(
+    fn save(
         &mut self,
         campaign: &Campaign,
         modules: &[Module],
@@ -1423,15 +1417,8 @@ impl Draft {
                 .into());
             }
         }
-        let document = CampaignDocument::load(campaign)?;
+        CampaignDocument::load(campaign)?;
         let mut changes = Vec::new();
-        if document.baseline.is_none() {
-            changes.push(crate::file_batch::Change::text(
-                note_path(&campaign.path, &document.path)?,
-                None,
-                Some(&document.text),
-            ));
-        }
         let path = note_path(&campaign.path, &self.path)?;
         let folder = path.parent().ok_or("Missing encounter folder")?;
         fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
@@ -4216,6 +4203,8 @@ pub struct Encounters {
     #[cfg(any(test, feature = "test-support"))]
     difficulty_counts: (usize, usize),
     message: Option<String>,
+    /// A save can open a fight or return to the plan. Show its warning across that move.
+    pub write_warning: Option<String>,
     /// The draft `Discard changes` last dropped, for one step of undo.
     discarded: Option<Draft>,
     /// The rules draft that Discard set aside; its result is in `kept`
@@ -4532,6 +4521,7 @@ impl Encounters {
             #[cfg(any(test, feature = "test-support"))]
             difficulty_counts: Default::default(),
             message: None,
+            write_warning: None,
             discarded: None,
             discarded_rules: None,
             settings: Default::default(),
@@ -4640,10 +4630,6 @@ impl Encounters {
     /// A failed act's words: the message says them as an error.
     fn fail(&mut self, words: impl Into<String>) {
         self.error = Some(EditorMessage::Failed(words.into()));
-    }
-    /// A failed act's words, if any (`fail`); none clears the message.
-    fn fail_with(&mut self, words: Option<String>) {
-        self.error = words.map(EditorMessage::Failed);
     }
     /// The message's words, of either kind.
     pub(crate) fn error_text(&self) -> Option<&str> {
@@ -5836,14 +5822,19 @@ impl Encounters {
             self.run_path(&path, active, modules);
         } else {
             // This draft is not the open one, so no refusal watch follows it: its words fail.
-            if let Err(error) = draft.save(active, modules) {
-                self.fail(error.into_text());
-                return;
-            }
+            let act = match draft.save(active, modules) {
+                Ok(act) => act,
+                Err(error) => {
+                    self.fail(error.into_text());
+                    return;
+                }
+            };
             self.draft = Some(draft);
             self.open_run(active, modules);
             self.draft = None;
             self.reload_snapshot(active, modules);
+            self.saved = true;
+            self.write_warning = act.warning().map(str::to_owned);
         }
         if fight.creature.is_none()
             && let Some(run) = self.run.as_mut()
@@ -5935,6 +5926,7 @@ impl Encounters {
         // A discarded draft belongs to its campaign. Undo must not save it into another.
         if self.active.as_ref().is_none_or(|old| old.id != campaign.id) {
             self.recent_creatures.clear();
+            self.write_warning = None;
             self.discarded = None;
             self.discarded_group = None;
             self.discarded_rules = None;
@@ -6110,9 +6102,10 @@ impl Encounters {
         let outcome = draft.save(active, modules);
         draft.groups_written = false;
         match outcome {
-            Ok(()) => {
+            Ok(act) => {
                 self.saved = true;
                 self.error = None;
+                self.write_warning = act.warning().map(str::to_owned);
                 self.message = Some("Encounter saved.".into());
                 Self::record_kept(&mut self.kept, self.active.as_ref(), KeptResult::Saved);
                 // AB1, FB1: the open fight from this encounter keeps its own copy of the Prep
@@ -6426,8 +6419,9 @@ impl Encounters {
                         });
                     }
                 }
-                self.creature_saved(active, modules);
-                self.fail_with(warning);
+                self.creature = None;
+                self.focus_search = true;
+                self.refresh_after_write(active, modules, warning);
                 // A creature made up beside the roster joins it at its first Save, with a
                 // result whose Undo takes it back.
                 if let Some(id) = made_up {
@@ -6455,13 +6449,18 @@ impl Encounters {
         self.clear_notice();
         self.open_creature_form(CreatureEditor::made_up());
     }
-    /// The open creature was saved: it closes and the campaign's creatures are read again.
-    fn creature_saved(&mut self, active: &Campaign, modules: &[Module]) {
-        self.creature = None;
-        self.clear_creature_block();
+    /// A completed note action ends its previous error. Keep a failure of the new read
+    /// separate from any warning about the write.
+    fn refresh_after_write(
+        &mut self,
+        active: &Campaign,
+        modules: &[Module],
+        warning: Option<String>,
+    ) {
+        self.error = None;
         self.reload_snapshot(active, modules);
         self.saved = true;
-        self.focus_search = true;
+        self.write_warning = warning;
     }
     /// What the roster and the creature beside it asked for, once neither pane is borrowed.
     fn after_panes(&mut self, step: Option<CreatureStep>) {
@@ -6652,8 +6651,8 @@ impl Encounters {
         let fault = run.remove_untouched_setup(pending_forms);
         self.run = None;
         self.read_runs_again(active);
-        if fault.is_some() {
-            self.fail_with(fault);
+        if let Some(error) = fault {
+            self.fail(error);
         }
     }
     /// AB1: a folder that held this campaign's runs and is now gone is a read failure, not an
@@ -7061,8 +7060,9 @@ impl Encounters {
         ticket: design::results::Ticket,
         campaign: Option<(&Campaign, &[Module])>,
     ) {
+        let Some((active, _)) = campaign else { return };
         let mut kept = std::mem::take(&mut self.kept);
-        let _ = kept.undo_by(ticket, |mark| {
+        let _ = kept.undo_in(&active.path, ticket, |mark| {
             if self.undo_kept(mark.0.kind, campaign) {
                 Ok(())
             } else {
@@ -7078,8 +7078,9 @@ impl Encounters {
         ticket: design::results::Ticket,
         campaign: Option<(&Campaign, &[Module])>,
     ) {
+        let Some((active, _)) = campaign else { return };
         let mut removals = std::mem::take(&mut self.removals);
-        let _ = removals.undo_by(ticket, |mark| {
+        let _ = removals.undo_in(&active.path, ticket, |mark| {
             if self.undo_kept(mark.0.kind, campaign) {
                 Ok(())
             } else {
@@ -7098,23 +7099,35 @@ impl Encounters {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
+        // A partial list can omit a note. A second claim on its ID is positive evidence,
+        // even if the original still has exactly the words we wrote.
+        let catalogue = &snapshot.catalogue;
+        let reused = |id, path: &str| {
+            catalogue
+                .unreadable
+                .get(&id)
+                .is_some_and(|note| note.duplicate)
+                || catalogue
+                    .entries
+                    .get(&id)
+                    .is_some_and(|entry| entry.entry.path != path)
+        };
         self.kept_ready.retain(|id, kept| {
-            snapshot.templates.first_with_id(id.0).is_some_and(|row| {
-                row.path == kept.path
-                    && row.repeatable
-                    && kept.act.file_state().changed_file().is_none()
-            })
+            !reused(id.0, &kept.path)
+                && snapshot
+                    .templates
+                    .first_with_id(id.0)
+                    .is_none_or(|row| row.path == kept.path && row.repeatable)
+                && kept.act.file_state().changed_file().is_none()
         });
-        // A sync copy can take an ID out of the index without changing the original file.
+        let keep_copy = |id: &Removal, copy: &mut Duplicated| {
+            !reused(id.0, &copy.path) && copy.made.file_state().changed_file().is_none()
+        };
+        self.duplicated.retain(keep_copy);
+        self.made_creatures.retain(keep_copy);
         let listed = |id| {
             snapshot.templates.first_with_id(id).is_some() || snapshot.groups.by_id(id).is_some()
         };
-        self.duplicated
-            .retain(|id, copy| listed(id.0) && copy.made.file_state().changed_file().is_none());
-        self.made_creatures.retain(|id, copy| {
-            snapshot.catalogue.entries.contains_key(&id.0)
-                && copy.made.file_state().changed_file().is_none()
-        });
         self.removed.retain(|_, removed| {
             !listed(removed.id) && removed.act.file_state().changed_file().is_none()
         });
@@ -7467,9 +7480,23 @@ impl Encounters {
     /// It runs when the page hears of a disk change (`refresh_content`, `reload`), never per
     /// frame: each check reads a note.
     fn refresh_file_results(&mut self) {
+        self.sweep_file_results(&design::results::FileEvent::Reload);
+    }
+
+    pub fn end_superseded(&mut self) {
+        self.sweep_file_results(&design::results::FileEvent::Superseded);
+        self.kept_ready.retain(|_, kept| !kept.act.superseded());
+        self.duplicated.retain(|_, copy| !copy.made.superseded());
+        self.made_creatures
+            .retain(|_, copy| !copy.made.superseded());
+        self.removed.retain(|_, removed| !removed.act.superseded());
+        self.end_gone_removals();
+    }
+
+    fn sweep_file_results(&mut self, event: &design::results::FileEvent<'_>) {
         if let Some(active) = &self.active {
             self.kept.sweep_slot(
-                &design::results::FileEvent::Reload,
+                event,
                 &KeptOwner {
                     root: active.path.clone(),
                     kind: KeptResult::HouseRuleMade,
@@ -7478,8 +7505,7 @@ impl Encounters {
                 |made| &made.act,
             );
         }
-        self.separations
-            .sweep_files(&design::results::FileEvent::Reload);
+        self.separations.sweep_files(event);
     }
 
     /// A separation of this copy, or its Undo, worked: that copy's failure ends (another copy's
@@ -7545,9 +7571,10 @@ impl Encounters {
                     return false;
                 };
                 match made.act.undo() {
-                    Ok(_) => {
+                    Ok(warning) => {
                         self.made_rule = None;
                         self.reload(active.clone());
+                        self.write_warning = warning;
                         true
                     }
                     Err(error) => {
@@ -7604,9 +7631,7 @@ impl Encounters {
                 {
                     Ok(warning) => {
                         self.kept_ready.remove(&id);
-                        self.reload_snapshot(active, modules);
-                        self.saved = true;
-                        self.fail_with(warning);
+                        self.refresh_after_write(active, modules, warning);
                         true
                     }
                     Err(error) => {
@@ -7649,9 +7674,11 @@ impl Encounters {
                     ));
                     return false;
                 };
-                match removed.act.undo().map(drop) {
-                    Ok(()) => {
+                match removed.act.undo() {
+                    Ok(warning) => {
                         self.removed.remove(&id);
+                        self.error = None;
+                        self.write_warning = warning;
                         if let Some((active, modules)) = campaign {
                             self.reload_snapshot(active, modules);
                         }
@@ -7709,9 +7736,7 @@ impl Encounters {
             return Err(changed.to_owned());
         }
         draft.setup.repeatable = true;
-        let act = draft
-            .save_act(active, modules)
-            .map_err(ActFault::into_text)?;
+        let act = draft.save(active, modules).map_err(ActFault::into_text)?;
         let warning = act.warning().map(str::to_owned);
         let id = Removal(id);
         let kept = KeptReady {
@@ -7726,9 +7751,7 @@ impl Encounters {
             self.active.as_ref(),
             KeptResult::Ready(id),
         );
-        self.reload_snapshot(active, modules);
-        self.saved = true;
-        self.fail_with(warning);
+        self.refresh_after_write(active, modules, warning);
         Ok(())
     }
 
@@ -7825,8 +7848,7 @@ impl Encounters {
                     self.active.as_ref(),
                     KeptResult::Duplicated(id),
                 );
-                self.reload_snapshot(active, campaigns.modules());
-                self.saved = true;
+                self.refresh_after_write(active, campaigns.modules(), warning);
                 self.list_act(
                     if group {
                         ListAction::OpenGroup(path)
@@ -7836,9 +7858,6 @@ impl Encounters {
                     active,
                     campaigns,
                 );
-                if warning.is_some() {
-                    self.fail_with(warning);
-                }
             }
             Err(error) => self.fail(error),
         }
@@ -7896,9 +7915,7 @@ impl Encounters {
                         .roster
                         .retain(|slot| slot.creature.as_ref().is_none_or(|c| c.id != Some(id.0)));
                 }
-                self.reload_snapshot(active, modules);
-                self.saved = true;
-                self.fail_with(warning);
+                self.refresh_after_write(active, modules, warning);
                 true
             }
             Err(error) => {
@@ -7931,15 +7948,26 @@ impl Encounters {
         }
         // The one test of whether an encounter's file may go (`list::removal_blocked`), as
         // Remove asks it: a saved run of the copy keeps it, or History loses its encounter.
-        if let Some(reason) = self.snapshot.as_ref().and_then(|snapshot| {
-            let template = snapshot
-                .templates
-                .first_with_id(id.0)
-                .filter(|template| template.path == made.path)?;
-            list::removal_blocked(&snapshot.templates, &self.runs_now(), template)
-        }) {
-            self.fail(format!("{name} stays. {reason}"));
-            return false;
+        if !made.group {
+            let Some((snapshot, template)) = self.snapshot.as_ref().and_then(|snapshot| {
+                snapshot
+                    .templates
+                    .first_with_id(id.0)
+                    .filter(|template| template.path == made.path)
+                    .map(|template| (snapshot, template))
+            }) else {
+                self.fail(format!(
+                    "Reload {} to check its saved runs first.",
+                    made.path
+                ));
+                return false;
+            };
+            if let Some(reason) =
+                list::removal_blocked(&snapshot.templates, &self.runs_now(), template)
+            {
+                self.fail(format!("{name} stays. {reason}"));
+                return false;
+            }
         }
         match made.undo(&active.path) {
             Ok(warning) => {
@@ -7948,10 +7976,7 @@ impl Encounters {
                     self.draft = None;
                     self.group_draft = None;
                 }
-                self.reload_snapshot(active, modules);
-                self.saved = true;
-                // The file is gone; when the system did not confirm it, the DM reads that.
-                self.fail_with(warning);
+                self.refresh_after_write(active, modules, warning);
                 true
             }
             Err(error) => {
@@ -7981,11 +8006,7 @@ impl Encounters {
                     self.active.as_ref(),
                     KeptResult::Removed(id),
                 );
-                self.reload_snapshot(active, campaigns.modules());
-                self.saved = true;
-                if unsynced.is_some() {
-                    self.fail_with(unsynced);
-                }
+                self.refresh_after_write(active, campaigns.modules(), unsynced);
             }
             Err(error) => self.fail(error),
         }
@@ -8431,6 +8452,7 @@ impl Encounters {
 
     /// `Make a house rule note` made `made`: it is now Rules and runs' newest result.
     pub(crate) fn house_rule_made(&mut self, made: crate::encounter_settings::MadeRule) {
+        self.write_warning = made.act.warning().map(str::to_owned);
         self.made_rule = Some(made);
         self.stamp_kept(KeptResult::HouseRuleMade);
     }
@@ -8622,7 +8644,8 @@ mod tests {
         let (dir, active) = temp_campaign(campaign);
         let mut draft = Draft::new();
         draft.name = "Ambush".into();
-        draft.add(stat_creature(dir.path(), "Wolf", 20), false);
+        let wolf = stat_creature(dir.path(), "Wolf", 20);
+        draft.add(wolf, false);
         draft.save(&active, &[]).unwrap();
         let path = draft.path.clone();
         let mut held = Page::on(&active);
@@ -8652,6 +8675,24 @@ mod tests {
                 .map(|fight| fight.name.as_str())
                 .collect::<Vec<_>>(),
             ["Ambush at Dawn"]
+        );
+
+        held.page.new_from_plan(None);
+        let draft = held.page.draft.as_mut().unwrap();
+        draft.name = "Bridge".into();
+        draft.add(wolf, false);
+        crate::file_batch::fail_folder_sync(true);
+        held.page.save_draft(&StateContext::new(), &active, &[]);
+        crate::file_batch::fail_folder_sync(false);
+        assert!(
+            held.page
+                .write_warning
+                .as_deref()
+                .is_some_and(|w| w.contains("did not confirm"))
+                && held.page.saved_for_plan.as_ref().is_some_and(Result::is_ok)
+                && held.page.saved_names().iter().any(|name| name == "Bridge")
+                && !held.page.draft_dirty(),
+            "an encounter warning preserves the saved snapshot and plan link"
         );
 
         // 2. A fight ended and closed before the first read lands is not offered to Resume.

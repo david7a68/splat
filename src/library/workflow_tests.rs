@@ -104,6 +104,33 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         );
     }
 
+    // Another writer can replace the file before Library's next reload, even
+    // with the same words. Only its completed action ends the earlier one.
+    library.kept.set_identities(kept::FolderRepair {
+        key: key.clone(),
+        edits: edit("same words"),
+        words: crate::sentence!("2 files are now separate entries."),
+    });
+    let target = root.join(&paths[1]);
+    let words = fs::read(&target).unwrap();
+    use splat_campaign::file_batch::{Written, write};
+    let _ = write(&target, Some(b"stale"), &words);
+    library = route(campaigns, library, &StateContext::new());
+    let after_refusal = library.kept.marks();
+    let Written::Done(()) = write(&target, Some(&words), &words) else {
+        panic!("replace the fixture with the same bytes");
+    };
+    library = route(campaigns, library, &StateContext::new());
+    assert_eq!(
+        (
+            after_refusal,
+            library.kept.identities().len(),
+            library.kept.marks()
+        ),
+        (1, 0, 0),
+        "the next draw ends the older action and its mark only after a completed write"
+    );
+
     // `Undo separate entry`: one file.
     let text = fs::read_to_string(root.join(&paths[1])).unwrap();
     let separated =
@@ -168,7 +195,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     }
 
     // `Undo link update`.
-    library.link_edits.record(LinkResult {
+    library.kept.link_edits.record(LinkResult {
         owner: Uuid::nil(),
         source: OfferSource {
             root: root.clone(),
@@ -180,9 +207,9 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         new: "Ash Wolf".into(),
     });
     library.forget_changed_undos();
-    assert!(!library.link_edits.is_empty());
+    assert!(!library.kept.link_edits.is_empty());
     change_outside(&mut library);
-    assert!(library.link_edits.is_empty());
+    assert!(library.kept.link_edits.is_empty());
     // A link update of both files: the outside edit of [1] (which `change_outside` then takes
     // back, so [1] holds the update's bytes again) takes [1] out of its Undo for good. The
     // result stays for [0], and its Undo puts back [0] only and names [1].
@@ -194,7 +221,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         .iter()
         .map(|path| fs::read_to_string(root.join(path)).unwrap())
         .collect();
-    library.link_edits.record(LinkResult {
+    library.kept.link_edits.record(LinkResult {
         owner: Uuid::nil(),
         source: OfferSource {
             root: root.clone(),
@@ -209,7 +236,8 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     change_outside(&mut library);
     assert_eq!(fs::read_to_string(root.join(&paths[1])).unwrap(), one_after);
     library.forget_changed_undos();
-    let kept = library
+    let (_, report) = library
+        .kept
         .link_edits
         .get(&owner)
         .expect("the update still owns [0]")
@@ -228,14 +256,16 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         "[1] left the Undo when it changed, and keeps its bytes"
     );
     assert_eq!(
-        kept.iter()
+        report
+            .kept
+            .iter()
             .map(|kept| kept.path.as_str())
             .collect::<Vec<_>>(),
         [paths[1].as_str()]
     );
     fs::write(root.join(&paths[1]), &both_before[1]).unwrap();
     library.forget_changed_undos();
-    assert!(library.link_edits.is_empty());
+    assert!(library.kept.link_edits.is_empty());
 
     // `Undo package choice`: only the package choices count.
     let mut document = CampaignDocument::load(&campaign).unwrap();
@@ -553,7 +583,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         old: "Cinder Wolf".into(),
         new: "Ash Wolf".into(),
     };
-    library.link_edits.record(b());
+    library.kept.link_edits.record(b());
     library.press_line(LibraryPress::UseCopy, &a, campaigns);
     assert!(library.error.is_none(), "{:?}", library.error);
     reload(&mut library, campaigns);
@@ -563,14 +593,15 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         "R11-clause-ends"
     );
     assert!(!blocked(&library, &a), "R11-undo-stays");
-    assert!(!library.link_edits.is_empty(), "R11-b-stays");
+    assert!(!library.kept.link_edits.is_empty(), "R11-b-stays");
     let source_files = library
         .rosters
         .get(&a)
         .unwrap()
         .value()
         .edits
-        .inverse_files();
+        .inverse_files()
+        .unwrap();
 
     // Point 1: A's source change, then copy C registered and its registration undone: A's
     // source change stays on disk and with A.
@@ -618,7 +649,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             .contains("A later note."),
         "Undo keeps the other edit of the campaign file"
     );
-    assert!(!library.link_edits.is_empty(), "R11-undo-a-b-stays");
+    assert!(!library.kept.link_edits.is_empty(), "R11-undo-a-b-stays");
 
     // Point 2: an unchosen copy's clause ends at the reload after each use change: through
     // Lookup's or Library's choice of one entry, the Campaign page's choice, an outside edit.

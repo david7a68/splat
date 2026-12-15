@@ -273,11 +273,9 @@ impl EditDraft {
         }
     }
 
-    pub(super) fn still_reloaded(&self, campaign: &Campaign) -> bool {
-        self.campaign == campaign.id
-            && self.was_reloaded()
-            && super::file_fault::read_note(&campaign.path, &self.path)
-                .is_ok_and(|file| file == self.baseline)
+    pub(super) fn reload_file(&self, campaign: &Campaign) -> Option<(&str, &str)> {
+        (self.campaign == campaign.id && self.was_reloaded())
+            .then_some((&self.path, &self.baseline))
     }
 
     fn open(campaign: &Campaign, entry: &Entry) -> Result<Self, String> {
@@ -405,7 +403,7 @@ impl EditDraft {
         }
         // The notes the form's create rows asked for, made now and set in place of their
         // stand-ins. A failure from here on names them, since they stay.
-        let made = self.make_new_notes(campaign, index)?;
+        let made = self.make_new_notes(texts, campaign, index)?;
         let kept = |error: String| {
             let files: Vec<&str> = made.iter().map(super::Created::path).collect();
             match files.as_slice() {
@@ -492,6 +490,7 @@ impl EditDraft {
     /// asked for; the error names the notes already made.
     fn make_new_notes(
         &mut self,
+        texts: &super::texts::Texts,
         campaign: &Campaign,
         index: &ContentIndex,
     ) -> Result<Vec<super::Created>, String> {
@@ -505,7 +504,7 @@ impl EditDraft {
             if !held {
                 continue;
             }
-            match note.make(campaign, index) {
+            match note.make(texts, campaign, index) {
                 Ok((value, created)) => {
                     for slot in [&mut self.now.place, &mut self.now.home] {
                         if slot.as_ref() == Some(&stand_in) {
@@ -2189,6 +2188,45 @@ mod tests {
     }
 
     #[test]
+    fn a_field_reload_waits_for_a_readable_note() {
+        let (_dir, campaign, id, path, text) = safe_rook();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(id).unwrap()];
+        let mut reader = Reader::default();
+        let draft =
+            EditDraft::status_conflict(&campaign, &item.entry, &text, "away", "missing").unwrap();
+        reader.edits.insert(id, draft);
+        reader.resolve_conflict(item, &index, &campaign, design::DiskConflictChoice::Reload);
+        let slot = super::super::Slot::Reloaded(campaign.id, id);
+        let ticket = |reader: &Reader| {
+            reader
+                .held
+                .results
+                .get(&slot)
+                .unwrap()
+                .ticket_for_caller_test()
+        };
+        let press = ticket(&reader);
+        crate::file_batch::fail_read(Some(&path));
+        reader.check_disk(&index, Some(&campaign));
+        reader.undo_result(press, Some(id), &campaign);
+        crate::file_batch::fail_read(None);
+        assert!(
+            reader
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Safe Rook.md")),
+            "Undo reload names the unreadable note"
+        );
+        reader.undo_result(ticket(&reader), Some(id), &campaign);
+        assert_eq!(
+            reader.edits[&id].typed(),
+            "missing",
+            "retry restores the discarded status"
+        );
+    }
+
+    #[test]
     fn lead_review_a_discarded_draft_belongs_to_its_campaign() {
         // Lookup keeps its reader across a campaign change. A draft let go in one campaign
         // offers its Undo discard (and its lost-note warning) only there.
@@ -2342,6 +2380,11 @@ mod tests {
             )
         );
         drop(texts);
+        change
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), change.before());
+        fs::write(&path, &after).unwrap();
 
         // Words added on disk under a draft of values are not the form's: Save keeps them and
         // writes the value.
@@ -2404,11 +2447,6 @@ mod tests {
             invalid,
             "FD6-two-faults: an unreadable disk file and group draft do not write"
         );
-        fs::write(&path, &after).unwrap();
-        change
-            .undo(&crate::world::texts::Texts::new(), &campaign)
-            .unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), change.before());
     }
 }
 

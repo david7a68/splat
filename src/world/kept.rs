@@ -92,6 +92,28 @@ impl Kept {
         self.stores.values().find_map(|store| store.get_by(ticket))
     }
 
+    pub(super) fn end_superseded(&mut self) {
+        self.stores.retain(|_, store| {
+            store.disk_changed(|value| match value {
+                ReaderResult::Change(_, change)
+                | ReaderResult::Identity(_, change)
+                | ReaderResult::Name(_, change)
+                | ReaderResult::TextOverwritten(_, _, change) => {
+                    !change.act().superseded()
+                        && !change.created.iter().any(|made| made.act.superseded())
+                }
+                ReaderResult::FileRename(_, rename) => {
+                    rename
+                        .links
+                        .check(&crate::design::results::FileEvent::Superseded);
+                    !rename.moved.ended()
+                }
+                _ => true,
+            });
+            !store.is_empty()
+        });
+    }
+
     /// The results of `campaign` that `ends` names end (a rare event: a repair).
     pub(super) fn end_where(
         &mut self,

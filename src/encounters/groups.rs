@@ -1098,27 +1098,16 @@ impl GroupDraft {
         }
     }
     /// Write the group: `Refused` when its check against a read made now finds a fault.
-    fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), ActFault<Refusal>> {
+    fn save(
+        &mut self,
+        campaign: &Campaign,
+        modules: &[Module],
+    ) -> Result<Option<String>, ActFault<Refusal>> {
         let snapshot = self.check_now(campaign, modules)?;
         let files = super::disk::Files::for_save(&campaign.path, &snapshot)?;
         self.prepare_path(campaign, &snapshot, &files, &Default::default())?;
         let text = self.text_to_save(&snapshot, campaign)?;
-        // Create the manifest first so a new campaign keeps its package selections.
-        let document = CampaignDocument::load(campaign)?;
-        if document.baseline.is_none() {
-            let unsynced = crate::file_batch::apply(&[
-                crate::file_batch::Change::text(
-                    note_path(&campaign.path, &document.path)?,
-                    None,
-                    Some(&document.text),
-                ),
-                self.change(campaign, Some(&text))?,
-            ])
-            .done()?;
-            // On disk: the baseline moves; a folder the system did not confirm shows after.
-            self.saved_text(&text);
-            return unsynced.map_or(Ok(()), |words| Err(words.into()));
-        }
+        CampaignDocument::load(campaign)?;
         Ok(self.write(campaign, &text)?)
     }
     /// A saved group follows one move. A new group must have its own id and a free path.
@@ -1189,7 +1178,11 @@ impl GroupDraft {
         }
         Ok(Some(group))
     }
-    pub(super) fn write(&mut self, campaign: &Campaign, text: &str) -> Result<(), String> {
+    pub(super) fn write(
+        &mut self,
+        campaign: &Campaign,
+        text: &str,
+    ) -> Result<Option<String>, String> {
         let path = note_path(&campaign.path, &self.path)?;
         let folder = path.parent().ok_or("Missing group folder")?;
         fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
@@ -1197,14 +1190,14 @@ impl GroupDraft {
             clippy::disallowed_methods,
             reason = "the encounter group editor owns this draft"
         )]
-        splat_content_ui::file_act::save_entry(
+        let (_, wrote) = splat_content_ui::file_act::save_entry(
             &campaign.path,
             &self.path,
             self.baseline.as_deref(),
             text,
         )?;
         self.saved_text(text);
-        Ok(())
+        Ok(wrote.unsynced().map(str::to_owned))
     }
     pub(super) fn change(
         &self,
@@ -1942,12 +1935,13 @@ impl Encounters {
         let was_linkable = draft.saved_setup.encounter.is_none();
         let path = draft.path.clone();
         match draft.save(active, modules) {
-            Ok(()) => {
+            Ok(warning) => {
                 let name = draft.name.trim().to_owned();
                 let linkable = draft.setup.encounter.is_none();
                 let saved_path = draft.path.clone();
                 self.saved = true;
                 self.error = None;
+                self.write_warning = warning;
                 self.message = Some("Group saved.".into());
                 self.stamp_kept(super::KeptResult::Saved);
 
@@ -2535,6 +2529,21 @@ mod tests {
                 "duplicates use the configured folder"
             );
             let duplicate = *editor.duplicated.keys().next().unwrap();
+            let copied = root.join(encounters).join("Ambush copy.md");
+            let hidden = root.join("aside");
+            fs::rename(&copied, &hidden).unwrap();
+            splat_campaign::file_batch::fail_read(Some(&copied));
+            editor.refresh_now(&campaign, &[]);
+            splat_campaign::file_batch::fail_read(None);
+            fs::rename(&hidden, &copied).unwrap();
+            assert!(
+                !editor.undo_duplicate(duplicate, Some((&campaign, &[])))
+                    && editor
+                        .error_text()
+                        .is_some_and(|why| why.contains("Ambush copy.md"))
+                    && editor.duplicated.contains_key(&duplicate),
+                "a partial listing keeps Undo duplicate"
+            );
             let kind = super::super::CombatFolder::Groups;
             editor.set_folder(kind, "New groups");
             editor.save_folder(kind, &campaign);
@@ -2923,6 +2932,22 @@ mod tests {
             Some(("Ash Pack".to_owned(), "Cinder Pack".to_owned()))
         );
         assert!(!encounters.group_open_in_plan());
+
+        encounters.open_group_in_plan(&path, &campaign);
+        encounters.group_draft.as_mut().unwrap().name = "Night Pack".into();
+        crate::file_batch::fail_folder_sync(true);
+        encounters.save_group_draft(&ctx, &campaign, &[]);
+        crate::file_batch::fail_folder_sync(false);
+        assert!(
+            encounters
+                .write_warning
+                .as_deref()
+                .is_some_and(|w| w.contains("did not confirm"))
+                && encounters.renamed_group.take()
+                    == Some(("Cinder Pack".into(), "Night Pack".into()))
+                && !encounters.group_open_in_plan(),
+            "a group warning follows the rename back to the plan"
+        );
     }
 
     #[test]

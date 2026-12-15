@@ -887,7 +887,14 @@ fn undo_discard_stays_in_its_campaign() {
         active: Some(first.clone()),
         ..Default::default()
     };
+    let broken = "---\nsplat_id: [\n---\n";
+    fs::create_dir_all(&first.path).unwrap();
+    fs::write(first.path.join("note.md"), broken).unwrap();
+    content
+        .repairs
+        .push(Repair::new("note.md".into(), broken.into(), &first));
     let repair_discard = |stamp, path: &str, text: &str| Payload::RepairDiscard {
+        baseline: broken.into(),
         stamp,
         path: path.into(),
         text: text.into(),
@@ -895,6 +902,7 @@ fn undo_discard_stays_in_its_campaign() {
     new_result!(
         content,
         Payload::Discarded {
+            file: first.path.join("Campaign.md"),
             selections: Vec::new(),
             baseline: None,
             conflicting_choices: None,
@@ -916,6 +924,18 @@ fn undo_discard_stays_in_its_campaign() {
         };
         assert!(undo_of(&content, "Undo discard of other.md").is_some());
         let press = undo_of(&content, "Undo discard of note.md").expect("A's Undo");
+        splat_content_ui::file_batch::fail_read(Some(&first.path.join("note.md")));
+        content.footer_press(&ctx, &campaigns, &first, press);
+        splat_content_ui::file_batch::fail_read(None);
+        assert!(
+            content
+                .answer
+                .as_ref()
+                .is_some_and(|answer| answer.words.contains("note.md"))
+                && undo_of(&content, "Undo discard of note.md").is_some(),
+            "an unreadable repair names the note and keeps Undo"
+        );
+        let press = undo_of(&content, "Undo discard of note.md").unwrap();
         content.footer_press(&ctx, &campaigns, &first, press);
         assert_eq!(
             repair_discards(&content, first.id),
@@ -951,6 +971,7 @@ fn undo_discard_stays_in_its_campaign() {
     let document = CampaignDocument::load(&active).unwrap();
     content.active = Some(active.clone());
     let discarded = || Payload::Discarded {
+        file: active.path.join(&document.path),
         selections: Vec::new(),
         baseline: document.baseline.clone(),
         conflicting_choices: None,
@@ -963,6 +984,13 @@ fn undo_discard_stays_in_its_campaign() {
         "the same file keeps it"
     );
     let file = active.path.join(&document.path);
+    splat_content_ui::file_batch::fail_read(Some(&file));
+    content.forget_discard_of_changed_file(active.id, Err(&"Read failed".into()));
+    splat_content_ui::file_batch::fail_read(None);
+    assert!(
+        has(&content, active.id, PageResult::Discarded),
+        "an unreadable manifest keeps discarded choices"
+    );
     fs::write(
         &file,
         format!("{}\nA later note.\n", fs::read_to_string(&file).unwrap()),
@@ -1394,6 +1422,26 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
         page.undo("Undo recover Watch in packages/watch-b/")
             .is_none(),
         "the old folder no longer offers Undo"
+    );
+
+    // The automatic read after each write must leave its own warning visible.
+    let manifest = replacement.path.join("Package.md");
+    fs::remove_file(&manifest).unwrap();
+    page.content.refresh_destination(&replacement.path);
+    page.settle();
+    splat_content_ui::file_batch::fail_folder_sync(true);
+    page.press_choice("Write the manifest again");
+    page.settle();
+    let written = page.message("the system did not confirm it");
+    page.press_undo("Undo write Package.md");
+    page.settle();
+    splat_content_ui::file_batch::fail_folder_sync(false);
+    assert!(
+        written.is_some()
+            && page.message("the system did not confirm it").is_some()
+            && page.undo("Undo write Package.md").is_none()
+            && !manifest.exists(),
+        "Package manifest warnings survive refresh and Undo is spent"
     );
 }
 

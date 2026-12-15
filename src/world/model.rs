@@ -240,13 +240,13 @@ impl Reader {
             return;
         }
         self.disk_checked = Some(index.generation());
-        #[cfg(any(test, feature = "test-support"))]
-        let read = |path: std::path::PathBuf| {
+        let unchanged = |path: std::path::PathBuf, expected: &str| {
+            #[cfg(any(test, feature = "test-support"))]
             READER_FILE_READS.with(|reads| reads.set(reads.get() + 1));
-            fs::read_to_string(path)
+            batch::FileState::read(&path, Some(expected.as_bytes()))
+                .changed_file()
+                .is_none()
         };
-        #[cfg(not(any(test, feature = "test-support")))]
-        let read = fs::read_to_string::<std::path::PathBuf>;
         // Only the owners of the campaign just read (`kept::Kept::disk_changed_in`): another
         // campaign's results stay while their files were not read. A change of a note's file
         // ends that note's change result (one read per note the DM changed this session, at a
@@ -259,15 +259,19 @@ impl Reader {
                 .results
                 .disk_changed_in(campaign.id, |result| match result {
                     ReaderResult::Change(owner, change) => {
-                        read(campaign.path.join(&owner.path)).ok().as_deref()
-                            == Some(change.after())
+                        unchanged(campaign.path.join(&owner.path), change.after())
                     }
                     ReaderResult::Reloaded(_, id) => {
-                        let Some(draft) = self.edits.get(id).filter(|draft| draft.was_reloaded())
+                        let Some((path, expected)) = self
+                            .edits
+                            .get(id)
+                            .and_then(|draft| draft.reload_file(campaign))
                         else {
                             return false;
                         };
-                        if draft.still_reloaded(campaign) {
+                        if !crate::library::note_path_changed(&campaign.path, path)
+                            && unchanged(campaign.path.join(path), expected)
+                        {
                             true
                         } else {
                             self.edits.remove(id);
@@ -275,10 +279,9 @@ impl Reader {
                         }
                     }
                     ReaderResult::FileRename(owner, rename) => {
-                        let holds = read(campaign.path.join(&owner.path)).is_ok_and(|text| {
-                            super::texts::file_id(&owner.path, &text) == Some(owner.id)
-                                && rename.holds(&campaign.path, &text)
-                        });
+                        let expected = rename.written(&campaign.path);
+                        let holds = super::texts::file_id(&owner.path, expected) == Some(owner.id)
+                            && unchanged(campaign.path.join(&owner.path), expected);
                         rename.links_read_again();
                         holds
                     }
@@ -286,8 +289,7 @@ impl Reader {
                 });
         }
         if self.kept.as_ref().is_some_and(|(path, text)| {
-            campaign
-                .is_none_or(|campaign| read(campaign.path.join(path)).ok().as_deref() != Some(text))
+            campaign.is_none_or(|campaign| !unchanged(campaign.path.join(path), text))
         }) {
             self.kept = None;
         }
@@ -1475,9 +1477,7 @@ impl Reader {
                 .and_then(|ticket| self.held.results.get_by(ticket))
                 .and_then(|shown| match shown.value() {
                     ReaderResult::FileRename(owner, rename) if owner.campaign == campaign.id => {
-                        Some(Effect::Copy(crate::link_rename::kept_words(
-                            rename.links.kept(),
-                        )))
+                        Some(Effect::Copy(rename.links.report.words()))
                     }
                     _ => None,
                 }),

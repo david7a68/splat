@@ -75,8 +75,14 @@ impl Reloaded {
         self.discarded.edited.len()
     }
 
-    fn holds(&self, bytes: Option<&[u8]>) -> bool {
-        bytes == Some(&self.loaded)
+    fn check(&self, read: &std::io::Result<Vec<u8>>) -> Result<(), crate::design::results::Cause> {
+        use crate::design::results::{Cause, File};
+        match read {
+            Ok(bytes) if *bytes == self.loaded => Ok(()),
+            Ok(_) => Err(Cause::Changed(File::Timeline)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Cause::Gone(File::Timeline)),
+            Err(_) => Err(Cause::Unreadable(File::Timeline)),
+        }
     }
 }
 
@@ -1274,10 +1280,15 @@ impl Book {
         self.changes += 1;
         self.revision.advance();
         let file = self.file();
-        let bytes = read.as_ref().and_then(|result| result.as_deref().ok());
-        self.results
-            .reloaded
-            .disk_changed(|undo| undo.file != file || undo.holds(bytes));
+        if let Some(read) = &read {
+            self.results.reloaded.disk_changed(|undo| {
+                undo.file != file
+                    || matches!(
+                        undo.check(read),
+                        Ok(()) | Err(crate::design::results::Cause::Unreadable(_))
+                    )
+            });
+        }
         self.results.ruling.owner_changed(&file);
         self.move_edits(EditsMove::Settle);
         self.reordered.clear();
@@ -2403,7 +2414,7 @@ impl Book {
     /// Undo recovers a draft through the same merge as reopening after a crash.
     /// It never authorizes a write. Outside-only edits belong to both versions.
     pub fn undo_reload(&mut self, ticket: crate::design::results::Ticket) {
-        use crate::design::results::{Cause, FailedAct, File, Recovery, Refusal, Step};
+        use crate::design::results::{FailedAct, File, Recovery, Refusal, Step};
         let file = self.file();
         let Some(shown) = self.results.reloaded.get_by(&ticket) else {
             return;
@@ -2412,14 +2423,8 @@ impl Book {
             return;
         }
         let restored = self.results.reloaded.undo_or_refuse(ticket, |undo| {
-            let bytes = read_file(&file.0);
-            if undo.holds(bytes.as_deref().ok()) {
+            let Err(cause) = undo.check(&read_file(&file.0)) else {
                 return Ok(());
-            }
-            let cause = match bytes {
-                Ok(_) => Cause::Changed(File::Timeline),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Cause::Gone(File::Timeline),
-                Err(_) => Cause::Unreadable(File::Timeline),
             };
             Err(Refusal::new(
                 FailedAct::NothingPutBack,
@@ -4235,6 +4240,9 @@ mod tests {
         book.reload_keeping_undo();
         assert!(book.events.is_empty());
         assert_eq!(book.dropped(), Some(2));
+        book.load(Some(Err(std::io::ErrorKind::PermissionDenied.into())), None);
+        book.retry_read();
+        assert_eq!(book.dropped(), Some(2), "retry keeps the displaced events");
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Reload);
         assert_eq!(book.events[1].id, rest);
         assert_eq!(book.dropped(), None);

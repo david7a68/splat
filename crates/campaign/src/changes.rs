@@ -72,6 +72,76 @@ struct Folder {
     count: AtomicU64,
 }
 
+/// One watch per path with a live whole-file receipt. Folder readers must hear
+/// about intermediate writes too. These watches end only on completed actions.
+static RECEIPTS: Mutex<std::collections::BTreeMap<PathBuf, Weak<Receipt>>> =
+    Mutex::new(std::collections::BTreeMap::new());
+static ENDED: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug)]
+pub struct Receipt {
+    path: PathBuf,
+    ended: std::sync::atomic::AtomicBool,
+}
+
+impl Receipt {
+    /// Watch a file after a successful action, including a move without a text edit.
+    pub fn watch(path: &Path) -> Arc<Self> {
+        let mut receipts = RECEIPTS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(current) = receipts.get(path).and_then(Weak::upgrade) {
+            return current;
+        }
+        let receipt = Arc::new(Self {
+            path: path.to_owned(),
+            ended: false.into(),
+        });
+        receipts.insert(path.to_owned(), Arc::downgrade(&receipt));
+        receipt
+    }
+
+    pub fn ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Receipt {
+    fn drop(&mut self) {
+        if !self.ended() {
+            let mut receipts = RECEIPTS.lock().unwrap_or_else(PoisonError::into_inner);
+            if receipts
+                .get(&self.path)
+                .is_some_and(|current| current.strong_count() == 0)
+            {
+                receipts.remove(&self.path);
+            }
+        }
+    }
+}
+
+/// End the old receipt even if the action wrote the same bytes. The next
+/// receipt for the path gets a fresh watch before the window next draws.
+pub(crate) fn completed(path: &Path) {
+    let old = RECEIPTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(path);
+    if let Some(receipt) = old.and_then(|watch| watch.upgrade()) {
+        receipt.ended.store(true, Ordering::Release);
+        ENDED.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// Each window follows completed writes independently. An idle frame reads one counter.
+#[derive(Default)]
+pub struct FileWrites(u64);
+
+impl FileWrites {
+    pub fn changed(&mut self) -> bool {
+        let now = ENDED.load(Ordering::Acquire);
+        std::mem::replace(&mut self.0, now) != now
+    }
+}
+
 /// One file a live object holds.
 struct Held {
     token: u64,

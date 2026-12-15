@@ -511,6 +511,33 @@ fn remove_campaign_and_undo() {
     );
     assert_eq!(active(&mut shell), Some(third), "the later save stays");
     shell.update_app(|app| app.campaigns.open_campaign(first.id));
+    // Both the registration change and its exact-byte Undo can finish with a warning.
+    let warnings = |shell: &mut Shell| {
+        shell
+            .visible_words()
+            .filter(|line| line.contains("did not confirm"))
+            .count()
+    };
+    shell.click(&format!("id:campaign-more-{}", second.id));
+    splat_campaign::file_batch::fail_folder_sync(true);
+    shell.click("Remove from Splat");
+    splat_campaign::file_batch::fail_folder_sync(false);
+    let removed = warnings(&mut shell);
+    shell.click("Dismiss settings save warning");
+    let dismissed = warnings(&mut shell);
+    splat_campaign::file_batch::fail_folder_sync(true);
+    shell.click(&format!("Undo remove {}", second.name));
+    splat_campaign::file_batch::fail_folder_sync(false);
+    assert_eq!(
+        (
+            removed,
+            dismissed,
+            warnings(&mut shell),
+            order(&mut shell).contains(&second.id)
+        ),
+        (1, 0, 1, true),
+        "Settings reports each completed save once, including Undo"
+    );
     // A Campaign.md gone since the removal: Undo refuses, and makes no file.
     shell.click(&format!("id:campaign-more-{}", second.id));
     shell.click("Remove from Splat");
@@ -714,6 +741,32 @@ fn campaign_and_account_layout() {
     assert_eq!(
         sizes.desktop.1, sizes.full_4k.1,
         "the form stops at a readable width"
+    );
+}
+
+#[test]
+fn a_save_warning_leaves_room_for_the_page() {
+    let sizes = crate::gui::harness::layout(
+        "settings-save-warning",
+        Seed::Campaign,
+        |shell| {
+            shell.click("Settings");
+            splat_campaign::file_batch::fail_folder_sync(true);
+            shell.update_app(|app| app.campaigns.choose(None));
+            splat_campaign::file_batch::fail_folder_sync(false);
+        },
+        |shell| {
+            shell
+                .expect_unclipped("Dismiss settings save warning")
+                .top()
+        },
+    );
+    assert!(
+        sizes.minimum < sizes.narrow
+            && sizes.compact < sizes.desktop
+            && sizes.desktop < sizes.tall
+            && sizes.tall <= sizes.full_4k,
+        "the page gains height above the save warning"
     );
 }
 
@@ -1835,6 +1888,23 @@ fn campaign_copy_registered() {
     assert!(shell.read_app(|app| app.campaigns.all().iter().all(|c| c.id != other.id)));
     assert!(shell.has_target(&format!("Undo remove {}", other.name)));
     shell.expect_no_target("Undo discard of Campaign details", "Undo changed campaigns");
+
+    // Register again. Saving the copy's own details spends only the file Undo.
+    add_from_switcher(&mut shell);
+    shell.update_app(|app| app.campaigns.set_form_path(&path));
+    shell.click("id:campaign-add");
+    shell.type_in("Campaign name", NAME);
+    shell.click("Add as a new campaign");
+    let copy_id = shell.campaign().id;
+    shell.click(&format!("id:campaign-edit-{copy_id}"));
+    shell.replace_in("Campaign name", "Emberfall at dusk");
+    shell.click("Save details");
+    assert!(
+        shell.has_target("Build an encounter")
+            && shell.has_target("Undo add campaign")
+            && shell.has_text(|text| text == crate::content_workspace::UNDO_ENDED_REASON.as_str()),
+        "editing the registered copy keeps Build and blocks only Undo"
+    );
 }
 
 /// Use extra height for more files in the same preview.

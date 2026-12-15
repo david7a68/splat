@@ -266,6 +266,8 @@ pub trait Kept {
 /// paths even if the new action happened to write identical bytes.
 pub enum FileEvent<'a> {
     Reload,
+    /// A completed write anywhere in the app. Check receipt lifetimes without reading files.
+    Superseded,
     Written(std::collections::HashSet<&'a std::path::Path>),
 }
 
@@ -278,9 +280,10 @@ impl<'a> FileEvent<'a> {
         Self::Written(act.files().iter().map(|file| file.path.as_path()).collect())
     }
 
-    fn ends<B: FileBytes, A: FileBytes>(&self, act: &FileAct<B, A>) -> bool {
+    pub fn ends<B: FileBytes, A: FileBytes>(&self, act: &FileAct<B, A>) -> bool {
         match self {
-            Self::Reload => act.file_state().changed_file().is_some(),
+            Self::Reload => act.superseded() || act.file_state().changed_file().is_some(),
+            Self::Superseded => act.superseded(),
             Self::Written(paths) => act
                 .files()
                 .iter()

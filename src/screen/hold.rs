@@ -626,14 +626,14 @@ impl DmScreen {
         let bytes = file::write(&next);
         let file = target.file().clone();
         match write_checked(file.path(), read.clone(), Some(bytes.clone())) {
-            Checked::Written => {
+            Checked::Written(warning) => {
                 // Splat's own words for every tile: the read of these bytes moves no revision.
                 self.said.wrote(&next);
                 let committed = told
                     .selection
                     .take()
                     .map_or(Committed::Written, Committed::TabsChanged);
-                self.wrote(file, told, shows, &next, bytes);
+                self.wrote(file, told, shows, &next, bytes, warning);
                 Ok(committed)
             }
             Checked::ChangedSince(_) => {
