@@ -5177,7 +5177,7 @@ impl Reader {
         ]
         .into_iter()
         .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
-        .chain(self.held.results.anywhere_in(campaign.id));
+        .chain(self.held.results.anywhere_in(frame, campaign.id, id, index));
         for shown in recoveries {
             let shows = match shown.value() {
                 ReaderResult::TextDiscarded(_) | ReaderResult::TextOverwritten(..) => true,
@@ -5186,9 +5186,7 @@ impl Reader {
                 }
                 ReaderResult::StatusDiscarded(_, _) => !editing && !self.status_editing,
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
-                // A draft let go whose note is gone keeps its Undo while another entry is edited
-                // (the next Edit ends the Undo of its own entry).
-                ReaderResult::Discarded(at, _) => *at == id || index.position(*at).is_none(),
+                ReaderResult::Discarded(..) => true, // selected by anywhere_in
                 _ => false,
             };
             if !shows {

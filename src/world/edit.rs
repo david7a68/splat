@@ -1195,7 +1195,11 @@ impl Reader {
             .results
             .get(&super::Slot::Discarded(campaign.id, id));
         own.into_iter()
-            .chain(self.held.results.anywhere_in(campaign.id))
+            .chain(
+                self.held
+                    .results
+                    .anywhere_in(&PaneFrame::new(), campaign.id, id, index),
+            )
             .find_map(|shown| match shown.value() {
                 super::ReaderResult::Discarded(at, draft)
                     if *at == id || index.position(*at).is_none() =>

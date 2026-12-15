@@ -3036,17 +3036,17 @@ impl Sessions {
         }
         #[cfg(any(test, feature = "test-support"))]
         PLAN_OWNER_SCANS.with(|scans| scans.set(scans.get() + 1));
+        let places = self.note_places().clone();
         let notes = &self.notes;
         self.travel.planned.end_unreachable(|planned| {
-            planned.campaign == campaign && notes.iter().any(|note| note.id == planned.note)
+            planned.campaign == campaign && places.contains_key(&planned.note)
         });
         // R45: an Undo acts only on the file the act recorded. A result whose note is now at
         // another file ends; a refused answer is not ended by it.
         self.travel.planned.source_changed(|planned| {
-            notes
-                .iter()
-                .find(|note| note.id == planned.note)
-                .is_none_or(|note| note.path == planned.path)
+            places
+                .get(&planned.note)
+                .is_none_or(|&at| notes[at].path == planned.path)
         });
         self.travel.forget_look();
     }
@@ -3183,6 +3183,11 @@ impl Sessions {
         PLAN_FOLLOW_WALKS.with(|walks| walks.set(walks.get() + 1));
         // A refused answer is watched at its note's file now (R45: it stays through a move); a
         // result at the file its act recorded.
+        if self.travel.planned.is_empty() {
+            self.travel.followed = Some(key);
+            return;
+        }
+        let places = self.note_places().clone();
         let notes = &self.notes;
         let held: Vec<(Uuid, std::path::PathBuf, NoteSource)> = self
             .travel
@@ -3191,17 +3196,16 @@ impl Sessions {
             .map(|shown| {
                 let planned = shown.value();
                 let path = if shown.refusal().is_some() {
-                    notes
-                        .iter()
-                        .find(|note| note.id == planned.note)
-                        .map_or_else(|| planned.path.clone(), |note| note.path.clone())
+                    places
+                        .get(&planned.note)
+                        .map_or_else(|| planned.path.clone(), |&at| notes[at].path.clone())
                 } else {
                     planned.path.clone()
                 };
                 (planned.note, path, planned.seen)
             })
             .collect();
-        let mut sources: Vec<(Uuid, NoteSource)> = Vec::with_capacity(held.len());
+        let mut sources = std::collections::HashMap::with_capacity(held.len());
         let mut changed = false;
         for (note, path, seen) in held {
             let mut source = self.note_source(note, &path);
@@ -3212,7 +3216,7 @@ impl Sessions {
                 source = self.note_source(note, &path);
             }
             changed |= source != seen;
-            sources.push((note, source));
+            sources.entry(note).or_insert(source);
         }
         // Reading a note above can change a watched generation, which forgets the last look:
         // keep this look only now.
@@ -3225,12 +3229,7 @@ impl Sessions {
         let selected = self.selected;
         let draft = self.draft.as_ref();
         let watched = &self.travel.watched;
-        let source_of = |note: Uuid| {
-            sources
-                .iter()
-                .find(|(known, _)| *known == note)
-                .map(|(_, source)| *source)
-        };
+        let source_of = |note: Uuid| sources.get(&note).copied();
         // The note's words as its source has them now: the selected draft's, or the file's.
         let body_of = |note: Uuid| match source_of(note) {
             Some(NoteSource::Draft(_)) => draft
@@ -3286,12 +3285,7 @@ impl Sessions {
         #[cfg(any(test, feature = "test-support"))]
         PLAN_OWNER_SCANS.with(|scans| scans.set(scans.get() + 1));
         if self.travel.planned.end_refusals(
-            |planned| {
-                !book
-                    .events()
-                    .iter()
-                    .any(|event| event.id == planned.journey)
-            },
+            |planned| book.position(&planned.journey).is_none(),
             // R45: a refused line's Undo never comes back; its result ends with its answer.
             |_| false,
         ) > 0
@@ -4919,12 +4913,7 @@ mod tests {
             "a stale press cannot open the other occurrence"
         );
         let undo = page
-            .gv_plan_footer(
-                &crate::design::outcome::PaneFrame::new(),
-                &mut book,
-                &plan,
-                None,
-            )
+            .gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None)
             .into_iter()
             .find(|line| line.words == "Removed “Bridge Ambush” from the plan.")
             .and_then(|line| line.press_undo())
@@ -4976,18 +4965,13 @@ mod tests {
             "a stale press cannot take back a group's removal"
         );
         assert!(
-            page.gv_plan_footer(
-                &crate::design::outcome::PaneFrame::new(),
-                &mut book,
-                &plan,
-                None
-            )
-            .iter()
-            .any(|line| {
-                line.undo
-                    .as_ref()
-                    .is_some_and(|undo| undo.label == "Undo remove Ash Pack")
-            })
+            page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None)
+                .iter()
+                .any(|line| {
+                    line.undo
+                        .as_ref()
+                        .is_some_and(|undo| undo.label == "Undo remove Ash Pack")
+                })
         );
         assert!(
             page.tonight_groups(still, || plan.targets.clone())
@@ -6896,7 +6880,7 @@ mod tests {
         let footer = |page: &mut Sessions, book: &mut Book, runs: &Revised<Vec<SavedRunInfo>>| {
             page.settle_timed(&ctx);
             with_bare_plan(runs, runs.revision(), None, |plan| {
-                page.gv_plan_footer(&crate::design::outcome::PaneFrame::new(), book, plan, None)
+                page.gv_plan_footer(&PaneFrame::new(), book, plan, None)
             })
         };
         let keeps = |lines: &[crate::sessions::page::gpui_facade::FooterLine]| {
@@ -7321,7 +7305,7 @@ mod tests {
             page.do_rewards_act((RewardsAct::Add(event.to_owned(), run), None), book, &plan);
         };
         let press_of = |page: &mut Sessions, book: &mut Book, fight: &str| {
-            page.gv_plan_footer(&crate::design::outcome::PaneFrame::new(), book, &plan, None)
+            page.gv_plan_footer(&PaneFrame::new(), book, &plan, None)
                 .iter()
                 .find(|line| line.words.contains(&format!("Rewards for “{fight}”")))
                 .and_then(crate::design::outcome::plain::PlainLine::press_undo)
@@ -7542,12 +7526,7 @@ mod tests {
                 );
                 assert!(
                     !page
-                        .gv_plan_footer(
-                            &crate::design::outcome::PaneFrame::new(),
-                            &mut book,
-                            &plan,
-                            None
-                        )
+                        .gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None)
                         .iter()
                         .any(|line| line.words.contains(NOT_SAVED))
                 );
@@ -7594,12 +7573,7 @@ mod tests {
         let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
         page.gv_plan_press(undo, &mut book, &plan);
         assert_eq!(read(), updated, "a refused Undo changes no byte");
-        let footer = page.gv_plan_footer(
-            &crate::design::outcome::PaneFrame::new(),
-            &mut book,
-            &plan,
-            None,
-        );
+        let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None);
         let refused =
             "Rewards for “Bridge” not taken back. The note changed after they were added.";
         assert!(
@@ -7648,12 +7622,7 @@ mod tests {
             if typed {
                 add_rewards(&mut page, &mut book, &b, shrine.id);
             }
-            let footer = page.gv_plan_footer(
-                &crate::design::outcome::PaneFrame::new(),
-                &mut book,
-                &plan,
-                None,
-            );
+            let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None);
             let undo_of = |words: &str| {
                 footer
                     .iter()
@@ -7691,12 +7660,7 @@ mod tests {
             page.gv_plan_press(undo, &mut book, &plan);
             if let Some(undo_b) = undo_b {
                 page.gv_plan_press(undo_b, &mut book, &plan);
-                let footer = page.gv_plan_footer(
-                    &crate::design::outcome::PaneFrame::new(),
-                    &mut book,
-                    &plan,
-                    None,
-                );
+                let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None);
                 assert!(
                     footer
                         .iter()
@@ -7761,12 +7725,7 @@ mod tests {
         );
         let with_both = with_a.replace(&block_a, &format!("{block_a}{block_b}"));
         assert_eq!(read(), with_both);
-        let lines = page.gv_plan_footer(
-            &crate::design::outcome::PaneFrame::new(),
-            &mut book,
-            &plan,
-            None,
-        );
+        let lines = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None);
         let undo_of = |words: &str| {
             lines
                 .iter()

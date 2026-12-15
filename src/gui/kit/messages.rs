@@ -1,19 +1,19 @@
 //! A pane footer's messages as the pages build them (`design::outcome::Messages`), drawn as
-//! `kit::Message`s. A page builds its `Messages` with `PaneFrame::new()`, takes
+//! `kit::Message`s. A page builds its `Messages` with a `Footer`'s frame, takes
 //! the lines with `into_plain()`, and gives them here with one press handler. A press carries
 //! the line's id and, for a kept result, its store's ticket (`Press`), so it reaches only the
 //! entry the line showed.
 //!
 //! ```ignore
-//! let frame = PaneFrame::new();
-//! let messages = page.list_messages(&frame, …);
-//! let scope = kit::UndoScope::new("timeline-list");
-//! let lines = kit::messages::lines("timeline-footer", &scope, messages.into_plain(),
+//! let footer = kit::messages::Footer::new("session-footer", window, cx);
+//! let messages = page.list_messages(&footer.frame, …);
+//! let scope = kit::UndoScope::new("session-list");
+//! let lines = kit::messages::lines(footer, &scope, messages.into_plain(),
 //!     kit::messages::handler(cx, |root, press, _, cx| {
 //!         list_press(root, press);
 //!         cx.notify();
 //!     }));
-//! kit::Pane::form("timeline-list", &scope).messages(lines)
+//! kit::Pane::form("session-list", &scope).messages(lines)
 //! ```
 //!
 //! Each line's Undo is a `kit::Undo` in the given scope (`kit::undo_key`): Ctrl+Z presses it
@@ -52,16 +52,19 @@ pub const KEPT_SHOWN: usize = 1;
 /// Lines with their places in a footer's lines.
 type Placed<A> = Vec<(usize, PlainLine<A>)>;
 
-/// The lines a footer shows at once, and the kept results it folds (`KEPT_SHOWN`): those
-/// older than the newest `KEPT_SHOWN` by their tickets. Each keeps its place in `lines`, for
-/// its id (`line_id`). A line that is not a kept result always shows. One pass, with no sort:
-/// it keeps only the newest ticket.
-fn fold<A>(lines: Vec<PlainLine<A>>) -> (Placed<A>, Placed<A>) {
+/// The newest ticket and every ordinary message show outside the fold.
+/// The DM screen uses this same rule to match each element to its owner.
+pub(crate) fn shown<A>(lines: &[PlainLine<A>]) -> impl Fn(&PlainLine<A>) -> bool + use<A> {
     let newest = lines.iter().filter_map(PlainLine::ticket_order).max();
+    move |line| line.ticket_order().is_none() || line.ticket_order() == newest
+}
+
+fn fold<A>(lines: Vec<PlainLine<A>>) -> (Placed<A>, Placed<A>) {
+    let show = shown(&lines);
     lines
         .into_iter()
         .enumerate()
-        .partition(|(_, line)| line.ticket_order().is_none() || line.ticket_order() == newest)
+        .partition(|(_, line)| show(line))
 }
 
 /// A footer that knows whether to build older results before the page

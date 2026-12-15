@@ -4,7 +4,11 @@
 //! reads those and no others. A disk check reads the owners of the one campaign it read.
 
 use super::{ReaderResult, Slot};
-use crate::design::results::{ByTicket, Results, Shown, Ticket};
+use crate::design::{
+    memo::{Changed, Revised},
+    outcome::PaneFrame,
+    results::{ByTicket, FooterIndex, Results, Shown, Ticket},
+};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -13,7 +17,8 @@ pub(super) struct Kept {
     stores: HashMap<Slot, Results<Slot, ReaderResult>>,
     /// The owners whose result may show on any note of their campaign, by campaign, oldest
     /// result first.
-    anywhere: HashMap<Uuid, Vec<Slot>>,
+    anywhere: Revised<HashMap<Uuid, Vec<Slot>>>,
+    visible: FooterIndex<(Uuid, Uuid, u64), Vec<Slot>>,
     /// Each owner's place in the order its last result came (newest highest), for the checks.
     #[cfg(test)]
     seq: HashMap<Slot, u64>,
@@ -24,9 +29,12 @@ impl Kept {
     pub(super) fn record(&mut self, value: ReaderResult) {
         let slot = design_owner(&value);
         if let Some(campaign) = slot.shows_anywhere_in() {
-            let slots = self.anywhere.entry(campaign).or_default();
-            slots.retain(|kept| *kept != slot);
-            slots.push(slot.clone());
+            self.anywhere.revise(|all| {
+                let slots = all.entry(campaign).or_default();
+                slots.retain(|kept| *kept != slot);
+                slots.push(slot.clone());
+                Changed::Yes
+            });
         }
         #[cfg(test)]
         {
@@ -41,13 +49,32 @@ impl Kept {
         self.stores.get(slot)?.get(slot)
     }
 
-    /// The results that may show on any note of `campaign`, newest first.
-    pub(super) fn anywhere_in(&self, campaign: Uuid) -> Vec<Shown<'_, ReaderResult>> {
-        self.anywhere
-            .get(&campaign)
-            .into_iter()
-            .flatten()
-            .rev()
+    /// A text discard shows on every note. A discarded edit shows on its
+    /// own note, or on every note while its note is missing.
+    pub(super) fn anywhere_in(
+        &self,
+        frame: &PaneFrame,
+        campaign: Uuid,
+        note: Uuid,
+        index: &crate::lookup::ContentIndex,
+    ) -> Vec<Shown<'_, ReaderResult>> {
+        let key = (campaign, note, index.generation());
+        let rows = self.visible.get(self.anywhere.revision(), key, || {
+            self.anywhere
+                .get(&campaign)
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter(|slot| match slot {
+                    Slot::Discarded(_, id) => *id == note || index.position(*id).is_none(),
+                    _ => true,
+                })
+                .cloned()
+                .collect()
+        });
+        frame
+            .visible(&rows)
+            .iter()
             .filter_map(|slot| self.get(slot))
             .collect()
     }
@@ -145,13 +172,17 @@ impl Kept {
     fn prune(&mut self, slot: &Slot) {
         if self.stores.get(slot).is_some_and(Results::is_empty) {
             self.stores.remove(slot);
-            if let Some(campaign) = slot.shows_anywhere_in()
-                && let Some(slots) = self.anywhere.get_mut(&campaign)
-            {
-                slots.retain(|kept| kept != slot);
-                if slots.is_empty() {
-                    self.anywhere.remove(&campaign);
-                }
+            if let Some(campaign) = slot.shows_anywhere_in() {
+                self.anywhere.revise(|all| {
+                    let Some(slots) = all.get_mut(&campaign) else {
+                        return Changed::No;
+                    };
+                    slots.retain(|kept| kept != slot);
+                    if slots.is_empty() {
+                        all.remove(&campaign);
+                    }
+                    Changed::Yes
+                });
             }
         }
     }

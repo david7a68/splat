@@ -1210,8 +1210,11 @@ fn result_elements<A: Clone + 'static>(
     lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
     press: impl Fn(crate::design::outcome::Press<A>, &mut Window, &mut gpui::App) + 'static,
 ) -> Vec<tile::PageLine> {
+    // Only visible lines have keys. The older-results section has no ticket or words.
+    let show = kit::messages::shown(&lines);
     let keys: Vec<_> = lines
         .iter()
+        .filter(|line| show(line))
         .map(|line| match line.ticket_order() {
             Some(order) => (Some(order), None),
             None => (None, Some(line.words.clone())),
@@ -1231,7 +1234,7 @@ fn result_elements<A: Clone + 'static>(
         press,
     );
     keys.into_iter()
-        .chain(std::iter::repeat((None, None)))
+        .chain(std::iter::once((None, None)))
         .zip(rendered)
         .map(|((order, said), element)| tile::PageLine {
             order,
