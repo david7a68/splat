@@ -1010,7 +1010,7 @@ mod tests {
                 case.files.rename(case.note.clone(), case.world.texts());
             }
             let before = if kind == WorldType::LOCATION {
-                "Meet [[élan#Door|the scout]].\r\n"
+                "---\r\nsplat_schema: 2\r\nsplat_id: 00000000-0000-0000-0000-000000000005\r\nsplat_kind: world\r\nsplat_name: Paths\r\nsplat_type: storyline\r\nsplat_category: élan\r\nsplat_relevant_locations: ['[[élan|the town]]']\r\nsplat_relationships: ['Threatens [[élan]]']\r\n---\r\nMeet [[élan#Door|the scout]].\r\n"
             } else {
                 "Meet [[Rok#Door|the scout]].\r\n"
             };
@@ -1045,10 +1045,15 @@ mod tests {
             let after = fs::read_to_string(&new).unwrap();
             assert!(after.contains("# Rook\r\n"), "{after}");
             assert!(after.contains("[[Rook#Door|me]]"), "{after}");
-            assert_eq!(
-                fs::read_to_string(&link).unwrap(),
-                "Meet [[Rook#Door|the scout]].\r\n"
-            );
+            let linked = fs::read_to_string(&link).unwrap();
+            let (properties, body) =
+                crate::session_notes::split_note(&linked).unwrap_or(("", &linked));
+            assert_eq!(body, "Meet [[Rook#Door|the scout]].\r\n");
+            if kind == WorldType::LOCATION {
+                assert!(properties.contains("splat_category: élan\r\n"));
+                assert!(properties.contains("splat_relevant_locations: ['[[Rook|the town]]']\r\n"));
+                assert!(properties.contains("splat_relationships: ['Threatens [[Rook]]']\r\n"));
+            }
             let index = ContentIndex::load(&[], Some(&case.campaign)).unwrap();
             let item = &index.items[index.position(to).unwrap()];
             assert_eq!(item.entry.name, "Rook");

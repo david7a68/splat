@@ -382,6 +382,9 @@ pub struct Item {
     duplicate_identity: bool,
     /// For notes and world entries, whose words can also be searched.
     lower_body: String,
+    /// Only the original prose can mention a note. A profession or tag matching
+    /// another note's name is searchable without creating a connection to it.
+    mention_end: usize,
     /// Typed notes can gain and lose headings in a one-file index update. Keep them
     /// on the note so editing one does not renumber the other search results.
     headings: Vec<String>,
@@ -517,7 +520,7 @@ impl MentionMatcher {
         let Some(matcher) = &self.matcher else {
             return Vec::new();
         };
-        if from.lower_body.is_empty() {
+        if from.mention_end == 0 {
             return Vec::new();
         }
         // Every target that `text` names in whole words, or that one of `links` stands for.
@@ -546,8 +549,8 @@ impl MentionMatcher {
         let mut page: Vec<(usize, Vec<Mention>)> = Vec::new();
         let mut on_page: HashMap<usize, usize> = HashMap::new();
         each_target(
-            &from.lower_body,
-            &world::links_in(&from.lower_body),
+            &from.lower_body[..from.mention_end],
+            &world::links_in(&from.lower_body[..from.mention_end]),
             &mut |target| {
                 if self.targets[target] != source && !on_page.contains_key(&target) {
                     on_page.insert(target, page.len());
@@ -759,6 +762,7 @@ pub struct ContentIndex {
     /// The world entries whose place (`In`) is each entry, in World order.
     inside: imbl::HashMap<Uuid, Vec<usize>>,
     residents: imbl::HashMap<Uuid, Vec<usize>>,
+    pub(crate) relationships: world::related::Relationships,
     /// The dated entries that concern each entry, oldest first.
     history: imbl::HashMap<Uuid, Vec<usize>>,
     /// World entries whose `In` chain leads back to themselves, each with its loop (in
@@ -1395,6 +1399,29 @@ struct ItemSource<'a> {
     session_names: &'a HashMap<String, String>,
 }
 
+/// Search visible World text fields and tags in addition to aliases and prose.
+/// Use the same values when explaining a search result.
+fn world_details(entry: &Entry) -> impl Iterator<Item = (&'static str, &str)> {
+    let fields = entry.fields.get("splat_world");
+    let words = splat::content::formats::WORLD_FIELDS
+        .iter()
+        .filter_map(move |&(key, _)| {
+            let value = fields?.get(key)?.as_str()?.trim();
+            let field = world::InlineField::of_key(key)?;
+            (!value.is_empty()).then(|| (field.name(), value))
+        });
+    let tags = world::properties::tags(&entry.fields)
+        .into_iter()
+        .map(|tag| ("Tags", tag));
+    let relationships = world::link_values(entry, "relationships")
+        .iter()
+        .filter_map(|value| {
+            let (label, _) = world::named_relationship(value.as_str()?)?;
+            Some(("Relationships", label))
+        });
+    words.chain(tags).chain(relationships)
+}
+
 /// The item of one catalogue entry: the one way the load makes it, and the way a changed
 /// World entry's item is made again (`ContentIndex::followed`). A World entry is finished by
 /// `finish_world_entry`.
@@ -1412,6 +1439,18 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         )
         .is_ok();
     let world = entry.kind == "world";
+    let mut lower_body = if world {
+        crate::body_search::prose(&entry).to_lowercase()
+    } else {
+        String::new()
+    };
+    let mention_end = lower_body.len();
+    if world {
+        for (_, words) in world_details(&entry) {
+            lower_body.push('\n');
+            lower_body.push_str(&words.to_lowercase());
+        }
+    }
     Item {
         revision: design::memo::Revised::new(()).revision(),
         reading: std::sync::OnceLock::new(),
@@ -1440,12 +1479,8 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         builtin: from.builtin.then_some(BuiltinName::Alone),
         from_sheet,
         source: Source::Entry,
-        // Another name finds a world entry as its words do.
-        lower_body: if world {
-            crate::body_search::prose(&entry).to_lowercase()
-        } else {
-            String::new()
-        },
+        lower_body,
+        mention_end,
         lines: if world {
             world::lines::lines(&entry.body, &entry.name, from.session_names)
         } else {
@@ -1505,6 +1540,7 @@ fn note_items(
         from_sheet: false,
         source,
         duplicate_identity: false,
+        mention_end: lower_body.len(),
         lower_body,
         lines: Vec::new(),
         source_text: None,
@@ -2097,6 +2133,7 @@ impl ContentIndex {
                 index.groups.insert(index.items[at].entry.id, groups);
             }
         }
+        index.relationships = world::related::Relationships::load(&index);
         for &at in index.world.iter() {
             let id = index.items[at].entry.id;
             let history = index.find_history(id);
@@ -2348,6 +2385,7 @@ impl ContentIndex {
             members,
             inside,
             residents,
+            relationships,
             history,
             place_loop,
             place_loops,
@@ -2409,6 +2447,7 @@ impl ContentIndex {
             members: members.clone(),
             inside: inside.clone(),
             residents: residents.clone(),
+            relationships: relationships.clone(),
             history: history.clone(),
             place_loop: place_loop.clone(),
             place_loops: place_loops.clone(),
@@ -2728,7 +2767,7 @@ impl ContentIndex {
             .iter()
             .map(|(target, _)| matcher.targets[*target])
             .collect();
-        let targets: Vec<_> = before
+        let mut targets: Vec<_> = before
             .iter()
             .map(|(target, _)| matcher.targets[*target])
             .chain(outgoing.iter().copied())
@@ -2749,6 +2788,19 @@ impl ContentIndex {
             let list = self.mentions.entry(id_of(target)).or_default();
             let place = list.partition_point(|mention| mention.source < at);
             list.splice(place..place, mentions);
+        }
+        // A field can change who is connected, even when the body has no links.
+        // Recheck both endpoints, without inventing a mention in either note.
+        if item.entry.kind == "world" {
+            let mut links = std::mem::take(&mut self.relationships);
+            let changed = links.replace(self, at, &item);
+            self.relationships = links;
+            if !changed.is_empty() {
+                named.extend(changed.iter().map(|&at| self.items[at].entry.id));
+                named.sort_unstable();
+                named.dedup();
+                targets.extend(changed);
+            }
         }
         self.items[at] = Arc::new(item);
         let mut checks = std::mem::take(&mut self.world_checks);
@@ -2922,6 +2974,15 @@ impl ContentIndex {
         self.world_value_target(entry.fields.get("splat_world")?.get(key)?)
     }
 
+    /// A named relationship uses a wiki link, including a copied note's UUID link.
+    pub(crate) fn named_relationship_target(&self, link: &str) -> Option<usize> {
+        let target = link.strip_prefix("[[")?.strip_suffix("]]")?;
+        match self.resolve_link(target, None) {
+            Go::Item(at, _) if self.items[at].in_world() => Some(at),
+            _ => None,
+        }
+    }
+
     pub fn residents(&self, id: Uuid) -> &[usize] {
         self.residents.get(&id).map_or(&[], Vec::as_slice)
     }
@@ -2963,6 +3024,7 @@ impl ContentIndex {
             .into_iter()
             .chain(self.members(id).iter().copied())
             .chain(self.residents(id).iter().copied())
+            .chain(self.relationships.sources(here))
             .chain(self.inside(&self.items[here].entry))
             .filter(|&at| world::when(&self.items[at].entry).is_some())
             .collect();
@@ -3809,7 +3871,11 @@ impl ContentIndex {
         MATCH_LINES.with(|read| read.set(read.get() + 1));
         let item = &self.items[position];
         if item.entry.kind == "world" || item.is_world_note() {
-            return matching::match_line(item.lines.iter().map(Line::words), terms);
+            return matching::match_line(item.lines.iter().map(Line::words), terms).or_else(|| {
+                world_details(&item.entry).find_map(|(label, words)| {
+                    matching::match_line([words], terms).map(|line| format!("{label} · {line}"))
+                })
+            });
         }
         Item::entry_match_line(&item.entry, item.reading(), terms)
     }
@@ -6535,6 +6601,7 @@ mod tests {
             members,
             inside,
             residents,
+            relationships,
             history,
             place_loop,
             place_loops,
@@ -6610,6 +6677,7 @@ mod tests {
                                 &item.source,
                                 item.duplicate_identity,
                                 item.lower_body.as_str(),
+                                item.mention_end,
                                 &item.lines,
                                 item.source_text,
                             )
@@ -6643,6 +6711,7 @@ mod tests {
             ("members", sorted(members.iter())),
             ("inside", sorted(inside.iter())),
             ("residents", sorted(residents.iter())),
+            ("relationships", one(format!("{relationships:?}"))),
             ("history", sorted(history.iter())),
             (
                 "place_loop",
@@ -6741,11 +6810,11 @@ mod tests {
         };
         // Two events with a fault each (a place that no note has), so a date that moves one
         // moves its row in the menu of faults.
-        let raid_file = |when: &str| {
+        let raid_file = |when: &str, relations: &str| {
             world_file(
                 raid,
                 "Raid",
-                &format!("  type: event\n  when: {when}\n  in: '[[Lost Pier]]'\n"),
+                &format!("  type: event\n  when: {when}\n  in: '[[Lost Pier]]'\n{relations}"),
                 "Smugglers raid the [[Old Mill]] and the Ferry.\n",
             )
         };
@@ -6842,7 +6911,7 @@ mod tests {
                 "NPCs/Rook.md",
                 &rook_file("Rook", "  status: Missing\n  in: '[[Old Mill]]'\n"),
             ),
-            ("Events/Raid.md", &raid_file("3 years ago")),
+            ("Events/Raid.md", &raid_file("3 years ago", "")),
             ("Events/Storm.md", &storm),
             ("Encounters/Ford.md", &encounter),
             ("NPCs/Vell.md", &vell_file("Vell sells maps.\n")),
@@ -6995,6 +7064,32 @@ mod tests {
                 patch,
             ),
             (
+                "a participant and a named relationship",
+                "Events/Raid.md",
+                raid_file(
+                    "3 years ago",
+                    "  participants: ['[[Rook]]']\n  relationships: ['Prompted [[Storm]]']\n",
+                ),
+                patch,
+            ),
+            (
+                "a different participant and no named relationship",
+                "Events/Raid.md",
+                raid_file("3 years ago", "  participants: ['[[Vell]]']\n"),
+                patch,
+            ),
+            (
+                "a controller",
+                "Locations/Old Mill.md",
+                world_file(
+                    mill,
+                    "Old Mill",
+                    "  type: location\n  status: Ruined\n  controlled_by: '[[Rook]]'\n",
+                    "The smugglers hide crates.\n",
+                ),
+                patch,
+            ),
+            (
                 "a tag",
                 "Notes/Harbour.md",
                 harbour(
@@ -7036,7 +7131,12 @@ mod tests {
                 world_file(ferry, "Ferry", "  type: location\n", ""),
                 patch,
             ),
-            ("a date", "Events/Raid.md", raid_file("9 years ago"), load),
+            (
+                "a date",
+                "Events/Raid.md",
+                raid_file("9 years ago", ""),
+                load,
+            ),
             (
                 "a plain note that stops parsing",
                 "Notes/Harbour.md",
@@ -8029,11 +8129,19 @@ mod tests {
             "Tiefling. The Games-Master.\n\n- **Look:** Gilded [[Horn Rings|horn rings]], loud and new.\n- **Says:** \"Filed!\"\n\nSee [[Horn Rings]].\n",
         );
         let rings = flat_note("Horn Rings", "splat_type: lore", "Rings on horns.\n");
-        let guild = flat_note("Arena Guild", "splat_type: faction", "The organizers.\n");
-        let arena = flat_note("The Arena", "splat_type: location", "- A list first.\n");
+        let guild = flat_note(
+            "Arena Guild",
+            "splat_type: faction\nsplat_leader: '[[Zarel]]'",
+            "The organizers.\n",
+        );
+        let arena = flat_note(
+            "The Arena",
+            "splat_type: location\nsplat_controlled_by: '[[Arena Guild]]'",
+            "- A list first.\n",
+        );
         let massacre = flat_note(
             "The Massacre",
-            "splat_type: event\nsplat_when: about 120 years ago",
+            "splat_type: event\nsplat_when: about 120 years ago\nsplat_participants: ['[[Rook]]', '[[Rook|The guard]]']",
             "Soldiers fired at [[The Arena]].\n",
         );
         let revolt = flat_note(
@@ -8043,7 +8151,11 @@ mod tests {
         );
         let undated = flat_note("The Feast", "splat_type: event", "At the Arena.\n");
         // The DM wrote these types by hand, in other cases: they are the types above.
-        let rook = flat_note("Rook", "splat_type: NPC", "Keeps the gate.\n");
+        let rook = flat_note(
+            "Rook",
+            "splat_type: NPC\nsplat_occupation: Lamplighter\ntags: [westgate, Zarel]\nsplat_relationships: ['Mentor of [[Watches/Night Watch|Watch]]']",
+            "Keeps the gate.\n",
+        );
         let watch = flat_note("Night Watch", "splat_type: City Guard", "Lamps.\n");
         let bells = flat_note("Bell Watch", "splat_type: city  guard", "Bells.\n");
         let (_dir, campaign) = campaign_with(&[
@@ -8125,6 +8237,51 @@ mod tests {
             ("Arena Guild".to_owned(), Some(named("Arena Guild")))
         );
         assert_eq!(groups[1], ("Nobody".to_owned(), None));
+
+        // One link per note, with a direction even for a label the DM wrote.
+        let connections = |name: &str| {
+            world::related::related_facts(&index.items[named(name)], &index)
+                .relationships
+                .into_iter()
+                .map(|page| (page.name, page.detail))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            connections("Zarel"),
+            [("Arena Guild".into(), "Leads".into())]
+        );
+        assert_eq!(
+            connections("Arena Guild"),
+            [("The Arena".into(), "Controls".into())]
+        );
+        let role = "Rook · Mentor of Night Watch";
+        assert_eq!(connections("Night Watch"), [("Rook".into(), role.into())]);
+        assert_eq!(
+            connections("Rook"),
+            [
+                ("Night Watch".into(), role.into()),
+                ("The Massacre".into(), "Participated in".into()),
+            ]
+        );
+        assert!(!index.world_checks().alone.contains(&named("Night Watch")));
+        assert_eq!(names(index.history_of(id("Rook"))), ["The Massacre"]);
+        for word in ["lamplighter", "westgate", "mentor"] {
+            assert!(index.search(word).contains(&named("Rook")), "{word}");
+            assert!(
+                index.world_groups(word)[&(0, "NPCs".into())].contains(&(named("Rook"), 0)),
+                "{word}"
+            );
+        }
+        assert_eq!(
+            index
+                .match_line(named("Rook"), &["lamplighter".into()])
+                .as_deref(),
+            Some("Occupation · Lamplighter")
+        );
+        assert!(
+            !index.mentions_of(id("Zarel")).contains(&named("Rook")),
+            "a tag is not a mention"
+        );
 
         // Events: any dated entry, oldest first, on each page it concerns.
         assert_eq!(
@@ -8706,6 +8863,7 @@ mod tests {
             from_sheet: false,
             source: Source::Note(Role::World, None),
             duplicate_identity: false,
+            mention_end: lower_body.len(),
             lower_body,
             lines: Vec::new(),
             source_text: None,
@@ -10049,8 +10207,11 @@ mod tests {
     fn mentions_by_pairs(index: &ContentIndex) -> HashMap<Uuid, Vec<Mention>> {
         let mut found: HashMap<Uuid, Vec<Mention>> = HashMap::new();
         let sources: Vec<(usize, Vec<String>)> = (0..index.items.len())
-            .filter(|&at| !index.items[at].lower_body.is_empty())
-            .map(|at| (at, world::links_in(&index.items[at].lower_body)))
+            .filter(|&at| index.items[at].mention_end != 0)
+            .map(|at| {
+                let item = &index.items[at];
+                (at, world::links_in(&item.lower_body[..item.mention_end]))
+            })
             .collect();
         let sessions =
             (0..index.items.len()).filter(|&at| index.items[at].note_role() == Some(Role::Session));
@@ -10067,9 +10228,9 @@ mod tests {
                 let from = &index.items[source];
                 if source == target
                     || !(links.iter().any(|link| keys.contains(link))
-                        || names
-                            .iter()
-                            .any(|name| names_lower_word(&from.lower_body, name)))
+                        || names.iter().any(|name| {
+                            names_lower_word(&from.lower_body[..from.mention_end], name)
+                        }))
                 {
                     continue;
                 }

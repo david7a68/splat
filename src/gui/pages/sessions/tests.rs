@@ -7186,6 +7186,41 @@ fn link_picker_in_the_note() {
     shell.press("escape");
     shell.type_text(" /zz and/");
     assert_eq!(open(&mut shell), None, "no command, and a slash in a word");
+    // Each World command replaces only the slash text. Undo restores it and removes the file.
+    let original = note_words(&mut shell);
+    for (command, kind, folder, name) in [
+        ("npc", "npc", "NPCs", "Flint Myer"),
+        ("loc", "location", "Locations", "Glass Fort"),
+        (
+            "create organization",
+            "organization",
+            "Organizations",
+            "Glass Guild",
+        ),
+        ("event", "event", "Events", "First Frost"),
+        ("story", "storyline", "Storylines", "Break the ice"),
+    ] {
+        let before = note_words(&mut shell);
+        shell.type_text(&format!(" /{command}"));
+        let typed = note_words(&mut shell);
+        shell.press("enter");
+        shell.type_text(name);
+        shell.press("enter");
+        let path = dir.join(folder).join(format!("{name}.md"));
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("/{command} should create {path:?}: {error}"));
+        assert!(text.contains(&format!("splat_type: {kind}\n")), "{text}");
+        assert!(!text.contains(&format!("/{command}")), "{text}");
+        assert_eq!(note_words(&mut shell), format!("{before} [[{name}]]"));
+        shell.click(&format!("Undo add “{name}”"));
+        assert!(!path.exists());
+        assert_eq!(note_words(&mut shell), typed);
+        shell.click("Note text");
+        shell.press("ctrl-end");
+    }
+    set_note(&mut shell, &original);
+    shell.click("Note text");
+    shell.press("ctrl-end");
     // Generate NPC: Enter saves the NPC to the World and links it; the note goes on after it.
     let npcs = dir.join("NPCs");
     let count = || std::fs::read_dir(&npcs).map_or(0, Iterator::count);
@@ -9139,7 +9174,26 @@ fn discarded_npc_layout() {
             shell.click("Note text");
             shell.press("ctrl-end enter");
             shell.type_text("/");
+            let size = shell.size();
+            let label = format!("{}x{}", f32::from(size.width), f32::from(size.height));
+            for command in [
+                "Create NPC",
+                "Create location",
+                "Create organization",
+                "Create event",
+                "Create storyline",
+            ] {
+                let row = shell.target_starting(command);
+                shell.expect_unclipped(&row);
+            }
+            shell.capture(&format!("session-commands__menu__{label}"));
+            shell.type_text("org");
+            shell.press("enter");
+            shell.expect_unclipped("Organization name");
+            shell.type_text("The watch");
+            shell.capture(&format!("session-commands__name__{label}"));
             shell.press("escape");
+            assert!(note_words(shell).ends_with("/org"));
             shell.click("Undo discard of Nessa Grey");
             shell.expect_unclipped("NPC name");
             shell.press("escape");

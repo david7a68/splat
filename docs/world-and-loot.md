@@ -30,8 +30,8 @@
 - A read-only note is never changed: Splat keeps your words and says why.
 - Change a typed entry where you read it. Use the plus buttons below the
   existing values to add a place, group or status. An NPC also has buttons
-  for a stat block and home base. Select **Change** beside a value to edit
-  it. Choosing a result saves that
+  for a stat block and home base. Select **Add field** for the other fields
+  for this type. Select **Change** beside a value to edit it. Choosing a result saves that
   field. **Create location** or **Create faction** saves the link and makes
   the new note. **Undo** reverses both changes.
 - Select **Change** beside a status. Press Enter or Ctrl+S in that field, or select
@@ -54,7 +54,45 @@ stay out of World. Unreadable notes appear under **Cannot be read**.
 Select the count above the list to choose a file. **Close note** keeps a repair
 draft and leaves your search in place.
 
-## Create an NPC or location
+## Create a World note
+
+Start the summary in the first paragraph. Splat shows it in search results and
+on related pages. Each built-in type offers **Tags**, **Aliases**, **Visibility**,
+**Relationships** and an image. Enter the image path within the campaign,
+such as `Art/Watch.png`. Use a semicolon between tags, aliases or named
+relationships. Write `\;` for a semicolon inside a name.
+
+| Type | Fields for this type | Starter headings |
+| --- | --- | --- |
+| NPC | Occupation, species, pronouns, disposition toward party, role in organization, portrait, home base and stat block. Status starts at **alive**. | Appearance, Personality and mannerisms, Voice, Motivations, Secrets, Background, Log |
+| Location | Category, controlled by, population, government, environment, map and connected locations | Description, First impressions, Points of interest, Services, Dangers, Secrets, History, Log |
+| Organization | Category, leader, home base (headquarters), disposition toward party, allies, rivals, territory and emblem | Purpose, Beliefs, Goals, Structure and ranks, Resources, Methods, Secrets, History, Log |
+| Event | Category, When, Until, participants, caused by, related storyline and outcome | What happened, Causes, Consequences, Different accounts, Secrets, Log |
+| Storyline | Category, priority, quest giver, involved parties, relevant locations, parent storyline and reward. Party status starts at **Lead**. | Party plan, Waiting for, Background, Objectives, Clues, Complications, Possible outcomes, Reminders, Log |
+
+**Visibility** records how much the party knows. Choose **DM only**,
+**Known to party** or **Partially revealed**. This label does not change who
+can open the file or hide any text.
+
+Set a link on one entry. For example, select Mara as the **Leader** of the
+City Watch. Open Mara to see the City Watch under **Relationships**.
+Change or remove the link on the City Watch page. To list members, set
+**Part of** on each member. For a relationship with your own words,
+select **Add field** → **Relationships** and enter `Mentor of [[Mara]]`.
+You can follow the link from either page.
+
+New notes use the headings above unless you supply a template. Giving an
+existing note a type keeps the text you already wrote.
+
+Choose **Note** and leave Type empty for a plain note, or enter a type of
+your own. Existing types such as `faction` keep their names.
+
+For an event, select **+ When** and enter a date such as `120 years ago`.
+Splat counts back from Day 1. Use **+ Until** for the end of a span.
+Press Enter to save each date. Leave When blank until you know the date.
+A dated entry appears in **History** on the pages it links to.
+Creating a World event leaves the play Timeline unchanged.
+
 
 - In World, open **New** and choose a kind of note. Escape puts your work
   away. Choose the same kind again to resume it, including after a restart.

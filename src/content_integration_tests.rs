@@ -79,8 +79,9 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     let index = lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
     let item = &index.items[index.position(id).unwrap()];
     let path = campaign.path.join(&item.entry.path);
-    let mut expected = std::fs::read(&path).unwrap();
-    expected.extend_from_slice(b"From Lookup");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let (header, _) = saved.split_once("## Appearance\n").unwrap();
+    let expected = format!("{header}From Lookup");
     let texts = app.lookup.reader.texts();
     texts.view(&campaign, item, Place::Lookup).unwrap();
     texts.edited(campaign.id, id, Place::Lookup, "From Lookup");
@@ -121,7 +122,7 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     let recovered = observe(&other);
     other.flush_for_close();
     assert_eq!(
-        std::fs::read(path).unwrap(),
+        std::fs::read_to_string(path).unwrap(),
         expected,
         "close writes the recovered words and preserves the note header"
     );

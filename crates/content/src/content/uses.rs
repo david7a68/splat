@@ -3,6 +3,7 @@
 //! target (`Folder::users`), so "which notes use this entry" reads the index, never the notes.
 use super::links::{LinkText, NOTE_LINK, RelativePath, names_of};
 use super::{Entry, Reference, Requirements, required_references};
+use serde_yaml_ng::Value;
 use uuid::Uuid;
 
 /// What a link or a field can name: an entry's id, its key as written, or a name in lower
@@ -61,6 +62,42 @@ impl UseTarget {
     }
 }
 
+/// World properties which accept a bare name, id or key as well as a wiki link.
+/// Text such as an occupation is never a reference just because a note has that name.
+pub fn world_references(world: &Value) -> impl Iterator<Item = &Value> {
+    super::formats::WORLD_REFERENCES
+        .into_iter()
+        .filter_map(move |key| world.get(key))
+        .chain(
+            super::formats::WORLD_LISTS
+                .iter()
+                .filter_map(move |&key| world.get(key)?.as_sequence())
+                .flatten(),
+        )
+}
+
+/// The readable text of a World reference. A stored id or key can accompany a link.
+pub fn world_targets(value: &Value) -> Vec<UseTarget> {
+    let mut targets = Vec::new();
+    if let Some(raw) = value.as_str().or_else(|| value.get("link")?.as_str()) {
+        let inside = raw
+            .strip_prefix("[[")
+            .and_then(|link| link.strip_suffix("]]"));
+        targets.extend(UseTarget::of_link(inside.unwrap_or(raw)));
+    }
+    if let Some(id) = value
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|id| Uuid::parse_str(id).ok())
+    {
+        targets.push(UseTarget::Id(id));
+    }
+    if let Some(key) = value.get("key").and_then(Value::as_str) {
+        targets.push(UseTarget::Key(key.into()));
+    }
+    targets
+}
+
 /// The targets of a file's text: its visible links and embeds (outside code and outside
 /// `%%` and `<!-- -->` comments, which the reader hides), its relative Markdown links read from
 /// `folder` (the file's folder, from the campaign's root) by `links::RelativePath`, and, for a
@@ -108,6 +145,17 @@ pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget
         }
         Some(Requirements::Unknown(_)) => targets.push(UseTarget::Anything),
         None => {}
+    }
+    if let Some(world) = entry.and_then(|entry| entry.fields.get("splat_world")) {
+        targets.extend(world_references(world).flat_map(world_targets));
+        // A YAML value can spell a link with escapes, invisible to the raw text scan.
+        if let Some(relationships) = world.get("relationships").and_then(Value::as_sequence) {
+            for words in relationships.iter().filter_map(Value::as_str) {
+                for (_, inside) in link_spans(words, "[[") {
+                    targets.extend(UseTarget::of_link(inside));
+                }
+            }
+        }
     }
     targets.sort_unstable();
     targets.dedup();

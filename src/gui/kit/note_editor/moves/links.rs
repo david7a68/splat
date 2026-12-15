@@ -6,6 +6,7 @@
 //!   writes the link in place of `[[` and the words, and `Create “words”` makes the note and
 //!   links it.
 //! - `/` typed where a word starts opens the commands: `Link a note` turns the `/` into `[[`,
+//!   `Create` asks for the new World entry’s name,
 //!   `Generate NPC` resumes this note’s draft or rolls one, and `Image from a file…` embeds the chosen files.
 //! - Ctrl+K with words selected on one line opens the picker with a search field: the search
 //!   words start as the selected words and the DM may change them; the link shows the selected
@@ -28,7 +29,7 @@ use super::{BodyRevision, Key, NoteState, Snapshot, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::kit::tooltip;
 use crate::gui::theme::{self, S, Type, XS, colors};
-use crate::world::UnmakeError;
+use crate::world::{BUILTINS, UnmakeError, WorldDefinition, WorldType};
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -50,8 +51,8 @@ use std::rc::Rc;
 const WIDTH: gpui::Pixels = px(320.0);
 /// More letters after `[[` than a name needs: the DM is writing, not choosing.
 const LONGEST_TYPED: usize = 64;
-/// More letters after `/` than any command has: the `/` was not a command.
-const LONGEST_COMMAND: usize = 18;
+/// Bound the variable part of a table command. Named commands match their full labels.
+const LONGEST_TABLE_COMMAND: usize = 24;
 
 /// Selected words as a link takes them (Ctrl+K, `insert_link`).
 struct Chosen {
@@ -117,17 +118,17 @@ pub(super) const LINK_SELECTION: &str = "Select words on one line that can take 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Link,
+    Create(&'static WorldDefinition),
     GenerateNpc,
     Image,
     Table(Result<Size, &'static str>),
 }
 
-const COMMANDS: [Command; 3] = [Command::Link, Command::GenerateNpc, Command::Image];
-
 impl Command {
     fn word(self) -> &'static str {
         match self {
             Self::Link => "Link a note",
+            Self::Create(definition) => definition.command,
             Self::GenerateNpc => "Generate NPC",
             Self::Image => "Image from a file…",
             Self::Table(_) => "Insert table",
@@ -137,6 +138,7 @@ impl Command {
     fn hint(self) -> gpui::SharedString {
         match self {
             Self::Link => "Find a note and link it",
+            Self::Create(definition) => definition.description,
             Self::GenerateNpc => "Roll a new NPC and link it",
             Self::Image => "PNG, JPEG or WebP",
             Self::Table(Err(reason)) => reason,
@@ -197,13 +199,18 @@ fn table_command(typed: &str) -> Option<Command> {
 }
 
 fn commands(typed: &str, block: bool) -> Vec<Command> {
-    if typed.contains('\n') || typed.chars().count() > LONGEST_COMMAND {
+    if typed.contains('\n') {
         return Vec::new();
     }
-    COMMANDS
-        .into_iter()
+    std::iter::once(Command::Link)
+        .chain(BUILTINS.iter().map(Command::Create))
+        .chain([Command::GenerateNpc, Command::Image])
         .filter(|command| command.matches(typed))
-        .chain(block.then(|| table_command(typed)).flatten())
+        .chain(
+            (block && typed.len() <= LONGEST_TABLE_COMMAND)
+                .then(|| table_command(typed))
+                .flatten(),
+        )
         .collect()
 }
 
@@ -226,7 +233,7 @@ fn link_words(typed: &str) -> Option<&str> {
 /// What the picker lists now: notes, or commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
-    Storyline,
+    Create(&'static WorldDefinition),
     Notes,
     Commands(bool),
 }
@@ -281,7 +288,7 @@ impl PickerSource<LinkView> for Rows {
 
     fn find(&self, view: &LinkView, words: &str) -> Found {
         match view.mode {
-            Mode::Storyline => {
+            Mode::Create(_) => {
                 view.found.set((0, 0));
                 Found::Notes(Vec::new())
             }
@@ -385,7 +392,11 @@ impl PickerSource<LinkView> for Rows {
 
 /// Where the picker is.
 enum Stage {
-    Storyline,
+    /// A new title over a slash command or a session task. Only a task becomes the summary.
+    Create {
+        definition: &'static WorldDefinition,
+        summary: String,
+    },
     /// `[[` and the words typed after it (`Open::range`): they find notes.
     Link,
     /// `/` and the letters typed after it: they find commands.
@@ -690,7 +701,17 @@ impl NoteState {
             return false;
         }
         let range = model.stamp(model.byte(task.start)..model.byte(task.end));
-        self.links_open(Stage::Storyline, range, LinkContext::Prose, cx);
+        self.links_open(
+            Stage::Create {
+                definition: WorldType::STORYLINE
+                    .definition()
+                    .expect("built-in storyline"),
+                summary: slice(words, task).to_owned(),
+            },
+            range,
+            LinkContext::Prose,
+            cx,
+        );
         true
     }
 
@@ -748,7 +769,7 @@ impl NoteState {
             focus: cx.focus_handle(),
         };
         let list = self.links_list(&stage, picker.clone(), cx);
-        let focus_field = matches!(stage, Stage::Selection { .. } | Stage::Storyline);
+        let focus_field = matches!(stage, Stage::Selection { .. } | Stage::Create { .. });
         self.links_state.open = Some(Open {
             stage,
             range,
@@ -771,7 +792,7 @@ impl NoteState {
     ) -> Option<Hosted<LinkView, Rows>> {
         let mode = match stage {
             Stage::Link | Stage::Selection { .. } => Mode::Notes,
-            Stage::Storyline => Mode::Storyline,
+            Stage::Create { definition, .. } => Mode::Create(definition),
             Stage::Command(block) => Mode::Commands(*block),
             Stage::Npc(_) => return None,
         };
@@ -779,7 +800,7 @@ impl NoteState {
         view.update(cx, |view, _| view.mode = mode);
         let (id, name) = match mode {
             Mode::Notes => ("note-links", "Notes to link"),
-            Mode::Storyline => ("note-story", "Storyline title"),
+            Mode::Create(definition) => ("note-entry", definition.prompt),
             Mode::Commands(_) => ("note-commands", "Commands"),
         };
         let list = Hosted::new(
@@ -788,7 +809,7 @@ impl NoteState {
             (Rows, view),
             match mode {
                 Mode::Notes => Some("Create".into()),
-                Mode::Storyline => Some("Create storyline".into()),
+                Mode::Create(definition) => Some(definition.command.into()),
                 Mode::Commands(_) => None,
             },
             // The pick acts once the list's own update ends: it reads the list's view.
@@ -803,7 +824,7 @@ impl NoteState {
         );
         Some(match mode {
             Mode::Commands(_) => list.compact().wrap_arrows(cx),
-            Mode::Notes | Mode::Storyline => list,
+            Mode::Notes | Mode::Create(_) => list,
         })
     }
 
@@ -851,7 +872,7 @@ impl NoteState {
                 .and_then(|view| view.read(cx).held_npc())
                 .filter(|current| current.id == card.id)
                 .and_then(|_| model.read(&open.range).cloned()),
-            Stage::Storyline | Stage::Npc(Err(_)) => model.read(&open.range).cloned(),
+            Stage::Create { .. } | Stage::Npc(Err(_)) => model.read(&open.range).cloned(),
             Stage::Link | Stage::Command(_) => model.typed_range(&open.range).filter(|range| {
                 model.selection().is_some_and(|selection| {
                     selection.range() == (range.end.get()..range.end.get())
@@ -868,7 +889,7 @@ impl NoteState {
             Stage::Command(block) => held
                 .strip_prefix('/')
                 .filter(|typed| !commands(typed, *block).is_empty()),
-            Stage::Storyline | Stage::Selection { .. } | Stage::Npc(_) => Some(""),
+            Stage::Create { .. } | Stage::Selection { .. } | Stage::Npc(_) => Some(""),
         }
         .map(str::to_owned);
         let Some(typed) = typed else {
@@ -916,12 +937,29 @@ impl NoteState {
                 }
                 Err(why) => self.links_error(why, cx),
             },
-            Pick::Create(name) if matches!(open.stage, Stage::Storyline) => {
-                let summary = slice(self.note.read().source(), range).to_owned();
-                self.links_make(Made::Storyline { name, summary }, window, cx);
-            }
             Pick::Create(name) => {
-                self.links_make(Made::Note { name, shown }, window, cx);
+                let made = match &open.stage {
+                    Stage::Create {
+                        definition,
+                        summary,
+                    } => Made::Entry {
+                        kind: definition.kind(),
+                        name,
+                        summary: summary.clone(),
+                    },
+                    _ => Made::Note { name, shown },
+                };
+                self.links_make(made, window, cx);
+            }
+            Pick::Row(LinkKey::Command(Command::Create(definition))) => {
+                self.links_restage(
+                    Stage::Create {
+                        definition,
+                        summary: String::new(),
+                    },
+                    range,
+                    cx,
+                );
             }
             Pick::Row(LinkKey::Command(Command::Link)) => {
                 // The `/` and its letters become `[[`: the picker lists notes from there.
@@ -1911,7 +1949,7 @@ pub(super) fn layer(
             },
             can_undo_reroll: matches!(&open.stage, Stage::Npc(Ok(npc)) if npc.draft.borrow().can_undo()),
             picker: open.picker.clone(),
-            field: matches!(open.stage, Stage::Selection { .. } | Stage::Storyline)
+            field: matches!(open.stage, Stage::Selection { .. } | Stage::Create { .. })
                 .then_some(open.focus_field),
             loading,
             empty: false,
@@ -1928,21 +1966,11 @@ pub(super) fn layer(
     let child = |part: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
     let mut column = crate::gui::kit::v_flex().gap(XS);
     if let (Some(focus), Some(list)) = (shown.field, &shown.list) {
-        let story = state
-            .read(cx)
-            .links_state
-            .open
-            .as_ref()
-            .is_some_and(|o| matches!(o.stage, Stage::Storyline));
-        column = column.child(list.field(
-            if story {
-                "Storyline title"
-            } else {
-                "Find a note"
-            },
-            focus,
-            cx,
-        ));
+        let prompt = match state.read(cx).links_state.open.as_ref().map(|o| &o.stage) {
+            Some(Stage::Create { definition, .. }) => definition.prompt,
+            _ => "Find a note",
+        };
+        column = column.child(list.field(prompt, focus, cx));
     }
     let words_empty = shown
         .list
@@ -2103,6 +2131,11 @@ pub(super) fn layer(
                     .and_then(|list| table_command(&list.words(cx)))
             {
                 Some(hint.to_owned())
+            } else if matches!(
+                state.read(cx).links_state.open.as_ref().map(|o| &o.stage),
+                Some(Stage::Create { .. })
+            ) {
+                None
             } else if shown.loading {
                 Some("Reading the campaign’s notes…".to_owned())
             } else if shown.empty {

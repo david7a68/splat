@@ -6,7 +6,10 @@ use super::{
     Role, WorldType, date_words, lines::Line, stories, type_group, type_label, world_type,
 };
 use crate::lookup::{ContentIndex, Item, Mention};
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// A group with more lines than this starts closed, so a page with many links stays short.
 const OPEN_LINES: usize = 8;
@@ -14,6 +17,154 @@ const OPEN_LINES: usize = 8;
 const LINES_PER_PAGE: usize = 3;
 /// About two rows of a reader's width.
 const LINE_WIDTH: usize = 220;
+
+/// Built-in links already have a row on the note that owns them. A custom
+/// relationship has the DM's own label, with no inverse we can infer.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Relation {
+    Inverse(&'static str),
+    Named(String),
+}
+
+/// The index and the note's warnings must agree on which links resolve.
+/// Only a custom relationship has a label supplied by the DM.
+pub(super) fn each_relationship(
+    entry: &splat::content::Entry,
+    index: &ContentIndex,
+    mut visit: impl FnMut(&'static str, Option<&str>, Option<usize>),
+) {
+    let usable = |&target: &usize| {
+        let note = &index.items[target];
+        super::is_world(note) && !index.duplicate_world.contains_key(&note.entry.path)
+    };
+    for &key in super::EXTRA_LINKS {
+        let Some(value) = super::reader_field(entry, key) else {
+            continue;
+        };
+        let values = value
+            .as_sequence()
+            .map_or(std::slice::from_ref(value), Vec::as_slice);
+        for value in values {
+            if !super::empty_optional(value) {
+                visit(key, None, index.world_value_target(value).filter(usable));
+            }
+        }
+    }
+    for value in super::link_values(entry, "relationships") {
+        if let Some(words) = value.as_str().filter(|words| !words.trim().is_empty()) {
+            match super::named_relationship(words) {
+                Some((label, link)) => visit(
+                    "relationships",
+                    Some(label),
+                    index.named_relationship_target(link).filter(usable),
+                ),
+                None => visit("relationships", None, None),
+            }
+        }
+    }
+}
+
+/// Keep the facts only at their source. The reverse index holds pairs of item
+/// positions, so a change to one note can remove its old links without a scan.
+type Targets = BTreeMap<usize, BTreeSet<Relation>>;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Relationships {
+    by_source: imbl::OrdMap<usize, Arc<Targets>>,
+    incoming: imbl::OrdSet<(usize, usize)>,
+}
+
+impl Relationships {
+    pub(crate) fn load(index: &ContentIndex) -> Self {
+        let mut links = Self::default();
+        for &at in index.world_pages() {
+            links.replace(index, at, &index.items[at]);
+        }
+        links
+    }
+
+    /// Return all the endpoints whose histories and checks can change.
+    pub(crate) fn replace(&mut self, index: &ContentIndex, at: usize, item: &Item) -> Vec<usize> {
+        let mut next = Targets::new();
+        if item.entry.kind == "world" && !index.duplicate_world.contains_key(&item.entry.path) {
+            each_relationship(&item.entry, index, |key, label, target| {
+                if let Some(target) = target.filter(|&target| target != at) {
+                    let role = match label {
+                        Some(label) => Relation::Named(label.to_owned()),
+                        None => Relation::Inverse(super::inverse_label(key)),
+                    };
+                    next.entry(target).or_default().insert(role);
+                }
+            });
+        }
+        if self.by_source.get(&at).is_some_and(|old| **old == next) {
+            return Vec::new();
+        }
+        let mut changed = Vec::new();
+        if let Some(previous) = self.by_source.remove(&at) {
+            for &target in previous.keys() {
+                self.incoming.remove(&(target, at));
+                changed.push(target);
+            }
+        }
+        if !next.is_empty() {
+            for &target in next.keys() {
+                self.incoming.insert((target, at));
+                changed.push(target);
+            }
+            self.by_source.insert(at, Arc::new(next));
+        }
+        changed
+    }
+
+    pub(crate) fn sources(&self, target: usize) -> impl Iterator<Item = usize> + '_ {
+        self.incoming
+            .range((target, 0)..=(target, usize::MAX))
+            .map(|&(_, source)| source)
+    }
+
+    pub(crate) fn connected(&self, at: usize) -> bool {
+        self.by_source.contains_key(&at) || self.sources(at).next().is_some()
+    }
+
+    fn pages(&self, index: &ContentIndex, at: usize) -> Vec<PageFacts> {
+        // Use one link per page, even when the note has several roles.
+        let mut rows = BTreeMap::<usize, Vec<String>>::new();
+        for source in self.sources(at) {
+            for relation in &self.by_source[&source][&at] {
+                let detail = match relation {
+                    Relation::Inverse(label) => (*label).to_owned(),
+                    Relation::Named(label) => format!(
+                        "{} · {label} {}",
+                        index.shown_name(source),
+                        index.shown_name(at)
+                    ),
+                };
+                rows.entry(source).or_default().push(detail);
+            }
+        }
+        if let Some(targets) = self.by_source.get(&at) {
+            for (&target, relations) in targets.iter() {
+                for relation in relations {
+                    if let Relation::Named(label) = relation {
+                        rows.entry(target).or_default().push(format!(
+                            "{} · {label} {}",
+                            index.shown_name(at),
+                            index.shown_name(target)
+                        ));
+                    }
+                }
+            }
+        }
+        rows.into_iter()
+            .map(|(position, labels)| PageFacts {
+                position,
+                name: index.shown_name(position),
+                detail: labels.join(" · "),
+            })
+            .collect()
+    }
+}
 
 /// The World page's order: people, places, the DM's other types, plain notes, then play.
 pub(crate) fn page_group(item: &Item) -> (u8, String) {
@@ -90,6 +241,7 @@ pub struct PlayedLine {
 #[derive(Default, Clone)]
 pub struct RelatedFacts {
     pub recent: Vec<PlayedLine>,
+    pub relationships: Vec<PageFacts>,
     pub linked: Vec<PageFacts>,
     pub here: Vec<PageFacts>,
     pub residents: Vec<PageFacts>,
@@ -130,6 +282,12 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     }
     let here = index.inside(&item.entry);
     let mut listed: std::collections::HashSet<_> = here.iter().copied().collect();
+    if let Some(at) = index.position(item.entry.id)
+        && index.items[at].entry.path == item.entry.path
+    {
+        facts.relationships = index.relationships.pages(index, at);
+        listed.extend(facts.relationships.iter().map(|page| page.position));
+    }
     facts.here = here.iter().map(|&at| page_facts(index, at)).collect();
     let residents = index.residents(item.entry.id);
     listed.extend(residents);

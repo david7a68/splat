@@ -8,7 +8,7 @@ use pulldown_cmark::{Event, Tag};
 use std::{ops::Range, sync::Arc};
 
 pub const STAGES: [&str; 5] = ["Pursuing", "Waiting", "Lead", "Set aside", "Resolved"];
-pub const TEMPLATE: &str = "\n## Party plan\n\n## Waiting for\n\n## Reminders\n\n## Log\n";
+pub use super::sections::STORYLINE as TEMPLATE;
 
 pub const SECTION_HELP: &str = "Write the party’s next step under Party plan and any delays under Waiting for. Under Reminders, add a line like “- [[Court]]: Ask about the seal.” Add to Log records what happened.";
 

@@ -6,23 +6,145 @@ use super::{
     patch_fields,
 };
 
-/// The single note references of a World entry. The reader, writer and copy path
-/// must resolve exactly the same fields.
-pub const WORLD_REFERENCES: [&str; 3] = ["creature", "in", "home"];
+// Declare each key once. Copies, link checks and edits need the same reference shapes
+// as the reader and writer. Stat block and aliases predate the usual property spelling.
+macro_rules! world_properties {
+    (single: $($single:literal),+; many: $($many:literal),+; text: $($text:literal),+;) => {
+        pub const WORLD_REFERENCES: [&str; ["creature", $($single),+].len()] =
+            ["creature", $($single),+];
+        pub const WORLD_LISTS: &[&str] = &[$($many),+];
 
-pub const WORLD_FIELDS: &[(&str, &str)] = &[
-    ("type", "splat_type"),
-    ("status", "splat_status"),
-    ("creature", "splat_stat_block"),
-    ("in", "splat_in"),
-    ("home", "splat_home"),
-    ("part_of", "splat_part_of"),
-    ("when", "splat_when"),
-    ("until", "splat_until"),
-    ("aliases", "aliases"),
-];
+        pub const WORLD_FIELDS: &[(&str, &str)] = &[
+            ("type", "splat_type"),
+            ("status", "splat_status"),
+            ("creature", "splat_stat_block"),
+            $(($single, concat!("splat_", $single)),)+
+            $(($many, concat!("splat_", $many)),)+
+            $(($text, concat!("splat_", $text)),)+
+            ("relationships", "splat_relationships"),
+            ("aliases", "aliases"),
+        ];
+    };
+}
 
-/// A world type is the DM's own word. It only names a group on the World page.
+world_properties! {
+    single: "in", "home", "controlled_by", "leader", "related_storyline", "quest_giver",
+        "parent_storyline";
+    many: "part_of", "connected_locations", "allies", "rivals", "territory", "participants",
+        "caused_by", "involved_parties", "relevant_locations";
+    text: "when", "until", "occupation", "species", "pronouns", "disposition", "role", "image",
+        "visibility", "category", "population", "government", "environment", "outcome", "priority",
+        "reward";
+}
+
+/// A hand-written, unquoted `[[Name]]` reads as two nested YAML lists. Never take just
+/// the first name from a larger list.
+fn bare_link(value: &Value) -> Option<Value> {
+    let [inner] = value.as_sequence()?.as_slice() else {
+        return None;
+    };
+    let [Value::String(name)] = inner.as_sequence()?.as_slice() else {
+        return None;
+    };
+    Some(format!("[[{name}]]").into())
+}
+
+/// One Obsidian list property may also be a single text value, or empty.
+fn text_list(value: &Value) -> bool {
+    value.is_null()
+        || value.is_string()
+        || value
+            .as_sequence()
+            .is_some_and(|a| a.iter().all(Value::is_string))
+}
+
+fn world_value(key: &str, mut value: Value) -> Option<Value> {
+    if key == "type" {
+        return value
+            .as_str()
+            .filter(|s| type_word(s))
+            .map(|s| s.to_lowercase().into());
+    }
+    let links = WORLD_LISTS.contains(&key);
+    let single = WORLD_REFERENCES.contains(&key);
+    if (single || links)
+        && let Some(link) = bare_link(&value)
+    {
+        value = link;
+    }
+    if links || matches!(key, "aliases" | "relationships") {
+        if links && let Value::Sequence(items) = &mut value {
+            for item in items {
+                if let Some(link) = bare_link(item) {
+                    *item = link;
+                }
+            }
+        }
+        return text_list(&value).then(|| match value {
+            Value::String(_) => Value::Sequence(vec![value]),
+            Value::Null => Value::Sequence(Vec::new()),
+            list => list,
+        });
+    }
+    (value.is_string() || value.is_null()).then_some(value)
+}
+
+fn world_field(key: &str) -> Field {
+    match key {
+        "status" => Field::Status,
+        "when" => Field::When,
+        "until" => Field::Until,
+        "part_of" => Field::PartOf,
+        "tags" => Field::Tags,
+        _ => WORLD_FIELDS
+            .iter()
+            .position(|(name, _)| *name == key)
+            .map_or(Field::Other, Field::World),
+    }
+}
+
+/// The parser's warning for this property. A fault on another field leaves it editable.
+pub fn unread_world<'a>(entry: &'a Entry, key: &str) -> Option<&'a Flag> {
+    if entry.flags.is_empty() {
+        return None;
+    }
+    let kind = FlagKind::Unread(world_field(key));
+    entry.flags.iter().find(|flag| flag.kind == kind)
+}
+
+/// The name and correction for a property the reader could not use.
+fn world_fault(key: &'static str, line: usize, text: &str) -> Flag {
+    let (shown, line) = unread_value(text, line);
+    let label = layout_label(key);
+    let help = match key {
+        "type" => "Use one short word, such as npc or faction.",
+        "status" => "Use a short word, such as alive.",
+        "creature" => "Use one creature name or link.",
+        "home" | "in" => "Use one place name or link.",
+        "part_of" => "Write each group as a link, such as [[Arena Guild]].",
+        "when" => "Use words such as 120 years ago.",
+        "until" => "Use words such as 90 years ago.",
+        "aliases" => "Use a list of names.",
+        "tags" => "Use a list of tags.",
+        "relationships" => "Use a list of named links, such as Mentor of [[Mara]].",
+        _ if WORLD_REFERENCES.contains(&key) => "Use one note name or link.",
+        _ if WORLD_LISTS.contains(&key) => "Use a list of note names or links.",
+        _ => "Use text. Put numbers in quotes.",
+    };
+    Flag::unread(world_field(key), line, &label, &shown, help)
+}
+
+fn layout_label(key: &str) -> String {
+    match key {
+        "creature" => "Stat block".into(),
+        "home" => "Home base".into(),
+        "role" => "Role in organization".into(),
+        "disposition" => "Disposition toward party".into(),
+        _ => super::layout::cause_words(&key.replace('_', " ")),
+    }
+}
+
+/// A World type can be a built-in name or the DM's own words.
 fn type_word(word: &str) -> bool {
     word.len() <= 40
         && word.starts_with(|c: char| c.is_alphabetic())
@@ -167,12 +289,7 @@ fn unread_value(text: &str, key_line: usize) -> (String, usize) {
         .find(|(_, item)| {
             serde_yaml_ng::from_str::<Value>(item).is_ok_and(|value| {
                 // `- [[Name]]` reads as a list in a list, and the reader accepts it.
-                !value.is_string()
-                    && !value
-                        .as_sequence()
-                        .and_then(|outer| outer.first())
-                        .and_then(Value::as_sequence)
-                        .is_some_and(|inner| inner.first().is_some_and(Value::is_string))
+                !value.is_string() && bare_link(&value).is_none()
             })
         })
         .map_or((on_key, key_line), |(line, item)| (item, line))
@@ -273,74 +390,25 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
                 flag(&mut flags, "splat_world", "Unused data ignored");
             }
             let mut world = Mapping::new();
-            for &(old, flat) in WORLD_FIELDS {
-                if let Some(mut value) = fields.remove(flat) {
-                    // One group reads as a list of one, as Obsidian shows a text property.
-                    if old == "part_of" && value.is_string() {
-                        value = Value::Sequence(vec![value]);
-                    }
-                    // A key with no value is an empty list, as Obsidian shows it.
-                    if old == "part_of" && value.is_null() {
-                        value = Value::Sequence(Vec::new());
-                    }
-                    // Without quotes, YAML reads `- [[Verori]]` as a list in a list.
-                    if old == "part_of"
-                        && let Value::Sequence(groups) = &mut value
-                    {
-                        for group in groups {
-                            let name = group
-                                .as_sequence()
-                                .and_then(|outer| outer.first())
-                                .and_then(Value::as_sequence)
-                                .and_then(|inner| inner.first())
-                                .and_then(Value::as_str);
-                            if let Some(name) = name {
-                                *group = format!("[[{name}]]").into();
-                            }
+            let mut unread = |key, flat| {
+                flag(&mut flags, flat, "");
+                let last = flags.last_mut().unwrap();
+                *last = world_fault(key, last.line, text);
+            };
+            // Tags and the older Obsidian spellings remain top-level properties.
+            for (key, old) in [("tags", "tag"), ("aliases", "alias")] {
+                let flat = if fields.contains_key(key) { key } else { old };
+                if flat != "aliases" && fields.get(flat).is_some_and(|value| !text_list(value)) {
+                    unread(key, flat);
+                }
+            }
+            for &(key, flat) in WORLD_FIELDS {
+                if let Some(value) = fields.remove(flat) {
+                    match world_value(key, value) {
+                        Some(value) => {
+                            world.insert(key.into(), value);
                         }
-                    }
-                    let valid = match old {
-                        "type" => value.as_str().is_some_and(type_word),
-                        "aliases" | "part_of" => value
-                            .as_sequence()
-                            .is_some_and(|a| a.iter().all(Value::is_string)),
-                        _ => value.is_string() || value.is_null(),
-                    };
-                    if valid {
-                        world.insert(
-                            old.into(),
-                            if WORLD_REFERENCES.contains(&old) {
-                                model_reference(value)
-                            } else if old == "type" {
-                                value.as_str().unwrap().to_lowercase().into()
-                            } else {
-                                value
-                            },
-                        );
-                    } else {
-                        let (label, help) = match old {
-                            "type" => ("Type", "Use one short word, such as npc or faction."),
-                            "status" => ("Status", "Use a short word, such as alive."),
-                            "creature" => ("Stat block", "Use one creature name or link."),
-                            "home" => ("Home base", "Use one place name or link."),
-                            "in" => ("In", "Use one place name or link."),
-                            "part_of" => (
-                                "Part of",
-                                "Write each group as a link, such as [[Arena Guild]].",
-                            ),
-                            "when" => ("When", "Use words such as 120 years ago."),
-                            "until" => ("Until", "Use words such as 90 years ago."),
-                            _ => ("Aliases", "Use a list of names."),
-                        };
-                        flag(&mut flags, flat, "");
-                        let last = flags.last_mut().unwrap();
-                        let (shown, line) = unread_value(text, last.line);
-                        let field = match old {
-                            "status" => Field::Status,
-                            "part_of" => Field::PartOf,
-                            _ => Field::Other,
-                        };
-                        *last = Flag::unread(field, line, label, &shown, help);
+                        None => unread(key, flat),
                     }
                 }
             }

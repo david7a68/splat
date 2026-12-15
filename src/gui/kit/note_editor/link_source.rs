@@ -43,11 +43,10 @@ impl NoteLink {
 #[derive(Clone, Debug)]
 pub enum Made {
     /// `Create “words”`: a plain World note of that name.
-    Note {
-        name: String,
-        shown: Option<String>,
-    },
-    Storyline {
+    Note { name: String, shown: Option<String> },
+    /// A named World entry. Only a promoted session task supplies a summary.
+    Entry {
+        kind: crate::world::WorldType,
         name: String,
         summary: String,
     },

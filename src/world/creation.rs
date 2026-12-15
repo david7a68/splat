@@ -213,29 +213,17 @@ impl Target {
         path == self.path
             || words.contains(&self.id.to_string())
             || self.linked(path, words)
-            || content::Entry::parse(path, words).is_ok_and(|entry| self.world_link(&entry))
-    }
-
-    // World fields also accept a bare name or UUID without [[brackets]].
-    fn world_link(&self, entry: &content::Entry) -> bool {
-        content::formats::WORLD_REFERENCES
-            .into_iter()
-            .filter_map(|key| super::world_field(entry, key))
-            .chain(super::part_of(entry))
-            .any(|value| self.field(value))
+            || content::Entry::parse(path, words).is_ok_and(|entry| {
+                uses::of_file("", "", Some(&entry))
+                    .iter()
+                    .any(|target| self.targets.contains(target))
+            })
     }
 
     pub fn field(&self, value: &serde_yaml_ng::Value) -> bool {
-        super::reference(value).is_some_and(|r| self.targets.contains(&UseTarget::of_reference(&r)))
-            || value
-                .as_str()
-                .or_else(|| value.get("link")?.as_str())
-                .is_some_and(|raw| {
-                    UseTarget::of_link(raw)
-                        .iter()
-                        .any(|key| self.targets.contains(key))
-                        || (raw.contains("[[") && self.linked("", raw))
-                })
+        uses::world_targets(value)
+            .iter()
+            .any(|key| self.targets.contains(key))
     }
 
     fn check_folder(
@@ -270,9 +258,6 @@ impl Target {
                     "{} is a second copy of this note. Both files stay.",
                     entry.path
                 ));
-            }
-            if self.world_link(entry) {
-                links.insert(label(&entry.path));
             }
         }
         // A bad field can be omitted from a readable note. Check the source
@@ -765,6 +750,18 @@ mod tests {
             "See [Captain][watch].\n\n[watch]: ../NPCs/Rook.md".into(),
             format!(
                 "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Gate\nsplat_type: npc\nsplat_home: Rook\n---\n",
+                Uuid::new_v4()
+            ),
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Guild\nsplat_type: organization\nsplat_leader: Rook\n---\n",
+                Uuid::new_v4()
+            ),
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Dinner\nsplat_type: event\nsplat_participants: [Rook]\n---\n",
+                Uuid::new_v4()
+            ),
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Dock\nsplat_type: location\nsplat_relationships: ['Managed by [[Rook|the captain]]']\n---\n",
                 Uuid::new_v4()
             ),
             format!(

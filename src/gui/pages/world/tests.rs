@@ -190,6 +190,40 @@ fn tab_leaves_the_long_list(shell: &mut Shell) {
 fn world_list_and_new_npc() {
     let mut shell = world("world", small_size());
     shell.capture("world__01-world-list__960x640");
+    for (choice, kind, name, folder) in [
+        (
+            "Organization…",
+            "organization",
+            "The watch",
+            "Organizations",
+        ),
+        ("Event…", "event", "The parade", "Events"),
+    ] {
+        shell.click_through(&["New ▾", choice]);
+        shell.type_text(name);
+        shell.expect_unclipped(&format!("Create {kind}"));
+        shell.press("enter");
+        let path = shell.campaign().path.join(format!("{folder}/{name}.md"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let expected = format!("splat_type: {kind}");
+        assert!(source.lines().any(|line| line == expected));
+        shell.reload_index(None);
+        let id = note_id(&mut shell, name);
+        assert_eq!(shell.selected_world_note(), Some(id));
+        let summary = "The queen opened the gates.";
+        shell.insert_text(summary);
+        shell.press("ctrl-s");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            source.replacen("\n## ", &format!("\n{summary}\n\n## "), 1),
+            "typing starts the summary above the first section"
+        );
+        shell.reload_index(Some(id));
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            assert_eq!(index.items[index.position(id).unwrap()].summary(), summary);
+        });
+    }
     let mut shell = world("world", default_size());
     shell.capture("world__01-world-list__1200x800");
     shell.click("New ▾");
@@ -290,13 +324,13 @@ fn world_list_and_new_npc() {
     let status = shell.expect_unclipped("Change Status");
     shell.click_at(status.center());
     assert!(
-        shell.read_app(|app| app.world_page.reader.status_field() == Some("alive")),
+        shell.read_app(|app| app.world_page.reader.inline_words() == Some("alive")),
         "Clicking {status:?} should open Status. New bounds {:?}, targets {:?}",
         shell.bounds("Change Status"),
         crate::gui::kit::probe::names()
     );
     shell.type_text("missing");
-    assert!(shell.read_app(|app| app.world_page.reader.status_field() == Some("missing")));
+    assert!(shell.read_app(|app| app.world_page.reader.inline_words() == Some("missing")));
     assert!(marked(&mut shell), "the row has the mark");
     assert!(title(&mut shell), "the title has the mark");
     shell.click_starting("Setting · ");
@@ -327,8 +361,16 @@ fn world_list_and_new_npc() {
         );
         shell.expect_no_target("id:world-new-0", "the header has no duplicate New menu");
         shell.click("New ▾");
-        for choice in ["Note…", "NPC…", "Location…", "Storyline…", "Generate NPC"] {
-            shell.expect_bounds(choice, "the empty menu offers all five choices");
+        for choice in [
+            "Note…",
+            "NPC…",
+            "Location…",
+            "Organization…",
+            "Event…",
+            "Storyline…",
+            "Generate NPC",
+        ] {
+            shell.expect_unclipped(choice);
         }
         shell.click("Note…");
         assert!(shell.has_text(|words| words.contains("New") && words.contains("Storyline")));
@@ -1041,6 +1083,58 @@ fn world_places_change_and_undo() {
         "Undo change to Stat block",
         "the other note keeps its own Undo",
     );
+
+    // One link on the organization shows the role on the NPC, without
+    // changing the NPC's file. Following the reverse link leads back to Undo.
+    let watch = entry(
+        &mut shell,
+        "Organizations/City Watch.md",
+        "City Watch",
+        "organization",
+        "",
+    );
+    let watch_path = shell.campaign().path.join("Organizations/City Watch.md");
+    let watch_before = std::fs::read(&watch_path).unwrap();
+    shell.reload_index(Some(watch));
+    shell.update_app(|app| app.world_page.press_note(watch));
+    shell.choose_menu("Add field", "Leader");
+    shell.type_text("Rook Ambry");
+    shell.click("Rook Ambry");
+    shell.reload_index(Some(watch));
+    shell.expect_unclipped("Change Leader");
+    shell.click(Query::link("Rook Ambry"));
+    assert_eq!(shell.selected_world_note(), Some(rook));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    shell.scroll_into_view(Query::link("City Watch"));
+    assert!(shell.shows_text("Leads"));
+    shell.click(Query::link("City Watch"));
+    assert_eq!(shell.selected_world_note(), Some(watch));
+    shell.click("Undo change to Leader");
+    assert_eq!(std::fs::read(&watch_path).unwrap(), watch_before);
+    shell.reload_index(Some(watch));
+    shell.choose_menu("Add field", "Allies");
+    shell.type_text("Vell Orrin");
+    shell.click("Vell Orrin");
+    shell.reload_index(Some(watch));
+    shell.click("Change Allies");
+    shell.press("escape");
+    shell.click("Remove Vell Orrin");
+    shell.reload_index(Some(watch));
+    shell.expect_no_target("Change Allies", "the last ally left");
+    shell.update_app(|app| app.world_page.press_note(rook));
+    shell.expect_no_target("City Watch", "undoing Leader removed the reverse link");
+    shell.choose_menu("Add field", "Relationships");
+    shell.insert_text("Mentor of");
+    shell.press("enter");
+    assert!(shell.has_text(|text| text.contains("Give each relationship a name")));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    shell.insert_text(" [[Vell Orrin]]");
+    shell.press("ctrl-s");
+    shell.reload_index(Some(rook));
+    shell.expect_unclipped("Change Relationships");
+    shell.click(Query::link("Vell Orrin"));
+    assert_eq!(shell.selected_world_note(), Some(vell));
+    assert_eq!(std::fs::read(&vell_path).unwrap(), vell_changed);
 
     // Even with the splitter at its minimum, leave room for a deep name and a draft mark.
     let mut parent = "Ashfall Keep".to_owned();
@@ -1820,7 +1914,7 @@ fn world_edit_round_trip() {
     shell.expect_no_target("Edit Ashfall Faction", "One place to change each field");
     shell.click("Change Status");
     let editing =
-        |shell: &mut Shell| shell.read_app(|app| app.world_page.reader.status_field().is_some());
+        |shell: &mut Shell| shell.read_app(|app| app.world_page.reader.inline_words().is_some());
     assert!(editing(&mut shell));
     shell.press("ctrl-s");
     assert!(editing(&mut shell), "Ctrl+S keeps a clean field open");
@@ -1963,7 +2057,7 @@ fn world_edit_round_trip() {
     std::fs::remove_file(&path).unwrap();
     shell.press("ctrl-s");
     assert!(!path.exists(), "Ctrl+S makes no file where the note went");
-    assert!(shell.read_app(|app| app.world_page.reader.status_field() == Some("gone")));
+    assert!(shell.read_app(|app| app.world_page.reader.inline_words() == Some("gone")));
 }
 
 /// One note with both links and empty fields. Width helps World up to the reader's
@@ -2014,6 +2108,22 @@ fn inline_world_fields_layout() {
                     .visible_words()
                     .filter(|words| words.starts_with("Watch "))
                     .count();
+                let size = shell.size();
+                let (w, h) = (f32::from(size.width), f32::from(size.height));
+                let extra = shell.expect_unclipped("Add field");
+                assert!(group.right() <= extra.left() || group.bottom() <= extra.top());
+                shell.click("Add field");
+                shell.expect_unclipped(Query::menu("Occupation"));
+                shell.expect_unclipped(Query::menu("Disposition toward party"));
+                shell.capture(&format!("{scenario}__add-field__{w}x{h}"));
+                shell.click(Query::menu("Visibility"));
+                for choice in crate::world::VISIBILITY {
+                    shell.expect_unclipped(Query::menu(choice));
+                }
+                shell.click(Query::menu("Known to party"));
+                shell.reload_index(None);
+                shell.expect_unclipped("Change Visibility");
+                assert!(shell.shows_text("Known to party"));
                 // The saved spelling is narrower than the displayed stage.
                 let story = entry(
                     shell,
@@ -2029,8 +2139,6 @@ fn inline_world_fields_layout() {
                     shell.update_app(|app| app.world_page.press_note(story));
                 }
                 shell.settle();
-                let size = shell.size();
-                let (w, h) = (f32::from(size.width), f32::from(size.height));
                 shell.capture(&format!("{scenario}__story-status__{w}x{h}"));
                 assert!(
                     shell
@@ -2040,8 +2148,81 @@ fn inline_world_fields_layout() {
                         ),
                     "{scenario} keeps the displayed story status on one line"
                 );
-                (home.size.width, rows)
+                let body = (1..=70)
+                    .map(|n| format!("Day {n} · On the bridge.\n\n"))
+                    .collect::<String>();
+                let event = flat_entry(
+                    shell,
+                    "Events/The siege.md",
+                    "The siege",
+                    "splat_type: event\nsplat_when: 12 years ago\nsplat_until: 10 years ago",
+                    &body,
+                );
+                shell.reload_index(Some(event));
+                if lookup {
+                    shell.update_and_notify(|root| root.app.lookup.open_id(event));
+                } else {
+                    shell.update_app(|app| app.world_page.press_note(event));
+                }
+                shell.settle();
+                let start = shell.expect_unclipped("Change When");
+                let end = shell.expect_unclipped("Change Until");
+                assert!(
+                    start.bottom() <= end.top(),
+                    "both event dates have their own row"
+                );
+                shell.capture(&format!("{scenario}__event-dates__{w}x{h}"));
+                let days = shell
+                    .visible_words()
+                    .filter(|line| line.starts_with("Day "))
+                    .count();
+                image::RgbImage::from_fn(64, 64, |x, y| {
+                    if x.abs_diff(32) + y.abs_diff(32) < 24 {
+                        image::Rgb([230, 180, 90])
+                    } else {
+                        image::Rgb([48, 56, 80])
+                    }
+                })
+                .save(shell.campaign().path.join("Watch.png"))
+                .unwrap();
+                let watch = flat_entry(
+                    shell,
+                    "Organizations/Bridge Watch.md",
+                    "Bridge Watch",
+                    "splat_type: organization\nsplat_leader: '[[Reed]]'\nsplat_image: '[[Watch.png]]'\nsplat_disposition: Wary",
+                    "The watch keeps the bridge safe.\n",
+                );
+                flat_entry(
+                    shell,
+                    "Locations/East Bridge.md",
+                    "East Bridge",
+                    "splat_type: location\nsplat_controlled_by: '[[Bridge Watch]]'",
+                    "A stone bridge.\n",
+                );
+                shell.reload_index(Some(watch));
+                if lookup {
+                    shell.update_and_notify(|root| root.app.lookup.open_id(watch));
+                } else {
+                    shell.update_app(|app| app.world_page.press_note(watch));
+                }
+                shell.settle();
+                shell.expect_unclipped("Change Emblem");
+                shell.expect_unclipped("Change Disposition toward party");
+                assert!(shell.shows_text("Watch.png"));
+                shell.expect_bounds(
+                    Query::link("East Bridge"),
+                    "the location names its controller",
+                );
+                shell.capture(&format!("{scenario}__organization__{w}x{h}"));
+                (home.size.width, rows, days)
             },
+        );
+        assert!(
+            views.narrow.2 > views.minimum.2
+                && views.desktop.2 > views.compact.2
+                && views.tall.2 > views.desktop.2
+                && views.full_4k.2 >= views.tall.2,
+            "{scenario} shows more of the event: {views:?}"
         );
         assert!(
             views.narrow.1 > views.minimum.1
@@ -2113,6 +2294,19 @@ fn plain_world_editor_layout() {
                 let resized = shell.expect_bounds("Text", "the editor follows the shared splitter");
                 assert_eq!(resized.right(), beside.right() - px(64.));
             }
+            shell.click("Close Lookup");
+            shell.click_starting("Setting · ");
+            shell.click("Give this note a type");
+            let label = format!("{}x{}", f32::from(size.width), f32::from(size.height));
+            for action in ["Make organization…", "Make event…", "Make storyline…"] {
+                shell.expect_unclipped(action);
+            }
+            shell.capture(&format!("world-plain-editor__give-type__{label}"));
+            shell.click("New ▾");
+            for choice in ["Organization…", "Event…", "Generate NPC"] {
+                shell.expect_unclipped(choice);
+            }
+            shell.capture(&format!("world-plain-editor__new-menu__{label}"));
             (editor.size.width, rows)
         },
     );
@@ -3888,7 +4082,13 @@ fn plain_note_properties(shell: &mut Shell) {
     let path = shell.campaign().path.join("Harbor Log.md");
     let before = std::fs::read(&path).unwrap();
     shell.click("Give this note a type");
-    for label in ["Make NPC…", "Make location…", "Make storyline…"] {
+    for label in [
+        "Make NPC…",
+        "Make location…",
+        "Make organization…",
+        "Make event…",
+        "Make storyline…",
+    ] {
         shell.click(label);
         shell.expect_unclipped("Keep plain note");
         shell.press("enter");
@@ -4816,7 +5016,7 @@ fn the_world_draft_link_opens_its_reader() {
         assert_eq!(shell.selected_world_note(), Some(ferry));
         assert_eq!(shell.lookup_entry_name().as_deref(), Some("Garrow Watch"));
         assert!(shell.lookup_open() && shell.has_target("Status"));
-        assert!(shell.read_app(|app| app.lookup.reader.status_field() == Some("Waiting")));
+        assert!(shell.read_app(|app| app.lookup.reader.inline_words() == Some("Waiting")));
         shell.click_through(&["Close Lookup", "Change Status"]);
         shell.type_text("Docked");
         shell.capture(&format!("world-rail__03-world-edit__{width}x{height}"));
@@ -4928,7 +5128,7 @@ fn world_log_and_inline_fields_in_lookup() {
     shell.press("escape");
     assert!(
         shell.lookup_open()
-            && shell.read_app(|app| app.lookup.reader.status_field() == Some("Ready"))
+            && shell.read_app(|app| app.lookup.reader.inline_words() == Some("Ready"))
     );
     shell.click("Status");
     shell.press("ctrl-s");
@@ -4947,7 +5147,7 @@ fn world_log_and_inline_fields_in_lookup() {
         "World still shows its independent Log line"
     );
     shell.click("Cancel status");
-    assert!(shell.read_app(|app| app.lookup.reader.status_field().is_none()));
+    assert!(shell.read_app(|app| app.lookup.reader.inline_words().is_none()));
     shell.update_app(|app| app.lookup.close());
     // 7. The note open in World and in Lookup is one note with two editors and ONE history:
     // words typed in Lookup show in World's editor at once, and Ctrl+Z in World steps the
@@ -5318,13 +5518,77 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     );
     let mut shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
     show(&mut shell);
-    assert!(shell.read_app(|app| app.world_page.reader.status_field() == Some("Watching")));
+    assert!(shell.read_app(|app| app.world_page.reader.inline_words() == Some("Watching")));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
     shell.click("Status");
     shell.press("enter");
     assert!(std::fs::read_to_string(&file).unwrap().contains("Watching"));
     shell.click("Undo change to Status");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+
+    // The same draft path keeps which of the three fields was being edited.
+    let event = flat_entry(
+        &mut shell,
+        "Events/The crossing.md",
+        "The crossing",
+        "splat_type: event\nsplat_status: over",
+        "The river froze.\n",
+    );
+    let path = shell.campaign().path.join("Events/The crossing.md");
+    let open = |shell: &mut Shell| {
+        shell.show_page(Page::World);
+        shell.reload_index(Some(event));
+        shell.update_app(|app| app.world_page.press_note(event));
+    };
+    open(&mut shell);
+    shell.type_in("Change When", "12 years ago");
+    shell.press("ctrl-s");
+    let dated = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        dated.contains("splat_when: 12 years ago") && dated.contains("splat_status: over"),
+        "{dated}"
+    );
+    open(&mut shell);
+    shell.type_in("Change Until", "9 years ago");
+    shell.advance_clock(Duration::from_secs(2));
+    shell.settle();
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
+    open(&mut shell);
+    shell.expect_unclipped("Save until");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), dated);
+    shell.click("Save until");
+    let span = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        span.contains("splat_until: 9 years ago") && span.contains("splat_when: 12 years ago"),
+        "{span}"
+    );
+    show(&mut shell);
+    shell.type_in("Change Status", "Away");
+    shell.press("enter");
+    open(&mut shell);
+    shell.click("Change Until");
+    shell.expect_unclipped("Save until");
+    assert!(shell.read_app(|app| app.world_page.reader.inline_words() == Some("9 years ago")));
+    shell.click("Undo change to Until");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), dated);
+    shell.reload_index(Some(event));
+    shell.expect_unclipped("Change Until");
+    shell.expect_no_target("Save until", "Undo closes the stale date editor");
+    assert!(shell.read_app(|app| app.world_page.reader.inline_words().is_none()));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Away"));
+    open(&mut shell);
+    shell.type_in("Change When", "8 years ago");
+    let outside = dated.replace("12 years ago", "10 years ago");
+    std::fs::write(&path, &outside).unwrap();
+    shell.press("ctrl-s");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    shell.click("Overwrite with my draft");
+    let corrected = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        corrected.contains("splat_when: 8 years ago") && corrected.contains("splat_status: over"),
+        "{corrected}"
+    );
 }
 
 /// A place link with two matching files, chosen in World and in Lookup; two link faults on one

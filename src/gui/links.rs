@@ -235,9 +235,9 @@ fn plan(root: &SplatRoot, made: Made, context: LinkContext) -> Result<NewNote, S
         .active_campaign()
         .ok_or_else(|| "Open a campaign first.".to_owned())?;
     let (name, kind) = match &made {
-        Made::Note { name, .. } => (name.clone(), WorldType::from_words("")),
+        Made::Note { name, .. } => (name.clone(), WorldType::NONE),
         Made::Npc(npc) => (npc.name.clone(), WorldType::NPC),
-        Made::Storyline { name, .. } => (name.clone(), WorldType::STORYLINE),
+        Made::Entry { name, kind, .. } => (name.clone(), kind.clone()),
     };
     let index = root.app.lookup.index();
     let relative = crate::world::planned_entry(&campaign, index.as_deref(), &name, &kind)?;
@@ -275,17 +275,14 @@ fn make(root: &mut SplatRoot, new: &NewNote) -> Result<crate::world::MadeNote, S
             index.as_deref(),
             None,
             name,
-            &WorldType::from_words(""),
+            &WorldType::NONE,
             "",
         )?,
-        Made::Storyline { name, summary } => crate::world::create_placed(
-            &campaign,
-            index.as_deref(),
-            None,
+        Made::Entry {
+            kind,
             name,
-            &WorldType::STORYLINE,
             summary,
-        )?,
+        } => crate::world::create_placed(&campaign, index.as_deref(), None, name, kind, summary)?,
         Made::Npc(npc) => crate::world::create_placed(
             &campaign,
             index.as_deref(),

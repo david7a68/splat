@@ -163,7 +163,7 @@ fn page(index: &ContentIndex, item: &Item) -> Page {
         || index.duplicate_world.contains_key(&item.entry.path)
     {
         Page::Other
-    } else if super::is_unwritten(&item.entry.name, &item.entry.body) {
+    } else if super::is_unwritten(&item.entry) {
         Page::Unwritten
     } else {
         Page::Written
@@ -196,7 +196,7 @@ pub fn run(index: &ContentIndex) -> Checks {
         for name in std::iter::once(item.entry.name.as_str()).chain(super::aliases(&item.entry)) {
             names.entry(name.to_lowercase()).or_default().insert(at);
         }
-        // A relation shows from both ends. Only a load changes names or relations.
+        // A load changes names, places and groups. Other connections follow each edit.
         for target in index
             .place_of(item.entry.id)
             .into_iter()
@@ -340,6 +340,7 @@ impl Checks {
         let item = &index.items[at];
         if page(index, item) == Page::Written
             && !self.related.contains(&at)
+            && !index.relationships.connected(at)
             && !self.mentions_entry.contains(&at)
             && index.lines_about(item.entry.id).is_empty()
         {

@@ -132,7 +132,12 @@ pub enum FlagKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Status,
+    When,
+    Until,
     PartOf,
+    Tags,
+    /// Index in formats::WORLD_FIELDS. Unread flags are never persisted.
+    World(usize),
     HitPoints,
     Rarity,
     /// `splat_requires`: what the note requires is unknown (`required_references`).

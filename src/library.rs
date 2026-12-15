@@ -3125,6 +3125,24 @@ mod tests {
             loaded.users_of(0).unread.is_empty(),
             "a removed note leaves the index"
         );
+        let event = |participants: &str| {
+            let text = format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Carnival\nsplat_type: event\nsplat_category: Fireball\nsplat_participants: [{participants}]\n---\n",
+                Uuid::from_u128(8)
+            );
+            Note::from_entry(
+                Entry::parse("Carnival.md", &text).unwrap(),
+                text,
+                Owner::Builtin,
+            )
+        };
+        let _ = loaded.apply(NoteChange::Edit(4, event("Fireball")));
+        assert_eq!(loaded.users_of(0).links, ["Carnival"]);
+        let _ = loaded.apply(NoteChange::Edit(4, event("")));
+        assert!(
+            loaded.users_of(0).links.is_empty(),
+            "A category is not a link"
+        );
     }
 
     #[test]
