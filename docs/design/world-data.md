@@ -102,7 +102,7 @@ keeps each line that names a page (`lines_about`).
 The first paragraph of an entry says what the subject is, in one or two sentences. Heralds already
 does this: "Tiefling. The Games-Master, who runs the race for the Arena Guild under court
 supervision." Splat shows the summary in Lookup rows, in the lists of parts 3 and 4, and when the
-pointer is on a link. So a list of members needs no role field, because the summary says the role.
+pointer is on a link. An NPC can also give their role in an organization as a separate field.
 
 ## 3. Entries and relations
 
@@ -110,7 +110,14 @@ pointer is on a link. So a list of members needs no role field, because the summ
 each team. A table that describes several subjects, such as the Teams table, becomes one entry for
 each subject.
 
-**The type is a label. Fields give behaviour.**
+**A type suggests fields. The values determine which lists include an entry.**
+
+World and the note editor offer five built-in types. An NPC can take a stat
+block and home base. A Location can contain other places. An Organization can
+have a home base and members. By default an NPC starts alive, a Storyline
+starts as a lead and an Event has empty When and Until fields. A template or
+plain note keeps its own status and dates. The DM can also choose a custom
+type or keep a plain note.
 
 | Field | Any entry that has it |
 |---|---|
@@ -121,10 +128,15 @@ each subject.
 | `splat_part_of` | Shows in the Members list of each group |
 | `splat_when` | Shows in History lists |
 
-So `splat_type` only names the group on the World page. Heralds uses `npc`, `location`, `power`,
+`splat_type` also names the group on the World page. Heralds uses `npc`, `location`, `power`,
 `faction`, `company`, `team`, `event`, `lore` and `item`. `other` goes away.
 
-**Three relations.** Each is written on the smaller subject only. Splat shows it from both ends.
+**Relationships.** Each fact is written once. The note index keeps the source and
+target of each link. The target can show the inverse role, such as Leads or Controls.
+For a custom relationship, show the DM's label with the source and target in their
+original order. See [World properties](../obsidian-file-layouts.md#campaign-and-world-notes).
+
+Place, home base and membership keep their own lists.
 
 ```yaml
 splat_type: npc
@@ -179,7 +191,7 @@ splat_until: 90 years ago
 - An event page keeps the headings that Heralds uses now: "Shared facts", then "Each power's
   version". The versions stay in one place, where the DM can compare them.
 - The World page has one **History** group of all dated entries, oldest first, each with its date.
-  A date is an entry with `splat_when`, whatever its type.
+  Any entry with a nonblank `splat_when` has a date, whatever its type.
 - A date that Splat cannot read, such as "long ago", sorts last.
 
 Heralds gets pages for the Kabrigar massacre and the revolt of Kaun. The 5 History pages get dates.
@@ -214,7 +226,7 @@ An entry has an optional last heading, `## Log`. Each line is one thing that hap
 
 ### Storylines
 
-Use one World note with `splat_type: storyline`. Its `splat_status` starts at `lead`. The other
+Use one World note with `splat_type: storyline`. Its `splat_status` defaults to `lead`. The other
 suggested values are `pursuing`, `waiting`, `set aside` and `resolved`. A DM can use other words.
 Party plan and Waiting for are free text. Under Reminders, start each bullet with a link.
 Keep each reminder on one line. Edit longer items and nested lists in the note.

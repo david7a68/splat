@@ -1010,7 +1010,7 @@ mod tests {
                 case.files.rename(case.note.clone(), case.world.texts());
             }
             let before = if kind == WorldType::LOCATION {
-                "Meet [[élan#Door|the scout]].\r\n"
+                "---\r\nsplat_schema: 2\r\nsplat_id: 00000000-0000-0000-0000-000000000005\r\nsplat_kind: world\r\nsplat_name: Paths\r\nsplat_type: storyline\r\nsplat_category: élan\r\nsplat_relevant_locations: ['[[élan|the town]]']\r\nsplat_relationships: ['Threatens [[élan]]']\r\n---\r\nMeet [[élan#Door|the scout]].\r\n"
             } else {
                 "Meet [[Rok#Door|the scout]].\r\n"
             };
@@ -1045,10 +1045,10 @@ mod tests {
             let after = fs::read_to_string(&new).unwrap();
             assert!(after.contains("# Rook\r\n"), "{after}");
             assert!(after.contains("[[Rook#Door|me]]"), "{after}");
-            assert_eq!(
-                fs::read_to_string(&link).unwrap(),
-                "Meet [[Rook#Door|the scout]].\r\n"
-            );
+            let expected = before
+                .replace("[[élan", "[[Rook")
+                .replace("[[Rok", "[[Rook");
+            assert_eq!(fs::read_to_string(&link).unwrap(), expected);
             let index = ContentIndex::load(&[], Some(&case.campaign)).unwrap();
             let item = &index.items[index.position(to).unwrap()];
             assert_eq!(item.entry.name, "Rook");

@@ -1212,6 +1212,22 @@ fn uses_of(note: &Note) -> Vec<(UseTarget, UseKind)> {
             .into_iter()
             .map(|link| (UseTarget::Link(link), UseKind::Link)),
     );
+    if let Some(world) = entry.fields.get("splat_world") {
+        // A picker link can also be written as a bare name. A copied list can hold ids.
+        for target in content::uses::world_references(world)
+            .filter(|value| value.is_string())
+            .flat_map(content::uses::world_targets)
+        {
+            use content::uses::UseTarget as Field;
+            let target = match target {
+                Field::Id(id) => UseTarget::Id(id),
+                Field::Key(key) => UseTarget::Key(key),
+                Field::Name(name) => UseTarget::Link(name),
+                Field::Anything => continue,
+            };
+            uses.push((target, UseKind::Link));
+        }
+    }
     if let Some(origin) = entry.fields.get("splat_origin") {
         if let Some(id) = origin
             .get("id")
@@ -1870,16 +1886,16 @@ impl Loaded {
         let Some(entry) = &note.entry else {
             return EntryUsers::default();
         };
-        let path = note.path.trim_end_matches(".md").to_lowercase();
-        let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
         let mut targets = vec![
             UseTarget::Id(entry.id),
-            UseTarget::Link(entry.name.to_lowercase()),
             UseTarget::Link(entry.id.to_string()),
-            UseTarget::Link(stem),
-            UseTarget::Link(path),
         ];
         targets.extend(entry.key.clone().map(UseTarget::Key));
+        targets.extend(
+            content::links::names_of(entry)
+                .into_iter()
+                .map(UseTarget::Link),
+        );
         let index = self.users();
         let mut found: Vec<(usize, UseKind)> = targets
             .iter()

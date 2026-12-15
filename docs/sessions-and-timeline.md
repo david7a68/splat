@@ -300,8 +300,13 @@ in the old folder. They drop out of view when Splat opens the new folder.
 ### Insert a link with a slash command
 
 Type `/` at the start of a line or word. Choose **Link a note** to find an
-entry, World note or heading. Choose **Generate NPC** and then **Save to World**
-to create and link a note. Escape closes the command without inserting a link.
+entry, World note or heading. To create a World entry, type `/npc`, `/location`,
+`/organization`, `/event` or `/storyline`. Press Enter, type the name and press
+Enter again. The link replaces the command. **Undo add** removes the new
+note and restores the command if the file and link are unchanged.
+Escape closes the command without inserting a link.
+
+To roll a character, choose **Generate NPC** and then **Save NPC**.
 Type `/gen` and press Enter in the same note to resume the NPC draft.
 If you choose **Discard**, use **Undo discard** below the note to restore the
 name and all the details. A new roll in that note ends this Undo.

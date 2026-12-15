@@ -319,6 +319,31 @@ fn fmt_f1_malformed_flat_property_stays_and_note_loads() {
 
 #[test]
 fn world_relations_and_dates_read_from_flat_properties_and_stay_on_a_patch() {
+    let fields = note(
+        "world",
+        "splat_type: organization\nsplat_category: Guild\nsplat_leader: [[Mara]]\nsplat_allies:\n- [[The Guild]]\n- '[[Harbor|the watch]]'\nsplat_territory: Coast\nsplat_relationships: ['Founded by [[Ana]]']\nsplat_image: Art/Mark.png\ntags: [town]\naliases: The Circle",
+        "# The Circle\n",
+    )
+    .text();
+    let entry = Entry::parse("The Circle.md", &fields).unwrap();
+    assert!(entry.flags.is_empty(), "{:?}", entry.flags);
+    let world = &entry.fields["splat_world"];
+    assert_eq!(world["category"], "Guild");
+    assert_eq!(world["leader"], "[[Mara]]");
+    assert_eq!(world["allies"][0], "[[The Guild]]");
+    assert_eq!(world["allies"][1], "[[Harbor|the watch]]");
+    assert_eq!(world["territory"][0], "Coast");
+    assert_eq!(world["relationships"][0], "Founded by [[Ana]]");
+    assert_eq!(world["image"], "Art/Mark.png");
+    assert_eq!(entry.fields["tags"][0], "town");
+    assert_eq!(world["aliases"][0], "The Circle");
+    let written = formats::write("The Circle.md", &entry.fields, &entry.body).unwrap();
+    assert_eq!(model(&written), model(&fields));
+    let mut changed = world.clone();
+    changed["leader"] = "[[Finn]]".into();
+    let patched = formats::patch_model(&fields, &[("splat_world", Some(changed))]).unwrap();
+    assert_eq!(patched, fields.replace("[[Mara]]", "'[[Finn]]'"));
+
     let text = note(
         "world",
         "splat_type: event\nsplat_part_of:\n- '[[Verori]]'\n- Kaun\nsplat_when: 120 years ago\nsplat_until: 90 years ago",

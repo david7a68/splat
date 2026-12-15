@@ -239,7 +239,7 @@ impl super::LinkSource for TestLinks {
                 },
                 made: super::Made::Note { name, shown },
             }),
-            super::Made::Npc(_) | super::Made::Storyline { .. } => {
+            super::Made::Npc(_) | super::Made::Entry { .. } => {
                 Err("No World in a test.".to_owned())
             }
         }
@@ -11412,7 +11412,7 @@ fn the_link_picker() {
         "a slash in a word is a slash"
     );
     shell.type_text(" /");
-    assert_eq!(rows(&mut shell, &pair), Some(3), "all inline commands");
+    assert_eq!(rows(&mut shell, &pair), Some(8), "all inline commands");
     shell.type_text("lin");
     assert_eq!(rows(&mut shell, &pair), Some(1), "the letters narrow them");
     shell.press("enter");

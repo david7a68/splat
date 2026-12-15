@@ -2925,7 +2925,7 @@ until the next note or plan edit.
 
 ### Lists and searches
 
-While the index loads, say `Loading notes…`. An empty World says `Make a note for a person or a place.`
+While the index loads, say `Loading notes…`. An empty World says `Choose a type or start with a plain note.`
 and shows a single primary **New** menu and a **Canvases** button. Use **Dismiss** for a creation
 error that has replaced the form. World starts in **Outline**. Its view tabs use `Segmented`.
 Tab reaches the selected view. Left and Right switch views. Keep the open note when switching views.
@@ -3051,7 +3051,7 @@ For any thread or unfinished answer, **Discard** removes that draft and offers *
 Keep each result with its question or its note and session. Discard changes no other draft or campaign note.
 
 Show **New** once, in the empty state or in the header. Its menu lists `Note…`, `NPC…`,
-`Location…`, `Storyline…` and `Generate NPC`. The ellipsis marks a choice that asks for a name.
+`Location…`, `Organization…`, `Event…`, `Storyline…` and `Generate NPC`. The ellipsis marks a choice that asks for a name.
 Generate NPC makes its card at once. For a note's optional Type, use `faction` as the example.
 Point the DM to **New** → **Storyline** for a quest.
 
@@ -3187,8 +3187,19 @@ warning's text edge.
 In World and Lookup, `Reader::value_rows` supplies the same inline fields in the same order.
 Show the values the note has, with a visible `Change` action beside each. Keep the label,
 value and action level. A storyline calls its field `Party status` and keeps its menu of stages.
-Below the set values, put the missing ones on one wrapping line of quiet plus buttons.
-Offer Stat block and Home base on NPCs. Keep any existing Home base on other kinds.
+Below the set values, keep the common actions on a wrapping line of quiet plus
+buttons. Put the other unset fields in **Add field** on that line. Hide the menu
+when it has no choices. A note's type determines which fields to offer. Keep
+values the DM supplied on other types. Use the inline editor for words, the
+three visibility choices for Visibility and a searchable note picker for links.
+Offer Remove for each link in a list. Render the campaign image at its field
+and name the field Portrait, Map or Emblem on an NPC, location or organization.
+Show links from other entries under Relationships with the role and a link back
+to the entry that owns the fact. Page these links like other related notes.
+Offer Stat block on NPCs and Home base on NPCs and organizations. Events start with
+empty When and Until fields. Offer both even when the file omits them. Save these
+dates like Status. Keep existing dates, stat blocks and home bases on other types.
+Only an entry with a nonblank When appears in History.
 Offer Place, Group and Status where they apply. Each action has one Tab stop and an
 accessible name such as `Change Home base`. Both readers show the file line on campaign notes.
 Show Status once. Where there is no row, a package or built-in entry keeps it on the kind line.
@@ -3252,7 +3263,7 @@ says to delete the new one by hand. Where the file system offers neither move, t
 files safely in this folder, so nothing was moved.`; its result `The file is now
 <name>.md.` has `Undo file rename`, which checks the same before it moves the file back, and only in the campaign that made the move. The file choice is left out
 while the note has a field draft for review, or when the name cannot be a file name.
-In World’s New note, New NPC, New location and New storyline forms, put the file path or the
+In every World creation form, put the file path or the
 reason Create is blocked below the fields. Place Create on the next line, after `Cancel` on an
 empty form or `Discard draft` when the DM has entered a name or type. Discard closes the
 form and leaves Undo in the World footer. Escape keeps the draft for this kind of note.
@@ -5628,11 +5639,16 @@ Timeline work.
   every match and temporarily reveals only the sections around the current match, including in an
   embedded note. When the match changes or Find closes, restore untouched folds.
   A jump opens the folds around its target, then lands.
-- `/` where a line or a word starts lists `Link a note` (the `/` becomes `[[`), `Generate NPC` (a card
+- `/` where a line or a word starts lists `Link a note` (the `/` becomes `[[`), then
+  `Create NPC`, `Create location`, `Create organization`, `Create event` and `Create storyline`.
+  Use the same five definitions in World’s **New** and **Give this note a type**.
+  Each Create command asks for a name. Enter creates the entry and replaces the command with its
+  link. Escape keeps the typed command. Undo restores it and removes the unchanged file.
+  The list also offers `Generate NPC` (a card
   with `Save NPC`, `Reroll all` and `Discard`) and `Image from a file…`. Enter on the name or Ctrl+S in a card control saves
   the NPC and links it at the command. The image command opens the system file chooser. The chosen images replace the
   command in one edit. Cancel leaves the command as typed. The command list uses compact rows
-  (`MIN_TARGET`, 24 px) so all four commands fit below the caret in the session note.
+  (`MIN_TARGET`, 24 px) with up to eight rows visible. Scroll to further commands.
   The letters typed after the `/` narrow the list (`/generate n` too). Up from the first match selects
   the last. Down from the last selects the first. With only the `/` and no selection, Enter ends the line.
   `and/or`, `3/4` and a URL open nothing. On a line of its own, `/` also offers **Insert table**.

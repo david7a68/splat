@@ -302,6 +302,7 @@ impl Tick {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Connection {
     Linked,
+    Relationships,
     Here,
     Residents,
     Members,
@@ -314,8 +315,9 @@ pub enum Connection {
 pub struct ConnectionPages([usize; Connection::ALL.len()]);
 
 impl Connection {
-    pub const ALL: [Connection; 7] = [
+    pub const ALL: [Connection; 8] = [
         Self::Linked,
+        Self::Relationships,
         Self::Here,
         Self::Residents,
         Self::Members,
@@ -843,13 +845,10 @@ impl WorldPage {
         {
             // An older draft can have no kind, or a Type hidden by switching
             // to a different kind. Open Note whenever it needs both fields.
-            let kind = match kind.as_deref() {
-                _ if !note_type.is_empty() => "note",
-                Some("npc") => "npc",
-                Some("location") => "location",
-                Some("storyline") => "storyline",
-                _ => "note",
-            };
+            let kind = crate::world::BUILTINS
+                .iter()
+                .find(|entry| note_type.is_empty() && Some(entry.key) == kind.as_deref())
+                .map_or("note", |entry| entry.key);
             let form = NewForm {
                 name,
                 note_type,
@@ -1137,7 +1136,7 @@ impl WorldPage {
         }
     }
 
-    /// New note, NPC or location keeps a held NPC in its row. Generate NPC shows the held
+    /// Opening a form keeps a held NPC in its row. Generate NPC shows the held
     /// NPC's card, where Reroll rolls another.
     fn begin_new(&mut self, kind: &'static str, index: Option<&ContentIndex>) {
         if kind == "generate" && self.held.held().is_some() {
@@ -2203,7 +2202,7 @@ impl WorldPage {
         }
     }
 
-    /// A choice of New (`note`, `npc`, `location`, `storyline`, `generate`).
+    /// A choice of New (`note`, a built-in type, or `generate`).
     pub fn press_new(&mut self, kind: &'static str, index: Option<&ContentIndex>) {
         self.begin_new(kind, index);
     }
@@ -2346,12 +2345,10 @@ impl WorldPage {
 
     pub fn new_type(&self) -> Option<crate::world::WorldType> {
         let open = self.new.as_ref()?;
-        Some(match open.id.kind {
-            "note" => crate::world::WorldType::from_words(&open.form.note_type),
-            "npc" => crate::world::WorldType::NPC,
-            "location" => crate::world::WorldType::LOCATION,
-            other => crate::world::WorldType::from_words(other),
-        })
+        Some(crate::world::WorldType::from_words(match open.id.kind {
+            "note" => &open.form.note_type,
+            other => other,
+        }))
     }
 
     fn create(&mut self, campaign: &Campaign, index: &ContentIndex) {
@@ -3368,6 +3365,25 @@ mod tests {
         page.press_new("note", Some(&index));
         assert_eq!(page.new_fields(), ("", "Guild"));
         assert_eq!(page.proposed_place(), Some("Harbor"));
+        page.cancel_new();
+        page.recover(&mut drafts, &campaign, Some(&index));
+        assert!(drafts.is_empty());
+
+        // A new built-in has its own slot whether it is the open or the held form.
+        for (kind, name) in [("organization", "The watch"), ("event", "The parade")] {
+            page.press_new(kind, Some(&index));
+            assert_eq!(page.new_fields(), ("", ""));
+            page.set_new_name(name);
+            page.recover(&mut drafts, &campaign, Some(&index));
+            drafts.restart();
+            page = WorldPage::default();
+            page.recover(&mut drafts, &campaign, Some(&index));
+            assert_eq!(page.new_kind(), Some(kind));
+            assert_eq!(page.new_fields(), (name, ""));
+        }
+        page.cancel_new();
+        page.press_new("organization", Some(&index));
+        assert_eq!(page.new_fields(), ("The watch", ""));
         page.cancel_new();
         page.recover(&mut drafts, &campaign, Some(&index));
         assert!(drafts.is_empty());

@@ -1,0 +1,228 @@
+//! Typed World properties. A list of names is edited on one line. Links to
+//! other notes have pickers, except when the DM supplies the relationship name.
+use super::{Entry, Item, Value, WorldType, stories, world_field, world_type};
+
+pub const VISIBILITY: &[&str] = &["DM only", "Known to party", "Partially revealed"];
+
+macro_rules! text_fields {
+    ($($(#[$attr:meta])* $id:ident: $key:literal, $name:literal, $hint:expr;)+) => {
+        /// One open text field per reader and note. Older drafts hold Status.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+        pub enum InlineField { $($(#[$attr])* $id,)+ }
+
+        impl InlineField {
+            pub(super) const ALL: &'static [Self] = &[$(Self::$id,)+];
+
+            pub(crate) fn of_key(key: &str) -> Option<Self> {
+                match key {
+                    $($key => Some(Self::$id),)+
+                    _ => None,
+                }
+            }
+
+            pub fn key(self) -> &'static str {
+                match self { $(Self::$id => $key,)+ }
+            }
+
+            pub(crate) fn name(self) -> &'static str {
+                match self { $(Self::$id => $name,)+ }
+            }
+
+            pub fn hint(self) -> &'static str {
+                match self { $(Self::$id => $hint,)+ }
+            }
+
+            pub fn input_id(self) -> &'static str {
+                match self { $(Self::$id => concat!("world-", $key),)+ }
+            }
+        }
+    };
+}
+
+text_fields! {
+    When: "when", "When", "E.g. 120 years ago";
+    Until: "until", "Until", "E.g. 90 years ago";
+    Occupation: "occupation", "Occupation", "E.g. ferryman";
+    Species: "species", "Species", "E.g. human";
+    Pronouns: "pronouns", "Pronouns", "E.g. they/them";
+    Disposition: "disposition", "Disposition toward party", "E.g. friendly";
+    Role: "role", "Role in organization", "E.g. guild treasurer";
+    Category: "category", "Category", "E.g. guild, town or festival";
+    Population: "population", "Population", "E.g. about 500";
+    Government: "government", "Government", "E.g. town council";
+    Environment: "environment", "Environment", "E.g. coastal forest";
+    Outcome: "outcome", "Outcome", "What changed?";
+    Priority: "priority", "Priority", "E.g. urgent";
+    Reward: "reward", "Reward", "E.g. 100 gp";
+    Tags: "tags", "Tags", "E.g. harbor; guild";
+    Aliases: "aliases", "Aliases", "E.g. The Fox; Red";
+    Image: "image", "Image", "E.g. Art/Harbor.png";
+    Visibility: "visibility", "Visibility", "DM only, Known to party or Partially revealed";
+    Relationships: "relationships", "Relationships", "Mentor of [[Mara]]; Owes [[Rook]]";
+    #[default]
+    Status: "status", "Status", super::edit::STATUS_HINT;
+}
+
+impl InlineField {
+    pub fn label(self, item: &Item) -> &'static str {
+        match self {
+            Self::Status if stories::is_story(item) => "Party status",
+            Self::Image => match world_type(&item.entry) {
+                kind if kind == WorldType::NPC => "Portrait",
+                kind if kind == WorldType::LOCATION => "Map",
+                kind if kind == WorldType::ORGANIZATION => "Emblem",
+                _ => self.name(),
+            },
+            _ => self.name(),
+        }
+    }
+
+    pub(super) fn read(self, entry: &Entry) -> String {
+        self.words(world_field(entry, self.key()))
+    }
+
+    pub(super) fn words(self, value: Option<&Value>) -> String {
+        let Some(value) = value else {
+            return String::new();
+        };
+        if matches!(self, Self::Tags | Self::Aliases | Self::Relationships) {
+            return splat::content::formats::one_or_many(value)
+                .into_iter()
+                .map(|word| word.replace('\\', "\\\\").replace(';', "\\;"))
+                .collect::<Vec<_>>()
+                .join("; ");
+        }
+        value.as_str().unwrap_or_default().to_owned()
+    }
+
+    pub(super) fn value(self, words: &str) -> Result<Value, String> {
+        let words = words.trim();
+        if matches!(self, Self::Tags | Self::Aliases | Self::Relationships) {
+            let items = list_items(words);
+            if self == Self::Relationships
+                && items.iter().any(|item| named_relationship(item).is_none())
+            {
+                return Err("Give each relationship a name and a link, such as Mentor of [[Mara]]. Separate relationships with a semicolon.".into());
+            }
+            return Ok(Value::Sequence(
+                items.into_iter().map(Value::from).collect(),
+            ));
+        }
+        if self != Self::Status && words.is_empty() {
+            return Ok(Value::Null);
+        }
+        if self == Self::Visibility {
+            return VISIBILITY
+                .iter()
+                .find(|v| v.eq_ignore_ascii_case(words))
+                .map(|v| Value::from(*v))
+                .ok_or_else(|| "Choose DM only, Known to party or Partially revealed.".into());
+        }
+        Ok(words.into())
+    }
+
+    pub(super) fn unread(self, entry: &Entry) -> Option<&str> {
+        unread_field(entry, self.key())
+    }
+}
+
+// Preserve a literal semicolon in an existing alias or a link's file name.
+fn list_items(words: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut current = String::new();
+    let mut chars = words.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            ';' => {
+                items.push(current.trim().to_owned());
+                current.clear();
+            }
+            '\\' if matches!(chars.peek(), Some(';' | '\\')) => current.push(chars.next().unwrap()),
+            _ => current.push(ch),
+        }
+    }
+    items.push(current.trim().to_owned());
+    items.retain(|word| !word.is_empty());
+    items
+}
+
+/// One directed relationship. Keep the target's full path, heading and display name.
+pub fn named_relationship(words: &str) -> Option<(&str, &str)> {
+    let words = words.trim();
+    let (name, link) = words.split_at(words.find("[[")?);
+    let name = name.trim();
+    let target = link.strip_prefix("[[")?.strip_suffix("]]")?;
+    (!name.is_empty()
+        && !target.contains(['[', ']', '\n'])
+        && !target.split(['|', '#']).next()?.trim().is_empty())
+    .then_some((name, link))
+}
+
+pub fn image_target(entry: &Entry) -> Option<&str> {
+    let words = world_field(entry, "image")?.as_str()?.trim();
+    let target = words
+        .strip_prefix("![[")
+        .or_else(|| words.strip_prefix("[["))
+        .and_then(|s| s.strip_suffix("]]"))
+        .unwrap_or(words)
+        .split('|')
+        .next()?
+        .trim();
+    (!target.is_empty()).then_some(target)
+}
+
+pub fn is_link_list(key: &str) -> bool {
+    splat::content::formats::WORLD_LISTS.contains(&key)
+}
+
+pub fn link_values<'a>(entry: &'a Entry, key: &str) -> &'a [Value] {
+    world_field(entry, key)
+        .and_then(Value::as_sequence)
+        .map_or(&[], Vec::as_slice)
+}
+
+pub(super) fn unread_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a str> {
+    splat::content::formats::unread_world(entry, key).map(|flag| flag.message.as_str())
+}
+
+macro_rules! link_fields {
+    ($($key:literal => $label:literal, $inverse:literal,)+) => {
+        pub const EXTRA_LINKS: &[&str] = &[$($key,)+];
+        pub(super) fn inverse_label(key: &str) -> &'static str {
+            match key {
+                $($key => $inverse,)+
+                _ => "Related note",
+            }
+        }
+        pub fn link_label(key: &str) -> &'static str {
+            match key {
+                "creature" => "Stat block",
+                "home" => "Home base",
+                "in" => "Place",
+                "part_of" => "Part of",
+                $($key => $label,)+
+                _ => "Relationship",
+            }
+        }
+    }
+}
+
+link_fields! {
+    "controlled_by" => "Controlled by", "Controls",
+    "connected_locations" => "Connected locations", "Connected location",
+    "leader" => "Leader", "Leads",
+    "allies" => "Allies", "Ally",
+    "rivals" => "Rivals", "Rival",
+    "territory" => "Territory", "Territory of",
+    "participants" => "Participants", "Participated in",
+    "caused_by" => "Caused by", "Caused",
+    "related_storyline" => "Related storyline", "Event in this storyline",
+    "quest_giver" => "Quest giver", "Gave this quest",
+    "involved_parties" => "Involved parties", "Involved in",
+    "relevant_locations" => "Relevant locations", "Location for",
+    "parent_storyline" => "Parent storyline", "Child storyline",
+}
+
+pub fn field_label(key: &str, item: &Item) -> &'static str {
+    InlineField::of_key(key).map_or_else(|| link_label(key), |field| field.label(item))
+}

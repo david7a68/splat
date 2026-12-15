@@ -90,10 +90,53 @@ pub enum ValueShown {
     Missing(String),
     NotSet,
     NotRead,
-    /// A status's words.
+    /// A text field's words.
     Words(String),
-    /// Part of: each group, as a link or a missing name.
+    /// A list of notes, each as a link or a missing name.
     Groups(Vec<(String, Option<usize>)>),
+}
+
+impl ValueShown {
+    fn linked(item: &Item, index: &ContentIndex, key: &str, label: &str, use_cache: bool) -> Self {
+        let entry = &item.entry;
+        if is_link_list(key) {
+            let shown = |name: &str, target: Option<usize>| {
+                let name = target.map_or(name, |at| &index.items[at].entry.name);
+                (name.to_owned(), target)
+            };
+            return Self::Groups(if use_cache && key == "part_of" {
+                index
+                    .groups_of(entry)
+                    .iter()
+                    .map(|(name, target)| shown(name, *target))
+                    .collect()
+            } else {
+                link_values(entry, key)
+                    .iter()
+                    .map(|value| shown(&link_name(value, label), index.world_value_target(value)))
+                    .collect()
+            });
+        }
+        let Some(value) = reader_field(entry, key) else {
+            return Self::NotSet;
+        };
+        let place = use_cache && key == "in";
+        let target = if place {
+            index.place_of(entry.id)
+        } else {
+            index.world_value_target(value)
+        };
+        if let Some(at) = target {
+            Self::Link(at, index.items[at].entry.name.clone())
+        } else if place && !index.place_choices(entry.id).is_empty() {
+            Self::PlaceChoices(place_choices_words(
+                &link_name(value, label),
+                index.place_choices(entry.id).len(),
+            ))
+        } else {
+            Self::Missing(link_name(value, label))
+        }
+    }
 }
 
 pub const FINISH_FIELD_EDIT: Sentence =
@@ -122,7 +165,7 @@ pub struct PickerView {
 pub enum PickAct {
     /// A match, by its place in the index.
     Match(usize),
-    /// `Remove <group>` of Part of, by its place in the list.
+    /// Remove one link by its place in the list.
     Remove(usize),
     /// `Clear value`.
     Clear,
@@ -141,9 +184,8 @@ pub(crate) enum Chosen {
     New(NewNote),
 }
 
-/// A value field's new value, in the field's shape: one note (Stat block, Place), the list of
-/// notes (Part of), or no note. Clear makes the shape of its field (`cleared`), so Part of's is
-/// an empty list, which the merge with the file's list reads as every shown group removed.
+/// A picker returns one note, a list of notes, or no note. Clearing a list
+/// removes only the links the DM saw, so later additions on disk stay.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum FieldValue {
     Note(Value),
@@ -152,9 +194,9 @@ pub(crate) enum FieldValue {
 }
 
 impl FieldValue {
-    /// No value, in the shape of field `key`: Part of's is an empty list.
+    /// Clear a link list by removing each shown link from the file's list.
     pub(crate) fn cleared(key: &str) -> Self {
-        if key == "part_of" {
+        if is_link_list(key) {
             Self::Notes(Vec::new())
         } else {
             Self::NoNote
@@ -243,6 +285,15 @@ impl Reader {
             return;
         }
         self.disk_checked = Some(index.generation());
+        // Undo or another reader can replace the value under an untouched field.
+        // Leave pending words open for the usual conflict check on save.
+        if let Some(id) = self.showing
+            && let Some(draft) = &self.inline
+            && let Some(at) = index.position(id)
+            && draft.field.read(&index.items[at].entry) != draft.start
+        {
+            self.close_inline(id);
+        }
         let unchanged = |path: std::path::PathBuf, expected: &str| {
             #[cfg(any(test, feature = "test-support"))]
             READER_FILE_READS.with(|reads| reads.set(reads.get() + 1));
@@ -816,146 +867,127 @@ impl Reader {
         self.settle(Go::Item(position, heading))
     }
 
-    /// The value rows of a campaign entry (Stat block, Place, Part of), in the read order.
-    /// World's reader and Lookup's show the same rows.
+    /// World and Lookup show the same fields in the same order.
     pub fn value_rows(&self, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
+        Self::field_rows(Some(self), item, index)
+    }
+
+    /// A duplicate may share an ID with a different file. Read the values of this
+    /// file alone, without the open editor or any targets cached by note ID.
+    pub fn duplicate_rows(item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
+        Self::field_rows(None, item, index)
+    }
+
+    fn field_rows(reader: Option<&Self>, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
         let mut rows = Vec::new();
-        for (key, label) in [
-            ("creature", "Stat block"),
-            ("in", "Place"),
-            ("home", "Home base"),
-        ] {
-            // Keep hand-written values of every kind. Only people need an empty Home base.
-            if key == "home"
-                && world_type(&item.entry) != WorldType::NPC
-                && reader_field(&item.entry, key).is_none()
-            {
-                continue;
-            }
-            if key == "creature" && !fights(&item.entry) {
-                continue;
-            }
-            if key == "creature"
-                && reader_field(&item.entry, key).is_none()
-                && self.adding.contains_key(&(self.run_owner, item.entry.id))
-            {
-                continue;
-            }
-            let target = if key == "in" {
-                index.place_of(item.entry.id)
+        let entry = &item.entry;
+        let definition = world_type(entry).definition();
+        let editable = reader.is_some() && edit::editable(item, index);
+        let offered = |key| {
+            editable
+                && (matches!(key, "in" | "part_of")
+                    || definition.is_some_and(|definition| definition.suggests(key)))
+        };
+        for key in ["creature", "in", "home", "part_of"]
+            .into_iter()
+            .chain(EXTRA_LINKS.iter().copied())
+        {
+            let blocked = if key == "part_of" {
+                reader.and_then(|reader| reader.unread_groups(entry.id))
             } else {
-                index.world_target(&item.entry, key)
+                unread_field(entry, key).map(str::to_owned)
             };
-            if !edit::editable(item, index) && reader_field(&item.entry, key).is_none() {
-                continue;
-            }
-            let value = if let Some(at) = target {
-                ValueShown::Link(at, index.items[at].entry.name.clone())
-            } else if key == "in" && !index.place_choices(item.entry.id).is_empty() {
-                let name = reader_field(&item.entry, key)
-                    .map(|value| link_name(value, label))
-                    .unwrap_or_default();
-                ValueShown::PlaceChoices(place_choices_words(
-                    &name,
-                    index.place_choices(item.entry.id).len(),
-                ))
-            } else if let Some(value) = reader_field(&item.entry, key) {
-                ValueShown::Missing(link_name(value, label))
-            } else {
+            let label = field_label(key, item);
+            let value = if blocked.is_some() {
+                ValueShown::NotRead
+            } else if reader_field(entry, key).is_none_or(is_empty_list) {
+                if !offered(key)
+                    || (key == "creature"
+                        && reader.is_some_and(|reader| {
+                            reader.adding.contains_key(&(reader.run_owner, entry.id))
+                        }))
+                {
+                    continue;
+                }
                 ValueShown::NotSet
+            } else {
+                ValueShown::linked(item, index, key, label, reader.is_some())
             };
             rows.push(ValueRow {
                 key,
                 label,
                 value,
-                blocked: None,
+                blocked,
             });
         }
-        let groups = index.groups_of(&item.entry);
-        let unread = self.unread_groups(item.entry.id);
-        if !groups.is_empty() || unread.is_some() || edit::editable(item, index) {
-            let value = if unread.is_some() {
-                ValueShown::NotRead
-            } else if groups.is_empty() {
-                ValueShown::NotSet
-            } else {
-                ValueShown::Groups(
-                    groups
-                        .iter()
-                        .map(|(name, target)| match target {
-                            Some(at) => (index.items[*at].entry.name.clone(), Some(*at)),
-                            None => (name.clone(), None),
-                        })
-                        .collect(),
-                )
-            };
+        for &field in InlineField::ALL {
+            if reader.and_then(Self::inline_field) == Some(field) {
+                continue;
+            }
+            let key = field.key();
+            let unread = field.unread(entry);
+            let words = field.read(entry);
+            if field == InlineField::Status {
+                if ReaderStatus::of(item, index, true) != ReaderStatus::Row {
+                    continue;
+                }
+            } else if unread.is_none() && words.trim().is_empty() && !offered(key) {
+                continue;
+            }
             rows.push(ValueRow {
-                key: "part_of",
-                label: "Part of",
-                value,
-                blocked: unread,
-            });
-        }
-        if !self.status_editing && ReaderStatus::of(item, index, true) == ReaderStatus::Row {
-            let value = status(&item.entry);
-            rows.push(ValueRow {
-                key: "status",
-                label: status_label(item),
-                value: if status_unread(&item.entry) {
+                key,
+                label: field.label(item),
+                value: if unread.is_some() {
                     ValueShown::NotRead
-                } else if stories::is_story(item) {
+                } else if field == InlineField::Status && stories::is_story(item) {
                     ValueShown::Words(stories::group(item).1)
-                } else if value.is_empty() {
+                } else if words.trim().is_empty() {
                     ValueShown::NotSet
                 } else {
-                    ValueShown::Words(value.to_owned())
+                    ValueShown::Words(words)
                 },
-                blocked: None,
+                blocked: if field != InlineField::Status && unread.is_some() {
+                    Some(
+                        match field {
+                            InlineField::When | InlineField::Until => {
+                                "Correct the date in Obsidian first."
+                            }
+                            _ => "Correct the field in Obsidian first.",
+                        }
+                        .into(),
+                    )
+                } else {
+                    reader
+                        .is_some_and(Self::inline_unsaved)
+                        .then(|| "Save or discard the open field first.".into())
+                },
             });
         }
         rows
     }
 
-    /// A duplicate note's values, read only: label, name and the note it opens.
-    pub fn duplicate_rows(
-        item: &Item,
-        index: &ContentIndex,
-    ) -> Vec<(&'static str, String, Option<usize>)> {
-        [
-            ("creature", "Stat block"),
-            ("in", "Place"),
-            ("home", "Home base"),
-            ("status", "Status"),
-        ]
-        .into_iter()
-        .filter_map(|(key, label)| {
-            let value = world_field(&item.entry, key).filter(|value| !empty_optional(value))?;
-            if key == "status" {
-                return Some((label, value.as_str()?.trim().to_owned(), None));
-            }
-            let target = edit::value_target(index, value);
-            let name = target.map_or_else(
-                || link_name(value, label),
-                |at| index.items[at].entry.name.clone(),
-            );
-            Some((label, name, target))
-        })
-        .collect()
-    }
-
-    /// `Change` on a value row: its picker opens, or the Status field with its words.
+    /// `Change` on a value row: its picker opens, or a text field with its words.
     pub fn press_change(&mut self, key: &'static str, item: &Item) {
         let id = item.entry.id;
         if self.edits.get(&id).is_some_and(|draft| draft.dirty()) {
             return;
         }
-        if key == "status" {
+        if let Some(field) = InlineField::of_key(key) {
+            if self.inline_unsaved()
+                || (field != InlineField::Status && field.unread(&item.entry).is_some())
+            {
+                return;
+            }
             self.picker = None;
-            status(&item.entry).clone_into(&mut self.status);
-            status(&item.entry).clone_into(&mut self.status_start);
-            self.status_editing = true;
-            self.status_select = true;
-        } else {
+            let start = field.read(&item.entry);
+            self.inline = Some(InlineDraft {
+                field,
+                words: start.clone(),
+                start,
+                name: item.entry.name.clone(),
+            });
+            self.inline_select = true;
+        } else if unread_field(&item.entry, key).is_none() {
             self.picker = Some(Picker { key, focus: true });
         }
     }
@@ -994,10 +1026,13 @@ impl Reader {
         Some(PickerView {
             key: picker.key,
             label: match picker.key {
-                "in" => "Find a location",
+                "in" | "connected_locations" | "territory" | "relevant_locations" => {
+                    "Find a location"
+                }
                 "home" => "Find a home base",
                 "part_of" => "Find a group",
-                _ => "Find a stat block",
+                "creature" => "Find a stat block",
+                _ => "Find a note",
             },
             focus: picker.focus,
         })
@@ -1010,41 +1045,30 @@ impl Reader {
         }
     }
 
-    fn picker_groups(item: &Item) -> Vec<Value> {
-        part_of(&item.entry).into_iter().cloned().collect()
+    fn picked_links<'a>(&self, item: &'a Item) -> &'a [Value] {
+        self.picker
+            .as_ref()
+            .filter(|picker| is_link_list(picker.key))
+            .map_or(&[], |picker| link_values(&item.entry, picker.key))
     }
 
-    /// The notes the open picker leaves out: the note itself, and for Part of the groups it is
-    /// already part of (a few).
+    /// Leave out the note itself and the links already in this field.
     pub fn picker_leave_out(&self, item: &Item, index: &ContentIndex) -> Vec<Uuid> {
-        let mut out = vec![item.entry.id];
-        if self
-            .picker
-            .as_ref()
-            .is_some_and(|picker| picker.key == "part_of")
-        {
-            out.extend(
-                Self::picker_groups(item)
+        std::iter::once(item.entry.id)
+            .chain(
+                self.picked_links(item)
                     .iter()
                     .filter_map(|value| index.world_value_target(value))
                     .map(|at| index.items[at].entry.id),
-            );
-        }
-        out
+            )
+            .collect()
     }
 
-    /// Part of's `Remove <group>` names, one for each group, while its picker is open.
+    /// One Remove action per link, in the order the picker shows them.
     pub fn picker_removes(&self, item: &Item) -> Vec<String> {
-        if self
-            .picker
-            .as_ref()
-            .is_none_or(|picker| picker.key != "part_of")
-        {
-            return Vec::new();
-        }
-        Self::picker_groups(item)
+        self.picked_links(item)
             .iter()
-            .map(|group| format!("Remove {}", link_name(group, "group")))
+            .map(|link| format!("Remove {}", link_name(link, "note")))
             .collect()
     }
 
@@ -1058,7 +1082,7 @@ impl Reader {
     ) -> Option<Chosen> {
         let picker = self.picker.as_ref()?;
         let key = picker.key;
-        let groups = Self::picker_groups(item);
+        let links = self.picked_links(item);
         let new = |name: &str, kind: WorldType| {
             let name = name.trim();
             (!name.is_empty()).then(|| {
@@ -1069,17 +1093,17 @@ impl Reader {
             })
         };
         let chosen = match act {
-            PickAct::Match(at) => Some(Chosen::Value(if key == "part_of" {
-                let mut groups = groups;
-                groups.push(index.link_to(at).into());
-                FieldValue::Notes(groups)
+            PickAct::Match(at) => Some(Chosen::Value(if is_link_list(key) {
+                let mut links = links.to_vec();
+                links.push(picked_link(index, at, true));
+                FieldValue::Notes(links)
             } else {
-                FieldValue::Note(stored_link(&index.items[at].entry))
+                FieldValue::Note(picked_link(index, at, false))
             })),
-            PickAct::Remove(at) if at < groups.len() => {
-                let mut groups = groups;
-                groups.remove(at);
-                Some(Chosen::Value(FieldValue::Notes(groups)))
+            PickAct::Remove(at) if at < links.len() => {
+                let mut links = links.to_vec();
+                links.remove(at);
+                Some(Chosen::Value(FieldValue::Notes(links)))
             }
             PickAct::Remove(_) => None,
             PickAct::Clear => Some(Chosen::Value(FieldValue::cleared(key))),
@@ -1119,8 +1143,8 @@ impl Reader {
                         return None;
                     }
                 };
-                let value = if key == "part_of" {
-                    let mut groups = Self::picker_groups(item);
+                let value = if is_link_list(key) {
+                    let mut groups = link_values(&item.entry, key).to_vec();
                     groups.push(value);
                     Value::Sequence(groups)
                 } else {
@@ -1142,57 +1166,67 @@ impl Reader {
         self.error.take()
     }
 
-    /// The open Status field's words, while it is open.
-    pub fn status_field(&self) -> Option<&str> {
-        self.status_editing.then_some(self.status.as_str())
+    pub fn inline_field(&self) -> Option<InlineField> {
+        self.inline.as_ref().map(|draft| draft.field)
     }
 
-    /// The Status field asks for the keyboard with its words selected, once.
-    pub fn take_status_select(&mut self) -> bool {
-        std::mem::take(&mut self.status_select)
+    pub fn inline_words(&self) -> Option<&str> {
+        self.inline.as_ref().map(|draft| draft.words.as_str())
     }
 
-    pub fn set_status_text(&mut self, words: &str) {
-        words.clone_into(&mut self.status);
+    /// The correction belongs to the current words. Discarding or fixing them
+    /// must not leave an old error on this note or a different field.
+    pub fn inline_error(&self) -> Option<String> {
+        let draft = self.inline.as_ref()?;
+        draft.field.value(&draft.words).err()
+    }
+
+    /// Take the keyboard and select the field's words once.
+    pub fn take_inline_select(&mut self) -> bool {
+        std::mem::take(&mut self.inline_select)
+    }
+
+    pub fn set_inline_text(&mut self, words: &str) {
+        if let Some(draft) = &mut self.inline {
+            words.clone_into(&mut draft.words);
+        }
         if let Some(id) = self.showing
-            && self.status_unsaved_now()
+            && self.inline_unsaved()
         {
             self.end_field_reload(id);
         }
     }
 
     /// Compare against the words the DM first saw, even after an index reload.
-    pub fn status_unsaved(&self) -> bool {
-        self.status_unsaved_now()
+    pub fn inline_unsaved(&self) -> bool {
+        self.inline
+            .as_ref()
+            .is_some_and(|draft| draft.words.trim() != draft.start.trim())
     }
 
-    pub fn discard_status(&mut self, campaign: Uuid, id: Uuid, expected: &str) {
+    pub fn discard_inline(&mut self, campaign: Uuid, id: Uuid, field: InlineField, expected: &str) {
         if self.showing == Some(id)
-            && self.status_field() == Some(expected)
-            && self.status_unsaved()
+            && self.inline_field() == Some(field)
+            && self.inline_words() == Some(expected)
+            && self.inline_unsaved()
+            && let Some(draft) = self.inline.take()
         {
-            let draft = StatusDraft {
-                start: self.status_start.clone(),
-                words: self.status.clone(),
-                name: self.showing_name.clone(),
-            };
             self.held
                 .results
-                .record(ReaderResult::StatusDiscarded((campaign, id), draft));
-            self.close_status(id);
+                .record(ReaderResult::InlineDiscarded((campaign, id), draft));
+            self.inline_select = false;
         }
     }
 
-    /// Close a clean field, or discard its words after the DM chose Discard.
-    pub fn close_status(&mut self, id: Uuid) {
-        if self.showing == Some(id) {
-            self.status_editing = false;
-            self.status_select = false;
+    pub fn close_inline(&mut self, id: Uuid) {
+        if self.showing == Some(id) && !self.inline_unsaved() {
+            self.inline = None;
+            self.inline_select = false;
         }
     }
 
-    /// `Save status`, or Enter in its field.
-    pub fn save_status(
+    /// Save the open field only. A conflict transfers the words into the review form.
+    pub fn save_inline(
         &mut self,
         item: &Item,
         index: &ContentIndex,
@@ -1200,16 +1234,18 @@ impl Reader {
     ) -> Option<Nav> {
         if self.showing != Some(item.entry.id)
             || !edit::editable(item, index)
-            || !self.status_unsaved()
+            || !self.inline_unsaved()
             || self.edits.contains_key(&item.entry.id)
         {
             return None;
         }
-        let wanted = self.status.trim().to_owned();
-        let go = self.change(campaign, item, index, "status", wanted.into())?;
-        self.end(recovery(Recovery::Status, campaign.id, item.entry.id));
-        self.status_editing = false;
-        self.status_drafts.remove(&item.entry.id);
+        let draft = self.inline.as_ref()?;
+        // The open field shows the validation error and holds the draft.
+        let value = draft.field.value(&draft.words).ok()?;
+        let go = self.change(campaign, item, index, draft.field.key(), value)?;
+        self.end(recovery(Recovery::Inline, campaign.id, item.entry.id));
+        self.inline = None;
+        self.inline_drafts.remove(&item.entry.id);
         self.settle(go)
     }
 
@@ -1555,8 +1591,8 @@ impl Reader {
                     {
                         return None;
                     }
-                    ReaderResult::StatusDiscarded((_, id), _)
-                        if self.status_editing || self.showing != Some(*id) =>
+                    ReaderResult::InlineDiscarded((_, id), _)
+                        if self.inline.is_some() || self.showing != Some(*id) =>
                     {
                         return None;
                     }
@@ -1635,4 +1671,169 @@ pub fn place_choices(index: &ContentIndex, id: Uuid) -> Vec<usize> {
 /// The session notes' names, as the Sessions page gives them.
 pub fn session_names(index: &ContentIndex) -> &HashMap<String, String> {
     index.session_names()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "temporary campaign files and simulated outside edits"
+    )]
+    use super::*;
+
+    #[test]
+    fn built_in_details_save_through_the_reader_and_undo_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
+        let notes = BUILTINS
+            .iter()
+            .map(|definition| {
+                let id = create_entry(&campaign, definition.label, &definition.kind()).unwrap();
+                (definition, id)
+            })
+            .collect::<Vec<_>>();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        for (definition, id) in notes {
+            let item = &index.items[index.position(id).unwrap()];
+            let path = dir.path().join(&item.entry.path);
+            let before = fs::read_to_string(&path).unwrap();
+            let mut reader = Reader::default();
+            reader.open_item(item);
+            let rows = reader.value_rows(item, &index);
+            for key in definition.extra_fields.iter().copied().chain([
+                "aliases",
+                "tags",
+                "image",
+                "visibility",
+                "relationships",
+            ]) {
+                assert!(
+                    rows.iter().any(|row| row.key == key),
+                    "{} {key}",
+                    definition.label
+                );
+                let Some(field) = InlineField::of_key(key) else {
+                    continue;
+                };
+                let words = match field {
+                    InlineField::Tags => "coast; guild",
+                    InlineField::Aliases => r"The Fox; Red\; Blue",
+                    InlineField::Relationships => "Owes [[Gate]]; Fears [[The King|Rex]]",
+                    InlineField::Visibility => "Partially revealed",
+                    InlineField::Image => "![[Art/Gate.png]]",
+                    InlineField::Population => "500",
+                    _ => "Some words",
+                };
+                reader.press_change(key, item);
+                reader.set_inline_text(words);
+                assert!(
+                    matches!(reader.save_inline(item, &index, &campaign), Some(Nav::Reload(at)) if at == id),
+                    "{key} {:?}",
+                    reader.error()
+                );
+                let saved =
+                    Entry::parse(&item.entry.path, &fs::read_to_string(&path).unwrap()).unwrap();
+                assert_eq!(field.read(&saved), words, "{key}");
+                match field {
+                    InlineField::Tags => {
+                        assert_eq!(properties::tags(&saved.fields), ["coast", "guild"])
+                    }
+                    InlineField::Aliases => assert_eq!(aliases(&saved), ["The Fox", "Red; Blue"]),
+                    InlineField::Relationships => assert_eq!(link_values(&saved, key).len(), 2),
+                    InlineField::Image => assert_eq!(image_target(&saved), Some("Art/Gate.png")),
+                    _ => {}
+                }
+                reader
+                    .last_change()
+                    .unwrap()
+                    .undo(&texts::Texts::new(), &campaign)
+                    .unwrap();
+                assert_eq!(fs::read_to_string(&path).unwrap(), before);
+            }
+        }
+    }
+
+    #[test]
+    fn relationship_picker_edits_only_its_list_and_keeps_later_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
+        let guild = Uuid::new_v4();
+        let ford = create_entry(&campaign, "Ford", &WorldType::ORGANIZATION).unwrap();
+        let port = create_entry(&campaign, "Port", &WorldType::ORGANIZATION).unwrap();
+        let before = format!(
+            "---\nsplat_schema: 2\nsplat_id: {guild}\nsplat_kind: world\nsplat_name: Guild\nsplat_type: organization\nsplat_allies:\n- '[[Ford]]'\nsplat_rivals: ['[[Port]]']\n---\n# Guild\n"
+        );
+        let path = dir.path().join("Guild.md");
+        fs::write(&path, &before).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(guild).unwrap()];
+        let mut reader = Reader::default();
+        reader.open_item(item);
+        reader.press_change("relationships", item);
+        reader.set_inline_text("Owes");
+        assert!(reader.inline_error().is_some());
+        assert!(reader.save_inline(item, &index, &campaign).is_none());
+        assert_eq!(reader.inline_words(), Some("Owes"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        reader.discard_inline(campaign.id, guild, InlineField::Relationships, "Owes");
+        assert!(reader.inline_error().is_none());
+
+        let rows = reader.value_rows(item, &index);
+        for (key, name, target) in [("allies", "Ford", ford), ("rivals", "Port", port)] {
+            let row = rows.iter().find(|row| row.key == key).unwrap();
+            assert_eq!(
+                row.value,
+                ValueShown::Groups(vec![(name.into(), index.position(target))])
+            );
+            reader.press_change(key, item);
+            assert_eq!(reader.picker_leave_out(item, &index), [guild, target]);
+            assert_eq!(reader.picker_removes(item), [format!("Remove {name}")]);
+        }
+        reader.press_change("allies", item);
+        let later = before.replace(
+            "splat_rivals",
+            "- '[[Port|Harbour]]' # Agreed today\nsplat_rivals",
+        );
+        fs::write(&path, &later).unwrap();
+        assert!(matches!(
+            reader.pick_and_change(PickAct::Remove(0), item, &index, &campaign),
+            Some(Nav::Reload(id)) if id == guild
+        ));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            later.replace("- '[[Ford]]'\n", "")
+        );
+        reader
+            .last_change()
+            .unwrap()
+            .undo(&texts::Texts::new(), &campaign)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), later);
+
+        // The root note and a note in a subfolder can have the same file name.
+        let root = Uuid::new_v4();
+        fs::write(dir.path().join("Ford.md"), format!(
+            "---\nsplat_schema: 2\nsplat_id: {root}\nsplat_kind: world\nsplat_name: Ford\nsplat_type: organization\n---\n# Ford\n"
+        )).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(guild).unwrap()];
+        for key in ["leader", "territory"] {
+            let mut reader = Reader::default();
+            reader.open_item(item);
+            reader.press_change(key, item);
+            let at = index.position(root).unwrap();
+            assert!(
+                reader
+                    .pick_and_change(PickAct::Match(at), item, &index, &campaign)
+                    .is_some()
+            );
+            let saved = Entry::parse("Guild.md", &fs::read_to_string(&path).unwrap()).unwrap();
+            let value = world_field(&saved, key).unwrap();
+            assert_eq!(
+                index.world_value_target(value.as_sequence().map_or(value, |links| &links[0])),
+                Some(at),
+                "{key} {value:?}"
+            );
+        }
+    }
 }

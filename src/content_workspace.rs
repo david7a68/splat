@@ -2942,7 +2942,12 @@ pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid,
     } else {
         normalized
     };
-    let source_text = own_references_to(&normalized, entry, new_id);
+    let source_text = if entry.kind == "world" {
+        // A World note can name itself in a flat field or a named relationship.
+        redirect_reference(&normalized, entry, new_id)?
+    } else {
+        own_references_to(&normalized, entry, new_id)
+    };
     let mut text = patch_fields(
         &source_text,
         &[
@@ -3119,6 +3124,50 @@ impl Redirects {
         }
     }
 
+    fn replacement(&self, raw: &str) -> Option<Uuid> {
+        self.readable
+            .first_copy_target(raw)
+            .map(|at| self.replacements[at])
+    }
+
+    fn redirect_single(&self, value: &mut Value) {
+        if let Some(id) = value.as_str().and_then(|raw| self.replacement(raw)) {
+            *value = serde_yaml_ng::to_value(EntryRef::id(id)).expect("entry reference");
+        }
+    }
+
+    fn redirect_world(&self, world: &mut Value) {
+        for field in content::formats::WORLD_REFERENCES {
+            if let Some(value) = world.get_mut(field) {
+                self.redirect_single(value);
+            }
+        }
+        // Lists store strings, not the reference mappings used by single links.
+        for &field in content::formats::WORLD_LISTS {
+            if let Some(values) = world.get_mut(field).and_then(Value::as_sequence_mut) {
+                for value in values {
+                    if let Some(id) = value.as_str().and_then(|raw| self.replacement(raw)) {
+                        *value = id.to_string().into();
+                    }
+                }
+            }
+        }
+        if let Some(values) = world
+            .get_mut("relationships")
+            .and_then(Value::as_sequence_mut)
+        {
+            for value in values {
+                if let Some(words) = value.as_str()
+                    && let Some((_, link)) = crate::world::named_relationship(words)
+                    && let Some(id) = self.replacement(link)
+                {
+                    let replacement = crate::world::redirect_links(link, |_| Some(id));
+                    *value = words.replacen(link, &replacement, 1).into();
+                }
+            }
+        }
+    }
+
     fn apply(&self, text: &str) -> Result<String, String> {
         let entry = Entry::parse("reference.md", text)?;
         let mut changes = Vec::new();
@@ -3128,28 +3177,14 @@ impl Redirects {
             }
             let mut updated = value.clone();
             // Readable references are model leaves, never prose substitutions.
-            let redirect = |value: &mut Value| {
-                if let Some(at) = value
-                    .as_str()
-                    .and_then(|raw| self.readable.first_copy_target(raw))
-                {
-                    let new_id = self.replacements[at];
-                    *value =
-                        serde_yaml_ng::to_value(EntryRef::id(new_id)).expect("entry reference");
-                }
-            };
             if key.as_str() == Some("splat_requires") {
                 if let Some(values) = updated.as_sequence_mut() {
                     for value in values {
-                        redirect(value);
+                        self.redirect_single(value);
                     }
                 }
             } else if key.as_str() == Some("splat_world") {
-                for field in content::formats::WORLD_REFERENCES {
-                    if let Some(value) = updated.get_mut(field) {
-                        redirect(value);
-                    }
-                }
+                self.redirect_world(&mut updated);
             }
             self.replace(&mut updated);
             if updated != *value {
@@ -4365,6 +4400,31 @@ mod tests {
                 )
                 .unwrap(),
             "copy-link-order: preserve the first name match and each explicit path"
+        );
+        // All the World reference shapes follow the copy. An unrelated free-text
+        // property and the custom relationship's label are the DM's words.
+        let text = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Watch\nsplat_type: organization\nsplat_leader: Captain Varra\nsplat_allies: ['[[Harbour/Watch]]', Stranger]\nsplat_relationships: ['Advised by [[Docks/Captain|the captain]]']\nsplat_category: Captain Varra\n---\n",
+            Uuid::new_v4()
+        );
+        let batch = redirects.apply(&text).unwrap();
+        let note = Entry::parse("Watch.md", &batch).unwrap();
+        let world = &note.fields["splat_world"];
+        assert_eq!(world["leader"]["id"], Value::from(new_id.to_string()));
+        assert_eq!(world["allies"][0], Value::from(other_id.to_string()));
+        assert_eq!(world["allies"][1], Value::from("Stranger"));
+        assert_eq!(
+            world["relationships"][0],
+            Value::from(format!("Advised by [[{new_id}|the captain]]"))
+        );
+        assert_eq!(world["category"], Value::from("Captain Varra"));
+        let self_link = text.replace("Docks/Captain", "Watch");
+        let source = Entry::parse("Watch.md", &self_link).unwrap();
+        let (copy_id, copied) = fresh_copy(&self_link, &source, "New Watch").unwrap();
+        assert!(copied.contains(&format!("Advised by [[{copy_id}|the captain]]")));
+        assert!(
+            copied.contains("[[Harbour/Watch]]"),
+            "A different file keeps its link"
         );
     }
 

@@ -182,15 +182,16 @@ fn new_form(
     let kind = id.kind();
     let (name, note_type) = page.new_fields();
     let (name, note_type) = (name.to_owned(), note_type.to_owned());
-    let (title, label) = match kind {
-        "npc" => ("New NPC", "Create NPC"),
-        "location" => ("New location", "Create location"),
-        "storyline" => ("New storyline", "Create storyline"),
-        _ => ("New note", "Create note"),
-    };
     let Some(note_kind) = page.new_type() else {
         return div().into_any_element();
     };
+    let (subject, label) = note_kind
+        .definition()
+        .filter(|_| kind != "note")
+        .map_or(("note", "Create note"), |entry| {
+            (entry.label, entry.command)
+        });
+    let title = format!("New {subject}");
     let destination = if name.trim().is_empty() {
         Err("Type a name first.".to_owned())
     } else {
@@ -252,7 +253,7 @@ fn new_form(
     let mut form = kit::v_flex()
         .w_full()
         .max_w(theme::FORM_WIDTH)
-        .child(kit::heading(kit::Heading::Panel(title), true));
+        .child(kit::heading(kit::Heading::Panel(&title), true));
     if kind == "note" {
         for (at, (key, label)) in root.app.world_page.other_notes().enumerate() {
             let key = key.to_owned();

@@ -6971,7 +6971,16 @@ fn section_tile_states() {
         shell.click("Write here");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("plan"));
         shell.type_text("/");
-        for prefix in ["Link a note", "Generate NPC", "Image from a file…"] {
+        for prefix in [
+            "Link a note",
+            "Create NPC",
+            "Create location",
+            "Create organization",
+            "Create event",
+            "Create storyline",
+            "Generate NPC",
+            "Image from a file…",
+        ] {
             let name = shell.target_starting(prefix);
             shell.expect_unclipped(&name);
         }

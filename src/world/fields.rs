@@ -1,40 +1,85 @@
 //! Small, lossless edits to one key in `splat_world`. Unsupported YAML stays untouched.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use serde_yaml_ng::Value;
+use splat::content::{Entry, formats};
+
+/// Obsidian also reads `tag` and `alias`. Keep the spelling a hand-written note uses.
+fn property(entry: &Entry, key: &str) -> Result<(&'static str, bool), String> {
+    let world = entry
+        .fields
+        .get("splat_world")
+        .ok_or("Missing World properties")?;
+    let flat = match key {
+        "tags" if !entry.fields.contains_key("tags") && entry.fields.contains_key("tag") => "tag",
+        "tags" => "tags",
+        "aliases" if world.get("aliases").is_none() && entry.fields.contains_key("alias") => {
+            "alias"
+        }
+        _ => {
+            formats::WORLD_FIELDS
+                .iter()
+                .find(|(old, _)| *old == key)
+                .ok_or("Unknown World field")?
+                .1
+        }
+    };
+    Ok((flat, matches!(flat, "tag" | "tags" | "alias")))
+}
+
+fn refused(entry: &Entry, key: &str) -> Option<String> {
+    // The status editor also repairs an unread status.
+    if key == "status" {
+        return None;
+    }
+    formats::unread_world(entry, key).map(|flag| super::copy_words(flag.short_message()))
+}
 
 pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
-    let entry = splat::content::Entry::parse("World.md", text)?;
-
-    let flat = splat::content::formats::WORLD_FIELDS
-        .iter()
-        .find(|(old, _)| *old == key)
-        .ok_or("Unknown World field")?
-        .1;
-    // An empty list leaves no property behind.
-    let stored = (!value.as_sequence().is_some_and(Vec::is_empty))
-        .then(|| splat::content::formats::flat_reference(&value));
-    if key == "part_of"
-        && let Some(unread) = unread_groups(&entry, text)
-    {
-        return Err(unread.reason);
+    let entry = Entry::parse("World.md", text)?;
+    if let Some(reason) = refused(&entry, key) {
+        return Err(reason);
     }
-    let output = if key == "part_of"
-        && let Some(groups) = stored.as_ref().and_then(Value::as_sequence)
-        && let Some(patched) = patch_groups(text, groups)?
+    let (flat, top) = property(&entry, key)?;
+    // An empty list removes its property, unless that would reveal an older spelling.
+    let shadows = match flat {
+        "tags" => entry.fields.contains_key("tag"),
+        "aliases" => entry.fields.contains_key("alias"),
+        _ => false,
+    };
+    let stored = (shadows || !value.as_sequence().is_some_and(Vec::is_empty))
+        .then(|| formats::flat_reference(&value));
+    let previous = if top {
+        entry.fields.get(flat)
+    } else {
+        entry.fields["splat_world"].get(key)
+    };
+    let output = if let Some(items) = stored.as_ref().and_then(Value::as_sequence)
+        && let Some(previous) = previous.and_then(Value::as_sequence)
+        && !previous.is_empty()
+        && !items.is_empty()
+        && let Some(patched) = patch_list(text, flat, previous, items)?
     {
         patched
     } else {
         splat::content::patch_fields(text, &[(flat, stored)])?
     };
-    let checked = splat::content::Entry::parse("World.md", &output)?;
+    let checked = Entry::parse("World.md", &output)?;
+    if let Some(reason) = refused(&checked, key) {
+        return Err(reason);
+    }
     let mut expected = (*entry.fields).clone();
-    let world = expected
-        .get_mut("splat_world")
-        .and_then(Value::as_mapping_mut)
-        .ok_or("Missing World properties")?;
-    match checked.fields["splat_world"].get(key) {
-        Some(value) => world.insert(key.into(), value.clone()),
-        None => world.remove(key),
+    let (fields, name, after) = if top {
+        (&mut expected, flat, checked.fields.get(flat))
+    } else {
+        let fields = expected
+            .get_mut("splat_world")
+            .and_then(Value::as_mapping_mut)
+            .ok_or("Missing World properties")?;
+        (fields, key, checked.fields["splat_world"].get(key))
+    };
+    match after {
+        Some(value) => fields.insert(name.into(), value.clone()),
+        None => fields.remove(name),
     };
     if *checked.fields != expected {
         return Err("Edit changed another World value".into());
@@ -53,34 +98,23 @@ pub struct Unread {
     pub whole: String,
 }
 
-/// Use the parser's flag inside the Part of value, including rejected object-list values. A
-/// flag on a list item belongs to the key above its block.
-pub fn unread_groups(entry: &splat::content::Entry, file: &str) -> Option<Unread> {
-    let lines: Vec<&str> = file.lines().collect();
-    entry.flags.iter().find_map(|flag| {
-        let mut at = flag.line.checked_sub(1)?;
-        while lines
-            .get(at)
-            .is_some_and(|line| line.trim().is_empty() || line.starts_with([' ', '\t', '-', '#']))
-        {
-            at = at.checked_sub(1)?;
-        }
-        lines
-            .get(at)
-            .and_then(|line| line.split_once(':'))
-            .filter(|(key, _)| {
-                serde_yaml_ng::from_str::<String>(key).is_ok_and(|key| key == "splat_part_of")
-            })
-            .map(|_| Unread {
-                line: flag.line,
-                reason: super::copy_words(flag.short_message()),
-                whole: super::copy_words(&flag.message),
-            })
+/// Identify the list by its parser flag, even when the bad value is on a later line.
+pub fn unread_groups(entry: &Entry) -> Option<Unread> {
+    formats::unread_world(entry, "part_of").map(|flag| Unread {
+        line: flag.line,
+        reason: super::copy_words(flag.short_message()),
+        whole: super::copy_words(&flag.message),
     })
 }
 
-/// Retain the source spelling of each kept group, including aliases, quotes and comments.
-fn patch_groups(text: &str, groups: &[Value]) -> Result<Option<String>, String> {
+/// Retain the source spelling of each kept value, including aliases, quotes and comments.
+fn patch_list(
+    text: &str,
+    flat: &str,
+    previous: &[Value],
+    items: &[Value],
+) -> Result<Option<String>, String> {
+    const UNSAFE: &str = "This list could not be edited safely. Edit it in Obsidian.";
     let (_, body) = crate::session_notes::split_note(text).ok_or("Missing front matter")?;
     let front_end = text.len() - body.len();
     let mut offset = 0;
@@ -89,7 +123,7 @@ fn patch_groups(text: &str, groups: &[Value]) -> Result<Option<String>, String> 
     for line in text[..front_end].split_inclusive('\n') {
         if start.is_none() {
             if line.split_once(':').is_some_and(|(key, _)| {
-                serde_yaml_ng::from_str::<String>(key).is_ok_and(|key| key == "splat_part_of")
+                serde_yaml_ng::from_str::<String>(key).is_ok_and(|key| key == flat)
             }) {
                 start = Some(offset);
             }
@@ -104,12 +138,12 @@ fn patch_groups(text: &str, groups: &[Value]) -> Result<Option<String>, String> 
     let Some(start) = start else { return Ok(None) };
     let raw = &text[start..stop];
     let map: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(raw).map_err(|e| e.to_string())?;
-    let Some(raw_previous) = map.get("splat_part_of").and_then(Value::as_sequence) else {
+    let Some(raw_previous) = map.get(flat).and_then(Value::as_sequence) else {
         return Ok(None);
     };
-    let entry = splat::content::Entry::parse("World.md", text)?;
-    let previous = super::part_of(&entry);
-    if previous.is_empty() {
+    // A single, unquoted [[Name]] is one scalar written using YAML list syntax.
+    if matches!(raw_previous.as_slice(), [Value::Sequence(inner)] if matches!(inner.as_slice(), [Value::String(_)]))
+    {
         return Ok(None);
     }
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
@@ -126,10 +160,16 @@ fn patch_groups(text: &str, groups: &[Value]) -> Result<Option<String>, String> 
         }
     }
     let mut encoded = Vec::new();
-    let mut expected_groups = Vec::new();
-    let mut used = vec![false; previous.len()];
+    let mut expected_items = Vec::new();
+    let mut positions = std::collections::HashMap::<_, Vec<_>>::new();
+    for (at, value) in previous.iter().enumerate().rev() {
+        positions
+            .entry(value.as_str().ok_or(UNSAFE)?)
+            .or_default()
+            .push(at);
+    }
     let (prefix, originals, suffix, flow) = if raw[value_start..].starts_with('[') {
-        // Group values are strings. Commas and ] inside quotes are part of the string.
+        // List values are strings. Commas and ] inside quotes are part of the string.
         let mut quote = None;
         let mut escaped = false;
         let mut comment = false;
@@ -165,7 +205,7 @@ fn patch_groups(text: &str, groups: &[Value]) -> Result<Option<String>, String> 
             }
             escaped = ch == '\\' && quote == Some('"') && !escaped;
         }
-        let end = end.ok_or("Part of could not be edited safely. Edit it in Obsidian.")?;
+        let end = end.ok_or(UNSAFE)?;
         (&raw[..value_start + 1], pieces, &raw[end..], true)
     } else {
         let mut starts = Vec::new();
@@ -180,33 +220,42 @@ fn patch_groups(text: &str, groups: &[Value]) -> Result<Option<String>, String> 
             at += line.len();
         }
         let Some(first) = starts.first().copied() else {
-            return Err("Part of could not be edited safely. Edit it in Obsidian.".into());
+            return Err(UNSAFE.into());
         };
+        // A standalone comment after the list can describe the next property.
+        // Keep it outside the last item's span, including when that item is removed.
+        let mut data_end = raw.len();
+        for line in raw.split_inclusive('\n').rev() {
+            if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+                break;
+            }
+            data_end -= line.len();
+        }
         let pieces = starts
             .iter()
             .enumerate()
-            .map(|(i, at)| &raw[*at..starts.get(i + 1).copied().unwrap_or(raw.len())])
+            .map(|(i, at)| &raw[*at..starts.get(i + 1).copied().unwrap_or(data_end)])
             .collect();
-        (&raw[..first], pieces, "", false)
+        (&raw[..first], pieces, &raw[data_end..], false)
     };
     if originals.len() != previous.len() {
-        return Err("Part of could not be edited safely. Edit it in Obsidian.".into());
+        return Err(UNSAFE.into());
     }
-    for group in groups {
-        if let Some(at) = previous
-            .iter()
-            .enumerate()
-            .position(|(at, old)| !used[at] && *old == group)
-        {
-            used[at] = true;
-            expected_groups.push(raw_previous[at].clone());
+    for item in items {
+        let words = item.as_str().ok_or(UNSAFE)?;
+        if let Some(at) = positions.get_mut(words).and_then(Vec::pop) {
+            expected_items.push(raw_previous[at].clone());
             encoded.push(originals[at].to_owned());
         } else {
-            expected_groups.push(group.clone());
-            let scalar = serde_yaml_ng::to_string(group).map_err(|e| e.to_string())?;
+            expected_items.push(item.clone());
             encoded.push(if flow {
-                format!(" {}", scalar.trim_end())
+                // A comma or closing bracket in a name must stay inside the scalar.
+                format!(
+                    " {}",
+                    serde_json::to_string(words).map_err(|e| e.to_string())?
+                )
             } else {
+                let scalar = serde_yaml_ng::to_string(item).map_err(|e| e.to_string())?;
                 format!(
                     "{}- {}{newline}",
                     originals[0].split('-').next().unwrap_or(""),
@@ -219,12 +268,21 @@ fn patch_groups(text: &str, groups: &[Value]) -> Result<Option<String>, String> 
         "{prefix}{}{suffix}",
         encoded.join(if flow { "," } else { "" })
     );
+    // A comment between items cannot safely be assigned to either one.
+    let comment = |line: &&str| line.trim_start().starts_with('#');
+    if !raw
+        .lines()
+        .filter(comment)
+        .eq(replacement.lines().filter(comment))
+    {
+        return Err(UNSAFE.into());
+    }
     let mut expected = map;
-    expected.insert("splat_part_of".into(), Value::Sequence(expected_groups));
+    expected.insert(flat.into(), Value::Sequence(expected_items));
     let checked: serde_yaml_ng::Mapping =
         serde_yaml_ng::from_str(&replacement).map_err(|e| e.to_string())?;
     if checked != expected {
-        return Err("Part of could not be edited safely. Edit it in Obsidian.".into());
+        return Err(UNSAFE.into());
     }
     Ok(Some(format!(
         "{}{replacement}{}",

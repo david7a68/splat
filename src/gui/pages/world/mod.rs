@@ -192,7 +192,7 @@ pub(crate) fn render(
                 crate::Page::World,
                 icons::WORLD,
                 "No world notes yet",
-                Some("Make a note for a person or a place."),
+                Some("Choose a type or start with a plain note."),
                 new_menu("world-empty-new", false, true, cx),
             ))
             .into_any_element();
@@ -398,19 +398,16 @@ fn new_menu(
             .name("New ▾")
             .blocked(loading.then_some("Wait for the notes to load before creating a note.")),
     );
-    for (word, kind) in [
-        ("Note…", "note"),
-        ("NPC…", "npc"),
-        ("Location…", "location"),
-        ("Storyline…", "storyline"),
-        ("Generate NPC", "generate"),
-    ] {
-        menu = menu.item(
-            kit::MenuItem::new(word).on_click(kit::clicked(cx, move |root| {
-                let index = root.app.lookup.index();
-                root.app.world_page.press_new(kind, index.as_deref());
-            })),
-        );
+    let choice = |item: kit::MenuItem, kind| {
+        item.on_click(kit::clicked(cx, move |root| {
+            let index = root.app.lookup.index();
+            root.app.world_page.press_new(kind, index.as_deref());
+        }))
+    };
+    menu = menu.item(choice(kit::MenuItem::new("Note…"), "note"));
+    for entry in crate::world::BUILTINS {
+        let name = crate::world::type_label(&entry.kind());
+        menu = menu.item(choice(kit::MenuItem::new(format!("{name}…")), entry.key));
     }
-    menu
+    menu.item(choice(kit::MenuItem::new("Generate NPC"), "generate"))
 }

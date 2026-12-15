@@ -1,7 +1,7 @@
 //! Pending reader work is independent in World and Lookup. Both use the same store
 //! for body text, which World checkpoints once. Restoring a form never invokes its act.
 use super::{
-    Adding, GoneLog, JoinOwner, LogSource, Reader, StatusDraft, edit::EditDraft, next_order,
+    Adding, GoneLog, InlineDraft, JoinOwner, LogSource, Reader, edit::EditDraft, next_order,
 };
 use crate::{lookup::ContentIndex, persistence::Campaign};
 use splat_content::recovery::Drafts;
@@ -11,7 +11,7 @@ use uuid::Uuid;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ReaderDraft<Form = EditDraft> {
     forms: BTreeMap<Uuid, Form>,
-    statuses: BTreeMap<Uuid, StatusDraft>,
+    statuses: BTreeMap<Uuid, InlineDraft>,
     logs: BTreeMap<Uuid, SavedLog>,
     gone: Vec<(super::GoneField, String, String)>,
     types: BTreeMap<Uuid, String>,
@@ -52,55 +52,43 @@ impl LogCheck {
 }
 
 impl Reader {
-    fn current_status(&self) -> Option<(Uuid, StatusDraft)> {
-        self.showing
-            .filter(|_| self.status_unsaved_now())
-            .map(|id| {
-                (
-                    id,
-                    StatusDraft {
-                        start: self.status_start.clone(),
-                        words: self.status.clone(),
-                        name: self.showing_name.clone(),
-                    },
-                )
-            })
+    fn current_inline(&self) -> Option<(Uuid, InlineDraft)> {
+        self.inline_unsaved().then_some(())?;
+        Some((self.showing?, self.inline.clone()?))
     }
 
-    pub(super) fn keep_status(&mut self) {
-        if let Some((id, draft)) = self.current_status() {
-            self.status_drafts.insert(id, draft);
+    pub(super) fn keep_inline(&mut self) {
+        if let Some((id, draft)) = self.current_inline() {
+            self.inline_drafts.insert(id, draft);
         }
     }
 
-    pub(super) fn resume_status(&mut self, id: Uuid) {
-        if let Some(draft) = self.status_drafts.remove(&id)
-            && draft.words.trim() != self.status_start
-        {
-            self.status_start = draft.start;
-            self.status = draft.words;
-            self.status_editing = true;
-        } else {
-            self.status.clone_from(&self.status_start);
-            self.status_editing = false;
-        }
+    pub(super) fn resume_inline(&mut self, id: Uuid, entry: Option<&splat::content::Entry>) {
+        self.inline = self.inline_drafts.remove(&id).filter(|draft| {
+            entry.is_none_or(|entry| draft.words.trim() != draft.field.read(entry).trim())
+        });
     }
 
-    /// A saved status whose field vanished must not keep the campaign locked.
+    /// An inline draft whose field vanished must not keep the campaign locked.
     fn missing_statuses(&mut self, campaign: Uuid, index: &ContentIndex) {
         if let Some(id) = self.showing
-            && self.status_unsaved_now()
+            && self.inline_unsaved()
             && index.position(id).is_none()
         {
-            self.keep_status();
-            self.status_editing = false;
+            self.keep_inline();
+            self.inline = None;
         }
-        self.status_drafts.retain(|id, status| {
+        self.inline_drafts.retain(|id, status| {
             if index.position(*id).is_some() {
                 return true;
             }
             self.held.gone_log_lines.push(super::GoneLog {
-                field: super::GoneField::Status,
+                field: match status.field {
+                    super::InlineField::Status => super::GoneField::Status,
+                    super::InlineField::When => super::GoneField::When,
+                    super::InlineField::Until => super::GoneField::Until,
+                    field => super::GoneField::Detail(field),
+                },
                 id: super::next_order(),
                 campaign,
                 name: std::mem::take(&mut status.name),
@@ -131,11 +119,12 @@ impl Reader {
                     self.edits.insert(id, edit);
                 }
             }
-            self.status_drafts.extend(saved.statuses);
+            self.inline_drafts.extend(saved.statuses);
             if let Some(id) = self.showing
-                && !self.status_unsaved_now()
+                && !self.inline_unsaved()
             {
-                self.resume_status(id);
+                let entry = index.and_then(|index| Some(&index.items[index.position(id)?].entry));
+                self.resume_inline(id, entry);
             }
             for (
                 id,
@@ -227,10 +216,10 @@ impl Reader {
                 .map(|(&id, form)| (id, form))
                 .collect(),
             statuses: self
-                .status_drafts
+                .inline_drafts
                 .iter()
                 .map(|(&id, draft)| (id, draft.clone()))
-                .chain(self.current_status())
+                .chain(self.current_inline())
                 .collect(),
             logs,
             gone: self

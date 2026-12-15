@@ -7,13 +7,13 @@ use crate::gui::{icons, kit, theme};
 use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
-use crate::world::Nav;
 use crate::world::model::{BodyFacts, JoinAct, PickAct, TitleAct, ValueShown, missing_text};
 use crate::world::page::{Connection, ConnectionPages};
 use crate::world::texts::Place;
+use crate::world::{InlineField, Nav, is_link_list};
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, StyledImage,
+    Window, div, prelude::*, px,
 };
 use splat_content::matching::choices::{ChoiceList, Found};
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
@@ -171,20 +171,20 @@ impl Host {
         }
     }
 
-    /// A Status field can be open on both surfaces. Only the field that has
+    /// An inline field can be open on both surfaces. Only the field that has
     /// the keyboard claims Ctrl+S, including when a button in it has focus.
-    fn status_context(self) -> &'static str {
+    fn inline_context(self) -> &'static str {
         match self {
             Host::World => "WorldStatus",
             Host::Lookup => "LookupStatus",
         }
     }
 
-    fn status_focused(self, window: &Window) -> bool {
+    fn inline_focused(self, window: &Window) -> bool {
         window
             .context_stack()
             .iter()
-            .any(|context| context.contains(self.status_context()))
+            .any(|context| context.contains(self.inline_context()))
     }
 
     /// The host's scroll and its heading jump.
@@ -315,7 +315,7 @@ impl Jump {
 
 /// Ctrl+S is local to the visible reader. A clean or blocked field still takes the key.
 fn field_save_key(root: &mut SplatRoot, host: Host, window: &Window, cx: &gpui::App) -> bool {
-    let status = host.status_focused(window);
+    let status = host.inline_focused(window);
     let review = host.jump(root).focused(&[Field::Review], window, cx);
     if !status && !review {
         return false;
@@ -338,7 +338,7 @@ fn field_save_key(root: &mut SplatRoot, host: Host, window: &Window, cx: &gpui::
     };
     let reader = host.reader(root);
     let nav = if status {
-        reader.save_status(item, &index, &campaign)
+        reader.save_inline(item, &index, &campaign)
     } else if reader.draft_can_save(item.entry.id, &campaign) {
         reader.save_draft(item, &index, &campaign)
     } else {
@@ -473,7 +473,7 @@ pub(crate) fn render_reader(
     let landing = jump.asked.landing().clone();
     let find = jump.find.clone();
     let log_focused = jump.focused(&[Field::Log], window, cx);
-    let status_focused = host.status_focused(window);
+    let inline_focused = host.inline_focused(window);
     let text_focused = jump.focused(&[Field::Text], window, cx);
     let mut column = kit::v_flex().w_full().pb(theme::L);
     // A link to several notes waits for the DM's choice, above the text.
@@ -491,7 +491,7 @@ pub(crate) fn render_reader(
     // field that this frame does not draw holds nothing, wherever the focus was left.
     // A world entry the DM can edit: its text is written where it is read.
     let writable = crate::world::edit::editable_text(item, index);
-    let status_active = host.reader(root).status_field().is_some() && status_focused;
+    let status_active = host.reader(root).inline_words().is_some() && inline_focused;
     host.reader(root).set_fields_focused(
         (log.is_some() && log_focused) || status_active || (writable && text_focused),
     );
@@ -518,7 +518,7 @@ pub(crate) fn render_reader(
         column = column.child(faults(&facts, host, item, campaign, cx));
         if facts.values {
             empty_value_block = host.reader(root).value_rows(item, index).is_empty()
-                && host.reader(root).status_field().is_none()
+                && host.reader(root).inline_words().is_none()
                 && !crate::world::fights(&item.entry);
             if !empty_value_block {
                 column = column.child(values(root, host, item, index, campaign, window, cx));
@@ -758,6 +758,18 @@ fn text_editor(
     if host.reader(root).take_text_focus(id) {
         handle.follow(&view.snapshot, window, cx);
         handle.focus(window, cx);
+        if view.words.starts_with("## ") {
+            // Start the summary above the first section. Opening alone writes nothing.
+            handle.open_line(
+                splat_content_ui::note_editor::FreshLine {
+                    at: 0,
+                    before: "",
+                    then: "\n\n",
+                },
+                window,
+                cx,
+            );
+        }
     }
     if handle.focused(window, cx) {
         texts.writing(campaign_id, id);
@@ -1312,8 +1324,8 @@ fn with_hint(
         .child(message)
 }
 
-/// The value rows (Stat block, Place, Part of, Status) with their Change, the open picker, the
-/// place chooser, the Status field, the run's status and the join form.
+/// Keep the common actions within one press, and offer the note type's other
+/// suggestions in Add field. Set fields always have their own Change action.
 fn values(
     root: &mut SplatRoot,
     host: Host,
@@ -1335,7 +1347,7 @@ fn values(
         .into_iter()
         .map(|row| {
             let unset = row.value == ValueShown::NotSet;
-            let (width, value) = display_value(host, id, row.key, row.value, index, window, cx);
+            let (width, value) = display_value(host, item, row.key, row.value, index, window, cx);
             column_width = column_width.max(width);
             (row.key, row.label, row.blocked, unset, value)
         })
@@ -1343,6 +1355,7 @@ fn values(
     let column_width = column_width.min(VALUE_COLUMN) + px(1.0);
     let mut column = kit::v_flex().pt(theme::S).max_w(theme::READER_MEASURE);
     let mut add = Vec::new();
+    let mut fields = Vec::new();
     let mut add_picker = false;
     let writable = crate::world::edit::editable(item, index);
     for (key, label, blocked, unset, value) in rows {
@@ -1354,15 +1367,28 @@ fn values(
         };
         let story_status = key == "status" && crate::world::stories::is_story(item);
         if writable && unset {
+            add_picker |= picker_key == Some(key);
+            if !matches!(
+                key,
+                "creature" | "in" | "home" | "part_of" | "status" | "when" | "until"
+            ) {
+                fields.push(
+                    kit::MenuItem::new(label)
+                        .blocked(blocked)
+                        .on_click(change(cx)),
+                );
+                continue;
+            }
             let action = if key == "part_of" { "Group" } else { label };
             add.push(
                 kit::Button::quiet(change_id(host, key), action)
                     .name(format!("Change {label}"))
+                    .blocked(blocked)
                     .icon(icons::ADD)
                     .density(theme::Density::Read)
-                    .on_click(change(cx)),
+                    .on_click(change(cx))
+                    .into_any_element(),
             );
-            add_picker |= picker_key == Some(key);
             continue;
         }
         if writable && story_status && blocked.is_none() {
@@ -1381,8 +1407,13 @@ fn values(
                                 return None;
                             }
                             page.press_change("status", item);
-                            page.set_status_text(&stage.to_lowercase());
-                            page.save_status(item, index, campaign)
+                            if page.inline_field() != Some(InlineField::Status)
+                                || page.inline_unsaved()
+                            {
+                                return None;
+                            }
+                            page.set_inline_text(&stage.to_lowercase());
+                            page.save_inline(item, index, campaign)
                         })),
                 );
             }
@@ -1418,8 +1449,20 @@ fn values(
             column = column.child(picker(root, host, item, index, window, cx));
         }
     }
-    let focused = host.status_focused(window);
-    column = column.child(status_field(root, host, item, focused, cx));
+    let focused = host.inline_focused(window);
+    column = column.child(inline_field(root, host, item, focused, window, cx));
+    if !fields.is_empty() {
+        let mut menu = kit::MenuButton::new(
+            host.id("world-fields"),
+            kit::Button::quiet(host.id("world-add-field"), "Add field")
+                .icon(icons::DOWN)
+                .density(theme::Density::Read),
+        );
+        for field in fields {
+            menu = menu.item(field);
+        }
+        add.push(menu.into_any_element());
+    }
     if !add.is_empty() {
         column = column.child(kit::wrapping_row().gap_x(theme::XS).children(add));
     }
@@ -1452,7 +1495,7 @@ fn values(
 /// Build each value once. Its width travels with the words and type that produced it.
 fn display_value(
     host: Host,
-    id: Uuid,
+    item: &Item,
     key: &'static str,
     value: ValueShown,
     index: &ContentIndex,
@@ -1461,6 +1504,7 @@ fn display_value(
 ) -> (gpui::Pixels, AnyElement) {
     use theme::Type::{Body, Small};
     let c = theme::colors();
+    let id = item.entry.id;
     let words = |ty, color, text: String| {
         (
             kit::measure::width(window, ty, &text),
@@ -1497,13 +1541,42 @@ fn display_value(
         ValueShown::Missing(name) => missing(&name, window),
         ValueShown::NotSet => words(Small, c.muted, "not set".into()),
         ValueShown::NotRead => words(Small, c.result.warning, "not read".into()),
+        ValueShown::Words(text) if key == "image" => {
+            let target = crate::world::image_target(&item.entry).unwrap_or(&text);
+            match index.image(target) {
+                crate::world::ImageFound::Found(path) => {
+                    let size = theme::XXL * 3.0;
+                    let width = kit::measure::width(window, Small, target).max(size);
+                    let preview = gpui::img(path.to_owned())
+                        .size(size)
+                        .max_w_full()
+                        .object_fit(gpui::ObjectFit::Contain)
+                        .with_fallback(|| {
+                            kit::secondary_text("Cannot read image.").into_any_element()
+                        });
+                    (
+                        width,
+                        kit::v_flex()
+                            .gap(theme::XS)
+                            .child(preview)
+                            .child(kit::secondary_text(target.to_owned()))
+                            .into_any_element(),
+                    )
+                }
+                found => words(
+                    Small,
+                    c.result.warning,
+                    crate::world::image_words(&found, target, str::to_owned),
+                ),
+            }
+        }
         ValueShown::Words(text) => words(Body, c.text, text),
         ValueShown::Groups(groups) => {
             let mut width = px(0.);
             let mut row = kit::wrapping_row().gap_x(theme::S);
             for (n, (name, target)) in groups.into_iter().enumerate() {
                 let (size, value) = match target {
-                    Some(at) => object(("world-group", n), name, at),
+                    Some(at) => object((key, n), name, at),
                     None => missing(&name, window),
                 };
                 width = width.max(size);
@@ -1650,7 +1723,7 @@ fn picker(
     if view.focus {
         reader.picker_focused();
         kit::picker::open(picker_id.clone(), window, cx);
-    } else if key != "part_of" && !kit::menu::is_open(&picker_id, window, cx) {
+    } else if !is_link_list(key) && !kit::menu::is_open(&picker_id, window, cx) {
         // Its search closed with no choice (Escape, a press outside): so does the picker, and
         // its trigger with it. The picker gives the keyboard back to the Change button or empty row
         // that opened it.
@@ -1670,7 +1743,8 @@ fn picker(
         "in" => ("Place", "Choose a place"),
         "home" => ("Home base", "Choose a home base"),
         "part_of" => ("Add to a group", "Add to a group"),
-        _ => ("Stat block", "Choose a stat block"),
+        "creature" => ("Stat block", "Choose a stat block"),
+        _ => (crate::world::field_label(key, item), view.label),
     };
     let mut part = kit::Picker::new(
         picker_id,
@@ -1687,7 +1761,7 @@ fn picker(
     // The value now: the note's place or stat block. Part of has several: its first group
     // stands for them, so `Clear value` is not marked while it has one (the groups are left
     // out of the rows, so no row is marked either).
-    let now = if key == "part_of" {
+    let now = if is_link_list(key) {
         leave_out.get(1).and_then(|group| index.position(*group))
     } else {
         host.reader(root)
@@ -1700,7 +1774,7 @@ fn picker(
             })
     };
     if let Some(at) = now {
-        let words = if key == "part_of" {
+        let words = if is_link_list(key) {
             placeholder.to_owned()
         } else {
             index.items[at].entry.name.clone()
@@ -1747,7 +1821,7 @@ fn picker(
         .py(theme::S)
         .max_w(theme::FORM_WIDTH)
         .child(part);
-    if key == "part_of" {
+    if is_link_list(key) {
         for (at, name) in removes.into_iter().enumerate() {
             column = column.child(kit::button::line([kit::Button::quiet(
                 host.id(("world-pick-remove", at)),
@@ -1785,9 +1859,11 @@ impl ValueChoices {
     fn list<'a>(&self, index: &'a ContentIndex) -> &'a ChoiceList<Uuid> {
         let choices = index.world_lists();
         match self.key {
-            "in" | "home" => &choices.places,
-            "part_of" => &choices.notes,
-            _ => &choices.creatures,
+            "in" | "home" | "connected_locations" | "territory" | "relevant_locations" => {
+                &choices.places
+            }
+            "creature" => &choices.creatures,
+            _ => &choices.notes,
         }
     }
 }
@@ -1874,32 +1950,89 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
     }
 }
 
-/// Enter, the focused shortcut and the button commit this Status only. Escape leaves
+/// Enter, the focused shortcut and the button commit this field only. Escape leaves
 /// unfinished words where the DM can return to them.
-fn status_field(
+fn inline_field(
     root: &mut SplatRoot,
     host: Host,
     item: &Item,
     focused: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let reader = host.reader(root);
-    let Some(words) = reader.status_field().map(str::to_owned) else {
+    let (Some(key), Some(words)) = (
+        reader.inline_field(),
+        reader.inline_words().map(str::to_owned),
+    ) else {
         return div().into_any_element();
     };
-    let select = reader.take_status_select();
-    let unsaved = reader.status_unsaved();
+    let label = key.label(item);
+    let (input_id, example) = (key.input_id(), key.hint());
+    let select = reader.take_inline_select();
+    let unsaved = reader.inline_unsaved();
     let id = item.entry.id;
+    // A choice commits just this value. Keep a rejected save in the normal
+    // draft editor below, with its retry and discard actions.
+    if key == InlineField::Visibility && !unsaved {
+        let menu_id = host.id("world-visibility-menu");
+        if select {
+            kit::menu::open_popup(menu_id.clone(), window, cx);
+        } else if !kit::menu::is_open(&menu_id, window, cx) {
+            reader.close_inline(id);
+            window.refresh();
+            return div().into_any_element();
+        }
+        let mut menu = kit::MenuButton::new(
+            menu_id,
+            kit::Button::quiet(host.id(input_id), label).icon(icons::DOWN),
+        );
+        for choice in crate::world::VISIBILITY.iter().copied().chain([""]) {
+            let title = if choice.is_empty() {
+                "Clear value"
+            } else {
+                choice
+            };
+            menu = menu.item(
+                kit::MenuItem::new(title)
+                    .checked(words.eq_ignore_ascii_case(choice))
+                    .on_click(on_item(
+                        cx,
+                        host,
+                        id,
+                        move |reader, item, index, campaign| {
+                            if reader.inline_field() != Some(key) || reader.inline_unsaved() {
+                                return None;
+                            }
+                            reader.set_inline_text(choice);
+                            if reader.inline_unsaved() {
+                                reader.save_inline(item, index, campaign)
+                            } else {
+                                reader.close_inline(id);
+                                None
+                            }
+                        },
+                    )),
+            );
+        }
+        return menu.into_any_element();
+    }
     let save = move |cx: &mut Context<SplatRoot>| {
-        on_item::<gpui::ClickEvent>(cx, host, id, |reader, item, index, campaign| {
-            reader.save_status(item, index, campaign)
+        on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, index, campaign| {
+            if reader.inline_field() != Some(key) {
+                return None;
+            }
+            reader.save_inline(item, index, campaign)
         })
     };
-    let enter = on_item::<gpui::ClickEvent>(cx, host, id, |reader, item, index, campaign| {
-        if reader.status_unsaved() {
-            reader.save_status(item, index, campaign)
+    let enter = on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, index, campaign| {
+        if reader.inline_field() != Some(key) {
+            return None;
+        }
+        if reader.inline_unsaved() {
+            reader.save_inline(item, index, campaign)
         } else {
-            reader.close_status(item.entry.id);
+            reader.close_inline(item.entry.id);
             None
         }
     });
@@ -1907,55 +2040,55 @@ fn status_field(
         let expected = words.clone();
         kit::Button::quiet(host.id("world-status-discard"), "Discard")
             .reserve_label("Discard")
-            .name("Discard status")
+            .name(format!("Discard {}", key.key()))
             .on_click(on_item(cx, host, id, move |reader, _, _, campaign| {
-                reader.discard_status(campaign.id, id, &expected);
+                reader.discard_inline(campaign.id, id, key, &expected);
                 None
             }))
     } else {
         kit::Button::quiet(host.id("world-status-cancel"), "Cancel")
             .reserve_label("Discard")
-            .name("Cancel status")
+            .name(format!("Cancel {}", key.key()))
             .on_click(kit::clicked(cx, move |root| {
-                host.reader(root).close_status(id)
+                host.reader(root).close_inline(id)
             }))
     };
-    let label = crate::world::status_label(item);
-    let field = kit::TextField::new(host.id(("world-status", id.as_u128() as u64)), words)
+    let field = kit::TextField::new(host.id((input_id, id.as_u128() as u64)), words)
         .name(label)
-        .placeholder(crate::world::edit::STATUS_HINT)
+        .placeholder(example)
         .focus_selected(select)
         .on_change(on_words(cx, move |root, words| {
             let reader = host.reader(root);
-            if reader.showing() == Some(id) {
-                reader.set_status_text(words);
+            if reader.showing() == Some(id) && reader.inline_field() == Some(key) {
+                reader.set_inline_text(words);
             }
         }))
         .on_enter(move |window, cx| enter(&gpui::ClickEvent::default(), window, cx))
         .on_escape(on_key(cx, move |root, _, _, window, cx| {
             let reader = host.reader(root);
-            if !reader.status_unsaved() {
-                reader.close_status(id);
+            if !reader.inline_unsaved() {
+                reader.close_inline(id);
             }
             window.focus(&root.focus, cx);
         }));
+    let error = reader.inline_error();
     let save = kit::Button::primary_when(
         host == Host::World && focused && unsaved,
         host.id("world-save-status"),
-        if label == "Status" {
-            "Save status"
-        } else {
-            "Save party status"
-        },
+        format!("Save {}", label.to_lowercase()),
     )
     .key_when("Ctrl+S", focused)
-    .blocked((!unsaved).then_some("No changes to save."))
+    .blocked(
+        error
+            .clone()
+            .or_else(|| (!unsaved).then(|| "No changes to save.".to_owned())),
+    )
     .on_click(save(cx));
     kit::wrapping_row()
         .max_w(theme::READER_MEASURE)
         .gap_y(theme::XS)
         .pl(theme::XS)
-        .key_context(host.status_context())
+        .key_context(host.inline_context())
         .child(value_label(label))
         .child(
             div()
@@ -1965,6 +2098,13 @@ fn status_field(
                 .child(field),
         )
         .child(kit::button::form_actions(cancel, save).pl(theme::L))
+        .when_some(error, |row, error| {
+            row.child(
+                div()
+                    .w_full()
+                    .child(kit::Message::new(kit::Tone::Error, error).small()),
+            )
+        })
         .into_any_element()
 }
 
@@ -2122,22 +2262,10 @@ fn duplicate_values(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let id = item.entry.id;
     let mut column = kit::v_flex();
-    for (label, name, target) in crate::world::Reader::duplicate_rows(item, index) {
-        let value = match target {
-            Some(at) => kit::Link::object(
-                host.id(("world-dup-value", at)),
-                name,
-                index.destination_of(index.items[at].entry.id),
-            )
-            .wrap()
-            .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
-            .into_any_element(),
-            None if label == "Status" => kit::body_text(name).into_any_element(),
-            None => missing(&name, window).1,
-        };
-        column = column.child(value_row(label, value, VALUE_COLUMN, None));
+    for row in crate::world::Reader::duplicate_rows(item, index) {
+        let (_, value) = display_value(host, item, row.key, row.value, index, window, cx);
+        column = column.child(value_row(row.label, value, VALUE_COLUMN, None));
     }
     column.into_any_element()
 }
@@ -2443,6 +2571,7 @@ impl Connections {
         for section in Connection::ALL {
             let length = match section {
                 Connection::Linked => all.linked.len(),
+                Connection::Relationships => all.relationships.len(),
                 Connection::Here => all.here.len(),
                 Connection::Residents => all.residents.len(),
                 Connection::Members => all.members.iter().map(|(_, pages)| pages.len()).sum(),
@@ -2481,6 +2610,9 @@ impl Connections {
         let all = &self.all;
         let mut visible = crate::world::related::RelatedFacts {
             linked: all.linked[slice(Connection::Linked, 0, all.linked.len())].to_vec(),
+            relationships: all.relationships
+                [slice(Connection::Relationships, 0, all.relationships.len())]
+            .to_vec(),
             here: all.here[slice(Connection::Here, 0, all.here.len())].to_vec(),
             residents: all.residents[slice(Connection::Residents, 0, all.residents.len())].to_vec(),
             history: all.history[slice(Connection::History, 0, all.history.len())].to_vec(),
@@ -2713,6 +2845,12 @@ fn related(
     };
     for (section, heading, group, pages) in [
         (
+            Connection::Relationships,
+            "Relationships",
+            "world-relationship",
+            facts.relationships,
+        ),
+        (
             Connection::Linked,
             "Linked notes",
             "world-linked",
@@ -2879,7 +3017,7 @@ fn related(
     column.into_any_element()
 }
 
-/// `Give this note a type`: Make NPC, Make location, or a type of the DM's own.
+/// `Give this note a type`: the built-in types or one of the DM's own.
 fn make_type(
     root: &mut SplatRoot,
     host: Host,
@@ -2889,13 +3027,17 @@ fn make_type(
     let id = item.entry.id;
     let other = crate::world::WorldType::from_words(host.reader(root).other_type());
     let make = move |cx: &mut Context<SplatRoot>,
-                     key: &'static str,
+                     key: &str,
                      label: String,
                      kind: crate::world::WorldType| {
+        let key: SharedString = format!("world-make-{key}").into();
         kit::MenuButton::new(
-            host.id(key),
-            kit::Button::quiet(host.id((key, id.as_u128() as u64)), format!("{label}…"))
-                .density(theme::Density::Read),
+            host.id(gpui::ElementId::Name(key.clone())),
+            kit::Button::quiet(
+                host.id(gpui::ElementId::NamedInteger(key, id.as_u128() as u64)),
+                format!("{label}…"),
+            )
+            .density(theme::Density::Read),
         )
         .heading(format!(
             "Give this note a permanent ID and the type “{}”?",
@@ -2919,26 +3061,11 @@ fn make_type(
     )
     .child(kit::help(crate::world::TYPE_HELP))
     .child(
-        kit::wrapping_row()
-            .gap(theme::S)
-            .child(make(
-                cx,
-                "world-make-npc",
-                "Make NPC".into(),
-                crate::world::WorldType::NPC,
-            ))
-            .child(make(
-                cx,
-                "world-make-location",
-                "Make location".into(),
-                crate::world::WorldType::LOCATION,
-            ))
-            .child(make(
-                cx,
-                "world-make-storyline",
-                "Make storyline".into(),
-                crate::world::WorldType::STORYLINE,
-            )),
+        kit::wrapping_row().gap(theme::S).children(
+            crate::world::BUILTINS
+                .iter()
+                .map(|entry| make(cx, entry.key, format!("Make {}", entry.label), entry.kind())),
+        ),
     )
     .child(
         div().max_w(theme::FORM_WIDTH).child(kit::field(
@@ -2961,12 +3088,7 @@ fn make_type(
         )),
     );
     if !other.as_str().is_empty() {
-        section = section.child(make(
-            cx,
-            "world-make-other",
-            format!("Make {}", other.as_str()),
-            other,
-        ));
+        section = section.child(make(cx, "other", format!("Make {}", other.as_str()), other));
     }
     section = section.child(
         kit::QuietSection::new(

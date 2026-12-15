@@ -239,11 +239,21 @@ _Avoid_: Mention, backlink.
 **Summary**:
 The first paragraph of a world entry, which says what the subject is.
 
+**Relationship**:
+A named link between World entries. The source entry holds the fact. Both entries show it.
+
+**Visibility**:
+The DM's record of what the party knows about an entry. File access stays the same.
+
+**Organization**:
+A built-in World type for a group such as a faction, guild or company. It can have a home base.
+
 **Group**:
 A world entry that other entries are part of, such as a faction, a team or a Power. Its **members** name it in their own notes.
 
 **Event**:
-A world entry with a date, counted back from Day 1 of the campaign clock. Its type can be any word.
+A World entry about something that happened. The built-in Event type offers When and Until.
+A date on any type puts the entry in History. Dates count back from Day 1 of the campaign clock.
 _Avoid_: Timeline event, which is a thing that happened in play.
 
 **Log**:

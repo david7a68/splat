@@ -73,7 +73,27 @@ ritual and concentration rows preserve both true and false values.
   task bullets `-`, `*` and `+`, tab indents, and commas within links.
 - A rule choice uses the visible name or link. The next save updates its
   stored ID. An unknown choice gets a line warning.
-- World type names are case-insensitive. Unique stat block names and
+- World type names are case-insensitive. The built-in values of `splat_type`
+  are `npc`, `location`, `organization`, `event` and `storyline`. Custom names still work.
+  An Event starts with blank `splat_when` and `splat_until` properties unless
+  its template supplies dates. A value such as `12 years ago` counts back from Day 1.
+- Use the regular Obsidian `aliases` and `tags` properties. The summary is the
+  first paragraph. Use `splat_image` for a campaign image path or wiki link.
+  Use `splat_visibility` for `DM only`, `Known to party` or `Partially revealed`.
+- Other text fields use `splat_occupation`, `splat_species`, `splat_pronouns`,
+  `splat_disposition`, `splat_role`, `splat_category`, `splat_population`,
+  `splat_government`, `splat_environment`, `splat_outcome`, `splat_priority`
+  and `splat_reward`. Quote numbers such as `'500'` to keep them as text.
+- Use a single link for `splat_controlled_by`, `splat_leader`,
+  `splat_related_storyline`, `splat_quest_giver` or `splat_parent_storyline`.
+  An organization's headquarters uses `splat_home`.
+- Use lists of links for `splat_connected_locations`, `splat_allies`,
+  `splat_rivals`, `splat_territory`, `splat_participants`, `splat_caused_by`,
+  `splat_involved_parties` and `splat_relevant_locations`. Use a list of named
+  links for `splat_relationships`. Quote links in YAML. For example, a guild can have
+  `splat_leader: '[[Mara]]'` and `splat_relationships: ['Funds [[City Watch]]']`.
+  The other pages show these relationships automatically.
+- Unique stat block names and
   vault requirement links appear in Properties. Character payloads and
   package routes go in folded Splat data callouts.
 

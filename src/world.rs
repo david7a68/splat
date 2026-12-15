@@ -8,6 +8,9 @@ pub mod attach;
 pub mod checks;
 #[path = "world/creation.rs"]
 pub mod creation;
+#[path = "world/details.rs"]
+mod details;
+pub use details::*;
 #[path = "world/edit.rs"]
 pub mod edit;
 #[path = "world/fields.rs"]
@@ -34,6 +37,8 @@ pub mod related;
 mod rename_file;
 #[path = "world/repair.rs"]
 pub mod repair;
+#[path = "world/sections.rs"]
+mod sections;
 #[path = "world/stories.rs"]
 pub mod stories;
 #[path = "world/texts.rs"]
@@ -1032,7 +1037,12 @@ pub fn headings(body: &str) -> Vec<String> {
 // --- World entries.
 
 fn world_field<'a>(entry: &'a Entry, name: &str) -> Option<&'a Value> {
-    entry.fields.get("splat_world")?.get(name)
+    let world = entry.fields.get("splat_world")?;
+    match name {
+        "tags" => entry.fields.get("tags").or_else(|| entry.fields.get("tag")),
+        "aliases" => world.get(name).or_else(|| entry.fields.get("alias")),
+        _ => world.get(name),
+    }
 }
 
 /// An empty optional value offers a first edit. Other changes keep its source bytes.
@@ -1165,7 +1175,7 @@ fn fact_word(words: &str) -> Option<String> {
 pub fn status(entry: &Entry) -> &str {
     world_field(entry, "status")
         .and_then(Value::as_str)
-        .unwrap_or("")
+        .unwrap_or_default()
 }
 
 /// A World note's aliases, or another entry's top-level `aliases` (round 28 row 144: a renamed
@@ -1185,11 +1195,15 @@ pub fn part_of(entry: &Entry) -> Vec<&Value> {
 
 /// An event's date, as its file wrote it: `120 years ago`.
 pub fn when(entry: &Entry) -> Option<&str> {
-    world_field(entry, "when").and_then(Value::as_str)
+    world_field(entry, "when")
+        .and_then(Value::as_str)
+        .filter(|words| !words.trim().is_empty())
 }
 
 pub fn until(entry: &Entry) -> Option<&str> {
-    world_field(entry, "until").and_then(Value::as_str)
+    world_field(entry, "until")
+        .and_then(Value::as_str)
+        .filter(|words| !words.trim().is_empty())
 }
 
 /// How long before Day 1 a date is, in minutes of the campaign clock. A date counts from
@@ -1203,10 +1217,7 @@ pub fn ago(date: &str) -> Option<u64> {
 /// An event's date and its end, for a list: `120 to 90 years ago`.
 pub fn date_words(entry: &Entry) -> Option<String> {
     let when = when(entry)?.trim();
-    let Some(until) = until(entry)
-        .map(str::trim)
-        .filter(|until| !until.is_empty())
-    else {
+    let Some(until) = until(entry).map(str::trim) else {
         return Some(when.to_owned());
     };
     // The same unit is said once.
@@ -1223,7 +1234,9 @@ pub fn date_words(entry: &Entry) -> Option<String> {
 
 /// Any entry with a stat block can join a fight. An NPC can choose one when it does.
 pub fn fights(entry: &Entry) -> bool {
-    world_type(entry) == WorldType::NPC
+    world_type(entry)
+        .definition()
+        .is_some_and(|definition| definition.suggests("creature"))
         || world_field(entry, "creature").is_some_and(|v| !v.is_null())
 }
 
@@ -1332,12 +1345,84 @@ impl From<String> for WorldType {
     }
 }
 
+/// Built-in choices in World and the note editor. Other types keep their own words.
+/// All types can carry the common fields (place, group and status). The extra
+/// suggestions give the reader its empty controls without hiding hand-written fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldDefinition {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub command: &'static str,
+    pub prompt: &'static str,
+    extra_fields: &'static [&'static str],
+    default_status: Option<&'static str>,
+    sections: &'static str,
+}
+
+impl WorldDefinition {
+    pub const fn kind(&self) -> WorldType {
+        WorldType(std::borrow::Cow::Borrowed(self.key))
+    }
+
+    pub fn suggests(&self, key: &str) -> bool {
+        matches!(
+            key,
+            "in" | "part_of"
+                | "status"
+                | "tags"
+                | "aliases"
+                | "image"
+                | "visibility"
+                | "relationships"
+        ) || self.extra_fields.contains(&key)
+    }
+}
+
+macro_rules! world_types {
+    ($($id:ident: $key:literal, $label:literal, $description:literal, $prompt:literal,
+        $extra:expr, $status:expr, $sections:expr;)+) => {
+        impl WorldType {
+            $(pub const $id: Self = WorldDefinition::$id.kind();)+
+        }
+        impl WorldDefinition {
+            $(pub const $id: Self = Self {
+                key: $key, label: $label, description: $description,
+                command: concat!("Create ", $label), prompt: $prompt,
+                extra_fields: $extra, default_status: $status, sections: $sections,
+            };)+
+        }
+        pub const BUILTINS: &[WorldDefinition] = &[$(WorldDefinition::$id,)+];
+    };
+}
+
+world_types! {
+    NPC: "npc", "NPC", "A person you play", "NPC name",
+        &["home", "creature", "occupation", "species", "pronouns", "disposition", "role"],
+        Some("alive"), sections::NPC;
+    LOCATION: "location", "location", "A place", "Location name",
+        &["category", "controlled_by", "population", "government", "environment", "connected_locations"],
+        None, sections::LOCATION;
+    ORGANIZATION: "organization", "organization", "A group or guild", "Organization name",
+        &["home", "category", "leader", "disposition", "allies", "rivals", "territory"],
+        None, sections::ORGANIZATION;
+    EVENT: "event", "event", "World history", "Event name",
+        &["when", "until", "category", "participants", "caused_by", "related_storyline", "outcome"],
+        None, sections::EVENT;
+    STORYLINE: "storyline", "storyline", "A lead or goal", "Storyline title",
+        &["category", "priority", "quest_giver", "involved_parties", "relevant_locations",
+          "parent_storyline", "reward"], Some("lead"), stories::TEMPLATE;
+}
+
 impl WorldType {
     /// A note with no type: it keeps no front matter.
     pub const NONE: Self = Self(std::borrow::Cow::Borrowed(""));
-    pub const STORYLINE: Self = Self(std::borrow::Cow::Borrowed("storyline"));
-    pub const NPC: Self = Self(std::borrow::Cow::Borrowed("npc"));
-    pub const LOCATION: Self = Self(std::borrow::Cow::Borrowed("location"));
+
+    pub fn definition(&self) -> Option<&'static WorldDefinition> {
+        BUILTINS
+            .iter()
+            .find(|definition| definition.key == self.as_str())
+    }
 
     /// The type the DM typed: trimmed, in lower case, with single spaces between its words.
     pub fn from_words(words: &str) -> Self {
@@ -1394,7 +1479,12 @@ pub fn type_label(kind: &WorldType) -> String {
 }
 
 /// The fields every new world entry starts with.
-fn entry_fields(id: Uuid, name: &str, kind: &WorldType) -> Vec<(&'static str, Value)> {
+fn entry_fields(
+    id: Uuid,
+    name: &str,
+    kind: &WorldType,
+    existing: &properties::Properties,
+) -> Vec<(&'static str, Value)> {
     let mut fields = vec![
         ("splat_schema", 2.into()),
         ("splat_id", id.to_string().into()),
@@ -1402,17 +1492,28 @@ fn entry_fields(id: Uuid, name: &str, kind: &WorldType) -> Vec<(&'static str, Va
         ("splat_name", name.into()),
         ("splat_type", kind.as_str().into()),
     ];
-    if *kind == WorldType::NPC {
-        fields.push(("splat_status", "alive".into()));
-    } else if *kind == WorldType::STORYLINE {
-        fields.push(("splat_status", "lead".into()));
+    if let Some(definition) = kind.definition() {
+        // A template or a plain note can already set any of these, even to a blank value.
+        let mut set_default = |property: &'static str, value| {
+            if !matches!(existing, properties::Properties::Read(map) if map.contains_key(property))
+            {
+                fields.push((property, value));
+            }
+        };
+        if let Some(status) = definition.default_status {
+            set_default("splat_status", status.into());
+        }
+        for (key, property) in [("when", "splat_when"), ("until", "splat_until")] {
+            if definition.suggests(key) {
+                set_default(property, Value::Null);
+            }
+        }
     }
     fields
 }
 
-/// A new World note of type `kind`: the campaign's template for the type (`note_template`,
-/// named as the type is, such as `NPC.md`) filled and with the entry's fields, when it has one;
-/// else the fields and the name's heading alone. The note starts with its name's heading.
+/// Use the campaign's template for the type (such as `NPC.md`) when present.
+/// Otherwise start with the title and the type's suggested sections.
 fn typed_text(
     campaign: &Campaign,
     id: Uuid,
@@ -1426,18 +1527,17 @@ fn typed_text(
     let template = named(&folder, &type_label(kind));
     let Some(template) = template else {
         return Ok(format!(
-            "{}\n{}",
+            "{}\n{}{}",
             frontmatter(id, name, kind)?,
-            if *kind == WorldType::STORYLINE {
-                format!("{}{}", new_body(name), stories::TEMPLATE)
-            } else {
-                new_body(name)
-            }
+            new_body(name),
+            kind.definition()
+                .map_or("", |definition| definition.sections)
         ));
     };
     let stamp = crate::hermetic::local_stamp();
     let mut filled = fill(&template.body, &Values::now(name, &stamp));
     let (front, body) = sessions::split_note(&filled).unwrap_or(("", &filled));
+    let properties = properties::Properties::read(Some(front));
     let titled = body
         .trim_start_matches(['\r', '\n'])
         .lines()
@@ -1448,7 +1548,7 @@ fn typed_text(
         let at = front.len();
         filled.insert_str(at, &format!("# {name}\n\n"));
     }
-    let fields: Mapping = entry_fields(id, name, kind)
+    let fields: Mapping = entry_fields(id, name, kind, &properties)
         .into_iter()
         .map(|(key, value)| (key.into(), value))
         .collect();
@@ -1456,7 +1556,7 @@ fn typed_text(
 }
 
 fn frontmatter(id: Uuid, name: &str, kind: &WorldType) -> Result<String, String> {
-    let fields: Mapping = entry_fields(id, name, kind)
+    let fields: Mapping = entry_fields(id, name, kind, &properties::Properties::None)
         .into_iter()
         .map(|(key, value)| (key.into(), value))
         .collect();
@@ -1464,7 +1564,7 @@ fn frontmatter(id: Uuid, name: &str, kind: &WorldType) -> Result<String, String>
     Ok(format!("---\n{yaml}---\n"))
 }
 
-/// A new NPC or location from a name typed at the table. Nothing else is required.
+/// A new World entry from a name typed at the table. Nothing else is required.
 #[cfg(any(test, feature = "test-support"))]
 pub fn create_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result<Uuid, String> {
     create_made(campaign, name, kind, "").map(|made| made.id)
@@ -1479,6 +1579,7 @@ pub enum LinkProblem {
     PlaceMatches(usize),
     StatBlockNotFound,
     GroupNotFound,
+    RelationshipNotFound(&'static str),
     /// The place's `In` chain leads back to this note.
     PlaceLoop,
 }
@@ -1491,6 +1592,7 @@ impl std::fmt::Display for LinkProblem {
             Self::PlaceMatches(count) => write!(f, "Place has {count} matches"),
             Self::StatBlockNotFound => f.write_str("Stat block not found"),
             Self::GroupNotFound => f.write_str("Group not found"),
+            Self::RelationshipNotFound(label) => write!(f, "{label} link not found"),
             Self::PlaceLoop => f.write_str("Place loop"),
         }
     }
@@ -1705,6 +1807,11 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Vec<LinkProblem> {
             problems.push(LinkProblem::GroupNotFound);
         }
     }
+    related::each_relationship(&item.entry, index, |key, _, target| {
+        if target.is_none() {
+            problems.push(LinkProblem::RelationshipNotFound(link_label(key)));
+        }
+    });
     problems
 }
 
@@ -1817,16 +1924,21 @@ pub fn new_entry_link(index: Option<&ContentIndex>, name: &str, kind: &WorldType
     }
 }
 
-/// The body New writes for a note: its title and nothing else. A note whose body is still this
-/// (white space aside) has nothing written in it yet (`checks`).
+/// The title New writes before any sections.
 pub fn new_body(name: &str) -> String {
     format!("# {name}\n")
 }
 
-/// Whether a note's body is still what New wrote: its title alone, or nothing.
-pub fn is_unwritten(name: &str, body: &str) -> bool {
-    let body = body.trim();
-    body.is_empty() || body == new_body(name).trim()
+/// The title and the unedited starter headings are not the DM's own words.
+fn is_unwritten(entry: &Entry) -> bool {
+    let body = entry.body.trim();
+    let (title, sections) = body.split_once('\n').unwrap_or((body, ""));
+    body.is_empty()
+        || (title.strip_prefix("# ") == Some(entry.name.as_str())
+            && (sections.is_empty()
+                || world_type(entry)
+                    .definition()
+                    .is_some_and(|kind| sections.trim() == kind.sections.trim())))
 }
 
 /// A new note's file as Splat made it (`create_made`): what its Undo checks before it removes
@@ -2064,11 +2176,17 @@ fn create_at(
             None => text,
         }
     };
-    if !details.is_empty() && *kind == WorldType::STORYLINE {
-        // The source task becomes the summary, ahead of the campaign's own sections.
-        let (_, body) = sessions::split_note(&text).ok_or("Cannot find the storyline’s text.")?;
+    if !details.is_empty() && !kind.is_none() {
+        // Keep the source task or the generated NPC's details above any sections.
+        // Appending them would put them in the Log.
+        let (_, body) = sessions::split_note(&text).ok_or("Cannot find the note’s text.")?;
         let titled = body.trim_start_matches(['\r', '\n']);
-        let end = titled.find('\n').unwrap_or(titled.len());
+        let end = titled.find(['\r', '\n']).unwrap_or(titled.len());
+        let details = if end == titled.len() {
+            details
+        } else {
+            details.strip_suffix('\n').unwrap_or(details)
+        };
         text.insert_str(text.len() - titled.len() + end, &format!("\n\n{details}"));
     } else if !details.is_empty() {
         text.push('\n');
@@ -2130,10 +2248,11 @@ pub fn make_entry(
     texts.write(campaign, relative, item.entry.id, |text| {
         if let Some((front, _)) = sessions::split_note(text) {
             // Splat writes nothing over properties it cannot read.
-            if let Some(words) = properties::Properties::read(Some(front)).unread_words() {
+            let properties = properties::Properties::read(Some(front));
+            if let Some(words) = properties.unread_words() {
                 return Err(words);
             }
-            let changes = entry_fields(id, name, kind)
+            let changes = entry_fields(id, name, kind, &properties)
                 .into_iter()
                 .map(|(key, value)| (key, Some(value)))
                 .collect::<Vec<_>>();
@@ -2152,6 +2271,22 @@ fn stored_link(entry: &Entry) -> Value {
             format!("[[{}|{}]]", entry.path.trim_end_matches(".md"), entry.name)
         }),
     )
+}
+
+/// A short link can be ambiguous even with a folder path, for example when
+/// the chosen file is at the campaign root. Store its ID if only that identifies it.
+fn picked_link(index: &ContentIndex, at: usize, multiple: bool) -> Value {
+    let entry = &index.items[at].entry;
+    let link = if multiple {
+        index.link_to(at).into()
+    } else {
+        stored_link(entry)
+    };
+    if index.world_value_target(&link) == Some(at) {
+        link
+    } else {
+        entry.id.to_string().into()
+    }
 }
 
 /// The link a field keeps for a note made at `relative` named `name`, before the index reads
@@ -2366,6 +2501,11 @@ fn set_value(
     stamp: Option<&str>,
 ) -> Result<ValueSet, String> {
     let entry = Entry::parse("World.md", text)?;
+    if let Some(field @ (InlineField::When | InlineField::Until)) = InlineField::of_key(key)
+        && let Some(reason) = field.unread(&entry)
+    {
+        return Err(format!("{reason} Correct the date in Obsidian first."));
+    }
     let before = world_field(&entry, key)
         .filter(|value| !empty_optional(value) && !is_empty_list(value))
         .cloned();
@@ -2391,7 +2531,7 @@ fn is_empty_list(value: &Value) -> bool {
 }
 
 /// Whether a value read from the file (`before`, `None`: not set) already is the new one: a
-/// status by its words, any other value by its bytes or by the notes it names, in order.
+/// text field by its words, any other value by its bytes or by the notes it names, in order.
 fn holds_value(
     index: &ContentIndex,
     key: &str,
@@ -2399,15 +2539,8 @@ fn holds_value(
     shown: &Value,
     stored: &Value,
 ) -> bool {
-    if key == "status" {
-        let word = |value: Option<&Value>| {
-            value
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or_default()
-                .to_owned()
-        };
-        return word(before) == word(Some(shown));
+    if let Some(field) = InlineField::of_key(key) {
+        return field.words(before).trim() == field.words(Some(shown)).trim();
     }
     let Some(before) = before else {
         return [shown, stored]
@@ -2426,15 +2559,6 @@ fn holds_value(
     before == stored
         || before == shown
         || targets(before).is_some_and(|then| Some(&then) == targets(shown).as_ref())
-}
-
-/// The same caption for the row, its field and its saved result.
-pub fn status_label(item: &Item) -> &'static str {
-    if stories::is_story(item) {
-        "Party status"
-    } else {
-        "Status"
-    }
 }
 
 /// A value change's result starts with the action. The arrow form stays in
@@ -2527,7 +2651,8 @@ pub(crate) enum ChangeKind {
     Home,
     PartOf,
     StatBlock,
-    Status,
+    Inline(InlineField),
+    Detail(&'static str),
     PartyStatus,
     Name,
     Identity(IdentityNoun),
@@ -2548,8 +2673,10 @@ impl ChangeKind {
             "in" => Self::Place,
             "home" => Self::Home,
             "part_of" => Self::PartOf,
-            "status" => Self::Status,
-            _ => Self::StatBlock,
+            "creature" => Self::StatBlock,
+            _ => {
+                InlineField::of_key(key).map_or_else(|| Self::Detail(link_label(key)), Self::Inline)
+            }
         }
     }
 
@@ -2563,7 +2690,8 @@ impl ChangeKind {
             Self::Home => UndoStep::of(Verb::Change, "Home base"),
             Self::Place => UndoStep::of(Verb::Change, "Place"),
             Self::PartOf => UndoStep::of(Verb::Change, "Part of"),
-            Self::Status => UndoStep::of(Verb::Change, "Status"),
+            Self::Inline(field) => UndoStep::of(Verb::Change, field.name()),
+            Self::Detail(label) => UndoStep::of(Verb::Change, label),
             Self::PartyStatus => UndoStep::of(Verb::Change, "Party status"),
             Self::StatBlock => UndoStep::of(Verb::Change, "Stat block"),
             Self::Name => UndoStep::of(Verb::Change, "Name"),
@@ -2979,8 +3107,18 @@ impl FileRename {
             if !seen_paths.insert(path) {
                 continue;
             }
-            let in_properties = links
-                .names_in_properties(&serde_yaml_ng::Value::Mapping((*item.entry.fields).clone()));
+            let in_properties = item
+                .entry
+                .fields
+                .iter()
+                .any(|(key, value)| match key.as_str() {
+                    Some("splat_world") if item.entry.kind == "world" => {
+                        splat::content::uses::world_references(value)
+                            .any(|reference| links.names_in_properties(reference))
+                    }
+                    Some("tags" | "tag" | "aliases" | "alias") => false,
+                    _ => links.names_in_properties(value),
+                });
             if in_properties && retitle {
                 return Err(format!(
                     "{path} uses {old_stem} as a name. Change it to [[{old_stem}]] before renaming the note."
@@ -3531,14 +3669,6 @@ impl ReaderStatus {
     }
 }
 
-/// True when the note's Status value was not read.
-fn status_unread(entry: &Entry) -> bool {
-    entry
-        .flags
-        .iter()
-        .any(|flag| flag.kind == FlagKind::Unread(Field::Status))
-}
-
 /// A value the reader could not read, as the shared reader says it (`src/library/view.rs`):
 /// the sentence with a long value cut, then whole.
 fn flag_words(flag: &splat::content::layout::Flag) -> (String, String) {
@@ -3695,9 +3825,11 @@ impl Held {
     }
 }
 
-/// A note's Status words that the DM left unsaved, with the note's name for the leave question.
+/// One unsaved field per reader and note, including the value the DM started from.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct StatusDraft {
+struct InlineDraft {
+    #[serde(default)]
+    field: InlineField,
     start: String,
     words: String,
     name: String,
@@ -3711,17 +3843,10 @@ pub struct Reader {
     /// Also show the latest reminder receipt on the note where the DM started.
     linked_reminder: Option<(Uuid, NoteOwner)>,
     focus_text: Option<Uuid>,
-    status: String,
-    status_editing: bool,
-    /// `Change` on Status was pressed: the field takes the keyboard, its words selected, once
-    /// the frame of the press is over.
-    status_select: bool,
-    /// The open note's status as its Status words began, and its name: the field is unsaved
-    /// while its words differ (`status_unsaved_now`).
-    status_start: String,
-    showing_name: String,
-    /// The Status words of notes the DM left while they differed from the note's, by note.
-    status_drafts: HashMap<Uuid, StatusDraft>,
+    inline: Option<InlineDraft>,
+    /// Select the field's words on its first draw after Change.
+    inline_select: bool,
+    inline_drafts: HashMap<Uuid, InlineDraft>,
     /// Pending field conflicts and recovered drafts, by note.
     edits: edit::EditForms,
     /// A field of the reader that owns Escape (Log, Status or Text) had
@@ -3870,6 +3995,9 @@ pub(crate) type LogKey = (Uuid, Uuid);
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 enum GoneField {
     Status,
+    When,
+    Until,
+    Detail(InlineField),
     Log,
 }
 
@@ -4072,7 +4200,7 @@ impl Slot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Recovery {
     Log,
-    Status,
+    Inline,
     Discard,
     Reload,
     Overwrite,
@@ -4099,7 +4227,7 @@ enum ReaderResult {
     /// The entry and the draft let go.
     Discarded(Uuid, Box<edit::EditDraft>),
     LogDiscarded(LogKey, Box<LogField>),
-    StatusDiscarded(LogKey, StatusDraft),
+    InlineDiscarded(LogKey, InlineDraft),
     /// The entry whose open draft Reload replaced; the draft keeps what Undo brings back.
     Reloaded(Uuid, Uuid),
     /// The campaign and the entry whose text Reload replaced; the text's draft keeps what Undo
@@ -4124,7 +4252,7 @@ impl design::results::Kept for ReaderResult {
             Self::Identity(..) => Slot::Identity,
             Self::Discarded(id, draft) => Slot::Discarded(draft.campaign, *id),
             Self::LogDiscarded((campaign, id), _) => recovery(Recovery::Log, *campaign, *id),
-            Self::StatusDiscarded((campaign, id), _) => recovery(Recovery::Status, *campaign, *id),
+            Self::InlineDiscarded((campaign, id), _) => recovery(Recovery::Inline, *campaign, *id),
             Self::Reloaded(campaign, id) => Slot::Reloaded(*campaign, *id),
             Self::TextReloaded(campaign, id) => recovery(Recovery::Reload, *campaign, *id),
             Self::TextDiscarded(discarded) => {
@@ -4222,12 +4350,9 @@ impl Reader {
             showing: None,
             linked_reminder: None,
             focus_text: None,
-            status: Default::default(),
-            status_editing: false,
-            status_select: false,
-            status_start: Default::default(),
-            showing_name: Default::default(),
-            status_drafts: Default::default(),
+            inline: None,
+            inline_select: false,
+            inline_drafts: Default::default(),
             edits: Default::default(),
             form_focused: false,
             compact: false,
@@ -4564,15 +4689,13 @@ impl Reader {
     pub fn open_item(&mut self, item: &Item) {
         if self.showing != Some(item.entry.id) {
             self.kept = None;
-            self.keep_status();
+            self.keep_inline();
             self.showing = Some(item.entry.id);
-            self.showing_name = item.entry.name.clone();
-            status(&item.entry).clone_into(&mut self.status_start);
             self.group_fault = None;
             self.group_error = false;
             self.group_error_unread_file = false;
-            self.resume_status(item.entry.id);
-            self.status_select = false;
+            self.resume_inline(item.entry.id, Some(&item.entry));
+            self.inline_select = false;
             // Only a form with changes is worth keeping. It opens again where it was left.
             self.edits.leave_note();
             self.picker = None;
@@ -4602,12 +4725,12 @@ impl Reader {
         };
         let unread = source
             .as_ref()
-            .and_then(|file| fields::unread_groups(&item.entry, file));
+            .and_then(|_| fields::unread_groups(&item.entry));
         if self.group_error
             && unread.is_none()
             && source.as_ref().is_some_and(|file| {
                 Entry::parse(&item.entry.path, file)
-                    .is_ok_and(|entry| fields::unread_groups(&entry, file).is_none())
+                    .is_ok_and(|entry| fields::unread_groups(&entry).is_none())
             })
         {
             self.error = None;
@@ -4647,7 +4770,7 @@ impl Reader {
         plan: Option<PlannedNote<'_>>,
     ) -> Option<Go> {
         // A picker can outlive an outside edit. Re-read before deriving a replacement or Log.
-        let fresh = if key == "part_of" {
+        let fresh = if is_link_list(key) {
             // The last value says whether the file itself could not be read.
             let result = (|| {
                 // The text Splat holds: the file, with any unsaved words of the note's text.
@@ -4658,7 +4781,9 @@ impl Reader {
                     .map_err(|error| (error, None, true))?;
                 let entry =
                     Entry::parse(&item.entry.path, &file).map_err(|error| (error, None, false))?;
-                if let Some(unread) = fields::unread_groups(&entry, &file) {
+                if key == "part_of"
+                    && let Some(unread) = fields::unread_groups(&entry)
+                {
                     return Err((
                         unread.reason.clone(),
                         Some((unread, Box::new(entry))),
@@ -4690,21 +4815,15 @@ impl Reader {
             None
         };
         let current_entry = fresh.as_ref().map_or(&item.entry, |(_, entry)| entry);
-        let value = if key == "part_of" {
+        let value = if is_link_list(key) {
             // Apply only the picker's add/remove to the fresh disk list.
-            let previous: Vec<_> = part_of(&item.entry).into_iter().cloned().collect();
-            let disk: Vec<_> = part_of(current_entry).into_iter().cloned().collect();
-            Value::Sequence(merge_groups(index, &previous, value.as_sequence()?, &disk))
+            let previous = link_values(&item.entry, key);
+            let disk = link_values(current_entry, key);
+            Value::Sequence(merge_groups(index, previous, value.as_sequence()?, disk))
         } else {
             value
         };
-        let label = match key {
-            "in" => "Place",
-            "home" => "Home base",
-            "part_of" => "Part of",
-            "status" => status_label(item),
-            _ => "Stat block",
-        };
+        let label = field_label(key, item);
         // Two notes with one name: the one a value opens is named with its folder, so the
         // result tells the DM which file the change chose (AD2, FD3, SD2).
         let one_name = |value: &Value| match edit::value_target(index, value) {
@@ -4712,21 +4831,29 @@ impl Reader {
             None => edit::value_name(index, value, label),
         };
         // `None` is a value that is not set: no words, an empty list or blank text.
-        let name = |value: &Value| match value.as_sequence() {
-            Some(groups) if groups.is_empty() => None,
-            // Each value by the name the reader shows: the note its link opens, else the words
-            // written in the file.
-            Some(groups) => Some(groups.iter().map(one_name).collect::<Vec<_>>().join(", ")),
-            None if empty_optional(value) => None,
-            // A status is a word, not a link: the words in the file, as its row shows them.
-            None if key == "status" => value.as_str().map(|word| word.trim().to_owned()),
-            None => Some(one_name(value)),
+        let name = |value: &Value| {
+            if let Some(field) = InlineField::of_key(key) {
+                let words = field.words(Some(value));
+                return (!words.trim().is_empty()).then(|| words.trim().to_owned());
+            }
+            match value.as_sequence() {
+                Some(groups) if groups.is_empty() => None,
+                // Each value by the name the reader shows: the note its link opens, else the words
+                // written in the file.
+                Some(groups) => Some(groups.iter().map(one_name).collect::<Vec<_>>().join(", ")),
+                None if empty_optional(value) => None,
+                None => Some(one_name(value)),
+            }
         };
         // What play changes goes in the entry's Log, in the same write, so one Undo takes
         // both back. Its prior value, and the result line's, are the file's own (`set_value`);
         // a value the file already holds changes nothing and writes no Log line.
         let stamp = self.log_as();
-        let stored = edit::stored_value(index, value.clone());
+        let stored = if InlineField::of_key(key).is_some() {
+            value.clone()
+        } else {
+            edit::stored_value(index, value.clone())
+        };
         let mut prior = None;
         let mut conflict = None;
         let mut made = None;
@@ -4745,23 +4872,18 @@ impl Reader {
                         let set = set_value(index, now, key, &value, stored, stamp.as_deref())?;
                         // The inline field hides the note's value. Compare the very bytes
                         // being patched, even if the index has not seen an outside edit yet.
-                        if key == "status"
-                            && self.status_editing
+                        if let Some(draft) = &self.inline
+                            && draft.field.key() == key
                             && set.after.is_some()
-                            && set
-                                .before
-                                .as_ref()
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .trim()
-                                != self.status_start.trim()
+                            && draft.field.words(set.before.as_ref()).trim() != draft.start.trim()
                         {
-                            conflict = Some(edit::EditDraft::status_conflict(
+                            conflict = Some(edit::EditDraft::inline_conflict(
                                 campaign,
                                 &item.entry,
                                 now,
-                                &self.status_start,
-                                &self.status,
+                                draft.field,
+                                &draft.start,
+                                &draft.words,
                             )?);
                             return Ok(now.to_owned());
                         }
@@ -4791,7 +4913,9 @@ impl Reader {
                     campaign.id,
                     &item.entry.path,
                     words,
-                    if key == "status" && stories::is_story(item) {
+                    if key == "image" {
+                        ChangeKind::Detail(label)
+                    } else if key == "status" && stories::is_story(item) {
                         ChangeKind::PartyStatus
                     } else {
                         ChangeKind::of_key(key)
@@ -4809,8 +4933,8 @@ impl Reader {
                     self.error = None;
                     return Some(Go::Reload(item.entry.id));
                 }
-                if key == "status" && self.status_editing {
-                    // Another writer saved the same status. Finish without a second Log
+                if self.inline_field().is_some_and(|field| field.key() == key) {
+                    // Another writer saved the same text. Finish without a second Log
                     // entry or a new Undo, even if the index still shows the old value.
                     self.error = None;
                     return Some(Go::Reload(item.entry.id));
@@ -5156,7 +5280,7 @@ impl Reader {
                 // Drawn below.
                 ReaderResult::Discarded(..)
                 | ReaderResult::LogDiscarded(..)
-                | ReaderResult::StatusDiscarded(..)
+                | ReaderResult::InlineDiscarded(..)
                 | ReaderResult::TextDiscarded(_)
                 | ReaderResult::TextReloaded(..)
                 | ReaderResult::TextOverwritten(..) => false,
@@ -5196,7 +5320,7 @@ impl Reader {
         // that show on any note have their own index (`kept::Kept::anywhere_in`).
         let recoveries = [
             Recovery::Log,
-            Recovery::Status,
+            Recovery::Inline,
             Recovery::Reload,
             Recovery::Overwrite,
         ]
@@ -5209,7 +5333,7 @@ impl Reader {
                 ReaderResult::LogDiscarded(key, _) => {
                     !editing && !self.held.log_fields.contains_key(key)
                 }
-                ReaderResult::StatusDiscarded(_, _) => !editing && !self.status_editing,
+                ReaderResult::InlineDiscarded(_, _) => !editing && self.inline.is_none(),
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
                 ReaderResult::Discarded(..) => true, // selected by anywhere_in
                 _ => false,
@@ -5223,7 +5347,7 @@ impl Reader {
                 }
                 ReaderResult::Discarded(_, draft) => discarded_outcome(&draft.name, FooterAct::Undo),
                 ReaderResult::LogDiscarded(..) => discarded_outcome("Log line", FooterAct::Undo),
-                ReaderResult::StatusDiscarded(..) => discarded_outcome(status_label(item), FooterAct::Undo),
+                ReaderResult::InlineDiscarded(_, draft) => discarded_outcome(draft.field.label(item), FooterAct::Undo),
                 ReaderResult::TextReloaded(..) => KeptOutcome::Notice(
                     Notice::new(crate::sentence!(
                         "Reloaded from disk. Your previous text is kept until you type in it again."
@@ -5271,7 +5395,7 @@ impl Reader {
                 .undo(&texts, campaign)
                 .map(|kept| *kept_links.borrow_mut() = kept),
             ReaderResult::LogDiscarded((owner, id), _)
-            | ReaderResult::StatusDiscarded((owner, id), _) => (*owner == campaign.id
+            | ReaderResult::InlineDiscarded((owner, id), _) => (*owner == campaign.id
                 && open == Some(*id))
             .then_some(())
             .ok_or_else(|| "Open the original note first.".to_owned()),
@@ -5296,11 +5420,9 @@ impl Reader {
                 *self.held.log_fields.open(key) = *log;
                 None
             }
-            Ok((ReaderResult::StatusDiscarded(_, draft), ())) => {
-                self.status_start = draft.start;
-                self.status = draft.words;
-                self.status_editing = true;
-                self.status_select = true;
+            Ok((ReaderResult::InlineDiscarded(_, draft), ())) => {
+                self.inline = Some(draft);
+                self.inline_select = true;
                 None
             }
             Ok((ReaderResult::Discarded(id, draft), ())) => {
@@ -5309,7 +5431,7 @@ impl Reader {
             }
             Ok((ReaderResult::Reloaded(_, id), ())) => {
                 self.error = None;
-                self.close_status(id);
+                self.close_inline(id);
                 self.picker = None;
                 if let Some(mut draft) = self.edits.remove(&id) {
                     draft.undo_reload();
@@ -5870,6 +5992,11 @@ mod tests {
                 ("in", LinkProblem::PlaceNotFound),
                 ("home", LinkProblem::HomeNotFound),
                 ("creature", LinkProblem::StatBlockNotFound),
+                ("leader", LinkProblem::RelationshipNotFound("Leader")),
+                (
+                    "participants",
+                    LinkProblem::RelationshipNotFound("Participants"),
+                ),
             ] {
                 let dir = tempfile::tempdir().unwrap();
                 let campaign = sample_campaign(dir.path());
@@ -5878,6 +6005,8 @@ mod tests {
                 let field = match key {
                     "creature" => "splat_stat_block",
                     "home" => "splat_home",
+                    "leader" => "splat_leader",
+                    "participants" => "splat_participants",
                     _ => "splat_in",
                 };
                 let file = fs::read_to_string(&path).unwrap().replacen(
@@ -6252,11 +6381,21 @@ mod tests {
             drawn
         };
         let wanted = [
+            "Change Aliases",
+            "Change Disposition toward party",
             "Change Home base",
+            "Change Occupation",
             "Change Part of",
             "Change Place",
+            "Change Portrait",
+            "Change Pronouns",
+            "Change Relationships",
+            "Change Role in organization",
+            "Change Species",
             "Change Stat block",
             "Change Status",
+            "Change Tags",
+            "Change Visibility",
         ];
         for (head, unread) in [
             (
@@ -6728,7 +6867,10 @@ mod tests {
             WorldType::NPC,
             "the rest of the entry stays"
         );
-        assert!(text.ends_with("# Ashori: Deepcut\n"), "the body stays");
+        assert!(text.ends_with(
+            "# Ashori: Deepcut\n\n## Appearance\n\n## Personality and mannerisms\n\n## Voice\n\n\
+             ## Motivations\n\n## Secrets\n\n## Background\n\n## Log\n"
+        ), "the title and starter sections stay");
     }
 
     #[test]
@@ -6746,9 +6888,11 @@ mod tests {
         assert_eq!(entry.id, id);
         assert_eq!(world_type(&entry), WorldType::NPC);
         assert_eq!(status(&entry), "alive");
-        assert!(text.ends_with(
-            "# Tally\n\n- **Look:** Ink\n- **Manner:** Bored\n- **Want:** A clean writ\n"
-        ));
+        assert!(text.ends_with(&format!(
+            "# Tally\n\n- **Look:** Ink\n- **Manner:** Bored\n- **Want:** A clean writ\n{}",
+            sections::NPC
+        )));
+        assert!(!is_unwritten(&entry));
         let again = create_generated(&campaign, &npc).unwrap_err();
         assert!(again.contains("already exists"), "{again}");
         assert_eq!(fs::read_to_string(dir.path().join(path)).unwrap(), text);
@@ -6838,8 +6982,7 @@ mod tests {
                 .is_err(),
             "A copied folder cannot remove the original note"
         );
-        // A typed note starts from the template named for its type, filled when it is made. Its
-        // own properties stay; a type with no template starts with its heading alone.
+        // A campaign template replaces the suggested sections and keeps its own properties.
         let templates = dir.path().join("Sessions/Templates");
         fs::create_dir_all(&templates).unwrap();
         fs::write(
@@ -6880,12 +7023,97 @@ mod tests {
             (item.entry.kind.as_str(), world_type(&item.entry)),
             ("world", WorldType::NPC)
         );
-        create_entry(&campaign, "Gate", &WorldType::LOCATION).unwrap();
-        assert!(
-            fs::read_to_string(dir.path().join("Locations/Gate.md"))
-                .unwrap()
-                .ends_with("---\n\n# Gate\n")
-        );
+        assert!(!is_unwritten(&item.entry));
+        for (kind, name, sections) in [
+            (
+                WorldType::LOCATION,
+                "Gate",
+                &[
+                    "Description",
+                    "First impressions",
+                    "Points of interest",
+                    "Services",
+                    "Dangers",
+                    "Secrets",
+                    "History",
+                    "Log",
+                ][..],
+            ),
+            (
+                WorldType::ORGANIZATION,
+                "Watch",
+                &[
+                    "Purpose",
+                    "Beliefs",
+                    "Goals",
+                    "Structure and ranks",
+                    "Resources",
+                    "Methods",
+                    "Secrets",
+                    "History",
+                    "Log",
+                ],
+            ),
+            (
+                WorldType::EVENT,
+                "Siege",
+                &[
+                    "What happened",
+                    "Causes",
+                    "Consequences",
+                    "Different accounts",
+                    "Secrets",
+                    "Log",
+                ],
+            ),
+            (
+                WorldType::STORYLINE,
+                "A lead",
+                &[
+                    "Party plan",
+                    "Waiting for",
+                    "Background",
+                    "Objectives",
+                    "Clues",
+                    "Complications",
+                    "Possible outcomes",
+                    "Reminders",
+                    "Log",
+                ],
+            ),
+            (WorldType::from_words("relic"), "Key", &[]),
+        ] {
+            let made = create_made(&campaign, name, &kind, "").unwrap();
+            let parsed = Entry::parse(&made.relative, made.text()).unwrap();
+            let headings = sections
+                .iter()
+                .map(|heading| format!("\n## {heading}\n"))
+                .collect::<String>();
+            assert!(
+                made.text()
+                    .ends_with(&format!("---\n\n# {name}\n{headings}"))
+            );
+            assert_eq!(world_type(&parsed), kind);
+            assert!(is_unwritten(&parsed), "{name}");
+            assert!(parsed.flags.is_empty());
+            assert_eq!(when(&parsed), None);
+            for key in ["when", "until"] {
+                assert_eq!(
+                    world_field(&parsed, key),
+                    (kind == WorldType::EVENT).then_some(&Value::Null)
+                );
+            }
+        }
+        fs::write(
+            templates.join("Event.md"),
+            "---\nsplat_when: 50 years ago # Preset\n---\n## Aftermath\n",
+        )
+        .unwrap();
+        let made = create_made(&campaign, "Truce", &WorldType::EVENT, "").unwrap();
+        assert!(made.text().contains("splat_when: 50 years ago # Preset"));
+        let parsed = Entry::parse(&made.relative, made.text()).unwrap();
+        assert_eq!(when(&parsed), Some("50 years ago"));
+        assert_eq!(world_field(&parsed, "until"), Some(&Value::Null));
 
         let plain = &index.items[index.position(id).unwrap()];
         let texts = texts::Texts::new();
@@ -6905,6 +7133,50 @@ mod tests {
         assert!(!texts.any_unsaved());
         assert!(make_entry(&texts, &campaign, plain, &WorldType::NPC).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), converted);
+
+        let old = "Long ago.md";
+        fs::write(
+            dir.path().join(old),
+            "---\n'splat_when': 42 years ago\n---\nAt the ford.\n",
+        )
+        .unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let plain = &index.items[index.position(note_id(old)).unwrap()];
+        make_entry(&texts, &campaign, plain, &WorldType::EVENT).unwrap();
+        let converted = fs::read_to_string(dir.path().join(old)).unwrap();
+        let parsed = Entry::parse(old, &converted).unwrap();
+        assert_eq!(when(&parsed), Some("42 years ago"));
+        assert_eq!(world_field(&parsed, "until"), Some(&Value::Null));
+
+        for (kind, name, preset, original) in [
+            (WorldType::NPC, "Mara", "missing", "dead"),
+            (WorldType::STORYLINE, "The search", "resolved", "active"),
+        ] {
+            fs::write(
+                templates.join(format!("{}.md", kind.as_str())),
+                format!("---\nsplat_status: {preset} # Keep\n---\nAt the ford.\n"),
+            )
+            .unwrap();
+            let made = create_made(&campaign, name, &kind, "").unwrap();
+            assert!(
+                made.text()
+                    .contains(&format!("splat_status: {preset} # Keep\n"))
+            );
+
+            let old = format!("Old {name}.md");
+            // An unquoted splat_ key would mark the file as a Splat entry during the scan.
+            let line = format!("'splat_status': {original} # Keep\n");
+            fs::write(
+                dir.path().join(&old),
+                format!("---\n{line}---\nAt the ford.\n"),
+            )
+            .unwrap();
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let plain = &index.items[index.position(note_id(&old)).unwrap()];
+            make_entry(&texts, &campaign, plain, &kind).unwrap();
+            let converted = fs::read_to_string(dir.path().join(&old)).unwrap();
+            assert!(converted.contains(&line));
+        }
     }
 
     #[test]
@@ -7030,7 +7302,12 @@ mod tests {
             (fs::read_to_string(file(amber)).unwrap() + "A brass bell.\n").replace('\n', "\r\n");
         fs::write(file(amber), &prior).unwrap();
         texts.view(&campaign, item(amber), world).unwrap();
-        texts.edited(campaign.id, amber, world, "A brass bell.\nA blue sail.\n");
+        // Append to the existing note, including its starter headings.
+        let typed = format!(
+            "{}A brass bell.\nA blue sail.\n",
+            sections::NPC.trim_start()
+        );
+        texts.edited(campaign.id, amber, world, &typed);
         assert!(
             reader
                 .change(&campaign, item(amber), &index, "status", "waiting".into())
@@ -7050,7 +7327,7 @@ mod tests {
         );
         assert_eq!(
             texts.words(campaign.id, amber).unwrap(),
-            "A brass bell.\nA blue sail.\n",
+            typed,
             "typed-words-stay"
         );
         // With no unsaved words, a value change keeps a CRLF file's other bytes, and its Undo
@@ -8287,7 +8564,7 @@ mod tests {
         texts.overwrite(&campaign, tern).unwrap();
         let after = fs::read_to_string(file(tern)).unwrap();
         assert!(
-            after.contains("# Tern Sound\nMy tide times."),
+            after.ends_with("# Tern Sound\n\nMy tide times."),
             "Y3: the new title kept: {after}"
         );
     }
@@ -8697,11 +8974,16 @@ mod tests {
 
         // With no session, a change writes no Log line.
         fs::write(&path, &original).unwrap();
+        assert!(original.ends_with("## Log\n"));
         reader.played = None;
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];
         reader.change(&campaign, item, &index, "status", "dead".into());
-        assert!(!fs::read_to_string(&path).unwrap().contains("## Log"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original.replace("splat_status: alive", "splat_status: dead"),
+            "the empty Log stays untouched"
+        );
         // With no session, `Add to Log` still writes the line the DM asked for, with the day
         // alone; with no day either, the words alone.
         for (day, line) in [(Some(2), "- Day 2: Rode north."), (None, "- Rode north.")] {
@@ -8848,14 +9130,18 @@ mod tests {
         lookup.held.log_fields.get_mut(&key).unwrap().field.words =
             "Told who burned the ropes.".into();
 
-        // An edit in Obsidian a moment before, while the field holds typed words: the line
-        // goes after it, in the entry's new Log heading.
-        let edited = format!("{}Seen at the ford.\n", fs::read_to_string(&path).unwrap());
+        // An edit in Obsidian removes the empty Log while the field holds typed words.
+        // The line goes after that edit, in a new Log heading.
+        let original = fs::read_to_string(&path).unwrap();
+        let edited = format!(
+            "{}Seen at the ford.\n",
+            original.strip_suffix("## Log\n").unwrap()
+        );
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
         let other = &index.items[index.position(oren).unwrap()];
         lookup.open_item(other);
         lookup.press_change("status", other);
-        lookup.set_status_text("on the road");
+        lookup.set_inline_text("on the road");
         lookup.recover(
             &mut drafts,
             splat_content::recovery::Kind::LOOKUP_READER,
@@ -8863,7 +9149,7 @@ mod tests {
             Some(&index),
         );
         // Clear before the next checkpoint. The parked edit must replace the older words.
-        lookup.set_status_text("on the run");
+        lookup.set_inline_text("on the run");
         lookup.clear();
         lookup.played = reader().played;
         let fire = &index.items[index.position(story.id).unwrap()];
@@ -8934,7 +9220,7 @@ mod tests {
             "a recorded outcome cannot return as a draft"
         );
         after.open_item(other);
-        assert_eq!(after.status_field(), Some("on the run"));
+        assert_eq!(after.inline_words(), Some("on the run"));
         // A deliberate repeat starts from the new file and remains a draft.
         after.open_log(campaign.id, hob, "Hob", "Told who burned the ropes.");
         after.recover(
@@ -8965,7 +9251,7 @@ mod tests {
         // The newly loaded index already holds the outside status. Save must still
         // compare against the value the inline edit began with before restart.
         repeat.open_item(other);
-        let _ = repeat.save_status(other, &index, &campaign);
+        let _ = repeat.save_inline(other, &index, &campaign);
         assert_eq!(fs::read_to_string(&oren_path).unwrap(), outside);
         let conflict = repeat
             .draft_view(other, &index, &campaign)
@@ -9383,6 +9669,67 @@ mod tests {
         assert!(joined.ends_with("# Zarel\n\nKeep this.\n"));
         let left = fields::patch(&joined, "part_of", Value::Sequence(Vec::new())).unwrap();
         assert_eq!(left, before);
+
+        let commented = before.replace("\n---\n", "\nsplat_allies:\n- '[[Ford]]'\n- '[[Port]]'\n# Keep this note about rivals.\nsplat_rivals: ['[[Gate]]']\n---\n");
+        let reduced = fields::patch(
+            &commented,
+            "allies",
+            Value::Sequence(vec!["[[Ford]]".into()]),
+        )
+        .unwrap();
+        assert_eq!(reduced, commented.replace("- '[[Port]]'\n", ""));
+
+        // Every list editor preserves comments and aliases on the values that stay.
+        for (key, flat, first, second) in [
+            (
+                "participants",
+                "splat_participants",
+                "[[Mara|the fox]]",
+                "[[Finn]]",
+            ),
+            (
+                "relationships",
+                "splat_relationships",
+                "Owes [[Mara]]",
+                "Knows [[Finn]]",
+            ),
+            ("aliases", "aliases", "The Fox", "Zarel, the red"),
+            ("aliases", "alias", "The Fox", "Zarel, the red"),
+            ("tags", "tags", "harbor", "guild"),
+            ("tags", "tag", "harbor", "guild"),
+        ] {
+            let with = |raw: &str| {
+                before.replace(
+                    "splat_type: npc",
+                    &format!("splat_type: npc\n{flat}: {raw}"),
+                )
+            };
+            let original = with(&format!("['{first}'] # keep this"));
+            let updated = fields::patch(
+                &original,
+                key,
+                Value::Sequence(vec![first.into(), second.into()]),
+            )
+            .unwrap();
+            assert!(
+                updated.contains(&format!("{flat}: ['{first}',")),
+                "{updated}"
+            );
+            assert!(updated.contains("] # keep this\n"), "{updated}");
+            assert!(updated.contains(second), "{updated}");
+            assert_eq!(
+                fields::patch(&updated, key, Value::Sequence(vec![])).unwrap(),
+                before
+            );
+
+            let malformed = with("[17]");
+            assert!(fields::patch(&malformed, key, Value::Sequence(vec![first.into()])).is_err());
+            let other = fields::patch(&malformed, "occupation", "Sailor".into()).unwrap();
+            assert_eq!(
+                other,
+                malformed.replace("\n---\n", "\nsplat_occupation: Sailor\n---\n")
+            );
+        }
     }
 
     #[test]
@@ -9410,6 +9757,11 @@ mod tests {
             Some("2 years ago to 6 months ago")
         );
         assert_eq!(date_words(&event("splat_status: done")), None);
+        assert_eq!(
+            when(&event("splat_when: '  '\nsplat_until: 5 years ago")),
+            None
+        );
+        assert_eq!(until(&event("splat_until: ''")), None);
         // Most entries of a type decide its folder. Of two equal folders, the first by name.
         let entries = [
             ("Places/A.md", "location"),
