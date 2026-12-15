@@ -442,8 +442,7 @@ impl InlineInitiative {
             InitiativeEvent::Blur if Run::invalid_total(&run.total_text(self.row)) => {}
             InitiativeEvent::Blur => run.close_total(),
             InitiativeEvent::Cancel => {
-                run.inline_totals
-                    .remove(&run.fight.state.participants[self.row].key);
+                run.inline_totals.remove(&run.fight.rows()[self.row].key);
                 run.close_total();
             }
         }
@@ -460,7 +459,7 @@ impl Run {
     /// let _ = splat_encounters_ui::encounter_run::view::set_exhaustion(0, 7);
     /// ```
     pub fn step_exhaustion(&mut self, index: usize, step: ExhaustionStep) {
-        let Some((at, level)) = self.fight.state.participants.get(index).and_then(|p| {
+        let Some((at, level)) = self.fight.rows().get(index).and_then(|p| {
             p.conditions
                 .iter()
                 .position(|c| c.name().starts_with("Exhaustion"))
@@ -508,12 +507,7 @@ impl Run {
         );
         // An added note ends its own row's words, and nothing else does.
         let noted = match &command {
-            Command::Note(index, _) => self
-                .fight
-                .state
-                .participants
-                .get(*index)
-                .map(|p| p.key.clone()),
+            Command::Note(index, _) => self.fight.rows().get(*index).map(|p| p.key.clone()),
             _ => None,
         };
         let replace_setup = match &command {
@@ -523,8 +517,7 @@ impl Run {
             }
             Command::RollNpcs(_) => self
                 .fight
-                .state
-                .participants
+                .rows()
                 .iter()
                 .enumerate()
                 .filter_map(|(index, p)| p.npc.then_some(index))
@@ -568,13 +561,7 @@ impl Run {
         self.page
             .keyboard_row
             .as_ref()
-            .and_then(|key| {
-                self.fight
-                    .state
-                    .participants
-                    .iter()
-                    .position(|p| &p.key == key)
-            })
+            .and_then(|key| self.fight.row_for_key(key))
             .unwrap_or(self.page.selected)
     }
 
@@ -585,12 +572,7 @@ impl Run {
     }
 
     fn set_key_row(&mut self, row: usize) {
-        self.page.keyboard_row = self
-            .fight
-            .state
-            .participants
-            .get(row)
-            .map(|p| p.key.clone());
+        self.page.keyboard_row = self.fight.rows().get(row).map(|p| p.key.clone());
     }
 
     /// Ctrl+Up and Ctrl+Down: move the keyboard's row in turn order, selecting nothing, so the
@@ -627,7 +609,7 @@ impl Run {
     pub fn toggle_key_row_half(&mut self) {
         let row = self.key_row();
         if self.can_toggle_half(row) {
-            let key = self.fight.state.participants[row].key.clone();
+            let key = self.fight.rows()[row].key.clone();
             self.toggle_half(&key);
         }
     }
@@ -667,7 +649,7 @@ impl Run {
     }
 
     pub fn open_initiative(&mut self, index: usize) {
-        if index >= self.fight.state.participants.len() {
+        if index >= self.fight.rows().len() {
             return;
         }
         self.page.live_initiative = Some(InlineInitiative {
@@ -690,7 +672,7 @@ impl Run {
     }
 
     pub fn total_draft(&self, index: usize) -> Option<&str> {
-        let key = &self.fight.state.participants.get(index)?.key;
+        let key = &self.fight.rows().get(index)?.key;
         self.inline_totals.get(key).map(String::as_str)
     }
 
@@ -703,7 +685,7 @@ impl Run {
     }
 
     fn field_total(&self, index: usize, field: TotalField) -> String {
-        let p = &self.fight.state.participants[index];
+        let p = &self.fight.rows()[index];
         let totals = match field {
             TotalField::Roster => &self.inline_totals,
             TotalField::Correct => &self.correct_totals,
@@ -719,7 +701,7 @@ impl Run {
     }
 
     fn edit_total(&mut self, index: usize, field: TotalField, words: &str) {
-        let Some(p) = self.fight.state.participants.get(index) else {
+        let Some(p) = self.fight.rows().get(index) else {
             return;
         };
         let totals = match field {
@@ -746,7 +728,7 @@ impl Run {
     }
 
     fn submit_total(&mut self, index: usize, field: TotalField) {
-        let Some(p) = self.fight.state.participants.get(index) else {
+        let Some(p) = self.fight.rows().get(index) else {
             return;
         };
         let key = p.key.clone();
@@ -758,13 +740,13 @@ impl Run {
             && p.initiative != Some(total)
         {
             self.run_command(Command::Initiative(index, Some(total)));
-            if self.fight.state.participants[index].initiative != Some(total) {
+            if self.fight.rows()[index].initiative != Some(total) {
                 return;
             }
         }
         // Both editors can hold a draft. End the other one only if it
         // now agrees with the committed value.
-        let committed = self.fight.state.participants[index].initiative;
+        let committed = self.fight.rows()[index].initiative;
         for (owner, totals) in [
             (TotalField::Roster, &mut self.inline_totals),
             (TotalField::Correct, &mut self.correct_totals),
@@ -789,20 +771,14 @@ impl Run {
         if !self.try_command(Command::RollNpcs(mode)) {
             return;
         }
-        self.page.focus_field =
-            self.fight
-                .state
-                .participants
-                .iter()
-                .enumerate()
-                .position(|(i, p)| {
-                    p.present
-                        && (p.initiative.is_none()
-                            || self
-                                .setup_inputs
-                                .get(&i)
-                                .is_some_and(|v| Self::invalid_total(v)))
-                });
+        self.page.focus_field = self.fight.rows().iter().enumerate().position(|(i, p)| {
+            p.present
+                && (p.initiative.is_none()
+                    || self
+                        .setup_inputs
+                        .get(&i)
+                        .is_some_and(|v| Self::invalid_total(v)))
+        });
         if self.page.focus_field.is_none() {
             self.after_last_initiative();
         }
@@ -811,9 +787,9 @@ impl Run {
     /// Enter in a row's initiative field: on to the next row without a total; after the last,
     /// to Begin combat, so one more Enter begins.
     pub fn initiative_entered(&mut self, index: usize) {
-        let count = self.fight.state.participants.len();
+        let count = self.fight.rows().len();
         self.page.focus_field = (1..count).map(|step| (index + step) % count).find(|i| {
-            let p = &self.fight.state.participants[*i];
+            let p = &self.fight.rows()[*i];
             p.present
                 && (p.initiative.is_none()
                     || self
@@ -893,13 +869,7 @@ impl Run {
 
     /// Give a target half or full damage again (its ½ mark, or H on its row).
     pub fn toggle_half(&mut self, key: &str) {
-        let Some(index) = self
-            .fight
-            .state
-            .participants
-            .iter()
-            .position(|p| p.key == key)
-        else {
+        let Some(index) = self.fight.row_for_key(key) else {
             return;
         };
         if !self.can_toggle_half(index) {
@@ -1270,8 +1240,7 @@ impl Run {
     pub fn party_sync_off(&self) -> bool {
         let mut linked = self
             .fight
-            .state
-            .participants
+            .rows()
             .iter()
             .enumerate()
             .filter(|(_, p)| super::remote_identity(p).is_some())
@@ -1312,12 +1281,8 @@ impl Run {
                 return None;
             }
             let count = |test: &dyn Fn(usize) -> bool| rows.iter().filter(|i| test(**i)).count();
-            let state = |i: usize| {
-                design::hp_state(
-                    self.fight.state.participants[i].hp(),
-                    self.fight.state.participants[i].max_hp,
-                )
-            };
+            let state =
+                |i: usize| design::hp_state(self.fight.rows()[i].hp(), self.fight.rows()[i].max_hp);
             let syncs_in = |wanted: SyncState| {
                 count(&|i| {
                     self.fight
@@ -1366,13 +1331,7 @@ impl Run {
 
     /// Both effect fields edit the same participant's draft.
     pub fn submit_effect(&mut self, key: &str, inline: bool) {
-        let Some(index) = self
-            .fight
-            .state
-            .participants
-            .iter()
-            .position(|p| p.key == key)
-        else {
+        let Some(index) = self.fight.row_for_key(key) else {
             return;
         };
         let Some(field) = self.effect_fields.get(key) else {
@@ -1381,7 +1340,7 @@ impl Run {
         let typed = field.words.trim().to_owned();
         if !typed.is_empty()
             && let Err(reason) = self.apply(other_effect_command(
-                &self.fight.state.participants[index],
+                &self.fight.rows()[index],
                 index,
                 typed,
             ))
@@ -1406,9 +1365,7 @@ impl Run {
         if self.fight.state.phase != Phase::Running {
             return;
         }
-        let key = self.fight.state.participants[self.page.selected]
-            .key
-            .clone();
+        let key = self.fight.rows()[self.page.selected].key.clone();
         self.effect_fields.entry(key.clone()).or_default().focus = true;
         self.page.effect_open = Some(key);
     }
@@ -1534,14 +1491,10 @@ impl Run {
     pub fn toggle_party_sync(&mut self) {
         let plan = self.party_sync_plan();
         if let PartySync::Stop(_) = plan {
-            let mut review = crate::combat_sync::StopSync::review(
-                self.fight.syncs.iter().filter_map(|(index, sync)| {
-                    Some((
-                        self.fight.state.participants.get(*index)?.shown_name(),
-                        sync,
-                    ))
-                }),
-            );
+            let mut review =
+                crate::combat_sync::StopSync::review(self.fight.syncs.iter().filter_map(
+                    |(index, sync)| Some((self.fight.rows().get(*index)?.shown_name(), sync)),
+                ));
             // Before a first read, HP and conditions may exist only on the
             // participant. Use the same comparison as a saved run.
             for (index, player) in self.unsent_players() {
@@ -1690,7 +1643,7 @@ impl Run {
             // Each input with the name that a missing one is called by (`Difficulty::named`).
             let (mut party, mut foes) = (Vec::new(), Vec::new());
             let mut characters = false;
-            for p in &self.fight.state.participants {
+            for p in self.fight.rows() {
                 let role = self.fight.state.sides.role(&p.side);
                 if role == Role::Party {
                     let level = scale.level(&p.definition);
@@ -1781,28 +1734,7 @@ impl Run {
             )
         }) {
             let start = previous.before.participants.len();
-            let tied = self
-                .fight
-                .state
-                .participants
-                .iter()
-                .enumerate()
-                .skip(start)
-                .find_map(|(first, arrival)| {
-                    let total = arrival.initiative?;
-                    self.fight
-                        .state
-                        .order
-                        .iter()
-                        .copied()
-                        .rev()
-                        .find(|i| {
-                            *i < start
-                                && self.fight.state.participants[*i].present
-                                && self.fight.state.participants[*i].initiative == Some(total)
-                        })
-                        .map(|before| (first, Fight::roll_block_first(&self.fight.state, before)))
-                });
+            let tied = self.fight.arrival_tie(start);
             let group_line = self.group_arrival_notice(start);
             let line = group_line
                 .as_deref()
@@ -1810,8 +1742,7 @@ impl Run {
             let Some((first, before)) = tied else {
                 return outside_words(line.to_owned()).map(Said::new);
             };
-            let name =
-                Fight::roll_block_name(&self.fight.state, &self.fight.state.participants[before]);
+            let name = Fight::roll_block_name(&self.fight.state, &self.fight.rows()[before]);
             let waits = self.fight.state.phase == Phase::Running
                 && self
                     .fight
@@ -1820,7 +1751,7 @@ impl Run {
                     .iter()
                     .position(|i| *i == before)
                     .is_some_and(|at| at <= self.fight.state.cursor);
-            let total = self.fight.state.participants[first].initiative?;
+            let total = self.fight.rows()[first].initiative?;
             let tie = if group_line.is_some() {
                 format!(" Tied with {name} at\u{a0}{total}, placed after.")
             } else {
@@ -1866,7 +1797,7 @@ impl Run {
     /// The roster shows members; this notice keeps just the group and its totals.
     /// Roll details and member names remain in the unmodified Log.
     pub(super) fn group_arrival_notice(&self, start: usize) -> Option<String> {
-        let added = self.fight.state.participants.get(start..)?;
+        let added = self.fight.rows().get(start..)?;
         let origin = added.first()?.added_from.as_ref()?;
         // A creature added by hand has no group: the notice names the rows it added, in the
         // group's words. `entered by the DM` stays in the Log, which is not spoken to the DM.
@@ -1933,13 +1864,7 @@ impl Run {
 
     /// By side, a creature joins its side's initiative with no roll, when the side has one.
     pub(super) fn joins_side(&self, side: &str) -> bool {
-        self.fight.initiative.grouping == Grouping::BySide
-            && self
-                .fight
-                .state
-                .participants
-                .iter()
-                .any(|p| p.npc && p.side == side && p.initiative.is_some())
+        self.fight.joins_side(side)
     }
 
     /// The newest round this group joined in (0 for setup), from one scan of the participants
@@ -1947,14 +1872,7 @@ impl Run {
     pub fn group_joined(&self, group: &super::RunGroup) -> Option<u64> {
         #[cfg(any(test, feature = "test-support"))]
         GROUP_SCANS.with(|count| count.set(count.get() + 1));
-        self.fight
-            .state
-            .participants
-            .iter()
-            .filter_map(|p| p.added_from.as_ref())
-            .filter(|from| from.group_id == Some(group.id))
-            .map(|from| from.round)
-            .max()
+        self.fight.group_joined(group)
     }
 
     /// What a group's row says about it before its members: when it joined (`joined`, from
@@ -2138,12 +2056,9 @@ impl Run {
     pub fn setup_heal(&self, key: &str) -> Result<(usize, i64), String> {
         let index = self
             .fight
-            .state
-            .participants
-            .iter()
-            .position(|p| p.key == key)
+            .row_for_key(key)
             .ok_or("This participant is no longer here.")?;
-        let p = &self.fight.state.participants[index];
+        let p = &self.fight.rows()[index];
         if p.hp().is_some() && p.hp() == p.max_hp {
             return Err(HEAL_FULL.to_owned());
         }
@@ -2173,13 +2088,7 @@ impl Run {
     /// Set the tag typed in Correct for the row with this key, by one step (`Command::Tag`);
     /// words that cannot be a tag set nothing, and the footer says why.
     pub fn set_tag(&mut self, key: &str) {
-        let Some(index) = self
-            .fight
-            .state
-            .participants
-            .iter()
-            .position(|p| p.key == key)
-        else {
+        let Some(index) = self.fight.row_for_key(key) else {
             return;
         };
         let Some(words) = self.tag_fields.get(key).cloned() else {
@@ -2227,7 +2136,7 @@ impl Run {
         &self,
         index: usize,
     ) -> (design::outcome::Messages<'static, ReferencePress>, bool) {
-        let p = &self.fight.state.participants[index];
+        let p = &self.fight.rows()[index];
         let definition = &p.definition;
         let mut notice = None;
         if let Some(content) = &self.content {
@@ -2282,64 +2191,31 @@ impl Run {
     /// and does not share its roll. Counted by total and by total with shared roll, so a frame
     /// grows with the roster, not with its square.
     pub fn tied_count(&self) -> usize {
-        self.count_ties(0..self.fight.state.participants.len())
+        self.count_ties(0..self.fight.rows().len())
     }
 
     fn count_ties(&self, rows: impl Iterator<Item = usize>) -> usize {
-        if self.fight.initiative.roster_ties {
-            return 0;
-        }
-        let mut totals = std::collections::HashMap::<i64, usize>::new();
-        let mut shared = std::collections::HashMap::<(i64, &str), usize>::new();
-        for p in self.fight.state.participants.iter().filter(|p| p.present) {
-            if let Some(total) = p.initiative {
-                *totals.entry(total).or_default() += 1;
-                if let Some(roll) = &p.shared_roll {
-                    *shared.entry((total, roll.as_str())).or_default() += 1;
-                }
-            }
-        }
-        rows.map(|index| &self.fight.state.participants[index])
-            .filter(|p| p.present)
-            .filter(|p| {
-                p.initiative.is_some_and(|total| {
-                    let same = p
-                        .shared_roll
-                        .as_deref()
-                        .map_or(1, |roll| shared[&(total, roll)]);
-                    totals[&total] > same
-                })
-            })
-            .count()
+        self.fight.count_ties(rows)
     }
 
     #[cfg(test)]
     fn setup_tied(&self, index: usize) -> bool {
-        let p = &self.fight.state.participants[index];
+        let p = &self.fight.rows()[index];
         !self.fight.initiative.roster_ties
             && p.present
             && p.initiative.is_some()
-            && self
-                .fight
-                .state
-                .participants
-                .iter()
-                .enumerate()
-                .any(|(other, q)| {
-                    index != other
-                        && q.present
-                        && p.initiative == q.initiative
-                        && !self.shared_initiative(index, other)
-                })
+            && self.fight.rows().iter().enumerate().any(|(other, q)| {
+                index != other
+                    && q.present
+                    && p.initiative == q.initiative
+                    && !self.shared_initiative(index, other)
+            })
     }
 
     pub(super) fn setup_hidden_attention(&self, rows: &[usize]) -> String {
         let missing = rows
             .iter()
-            .filter(|&&i| {
-                self.fight.state.participants[i].present
-                    && self.fight.state.participants[i].initiative.is_none()
-            })
+            .filter(|&&i| self.fight.rows()[i].present && self.fight.rows()[i].initiative.is_none())
             .count();
         let tied = self.count_ties(rows.iter().copied());
         let mut words = String::new();
@@ -2357,8 +2233,8 @@ impl Run {
 
     #[cfg(test)]
     fn shared_initiative(&self, a: usize, b: usize) -> bool {
-        let p = &self.fight.state.participants[a];
-        let q = &self.fight.state.participants[b];
+        let p = &self.fight.rows()[a];
+        let q = &self.fight.rows()[b];
         p.shared_roll.is_some() && p.shared_roll == q.shared_roll
     }
 
@@ -2375,18 +2251,7 @@ impl Run {
         index: usize,
         position: usize,
     ) -> Option<(usize, Option<usize>, Option<usize>)> {
-        let p = &self.fight.state.participants[index];
-        if self.fight.initiative.roster_ties || !p.present || p.initiative.is_none() {
-            return None;
-        }
-        let row = |at: &usize| &self.fight.state.participants[self.fight.state.order[*at]];
-        let present = |at: &usize| row(at).present;
-        let tied = |at: &usize| row(at).initiative == p.initiative;
-        let up = (0..position).rev().find(present).filter(tied);
-        let down = (position + 1..self.fight.state.order.len())
-            .find(present)
-            .filter(tied);
-        (up.is_some() || down.is_some()).then_some((position, up, down))
+        self.fight.setup_tie_directions_at(index, position)
     }
 
     // ---- Ended ------------------------------------------------------------------
@@ -2399,7 +2264,7 @@ impl Run {
             full,
             self.undo_target(),
             self.undo_from_sheet(),
-            &self.fight.state.participants,
+            self.fight.rows(),
         );
         forms.target.into_iter().chain(forms.bare).collect()
     }

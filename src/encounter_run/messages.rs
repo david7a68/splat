@@ -64,7 +64,7 @@ impl Run {
                 .setup_inputs
                 .iter()
                 .find_map(|(&index, value)| {
-                    let row = self.fight.state.participants.get(index)?;
+                    let row = self.fight.rows().get(index)?;
                     (row.present && Self::invalid_total(value)).then(|| {
                         format!("Enter a whole initiative total for {}.", row.shown_name())
                     })

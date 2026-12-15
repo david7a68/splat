@@ -54,6 +54,7 @@ impl Fight {
 
     pub(super) fn new(state: State) -> Self {
         Self {
+            automatic_hp: Vec::new(),
             initiative: Initiative::default(),
             storage: None,
             saving: Saving::new(),
