@@ -3,7 +3,7 @@
 //! dialog's words, the Undo forms and the keys, and the other effects of a participant.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use super::{
-    Command, Fight, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run, SHEET_SOURCE,
+    Command, Fight, FocusTarget, Participant, PartySync, Phase, RowFocus, Run, SHEET_SOURCE,
 };
 use crate::{
     combat_sync::SyncState,
@@ -435,7 +435,7 @@ pub enum InitiativeEvent<'a> {
 
 impl InlineInitiative {
     pub fn handle(self, run: &mut Run, event: InitiativeEvent<'_>) {
-        if run.page.live_initiative != Some(self) {
+        if run.page.live_initiative() != Some(self) {
             return;
         }
         match event {
@@ -541,7 +541,7 @@ impl Run {
                 if let Some(key) = noted {
                     self.note_fields.remove(&key);
                     self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
-                } else if follow || (self.page.lookup_open && !keeps_keyboard) {
+                } else if follow || (self.page.lookup_open() && !keeps_keyboard) {
                     self.follow_with_keyboard();
                 }
                 true
@@ -551,29 +551,27 @@ impl Run {
 
     pub(super) fn clear_targets(&mut self) {
         self.dock.step(super::rolling::Move::Withdraw);
-        self.page.also.clear();
-        self.page.halved.clear();
-        self.page.keyboard_row = None;
+        self.page.clear_targets();
     }
 
     /// The row the keyboard acts on: the one Ctrl+Up or Ctrl+Down reached, else the selected
     /// row.
     pub fn key_row(&self) -> usize {
         self.page
-            .keyboard_row
-            .as_ref()
+            .keyboard_row()
             .and_then(|key| self.fight.row_for_key(key))
-            .unwrap_or(self.page.selected)
+            .unwrap_or(self.page.selected())
     }
 
     /// The row Ctrl+Up or Ctrl+Down moved the keyboard to, when it is not the selected row:
     /// the roster marks it.
     pub fn keyboard_mark(&self) -> Option<usize> {
-        Some(self.key_row()).filter(|row| *row != self.page.selected)
+        Some(self.key_row()).filter(|row| *row != self.page.selected())
     }
 
     fn set_key_row(&mut self, row: usize) {
-        self.page.keyboard_row = self.fight.rows().get(row).map(|p| p.key.clone());
+        self.page
+            .point_keyboard(self.fight.rows().get(row).map(|p| p.key.clone()));
     }
 
     /// Ctrl+Up and Ctrl+Down: move the keyboard's row in turn order, selecting nothing, so the
@@ -587,7 +585,7 @@ impl Run {
             .saturating_add_signed(delta)
             .min(order.len().saturating_sub(1));
         self.set_key_row(order[next]);
-        self.page.scroll_to_selected = true;
+        self.page.scroll();
     }
 
     /// Space: the keyboard's row joins the targets of one amount, or leaves them.
@@ -599,7 +597,7 @@ impl Run {
             return;
         }
         // The selected row alone is already the one target: nothing to add or take back.
-        if row == self.page.selected && self.page.also.is_empty() {
+        if row == self.page.selected() && self.page.also().is_empty() {
             return;
         }
         self.toggle_target(row);
@@ -619,15 +617,15 @@ impl Run {
     /// also split a typed amount by hand.
     pub fn can_toggle_half(&self, row: usize) -> bool {
         !self.dock.amount.trim_start().starts_with(['=', '+'])
-            && (!self.page.also.is_empty()
+            && (!self.page.also().is_empty()
                 || self.armed().is_some_and(|armed| armed.damage.is_some()))
             && self.is_target(row)
     }
 
     /// With one target, typing an exact amount overrides its share of the roll.
     pub fn takes_half(&self, row: usize) -> bool {
-        self.page.halved.contains(&row)
-            && (!self.page.also.is_empty()
+        self.page.halved().contains(&row)
+            && (!self.page.also().is_empty()
                 || self.dock.amount_source == super::rolling::AmountSource::Action)
     }
 
@@ -653,7 +651,7 @@ impl Run {
         if index >= self.fight.rows().len() {
             return;
         }
-        self.page.live_initiative = Some(InlineInitiative {
+        self.page.edit_initiative(InlineInitiative {
             row: index,
             instance: Uuid::new_v4(),
         });
@@ -661,11 +659,11 @@ impl Run {
     }
 
     pub fn inline_initiative(&self, index: usize) -> Option<InlineInitiative> {
-        self.page.live_initiative.filter(|edit| edit.row == index)
+        self.page.live_initiative().filter(|edit| edit.row == index)
     }
 
     pub fn initiative_open(&self) -> bool {
-        self.page.live_initiative.is_some()
+        self.page.live_initiative().is_some()
     }
 
     pub(super) fn total_pending(words: &str, committed: Option<i64>) -> bool {
@@ -717,7 +715,7 @@ impl Run {
     }
 
     fn close_total(&mut self) {
-        self.page.live_initiative = None;
+        let _ = self.page.take_initiative();
         if matches!(
             self.page.focus,
             Some(FocusTarget::Row(_, RowFocus::InlineTotal))
@@ -805,20 +803,7 @@ impl Run {
     /// Add or take back one row, for one amount on several targets.
     pub(super) fn toggle_target(&mut self, index: usize) {
         self.dock.step(super::rolling::Move::Withdraw);
-        if index == self.page.selected {
-            if let Some(next) = self.page.also.pop_first() {
-                self.page.selected = next;
-            }
-            self.page.halved.remove(&index);
-        } else if !self.page.also.remove(&index) {
-            self.page.also.insert(index);
-        } else {
-            self.page.halved.remove(&index);
-        }
-        // One target has no half to choose, and a chip that is gone must not still count.
-        if self.page.also.is_empty() {
-            self.page.halved.clear();
-        }
+        self.page.toggle_target(index);
         self.changed_targets();
         self.page.focus = Some(FocusTarget::Amount);
     }
@@ -829,7 +814,7 @@ impl Run {
     /// state, so a Ctrl+click never does both.
     pub fn row_click(&mut self, index: usize, click: RowClick) {
         // A click on another row can leave focus in the field.
-        if let Some(edit) = self.page.live_initiative.filter(|edit| edit.row != index) {
+        if let Some(edit) = self.page.live_initiative().filter(|edit| edit.row != index) {
             edit.handle(self, InitiativeEvent::Blur);
         }
         let mode = match click {
@@ -866,12 +851,8 @@ impl Run {
             return;
         }
         self.dock.step(super::rolling::Move::Withdraw);
-        if self.takes_half(index) {
-            self.page.halved.remove(&index);
-        } else {
-            self.page.halved.insert(index);
-        }
-        if self.page.also.is_empty() {
+        self.page.mark_half(index, !self.takes_half(index));
+        if self.page.also().is_empty() {
             self.dock.step(super::rolling::Move::LoneHalf);
             self.refresh_save_damage();
         }
@@ -881,7 +862,7 @@ impl Run {
     /// Before the first target is chosen the caster holds the card, but takes no damage.
     pub fn is_target(&self, row: usize) -> bool {
         Some(row) != self.save_caster()
-            && (row == self.page.selected || self.page.also.contains(&row))
+            && (row == self.page.selected() || self.page.also().contains(&row))
     }
 
     /// The participants the preview, the roll and Amount all act on, in turn order.
@@ -915,21 +896,16 @@ impl Run {
     }
 
     pub fn select(&mut self, index: usize) {
-        // Bring back the card only when the fight-wide view took its place.
-        if self.page.panel == Panel::Groups
-            || (!self.page.reading_column
-                && matches!(self.page.panel, Panel::Log | Panel::Encounter))
-        {
-            self.page.panel = Panel::Reference;
-        }
+        self.page.reveal_card();
         self.selection_left_save();
-        if self.page.selected != index || !self.page.also.is_empty() || self.page.lookup_open {
+        if self.page.selected() != index || !self.page.also().is_empty() || self.page.lookup_open()
+        {
             self.changed_targets();
         }
         self.clear_targets();
-        if self.page.selected != index {
-            self.page.selected = index;
-            self.page.scroll_to_selected = true;
+        if self.page.selected() != index {
+            self.page.select_row(index);
+            self.page.scroll();
         }
         self.page.focus = Some(FocusTarget::Amount);
     }
@@ -938,7 +914,7 @@ impl Run {
     /// DM may be typing there, and a digit and Enter must never become damage. Only a click
     /// on a row or on Amount itself takes the keyboard from a panel, for one number.
     pub fn follow_with_keyboard(&mut self) {
-        if self.page.lookup_open {
+        if self.page.lookup_open() {
             self.dock.step(super::rolling::Move::ClearAmount);
             self.page.focus = Some(FocusTarget::Side);
         } else {
@@ -953,7 +929,7 @@ impl Run {
 
     pub fn step_selection(&mut self, delta: isize) {
         let order = &self.fight.state.order;
-        let Some(position) = order.iter().position(|i| *i == self.page.selected) else {
+        let Some(position) = order.iter().position(|i| *i == self.page.selected()) else {
             return;
         };
         let next = position
@@ -1314,9 +1290,8 @@ impl Run {
     }
 
     pub fn open_conditions_tab(&mut self) {
-        self.page.panel = Panel::Conditions;
-        self.page.close_lookup = true;
-        self.focus_row(self.page.selected, RowFocus::Conditions);
+        self.page.show_conditions();
+        self.focus_row(self.page.selected(), RowFocus::Conditions);
     }
 
     /// Both effect fields edit the same participant's draft.
@@ -1348,8 +1323,8 @@ impl Run {
             return;
         }
         self.effect_fields.remove(key);
-        if self.page.effect_open.as_deref() == Some(key) {
-            self.page.effect_open = None;
+        if self.page.effect_open() == Some(key) {
+            self.page.edit_effect(None);
         }
         if self.fight.state.phase == Phase::Running {
             self.follow_with_keyboard();
@@ -1361,10 +1336,10 @@ impl Run {
         if self.fight.state.phase != Phase::Running {
             return;
         }
-        let key = self.fight.rows()[self.page.selected].key.clone();
+        let key = self.fight.rows()[self.page.selected()].key.clone();
         self.effect_fields.entry(key.clone()).or_default();
-        self.focus_row(self.page.selected, RowFocus::InlineEffect);
-        self.page.effect_open = Some(key);
+        self.focus_row(self.page.selected(), RowFocus::InlineEffect);
+        self.page.edit_effect(Some(key));
     }
 
     pub fn sync_needs_sign_in(&self) -> bool {
@@ -2030,7 +2005,7 @@ impl Run {
     /// A repair pressed under a group's fault in Arrivals.
     pub fn group_repair(&mut self, group: uuid::Uuid, repair: GroupRepair) {
         match repair {
-            GroupRepair::Packages => self.page.wants_packages = true,
+            GroupRepair::Packages => self.page.request_packages(),
             GroupRepair::EditGroup => {
                 if let Some(path) = self
                     .groups
@@ -2039,7 +2014,7 @@ impl Run {
                     .find(|found| found.id == group)
                     .map(|found| found.path.clone())
                 {
-                    self.page.wants_group_editor = Some(path);
+                    self.page.request_group_editor(path);
                 }
             }
         }
@@ -2173,7 +2148,7 @@ impl Run {
     /// A press in the stat-block pane's footer.
     pub fn reference_press(&mut self, press: design::outcome::Press<ReferencePress>) {
         match press.id {
-            ReferencePress::Read(at) => self.page.lookup_request = Some(at),
+            ReferencePress::Read(at) => self.page.request_lookup(at),
         }
     }
 

@@ -40,7 +40,7 @@ pub(super) fn creature_list(
     cx: &mut Context<SplatRoot>,
 ) -> Option<CreatureList> {
     let run = root.app.encounters.run().filter(|run| {
-        run.page.panel == Panel::Groups && !run.page.hide_panel && run.ad_hoc.picked.is_none()
+        run.page.panel() == Panel::Groups && !run.page.hide_panel() && run.ad_hoc.picked.is_none()
     })?;
     let (matches, shown) = run.creature_matches();
     let count = matches.len();
@@ -136,7 +136,7 @@ pub(super) fn render(
     let index = if panel == Panel::Reference {
         run.panel_row()
     } else {
-        run.page.selected
+        run.page.selected()
     };
     let Some(p) = run.state().participants.get(index) else {
         return div().into_any_element();
@@ -172,7 +172,7 @@ pub(super) fn render(
             top = top.children(reading.shortcuts(&scroll, |name| {
                 kit::Button::quiet(ElementId::Name(format!("run-jump-{name}").into()), name)
             }));
-        } else if panel == Panel::Reference && run.page.sheet_page == 1 {
+        } else if panel == Panel::Reference && run.page.sheet_page() == 1 {
             actions = !run.chips(index).is_empty();
         }
         if panel == Panel::Reference {
@@ -347,10 +347,10 @@ fn close(title: &str, cx: &mut Context<SplatRoot>) -> kit::IconButton {
         format!("Close {title}"),
     )
     .on_click(on_run(cx, |run| {
-        if run.page.panel == Panel::Groups {
+        if run.page.panel() == Panel::Groups {
             run.close_arrivals();
         } else {
-            run.page.panel = Panel::Reference;
+            run.page.show(Panel::Reference);
         }
     }))
 }
@@ -397,17 +397,17 @@ fn tabs<const N: usize>(
     let chosen = panels
         .iter()
         .position(|panel| {
-            !run.page.hide_panel
-                && (*panel == run.page.panel
-                    || (run.page.reading_column
+            !run.page.hide_panel()
+                && (*panel == run.page.panel()
+                    || (run.page.reading_column()
                         && *panel == Panel::Reference
-                        && matches!(run.page.panel, Panel::Log | Panel::Encounter)))
+                        && matches!(run.page.panel(), Panel::Log | Panel::Encounter)))
         })
         .unwrap_or(usize::MAX);
     kit::Segmented::new(id, labels, chosen).on_select(kit::on_edit(cx, move |root, at: &usize| {
         if let Some(run) = root.app.encounters.run_mut() {
-            run.page.panel = panels[*at];
-            run.page.close_lookup |= run.page.hide_panel;
+            run.page.show(panels[*at]);
+            run.page.make_room();
         }
     }))
 }
@@ -504,7 +504,7 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
     if run.state().phase == Phase::Setup {
         names.sort_by_key(|(index, _)| {
             (
-                *index != run.page.selected,
+                *index != run.page.selected(),
                 run.syncs()[index].state() != SyncState::Conflict,
             )
         });
@@ -730,10 +730,10 @@ fn sheet(
         .copied()
         .filter(|(page, _)| *page != 2 || spells)
         .collect();
-    let page = if !spells && run.page.sheet_page == 2 {
+    let page = if !spells && run.page.sheet_page() == 2 {
         0
     } else {
-        run.page.sheet_page
+        run.page.sheet_page()
     };
     let chosen = pages.iter().position(|(at, _)| *at == page).unwrap_or(0);
     let numbers: Vec<usize> = pages.iter().map(|(at, _)| *at).collect();
@@ -750,7 +750,7 @@ fn sheet(
                 if let Some(run) = root.app.encounters.run_mut()
                     && let Some(page) = numbers.get(*at)
                 {
-                    run.page.sheet_page = *page;
+                    run.page.show_sheet_page(*page);
                 }
             })),
         )
@@ -899,7 +899,7 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
             .pl(theme::S)
             .child(armed_controls(&armed, cx));
         let mut detail = kit::h_flex().gap(theme::XS);
-        if actor != run.page.selected {
+        if actor != run.page.selected() {
             let kind = if sheet { "sheet" } else { "stat block" };
             let label = format!("{} · {kind}", run.state().participants[actor].shown_name());
             detail = detail.child(kit::target(
@@ -1040,7 +1040,7 @@ pub(super) fn compact_actions(
             .into_any_element();
     }
     let chips = run.chips(row);
-    let death_saves = run.state().participants[run.page.selected].shows_death_saves();
+    let death_saves = run.state().participants[run.page.selected()].shows_death_saves();
     let mut line = kit::h_flex()
         .relative()
         .child(kit::markdown::select::entry(
@@ -1053,7 +1053,7 @@ pub(super) fn compact_actions(
     if death_saves {
         let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
             .density(Density::Read)
-            .on_click(on_run(cx, |run| run.page.close_lookup = true));
+            .on_click(on_run(cx, |run| run.page.request_close_lookup()));
         room -= saves.leading_width(window) + theme::XS;
         line = line.child(kit::button::toolbar(saves));
     }
@@ -1786,7 +1786,7 @@ fn sync_settings(
             .gap(theme::XS)
             .child(
                 kit::Link::new("run-sync-connect", "Connect D&D Beyond")
-                    .on_click(on_run(cx, |run| run.page.wants_sign_in = true)),
+                    .on_click(on_run(cx, |run| run.page.request_sign_in())),
             )
             .into_any_element();
     }
@@ -1810,10 +1810,10 @@ pub(super) fn reading_column(
     height: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
-    let (id, top) = match run.page.panel {
+    let (id, top) = match run.page.panel() {
         Panel::Log | Panel::Encounter => (
-            body_id(run, run.page.panel, run.page.selected),
-            heading(run.page.panel, cx),
+            body_id(run, run.page.panel(), run.page.selected()),
+            heading(run.page.panel(), cx),
         ),
         _ => (
             format!("run-recent-log-{}", run.id()),
@@ -1823,7 +1823,7 @@ pub(super) fn reading_column(
         ),
     };
     let scroll = root.pages.run.panel_scroll(&id);
-    let body = match run.page.panel {
+    let body = match run.page.panel() {
         Panel::Log => log(&root.pages.run, run, cx),
         Panel::Encounter => prep(run, &scroll, cx),
         _ => {
@@ -2066,7 +2066,7 @@ fn arrivals_top(
                             .opens_form()
                             .plain()
                             .density(Density::Read)
-                            .on_click(on_run(cx, |run| run.page.wants_new_group = true)),
+                            .on_click(on_run(cx, |run| run.page.request_new_group())),
                     ),
             )
             .into_any_element();

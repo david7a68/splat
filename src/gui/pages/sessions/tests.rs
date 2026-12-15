@@ -8890,8 +8890,8 @@ fn prep_to_table() {
     shell.click("Correct");
     let (panel, selected) = shell.read_run(|run| {
         (
-            run.page.panel,
-            run.state().participants[run.page.selected].name.clone(),
+            run.page.panel(),
+            run.state().participants[run.page.selected()].name.clone(),
         )
     });
     assert_eq!(panel, crate::encounter_run::Panel::Record);
@@ -8921,7 +8921,7 @@ fn prep_to_table() {
     // With values of one and four digits (HP 9 of 1,000), each Clear still starts at one x.
     shell.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
-        let at = run.page.selected;
+        let at = run.page.selected();
         run.run_command(crate::encounter_run::Command::Health(
             at,
             Some(9),
@@ -8931,7 +8931,12 @@ fn prep_to_table() {
     clears_line_up(&mut shell);
     shell.update_and_notify(|root| root.app.encounters.run_mut().unwrap().undo());
     shell.update_and_notify(|root| {
-        root.app.encounters.run_mut().unwrap().page.panel = crate::encounter_run::Panel::Encounter;
+        root.app
+            .encounters
+            .run_mut()
+            .unwrap()
+            .page
+            .show(crate::encounter_run::Panel::Encounter);
     });
 
     // 04: a player who did not arrive is marked in setup: no field moves, Add to fight keeps

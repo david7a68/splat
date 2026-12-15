@@ -36,7 +36,7 @@ fn participant(shell: &mut Shell, name: &str) -> crate::encounter_run::Participa
 fn fight_input(shell: &mut Shell) -> (usize, Option<usize>, String, usize) {
     shell.read_run(|run| {
         (
-            run.page.selected,
+            run.page.selected(),
             run.current(),
             run.amount().to_owned(),
             run.step_count(),
@@ -68,7 +68,7 @@ fn encounter_run_live() {
     // A click selects a row; the keyboard goes to Amount, so digits and Enter damage it.
     shell.click("Ember Cultist");
     assert_eq!(
-        shell.read_run(|run| { run.state().participants[run.page.selected].name.clone() }),
+        shell.read_run(|run| { run.state().participants[run.page.selected()].name.clone() }),
         "Ember Cultist"
     );
     shell.capture("encounter-run__04-participant-selected__1200x800");
@@ -182,9 +182,9 @@ fn encounter_run_live() {
     let targets = |shell: &mut Shell| {
         shell.read_run(|run| {
             (
-                run.page.also.clone(),
-                run.page.halved.clone(),
-                run.page.selected,
+                run.page.also().clone(),
+                run.page.halved().clone(),
+                run.page.selected(),
             )
         })
     };
@@ -369,12 +369,12 @@ fn encounter_run_live() {
 
     // Conditions: the dock opens the tab; a toggle adds one; U takes it back.
     shell.click("id:run-dock-conditions");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions);
     shell.capture("encounter-run__06-condition-tab__1200x800");
     shell.click("Cinder Wolf 1");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions);
     shell.click("Ember Cultist");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions);
     shell.click("Frightened");
     assert!(
         participant(&mut shell, "Ember Cultist")
@@ -409,12 +409,12 @@ fn encounter_run_live() {
     );
     shell.press("ctrl-up space");
     assert_eq!(
-        shell.read_run(|run| run.page.also.len()),
+        shell.read_run(|run| run.page.also().len()),
         1,
         "Space targets the keyboard row after F6 returns"
     );
     shell.press("space");
-    assert!(shell.read_run(|run| run.page.also.is_empty()));
+    assert!(shell.read_run(|run| run.page.also().is_empty()));
     let frightened = |shell: &mut Shell| {
         participant(shell, "Ember Cultist")
             .conditions
@@ -496,9 +496,9 @@ fn encounter_run_live() {
     // new number are one step, one Log line and one Undo step, on Enter.
     shell.click("Ember Cultist");
     shell.click("Correct");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Record);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Record);
     shell.click("Correct");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Reference);
     shell.click("Correct");
     let counts =
         |shell: &mut Shell| shell.read_run(|run| (run.step_count(), run.state().log.len()));
@@ -655,7 +655,7 @@ fn encounter_run_small() {
     shell.type_text("Marked");
     shell.expect_unclipped("Effect");
     assert!(shell.shows_text("Enter sets current HP."));
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Reference);
     assert!(shell.read_run(|run| {
         run.effect_fields
             .values()
@@ -710,7 +710,7 @@ fn encounter_run_small() {
         "Redo is clear of Next turn: {redo:?} {next:?}"
     );
     shell.click("Conditions for this participant");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions);
     shell.capture("encounter-run__08b-redo__960x640");
 
     // The Keys panel lists the run's key table first at the narrowest window (the app's keys
@@ -730,7 +730,7 @@ fn encounter_run_small() {
         "Escape closes the Keys panel"
     );
     shell.click("Conditions for this participant");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Reference);
 
     // Cast at the smallest window: Tab reaches it and scrolls it into the stat block's view,
     // and Enter casts. Undo, then S casts it from the keyboard too. A longer stat block puts
@@ -880,7 +880,7 @@ fn encounter_run_setup() {
             .position(|p| p.name == first)
             .unwrap();
         run.select(at);
-        run.page.panel = Panel::Record;
+        run.page.show(Panel::Record);
     });
     if participant(&mut shell, &players[0])
         .initiative_bonus
@@ -914,7 +914,7 @@ fn encounter_run_setup() {
         let max = run.state().participants[a].max_hp.unwrap();
         run.run_command(Command::Health(a, Some(max - 8), Some(max)));
         run.select(b);
-        run.page.panel = Panel::Record;
+        run.page.show(Panel::Record);
         max
     });
     shell.settle();
@@ -989,7 +989,7 @@ fn encounter_run_setup() {
     // A DM note typed for another row and not added stays that row's own: it neither moves
     // to the tagged row nor ends with the tag's step.
     shell.click(&a);
-    shell.update_app(|app| app.encounters.run_mut().unwrap().page.panel = Panel::Record);
+    shell.update_app(|app| app.encounters.run_mut().unwrap().page.show(Panel::Record));
     shell.type_in("DM note", "Watch the door");
     let first = a.clone();
     let a = b.clone();
@@ -1100,13 +1100,13 @@ fn encounter_run_setup() {
     }
     small.press("escape");
     small.press("ctrl-k");
-    assert!(small.lookup_open() && small.read_run(|run| run.page.hide_panel));
+    assert!(small.lookup_open() && small.read_run(|run| run.page.hide_panel()));
     small.click("Prep");
     assert!(!small.lookup_open());
-    assert_eq!(small.read_run(|run| run.page.panel), Panel::Encounter);
+    assert_eq!(small.read_run(|run| run.page.panel()), Panel::Encounter);
     small.expect_bounds("id:run-back-to-creature", "the requested panel is visible");
     small.click("Brannoch Vale");
-    assert_eq!(small.read_run(|run| run.page.panel), Panel::Reference);
+    assert_eq!(small.read_run(|run| run.page.panel()), Panel::Reference);
     small.capture("encounter-run__12e-setup-card__960x1080");
     // Both copies fit on one line with Roll, even when the name has the keyboard.
     let player = small.expect_unclipped("Initiative for Brannoch Vale");
@@ -1180,7 +1180,7 @@ fn encounter_run_setup() {
     );
     small.press("escape");
     small.click("Log");
-    assert_eq!(small.read_run(|run| run.page.panel), Panel::Log);
+    assert_eq!(small.read_run(|run| run.page.panel()), Panel::Log);
     small.update_app(|app| {
         let run = app.encounters.run_mut().unwrap();
         for row in 0..run.state().participants.len() {
@@ -1315,7 +1315,7 @@ fn encounter_run_setup() {
     shell.update_app(|app| {
         let run = app.encounters.run_mut().unwrap();
         run.heal_fields.clear();
-        run.page.panel = Panel::Record;
+        run.page.show(Panel::Record);
     });
     // Every row has an initiative: each says its place in the order.
     let order: Vec<String> = shell.read_run(|run| {
@@ -1436,7 +1436,7 @@ fn encounter_run_setup() {
     reopen(&mut shell);
     // On arrival, Correct's two fields take the values one at a time, then Shift+A.
     shell.click(&late);
-    shell.update_app(|app| app.encounters.run_mut().unwrap().page.panel = Panel::Record);
+    shell.update_app(|app| app.encounters.run_mut().unwrap().page.show(Panel::Record));
     shell.click_through(&["Set Current HP", "Current HP"]);
     shell.press("ctrl-a backspace");
     shell.type_text("9");
@@ -1556,7 +1556,7 @@ fn run_end_undo_and_close() {
     assert!(blocked.has_text(|text| text.contains(&format!("DM note for {participant}"))));
     blocked.capture("run-pause-draft__01-draft-not-saved__1200x800");
     blocked.click("Back to fight");
-    assert!(blocked.read_run(|run| run.page.panel == Panel::Record && run.page.selected == 0));
+    assert!(blocked.read_run(|run| run.page.panel() == Panel::Record && run.page.selected() == 0));
     assert!(blocked.read_run(|run| run.note_fields.values().any(|words| words == "Hold here")));
     blocked.press("end");
     blocked.type_text(" please");
@@ -1874,11 +1874,9 @@ fn run_strip_on_another_page() {
     let positions = controls.map(|id| shell.expect_bounds(id, "before Undo and reminders"));
     shell.click("id:run-strip-next-turn");
     assert_ne!(before, current_name(&mut shell));
-    assert!(
-        shell.read_run(
-            |run| run.current() == Some(run.key_row()) && run.key_row() == run.page.selected
-        )
-    );
+    assert!(shell.read_run(
+        |run| run.current() == Some(run.key_row()) && run.key_row() == run.page.selected()
+    ));
     assert_eq!(
         positions,
         controls.map(|id| shell.expect_bounds(id, "with Undo and reminders"))
@@ -1923,11 +1921,9 @@ fn run_strip_on_another_page() {
     shell.press("ctrl-down");
     assert!(shell.read_run(|run| run.keyboard_mark().is_some()));
     shell.press("escape");
-    assert!(
-        shell.read_run(
-            |run| run.current() == Some(run.key_row()) && run.key_row() == run.page.selected
-        )
-    );
+    assert!(shell.read_run(
+        |run| run.current() == Some(run.key_row()) && run.key_row() == run.page.selected()
+    ));
     shell.update(|_, _, cx| {
         crate::gui::kit::edge::set_column_width("navigation", Some(180.0), cx);
         cx.notify();
@@ -1944,16 +1940,16 @@ fn run_strip_on_another_page() {
     });
     shell.expect_unclipped("id:run-review-sync-error");
     shell.click("id:run-review-sync-error");
-    assert!(shell.read_run(|run| run.page.panel == Panel::Record
-        && run.state().participants[run.page.selected].name == "Sable Harrowgate"));
+    assert!(shell.read_run(|run| run.page.panel() == Panel::Record
+        && run.state().participants[run.page.selected()].name == "Sable Harrowgate"));
     shell.click("Close Correct");
     shell.click("Encounters");
     shell.expect_unclipped("id:run-strip-sync-error");
     shell.click("id:run-strip-sync-error");
     assert_eq!(shell.page(), Page::Run);
     assert!(
-        shell.read_run(|run| run.page.panel == Panel::Record
-            && run.state().participants[run.page.selected].name == "Sable Harrowgate"),
+        shell.read_run(|run| run.page.panel() == Panel::Record
+            && run.state().participants[run.page.selected()].name == "Sable Harrowgate"),
         "the error opens Correct for the affected character"
     );
     // A turn can tick down another participant’s effect, beside a long conflict and Undo.
@@ -2327,7 +2323,7 @@ fn run_sync_conflict() {
     shell.click("Review conflict");
     shell.expect_no_target("Keep running", "the close prompt is gone");
     assert_eq!(
-        shell.read_run(|run| { run.state().participants[run.page.selected].name.clone() }),
+        shell.read_run(|run| { run.state().participants[run.page.selected()].name.clone() }),
         "Brannoch Vale",
         "Review conflict selects the character"
     );
@@ -2386,8 +2382,8 @@ fn run_sync_conflict() {
     shell.expect_unclipped(&use_iselle);
     shell.read_run(|run| {
         assert_eq!(run.log_len(), lines, "review does not roll");
-        assert!(run.armed().is_none() && run.amount().is_empty() && run.page.also.is_empty());
-        assert_eq!(run.key_row(), run.page.selected);
+        assert!(run.armed().is_none() && run.amount().is_empty() && run.page.also().is_empty());
+        assert_eq!(run.key_row(), run.page.selected());
         assert_eq!(
             run.state().participants[run.panel_row()].name,
             "Iselle Marrowind"
@@ -2575,7 +2571,7 @@ fn run_sync_conflict() {
     });
     small.update_app(|app| {
         let run = app.encounters.run_mut().unwrap();
-        let row = run.page.selected;
+        let row = run.page.selected();
         let sync = run.sync_editor(row).unwrap();
         let max = sync.max_hp().unwrap();
         sync.simulate_sheet(11, max, &sheet);
@@ -2585,7 +2581,7 @@ fn run_sync_conflict() {
         sync.stop();
         sync.start();
         sync.simulate_sheet(11, max, &sheet);
-        run.page.panel = Panel::Groups;
+        run.page.show(Panel::Groups);
     });
     assert_eq!(
         sync_of(&mut small, "Brannoch Vale"),
@@ -2620,7 +2616,7 @@ fn run_sync_conflict() {
     small.expect_no_target(&use_slots, "wait for a fresh read");
     small.update_app(|app| {
         let run = app.encounters.run_mut().unwrap();
-        let row = run.page.selected;
+        let row = run.page.selected();
         let max = run.state().participants[row].max_hp.unwrap();
         run.sync_editor(row)
             .unwrap()
@@ -2629,7 +2625,7 @@ fn run_sync_conflict() {
     small.click_through(&["Review conflict for Brannoch Vale", &use_slots]);
     small.read_run(|run| {
         assert_eq!(
-            run.syncs()[&run.page.selected].values()["slots"]["level1"],
+            run.syncs()[&run.page.selected()].values()["slots"]["level1"],
             1
         );
         assert!(
@@ -2659,7 +2655,7 @@ fn run_correct_sync_editor() {
         "Sync this sheet with D&D Beyond",
         "Correct follows the whole fight",
     );
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Record);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Record);
     shell.expect_no_target("Clear Current HP", "a participant in combat needs HP");
     shell.expect_no_target(
         "Clear Maximum HP",
@@ -2677,7 +2673,7 @@ fn run_correct_sync_editor() {
     let positions = controls(&mut shell);
     let finish = shell.update_app(|app| {
         let run = app.encounters.run_mut().unwrap();
-        run.sync_editor(run.page.selected).unwrap().hold_read()
+        run.sync_editor(run.page.selected()).unwrap().hold_read()
     });
     assert!(shell.shows_text("Reading…"));
     assert_eq!(
@@ -2687,7 +2683,7 @@ fn run_correct_sync_editor() {
     );
     shell.update_app(|app| {
         let run = app.encounters.run_mut().unwrap();
-        finish(run.sync_editor(run.page.selected).unwrap());
+        finish(run.sync_editor(run.page.selected()).unwrap());
     });
     assert_eq!(controls(&mut shell), positions, "a reply moved Correct");
     let before = participant(&mut shell, "Iselle Marrowind")
@@ -2715,7 +2711,7 @@ fn run_correct_sync_editor() {
     shell.capture("run-sync-states__05-correct-sync-editor__1200x1600");
     // Close Correct to return to the selected player’s sheet.
     shell.click("Close Correct");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Reference);
     shell.expect_bounds("id:run-sheet-pages-Overview", "the sheet's page tabs");
     shell.capture("party-from-run__02-sheet-beside-run__1200x1600");
     let (check, dex) = shell.read_run(|run| {
@@ -2826,7 +2822,7 @@ fn run_correct_sync_editor() {
     });
     shell.click(&other);
     assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().page.panel),
+        shell.read(|root| root.app.encounters.run().unwrap().page.panel()),
         Panel::Record
     );
     shell.expect_no_target(dropped, "the result stays with its row");
@@ -2858,7 +2854,7 @@ fn arrivals_with_twin(mut shell: Shell) -> (Shell, uuid::Uuid, uuid::Uuid) {
             .flat_map(|groups| groups.iter())
             .find(|group| group.name == GROUP_GOBLINS && group.id != north)
             .map(|group| group.id);
-        (run.page.panel, first)
+        (run.page.panel(), first)
     });
     assert_eq!(panel, Panel::Groups);
     (shell, first.expect("the first Goblin Wave"), north)
@@ -2875,7 +2871,7 @@ fn run_arrivals_add_tie_and_drag() {
     let mut shell = Shell::new("run-arrivals", Seed::Groups);
     open_saved(&mut shell, RUN);
     shell.click("Add to fight");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Groups);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Groups);
     shell.type_text("Hill giant");
     assert_eq!(
         shell.read_run(|run| run.ad_hoc.query.clone()),
@@ -2884,7 +2880,7 @@ fn run_arrivals_add_tie_and_drag() {
     );
     shell.click("Ember Cultist");
     assert_eq!(
-        shell.read_run(|run| run.page.panel),
+        shell.read_run(|run| run.page.panel()),
         Panel::Reference,
         "selecting a row restores its card"
     );
@@ -3165,9 +3161,9 @@ fn run_effects_on_rows() {
     assert_eq!(
         run_read(&mut shell, |run| run
             .page
-            .effect_open
-            .clone()
-            .unwrap_or_default()),
+            .effect_open()
+            .unwrap_or_default()
+            .to_owned()),
         participant(&mut shell, "Ember Cultist").key,
         "E opens the dock's Effect line"
     );
@@ -3279,7 +3275,7 @@ fn run_effects_on_rows() {
     // Copy log puts the run's name and its whole Log on the clipboard, oldest first, as the
     // Log tab shows them newest first.
     shell.update_and_notify(|root| {
-        root.app.encounters.run_mut().unwrap().page.panel = Panel::Log;
+        root.app.encounters.run_mut().unwrap().page.show(Panel::Log);
     });
     shell.click("Copy log");
     let (name, log) = shell.read_run(|run| (run.name.clone(), run.state().log.clone()));
@@ -3442,13 +3438,13 @@ fn run_effects_on_rows() {
     assert!(blessed(&mut shell, "Ember Cultist"), "Enter adds the words");
     assert!(!blessed(&mut shell, &other), "to their own row only");
     assert_eq!(waiting(&mut shell), None);
-    assert!(shell.read_run(|run| run.page.effect_open.is_none()));
+    assert!(shell.read_run(|run| run.page.effect_open().is_none()));
     // Escape in the field drops its words and closes it (the root passes Escape on).
     shell.type_in("Effect: words for this row", "Haste");
     assert_eq!(waiting(&mut shell).as_deref(), Some("Haste"));
     shell.press("escape");
     assert_eq!(waiting(&mut shell), None, "Escape drops the field's words");
-    assert!(shell.read_run(|run| run.page.effect_open.is_none()));
+    assert!(shell.read_run(|run| run.page.effect_open().is_none()));
     assert!(
         !participant(&mut shell, "Ember Cultist")
             .conditions
@@ -3457,7 +3453,7 @@ fn run_effects_on_rows() {
         "Escape adds nothing"
     );
     // Escape in the Conditions tab's Other effect clears the same draft.
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions);
     shell.click("Other effect");
     shell.type_text("Haste");
     assert_eq!(waiting(&mut shell).as_deref(), Some("Haste"));
@@ -3583,7 +3579,12 @@ fn run_effects_on_rows() {
     // Exhaustion moves one level a press, and a press at 6 says why it stops. Its Undo
     // arithmetic (one step a press) is the run's: `Run::step_exhaustion` and its model test.
     shell.update_and_notify(|root| {
-        root.app.encounters.run_mut().unwrap().page.panel = Panel::Conditions;
+        root.app
+            .encounters
+            .run_mut()
+            .unwrap()
+            .page
+            .show(Panel::Conditions);
     });
     let level = |shell: &mut Shell| {
         participant(shell, "Ember Cultist")
@@ -3613,7 +3614,12 @@ fn run_effects_on_rows() {
     // its caster concentrates on it, as one step with a Log line and Undo. An unrelated step
     // after it is its own.
     shell.update_and_notify(|root| {
-        root.app.encounters.run_mut().unwrap().page.panel = Panel::Reference
+        root.app
+            .encounters
+            .run_mut()
+            .unwrap()
+            .page
+            .show(Panel::Reference)
     });
     let on = |shell: &mut Shell| {
         let p = participant(shell, "Ember Cultist");

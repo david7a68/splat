@@ -194,7 +194,7 @@ impl Run {
     /// the targets it was made for. Beside Lookup a click starts a fresh number.
     pub(super) fn changed_targets(&mut self) {
         self.dock.step(Move::TargetsChanged {
-            lookup_open: self.page.lookup_open,
+            lookup_open: self.page.lookup_open(),
         });
     }
 
@@ -202,16 +202,16 @@ impl Run {
     /// action. The other panels need the full instruction beside Amount.
     pub fn target_hint(&self, panel: super::Panel) -> Option<String> {
         let set = self.dock.amount.trim_start().starts_with('=');
-        if self.page.also.is_empty() {
+        if self.page.also().is_empty() {
             return set.then(|| "Enter sets current HP.".to_owned());
         }
-        let count = self.page.also.len() + 1;
+        let count = self.page.also().len() + 1;
         Some(if set {
             format!("Enter sets current HP on {count} targets.")
         } else if self.dock.amount.trim_start().starts_with('+') {
             format!("Enter heals {count} targets.")
         } else {
-            let share = if self.page.lookup_open {
+            let share = if self.page.lookup_open() {
                 "Click a mark for half or full damage."
             } else {
                 "H halves one share."
@@ -315,13 +315,13 @@ mod tests {
         let hp = |run: &super::Run, i: usize| run.fight.state.participants[i].hp();
         let start = hp(&run, 0).unwrap();
         run.fight.state.participants[0].temporary_hp = 0;
-        run.page.selected = 0;
+        run.page.select_row(0);
         run.dock.step(Move::Amount("-5".into()));
         run.use_amount(Press::Enter);
         assert_eq!(hp(&run, 0), Some(start - 5));
         assert_eq!(run.dock.amount, "");
         // =8 sets HP on each target, as one step of Undo; the other row stays.
-        run.page.also.insert(1);
+        run.page.add_target(1);
         run.dock.step(Move::Amount("=8".into()));
         run.use_amount(Press::Enter);
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(8), Some(8)));
@@ -352,7 +352,7 @@ mod tests {
         assert!(run.takes_half(0));
         run.edit_amount("+5".into());
         assert_eq!(
-            run.target_hint(run.page.panel).as_deref(),
+            run.target_hint(run.page.panel()).as_deref(),
             Some("Enter heals 2 targets.")
         );
         assert!(!run.can_toggle_half(0));
@@ -362,7 +362,7 @@ mod tests {
             .unwrap();
         run.edit_amount("=9".into());
         assert_eq!(
-            run.target_hint(run.page.panel).as_deref(),
+            run.target_hint(run.page.panel()).as_deref(),
             Some("Enter sets current HP on 2 targets.")
         );
         let targets = run.targets();
@@ -370,7 +370,7 @@ mod tests {
         run.use_amount(Press::Enter);
         assert_eq!(run.dock.amount, "=9");
         assert_eq!(run.targets(), targets);
-        assert!(run.page.halved.contains(&0));
+        assert!(run.page.halved().contains(&0));
         assert_eq!(run.fight.history.len(), steps);
         assert_eq!(hp(&run, 0), Some(start - 5));
         assert_eq!(
@@ -391,7 +391,7 @@ mod tests {
             "offered damage belonged to the first row"
         );
         run.edit_amount("5".into());
-        run.page.lookup_open = true;
+        run.page.beside(true, false, false);
         run.select(1);
         assert!(run.dock.amount.is_empty(), "a new number beside Lookup");
     }

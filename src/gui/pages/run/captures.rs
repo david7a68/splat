@@ -45,7 +45,7 @@ fn count(shell: &mut Shell) -> usize {
 }
 
 fn selected(shell: &mut Shell) -> String {
-    shell.read_run(|run| run.state().participants[run.page.selected].name.clone())
+    shell.read_run(|run| run.state().participants[run.page.selected()].name.clone())
 }
 
 fn row_text(shell: &mut Shell, name: &str) -> String {
@@ -258,16 +258,16 @@ fn run_rolls() {
     shell.click("Roll damage");
     let damage = shell.read_run(|run| {
         assert_eq!(run.save_on_row(target), Some(("DEX".into(), 15)));
-        assert_eq!(run.page.halved, [target].into(), "the save marked half");
+        assert_eq!(run.page.halved(), &[target].into(), "the save marked half");
         run.amount().parse::<i64>().unwrap()
     });
     shell.click("Half damage for Cinder Wolf 2");
     assert!(shell.has_text(|words| words.contains("Enter applies full damage")));
-    assert!(shell.read_run(|run| run.page.halved.is_empty()));
+    assert!(shell.read_run(|run| run.page.halved().is_empty()));
     shell.capture("run-rolls__07b-save-full__1200x800");
     shell.click("Half for those at or above DC");
     assert_eq!(
-        shell.read_run(|run| run.page.halved.clone()),
+        shell.read_run(|run| run.page.halved().clone()),
         [target].into()
     );
     assert!(shell.has_text(|words| words.contains("the damage shown for each target")));
@@ -296,7 +296,7 @@ fn run_rolls() {
             before.0
         );
         assert_eq!(run.state().participants[target].hp(), before.1);
-        assert_eq!(run.page.halved, [target].into());
+        assert_eq!(run.page.halved(), &[target].into());
     });
     shell.press("enter");
     on_run(&mut shell, Run::disarm);
@@ -421,7 +421,7 @@ fn run_rolls() {
     }
     select(&mut shell, CASTER);
     on_run(&mut shell, |run| {
-        run.run_command(Command::Tag(run.page.selected, "Blue".into()));
+        run.run_command(Command::Tag(run.page.selected(), "Blue".into()));
     });
     shell.click_starting("Ember Burst");
     shell.click(ATTACKER);
@@ -645,14 +645,14 @@ fn save_damage_layout() {
             shell.click("id:run-edit");
             for key in ["ctrl-k", "ctrl-j"] {
                 shell.press(key);
-                assert!(shell.read_run(|run| run.page.lookup_open));
+                assert!(shell.read_run(|run| run.page.lookup_open()));
                 assert!(
                     shell.shows_text("Click a mark for half or full damage."),
                     "{key}"
                 );
                 shell.expect_unclipped("Half damage for Cinder Wolf 2");
                 shell.press(key);
-                assert!(!shell.read_run(|run| run.page.lookup_open));
+                assert!(!shell.read_run(|run| run.page.lookup_open()));
             }
             layout
         },
@@ -908,7 +908,7 @@ fn party_sync_layout() {
                     shell.expect_unclipped("run-ended-panel-body").size
                 } else {
                     let id = shell.read_run(|run| {
-                        super::panel::body_id(run, run.page.panel, run.page.selected)
+                        super::panel::body_id(run, run.page.panel(), run.page.selected())
                     });
                     shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size)
                 }
@@ -1016,7 +1016,7 @@ const FIELD: &str = "Find or name a creature";
 fn arrivals_made_up(shell: &mut Shell) {
     open_saved(shell, RUN);
     on_run(shell, Run::show_arrivals);
-    assert!(shell.read_run(|run| run.page.panel == Panel::Groups));
+    assert!(shell.read_run(|run| run.page.panel() == Panel::Groups));
 }
 
 /// Arrivals' Find a group: the group named `name` is chosen, and shows as a row.
@@ -1250,7 +1250,7 @@ fn run_add_creature() {
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("7");
     assert_eq!(
-        shell.read_run(|run| run.page.panel),
+        shell.read_run(|run| run.page.panel()),
         Panel::Reference,
         "typing damage shows the selected participant"
     );
@@ -1260,9 +1260,9 @@ fn run_add_creature() {
 
     shell.type_text("Mist");
     shell.press("escape");
-    assert!(shell.read_run(|run| run.ad_hoc.query.is_empty() && run.page.panel == Panel::Groups));
+    assert!(shell.read_run(|run| run.ad_hoc.query.is_empty() && run.page.panel() == Panel::Groups));
     shell.press("escape");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Reference);
     shell.type_text("8");
     assert_eq!(shell.read_run(|run| run.amount().to_owned()), "8");
     shell.press("escape ctrl-g");
@@ -1281,7 +1281,7 @@ fn run_add_creature() {
         shell.read_run(|run| run.ad_hoc.hp.is_empty() && run.ad_hoc.query == "Ghost of the Mill")
     );
     shell.press("escape");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Reference);
     shell.press("ctrl-g");
     assert_eq!(
         shell.read_run(|run| run.ad_hoc.query.clone()),
@@ -1338,7 +1338,7 @@ fn run_add_creature() {
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
 
     select(&mut shell, "Ghost of the Mill");
-    on_run(&mut shell, |run| run.page.panel = Panel::Reference);
+    on_run(&mut shell, |run| run.page.show(Panel::Reference));
     // Nine rows fit the roster: nothing scrolls and no line says what is out of view.
     let end = shell.read(|root| f32::from(root.pages.run.roster_scroll.max_offset().y));
     assert!(end < 1.0, "the roster of nine scrolls by {end}");
@@ -1631,7 +1631,7 @@ fn run_conditions_layout() {
             select(shell, EDGE_TARGET);
             let before = shell.expect_unclipped(EDGE_TARGET);
             on_run(shell, |run| {
-                run.run_command(Command::Condition(run.page.selected, LONG_EFFECT.into()));
+                run.run_command(Command::Condition(run.page.selected(), LONG_EFFECT.into()));
                 run.open_conditions_tab();
             });
             assert_eq!(
@@ -1652,8 +1652,8 @@ fn run_conditions_layout() {
             assert!(last.bottom() <= remove.top() && remove.bottom() <= field.top());
             shell.scroll_into_view("Remove");
             shell.expect_unclipped("Remove");
-            let id =
-                shell.read_run(|run| super::panel::body_id(run, run.page.panel, run.page.selected));
+            let id = shell
+                .read_run(|run| super::panel::body_id(run, run.page.panel(), run.page.selected()));
             let height = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size.height);
             (shell.expect_unclipped(EDGE_TARGET).size.width, height)
         },
@@ -1800,14 +1800,14 @@ fn run_edge_states() {
     assert!(!shell.read_run(|run| run.state().participants[at].concentrates()));
     shell.capture("run-edge-states__03-stop-concentration-undo__1200x800");
 
-    on_run(&mut shell, |run| run.page.panel = Panel::Reference);
+    on_run(&mut shell, |run| run.page.show(Panel::Reference));
     if shell.has_target("Read all conditions") {
         shell.click("Read all conditions");
     } else {
         on_run(&mut shell, Run::open_conditions_tab);
     }
     assert_eq!(
-        shell.read_run(|run| run.page.panel),
+        shell.read_run(|run| run.page.panel()),
         Panel::Conditions,
         "the full effect is read in Conditions"
     );
@@ -2030,14 +2030,14 @@ fn run_effects() {
         &format!("Hold Person 10 rounds, end of {CASTER}’s turn"),
     );
     on_run(&mut shell, Run::open_conditions_tab);
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions);
     // Check the displayed roster targets. The model and the Conditions
     // panel know these effects even when the roster folds both away.
     shell.expect_unclipped("Rule: Frightened");
     shell.expect_unclipped("Wis save DC 15…");
     assert_eq!(kit::probe::find_all("1\u{a0}more").len(), 2);
     shell.capture("run-effects__04-effects-in-conditions__1200x800");
-    on_run(&mut shell, |run| run.page.panel = Panel::Log);
+    on_run(&mut shell, |run| run.page.show(Panel::Log));
     shell.capture("run-effects__05-log__1200x800");
 
     let mut shell = Shell::small("run-effects", Seed::Campaign);
@@ -2051,7 +2051,7 @@ fn run_effects() {
         "{alert:?} runs over the roster at {roster_top:?}"
     );
     shell.capture("run-effects__01-effects-on-its-turn__960x640");
-    on_run(&mut shell, |run| run.page.panel = Panel::Log);
+    on_run(&mut shell, |run| run.page.show(Panel::Log));
     shell.capture("run-effects__05-log__960x640");
 }
 
@@ -2165,7 +2165,7 @@ fn run_lookup_layout() {
             shell.expect_unclipped("Selected: Ember Cultist");
             shell.expect_unclipped("Amount");
             let stop = shell.expect_unclipped("Stop");
-            if shell.read_run(|run| run.page.hide_panel) {
+            if shell.read_run(|run| run.page.hide_panel()) {
                 shell.expect_no_target("Dice", "Lookup leaves more room for targets");
                 shell.expect_no_target(
                     "id:run-edit",
@@ -2180,7 +2180,7 @@ fn run_lookup_layout() {
                 shell.expect_unclipped("Roll dice");
             }
             let size = shell.read(|root| root.pages.run.roster_scroll.bounds().size);
-            let hidden = shell.read_run(|run| run.page.hide_panel);
+            let hidden = shell.read_run(|run| run.page.hide_panel());
             shell.click("Stop");
             shell.type_in(crate::lookup::SEARCH_NAME, "fireball");
             shell.press("enter");
@@ -2197,7 +2197,7 @@ fn run_lookup_layout() {
             }
             shell.click("Conditions for this participant");
             assert_eq!(shell.lookup_open(), !hidden);
-            assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
+            assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions);
             shell.expect_unclipped("Blinded");
             if hidden {
                 open_lookup(shell);
@@ -2541,7 +2541,7 @@ fn npc_in_encounter() {
 
     // 04: Prep has no notes yet, and its Open in Encounters (at its title's words, right of the
     // panel's splitter) opens the encounter, with the way back to the run.
-    on_run(&mut shell, |run| run.page.panel = Panel::Encounter);
+    on_run(&mut shell, |run| run.page.show(Panel::Encounter));
     let title = shell
         .text_bounds(|words| words == "No prep notes yet")
         .expect("Prep says it has no notes");
@@ -2594,7 +2594,7 @@ fn npc_in_encounter() {
         "the clean builder returns to the list"
     );
     shell.click("Back to setup");
-    on_run(&mut shell, |run| run.page.panel = Panel::Encounter);
+    on_run(&mut shell, |run| run.page.show(Panel::Encounter));
     let shown = shell.texts();
     assert!(
         shown.iter().any(|(words, _)| words.contains(NOTES))
@@ -3125,7 +3125,7 @@ fn run_roster_conflict() {
     shell.capture("run-roster-conflict__02-message-on-one-line__1200x800");
 
     select(&mut shell, LOADED_ROW);
-    on_run(&mut shell, |run| run.page.panel = Panel::Reference);
+    on_run(&mut shell, |run| run.page.show(Panel::Reference));
     if shell.has_target("Read all conditions") {
         shell.click("Read all conditions");
     } else {
@@ -3357,7 +3357,7 @@ fn a_prep_link_comes_into_view_on_tab() {
     );
     on_run(&mut shell, move |run| {
         run.setup_details = prep;
-        run.page.panel = Panel::Encounter;
+        run.page.show(Panel::Encounter);
     });
     // Issue 982: the long note builds only the rows near the panel's view.
     let prep = kit::markdown::rows_built(&mut shell);
@@ -3366,7 +3366,8 @@ fn a_prep_link_comes_into_view_on_tab() {
         "the Prep panel builds only the rows near its view: {prep:?}"
     );
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    let id = shell.read_run(|run| super::panel::body_id(run, Panel::Encounter, run.page.selected));
+    let id =
+        shell.read_run(|run| super::panel::body_id(run, Panel::Encounter, run.page.selected()));
     let column = shell.read(|root| root.pages.run.panel_scroll(&id).bounds());
     let ring = format!("{}+6", kit::markdown::FOCUSED);
     assert!(
@@ -3385,7 +3386,7 @@ fn a_prep_link_comes_into_view_on_tab() {
             for control in [TARGET, "Next turn"] {
                 shell.click(control);
                 if control == TARGET {
-                    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
+                    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Reference);
                     shell.click("Prep");
                 }
                 assert_eq!(
@@ -3395,7 +3396,7 @@ fn a_prep_link_comes_into_view_on_tab() {
                 );
             }
             shell.click_through(&["End fight…", "id:run-end-confirm", "Prep"]);
-            assert!(shell.read_run(|run| run.ended() && run.page.panel == Panel::Encounter));
+            assert!(shell.read_run(|run| run.ended() && run.page.panel() == Panel::Encounter));
             let ended = shell.expect_unclipped("run-ended-panel-body");
             shell.update(|root, window, cx| window.focus(&root.focus, cx));
             let start = shell.expect_bounds("+6", "the distant Prep link is a Tab stop in Results");
@@ -3487,7 +3488,7 @@ fn live_spellbook() {
             roster
         );
         capture(&mut shell, "04-prep");
-        assert_eq!(shell.read_run(|run| run.page.selected), mage);
+        assert_eq!(shell.read_run(|run| run.page.selected()), mage);
         shell.click("Close Prep");
         shell.click("Spells");
         capture(&mut shell, "05-spells");

@@ -255,7 +255,7 @@ pub(super) fn close_dialog(
             kit::Button::secondary("run-close-connect", "Connect D&D Beyond").on_click(
                 kit::clicked(cx, move |root| {
                     if let Some(run) = root.app.encounters.run_mut() {
-                        run.page.wants_sign_in = true;
+                        run.page.request_sign_in();
                     }
                     keep(root);
                 }),

@@ -453,8 +453,8 @@ impl Run {
     }
 
     fn open_arrivals(&mut self, focus: ArrivalFocus) {
-        self.page.panel = super::Panel::Groups;
-        self.page.close_lookup = true;
+        self.page.show(super::Panel::Groups);
+        self.page.request_close_lookup();
         self.page.focus = Some(FocusTarget::Arrival(focus));
     }
 
@@ -468,7 +468,7 @@ impl Run {
 
     /// Leave the unfinished form with its fight. The next opening restores it.
     pub fn close_arrivals(&mut self) {
-        self.page.panel = super::Panel::Reference;
+        self.page.show(super::Panel::Reference);
         self.page.focus = (self.fight.state.phase == Phase::Running).then_some(FocusTarget::Amount);
     }
 
@@ -541,7 +541,7 @@ impl Run {
     /// The name in the made-up form, while Arrivals shows it.
     #[cfg(test)]
     pub fn made_up_name(&self) -> Option<&str> {
-        (self.page.panel == super::Panel::Groups
+        (self.page.panel() == super::Panel::Groups
             && self.page.focus == Some(FocusTarget::Arrival(ArrivalFocus::Hp)))
         .then_some(self.ad_hoc.query.as_str())
     }

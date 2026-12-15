@@ -687,16 +687,6 @@ pub enum RowFocus {
     Note,
 }
 
-impl RunPage {
-    pub fn wants_row(&self, key: &str, field: RowFocus) -> bool {
-        matches!(&self.focus, Some(FocusTarget::Row(owner, target)) if owner == key && *target == field)
-    }
-
-    pub fn return_to_side(&mut self) {
-        self.focus = self.lookup_open.then_some(FocusTarget::Side);
-    }
-}
-
 impl Run {
     pub fn focus_row(&mut self, index: usize, field: RowFocus) {
         self.page.focus = self
@@ -707,43 +697,9 @@ impl Run {
     }
 }
 
-pub struct RunPage {
-    /// The row the keyboard reached with Ctrl+Up or Ctrl+Down, without selecting it: Space,
-    /// H, Enter and the row menu act on it (`Run::key_row`). By the participant's key, so a
-    /// row that goes (Undo of an arrival) takes it away. Any selection ends it.
-    keyboard_row: Option<String>,
-    pub focus: Option<FocusTarget>,
-    pub selected: usize,
-    /// More targets for one amount, beside the selected row. Never saved.
-    pub also: BTreeSet<usize>,
-    /// The targets that take half of a damage amount, for a save.
-    pub halved: BTreeSet<usize>,
-    pub panel: Panel,
-    /// The row whose effect the dock's field is open for, by key.
-    pub effect_open: Option<String>,
-    pub scroll_to_selected: bool,
-    /// The open roster editor. Correct keeps a separate draft.
-    live_initiative: Option<view::InlineInitiative>,
-    /// Lookup is beside the run, so the run's own panel gives up its space.
-    pub hide_panel: bool,
-    /// The Log and Prep have a column independent of the selected participant's card.
-    pub reading_column: bool,
-    /// An act that makes this ended fight live again waits for the app, which has the Timeline.
-    pub wants_unend: Option<Unend>,
-    /// Lookup is open. Letters are then the next word of a search, never a command.
-    pub lookup_open: bool,
-    /// A link the DM followed in the side panel.
-    pub lookup_request: Option<crate::lookup::EntryFile>,
-    pub sheet_page: usize,
-    /// The panel needs its space back, so Lookup should close.
-    pub close_lookup: bool,
-    pub wants_sign_in: bool,
-    pub wants_packages: bool,
-    pub wants_new_group: bool,
-    pub wants_group_editor: Option<String>,
-    /// Whether the panel beside the run is Notes, where words typed in Amount belong.
-    pub notes_open: bool,
-}
+#[path = "encounter_run/page.rs"]
+mod page;
+pub use page::RunPage;
 
 pub struct Run {
     draft_editor: splat_content::recovery::Editor,
@@ -1458,33 +1414,7 @@ impl Run {
 
     fn from_state(id: Uuid, name: String, state: State, setup_details: String) -> Self {
         Self {
-            page: RunPage {
-                keyboard_row: None,
-                focus: match state.phase {
-                    Phase::Setup => Some(FocusTarget::FirstMissing),
-                    Phase::Running => Some(FocusTarget::Amount),
-                    Phase::Ended { .. } => None,
-                },
-                selected: 0,
-                also: BTreeSet::new(),
-                halved: BTreeSet::new(),
-                panel: Panel::Encounter,
-                effect_open: None,
-                scroll_to_selected: false,
-                live_initiative: None,
-                hide_panel: false,
-                reading_column: false,
-                lookup_open: false,
-                wants_unend: None,
-                lookup_request: None,
-                close_lookup: false,
-                wants_sign_in: false,
-                wants_packages: false,
-                wants_new_group: false,
-                wants_group_editor: None,
-                notes_open: false,
-                sheet_page: 0,
-            },
+            page: RunPage::new(&state.phase),
             fight: Fight::new(state),
             name,
             id,
@@ -1687,25 +1617,25 @@ impl Run {
         if self.ended() {
             return;
         }
-        self.page.close_lookup = true;
+        self.page.request_close_lookup();
         match self.draft_inputs().first().copied() {
             Some(DraftInput::Row(index, field)) => {
                 self.select(index);
                 self.page.focus = None;
-                self.page.panel = Panel::Record;
+                self.page.show(Panel::Record);
                 match field {
                     RowDraft::Note => self.focus_row(index, RowFocus::Note),
                     RowDraft::Tag => self.focus_row(index, RowFocus::Tag),
                     RowDraft::Effect => {
-                        self.page.panel = Panel::Conditions;
+                        self.page.show(Panel::Conditions);
                         self.focus_row(index, RowFocus::OtherEffect);
                     }
                     RowDraft::SetupTotal => {
-                        self.page.panel = Panel::Reference;
+                        self.page.show(Panel::Reference);
                         self.focus_row(index, RowFocus::SetupTotal);
                     }
                     RowDraft::InlineTotal => {
-                        self.page.panel = Panel::Reference;
+                        self.page.show(Panel::Reference);
                         self.open_initiative(index);
                     }
                     RowDraft::CorrectTotal => self.focus_row(index, RowFocus::CorrectTotal),
@@ -2448,8 +2378,8 @@ impl Run {
     pub fn select_arrival(&mut self, index: usize) {
         if index < self.fight.rows().len() {
             self.select(index);
-            self.page.panel = Panel::Reference;
-            self.page.scroll_to_selected = true;
+            self.page.show(Panel::Reference);
+            self.page.scroll();
         }
     }
     pub fn apply(&mut self, command: Command) -> Result<(), String> {
@@ -2558,7 +2488,7 @@ impl Run {
         self.dock.step(rolling::Move::KeepReroll(&mut None));
         self.dock.step(rolling::Move::Withdraw);
         if self.ended() && !was_ended {
-            self.page.panel = Panel::Log;
+            self.page.show(Panel::Log);
         }
         // X4: a recharge roll's result, which this act owns; the dice field's last total gives
         // its place to it.
@@ -2577,7 +2507,7 @@ impl Run {
             self.end_cast();
         }
         if began {
-            self.page.panel = Panel::Reference;
+            self.page.show(Panel::Reference);
         }
         self.notice_summary = None;
         if let Some((index, total, had, acted)) = live_initiative {
@@ -2599,9 +2529,9 @@ impl Run {
     /// The old turn's targets end even when a strip action or Redo moved the turn.
     fn follow_turn(&mut self) {
         if let Some(current) = self.current() {
-            self.page.selected = current;
+            self.page.select_row(current);
         }
-        self.page.scroll_to_selected = true;
+        self.page.scroll();
         self.clear_targets();
         self.dock.step(rolling::Move::Turn);
     }
@@ -2620,7 +2550,7 @@ impl Run {
         // An ending from the run file can belong to a fight played before another one, so the
         // app decides it by the Timeline.
         if self.undo_unends_saved() {
-            self.page.wants_unend = Some(Unend::Undo);
+            self.page.request_unend(Unend::Undo);
             return;
         }
         self.undo_said();
@@ -2864,7 +2794,7 @@ impl Run {
             self.dock.step(rolling::Move::Withdraw);
             self.fight.end_step_result(step.id);
             if self.ended() && state.phase == Phase::Running {
-                self.page.panel = Panel::Reference;
+                self.page.show(Panel::Reference);
             }
             self.fight.state = state;
             self.forget_removed_participants();
@@ -2895,11 +2825,10 @@ impl Run {
             .retain(|key, _| keys.contains(key.as_str()));
         if self
             .page
-            .effect_open
-            .as_deref()
+            .effect_open()
             .is_some_and(|key| !keys.contains(key))
         {
-            self.page.effect_open = None;
+            self.page.edit_effect(None);
         }
         for totals in [&mut self.inline_totals, &mut self.correct_totals] {
             totals.retain(|key, _| keys.contains(key.as_str()));
@@ -2912,7 +2841,7 @@ impl Run {
         self.fight.syncs.retain(|index, _| *index < count);
         self.fight.sync_shadows.retain(|index, _| *index < count);
         self.setup_inputs.retain(|index, _| *index < count);
-        self.page.live_initiative = self.page.live_initiative.filter(|edit| edit.row < count);
+        self.page.keep_fields(count);
         self.sheet_for = self.sheet_for.filter(|index| *index < count);
         self.forget_removed_rollers();
     }
@@ -3054,13 +2983,13 @@ impl Run {
         self.select(index);
         self.dock.step(rolling::Move::ReviewSync);
         self.page.focus = None;
-        self.page.panel = if state == SyncState::Error {
+        self.page.show(if state == SyncState::Error {
             Panel::Record
         } else {
             Panel::Reference
-        };
-        self.page.scroll_to_selected = true;
-        self.page.close_lookup = true;
+        });
+        self.page.scroll();
+        self.page.request_close_lookup();
         Some(index)
     }
     /// The character whose sheet the side panel wants, if its participant is linked: the
@@ -4277,10 +4206,10 @@ impl Run {
         run.inspiration = saved.inspiration;
         run.fight
             .inspiration_step(fight::InspirationMove::Open(saved.spent_inspiration));
-        run.page.selected = match run.fight.state.phase {
+        run.page.select_row(match run.fight.state.phase {
             Phase::Running => run.fight.state.order[run.fight.state.cursor],
             _ => 0,
-        };
+        });
         run.fight.save_step(SaveMove::Open(Storage::new(
             path.into(),
             path.parent().ok_or("Invalid run location")?.to_owned(),
@@ -4288,9 +4217,9 @@ impl Run {
             Some(bytes),
         )));
         run.rest_order = saved.rest_order;
-        run.page.panel = panel;
+        run.page.show(panel);
         run.keep_party_synced = saved.keep_party_synced;
-        run.page.scroll_to_selected = true;
+        run.page.scroll();
         run.reopened = true;
         Ok((run, saved_undo))
     }
@@ -5510,7 +5439,7 @@ mod tests {
         assert!(run.apply(Command::Health(0, Some(21), Some(20))).is_err());
         let key = run.fight.state.participants[0].key.clone();
         run.page.focus = None;
-        run.page.lookup_open = true;
+        run.page.beside(true, false, false);
         run.heal_fields.insert(key.clone(), "2".into());
         run.heal_in_setup(&key);
         let amount = run.heal_fields.get(&key).map(String::as_str);
@@ -9694,9 +9623,9 @@ mod tests {
             .iter()
             .map(|p| p.hp())
             .collect();
-        run.page.selected = 0;
-        run.page.also.insert(1);
-        run.page.halved.insert(1);
+        run.page.select_row(0);
+        run.page.add_target(1);
+        run.page.mark_half(1, true);
         let steps = run.fight.history.len();
         let lines = run.fight.state.log.len();
         run.apply(run.amount_command(5, super::dock::Act::Damage))
@@ -9719,8 +9648,8 @@ mod tests {
         assert_eq!(run.fight.state.participants[0].hp(), hp[0]);
         assert_eq!(run.fight.state.participants[1].hp(), hp[1]);
         // Half is for a save. Healing goes to every target in full.
-        run.page.also.insert(1);
-        run.page.halved.insert(1);
+        run.page.add_target(1);
+        run.page.mark_half(1, true);
         match run.amount_command(5, super::dock::Act::Heal) {
             Command::Several(commands) => assert!(
                 commands
@@ -9733,10 +9662,10 @@ mod tests {
     #[test]
     fn a_turn_that_moves_from_another_page_lets_go_of_the_targets() {
         let mut run = started();
-        run.page.also.insert(1);
-        run.page.halved.insert(1);
+        run.page.add_target(1);
+        run.page.mark_half(1, true);
         run.next_turn();
-        assert!(run.page.also.is_empty() && run.page.halved.is_empty());
+        assert!(run.page.also().is_empty() && run.page.halved().is_empty());
         // Committing a turn also resets the keyboard without any page handler.
         run.step_key_row(-1);
         run.edit_amount("5".into());
@@ -9751,13 +9680,13 @@ mod tests {
         run.edit_amount("7".into());
         run.redo();
         assert_eq!(run.current(), Some(2));
-        assert_eq!(run.page.selected, 2);
+        assert_eq!(run.page.selected(), 2);
         assert_eq!(run.key_row(), 2);
         assert!(run.dock.amount.is_empty());
         // Even if the two meet, one target takes one amount.
-        run.page.selected = 1;
-        run.page.also.insert(1);
-        run.page.also.insert(0);
+        run.page.select_row(1);
+        run.page.add_target(1);
+        run.page.add_target(0);
         assert_eq!(run.targets().iter().filter(|at| **at == 1).count(), 1);
     }
     #[test]
@@ -10042,12 +9971,12 @@ mod tests {
     #[test]
     fn a_ctrl_click_on_the_selected_row_gives_the_selection_to_another_target() {
         let mut run = run();
-        run.page.selected = 0;
+        run.page.select_row(0);
         run.toggle_target(1);
-        assert!(run.page.also.contains(&1));
+        assert!(run.page.also().contains(&1));
         run.toggle_target(0);
-        assert_eq!(run.page.selected, 1);
-        assert!(run.page.also.is_empty());
+        assert_eq!(run.page.selected(), 1);
+        assert!(run.page.also().is_empty());
     }
     #[test]
     fn the_prep_tab_separates_a_runs_words_from_its_setup() {
@@ -10962,7 +10891,7 @@ mod tests {
         assert!(older.undo_continues());
         older.undo();
         assert_eq!(
-            older.page.wants_unend,
+            older.page.wants_unend(),
             Some(Unend::Undo),
             "the app answers it"
         );
@@ -11345,7 +11274,7 @@ mod tests {
         let ended = serde_json::to_value(&reopened.fight.state).unwrap();
         let turn = (reopened.fight.state.cursor, reopened.fight.state.round);
         // Another row is selected, as after a look at the final state.
-        reopened.page.selected = 2;
+        reopened.page.select_row(2);
         assert_ne!(reopened.fight.state.order[reopened.fight.state.cursor], 2);
         reopened.run_command(Command::Continue);
         assert!(reopened.error.is_none(), "{:?}", reopened.error);
@@ -11354,7 +11283,7 @@ mod tests {
             (reopened.fight.state.cursor, reopened.fight.state.round),
             turn
         );
-        assert_eq!(Some(reopened.page.selected), reopened.current());
+        assert_eq!(Some(reopened.page.selected()), reopened.current());
         assert_eq!(reopened.undo_label(), "Undo: continue fight");
         assert_eq!(
             reopened.fight.state.loot[&rolled].len(),
@@ -11902,7 +11831,7 @@ mod tests {
         run.fight.state.random = Random::controlled([10, 4]);
         run.play(Command::AddGroup(guard_group("Wave", 2), None));
         assert_eq!(run.undo_label(), "Undo: add Wave");
-        run.page.selected = 4;
+        run.page.select_row(4);
         run.setup_inputs.insert(4, "7".into());
         run.fight
             .syncs
@@ -11914,7 +11843,8 @@ mod tests {
         assert_eq!(run.fight.state.log, before_log);
         assert_eq!(run.current(), Some(1));
         assert_eq!(
-            run.page.selected, 1,
+            run.page.selected(),
+            1,
             "a row that went away moves to the current turn"
         );
         assert!(run.setup_inputs.is_empty() && run.fight.syncs.is_empty());
@@ -12018,7 +11948,7 @@ mod tests {
         let count = (MAX_PARTICIPANTS - before - 1) as u64;
         reopened.play(Command::AddGroup(guard_group("Wave", count), Some(8)));
         reopened.page.focus = None;
-        reopened.page.lookup_open = true;
+        reopened.page.beside(true, false, false);
         reopened.ad_hoc = ghost;
         let words = serde_json::to_value(&reopened.ad_hoc).unwrap();
         reopened.add_creature_from_form();
@@ -12319,7 +12249,7 @@ mod tests {
         let id = unknown[0].entry.id;
         run.party = Some(Arc::new(unknown.to_vec()));
         run.page.focus = None;
-        run.page.lookup_open = true;
+        run.page.beside(true, false, false);
         run.member_totals.insert(id, "12".into());
         run.member_joins(id, None);
         let total = run.member_totals.get(&id).map(String::as_str);
@@ -13332,7 +13262,7 @@ mod tests {
         );
 
         run.page.focus = None;
-        run.page.lookup_open = true;
+        run.page.beside(true, false, false);
         let long = "x".repeat(start::TAG_LIMIT + 1);
         run.tag_fields.insert(key.clone(), long.clone());
         run.set_tag(&key);
@@ -13350,7 +13280,7 @@ mod tests {
         let mut run = started_run_in(dir.path(), campaign);
         // The first frame consumed the setup request before the DM typed.
         run.page.focus = None;
-        run.page.lookup_open = true;
+        run.page.beside(true, false, false);
         let wave = guard_group("Wave", 1);
         let id = wave.id;
         run.set_groups(Arc::new(vec![wave]));

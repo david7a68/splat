@@ -46,7 +46,7 @@ pub(crate) fn review_conflict(root: &mut SplatRoot, key: Option<&str>) {
     if let Some(run) = root.app.encounters.run_mut()
         && let Some(index) = run.review_conflict(key)
     {
-        let id = panel::body_id(run, run.page.panel, index);
+        let id = panel::body_id(run, run.page.panel(), index);
         root.pages
             .run
             .panel_scroll(&id)
@@ -59,7 +59,7 @@ fn review_error(root: &mut SplatRoot) {
     if let Some(run) = root.app.encounters.run_mut()
         && let Some(index) = run.review_error()
     {
-        let id = panel::body_id(run, run.page.panel, index);
+        let id = panel::body_id(run, run.page.panel(), index);
         root.pages
             .run
             .panel_scroll(&id)
@@ -269,7 +269,7 @@ pub(crate) fn render(
     let reading = (phase == Phase::Running && spare >= theme::PANEL_MIN_WIDTH)
         .then(|| spare.min(theme::PANEL_MAX_WIDTH));
     if let Some(run) = root.app.encounters.run_mut() {
-        run.page.reading_column = reading.is_some();
+        run.page.show_reading_column(reading.is_some());
     }
     let body = match phase {
         Phase::Setup => setup::render(root, window, cx),
@@ -290,9 +290,8 @@ pub(crate) fn render(
             cx,
         ))
     });
-    // A hidden or removed field cannot take this request on a later frame.
     if let Some(run) = root.app.encounters.run_mut() {
-        run.page.focus = None;
+        run.page.fields_drawn();
     }
     div()
         .id("run-page")
@@ -368,7 +367,7 @@ fn arrivals_prepare(
     root: &mut SplatRoot,
 ) -> Vec<crate::design::outcome::plain::PlainLine<view::ArrivalPress>> {
     let Some(run) = root.app.encounters.run_mut().filter(|run| {
-        run.page.panel == crate::encounter_run::Panel::Groups && !run.page.hide_panel
+        run.page.panel() == crate::encounter_run::Panel::Groups && !run.page.hide_panel()
     }) else {
         return Vec::new();
     };
@@ -537,7 +536,7 @@ fn undo_button_keyed(
     let button = if key
         && run.step_count() > 0
         && matches!(run.state().phase, Phase::Running)
-        && !run.page.lookup_open
+        && !run.page.lookup_open()
     {
         button.key(kit::undo_key::KEY)
     } else {

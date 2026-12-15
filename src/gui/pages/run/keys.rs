@@ -203,7 +203,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     // Beside Notes, words typed at the page and letters in Amount are the note's.
     let free = matches!(place, Place::Roster | Place::Amount);
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
-    if letter && free && run.page.notes_open {
+    if letter && free && run.page.notes_open() {
         return Took::No;
     }
     // Escape backs out of a footer's second step, in every phase.
@@ -211,7 +211,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         run.back_to_fight();
         return Took::Yes;
     }
-    if action == RunKey::Escape && run.page.panel == Panel::Groups && !run.page.hide_panel {
+    if action == RunKey::Escape && run.page.panel() == Panel::Groups && !run.page.hide_panel() {
         run.close_arrivals();
         return Took::Yes;
     }
@@ -232,11 +232,11 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         return Took::No;
     }
     // Arrivals owns the entire card. Never apply an amount the DM cannot see.
-    if run.page.panel == Panel::Groups && !run.page.hide_panel {
+    if run.page.panel() == Panel::Groups && !run.page.hide_panel() {
         match action {
             RunKey::Enter | RunKey::Heal | RunKey::TempHp => return Took::No,
             RunKey::Effect | RunKey::TypeAmount | RunKey::FocusAmount | RunKey::Arm => {
-                run.page.panel = Panel::Reference
+                run.page.show(Panel::Reference)
             }
             _ => {}
         }
@@ -249,17 +249,17 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                 run.edit_amount(String::new());
             } else if run.armed().is_some() {
                 run.disarm();
-            } else if run.page.panel != Panel::Reference {
-                run.page.panel = Panel::Reference;
+            } else if run.page.panel() != Panel::Reference {
+                run.page.show(Panel::Reference);
                 run.page.focus = Some(FocusTarget::Amount);
             } else if let Some(current) = run.current()
-                && (run.page.selected != current
-                    || !run.page.also.is_empty()
+                && (run.page.selected() != current
+                    || !run.page.also().is_empty()
                     || run.keyboard_mark().is_some())
             {
                 // Back to whose turn it is, after a look at someone else.
                 run.select(current);
-                run.page.panel = Panel::Reference;
+                run.page.show(Panel::Reference);
             } else {
                 return Took::No;
             }

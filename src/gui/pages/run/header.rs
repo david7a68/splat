@@ -249,7 +249,7 @@ fn sync_status(run: &Run, alert: &SyncAlert, cx: &mut Context<SplatRoot>) -> gpu
             kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond")
                 .plain()
                 .density(Density::Read)
-                .on_click(on_run(cx, |run| run.page.wants_sign_in = true)),
+                .on_click(on_run(cx, |run| run.page.request_sign_in())),
         );
     }
     left
@@ -291,7 +291,7 @@ fn fit_turn(
 ) -> Fitted {
     let turn = px(scale.hp);
     let least = px((scale.name + f32::from(theme::HAIRLINE_WIDTH)).min(scale.hp));
-    let keys_work = !run.page.lookup_open;
+    let keys_work = !run.page.lookup_open();
     let next_width = |letter: bool| {
         measure::width(window, Type::Heading, "Next turn")
             + theme::M * 2.0
@@ -430,7 +430,7 @@ pub(super) fn add_to_fight(run: &Run, add_words: bool, cx: &mut Context<SplatRoo
     .name("Add to fight")
     .hint("Add an encounter group or a creature (Ctrl+G)")
     .density(Density::Read)
-    .selected(run.page.panel == Panel::Groups && !run.page.hide_panel)
+    .selected(run.page.panel() == Panel::Groups && !run.page.hide_panel())
     .on_click(on_run(cx, |run| run.show_arrivals()))
 }
 
@@ -461,7 +461,7 @@ pub(super) fn live(
     let fitted = current
         .as_ref()
         .map(|name| fit_turn(run, name, width, scale, window));
-    let letter = fitted.as_ref().is_none_or(|fitted| fitted.letter) && !run.page.lookup_open;
+    let letter = fitted.as_ref().is_none_or(|fitted| fitted.letter) && !run.page.lookup_open();
     let name = current.zip(fitted).map(|(name, fitted)| {
         let whole = format!("{name}\u{2019}s turn");
         let heading = div()
@@ -740,7 +740,7 @@ pub(super) fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, b
         .first()
         .filter(|words| words.contains('…') && label.starts_with("Undo: add effect "))
         .unwrap_or(&label);
-    let key = run.ended() || !run.page.lookup_open;
+    let key = run.ended() || !run.page.lookup_open();
     if undo_width(window, first, key) <= room {
         (first.clone(), key)
     } else if undo_width(window, first, false) <= room {
@@ -840,8 +840,8 @@ fn sheet_notice(summary: String, detail: String, cx: &mut Context<SplatRoot>) ->
                     .plain()
                     .density(Density::Read)
                     .on_click(on_run(cx, |run| {
-                        run.page.panel = Panel::Log;
-                        run.page.close_lookup = true;
+                        run.page.show(Panel::Log);
+                        run.page.request_close_lookup();
                     })),
             )
             .action(

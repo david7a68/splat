@@ -333,12 +333,12 @@ impl Run {
     /// only target and Amount is empty.
     pub fn hit_offer(&self) -> Option<&HitOffer> {
         self.dock.hit_offer.as_ref().filter(|offer| {
-            self.page.also.is_empty()
+            self.page.also().is_empty()
                 && self.dock.amount.is_empty()
                 && self
                     .fight
                     .rows()
-                    .get(self.page.selected)
+                    .get(self.page.selected())
                     .is_some_and(|p| p.key == offer.key)
         })
     }
@@ -373,7 +373,7 @@ impl Run {
     /// Tests only: offer this damage on the selected row, as a short attack would.
     #[cfg(any(test, feature = "test-support"))]
     pub fn offer_for_test(&mut self, damage: i64) {
-        let key = self.fight.rows()[self.page.selected].key.clone();
+        let key = self.fight.rows()[self.page.selected()].key.clone();
         self.dock.step(Move::Offer(HitOffer { key, damage }));
     }
 
@@ -551,7 +551,7 @@ impl Run {
             self.concentrate_on(actor, &spell);
         }
         self.fight.clear_roll_results();
-        if self.page.selected != actor {
+        if self.page.selected() != actor {
             self.select(actor);
         } else if matches!(link, RollLink::SaveDc { .. }) {
             // A new save starts with no targets, even after a manual group selection.
@@ -772,7 +772,7 @@ impl Run {
         self.armed()
             .map(|armed| armed.actor)
             .filter(|row| *row < self.fight.rows().len())
-            .unwrap_or(self.page.selected)
+            .unwrap_or(self.page.selected())
     }
 
     /// True for a party member, whose player rolls their own dice.
@@ -983,7 +983,7 @@ impl Run {
         // Typed damage against the only target: its defences, and the damage after them.
         if let Some(defended) = self
             .defence(row)
-            .filter(|_| self.page.also.is_empty() && self.page.selected == row)
+            .filter(|_| self.page.also().is_empty() && self.page.selected() == row)
         {
             let choices = defended.choices();
             sections.push((defended.words, choices));
@@ -1165,10 +1165,7 @@ impl Run {
     /// Make `row` the dock's only target, keeping the panel on the actor.
     pub(super) fn aim(&mut self, row: usize) {
         self.dock.step(Move::Aim);
-        self.page.selected = row;
-        self.page.also.clear();
-        self.page.halved.clear();
-        self.page.focus = Some(FocusTarget::Amount);
+        self.page.attack_target(row);
     }
 
     /// Roll an attack, or damage alone, against `row`. Its damage goes into Amount for it.
@@ -1300,16 +1297,9 @@ impl Run {
             self.roll_save(row, ability, mode);
             return;
         }
-        if self.page.selected == row {
-            // Another target takes the dock's first place.
-            let Some(next) = self.page.also.pop_first() else {
-                return;
-            };
-            self.page.selected = next;
-        } else {
-            self.page.also.remove(&row);
+        if !self.page.remove_save_target(row) {
+            return;
         }
-        self.page.halved.remove(&row);
         self.dock.step(Move::RemoveTarget(row));
         self.save_targets_changed();
     }
@@ -1319,12 +1309,12 @@ impl Run {
         if self.is_target(row) {
             return;
         }
-        if Some(self.page.selected) == self.save_caster() {
-            self.page.selected = row;
+        if Some(self.page.selected()) == self.save_caster() {
+            self.page.select_row(row);
             self.page.focus = Some(FocusTarget::Amount);
             self.dock.step(Move::FirstTarget);
         } else {
-            self.page.also.insert(row);
+            self.page.add_target(row);
         }
         self.dock.step(Move::Withdraw);
         self.save_targets_changed();
@@ -1393,9 +1383,9 @@ impl Run {
         if matches!(self.armed().map(|armed| &armed.link),
             Some(RollLink::SaveDc { half: true, dc, .. }) if total >= dc)
         {
-            self.page.halved.insert(row);
+            self.page.mark_half(row, true);
         } else {
-            self.page.halved.remove(&row);
+            self.page.mark_half(row, false);
         }
     }
 
@@ -1464,7 +1454,7 @@ impl Run {
             }
             _ if self.player(armed.actor) => {
                 let mut actions = Vec::new();
-                if self.page.selected != armed.actor {
+                if self.page.selected() != armed.actor {
                     actions.push(("Roll for them", ArmedAction::RollForThem));
                 }
                 (PLAYER_HINT.to_owned(), actions)
@@ -1472,7 +1462,7 @@ impl Run {
             _ => (ROLL_HINT.to_owned(), Vec::new()),
         };
         let status = if self.hit_offer().is_some() {
-            if self.page.lookup_open {
+            if self.page.lookup_open() {
                 "Below AC. Choose the damage to fill Amount, then press Enter."
             } else {
                 "Below AC. If it hits, press I to fill Amount, then Enter to apply damage."
@@ -1481,7 +1471,7 @@ impl Run {
         } else {
             status
         };
-        let status = if self.page.lookup_open || self.page.notes_open {
+        let status = if self.page.lookup_open() || self.page.notes_open() {
             status.replace("Escape stops.", "Choose Stop to finish.")
         } else {
             status
@@ -1524,12 +1514,12 @@ impl Run {
         }
         let full = targets
             .iter()
-            .filter(|row| half && saved(row) && !self.page.halved.contains(row))
+            .filter(|row| half && saved(row) && !self.page.halved().contains(row))
             .count();
         if full > 0 {
             return format!("Enter applies full damage to {full} who saved. Choose Half to reset.");
         }
-        if self.page.halved.is_empty() {
+        if self.page.halved().is_empty() {
             "Enter applies full damage to all targets.".to_owned()
         } else {
             "Enter applies the damage shown for each target.".to_owned()
@@ -1561,7 +1551,7 @@ impl Run {
                 Ok(())
             }
             ArmedAction::RollForThem => {
-                let row = self.page.selected;
+                let row = self.page.selected();
                 let inspired = armed.inspired && self.can_buy_advantage(armed.actor);
                 self.attack(armed.actor, row, &armed.link, armed.mode, inspired)
             }
@@ -1628,7 +1618,7 @@ impl Run {
             Outcome::lines,
         )?;
         self.show_save_damage(&outcome);
-        let shown = self.page.selected;
+        let shown = self.page.selected();
         let save = (armed.clone(), self.sorted_save_targets());
         self.keep_for_reroll(armed.actor, shown, outcome, Some(save));
         Ok(())
@@ -1660,7 +1650,8 @@ impl Run {
             return;
         };
         // A lone target has its exact share in Amount, including its half.
-        let lone_half = self.page.also.is_empty() && self.page.halved.contains(&self.page.selected);
+        let lone_half =
+            self.page.also().is_empty() && self.page.halved().contains(&self.page.selected());
         // An Amount that the DM edited since the roll is theirs, the same digits too.
         if self.dock.amount_source == AmountSource::Action {
             self.dock.step(Move::Amount(
@@ -1744,9 +1735,9 @@ impl Run {
         Cast {
             armed,
             saves: self.dock.saves.clone(),
-            selected: self.page.selected,
-            also: self.page.also.clone(),
-            halved: self.page.halved.clone(),
+            selected: self.page.selected(),
+            also: self.page.also().clone(),
+            halved: self.page.halved().clone(),
             amount: self.dock.amount.clone(),
             amount_source: self.dock.amount_source,
             badges: self.dock.badges.clone(),
@@ -1767,7 +1758,7 @@ impl Run {
         self.dock.step(Move::Finish);
         self.clear_targets();
         if actor < self.fight.rows().len() {
-            self.page.selected = actor;
+            self.page.select_row(actor);
         }
     }
 
@@ -1786,9 +1777,8 @@ impl Run {
             amount: cast.amount,
             source: cast.amount_source,
         });
-        self.page.selected = cast.selected;
-        self.page.also = cast.also;
-        self.page.halved = cast.halved;
+        self.page
+            .restore_targets(cast.selected, cast.also, cast.halved);
     }
 
     /// Mark the save targets at or above the DC to take half, and no target under it. A
@@ -1972,18 +1962,12 @@ impl Run {
         self.sheet_inspiration.retain(|row, _| *row < rows);
         // A save's targets go with their rows, so Amount never names a row that is gone.
         let lost_target =
-            self.page.selected >= rows || self.page.also.last().is_some_and(|row| *row >= rows);
-        self.page.also.retain(|row| *row < rows);
-        self.page.halved.retain(|row| *row < rows);
-        if self.page.selected >= rows {
+            self.page.selected() >= rows || self.page.also().last().is_some_and(|row| *row >= rows);
+        if !self.page.keep_targets(rows) {
             // Do not transfer an arrival's damage to whoever has the turn.
-            if let Some(next) = self.page.also.pop_first() {
-                self.page.selected = next;
-            } else {
-                self.dock.step(Move::ClearAmount);
-                self.page.selected = self.current().unwrap_or(0);
-                self.end_cast();
-            }
+            self.dock.step(Move::ClearAmount);
+            self.page.select_row(self.current().unwrap_or(0));
+            self.end_cast();
         }
         if lost_target && self.save_caster().is_some() {
             self.save_targets_changed();
@@ -2893,8 +2877,8 @@ mod tests {
         run.set_save_total(others[0], 9);
         run.set_save_total(others[1], 14);
         assert_eq!(
-            run.page.halved,
-            [others[1]].into(),
+            run.page.halved(),
+            &[others[1]].into(),
             "meeting the DC suffices"
         );
         roll_damage(&mut run, &armed, [1, 2, 3]);
@@ -2910,15 +2894,15 @@ mod tests {
         run.fight.state.random = Random::controlled([1]);
         run.row_choice(others[1], RowChoice::Roll(Mode::Normal, false));
         assert!(run.dock.saves[&others[1]] < 14);
-        assert!(!run.page.halved.contains(&others[1]));
+        assert!(!run.page.halved().contains(&others[1]));
         assert_eq!(run.dock.amount, "6");
         // With both targets again, `Half` marks only who is at or above the DC now.
         run.row_choice(others[0], RowChoice::Roll(Mode::Normal, false));
         run.set_save_total(others[0], 20);
-        run.page.halved.insert(others[1]);
+        run.page.mark_half(others[1], true);
         run.half_made();
         assert_eq!(
-            run.page.halved.iter().copied().collect::<Vec<_>>(),
+            run.page.halved().iter().copied().collect::<Vec<_>>(),
             vec![others[0]]
         );
         // Applied damage is not put in Amount again by a later change of targets.
@@ -2948,7 +2932,7 @@ mod tests {
         assert_eq!(run.row_badge(row).as_deref(), Some("Saved · 9 damage"));
         run.target(others[1], None);
         run.set_save_total(others[1], 18);
-        assert!(run.page.halved.is_empty());
+        assert!(run.page.halved().is_empty());
         assert_eq!(run.row_badge(row).as_deref(), Some("Saved · 9 damage"));
         run.toggle_key_row_half();
         assert_eq!(
@@ -3224,7 +3208,7 @@ mod tests {
             Some("Failed · 11 damage")
         );
         assert_eq!(
-            run.page.halved.iter().copied().collect::<Vec<_>>(),
+            run.page.halved().iter().copied().collect::<Vec<_>>(),
             vec![others[0]],
             "the half marks stay"
         );
@@ -3310,7 +3294,8 @@ mod tests {
         assert!(run.target(target, None));
         assert_eq!(run.fight.history.len(), steps, "a roll is not an Undo step");
         assert_eq!(
-            run.page.selected, target,
+            run.page.selected(),
+            target,
             "the target takes the dock's amount"
         );
         assert_eq!(run.panel_row(), actor, "the panel stays on the attacker");
@@ -3399,14 +3384,14 @@ mod tests {
         run.row_click(other, super::super::view::RowClick::Ctrl);
         assert_eq!(disadvantage(&run), 1);
         assert!(
-            run.page.also.is_empty(),
+            run.page.also().is_empty(),
             "an armed Ctrl+click adds no target"
         );
         run.disarm();
         run.select(target);
         run.row_click(other, super::super::view::RowClick::Ctrl);
         assert_eq!(disadvantage(&run), 1, "an unarmed Ctrl+click rolls nothing");
-        assert!(run.page.also.contains(&other));
+        assert!(run.page.also().contains(&other));
         run.select(target);
         assert_eq!(run.panel_row(), target);
         run.apply(Command::Next).unwrap();
@@ -3428,7 +3413,10 @@ mod tests {
         run.set_save_total(saved, 15);
         run.set_save_total(failed, 9);
         let armed = run.armed().cloned().unwrap();
-        assert_eq!(run.page.halved.iter().copied().collect::<Vec<_>>(), [saved]);
+        assert_eq!(
+            run.page.halved().iter().copied().collect::<Vec<_>>(),
+            [saved]
+        );
         roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         assert_eq!(run.dock.amount, "10");
         let badges = |run: &Run| [saved, failed].map(|row| run.row_badge(row));
@@ -3503,7 +3491,7 @@ mod tests {
         );
         // iter-19-R2-2: a later step on a target is not the save's result. The save's
         // damage is spent, so no row shows save words for it, and the first result stays.
-        run.page.selected = failed;
+        run.page.select_row(failed);
         run.dock.step(Move::Amount("4".into()));
         assert_eq!(
             badges(&run),
@@ -3517,7 +3505,7 @@ mod tests {
             expected,
             "a later damage step keeps the save results"
         );
-        run.page.selected = actor;
+        run.page.select_row(actor);
         run.dock.step(Move::Amount("4".into()));
         assert_eq!(run.row_badge(actor), None, "no save words on another row");
         run.dock.step(Move::ClearAmount);
@@ -4126,16 +4114,16 @@ mod tests {
         // Undo the move, then the save's step: the save is armed again on both rows.
         run.undo();
         run.undo();
-        assert!(run.page.also.contains(&new) || run.page.selected == new);
+        assert!(run.page.also().contains(&new) || run.page.selected() == new);
         assert!(run.row_badge(new).is_some());
         // Undo of the arrival takes its rows away, with the save's target and result there.
         run.undo();
         assert_eq!(run.fight.state.participants.len(), 3);
         assert!(
             run.page
-                .also
+                .also()
                 .iter()
-                .chain(&run.page.halved)
+                .chain(run.page.halved())
                 .all(|row| *row < 3)
         );
         assert!(
@@ -4145,7 +4133,7 @@ mod tests {
                 .chain(run.dock.badges.keys())
                 .all(|row| *row < 3)
         );
-        assert!(run.page.selected < 3);
+        assert!(run.page.selected() < 3);
         assert_eq!(run.fight.state.participants[old].name, names[0]);
         assert!(
             run.row_badge(old).is_some(),
@@ -4172,7 +4160,7 @@ mod tests {
         roll_damage(&mut run, &armed, [1, 2, 3, 5]);
         assert_eq!(run.dock.amount, "11");
         run.undo();
-        assert_eq!(run.page.selected, old);
+        assert_eq!(run.page.selected(), old);
         assert_eq!(run.targets(), [old]);
         assert_eq!(run.dock.amount, "5");
         assert_eq!(
@@ -4395,7 +4383,7 @@ mod tests {
         enter(&mut run);
         let later = *others
             .iter()
-            .find(|row| **row != run.page.selected)
+            .find(|row| **row != run.page.selected())
             .unwrap();
         assert_eq!(run.row_badge(later).as_deref(), Some("Failed · 6 damage"));
         // iter-20-R-FT1: the applied save is finished. Armed again, it starts afresh: the
@@ -4410,7 +4398,7 @@ mod tests {
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.dock.amount, "12");
         assert_eq!(
-            run.row_badge(run.page.selected).as_deref(),
+            run.row_badge(run.page.selected()).as_deref(),
             Some("Failed · 12 damage")
         );
         run.fight.state.random = Random::controlled([1]);

@@ -1114,14 +1114,18 @@ impl Splat {
             let panel = self.lookup.place() == lookup::Place::Panel || self.sessions.notes_open;
             // Beside a panel, a letter is the next word typed, never a command. A click
             // on Next turn moves the caret, so stray typing must not change the run.
-            run.page.lookup_open = panel;
+
             // The run hands Amount's letters to the note only while the Notes panel shows a
             // note that takes them: no words wait for a note that is not there.
-            run.page.notes_open = self.sessions.notes_open && self.sessions.gv_panel_takes_words();
+            let takes_words = self.sessions.notes_open && self.sessions.gv_panel_takes_words();
             // A wide window has room for both, so the stat block stays.
             // The roster comes first. The stat block stays only with room for both.
             let stat_block = design::side_panel_width(window);
-            run.page.hide_panel = panel && room - stat_block < design::RUN_COMPACT.max_width;
+            run.page.beside(
+                panel,
+                takes_words,
+                room - stat_block < design::RUN_COMPACT.max_width,
+            );
             run.content = self.lookup.index();
             let sheet = run.wanted_sheet().and_then(|id| party.sheet(&id));
             run.set_sheet(sheet);
@@ -1150,8 +1154,8 @@ impl Splat {
             self.sessions.after_a_step_back_to_note(self.notes_gave_way);
         }
         if let Some(run) = self.encounters.run_mut()
-            && std::mem::take(&mut run.page.close_lookup)
-            && run.page.hide_panel
+            && run.page.take_close_lookup()
+            && run.page.hide_panel()
         {
             // The requested card needs its space back. Keep a reference beside
             // the card when both fit. Lookup retains its entry for reopening.
@@ -1375,7 +1379,7 @@ impl Splat {
         if let Some(file) = self
             .encounters
             .run_mut()
-            .and_then(|run| run.page.lookup_request.take())
+            .and_then(|run| run.page.take_lookup())
             && let Some(index) = self.lookup.index()
             && let Ok(position) = index.at_entry_file(&file)
         {
@@ -1594,18 +1598,16 @@ impl Splat {
         if let Some(run) = self.encounters.run_mut() {
             // An act that makes an ended fight live again goes by the rule, with the Timeline
             // as it is now.
-            if let Some(act) = run.page.wants_unend.take() {
+            if let Some(act) = run.page.take_unend() {
                 run.unend(act, &mut self.timeline);
                 ctx.request_repaint();
             }
-            if std::mem::take(&mut run.page.wants_sign_in) {
+            if run.page.take_sign_in() {
                 self.page = Page::Settings;
                 self.settings_tab = SettingsTab::default();
                 self.settings.focus_sign_in();
             }
-            let new_group = std::mem::take(&mut run.page.wants_new_group);
-            let packages = std::mem::take(&mut run.page.wants_packages);
-            let group = run.page.wants_group_editor.take();
+            let (new_group, packages, group) = run.page.take_group_requests();
             if packages {
                 self.page = Page::Campaign;
                 self.set_campaign_tab(CampaignTab::Packages);
