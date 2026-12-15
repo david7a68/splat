@@ -250,6 +250,7 @@ pub(super) fn render(
         .children(last)
         .child(writing);
     let draft = kit::Pane::new("session-draft")
+        .flush()
         .fixed()
         .child(draft)
         .note_column();

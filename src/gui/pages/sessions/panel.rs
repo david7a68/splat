@@ -3,9 +3,9 @@
 use super::footer;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::gpui_facade::PanelState;
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window};
 use std::rc::Rc;
-use theme::{M, S, Type, colors};
+use theme::{S, Type, colors};
 
 /// The panel, with the `NoteText` of the note it drew when it drew an editable note.
 pub(super) fn render(
@@ -76,7 +76,6 @@ pub(super) fn render(
         }
     };
     let lines = root.app.sessions.gv_panel_footer();
-    // The panel is one Undo scope: its frame is the surface.
     let scope = kit::UndoScope::new("notes-panel");
     let footer = footer::lines(
         "notes-panel-footer",
@@ -85,18 +84,16 @@ pub(super) fn render(
         Rc::new(|root, press, _, _| root.app.sessions.gv_panel_press(press)),
         cx,
     );
-    let panel = scope
-        .surface_in(kit::v_flex(), "NotesPanel")
-        .size_full()
-        .p(M)
-        .bg(c.page)
-        .child(head)
-        .child(kit::rule().my(S))
-        .child(div().flex_1().min_h_0().child(body))
+    let header = kit::v_flex().child(head).child(kit::rule().my(S));
+    let panel = kit::Pane::editor("notes-panel", &scope, header, body)
+        .inset()
         .children(text.as_ref().map(|_| {
             super::session::note_tools(root, super::NoteView::Panel, window, cx).pt(theme::XS)
         }))
-        .children(kit::panes::message_footer("notes-panel", footer))
+        .messages(footer)
+        .note_column()
+        .key_context("NotesPanel")
+        .bg(c.page)
         .into_any_element();
     (panel, text)
 }
