@@ -465,7 +465,9 @@ window's state does not go in one.
   at any width. Each row opens and closes on its own, so a press moves no row above it and the pressed row
   stays under the pointer (G1b). The rows scroll in the menu when the open ones are taller than 60% of the
   window. Each row tells a screen reader whether it is open, and Tab reaches each row and then its open
-  choices. A click inside keeps the menu open; a click outside it closes it. Escape closes the last opened
+  choices. Each checkbox uses the caret column. Keep the count visible. When a value needs more room,
+  shorten it with an ellipsis and show the full value and count on hover and keyboard focus.
+  A click inside keeps the menu open. A click outside it closes it. Escape closes the last opened
   row first, one per press, and the menu when none is open. The rows open again as the DM left them.
 - One submenu in a menu (Move to) matches quiet `Read` actions: `S` horizontal padding, `Strong` type and
   `Read` height. It ends with the icon set's muted caret (`icons::NEXT`).

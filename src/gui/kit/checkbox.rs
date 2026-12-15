@@ -15,6 +15,7 @@ use gpui::{
 pub struct Checkbox {
     id: ElementId,
     label: SharedString,
+    count: Option<(usize, gpui::Pixels)>,
     checked: bool,
     focus: Option<gpui::FocusHandle>,
     mixed: bool,
@@ -31,6 +32,7 @@ impl Checkbox {
         Self {
             id: id.into(),
             label: label.into(),
+            count: None,
             checked,
             focus: None,
             mixed: false,
@@ -39,6 +41,12 @@ impl Checkbox {
             blocked: None,
             on_click: None,
         }
+    }
+
+    /// Keep the count visible in a single-line list. Only the value can shrink.
+    pub(super) fn counted(mut self, count: usize, row_width: gpui::Pixels) -> Self {
+        self.count = Some((count, row_width));
+        self
     }
 
     /// As on a button, a jump can give this box the keyboard and show its ring.
@@ -86,7 +94,7 @@ impl RenderOnce for Checkbox {
         line(
             (window, cx, self.focus),
             self.id,
-            self.label,
+            (self.label, self.count),
             (self.name, self.hint),
             (
                 mark,
@@ -157,7 +165,7 @@ impl RenderOnce for Switch {
         line(
             (window, cx, None),
             self.id,
-            self.label,
+            (self.label, None),
             (None, None),
             (
                 track,
@@ -173,7 +181,7 @@ impl RenderOnce for Switch {
 fn line(
     (window, cx, focus): (&mut Window, &mut App, Option<gpui::FocusHandle>),
     id: ElementId,
-    label: SharedString,
+    (value, count): (SharedString, Option<(usize, gpui::Pixels)>),
     (name, hint): (Option<SharedString>, Option<SharedString>),
     (mark, role, toggled): (gpui::Div, gpui::Role, gpui::accesskit::Toggled),
     blocked: Option<SharedString>,
@@ -182,6 +190,26 @@ fn line(
     let c = colors();
     let always = focus.is_some();
     let keyboard = focus.unwrap_or_else(|| super::focus::own_handle(&id, window, cx));
+    let words = div().ty(Type::Body).text_color(c.text);
+    let (label, words, hint) = if let Some((count, width)) = count {
+        let label: SharedString = format!("{value} ({count})").into();
+        let needed =
+            Checkbox::MARK_SIZE + S + super::measure::width(window, Type::Body, &label) + XS;
+        let hint = hint.or_else(|| (needed > width).then(|| label.clone()));
+        let suffix = div()
+            .flex_none()
+            .child(SharedString::from(format!(" ({count})")));
+        #[cfg(test)]
+        let suffix = target(suffix, format!("Count for {value}"));
+        let words = words
+            .flex()
+            .min_w_0()
+            .child(div().min_w_0().truncate().child(value))
+            .child(suffix);
+        (label, words, hint)
+    } else {
+        (value.clone(), words.child(value), hint)
+    };
     let line = div()
         .id(id.clone())
         .flex()
@@ -199,7 +227,7 @@ fn line(
         .aria_label(name.clone().unwrap_or_else(|| label.clone()))
         .aria_toggled(toggled)
         .child(mark)
-        .child(div().ty(Type::Body).text_color(c.text).child(label.clone()));
+        .child(words);
     let show = keyboard.is_focused(window) && window.last_input_was_keyboard();
     let line = super::button::action(
         line,

@@ -2572,11 +2572,17 @@ fn creature_filter() {
     // builds only the rows in view, and a frame shares the kept choices.
     let spells = campaign.campaign().path.join("Spells");
     std::fs::create_dir_all(&spells).unwrap();
+    let long = "Ancient Order Of The Keepers Of The Seven Hidden Gates";
     for n in 0..40 {
+        let class = if n == 0 {
+            long.to_owned()
+        } else {
+            format!("Order {n:02}")
+        };
         let text = format!(
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: spell\nsplat_name: Ward {n:02}\n---\n\
              # Ward {n:02}\n\n## Spell\n\n| Field | Value |\n| --- | --- |\n| Level | 1 |\n\
-             | School | Abjuration |\n| Classes | Order {n:02} |\n| Casting Time | Action |\n\
+             | School | Abjuration |\n| Classes | {class} |\n| Casting Time | Action |\n\
              | Range | Self |\n| Components | V |\n| Duration | Instantaneous |\n\
              | Ritual | No |\n| Concentration | No |\n",
             crate::hermetic::new_uuid()
@@ -2597,6 +2603,19 @@ fn creature_filter() {
         "48 classes, and only the rows in view are built: {built}"
     );
     campaign.capture("creature-filter__04-long-classes__1200x800");
+    let name = format!("Filter Class: {long}");
+    let choice = campaign.expect_unclipped(&name);
+    let count = campaign.expect_bounds(&format!("Count for {long}"), "the class count");
+    assert!(
+        count.right() <= choice.right() - crate::gui::theme::XS,
+        "the class count {count:?} must stay inside its row {choice:?}"
+    );
+    campaign.screen_reader();
+    assert_eq!(
+        campaign.accessible("CheckBox", &name)["description"],
+        format!("{long} (1)"),
+        "the hint keeps the full class name and count"
+    );
     let sorted = || crate::library::index::CHOICES_SORTED.get();
     let before = sorted();
     campaign.update(|_, _, cx| cx.notify());

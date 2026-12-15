@@ -425,9 +425,11 @@ fn value_box(
     let chosen = value.to_owned();
     Checkbox::new(
         child(id, format!("value:{label}:{value}")),
-        format!("{value} ({count})"),
+        value.to_owned(),
         filter.is_chosen(facet, value),
     )
+    // Offer the full label even when a long list needs its own scrollbar.
+    .counted(count, MENU_WIDTH - S - SCROLL_BAR_WIDTH)
     .name(format!("Filter {label}: {value}"))
     .on_click(press(filter, on_change, move |filter| {
         filter.toggle(facet, &chosen)
