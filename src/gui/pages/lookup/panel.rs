@@ -168,8 +168,14 @@ pub(crate) fn view(
         Host::Panel => column.p(M).child(title),
         Host::Tile { .. } => column,
     };
+    // The query follows Lookup between the panel and the tile. Keyboard
+    // focus belongs to the field in just one of those views.
+    let filter_host = match host {
+        Host::Panel => filters::Host::Lookup,
+        Host::Tile { .. } => filters::Host::Tile,
+    };
     let field = TextField::search_for(
-        "lookup_search",
+        filter_host.id("search"),
         query_words,
         crate::lookup::SEARCH_NAME,
         search_hint(f32::from(width)),
@@ -213,10 +219,6 @@ pub(crate) fn view(
         )
     } else {
         let single = lookup.offers_results() && lookup.match_count() == 1;
-        let filter_host = match host {
-            Host::Panel => filters::Host::Lookup,
-            Host::Tile { .. } => filters::Host::Tile,
-        };
         let search = filters::search(
             filter_host,
             field,

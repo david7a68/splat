@@ -24,7 +24,7 @@ pub(super) enum Host {
 }
 
 impl Host {
-    fn id(self, part: &str) -> ElementId {
+    pub(super) fn id(self, part: &str) -> ElementId {
         let name = match self {
             Self::Lookup => "lookup",
             Self::Tile => "tile",
