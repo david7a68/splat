@@ -122,7 +122,7 @@ pub(super) fn render(
         })
         .unwrap_or_default();
         kit::FoldHeading::new("draft-events", "Plan", expanded)
-            .child(kit::label("Plan", count))
+            .child(kit::text::group_label("Plan", count))
             .on_toggle(cx.listener(|root, _, _, cx| {
                 root.app.sessions.toggle_agenda();
                 cx.notify();

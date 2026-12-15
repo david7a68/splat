@@ -51,7 +51,6 @@ pub(super) fn render(
     );
     actions.push(
         kit::Button::quiet("library-packages", "Manage packages…")
-            .icon(icons::SETTINGS)
             .blocked(header.packages_blocked)
             .on_click(kit::clicked(cx, |root| {
                 root.app.library.toggle_package_form();

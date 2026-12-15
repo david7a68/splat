@@ -251,46 +251,37 @@ fn skills(
                     }
                 })),
         );
-    let rows = skill_order(record)
-        .into_iter()
-        .enumerate()
-        .map(|(row, at)| {
-            let skill = &record.character.skills[at];
-            let symbols = marks(skill);
-            let marks = symbols
-                .into_iter()
-                .flatten()
-                .map(Mark::label)
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let label = kit::h_flex()
-                .child(cell(M, div().children(symbols[0].map(Mark::symbol))))
-                .child(kit::body_text(skill.name.clone()).flex_1().min_w_0())
-                .children(symbols.into_iter().skip(1).flatten().map(Mark::symbol))
-                .when(show_ability, |line| {
-                    line.child(kit::secondary_text(skill_ability(&skill.name)))
-                });
-            let roll = row_roll(
-                record,
-                format!("party-skill-{at}"),
-                record
-                    .stat(&skill.stat)
-                    .map(|bonus| (bonus, d20(D20::Skill, bonus, &skill.name))),
-                label,
-                marks,
-                BONUS,
-            );
-            kit::target(
-                kit::h_flex()
-                    .relative()
-                    .min_h(pitch)
-                    .when(row > 0 && row % 3 == 0, |r| {
-                        r.child(kit::rule().absolute().top_0())
-                    })
-                    .child(roll),
-                format!("party-skill-row-{at}"),
-            )
-        });
+    let rows = skill_order(record).into_iter().map(|at| {
+        let skill = &record.character.skills[at];
+        let symbols = marks(skill);
+        let marks = symbols
+            .into_iter()
+            .flatten()
+            .map(Mark::label)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let label = kit::h_flex()
+            .child(cell(M, div().children(symbols[0].map(Mark::symbol))))
+            .child(kit::body_text(skill.name.clone()).flex_1().min_w_0())
+            .children(symbols.into_iter().skip(1).flatten().map(Mark::symbol))
+            .when(show_ability, |line| {
+                line.child(kit::secondary_text(skill_ability(&skill.name)))
+            });
+        let roll = row_roll(
+            record,
+            format!("party-skill-{at}"),
+            record
+                .stat(&skill.stat)
+                .map(|bonus| (bonus, d20(D20::Skill, bonus, &skill.name))),
+            label,
+            marks,
+            BONUS,
+        );
+        kit::target(
+            kit::h_flex().min_h(pitch).child(roll),
+            format!("party-skill-row-{at}"),
+        )
+    });
     kit::v_flex()
         .child(header)
         .when(open, |col| {
@@ -412,11 +403,9 @@ fn facts(
         ));
     }
     let group = |title| {
-        kit::label(title, 0)
+        kit::text(Type::Group, colors().stat_heading, title)
             .mt(gap)
             .pb(XS)
-            .border_b(HAIRLINE_WIDTH)
-            .border_color(colors().hairline)
     };
     col = col.child(group("Defenses & senses")).child(metric(
         "Passive Investigation",

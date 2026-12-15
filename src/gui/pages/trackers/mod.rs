@@ -879,7 +879,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     column.into_any_element()
 }
 
-/// A folded section's heading (`design::section_with_id`): its caret, its title in capitals and
+/// A folded section's heading (`design::section_with_id`): its caret, its title and
 /// its count; a press opens or closes it.
 fn focused_heading(
     id: ElementId,
@@ -894,7 +894,7 @@ fn focused_heading(
         id.clone(),
         title.to_owned().into(),
         open,
-        kit::label(title.to_owned(), count),
+        kit::text::group_label(title.to_owned(), count),
     )
     .mt(L)
     .min_h(Density::Read.control())
@@ -1008,8 +1008,8 @@ fn due_row(
         let roll_id = id(&format!("roll-{slot}"));
         let (focus, reveal) = handle(&roll_id, first == Some(slot), cx);
         block = block.child(
-            kit::button::toolbar(
-                kit::Button::secondary(roll_id, roll.label.clone())
+            kit::button::inset_toolbar(
+                kit::Button::quiet(roll_id, roll.label.clone())
                     .focus_handle(&focus)
                     .fit()
                     .icon(icons::DICE)
@@ -1267,7 +1267,6 @@ fn tracker_lines(
             let handle = controls.keyboard.control(&focus_id, window, cx);
             let button = kit::Button::secondary(id, shown.label.clone())
                 .track(&handle)
-                .plain()
                 .name(action.button_words(shown.marked, shown.asks))
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, move |root| {

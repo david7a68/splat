@@ -156,7 +156,7 @@ pub(super) fn pane(
                 let names = read
                     .rows
                     .iter()
-                    .map(|row| kit::measure::width(window, Type::Strong, &row.name))
+                    .map(|row| kit::measure::width(window, Type::Body, &row.name))
                     .fold(Pixels::ZERO, Pixels::max)
                     .ceil()
                     .min(theme::PANEL_MIN_WIDTH * 0.45);
@@ -448,11 +448,12 @@ fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<Splat
             kit::flex_row()
                 .items_baseline()
                 .gap(M)
-                .child(div().w(names).flex_none().child(kit::text(
-                    Type::Strong,
-                    c.text,
-                    final_row.name.clone(),
-                )))
+                .child(
+                    div()
+                        .w(names)
+                        .flex_none()
+                        .child(kit::body_text(final_row.name.clone())),
+                )
                 .child(values.flex_1().min_w_0()),
         );
     }

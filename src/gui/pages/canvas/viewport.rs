@@ -410,7 +410,7 @@ fn render_card(
         .bg(c.raised)
         .rounded(theme::RADIUS_LAYER)
         .border(theme::FOCUS_WIDTH)
-        .border_color(if chosen { c.accent } else { c.rule });
+        .border_color(if chosen { c.accent } else { c.hairline });
     if matches!(layout.view, geometry::View::Overview(_)) {
         let to = id.clone();
         let revision = layout.revision;
@@ -456,8 +456,7 @@ fn render_card(
     frame = frame
         .px(S)
         .py(XS)
-        .child(header(root, card, &title, layout.revision, window, cx))
-        .child(kit::rule());
+        .child(header(root, card, &title, layout.revision, window, cx));
     if let Some(at) = resolved {
         if let Some(kind) = kind {
             frame = frame.child(kit::secondary_text(kind).truncate().flex_none());

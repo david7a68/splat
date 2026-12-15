@@ -56,9 +56,11 @@ pub(super) fn form(
     // display name takes the keyboard, so the DM types at once.
     let opening =
         !root.pages.encounters.switching && root.pages.encounters.reveal.as_ref() == Some(&of);
-    let heading = kit::h_flex()
-        .min_h(Density::Read.control())
-        .child(div().flex_1().child(kit::label(form.title.clone(), 0)));
+    let heading = kit::h_flex().min_h(Density::Read.control()).child(
+        div()
+            .flex_1()
+            .child(kit::text::group_label(form.title.clone(), 0)),
+    );
     let mut column = kit::v_flex().gap(XS).pt(XS).pb(S).child(heading);
     if let Some(words) = form.unreadable {
         return column.child(kit::Message::new(kit::Tone::Error, words).small());
@@ -172,7 +174,7 @@ pub(super) fn form(
     if let Some(conditions) = &form.conditions {
         column = column
             .child(kit::gap(S))
-            .child(kit::label("Starting conditions", 0))
+            .child(kit::text::group_label("Starting conditions", 0))
             .child(conditions_block(root, &of, &key, conditions, cx));
     }
     column = column.child(text_row(
@@ -356,7 +358,7 @@ fn conditions_block(
     if !customs.is_empty() {
         column = column
             .child(kit::gap(S))
-            .child(kit::label("Other effects", 0));
+            .child(kit::text::group_label("Other effects", 0));
     }
     for custom in customs {
         let gone = custom.clone();
@@ -580,7 +582,7 @@ pub(super) fn replacement(
                         .child(kit::flex_row().ty_small_muted().children(detail)),
                 )
                 .child(
-                    kit::Button::secondary(
+                    kit::Button::quiet(
                         ElementId::Name(format!("replacement-use:{key}:{id}").into()),
                         "Use",
                     )

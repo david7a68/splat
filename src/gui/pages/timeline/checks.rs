@@ -386,7 +386,7 @@ fn check_line(
             let at = at.unwrap_or_default();
             let owner = id.to_owned();
             let action = Act::Roll(OnTable::of(view.event), Roll::One(at, None));
-            let roll = kit::Button::secondary(part(host, id, &format!("roll-{at}")), "Roll")
+            let roll = kit::Button::quiet(part(host, id, &format!("roll-{at}")), "Roll")
                 .icon(icons::DICE)
                 .name(format!("Roll for {label}"))
                 .density(Density::Read)

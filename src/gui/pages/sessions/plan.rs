@@ -1239,7 +1239,6 @@ fn event_row(
         if running {
             line = line.child(
                 kit::Button::quiet(id(format!("plan-back-{event}")), summary.clone())
-                    .plain()
                     .on_click(on(cx, PlanAct::BackToRun)),
             );
         } else if !summary.is_empty() {

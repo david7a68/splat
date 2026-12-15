@@ -308,8 +308,7 @@ impl ChoicesFor {
                 )
         } else {
             div().flex_none().child(
-                kit::Button::secondary(("participant-add", at), "Add")
-                    .density(Density::Read)
+                kit::Button::row_add(("participant-add", at))
                     .name(format!("Add {name}"))
                     .hint(detail.clone())
                     .blocked(blocked.clone())
@@ -324,7 +323,7 @@ impl ChoicesFor {
                     kit::v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(kit::text::one_line(Type::Strong, colors().text, name))
+                        .child(kit::body_text(name).truncate())
                         .child(kit::text::one_line(
                             Type::Small,
                             colors().muted,

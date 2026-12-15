@@ -342,7 +342,6 @@ fn live_notice(
         .whole("run-live-notice-words", whole)
         .action(
             kit::Button::quiet("run-live-notice-log", "Log")
-                .plain()
                 .density(Density::Read)
                 .on_click(on_run(cx, |run| {
                     run.page.show(Panel::Log);

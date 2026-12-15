@@ -8,6 +8,20 @@ use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Type, TypeExt, XS, colors};
 use gpui::{Div, Hsla, ParentElement, Pixels, SharedString, Styled, div, px, relative};
 
+/// Give weight to missing HP. A full bar and an unknown maximum need no emphasis.
+pub fn emphasize(state: HpState) -> bool {
+    matches!(state, HpState::Damaged | HpState::Bloodied | HpState::Zero)
+}
+
+/// Use the same face for measuring and drawing HP in the party list, sheet and bar.
+pub fn current_type(hp: Option<i64>, max: Option<i64>) -> Type {
+    if emphasize(hp_state(hp, max)) {
+        Type::Strong
+    } else {
+        Type::Numeral
+    }
+}
+
 /// The colour of HP in a state (`design::hp_color`).
 pub fn hp_color(state: HpState) -> Hsla {
     colors().hp.for_state(state)
@@ -25,23 +39,17 @@ pub fn current_color(state: HpState) -> Hsla {
     }
 }
 
-/// `26/33`: `current` in its role, `/33` in `max`. The maximum keeps a slot three digits wide,
+/// `26/33`: emphasize lost HP and mute the maximum. The maximum keeps a slot three digits wide,
 /// so the slash holds its place from row to row.
-pub fn readout(hp: Option<i64>, max: Option<i64>, current: Type, max_role: Type) -> Div {
+pub fn readout(hp: Option<i64>, max: Option<i64>, max_role: Type) -> Div {
     let max_text = max.map_or_else(|| "?".to_owned(), |max| max.to_string());
     let slot = max_role.size_px() * 0.62 * (3.max(max_text.len()) as f32 + 1.0);
-    readout_in_slot(hp, max, current, max_role, slot)
+    readout_in_slot(hp, max, max_role, slot)
 }
 
 /// [`readout`] with the maximum's slot as the caller measured it, for a line fitted by measured
 /// widths (the party bar), where the estimate would leave room unused.
-pub fn readout_in_slot(
-    hp: Option<i64>,
-    max: Option<i64>,
-    current: Type,
-    max_role: Type,
-    slot: Pixels,
-) -> Div {
+pub fn readout_in_slot(hp: Option<i64>, max: Option<i64>, max_role: Type, slot: Pixels) -> Div {
     let c = colors();
     let state = hp_state(hp, max);
     let max_text = max.map_or_else(|| "?".to_owned(), |max| max.to_string());
@@ -50,7 +58,7 @@ pub fn readout_in_slot(
         .flex_none()
         .child(
             div()
-                .ty(current)
+                .ty(current_type(hp, max))
                 .text_color(current_color(state))
                 .child(hp.map_or_else(|| "?".to_owned(), |hp| hp.to_string())),
         )

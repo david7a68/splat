@@ -1829,11 +1829,18 @@ pub mod plain {
 
     /// A tile that opens an entry (a spell with no attack or save): its icon, name and facts.
     pub fn open_tile(name: &str, facts: &str, text: &str) -> TileView {
+        let mut view = spell_tile(name, facts, text);
+        view.tip.push(format!("Click to read {name}."));
+        view.label.push_str(". Opens its description.");
+        view
+    }
+
+    /// A sheet shows the description in place. The control supplies its current action.
+    pub fn spell_tile(name: &str, facts: &str, text: &str) -> TileView {
         let mut tip = Vec::new();
         if !text.is_empty() {
             tip.push(text.to_owned());
         }
-        tip.push(format!("Click to read {name}."));
         TileView {
             icon: design::icons::SPELL,
             name: name.to_owned(),
@@ -1843,9 +1850,9 @@ pub mod plain {
             armed: false,
             tip,
             label: if facts.is_empty() {
-                format!("{name}. Opens its description.")
+                name.to_owned()
             } else {
-                format!("{name} · {facts}. Opens its description.")
+                format!("{name} · {facts}")
             },
         }
     }

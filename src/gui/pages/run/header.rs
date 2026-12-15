@@ -74,9 +74,7 @@ fn cut_with_suffix(name: &str, room: Pixels, small: impl Fn(&str) -> Pixels) -> 
 }
 
 fn connect_button() -> kit::Button {
-    kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond")
-        .plain()
-        .density(Density::Read)
+    kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond").density(Density::Read)
 }
 
 /// The parts of sync_status beside its words. Only a review link has side padding.
@@ -654,9 +652,7 @@ fn notice_line(
 }
 
 fn log_button() -> kit::Button {
-    kit::Button::quiet("run-sheet-notice-log", "Log")
-        .plain()
-        .density(Density::Read)
+    kit::Button::quiet("run-sheet-notice-log", "Log").density(Density::Read)
 }
 
 /// The sheet-change notice's width on the notice line: its mark and words, `Log`, its close

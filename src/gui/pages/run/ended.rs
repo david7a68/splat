@@ -153,7 +153,7 @@ pub(super) fn render(
             &handle,
             kit::v_flex()
                 .max_w(px(theme::RUN_LARGE.max_width))
-                .child(kit::label("Final state", 0))
+                .child(kit::text::group_label("Final state", 0))
                 .child(roster::labels(&plan, order.len()))
                 .child(rows)
                 .child(kit::gap(theme::L))
@@ -406,7 +406,7 @@ pub(super) fn card_loot(
         kit::v_flex()
             .gap(theme::XS)
             .pb(theme::S)
-            .child(kit::label("Loot", 0))
+            .child(kit::text::group_label("Loot", 0))
             .child(loot_list(run, &holder, cx))
             .into_any_element(),
     )
@@ -574,7 +574,7 @@ fn loot_section(
     let mut heading = kit::h_flex()
         .flex_wrap()
         .gap(theme::S)
-        .child(kit::label("Loot", 0));
+        .child(kit::text::group_label("Loot", 0));
     // A line can give several rolls. Count lines like Add rewards, including
     // blocked ones, even when all the other lines have already been rolled.
     let blocked = pending.blocked;

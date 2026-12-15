@@ -40,10 +40,13 @@ fn max_slot(window: &Window, glance: &Glance) -> Pixels {
     )
 }
 
-/// The width of the HP readout (`kit::hp::readout_in_slot` at `Numeral` over `Small`): the
-/// current HP, then the maximum's measured slot.
+/// Measure current HP in the same type as `kit::hp::readout_in_slot`, then add the maximum's slot.
 fn hp_width(window: &Window, glance: &Glance) -> Pixels {
-    kit::measure::width(window, Type::Numeral, &known(glance.hp)) + max_slot(window, glance)
+    kit::measure::width(
+        window,
+        kit::hp::current_type(glance.hp, glance.max_hp),
+        &known(glance.hp),
+    ) + max_slot(window, glance)
 }
 
 /// A stat as it reads: its label, a space, its value.
@@ -309,7 +312,6 @@ pub(crate) fn parts(glance: &Glance, step: Step, source: &str, window: &Window) 
         .child(kit::hp::readout_in_slot(
             glance.hp,
             glance.max_hp,
-            Type::Numeral,
             Type::Small,
             max_slot(window, glance),
         ))

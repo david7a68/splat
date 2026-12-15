@@ -219,7 +219,7 @@ pub(super) fn fields(
     let heading = if owned {
         kit::h_flex()
             .gap(S)
-            .child(kit::label("Members", view.count))
+            .child(kit::text::group_label("Members", view.count))
             .child(reason(view.heading.clone()))
     } else {
         super::common::composition_heading(
@@ -484,7 +484,7 @@ fn member_row(
         let form = changes::form(root, ChangesOf::Member(target), form, None, cx);
         block = block.child(form);
     }
-    let block = super::common::row_block(root, block.child(kit::rule()), &member.key, order, cx);
+    let block = super::common::row_block(root, block, &member.key, order, cx);
     if member.open && member.fault.is_none() {
         super::common::revealed_form(root, &this, block)
     } else {

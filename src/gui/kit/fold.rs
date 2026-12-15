@@ -6,7 +6,7 @@
 //! ```ignore
 //! kit::FoldHeading::new(("world-fold", at), "NPCs", open)
 //!     .on_toggle(cx.listener(|root, open: &bool, _, cx| { … }))
-//!     .child(kit::label("NPCs", 3))
+//!     .child(kit::text::group_label("NPCs", 3))
 //! ```
 use super::button::element_name;
 use super::target;

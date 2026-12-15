@@ -567,9 +567,8 @@ impl Markdown {
         self
     }
 
-    /// Draw no rule under a heading, in a host whose own title rule is the only rule across it
-    /// (a DM screen tile): a heading's rule there reads as the head of a second box. A thematic
-    /// break keeps its rule, and the heading keeps its room.
+    /// Notes and tiles separate headings by type and space. A thematic break keeps its
+    /// rule, and the heading keeps its room.
     pub(super) fn unruled_headings(mut self) -> Self {
         self.heading_rules = false;
         self
@@ -722,10 +721,11 @@ impl Markdown {
         self
     }
 
-    /// Read a note with the line breaks the DM typed and the Reader's paragraph spacing.
+    /// Read a note with the line breaks the DM typed, the Reader's paragraph spacing,
+    /// and the same unruled headings as the formatted editor.
     pub(crate) fn read_note(mut self) -> Self {
         self.view = View::Note;
-        self
+        self.unruled_headings()
     }
 
     /// The note as it is written: each source line keeps its line.
@@ -3191,8 +3191,7 @@ impl Draw {
                     let body = v_flex()
                         .when_some(self.prose_measure, |block, measure| block.max_w(measure))
                         .when(paragraph.code_block, |body| {
-                            // The editor already supplies the well. A second opaque
-                            // fill would cover the selection and Find marks beneath.
+                            // An opaque fill would cover the selection and Find marks beneath.
                             body.rounded(RADIUS_CONTROL)
                                 .border_l(HAIRLINE_WIDTH)
                                 .border_r(HAIRLINE_WIDTH)

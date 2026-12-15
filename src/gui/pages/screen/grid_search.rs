@@ -160,7 +160,6 @@ pub(super) fn grid_dialog(
                 )
                 .full_width()
                 .fit()
-                .plain()
                 .selected(chosen == Some(i))
                 .blocked(
                     (!matches!(crate::screen::resolve_at(&index, *at), Resolved::One(_)))

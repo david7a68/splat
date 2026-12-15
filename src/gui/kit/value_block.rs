@@ -13,7 +13,7 @@
 //! The heading row has one form for every block: the group heading, an optional note on the same
 //! line (a status, a muted line, or a spinner with a word), and an optional quiet action at the
 //! row's right edge. The row is one `Density::Read` control high whatever it holds.
-use super::{Button, Message, Status, label, status};
+use super::{Button, Message, Status, status};
 use crate::gui::kit::{h_flex, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, TypeExt, XS, colors};
@@ -78,7 +78,7 @@ impl HeadingRow {
         h_flex()
             .gap(S)
             .h(Density::Read.control())
-            .child(label(self.title, 0))
+            .child(super::text::group_label(self.title, 0))
             .children(note)
             .child(div().flex_1())
             .children(self.action)
@@ -105,7 +105,7 @@ impl ValueBlock<AfterHeading> {
     pub fn new(row: HeadingRow, first: bool) -> Self {
         // The heading's words, not its row, start `L` below the item before: the row centres
         // them, so its top comes up by their inset in the row.
-        let inset = (Density::Read.control() - Type::Label.line_px()) / 2.0;
+        let inset = (Density::Read.control() - Type::Group.line_px()) / 2.0;
         let block = v_flex()
             .w_full()
             .max_w(FORM_WIDTH)

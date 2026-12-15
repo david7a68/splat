@@ -780,7 +780,7 @@ fn recent(
             .pt(S)
             .when_else(
                 showing == Showing::Nothing,
-                |list| list.child(kit::text(Type::Label, c.muted, "Recent").pb(XS)),
+                |list| list.child(kit::group_heading("Recent", 0, true)),
                 |list| {
                     list.child(kit::button::flush_line([Button::quiet(
                         "lookup-recent-close",
@@ -1161,7 +1161,7 @@ fn written(
         )
         .child(kit::gap(L));
     if !found.lines.is_empty() && found.long {
-        column = column.child(kit::label("Found here", 0));
+        column = column.child(kit::text::group_label("Found here", 0));
         for (number, (line, word, occurrence)) in found.lines.iter().enumerate() {
             let (find, word, occurrence) = (find.clone(), word.clone(), *occurrence);
             column = column.child(

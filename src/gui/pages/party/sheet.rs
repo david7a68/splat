@@ -275,7 +275,6 @@ fn comparisons(record: &EntitySnapshot, live: Option<&LiveValues>) -> gpui::Div 
             .child(kit::hp::readout(
                 Some(hp),
                 record.stat("max_hp"),
-                Type::Strong,
                 Type::Small,
             ))
             .when(temp > 0, |row| row.child(kit::hp::temp(temp, Type::Small)))

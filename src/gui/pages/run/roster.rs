@@ -420,6 +420,7 @@ fn live_plan(
     } else if beside {
         // Keep a condition, its duration and the remaining count visible.
         // Only an actual name or tag can borrow the last 20 px of that room.
+        // Reserve the turn's heavier name for everyone so the columns never move on Next turn.
         let need = order
             .iter()
             .map(|&index| {
@@ -560,10 +561,15 @@ pub(super) fn perception(p: &Participant) -> Option<i64> {
     })
 }
 
-/// A shared readout for the roster and the selected participant.
-pub(super) fn life(p: &Participant, scale: RunScale) -> gpui::Div {
+/// A shared readout for the roster and the selected participant. Selection alone is not a turn.
+pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div {
     let c = colors();
     let state = hp_state(p.hp(), p.max_hp);
+    let hp_type = if current || kit::hp::emphasize(state) {
+        Type::NumeralLarge
+    } else {
+        Type::Numeral
+    };
     let words = |value: Option<i64>| value.map_or_else(|| "?".to_owned(), |n| n.to_string());
     let max = p.max_hp.filter(|n| *n > 0);
     let share = |n: i64| max.map_or(0.0, |max| (n as f32 / max as f32).clamp(0.0, 1.0));
@@ -596,7 +602,7 @@ pub(super) fn life(p: &Participant, scale: RunScale) -> gpui::Div {
                 .items_baseline()
                 .child(
                     div()
-                        .ty(Type::NumeralLarge)
+                        .ty(hp_type)
                         .text_size(px(scale.hp))
                         .line_height(px(scale.hp))
                         .text_color(kit::hp::current_color(state))
@@ -1529,11 +1535,12 @@ pub(super) fn row(
     };
     let picture = px(columns.picture.min(plan.height - 4.0).max(16.0));
     let art = run.row_art(&root.ctx, p);
-    // The name with its tag (`shown_name`), as the plan measured it.
+    // The column reserves the turn face, but fit each name and tag in the face it uses.
     let shown = p.shown_name();
+    let name_type = if current { Type::Name } else { Type::Body };
     let visible = measure::fit_name_at(
         window,
-        Type::Name,
+        name_type,
         px(scale.name),
         &shown,
         px(columns.name_width) - theme::S,
@@ -1552,7 +1559,7 @@ pub(super) fn row(
         .flex()
         .items_center()
         .child(kit::target(
-            kit::text::one_line(Type::Name, name_color, visible)
+            kit::text::one_line(name_type, name_color, visible)
                 .w_full()
                 .text_size(px(scale.name))
                 .line_height(px(scale.name * 1.25)),
@@ -1660,7 +1667,7 @@ pub(super) fn row(
                 .h(name_line)
                 .w(px(columns.hp_width))
                 .flex_none()
-                .child(life(p, scale)),
+                .child(life(p, scale, current)),
         );
     let condition_line = px(24.0);
     let second_room = px(columns.temp_right + columns.bar_inset - columns.name_left);
@@ -1768,8 +1775,6 @@ pub(super) fn row(
         .w_full()
         .h(height)
         .flex_none()
-        .border_b(theme::HAIRLINE_WIDTH)
-        .border_color(c.hairline)
         .when(selected && !current, kit::selected_look)
         .when(current, |row| {
             row.bg(c.current_row).when(!live, |row| {

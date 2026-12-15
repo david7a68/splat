@@ -275,7 +275,7 @@ pub(super) fn editor<V: Host>(
     if wide {
         let reader = kit::Pane::form("g-preview", &kit::UndoScope::new("g-preview"))
             .header(kit::heading(kit::Heading::Panel("Preview"), true))
-            .child(kit::markdown(("g-read", index), note.words.clone()));
+            .child(kit::markdown(("g-read", index), note.words.clone()).read_note());
         detail = detail.child(div().w(FORM_WIDTH).h_full().child(reader));
     }
     kit::ListDetail::preview(
