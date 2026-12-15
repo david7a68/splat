@@ -515,7 +515,7 @@ impl Run {
         let replace_setup = match &command {
             Command::RollInitiative(index) => vec![*index],
             Command::InitiativeBy(index, _) => {
-                super::start::creature_rows(&self.fight.state, *index)
+                super::start::creature_rows(self.fight.state(), *index)
             }
             Command::RollNpcs(_) => self
                 .fight
@@ -577,7 +577,7 @@ impl Run {
     /// Ctrl+Up and Ctrl+Down: move the keyboard's row in turn order, selecting nothing, so the
     /// targets stay.
     pub fn step_key_row(&mut self, delta: isize) {
-        let order = &self.fight.state.order;
+        let order = &self.fight.state().order;
         let Some(position) = order.iter().position(|i| *i == self.key_row()) else {
             return;
         };
@@ -868,7 +868,7 @@ impl Run {
     /// The participants the preview, the roll and Amount all act on, in turn order.
     pub fn targets(&self) -> Vec<usize> {
         self.fight
-            .state
+            .state()
             .order
             .iter()
             .copied()
@@ -928,7 +928,7 @@ impl Run {
     }
 
     pub fn step_selection(&mut self, delta: isize) {
-        let order = &self.fight.state.order;
+        let order = &self.fight.state().order;
         let Some(position) = order.iter().position(|i| *i == self.page.selected()) else {
             return;
         };
@@ -939,12 +939,11 @@ impl Run {
     }
 
     pub fn empty_undo_reason(&self) -> &str {
-        if self.fight.undo_stopped {
+        if self.fight.undo_stopped() {
             self.fight
-                .undo_boundary
-                .as_deref()
+                .undo_boundary()
                 .unwrap_or("Nothing to undo since the sheets changed")
-        } else if let Some(reason) = self.fight.no_saved_undo {
+        } else if let Some(reason) = self.fight.no_saved_undo() {
             reason
         } else {
             "Nothing to undo"
@@ -954,7 +953,7 @@ impl Run {
     /// The words beside an empty Undo, before any fitting. While the unread-steps warning
     /// shows, it says the cause, so the header says only `Nothing to undo` (AI3).
     pub fn empty_undo_words(&self) -> &str {
-        if self.fight.undo_unread {
+        if self.fight.undo_unread() {
             "Nothing to undo"
         } else {
             self.empty_undo_reason()
@@ -1011,7 +1010,7 @@ impl Run {
         {
             messages.kept(shown.outcome(frame, |_| Said::new(words).into()));
         }
-        let file_fault = self.fight.saving.problem();
+        let file_fault = self.fight.saving().problem();
         let problem = file_fault.as_ref().map(|fault| fault.reason());
         let same = self
             .undo_refused()
@@ -1117,7 +1116,7 @@ impl Run {
             );
         }
         // Said once: the Log keeps the line, and the next save leaves the steps out.
-        if !disk && self.fight.undo_unread {
+        if !disk && self.fight.undo_unread() {
             messages.outcome(FaultMessage::new(&RunFault::UndoUnread).choice(Choice::new(
                 MessageChoice::Dismiss(Lost::Nothing),
                 RunPress::DismissUnread,
@@ -1178,7 +1177,7 @@ impl Run {
                 let newest = self.newest_step_id();
                 if self
                     .fight
-                    .step_results
+                    .step_results()
                     .get_by(&ticket)
                     .is_some_and(|result| Some(result.value().owner.step) == newest)
                 {
@@ -1198,7 +1197,7 @@ impl Run {
     /// The sync state a row shows, if this participant has one.
     pub(super) fn sync_word(&self, index: usize) -> Option<SyncState> {
         self.fight
-            .syncs
+            .syncs()
             .get(&index)
             .map(crate::combat_sync::CombatSync::state)
     }
@@ -1215,7 +1214,7 @@ impl Run {
             && !self.keep_party_synced
             && linked.all(|(index, _)| {
                 self.fight
-                    .syncs
+                    .syncs()
                     .get(&index)
                     .is_none_or(|sync| !sync.enabled)
             })
@@ -1233,7 +1232,7 @@ impl Run {
     /// DC; the run file gains no field, and after a restart the row has no DC. Splat does
     /// not roll it.
     pub fn conc_save_dc(&self, index: usize) -> Option<u32> {
-        self.fight.state.conc_check(index)
+        self.fight.state().conc_check(index)
     }
 
     /// What a long roster's line under it says (both views): how many rows are out of view
@@ -1252,7 +1251,7 @@ impl Run {
             let syncs_in = |wanted: SyncState| {
                 count(&|i| {
                     self.fight
-                        .syncs
+                        .syncs()
                         .get(&i)
                         .is_some_and(|sync| sync.state() == wanted)
                 })
@@ -1275,7 +1274,7 @@ impl Run {
                     text.push_str(&format!(", {n} {label}"));
                 }
             }
-            if self.fight.state.phase == Phase::Setup {
+            if self.fight.state().phase == Phase::Setup {
                 text.push_str(&self.setup_hidden_attention(rows));
             }
             Some(text)
@@ -1326,14 +1325,14 @@ impl Run {
         if self.page.effect_open() == Some(key) {
             self.page.edit_effect(None);
         }
-        if self.fight.state.phase == Phase::Running {
+        if self.fight.state().phase == Phase::Running {
             self.follow_with_keyboard();
         }
     }
 
     /// E always edits the selected row in place, keeping any Amount hint below it.
     pub fn open_effect_field(&mut self) {
-        if self.fight.state.phase != Phase::Running {
+        if self.fight.state().phase != Phase::Running {
             return;
         }
         let key = self.fight.rows()[self.page.selected()].key.clone();
@@ -1366,7 +1365,7 @@ impl Run {
             let conflicts = self.conflict_count();
             let pending = self
                 .fight
-                .syncs
+                .syncs()
                 .values()
                 .filter(|sync| sync.blocks_close() && sync.state() != SyncState::Conflict)
                 .count();
@@ -1388,18 +1387,17 @@ impl Run {
     pub fn unsaved_summary(&self) -> Vec<String> {
         let saved_lines = self
             .fight
-            .storage
-            .as_ref()
+            .storage()
             .and_then(|s| s.baseline())
             .and_then(|bytes| serde_json::from_slice::<super::SavedRun>(bytes).ok())
             .map_or(0, |saved| saved.state.log.len());
         let changes: Vec<_> = self
             .fight
-            .history
+            .history()
             .iter()
             .filter(|step| step.before.log.len() >= saved_lines)
             .map(|step| {
-                Fight::change_with_result(&self.fight.state, &step.label, step.target.as_deref())
+                Fight::change_with_result(self.fight.state(), &step.label, step.target.as_deref())
             })
             .collect();
         if changes.is_empty() {
@@ -1444,7 +1442,7 @@ impl Run {
         let warned = self.closing() && self.folder_warning().is_some();
         self.mark_closed();
         if let Err(error) = self.save() {
-            if self.fight.storage.is_none() {
+            if self.fight.storage().is_none() {
                 self.error = Some(error.clone());
             }
             return Err(error);
@@ -1464,7 +1462,7 @@ impl Run {
         let plan = self.party_sync_plan();
         if let PartySync::Stop(_) = plan {
             let mut review =
-                crate::combat_sync::StopSync::review(self.fight.syncs.iter().filter_map(
+                crate::combat_sync::StopSync::review(self.fight.syncs().iter().filter_map(
                     |(index, sync)| Some((self.fight.rows().get(*index)?.shown_name(), sync)),
                 ));
             // Before a first read, HP and conditions may exist only on the
@@ -1472,7 +1470,7 @@ impl Run {
             for (index, player) in self.unsent_players() {
                 if self
                     .fight
-                    .syncs
+                    .syncs()
                     .get(&index)
                     .is_none_or(|sync| !sync.ready() && !sync.pending_changes())
                 {
@@ -1497,7 +1495,9 @@ impl Run {
         }
         self.move_dialog(super::DialogMove::Answer);
         if stop {
-            self.apply_party_sync(PartySync::Stop(self.fight.syncs.keys().copied().collect()));
+            self.apply_party_sync(PartySync::Stop(
+                self.fight.syncs().keys().copied().collect(),
+            ));
         }
     }
 
@@ -1533,7 +1533,7 @@ impl Run {
         let newest = self.newest_step_id();
         let live = press.ticket.as_ref().is_some_and(|ticket| {
             self.fight
-                .step_results
+                .step_results()
                 .get_by(ticket)
                 .is_some_and(|shown| Some(shown.value().owner.step) == newest)
         });
@@ -1598,7 +1598,7 @@ impl Run {
     /// Worked out again only after a step, a new read of the groups or of the scale.
     pub fn arrival_words(&mut self) -> Option<&super::ArrivalWords> {
         let key = (
-            *self.fight.revision,
+            **self.fight.revision(),
             self.groups_revision(),
             self.scale_revision(),
         );
@@ -1616,7 +1616,7 @@ impl Run {
             let (mut party, mut foes) = (Vec::new(), Vec::new());
             let mut characters = false;
             for p in self.fight.rows() {
-                let role = self.fight.state.sides.role(&p.side);
+                let role = self.fight.state().sides.role(&p.side);
                 if role == Role::Party {
                     let level = scale.level(&p.definition);
                     characters |= level.is_some();
@@ -1651,7 +1651,7 @@ impl Run {
                             .resolve(&base)
                             .map_or(base.name, |resolved| resolved.name);
                         let count = member.count as usize;
-                        let role = self.fight.state.sides.joining(side, &group.sides);
+                        let role = self.fight.state().sides.joining(side, &group.sides);
                         if role == Role::Party {
                             if let Some(level) = scale.level(&member.entry) {
                                 allies.extend(std::iter::repeat_n((level, name), count));
@@ -1699,7 +1699,7 @@ impl Run {
     /// `arrival_result_shown` says when it shows.
     fn arrival_said(&mut self) -> Option<design::outcome::Said<ArrivalPress>> {
         use design::outcome::{Choice, Said};
-        if let Some(previous) = self.fight.history.last().filter(|_| {
+        if let Some(previous) = self.fight.history().last().filter(|_| {
             matches!(
                 self.arrival_now(),
                 Some(super::Arrival::Joined | super::Arrival::Creature)
@@ -1710,26 +1710,26 @@ impl Run {
             let group_line = self.group_arrival_notice(start);
             let line = group_line
                 .as_deref()
-                .unwrap_or_else(|| self.fight.state.log.last().map_or("", String::as_str));
+                .unwrap_or_else(|| self.fight.state().log.last().map_or("", String::as_str));
             let Some((first, before)) = tied else {
                 return outside_words(line.to_owned()).map(Said::new);
             };
-            let name = Fight::roll_block_name(&self.fight.state, &self.fight.rows()[before]);
-            let waits = self.fight.state.phase == Phase::Running
+            let name = Fight::roll_block_name(self.fight.state(), &self.fight.rows()[before]);
+            let waits = self.fight.state().phase == Phase::Running
                 && self
                     .fight
-                    .state
+                    .state()
                     .order
                     .iter()
                     .position(|i| *i == before)
-                    .is_some_and(|at| at <= self.fight.state.cursor);
+                    .is_some_and(|at| at <= self.fight.state().cursor);
             let total = self.fight.rows()[first].initiative?;
             let tie = if group_line.is_some() {
                 format!(" Tied with {name} at\u{a0}{total}, placed after.")
             } else {
                 String::new()
             };
-            let parts = Fight::arrival_parts(&self.fight.state, first, &name);
+            let parts = Fight::arrival_parts(self.fight.state(), first, &name);
             let arrival = parts.whole();
             let mut line = format!("{line}{tie}");
             if waits {
@@ -1758,7 +1758,7 @@ impl Run {
         }
         // A move's own log line is its result.
         self.fight
-            .state
+            .state()
             .log
             .last()
             .filter(|_| self.arrival_now() == Some(super::Arrival::Moved))
@@ -1950,7 +1950,7 @@ impl Run {
             "{name}. {totals_text}.{} {context}{} {}{}",
             if changed { " Changed." } else { "" },
             group.notes.trim(),
-            self.fight.initiative.grouping.arrival_rule(),
+            self.fight.initiative().grouping.arrival_rule(),
             shown.map_or_else(String::new, |rating| format!("\n{}", rating.budget_line()))
         );
         ArrivalHeading {
@@ -2169,7 +2169,7 @@ impl Run {
     #[cfg(test)]
     fn setup_tied(&self, index: usize) -> bool {
         let p = &self.fight.rows()[index];
-        !self.fight.initiative.roster_ties
+        !self.fight.initiative().roster_ties
             && p.present
             && p.initiative.is_some()
             && self.fight.rows().iter().enumerate().any(|(other, q)| {
@@ -2208,7 +2208,7 @@ impl Run {
 
     #[cfg(test)]
     fn setup_tie_directions(&self, index: usize) -> Option<(usize, Option<usize>, Option<usize>)> {
-        let position = self.fight.state.order.iter().position(|i| *i == index)?;
+        let position = self.fight.state().order.iter().position(|i| *i == index)?;
         self.setup_tie_directions_at(index, position)
     }
 
@@ -2571,7 +2571,7 @@ impl Run {
     pub fn conflict_advice(&self, blocked: bool) -> Option<&'static str> {
         let hp_only = self
             .fight
-            .syncs
+            .syncs()
             .values()
             .all(|sync| sync.hp_conflicts_only());
         conflict_close_words(blocked, hp_only)
@@ -3195,7 +3195,7 @@ mod tests {
     fn the_exhaustion_stepper_moves_one_level_a_step_and_stops_at_six() {
         let mut run = super::super::tests::run();
         let level = |run: &Run| {
-            run.fight.state.participants[0]
+            run.fight.state().participants[0]
                 .conditions
                 .iter()
                 .find(|c| c.name().starts_with("Exhaustion"))
@@ -3203,20 +3203,20 @@ mod tests {
         };
         // A row with no Exhaustion has no stepper: a press changes nothing.
         run.step_exhaustion(0, ExhaustionStep::Raise);
-        assert_eq!((level(&run), run.fight.history.len()), (None, 0));
+        assert_eq!((level(&run), run.fight.history().len()), (None, 0));
         run.run_command(Command::Condition(0, "Exhaustion".into()));
         for _ in 0..5 {
             run.step_exhaustion(0, ExhaustionStep::Raise);
         }
         assert_eq!(level(&run), Some(6));
-        let at_six = run.fight.history.len();
+        let at_six = run.fight.history().len();
         run.step_exhaustion(0, ExhaustionStep::Raise);
         assert_eq!(level(&run), Some(6), "a press at 6 changes nothing");
-        assert_eq!(run.fight.history.len(), at_six);
+        assert_eq!(run.fight.history().len(), at_six);
         assert_eq!(run.error.as_deref(), Some("Exhaustion stops at 6."));
         run.step_exhaustion(0, ExhaustionStep::Lower);
         assert_eq!(level(&run), Some(5));
-        assert_eq!(run.fight.history.len(), at_six + 1, "one step a press");
+        assert_eq!(run.fight.history().len(), at_six + 1, "one step a press");
         run.undo();
         assert_eq!(level(&run), Some(6), "Undo takes back one level");
         // Lower at level 1 takes Exhaustion away.
@@ -3229,7 +3229,7 @@ mod tests {
     #[test]
     fn hidden_shared_roll_of_three_has_no_tie_warning() {
         let mut run = super::super::tests::run();
-        for p in &mut run.fight.state.participants[..3] {
+        for p in &mut run.fight.fixture_state().participants[..3] {
             p.initiative = Some(17);
             p.shared_roll = Some("goblins".into());
         }
@@ -3238,21 +3238,21 @@ mod tests {
         assert!(run.setup_tie_directions(1).is_some());
         // The third keeps the total with a roll of its own: it ties with the other two. The
         // one pass (`tied_count`) says what each row's own check (`setup_tied`) says.
-        run.fight.state.participants[2].shared_roll = None;
-        let each = (0..run.fight.state.participants.len())
+        run.fight.fixture_state().participants[2].shared_roll = None;
+        let each = (0..run.fight.state().participants.len())
             .filter(|&index| run.setup_tied(index))
             .count();
         assert_eq!(each, 3);
         assert_eq!(run.tied_count(), each);
-        run.fight.state.participants[2].present = false;
+        run.fight.fixture_state().participants[2].present = false;
         assert_eq!(run.tied_count(), 0);
         assert_eq!(run.setup_hidden_attention(&[0, 1, 2]), "");
-        run.fight.state.participants[2].present = true;
-        run.fight.state.participants[1].present = false;
+        run.fight.fixture_state().participants[2].present = true;
+        run.fight.fixture_state().participants[1].present = false;
         assert_eq!(run.setup_tie_directions(0), Some((0, None, Some(2))));
         assert!(run.setup_tie_directions(1).is_none());
-        run.fight.state.participants[0].present = false;
-        run.fight.state.participants[2].present = false;
+        run.fight.fixture_state().participants[0].present = false;
+        run.fight.fixture_state().participants[2].present = false;
         assert_eq!(
             run.setup_blocked().as_deref(),
             Some("Mark at least one participant present.")
@@ -3266,12 +3266,12 @@ mod tests {
     #[test]
     fn hidden_independent_equal_rolls_say_two_tied() {
         let mut run = super::super::tests::run();
-        run.fight.state.participants[0].initiative = Some(17);
-        run.fight.state.participants[1].initiative = Some(17);
-        run.fight.state.participants[2].initiative = Some(12);
+        run.fight.fixture_state().participants[0].initiative = Some(17);
+        run.fight.fixture_state().participants[1].initiative = Some(17);
+        run.fight.fixture_state().participants[2].initiative = Some(12);
         assert_eq!(run.tied_count(), 2);
         assert_eq!(run.setup_hidden_attention(&[0, 1]), ", 2 tied");
-        run.fight.initiative.roster_ties = true;
+        run.fight.fixture_initiative().roster_ties = true;
         assert_eq!(run.setup_hidden_attention(&[0, 1]), "");
     }
 
@@ -3300,9 +3300,9 @@ mod tests {
     #[test]
     fn closing_lists_changes_with_their_targets() {
         let mut run = super::super::tests::run();
-        run.fight.state.participants[0].set_hp(Some(11));
-        run.fight.state.participants[0].temporary_hp = 0;
-        let name = run.fight.state.participants[0].name.clone();
+        run.fight.fixture_state().participants[0].set_hp(Some(11));
+        run.fight.fixture_state().participants[0].temporary_hp = 0;
+        let name = run.fight.state().participants[0].name.clone();
         run.apply(Command::Damage(0, 3)).unwrap();
         assert_eq!(
             run.unsaved_summary(),
@@ -3448,7 +3448,7 @@ mod tests {
         // words. A row named `2` is not the `2` of `DC 12`, so the effect keeps two words and
         // the row.
         let mut run = super::super::tests::run();
-        run.fight.state.participants[0].name = "2".into();
+        run.fight.fixture_state().participants[0].name = "2".into();
         let (label, target) = run.fight.describe_named(&Command::Condition(
             0,
             "Wis save DC 12 Against the Ancient Archmage on its turn".into(),
@@ -3464,7 +3464,7 @@ mod tests {
             &format!("Undo: {label}"),
             target.as_deref(),
             false,
-            &run.fight.state.participants,
+            &run.fight.state().participants,
         );
         assert!(
             forms
@@ -3478,11 +3478,9 @@ mod tests {
     #[test]
     fn iter4_b_party_sync_off_is_once_in_header_and_mixed_rows_keep_their_state() {
         let mut run = super::super::tests::run();
-        while run.fight.state.participants.len() < 6 {
-            run.fight
-                .state
-                .participants
-                .push(run.fight.state.participants[0].clone());
+        while run.fight.state().participants.len() < 6 {
+            let first = run.fight.state().participants[0].clone();
+            run.fight.fixture_state().participants.push(first);
         }
         for index in 0..5 {
             super::super::tests::linked(&mut run, index, &index.to_string());
@@ -3508,7 +3506,7 @@ mod tests {
         // carries their shared state once, as before.
         for index in 0..5 {
             run.fight
-                .syncs
+                .fixture_syncs()
                 .insert(index, crate::combat_sync::CombatSync::default());
         }
         assert!(run.party_sync_off());
@@ -3517,7 +3515,7 @@ mod tests {
             assert_eq!(run.row_sync_word(index), None);
         }
         assert_eq!(run.row_sync_word(5), None);
-        run.fight.syncs.insert(
+        run.fight.fixture_syncs().insert(
             0,
             crate::combat_sync::CombatSync::simulated_conflict(1, 10, 1),
         );
@@ -3526,11 +3524,11 @@ mod tests {
         let mut stopped = crate::combat_sync::CombatSync::default();
         stopped.start();
         stopped.session_ended();
-        run.fight.syncs.insert(1, stopped);
+        run.fight.fixture_syncs().insert(1, stopped);
         // A lost connection stopped it; sync starts again by itself, so the row is not Sync off.
         assert_eq!(run.row_sync_word(1), None);
         // Rows that wait for the connection, or a party kept in sync, are not Sync off either.
-        run.fight.syncs.clear();
+        run.fight.fixture_syncs().clear();
         run.keep_party_synced();
         assert_eq!(run.row_sync_word(2), None);
         assert_eq!(run.row_sync_word(3), None);
@@ -3680,7 +3678,7 @@ mod tests {
             ("heroes", true, 0, 0, true),
         ] {
             let mut run = super::super::tests::run();
-            let p = &mut run.fight.state.participants[0];
+            let p = &mut run.fight.fixture_state().participants[0];
             if linked {
                 let mut definition = (*p.definition).clone();
                 definition

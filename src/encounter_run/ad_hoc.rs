@@ -440,7 +440,7 @@ const NEEDS_HP: &str = "Type its HP. A creature made up here has no stat block."
 impl Run {
     /// An ended fight shows its summary, with no panel to add from.
     pub fn takes_arrivals(&self) -> bool {
-        !matches!(self.fight.state.phase, Phase::Ended { .. })
+        !matches!(self.fight.state().phase, Phase::Ended { .. })
     }
 
     /// The panel for what joins the fight, in place of whatever was open beside the list.
@@ -469,7 +469,8 @@ impl Run {
     /// Leave the unfinished form with its fight. The next opening restores it.
     pub fn close_arrivals(&mut self) {
         self.page.show(super::Panel::Reference);
-        self.page.focus = (self.fight.state.phase == Phase::Running).then_some(FocusTarget::Amount);
+        self.page.focus =
+            (self.fight.state().phase == Phase::Running).then_some(FocusTarget::Amount);
     }
 
     /// An NPC with no stat block joins as a creature made up at the table: the form, with its

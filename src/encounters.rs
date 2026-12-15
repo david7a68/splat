@@ -11861,10 +11861,20 @@ mod tests {
                 serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             saved["undo"]["steps"].as_array().unwrap().len()
         };
+        let seen = splat_campaign::changes::Seen::begin([(
+            path.parent().unwrap(),
+            &splat_campaign::changes::ANY,
+        )]);
         assert_eq!(steps(&mut editor), 1, "one step, which Undo takes back");
         // The same action on the open run does nothing more to a fight that is live.
         editor.continue_saved_run(&path, &campaign);
         assert_eq!(steps(&mut editor), 1);
+        let held = seen.holds();
+        editor.run = None;
+        assert!(
+            held && !seen.holds(),
+            "the open run holds its own write until close"
+        );
     }
 
     #[test]
