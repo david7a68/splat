@@ -352,7 +352,7 @@ impl CopyDialog {
                     catalogue
                         .whole
                         .create(d.owner(), approval.used, campaigns, || plan.save_act())?;
-                Ok((d, entry, Made::new(made, campaigns), usage))
+                Ok((d, entry, Made::new(made, &plan.root, campaigns), usage))
             });
         let (destination, entry, mut made, usage) = match result {
             Ok(saved) => saved,

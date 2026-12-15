@@ -2161,6 +2161,7 @@ start in their kind folder and use `FORM_WIDTH`. Below the fields, show `Will cr
 reason creation is blocked. Put Cancel or Discard before Create entry on the next line.
 Once the note is written, show its result and Undo even if the path changes before the editor opens.
 Explain any path or campaign choice failure. Do not open or undo the note through a symbolic link.
+Before Undo, check the paths of all the files together, including any campaign choice.
 Reveal the selected row after reload. Open New entry with focus on Entry name from every route.
 Suggest all folders before the DM types.
 Changing kind replaces only the default folder. A changed path ends a prior collision warning.
@@ -2495,7 +2496,7 @@ In Sessions, refuse a repair if the copy is outside the current session folder. 
 A successful Undo, a new action on that file, a save of that file or a reload that confirms a change
 ends its result. A failed Undo keeps the result and says why. In the encounter and group editors, the creature search shows the
 campaign’s repairs and any failure in the editor’s footer. Folder repairs use `separate
-entries` and `Undo separate entries`, with one guarded Undo per folder. Only the original campaign folder shows
+entries` and `Undo separate entries`, with one guarded Undo per owner and folder. Only the original campaign folder shows
 its repair and accepts its Undo. A shared package keeps its repair wherever that package is registered.
 In Library, each single-file
 or folder choice states which file or folder an encounter will keep or use, in its help line (`Choice::help`, ruling

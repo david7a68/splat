@@ -8,7 +8,8 @@
 //! without its mark, and no mark outlives its data.
 //!
 //! Separations keep their own tickets and data together in Results.
-//! Folder repairs have one result per root. Copies, creations and deletions have a result per file. For other kinds a new act
+//! Folder repairs have one result per owner and root. Copies, creations and deletions have a
+//! result per file. For other kinds a new act
 //! of that kind replaces the older result, whose order (and ticket) ends with it. Copies are
 //! several per file, each owned by the file it linked and the path it copied. Made and deleted
 //! entries are one per file (`keyed!`): a new act on that file replaces its result, and an act on
@@ -46,42 +47,52 @@ pub(super) enum KeptKind {
     Deleted,
 }
 
-/// Whose a mark is: its kind, for a copy the file it linked (its package root and path) and the
-/// path it copied, and for a made or deleted entry its file; the paths are absolute and complete.
+/// A folder may be registered again under a different campaign or package ID.
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
-pub(super) struct KeptOwner {
-    kind: KeptKind,
-    copy: Option<(PathBuf, String, String)>,
-    file: Option<PathBuf>,
+pub(super) struct RepairKey {
+    pub owner: OwnerKey,
+    pub root: PathBuf,
+}
+
+impl RepairKey {
+    pub fn current(&self, campaigns: &super::Campaigns) -> bool {
+        match self.owner {
+            OwnerKey::Campaign(id) => campaigns.original_campaign(id, &self.root).is_ok(),
+            OwnerKey::Package(id) => campaigns
+                .modules()
+                .iter()
+                .any(|m| m.id == id && m.path == self.root),
+            OwnerKey::Builtin => false,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Hash)]
+pub(super) enum KeptOwner {
+    Slot(KeptKind),
+    Copy(PathBuf, String, String),
+    Made(PathBuf),
+    Deleted(PathBuf),
+    Repair(RepairKey),
 }
 
 impl KeptOwner {
-    fn of(kind: KeptKind) -> Self {
-        Self {
-            kind,
-            copy: None,
-            file: None,
-        }
-    }
-
-    fn file(kind: KeptKind, file: &std::path::Path) -> Self {
-        Self {
-            kind,
-            copy: None,
-            file: Some(file.to_path_buf()),
+    fn kind(&self) -> KeptKind {
+        match self {
+            Self::Slot(kind) => *kind,
+            Self::Copy(..) => KeptKind::Copy,
+            Self::Made(_) => KeptKind::Made,
+            Self::Deleted(_) => KeptKind::Deleted,
+            Self::Repair(_) => KeptKind::Identities,
         }
     }
 
     fn copy(undo: &DependencyUndo) -> Self {
-        Self {
-            kind: KeptKind::Copy,
-            copy: Some((
-                undo.root.clone(),
-                undo.path.clone(),
-                undo.copied_path.clone(),
-            )),
-            file: None,
-        }
+        Self::Copy(
+            undo.root.clone(),
+            undo.path.clone(),
+            undo.copied_path.clone(),
+        )
     }
 }
 
@@ -122,17 +133,6 @@ pub(super) struct MadeResult {
     pub made: crate::content_workspace::Made,
     pub words: Sentence,
     pub step: crate::design::outcome::UndoStep,
-    /// The destination of Create entry, for the same path check on open and Undo.
-    pub created: Option<(PathBuf, String)>,
-}
-
-impl MadeResult {
-    pub fn check_path(&self) -> Result<(), String> {
-        if let Some((root, path)) = &self.created {
-            super::note_path(root, path)?;
-        }
-        Ok(())
-    }
 }
 
 /// A file Delete entry took away: its path, the exact bytes it held, its result's words, the
@@ -148,37 +148,27 @@ pub(super) type DeletedEntry = (
 );
 
 pub(super) struct FolderRepair {
-    pub owner: OwnerKey,
-    pub root: PathBuf,
+    pub key: RepairKey,
     pub edits: ContentEdits,
     pub words: Sentence,
 }
 
-impl FolderRepair {
-    pub fn current(&self, campaigns: &super::Campaigns) -> bool {
-        match self.owner {
-            OwnerKey::Campaign(id) => campaigns.original_campaign(id, &self.root).is_ok(),
-            OwnerKey::Package(id) => campaigns
-                .modules()
-                .iter()
-                .any(|m| m.id == id && m.path == self.root),
-            OwnerKey::Builtin => false,
-        }
-    }
+fn repair_key(repair: &FolderRepair) -> KeptOwner {
+    KeptOwner::Repair(repair.key.clone())
 }
 
-fn repair_root(repair: &FolderRepair) -> &std::path::Path {
-    &repair.root
+fn made_key(result: &MadeResult) -> KeptOwner {
+    KeptOwner::Made(
+        result
+            .made
+            .file()
+            .unwrap_or(std::path::Path::new(""))
+            .to_owned(),
+    )
 }
 
-/// The file a made result is about: its owner in the store.
-fn made_file(result: &MadeResult) -> &std::path::Path {
-    result.made.file().unwrap_or(std::path::Path::new(""))
-}
-
-/// The file a deleted result is about.
-fn deleted_file(deleted: &DeletedEntry) -> &std::path::Path {
-    &deleted.0
+fn deleted_key(deleted: &DeletedEntry) -> KeptOwner {
+    KeptOwner::Deleted(deleted.0.clone())
 }
 
 /// The Library's kept results, behind the one boundary that changes data and mark together.
@@ -218,24 +208,24 @@ macro_rules! slot {
                 self.sweep_files(&FileEvent::written($act));
             )?
             self.$field = Some(value);
-            self.marks.record(KeptMark(KeptOwner::of(KeptKind::$kind)));
+            self.marks.record(KeptMark(KeptOwner::Slot(KeptKind::$kind)));
         }
 
         pub(super) fn $take(&mut self) -> Option<$ty> {
             let value = self.$field.take();
             if value.is_some() {
-                self.marks.owner_changed(&KeptOwner::of(KeptKind::$kind));
+                self.marks.owner_changed(&KeptOwner::Slot(KeptKind::$kind));
             }
             value
         }
     )*};
 }
 
-/// For each kind with one result per file: its list, its `set` (a result on the same file
+/// For each kind with one result per key: its list, its `set` (a result on the same key
 /// replaces the older one, with its mark), its `take` (data out, mark ended), its
 /// place by ticket and its footer line.
 macro_rules! keyed {
-    ($($kind:ident: $field:ident: $ty:ty, $key:ident, $arg:ident => $act:expr; $all:ident, $set:ident, $take:ident, $at:ident, $line:ident;)*) => {$(
+    ($($field:ident: $ty:ty, $key:ident, $arg:ident => $act:expr; $all:ident, $set:ident, $take:ident, $at:ident, $line:ident;)*) => {$(
         pub(super) fn $all(&self) -> &[$ty] {
             &self.$field
         }
@@ -243,9 +233,8 @@ macro_rules! keyed {
         pub(super) fn $set(&mut self, value: $ty) {
             let $arg = &value;
             self.sweep_files(&FileEvent::written($act));
-            let owner = KeptOwner::file(KeptKind::$kind, $key(&value));
-            self.$field
-                .retain(|old| KeptOwner::file(KeptKind::$kind, $key(old)) != owner);
+            let owner = $key(&value);
+            self.$field.retain(|old| $key(old) != owner);
             // `record` ends the older mark of the same owner.
             self.marks.record(KeptMark(owner));
             self.$field.push(value);
@@ -253,8 +242,7 @@ macro_rules! keyed {
 
         pub(super) fn $take(&mut self, at: usize) -> $ty {
             let value = self.$field.remove(at);
-            self.marks
-                .owner_changed(&KeptOwner::file(KeptKind::$kind, $key(&value)));
+            self.marks.owner_changed(&$key(&value));
             value
         }
 
@@ -263,7 +251,7 @@ macro_rules! keyed {
             let owner = self.marks.get_by(ticket)?.value().0.clone();
             self.$field
                 .iter()
-                .position(|value| KeptOwner::file(KeptKind::$kind, $key(value)) == owner)
+                .position(|value| $key(value) == owner)
         }
 
         /// The typed footer line of `value`, made by `make`, or `None` when it has no mark.
@@ -273,9 +261,7 @@ macro_rules! keyed {
             value: &$ty,
             make: impl FnOnce() -> KeptOutcome<A>,
         ) -> Option<KeptLine<'f, A>> {
-            let shown = self
-                .marks
-                .get(&KeptOwner::file(KeptKind::$kind, $key(value)))?;
+            let shown = self.marks.get(&$key(value))?;
             Some(shown.outcome(frame, |_| make()))
         }
     )*};
@@ -283,9 +269,9 @@ macro_rules! keyed {
 
 impl LibraryKept {
     keyed! {
-        Identities: identities: FolderRepair, repair_root, v => v.edits.act(); identities, set_identities, take_identities, identities_at, identities_line;
-        Made: made: MadeResult, made_file, v => v.made.act(); made, set_made, take_made, made_at, made_line;
-        Deleted: deleted: DeletedEntry, deleted_file, v => &v.1; deleted, set_deleted, take_deleted, deleted_at, deleted_line;
+        identities: FolderRepair, repair_key, v => v.edits.act(); identities, set_identities, take_identities, identities_at, identities_line;
+        made: MadeResult, made_key, v => v.made.act(); made, set_made, take_made, made_at, made_line;
+        deleted: DeletedEntry, deleted_key, v => &v.1; deleted, set_deleted, take_deleted, deleted_at, deleted_line;
     }
 
     slot! {
@@ -334,39 +320,23 @@ impl LibraryKept {
         }
         self.marks.sweep_slot(
             event,
-            &KeptOwner::of(KeptKind::Manifest),
+            &KeptOwner::Slot(KeptKind::Manifest),
             &mut self.manifest,
             ManifestWrite::act,
         );
-        self.marks.sweep_marked(
-            event,
-            &mut self.identities,
-            |repair| KeptOwner::file(KeptKind::Identities, &repair.root),
-            |repair| (!(reload && repair.edits.paths_changed())).then_some(repair.edits.act()),
-        );
+        self.marks
+            .sweep_marked(event, &mut self.identities, repair_key, |repair| {
+                (!(reload && repair.edits.paths_changed())).then_some(repair.edits.act())
+            });
         self.separations.sweep_files(event);
-        self.marks.sweep_marked(
-            event,
-            &mut self.made,
-            |value| KeptOwner::file(KeptKind::Made, made_file(value)),
-            |value| {
-                if reload
-                    && value
-                        .created
-                        .as_ref()
-                        .is_some_and(|(root, path)| super::note_path_changed(root, path))
-                {
-                    return None;
-                }
-                Some(value.made.act())
-            },
-        );
-        self.marks.sweep_marked(
-            event,
-            &mut self.deleted,
-            |value| KeptOwner::file(KeptKind::Deleted, deleted_file(value)),
-            |value| Some(&value.1),
-        );
+        self.marks
+            .sweep_marked(event, &mut self.made, made_key, |value| {
+                (!(reload && value.made.paths_changed())).then_some(value.made.act())
+            });
+        self.marks
+            .sweep_marked(event, &mut self.deleted, deleted_key, |value| {
+                Some(&value.1)
+            });
         self.marks
             .sweep_marked(event, &mut self.copies, KeptOwner::copy, |copy| {
                 if reload
@@ -403,7 +373,9 @@ impl LibraryKept {
     /// on it, in the frame of the press. A result replaced (a newer act of its kind) or ended
     /// since its line was drawn has another order, or none: `None`, and nothing is done.
     pub(super) fn kind_by(&self, ticket: &Ticket) -> Option<KeptKind> {
-        self.marks.get_by(ticket).map(|shown| shown.value().0.kind)
+        self.marks
+            .get_by(ticket)
+            .map(|shown| shown.value().0.kind())
     }
 
     /// The typed footer line of the one-result kind `kind`, made by `make` from its data (with
@@ -415,7 +387,7 @@ impl LibraryKept {
         kind: KeptKind,
         make: impl FnOnce() -> Option<KeptOutcome<A>>,
     ) -> Option<KeptLine<'f, A>> {
-        let shown = self.marks.get(&KeptOwner::of(kind))?;
+        let shown = self.marks.get(&KeptOwner::Slot(kind))?;
         let outcome = make()?;
         Some(shown.outcome(frame, |_| outcome))
     }
@@ -434,7 +406,7 @@ impl LibraryKept {
     pub(super) fn made_for(&self, ticket: &Ticket, path: &std::path::Path) -> bool {
         self.marks.get_by(ticket).is_some_and(|shown| {
             let owner = &shown.value().0;
-            owner.kind == KeptKind::Made && owner.file.as_deref() == Some(path)
+            matches!(owner, KeptOwner::Made(file) if file == path)
         })
     }
 
@@ -451,7 +423,7 @@ impl LibraryKept {
     pub(super) fn ticket_of(&self, kind: KeptKind) -> Option<Ticket> {
         self.marks
             .newest_first(&())
-            .find(|shown| shown.value().0.kind == kind)
+            .find(|shown| shown.value().0.kind() == kind)
             .map(|shown| shown.ticket_for_caller_test())
     }
 
@@ -468,7 +440,7 @@ impl LibraryKept {
     pub(super) fn kinds_newest_first(&self) -> Vec<KeptKind> {
         self.marks
             .newest_first(&())
-            .map(|shown| shown.value().0.kind)
+            .map(|shown| shown.value().0.kind())
             .collect()
     }
 
@@ -477,7 +449,7 @@ impl LibraryKept {
     pub(super) fn order_of(&self, kind: KeptKind) -> Option<design::ResultOrder> {
         self.marks
             .newest_first(&())
-            .find(|shown| shown.value().0.kind == kind)
+            .find(|shown| shown.value().0.kind() == kind)
             .map(|shown| shown.order_for_caller_test())
     }
 

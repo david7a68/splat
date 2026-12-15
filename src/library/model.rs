@@ -1486,7 +1486,7 @@ impl Library {
                     return;
                 };
                 let repair = &self.kept.identities()[at];
-                if !repair.current(campaigns) {
+                if !repair.key.current(campaigns) {
                     return;
                 }
                 if let Some(reason) = self.undo_lock() {
@@ -1497,7 +1497,7 @@ impl Library {
                     Ok(()) => {
                         let repair = self.kept.take_identities(at);
                         self.stale = true;
-                        self.content_changed.reload(Some(repair.root));
+                        self.content_changed.reload(Some(repair.key.root));
                     }
                     Err(error) => self.error = Some(error.into()),
                 }
@@ -3251,7 +3251,7 @@ impl Library {
         let root = owner.root().expect("a writable owner").to_path_buf();
         let active = matches!(usage, crate::content_workspace::EntryUse::Active(..));
         let text = wrote.written().to_owned();
-        let made = crate::content_workspace::Made::new(wrote.into_act(), campaigns);
+        let made = crate::content_workspace::Made::new(wrote.into_act(), &root, campaigns);
         let made = match Self::entry_choice(usage) {
             Ok(Some(choice)) => {
                 self.error = None;
@@ -3266,7 +3266,6 @@ impl Library {
             made,
             words: crate::sentence!("Created “{}”.", entry.name),
             step: UndoStep::of(Verb::Create, entry.name.clone()),
-            created: Some((root.clone(), entry.path.clone())),
         });
         self.content_changed.reload(Some(root.clone()));
         if let Err(reason) = note_path(&root, &entry.path) {

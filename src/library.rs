@@ -867,7 +867,7 @@ impl Library {
                 .kept
                 .identities()
                 .iter()
-                .filter(|repair| repair.current(campaigns))
+                .filter(|repair| repair.key.current(campaigns))
             {
                 if let Some(line) = self.kept.identities_line(frame, repair, || {
                     Said::new(repair.words.clone())
@@ -1297,8 +1297,10 @@ impl Library {
         let edits = crate::content_workspace::ContentEdits::new_identities(&root, paths)?;
         let folder = root.file_name().unwrap_or_default().to_string_lossy();
         self.kept.set_identities(kept::FolderRepair {
-            owner: owner.key(),
-            root: root.clone(),
+            key: kept::RepairKey {
+                owner: owner.key(),
+                root: root.clone(),
+            },
             edits,
             words: crate::sentence!(
                 "{} in {}/ are now separate entries.",
@@ -2870,15 +2872,7 @@ impl Library {
         if !made.belongs_to(campaigns) {
             return;
         }
-        if let Err(reason) = result.check_path() {
-            self.error = Some(reason.into());
-            return;
-        }
-        if let Err(reason) = made.check() {
-            let _ = self.kept.take_made(at);
-            self.error = Some(reason.into());
-            return;
-        }
+        use crate::content_workspace::MadeRefusal;
         let folder = made.folder();
         match made.undo(campaigns) {
             Ok(unsynced) => {
@@ -2889,7 +2883,11 @@ impl Library {
                     self.error = Some(words.into());
                 }
             }
-            Err(reason) => self.error = Some(reason.into()),
+            Err(MadeRefusal::Changed(reason)) => {
+                let _ = self.kept.take_made(at);
+                self.error = Some(reason.into());
+            }
+            Err(MadeRefusal::Retry(reason)) => self.error = Some(reason.into()),
         }
     }
 
@@ -2991,7 +2989,6 @@ impl Library {
             made,
             words: crate::sentence!("Copied “{}” to {}.", name, destination),
             step: UndoStep::of(Verb::Copy, name).tell_apart(format!("to {destination}")),
-            created: None,
         });
     }
 
@@ -3008,7 +3005,6 @@ impl Library {
                     made: crate::content_workspace::Made::choice(choice),
                     words: crate::sentence!("{} is now chosen for this campaign.", entry.name),
                     step: PACKAGE_CHOICE_UNDO,
-                    created: None,
                 });
                 self.stale = true;
                 self.reconcile_registrations(campaigns);
@@ -6229,6 +6225,23 @@ mod tests {
                 .choose_in_campaign(Uuid::new_v4(), atlas, None)
                 .is_err()
         );
+        #[cfg(unix)]
+        {
+            let moved = campaign.path.join("choice.aside");
+            fs::rename(&manifest, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &manifest).unwrap();
+            assert!(
+                undo.undo(&campaigns).is_err()
+                    && fs::symlink_metadata(&manifest)
+                        .unwrap()
+                        .file_type()
+                        .is_symlink()
+                    && fs::read(&moved).unwrap() == chosen,
+                "Choice Undo refuses a symbolic link at the campaign file"
+            );
+            fs::remove_file(&manifest).unwrap();
+            fs::rename(&moved, &manifest).unwrap();
+        }
         undo.undo(&campaigns).unwrap();
         assert_eq!(fs::read(&manifest).unwrap(), original);
 
@@ -6341,6 +6354,7 @@ mod tests {
                 assert!(
                     page.open_file().is_none()
                         && !page.entry_draft()
+                        && !page.form_open()
                         && words.contains("symbolic links")
                         && words.contains("Choice failed.") == failed,
                     "Show the path and any choice fault without opening the entry: {words}"
@@ -6353,6 +6367,26 @@ mod tests {
                 );
                 fs::remove_file(&folder).unwrap();
                 fs::rename(&moved, &folder).unwrap();
+                if choose && !failed {
+                    let chosen = fs::read(&manifest).unwrap();
+                    let moved_campaign = temp.path().join("moved-campaign");
+                    fs::rename(&campaign.path, &moved_campaign).unwrap();
+                    std::os::unix::fs::symlink(&moved_campaign, &campaign.path).unwrap();
+                    page.error = None;
+                    page.press_footer(press(), &StateContext::new(), &mut campaigns);
+                    assert!(
+                        page.error
+                            .as_ref()
+                            .is_some_and(|error| error.words().contains("symbolic link")
+                                && error.words().contains(&campaign.path.display().to_string()))
+                            && fs::read(root.join(path)).unwrap() == text.as_bytes()
+                            && fs::read(&manifest).unwrap() == chosen
+                            && page.kept.ticket_of(KeptKind::Made) == press().ticket,
+                        "A redirected campaign folder blocks the whole Undo and keeps both files and the ticket"
+                    );
+                    fs::remove_file(&campaign.path).unwrap();
+                    fs::rename(&moved_campaign, &campaign.path).unwrap();
+                }
                 page.press_footer(press(), &StateContext::new(), &mut campaigns);
                 assert!(
                     !root.join(path).exists()
@@ -6939,14 +6973,53 @@ mod tests {
             "A delayed folder Undo checks the live lock"
         );
         repairs.disk_change = None;
+        // Register the same folder with another ID and repair disjoint entries.
+        let earlier = batch(&repairs, &campaigns).unwrap().ticket;
+        let mut successor = campaign.clone();
+        successor.id = Uuid::new_v4();
+        let manifest = campaign.path.join("Campaign.md");
+        let original_manifest = fs::read(&manifest).unwrap();
+        fs::write(&manifest, CampaignDocument::new(&successor).unwrap().text).unwrap();
+        let mut registered = Campaigns::at(temp.path().join("successor.json"));
+        registered.open_for_test(&successor);
+        let later = ["East.md".to_owned(), "West.md".to_owned()];
+        for path in &later {
+            fs::write(campaign.path.join(path), note_text(path, "rule", None)).unwrap();
+        }
+        repairs
+            .separate_entries(&Owner::Campaign(successor), &later)
+            .unwrap();
+        let later_ticket = batch(&repairs, &registered).unwrap().ticket.unwrap();
+        let later_bytes = later
+            .each_ref()
+            .map(|path| fs::read(campaign.path.join(path)).unwrap());
+        fs::write(&manifest, original_manifest).unwrap();
+        repairs.forget_changed_undos();
+        assert_eq!(
+            batch(&repairs, &campaigns).and_then(|press| press.ticket),
+            earlier,
+            "Disjoint repairs by different campaign IDs at one root keep the original ticket"
+        );
         let returned = batch(&repairs, &campaigns).unwrap();
         repairs.press_footer(returned, &StateContext::new(), &mut campaigns);
         assert!(
             fs::read(&local).unwrap() == separated
                 && fs::read(&twin_file).unwrap() == twin_bytes
                 && batch(&repairs, &campaigns).is_none()
-                && repairs.kept.identities_at(&ticket).is_some(),
+                && repairs.kept.identities_at(&ticket).is_some()
+                && repairs.kept.identities_at(&later_ticket).is_some()
+                && later
+                    .each_ref()
+                    .map(|path| fs::read(campaign.path.join(path)).unwrap())
+                    == later_bytes,
             "Undo restores only the original folder and keeps the copy and its ticket"
+        );
+        repairs
+            .separate_entries(&Owner::Campaign(campaign.clone()), &later[..1])
+            .unwrap();
+        assert!(
+            repairs.kept.identities_at(&later_ticket).is_none(),
+            "A write to one shared file ends the other owner’s batch"
         );
         // Discarded, by `reload_note_from_disk` of a changed file under a draft (twice), then by
         // the editor's Discard (twice); Removed, by the reload of a file that has gone under a
@@ -7081,6 +7154,19 @@ mod tests {
         assert!(
             batch(&library, &copied).is_none(),
             "An unregistered package hides its folder repair"
+        );
+        let mut other_package = m.clone();
+        other_package.path = temp.path().join("other-package");
+        fs::create_dir(&other_package.path).unwrap();
+        fs::copy(
+            m.path.join("Package.md"),
+            other_package.path.join("Package.md"),
+        )
+        .unwrap();
+        copied.register_module(other_package).unwrap();
+        assert!(
+            batch(&library, &copied).is_none(),
+            "The same package ID at another path cannot show the repair"
         );
         // PackageUse, by `Choose all` (`choose_all`) for the open campaign.
         for _ in 0..2 {

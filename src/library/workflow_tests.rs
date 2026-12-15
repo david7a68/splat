@@ -73,8 +73,10 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     let mut library = Library::default();
     for deleted in [false, true] {
         library.kept.set_identities(kept::FolderRepair {
-            owner: OwnerKey::Package(original.id),
-            root: root.clone(),
+            key: kept::RepairKey {
+                owner: OwnerKey::Package(original.id),
+                root: root.clone(),
+            },
             edits: edit(if deleted { "deleted" } else { "batch" }),
             words: crate::sentence!("2 files are now separate entries."),
         });
@@ -149,7 +151,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         library.kept.push_copy(DependencyUndo {
             root: root.clone(),
             path: paths[0].clone(),
-            made: crate::content_workspace::Made::new(act, campaigns),
+            made: crate::content_workspace::Made::new(act, &root, campaigns),
             copied_path: paths[1].clone(),
             name: "Copied".into(),
             package: "Package".into(),
