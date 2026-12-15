@@ -2,8 +2,8 @@
 //! states, and the page's flows (choose a member, change the sheet's page, open an entry).
 use crate::Page;
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
 use crate::gui::harness::pointer;
+use crate::gui::harness::{Query, Shell};
 use gpui::{IntoElement, Styled, px};
 
 pub(crate) fn tab_to_entry(shell: &mut Shell, name: &str) {
@@ -42,14 +42,10 @@ fn list_and_sheet() {
     // The six ability scores break evenly, three across where three tiles fit (not four, which
     // would leave two on a line of their own).
     let ability = |shell: &mut Shell, name: &str| {
-        let target = crate::gui::kit::probe::first_name(|target| {
-            target.starts_with(&format!("{name} "))
-                && target[name.len() + 1..].starts_with(['+', '\u{2212}', '-'])
-        })
-        .unwrap_or_else(|| panic!("{name}'s score rolls"));
-        // The save of the same name comes later; the score's tile is the first.
-        let _ = shell;
-        crate::gui::kit::probe::find_all(&target)[0].origin
+        let key = format!("party-check-{}", name.to_lowercase());
+        let target = shell.target_starting(Query::under(key.clone(), &format!("{name} ")));
+        assert!(target[name.len() + 1..].starts_with(['+', '\u{2212}', '-']));
+        shell.expect_unclipped(Query::under(key, &target)).origin
     };
     shell.settle();
     let (strength, constitution, intelligence) = (
@@ -63,8 +59,9 @@ fn list_and_sheet() {
             && (intelligence.x - strength.x).abs() < px(1.0),
         "three across: Str {strength:?}, Con {constitution:?}, Int {intelligence:?}"
     );
-    let with_temp = crate::gui::kit::probe::first_name(|name| name.starts_with("Brannoch Vale · "))
-        .expect("Brannoch's row");
+    let with_temp =
+        crate::gui::kit::probe::unique_name(|name| name.starts_with("Brannoch Vale · "))
+            .expect("Brannoch's row");
     assert!(
         with_temp.contains(" · HP 58/62 · Temp HP 5 · AC 19 · Passive Perception "),
         "the row speaks the shield value in play order: {with_temp}"
@@ -184,9 +181,7 @@ fn list_and_sheet() {
         }
     }
     let first = shell.read_app(|app| app.party.reader.members[0].name.clone());
-    let row = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with(&format!("{first} · ")))
+    let row = crate::gui::kit::probe::unique_name(|name| name.starts_with(&format!("{first} · ")))
         .expect("the first member's row");
     assert!(
         row.contains(" · Passive Perception ") && row.contains(" · Passive Insight "),
@@ -275,7 +270,7 @@ fn list_and_sheet() {
             .character
             .attacks
             .push(serde_json::json!({"name": "No roll"}));
-        app.party.take_read(id, sheet);
+        app.party.take_read(sheet);
     });
     shell.click("Actions");
     shell.expect_bounds("Attacks 9", "only rollable tiles count");
@@ -586,7 +581,7 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
                 serde_json::json!({"prepared": true, "definition": {"name":"Aegis", "level":1}}),
                 serde_json::json!({"definition": {"name":"Arc", "level":1}}),
             ]);
-        app.party.take_read(id, sheet);
+        app.party.take_read(sheet);
     });
     shell.expect_unclipped("Shield · Not prepared");
     shell.expect_unclipped("Magic Missile · Always prepared");
@@ -648,7 +643,7 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         app.party.reader.members[2]
             .name
             .clone_from(&copy.definition.splat_name);
-        app.party.take_read(second.clone(), copy);
+        app.party.take_read(copy);
         [first, second].map(|id| format!("id:party-member-{id}"))
     });
     shell.click_through(&[&first, "Actions", "Dagger"]);
@@ -746,11 +741,6 @@ fn a_party_made_by_hand() {
         assert!(shell.shows_text("Level must be a whole number from 1 to 20."));
         assert!(!shell.shows_text("Discard to switch campaign."));
         shell.capture(&format!("party__13a-invalid-level__{w}x{h}"));
-        let type_in = |shell: &mut Shell, field: &str, words: &str| {
-            shell.click(field);
-            shell.press("ctrl-a");
-            shell.type_text(words);
-        };
         for (field, words) in [
             ("Level", "3"),
             ("Class", "Fighter"),
@@ -759,7 +749,7 @@ fn a_party_made_by_hand() {
             ("Initiative modifier", "+2"),
             ("Passive perception", "13"),
         ] {
-            type_in(&mut shell, field, words);
+            shell.replace_in(Query::under("party-hand-scroll:new", field), words);
         }
         shell.click("Guest");
         for (upper, lower) in [
@@ -769,8 +759,8 @@ fn a_party_made_by_hand() {
             ("Maximum HP", "Passive insight"),
             ("Initiative modifier", "Passive investigation"),
         ] {
-            let top = shell.expect_unclipped(upper);
-            let bottom = shell.expect_unclipped(lower);
+            let top = shell.expect_unclipped(Query::under("party-hand-scroll:new", upper));
+            let bottom = shell.expect_unclipped(Query::under("party-hand-scroll:new", lower));
             assert!(
                 (top.left() - bottom.left()).abs() < px(1.),
                 "columns: {top:?} {bottom:?}"
@@ -837,7 +827,7 @@ fn a_party_made_by_hand() {
                 "13 is under PP"
             );
             assert!(!shell.has_text(|text| matches!(text, "Insight —" | "Ins —" | "Ins ?")));
-            let row = crate::gui::kit::probe::first_name(|name| {
+            let row = crate::gui::kit::probe::unique_name(|name| {
                 name.starts_with("Ana Brightwater · Guest · ")
             })
             .expect("the guest row");
@@ -884,7 +874,7 @@ fn a_party_made_by_hand() {
             shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.level.clone())
         };
         assert_eq!(level(&mut shell), "2", "the clean form follows the note");
-        type_in(&mut shell, "Level", "8");
+        shell.replace_in("Level", "8");
         shell.outside_change_of(path, original.as_bytes(), |root| {
             root.app.party.by_hand.members()[0].facts.level == Some(3)
         });
@@ -923,7 +913,7 @@ fn a_party_made_by_hand() {
         });
 
         // An edit, then an outside change of the file: Save keeps the outside words.
-        type_in(&mut shell, "Level", "4");
+        shell.replace_in("Level", "4");
         shell.click("New character…");
         shell.expect_bounds("Save row: Unsaved", "a blocked switch is not a failed save");
         assert!(shell.shows_text(splat_party::members::SAVE_OR_DISCARD));
@@ -1170,9 +1160,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         ("Initiative modifier", "+3"),
         ("Passive perception", "12"),
     ] {
-        shell.click(field);
-        shell.press("ctrl-a");
-        shell.type_text(words);
+        shell.replace_in(Query::under("party-hand-scroll:new", field), words);
     }
     // Review P1-1 of PR 1179: Ana stays selected while the new form is open. Her Delete and
     // its Undo leave the new form, its owner another (`FormOf::New`), with its typed values.
@@ -1410,7 +1398,7 @@ fn party_read_feedback() {
             let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             let first = shell.read_app(|app| app.party.reader.members[0].clone());
             let second = shell.read_app(|app| app.party.reader.members[1].clone());
-            let details = crate::gui::kit::probe::first_name(|name| {
+            let details = crate::gui::kit::probe::unique_name(|name| {
                 name.starts_with(&format!("{} · ", second.name))
             })
             .unwrap();
@@ -1444,7 +1432,7 @@ fn party_read_feedback() {
             shell.capture(&format!("party-read__stale__{dims}"));
             shell.update_app(|app| {
                 let record = app.party.sheet(&second.id).unwrap().clone();
-                app.party.take_read(second.id.clone(), record);
+                app.party.take_read(record);
             });
             assert!(!shell.has_text(|s| s.contains("The second read failed.")));
             assert_eq!(positions(shell), before);
@@ -1801,9 +1789,7 @@ fn party_sync_editor() {
             ("Armor class", "15"),
             ("Maximum HP", "22"),
         ] {
-            shell.click(field);
-            shell.press("ctrl-a");
-            shell.type_text(words);
+            shell.replace_in(Query::under("party-hand-scroll:new", field), words);
         }
         shell.press("ctrl-s");
         assert_eq!(
@@ -1848,7 +1834,7 @@ fn party_sync_editor() {
         shell.update_app(|app| app.sessions.party_bar = Some(true));
         shell.click("Session");
         let item =
-            crate::gui::kit::probe::first_name(|name| name.starts_with("Bex Hand · HP 22/22"))
+            crate::gui::kit::probe::unique_name(|name| name.starts_with("Bex Hand · HP 22/22"))
                 .expect("the bar holds the member made by hand");
         assert!(
             !item.contains(splat_party::party_bar::HpFrom::Sheet.words()),
@@ -2340,7 +2326,7 @@ fn party_sheet_review() {
             Some(a.clone())
         );
         assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
-        shell.expect_unclipped("Unsent sheet changes");
+        shell.expect_unclipped(Query::under("party-review", "Unsent sheet changes"));
         shell.press("ctrl-q");
         assert!(shell.has_text(|text| text.contains(&first) && text.contains("HP 57/62")));
         assert!(shell.has_text(|text| text.contains(&second) && text.contains("Temp HP 6")));
@@ -2356,7 +2342,7 @@ fn party_sheet_review() {
         shell.expect_unclipped("Read now");
         assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
         shell.update_app(|app| app.settings.simulate(Account::NotConnected));
-        shell.click("Unsent sheet changes");
+        shell.click(Query::under("party-review", "Unsent sheet changes"));
         assert!(shell.shows_text("HP 57/62 · Temp HP 5"));
         shell.click(&format!("Discard changes to {first}"));
         shell.expect_unclipped("Keep the changes");
@@ -2371,7 +2357,7 @@ fn party_sheet_review() {
         let mut shell = shell.restart(&name, crate::gui::harness::Exit::Crash);
         shell.click("Party");
         assert_eq!(shell.read_app(|app| app.party.pending_sheets().count()), 2);
-        shell.click("Unsent sheet changes");
+        shell.click(Query::under("party-review", "Unsent sheet changes"));
         shell.expect_unclipped("Back to the party");
         shell.click("Session");
         shell.expect_unclipped("Unsent sheet changes");
@@ -2433,7 +2419,7 @@ fn party_sheet_review() {
         assert!(shell.shows_text("HP conflict"));
         assert!(shell.shows_text("Connected · Conflict"));
         assert!(shell.shows_text("Conflict · HP from the last full sheet"));
-        let roster = crate::gui::kit::probe::first_name(|name| {
+        let roster = crate::gui::kit::probe::unique_name(|name| {
             name.starts_with(&first) && name.contains("HP from the last full sheet")
         })
         .expect("the roster names its HP source during a conflict");
@@ -2478,7 +2464,7 @@ fn party_sheet_review() {
             shell.read_app(|app| app.party.reader.selected.clone()),
             Some(a.clone())
         );
-        shell.click("Unsent sheet changes");
+        shell.click(Query::under("party-review", "Unsent sheet changes"));
         assert!(shell.shows_text("HP 58/62 · Temp HP 6"));
         assert!(!shell.has_target(&format!("Open Sync for {second}")));
         let refresh = shell.expect_unclipped("Refresh party");
@@ -2589,9 +2575,7 @@ fn sheet_numbers_roll() {
     });
     let number = format!("Strength {}", crate::design::signed(check));
     let score = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words == "Str: 18")
+        .unique_text(|words, _| words == "Str: 18")
         .expect("the score")
         .1;
     assert!(
@@ -2888,7 +2872,7 @@ fn party_bar_more_takes_keyboard_focus() {
     shell.capture("party-bar-crowded__02-more-focused__700x640");
     shell.press("shift-tab");
     let player =
-        crate::gui::kit::probe::first_name(|name| name.starts_with("Oren Thistlewick · HP "))
+        crate::gui::kit::probe::unique_name(|name| name.starts_with("Oren Thistlewick · HP "))
             .expect("the last player before the count");
     assert_eq!(
         player.to_lowercase().matches("from the open fight").count(),
@@ -3001,9 +2985,7 @@ fn shared_inventory_layout() {
                     );
                     let detail = shell.text_bounds(|s| s == "4 of 6 charges left").unwrap();
                     let count = shell
-                        .texts()
-                        .into_iter()
-                        .find(|(s, b)| {
+                        .unique_text(|s, b| {
                             s == "3" && b.top() >= first.top() && b.bottom() <= first.bottom()
                         })
                         .expect("Lantern quantity")
@@ -3158,9 +3140,7 @@ fn shared_inventory_layout() {
     let lantern = shell.expect_unclipped("id:inventory-row-12");
     let mut quantity = |row: gpui::Bounds<gpui::Pixels>| {
         shell
-            .texts()
-            .into_iter()
-            .find(|(s, b)| s == "3" && row.contains(&b.center()))
+            .unique_text(|s, b| s == "3" && row.contains(&b.center()))
             .expect("visible quantity")
             .1
             .left()
@@ -3197,6 +3177,47 @@ fn shared_inventory_layout() {
     drag(&mut shell, 260.);
     let moved = shell.expect_unclipped("id:inventory-row-96");
     assert!(moved.size.width > end.size.width, "two columns became one");
+    shell.click_starting("Iselle Marrowind · ");
+    shell.click("Party inventory");
+    shell.press("delete");
+    assert!(
+        shell.shows_text("Remove Spell scroll 80 from party inventory?"),
+        "the next key acts on the same stack after returning from a sheet"
+    );
+    shell.press("escape home");
+    shell.right_click("id:inventory-row-201");
+    shell.click("Add item to Backpack #201…");
+    shell.type_in("Search D&D Beyond items", "scroll 7");
+    shell.press("down down");
+    for history in [true, false] {
+        shell.click_starting("Iselle Marrowind · ");
+        if history {
+            shell.press("alt-left");
+        } else {
+            shell.click("Party inventory");
+        }
+        shell.press("enter");
+        assert_eq!(
+            shell.read_app(|app| {
+                let inventory = &app.party.reader.inventory;
+                let review = inventory.question()?;
+                Some((
+                    inventory.query().to_owned(),
+                    review.change.name().to_owned(),
+                    review.change.location().map(|bag| bag.id),
+                ))
+            }),
+            Some((
+                "scroll 7".to_owned(),
+                "Spell scroll 70".to_owned(),
+                Some(201)
+            )),
+            "returning by history={history} keeps the search, selected definition and bag"
+        );
+        shell.press("escape");
+    }
+    shell.press("escape");
+    shell.expect_unclipped("Filter party inventory");
 }
 
 #[test]
@@ -3378,8 +3399,7 @@ fn shared_inventory_container_actions() {
     let destination = |shell: &mut Shell| {
         shell.expect_unclipped("Put in");
         shell.read_app(|app| {
-            let splat_party::inventory::Pane::Confirm(review) = app.party.reader.inventory.pane()
-            else {
+            let Some(review) = app.party.reader.inventory.question() else {
                 panic!("expected an add question");
             };
             review.change.location().map(|bag| bag.id)
@@ -3407,8 +3427,7 @@ fn shared_inventory_container_actions() {
     shell.press("down enter");
     shell.click("Switch to Loose items");
     shell.read_app(|app| {
-        let splat_party::inventory::Pane::Confirm(review) = app.party.reader.inventory.pane()
-        else {
+        let Some(review) = app.party.reader.inventory.question() else {
             panic!("changing the destination keeps the question open")
         };
         assert!(review.change.location().is_none());

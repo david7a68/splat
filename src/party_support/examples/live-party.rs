@@ -26,13 +26,17 @@ fn main() {
         .as_deref()
         .expect("Link the campaign to D&D Beyond");
     let local = campaign.id;
-    let session = auth::connect_live(zeroize::Zeroizing::new(
-        keyring::Entry::new("splat", "dndbeyond-session")
-            .unwrap()
-            .get_password()
-            .unwrap(),
-    ))
-    .unwrap();
+    let login = auth::Login::new(
+        1,
+        auth::connect_live(zeroize::Zeroizing::new(
+            keyring::Entry::new("splat", "dndbeyond-session")
+                .unwrap()
+                .get_password()
+                .unwrap(),
+        ))
+        .unwrap(),
+    );
+    let session = login.session().unwrap();
     let client = client().unwrap();
     let members = fetch_roster(&client, &session, remote).unwrap();
     assert!(!members.is_empty());

@@ -51,6 +51,7 @@ const TWO_COLUMNS_FROM: Pixels = px(640.0);
 pub struct State {
     pub(crate) planner: planner::State,
     comparison: comparison::State,
+    header: Option<(header::Inputs, header::Plan)>,
     /// Prepared before the panes draw and consumed by the footer in the same frame.
     banner: Option<crate::sessions::page::gpui_facade::Banner>,
     /// Brief confirmation on the Copy button, only for the words actually copied.
@@ -379,12 +380,12 @@ pub(crate) fn render(
     };
     let live = root.app.sessions.recording();
     let right = if live { px(0.) } else { width - wrap };
-    let header = header::render(root, wrap, &columns, width, folder_missing, window, cx);
+    let header = header::render(root, &columns, width, folder_missing, window, cx);
     let column = if kit::menu::is_open(&header::PICKER.into(), window, cx)
         || kit::menu::is_open(&selector::MENU.into(), window, cx)
     {
         px(0.)..columns.first
-    } else if live {
+    } else if live || header::menu_open(root, window, cx) {
         px(0.)..width
     } else {
         columns.draft

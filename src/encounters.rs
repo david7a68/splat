@@ -4114,6 +4114,7 @@ struct HistoryRead {
 
 #[derive(Default)]
 pub struct Encounters {
+    draft_editor: splat_content::recovery::Editor,
     world_texts: Option<crate::world::texts::Texts>,
     active: Option<Campaign>,
     snapshot: Option<Snapshot>,
@@ -6503,15 +6504,13 @@ impl Encounters {
     pub fn tick_sync(
         &mut self,
         ctx: &StateContext,
-        session: Option<crate::auth::Session>,
-        epoch: u64,
+        login: Option<&crate::auth::Login>,
         active: Option<&Campaign>,
     ) {
         if let Some(run) = &mut self.run {
             run.tick_sync(
                 ctx,
-                session,
-                epoch,
+                login,
                 active.and_then(|c| c.dndbeyond_campaign_id.as_deref()),
             );
             run.autosave();
@@ -10190,8 +10189,17 @@ mod tests {
         page.active = Some(active.clone());
         let earlier = "Folder 1/Copy.md";
         let later = "Folder 2/Copy.md";
-        page.separate_copy(&ctx, earlier);
-        page.separate_copy(&ctx, later);
+        let index = crate::lookup::ContentIndex::load(&[], Some(&active)).unwrap();
+        ctx.set(crate::requests::LINK_INDEX, Arc::new(index));
+        let repairs = page.duplicate_repairs(&ctx);
+        for path in [earlier, later] {
+            let (copy, _, _) = repairs[0]
+                .files
+                .iter()
+                .find(|(copy, _, _)| copy.path() == path)
+                .unwrap();
+            page.separate_copy(&ctx, &active, copy);
+        }
         let saved = fs::read(active.path.join(later)).unwrap();
         let frame = design::outcome::PaneFrame::new();
         let lines: Vec<_> = page

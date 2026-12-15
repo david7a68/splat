@@ -1,11 +1,15 @@
 //! The notebook. One panel can sit to the left of the draft. Lookup belongs
 //! to the window on the right.
 use super::{NoteView, SessionKey, comparison, footer, with_plan};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::Panel;
 use crate::sessions::page::gpui_facade::{LastTimeView, RecordControl, RecordLine};
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
+    div, px,
+};
 use std::rc::Rc;
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
@@ -407,25 +411,38 @@ pub(super) fn note_tools(
         .children(source)
 }
 
+pub(super) fn record_button() -> kit::Button {
+    kit::Button::secondary("session-record", "Record")
+        .icon(icons::RECORD)
+        .name("Record this session")
+}
+
+pub(super) fn stop_button(compact: bool) -> kit::Button {
+    kit::Button::secondary(
+        "session-stop-recording",
+        if compact { "Stop" } else { "Stop recording" },
+    )
+    .when(compact, |button| button.compact())
+    .icon(icons::STOP_RECORDING)
+}
+
+pub(super) fn settings_link() -> kit::Link {
+    kit::Link::new("record-settings", "Recording settings")
+}
+
 /// The record control: `Record` or `Stop recording`.
 pub(super) fn record_control(
     root: &mut SplatRoot,
+    control: RecordControl,
     narrow_page: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    match root.app.sessions.gv_record_control(&root.app.processing) {
+    match control {
         RecordControl::Stop { name } => {
             let live = record_line(root, window, false, cx);
-            let label = if narrow_page {
-                "Stop"
-            } else {
-                "Stop recording"
-            };
-            kit::wrapping_row().gap(S).children(live).child(
-                kit::Button::secondary("session-stop-recording", label)
-                    .when(narrow_page, |button| button.compact())
-                    .icon(icons::STOP_RECORDING)
+            kit::h_flex().gap(S).min_w_0().children(live).child(
+                stop_button(narrow_page)
                     .name(name.clone())
                     .hint(name)
                     .on_click(kit::clicked(cx, |root| {
@@ -444,15 +461,11 @@ pub(super) fn record_control(
             let content = open
                 .then(|| record_line(root, window, opening, cx))
                 .flatten();
-            let trigger = kit::Button::secondary("session-record", "Record")
-                .icon(icons::RECORD)
-                .name("Record this session")
-                .blocked(blocked.clone());
+            let trigger = record_button().blocked(blocked.clone());
             let settings = blocked.map(|_| {
-                kit::Link::new("record-settings", "Recording settings")
-                    .on_click(kit::clicked(cx, |root| {
-                        root.app.sessions.gv_choose_recording_input()
-                    }))
+                settings_link().on_click(kit::clicked(cx, |root| {
+                    root.app.sessions.gv_choose_recording_input()
+                }))
             });
             kit::h_flex()
                 .gap(S)
@@ -460,6 +473,13 @@ pub(super) fn record_control(
                 .children(settings)
         }
     }
+}
+
+/// Switching play can remove this name as recording starts. Budget the same
+/// single line for either choice. Stop also says the full name on keyboard focus.
+pub(super) fn recording_owner_width(window: &Window) -> Pixels {
+    // Budget a four-digit session number even when the title has to elide.
+    kit::measure::width(window, Type::Small, "Session 9999: …")
 }
 
 /// The live status stays above every view. Consent opens over it, from Record.
@@ -474,6 +494,7 @@ pub(super) fn record_line(
         RecordLine::Live {
             status,
             words,
+            owner,
             detail,
             silent,
         } => {
@@ -501,6 +522,12 @@ pub(super) fn record_line(
                                 words,
                             )),
                     )
+                    .children(owner.map(|label| {
+                        kit::text::one_line(Type::Small, colors().muted, label.clone())
+                            .max_w(recording_owner_width(window))
+                            .id("recording-owner")
+                            .with_tooltip(label)
+                    }))
                     .child(kit::secondary_text(detail))
                     .children(check)
                     .into_any_element(),

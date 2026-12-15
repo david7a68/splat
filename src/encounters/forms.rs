@@ -373,7 +373,11 @@ pub struct DuplicateRepair {
     pub warning: String,
     /// Each file: its path in the campaign, its repair (`Make Rook copy.md a separate note`),
     /// and what the repair leaves the encounters that use it with.
-    pub files: Vec<(String, String, Option<String>)>,
+    pub files: Vec<(
+        crate::content_workspace::DuplicateCopy,
+        String,
+        Option<String>,
+    )>,
 }
 
 impl Encounters {
@@ -397,12 +401,10 @@ impl Encounters {
             {
                 continue;
             }
-            let Some(paths) = index.duplicate_world.get(&item.entry.path) else {
+            let Some(copies) = index.duplicate_copies(item) else {
                 continue;
             };
-            let mut identity = paths.clone();
-            identity.sort();
-            if !seen.insert(identity) {
+            if !seen.insert(copies.first().map(|copy| copy.path())) {
                 continue;
             }
             let users: Vec<String> = index
@@ -416,26 +418,26 @@ impl Encounters {
                 .collect();
             let noun = crate::world::IdentityNoun::of(&item.entry);
             let file = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
-            let files = paths
+            let files = copies
                 .iter()
                 .enumerate()
-                .map(|(position, path)| {
-                    let help = paths
+                .map(|(position, copy)| {
+                    let help = copies
                         .iter()
-                        .find(|other| *other != path)
+                        .find(|other| *other != copy)
                         .filter(|_| !users.is_empty())
                         .map(|remaining| {
                             crate::world::duplicate_consequence(
                                 crate::world::KeptBy::Encounters(&users),
-                                &file(remaining),
+                                &file(remaining.path()),
                                 position == 0,
                             )
                             .as_str()
                             .to_owned()
                         });
                     (
-                        path.clone(),
-                        crate::world::separate_choice(noun, &file(path)).label(),
+                        copy.clone(),
+                        crate::world::separate_choice(noun, &file(copy.path())).label(),
                         help,
                     )
                 })
@@ -456,15 +458,18 @@ impl Encounters {
     /// its own. The separation goes in the page's store, newest, with its Undo (the editors'
     /// footers show it); a failure is the reason, and the last separation stays. The shell
     /// reads the campaign again.
-    pub fn separate_copy(&mut self, ctx: &StateContext, path: &str) {
-        let Some(active) = self.active.clone() else {
-            return;
-        };
+    pub fn separate_copy(
+        &mut self,
+        ctx: &StateContext,
+        active: &Campaign,
+        copy: &crate::content_workspace::DuplicateCopy,
+    ) {
+        let path = copy.path();
         // The app's one store of world texts: an open reader's unsaved words go with the write.
         let Some(texts) = self.world_texts.clone() else {
             return;
         };
-        match crate::world::new_identity(&texts, &active, path) {
+        match crate::world::new_identity(&texts, active, copy) {
             Ok((change, note)) => {
                 note_identity_changed(ctx);
                 self.end_separation_failure(&active.path, path);
@@ -496,6 +501,6 @@ fn hidden_duplicates(index: &crate::lookup::ContentIndex, query: &str) -> bool {
             item.entry.name.to_lowercase().contains(query)
                 && (item.entry.kind == "creature"
                     || (item.entry.kind == "world" && crate::world::fights(&item.entry)))
-                && index.duplicate_world.contains_key(&item.entry.path)
+                && index.duplicate_copies(item).is_some()
         })
 }

@@ -1127,6 +1127,7 @@ pub const SAVE_OR_DISCARD: &str = "Save or discard this character first.";
 /// campaign reads its folder again and drops the form.
 #[derive(Default)]
 pub struct ByHand {
+    draft_editor: splat_content::recovery::Editor,
     root: Option<(Uuid, PathBuf)>,
     read: Revised<Read>,
     /// The member open on the Party page, if a by-hand one is.
@@ -1309,7 +1310,6 @@ impl ByHand {
     /// Keep the original bytes with the draft. Saving a recovered form uses the
     /// same outside-change check as saving one that never left the screen.
     pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        const KEY: &str = splat_content::recovery::key::PARTY_CHARACTER;
         if self
             .root
             .as_ref()
@@ -1317,8 +1317,12 @@ impl ByHand {
         {
             return;
         }
+        let (draft, draft_work) = drafts.claim::<Draft>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::PARTY_CHARACTER,
+        );
         if !self.dirty()
-            && let Some(draft) = drafts.restore::<Draft>(KEY)
+            && let Some(draft) = draft_work
         {
             if let Some(id) = self.saved_member(&draft) {
                 self.select(id);
@@ -1328,7 +1332,7 @@ impl ByHand {
                 self.refresh_form();
             }
         }
-        drafts.keep(KEY, self.form.as_ref().filter(|draft| draft.dirty()));
+        draft.changes(drafts, self.dirty(), || &self.form);
     }
 
     /// Follow the active campaign: its id and folder.

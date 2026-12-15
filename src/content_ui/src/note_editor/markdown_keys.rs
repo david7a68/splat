@@ -178,6 +178,25 @@ pub(super) fn propose(
 /// List marks and heading marks start lines; they are no pairs, and no rule moves an end there.
 /// An empty range (a caret) stays as it is.
 pub fn select_drawn(words: &str, range: Range<usize>, wholes: &[Range<usize>]) -> Range<usize> {
+    select_pairs(words, range, wholes, false)
+}
+
+/// The active editor's projection can keep the target with the part of a
+/// label left behind by Cut. Preserve the pointer's stop within the label.
+pub(super) fn select_editing(
+    words: &str,
+    range: Range<usize>,
+    wholes: &[Range<usize>],
+) -> Range<usize> {
+    select_pairs(words, range, wholes, true)
+}
+
+fn select_pairs(
+    words: &str,
+    range: Range<usize>,
+    wholes: &[Range<usize>],
+    editing: bool,
+) -> Range<usize> {
     let end = floor_boundary(words, range.end.max(range.start));
     let mut range = floor_boundary(words, range.start.min(range.end)).min(end)..end;
     if range.is_empty() {
@@ -205,7 +224,10 @@ pub fn select_drawn(words: &str, range: Range<usize>, wholes: &[Range<usize>]) -
         let meets = |marks: Range<usize>, range: &Range<usize>| {
             marks.start < range.end && range.start < marks.end
         };
-        for (outer, inner) in &reading.pairs {
+        for InlinePair { outer, inner, link } in &reading.pairs {
+            if editing && *link && (inside(range.start, inner) || inside(range.end, inner)) {
+                continue;
+            }
             if meets(outer.start..inner.start, &range) || meets(inner.end..outer.end, &range) {
                 range = range.start.min(outer.start)..range.end.max(outer.end);
             }
@@ -314,6 +336,12 @@ struct Node {
     parent: Option<usize>,
 }
 
+struct InlinePair {
+    outer: Range<usize>,
+    inner: Range<usize>,
+    link: bool,
+}
+
 /// The Reader's parse of the words (`note_editor::parse`): what every rule here reads.
 struct Reading<'a> {
     words: &'a str,
@@ -321,7 +349,7 @@ struct Reading<'a> {
     nodes: Vec<Node>,
     /// Every inline pair (a link, an image, an emphasis, a strong, a strikethrough, a code
     /// span): its bytes, and the bytes between its two marks (`select_drawn`).
-    pairs: Vec<(Range<usize>, Range<usize>)>,
+    pairs: Vec<InlinePair>,
     /// The tables the words would hold with each link's `|` escaped (`\|`, as Obsidian needs it
     /// in a table row). These include ordinary tables when a link elsewhere has an alias.
     escaped_tables: Vec<Range<usize>>,
@@ -366,7 +394,11 @@ impl<'a> Reading<'a> {
                 Event::End(end) if paired(*end) => {
                     if let Some((outer, inner)) = inlines.pop() {
                         let inner = inner.unwrap_or(outer.end..outer.end);
-                        pairs.push((outer, inner));
+                        pairs.push(InlinePair {
+                            outer,
+                            inner,
+                            link: *end == TagEnd::Link,
+                        });
                     }
                 }
                 _ => {
@@ -391,7 +423,11 @@ impl<'a> Reading<'a> {
                                 .take_while(|byte| **byte == b'`')
                                 .count();
                             let inner = range.start + open..range.end - close;
-                            pairs.push((range.clone(), inner));
+                            pairs.push(InlinePair {
+                                outer: range.clone(),
+                                inner,
+                                link: false,
+                            });
                         }
                         _ => {}
                     }

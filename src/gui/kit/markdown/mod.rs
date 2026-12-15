@@ -3991,7 +3991,8 @@ impl Draw {
                             .role(gpui::Role::Link)
                             .aria_label(name.clone())
                             .children(super::roll_link::result(answer.as_ref(), &focus));
-                        let element = super::target(element, words.clone());
+                        let element =
+                            super::target_as(element, words.clone(), Some(gpui::Role::Link));
                         // The harness sees which link shows the ring (`Focus: <words>`).
                         if ring {
                             super::target(element, format!("{FOCUSED}{words}")).into_any_element()

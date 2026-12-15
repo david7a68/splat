@@ -2,7 +2,7 @@
 //! and Begin combat with its reason, Add to fight and Undo; each participant's row with its
 //! initiative, Roll, tie moves, place, Absent and menu; the message footer; Close fight.
 use super::{Side, on_command, on_run, panel, plain, roster};
-use crate::encounter_run::{Command, Panel, Participant, Run, start, view};
+use crate::encounter_run::{Command, FocusTarget, Panel, Participant, RowFocus, Run, start, view};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -22,13 +22,15 @@ pub(super) fn render(
     let window_width = window.viewport_size().width;
     if let Some(run) = root.app.encounters.run_mut() {
         run.refresh_roster_faults();
-        if run.page.take_first_missing() && !run.page.lookup_open() {
-            run.page.focus_on_field(
-                run.state()
-                    .participants
-                    .iter()
-                    .position(|p| p.initiative.is_none() && p.present),
-            );
+        if run.page.focus == Some(FocusTarget::FirstMissing)
+            && !run.page.lookup_open()
+            && let Some(index) = run
+                .state()
+                .participants
+                .iter()
+                .position(|p| p.initiative.is_none() && p.present)
+        {
+            run.focus_row(index, RowFocus::SetupTotal);
         }
     }
     // Keep room for a full roster and a card before adding a second reading pane.
@@ -45,6 +47,11 @@ pub(super) fn render(
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };
+    if run.page.focus == Some(FocusTarget::Begin)
+        && let Some(handle) = &root.pages.run.begin_focus
+    {
+        window.focus(handle, cx);
+    }
     let width = if run.page.hide_panel() {
         (room - theme::M).min(px(theme::RUN_LARGE.max_width))
     } else {
@@ -551,12 +558,12 @@ fn row(
     // A heal before combat (a short rest): Correct, with the keyboard in its `Heal` field.
     .item(kit::MenuItem::new("Heal").on_click(on_run(cx, move |run| {
         run.page.correct(index);
-        run.page.focus_on_heal();
+        run.focus_row(index, RowFocus::Heal);
     })))
     // A short tag that matches a miniature: Correct, with the keyboard in its `Tag` field.
     .item(kit::MenuItem::new("Tag").on_click(on_run(cx, move |run| {
         run.page.correct(index);
-        run.page.focus_on_tag();
+        run.focus_row(index, RowFocus::Tag);
     })));
     // How this creature's group starts: its initiative and its HP, for every row of it.
     if p.npc {
@@ -732,7 +739,7 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
         }
         _ => p.initiative.map_or_else(String::new, |n| n.to_string()),
     };
-    let focus = run.page.focus_field() == Some(index);
+    let focus = run.page.wants_row(&p.key, RowFocus::SetupTotal);
     div()
         .key_context("RunField")
         .w(super::roster::INITIATIVE_FIELD)
@@ -750,7 +757,6 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
                     let text = words.to_owned();
                     let parsed = crate::design::parse_signed(&text);
                     run.setup_inputs.insert(index, text);
-                    run.page.focus_on_field(None);
                     if !Run::invalid_total(words)
                         && parsed != run.state().participants[index].initiative
                     {

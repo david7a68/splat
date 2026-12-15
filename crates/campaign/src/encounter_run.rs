@@ -29,7 +29,7 @@ pub const NOBODY_PRESENT: &str =
 /// The words after a name in the log line of a new turn.
 const TURN: &str = "’s turn.";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Grouping {
     #[default]

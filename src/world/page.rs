@@ -424,6 +424,7 @@ impl design::results::Kept for DiscardedForm {
 }
 
 pub struct WorldPage {
+    draft_editor: splat_content::recovery::Editor,
     search: String,
     selected: Option<Uuid>,
     pub reader: Reader,
@@ -719,6 +720,7 @@ impl Default for WorldPage {
 impl WorldPage {
     pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
         Self {
+            draft_editor: Default::default(),
             search: Default::default(),
             selected: None,
             reader: notes.reader(),
@@ -774,44 +776,57 @@ impl WorldPage {
         self.set_campaign(campaign.id);
         self.reader.recover(
             drafts,
-            splat_content::recovery::key::WORLD_READER,
+            splat_content::recovery::Kind::WORLD_READER,
             campaign,
             index,
         );
         self.reader.recover_texts(drafts, campaign);
-        if let Some(held) = drafts.restore::<Held>(splat_content::recovery::key::WORLD_NPC)
+        let (npc, npc_work) =
+            drafts.claim::<Held>(&self.draft_editor, splat_content::recovery::Kind::WORLD_NPC);
+        if let Some(held) = npc_work
             && !self.has_generated()
         {
             self.move_held(HeldMove::Rolled(held));
             self.leave_card();
         }
-        drafts.keep(splat_content::recovery::key::WORLD_NPC, self.held.held());
+        npc.changes(drafts, self.has_generated(), || self.held.held());
 
-        if let Some(tick) = drafts.restore::<Tick>("world-answer")
+        let (answer, answer_work) = drafts.claim::<Tick>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::WORLD_ANSWER,
+        );
+        if let Some(tick) = answer_work
             && tick.campaign == campaign.id
             && self.answer.is_none()
         {
             self.answer = Some(AnswerDraft::new(tick, View::Questions));
         }
-        drafts.keep(
-            "world-answer",
-            self.answer
-                .as_ref()
-                .map(|draft| &draft.tick)
-                .filter(|tick| !tick.answer.is_empty()),
-        );
+        let tick = self
+            .answer
+            .as_ref()
+            .map(|draft| &draft.tick)
+            .filter(|tick| !tick.answer.is_empty());
+        answer.changes(drafts, tick.is_some(), || tick);
 
-        if let Some(forms) = drafts.restore("world-new-kept")
+        let (kept, kept_work) = drafts.claim(
+            &self.draft_editor,
+            splat_content::recovery::Kind::WORLD_NEW_KEPT,
+        );
+        if let Some(forms) = kept_work
             && self.kept_forms.is_empty()
         {
             self.kept_forms = forms;
         }
-        drafts.keep(
-            "world-new-kept",
-            (!self.kept_forms.is_empty()).then_some(&self.kept_forms),
+        kept.changes(drafts, !self.kept_forms.is_empty(), || &self.kept_forms);
+        let (place, place_work) = drafts.claim(
+            &self.draft_editor,
+            splat_content::recovery::Kind::WORLD_NEW_PLACE,
         );
-        if let Some((kind, name, note_type)) =
-            drafts.restore::<(Option<String>, String, String)>("world-new")
+        let (new_note, new_note_work) = drafts.claim::<(Option<String>, String, String)>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::WORLD_NEW,
+        );
+        if let Some((kind, name, note_type)) = new_note_work
             && self.new.as_ref().is_none_or(|open| !open.form.started())
         {
             // An older draft can have no kind, or a Type hidden by switching
@@ -826,7 +841,7 @@ impl WorldPage {
             let form = NewForm {
                 name,
                 note_type,
-                place: drafts.restore("world-new-place"),
+                place: place_work,
             };
             self.new = Some(OpenNew {
                 focus_name: false,
@@ -834,18 +849,17 @@ impl WorldPage {
             });
         }
         let creating = self.new.as_ref().filter(|open| open.form.started());
-        drafts.keep(
-            "world-new",
-            creating.map(|open| (Some(open.id.kind), &open.form.name, &open.form.note_type)),
-        );
-        drafts.keep(
-            "world-new-place",
-            creating.and_then(|open| open.form.place.as_ref()),
-        );
+        new_note.changes(drafts, creating.is_some(), || {
+            creating.map(|open| (Some(open.id.kind), &open.form.name, &open.form.note_type))
+        });
+        let current = creating.and_then(|open| open.form.place.as_ref());
+        place.changes(drafts, current.is_some(), || current);
 
-        if let Some(mut repairs) = drafts.restore::<BTreeMap<String, (String, String)>>(
-            splat_content::recovery::key::WORLD_REPAIRS,
-        ) {
+        let (repair, repair_work) = drafts.claim::<BTreeMap<String, (String, String)>>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::WORLD_REPAIRS,
+        );
+        if let Some(mut repairs) = repair_work {
             for open in self.repair.iter_mut().chain(&mut self.kept_repairs) {
                 if let Some(words) = repairs.remove(&open.path)
                     && !open.dirty()
@@ -868,10 +882,7 @@ impl WorldPage {
             .chain(&self.kept_repairs)
             .filter_map(crate::world::repair::Repair::snapshot)
             .collect();
-        drafts.keep(
-            splat_content::recovery::key::WORLD_REPAIRS,
-            (!repairs.is_empty()).then_some(repairs),
-        );
+        repair.changes(drafts, !repairs.is_empty(), || repairs);
     }
 
     /// All file reads and repair parsing stay behind this generation check.

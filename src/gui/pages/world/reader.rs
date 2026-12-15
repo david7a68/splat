@@ -524,7 +524,7 @@ pub(crate) fn render_reader(
         }
     }
     if facts.duplicate_values {
-        column = column.child(duplicate_values(host, item, index, cx));
+        column = column.child(duplicate_values(host, item, index, window, cx));
     }
     if (item.entry.kind == "world" || item.is_world_note()) && !facts.has_prose && !writable {
         column = column.child(
@@ -761,9 +761,13 @@ fn text_editor(
         texts.writing(campaign_id, id);
     }
     let focus = host.jump(root).field(Field::Text, cx);
+    let previous = view
+        .choice_warning
+        .map(|words| format!("\n{words}"))
+        .unwrap_or_default();
     let (failed, missing) = match view.state {
         TextState::Conflict { disk } => {
-            return text_conflict(host, item, (view.words, disk), window, cx);
+            return text_conflict(host, item, (view.words, disk), &previous, window, cx);
         }
         TextState::Missing => (None, true),
         TextState::Failed(words) => (Some(words), false),
@@ -830,7 +834,7 @@ fn text_editor(
                 kit::Message::new(
                     kit::Tone::Warning,
                     format!(
-                        "{} is gone from its folder. Your text waits here until it is back.",
+                        "{} is gone from its folder. Your text waits here until it is back.{previous}",
                         item.entry.path
                     ),
                 )
@@ -868,6 +872,7 @@ fn text_conflict(
     host: Host,
     item: &Item,
     (draft, disk): (Arc<str>, Arc<str>),
+    previous: &str,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -877,7 +882,7 @@ fn text_conflict(
         .w_full()
         .child(super::panes::conflict_message(
             format!(
-                "{} changed on disk. Your draft is safe until you choose.",
+                "{} changed on disk. Your draft is safe until you choose.{previous}",
                 item.entry.name
             ),
             (
@@ -1263,8 +1268,8 @@ fn faults(
             kit::Tone::Warning,
             crate::world::model::duplicate_words(),
         ));
-        for (at, (path, words, help)) in facts.duplicates.iter().enumerate() {
-            let path = path.clone();
+        for (at, (copy, words, help)) in facts.duplicates.iter().enumerate() {
+            let copy = copy.clone();
             block = block.child(
                 div()
                     .pl(theme::S + theme::ICON_SLOT)
@@ -1276,7 +1281,7 @@ fn faults(
                         kit::Button::secondary(host.id(("world-separate", at)), words.clone())
                             .density(theme::Density::Read)
                             .on_click(act(cx, move |root, campaign, index, _, _| {
-                                if let Some(nav) = host.reader(root).separate(campaign, &path) {
+                                if let Some(nav) = host.reader(root).separate(campaign, &copy) {
                                     host.take_nav(root, nav, index);
                                 }
                             })),
@@ -1322,41 +1327,23 @@ fn values(
     let rows = reader.value_rows(item, index);
     // One Change column (AI1): `L` after the widest value, which wraps in the column when it is
     // wider than the reader's value room.
-    let body = |words: &str| kit::measure::width(window, theme::Type::Body, words);
-    let small = |words: &str| kit::measure::width(window, theme::Type::Small, words);
-    let column_width = rows
-        .iter()
-        .map(|row| match &row.value {
-            ValueShown::Link(_, name) | ValueShown::Words(name) => body(name),
-            // The warning icon in its own font, the gap, then the link (as drawn below).
-            ValueShown::PlaceChoices(words) => {
-                kit::measure::icon_width(window, theme::Type::Body, icons::WARN)
-                    + theme::XS
-                    + body(words)
-            }
-            ValueShown::Missing(name) => {
-                body(&missing_text(name)) + small(crate::world::model::NOT_FOUND_WORDS)
-            }
-            ValueShown::NotSet => small("not set"),
-            ValueShown::NotRead => small("not read"),
-            ValueShown::Groups(groups) => groups
-                .iter()
-                .map(|(name, target)| match target {
-                    Some(_) => body(name),
-                    None => body(&missing_text(name)) + small(crate::world::model::NOT_FOUND_WORDS),
-                })
-                .fold(px(0.0), |a, b| a.max(b)),
+    let picker_key = reader.picker_view().map(|view| view.key);
+    let mut column_width = px(0.);
+    let rows = rows
+        .into_iter()
+        .map(|row| {
+            let unset = row.value == ValueShown::NotSet;
+            let (width, value) = display_value(host, id, row.key, row.value, index, window, cx);
+            column_width = column_width.max(width);
+            (row.key, row.label, row.blocked, unset, value)
         })
-        .fold(px(0.0), |a, b| a.max(b))
-        .min(VALUE_COLUMN)
-        + px(1.0);
+        .collect::<Vec<_>>();
+    let column_width = column_width.min(VALUE_COLUMN) + px(1.0);
     let mut column = kit::v_flex().pt(theme::S).max_w(theme::READER_MEASURE);
     let mut add = Vec::new();
     let mut add_picker = false;
     let writable = crate::world::edit::editable(item, index);
-    let picker_key = reader.picker_view().map(|view| view.key);
-    for row in rows {
-        let key = row.key;
+    for (key, label, blocked, unset, value) in rows {
         let change = move |cx: &mut Context<SplatRoot>| {
             on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, _, _| {
                 reader.press_change(key, item);
@@ -1364,11 +1351,11 @@ fn values(
             })
         };
         let story_status = key == "status" && crate::world::stories::is_story(item);
-        if writable && row.value == ValueShown::NotSet {
-            let label = if key == "part_of" { "Group" } else { row.label };
+        if writable && unset {
+            let action = if key == "part_of" { "Group" } else { label };
             add.push(
-                kit::Button::quiet(change_id(host, key), label)
-                    .name(format!("Change {}", row.label))
+                kit::Button::quiet(change_id(host, key), action)
+                    .name(format!("Change {label}"))
                     .icon(icons::ADD)
                     .density(theme::Density::Read)
                     .on_click(change(cx)),
@@ -1376,54 +1363,11 @@ fn values(
             add_picker |= picker_key == Some(key);
             continue;
         }
-        let value: AnyElement = match row.value {
-            ValueShown::Link(at, name) => kit::Link::object(
-                host.id((key, at)),
-                name,
-                index.destination_of(index.items[at].entry.id),
-            )
-            .wrap()
-            .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
-            .into_any_element(),
-            ValueShown::PlaceChoices(words) => kit::h_flex()
-                .gap(theme::XS)
-                .child(kit::icon(icons::WARN, theme::Type::Body, c.result.warning))
-                .child(
-                    kit::Link::new(host.id("world-place-choices"), words)
-                        .wrap()
-                        .on_click(kit::clicked(cx, move |root| {
-                            host.reader(root).toggle_place_choices(id);
-                        })),
-                )
-                .into_any_element(),
-            ValueShown::Missing(name) => missing(&name).into_any_element(),
-            ValueShown::NotSet => kit::secondary_text("not set").into_any_element(),
-            ValueShown::NotRead => {
-                kit::text(theme::Type::Small, c.result.warning, "not read").into_any_element()
-            }
-            ValueShown::Words(words) => kit::body_text(words).into_any_element(),
-            ValueShown::Groups(groups) => kit::wrapping_row()
-                .gap_x(theme::S)
-                .children(groups.into_iter().enumerate().map(|(n, (name, target))| {
-                    match target {
-                        Some(at) => kit::Link::object(
-                            host.id(("world-group", n)),
-                            name,
-                            index.destination_of(index.items[at].entry.id),
-                        )
-                        .wrap()
-                        .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
-                        .into_any_element(),
-                        None => missing(&name).into_any_element(),
-                    }
-                }))
-                .into_any_element(),
-        };
-        if writable && story_status && row.blocked.is_none() {
+        if writable && story_status && blocked.is_none() {
             let mut menu = kit::MenuButton::new(
                 host.id("story-status"),
                 kit::Button::quiet(change_id(host, key), "Change")
-                    .name(format!("Change {}", row.label))
+                    .name(format!("Change {label}"))
                     .icon(icons::DOWN),
             );
             for stage in crate::world::stories::STAGES {
@@ -1450,7 +1394,7 @@ fn values(
                 },
             )));
             column = column.child(value_row(
-                row.label,
+                label,
                 value,
                 column_width,
                 Some(menu.into_any_element()),
@@ -1459,12 +1403,12 @@ fn values(
         }
         let button = writable.then(|| {
             kit::Button::quiet(change_id(host, key), "Change")
-                .name(format!("Change {}", row.label))
-                .blocked(row.blocked)
+                .name(format!("Change {label}"))
+                .blocked(blocked)
                 .on_click(change(cx))
                 .into_any_element()
         });
-        column = column.child(value_row(row.label, value, column_width, button));
+        column = column.child(value_row(label, value, column_width, button));
         if key == "in" && host.reader(root).place_chooser_open(item, index) {
             column = column.child(place_chooser(host, item, index, column_width, cx));
         }
@@ -1503,22 +1447,92 @@ fn values(
     column.into_any_element()
 }
 
+/// Build each value once. Its width travels with the words and type that produced it.
+fn display_value(
+    host: Host,
+    id: Uuid,
+    key: &'static str,
+    value: ValueShown,
+    index: &ContentIndex,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> (gpui::Pixels, AnyElement) {
+    use theme::Type::{Body, Small};
+    let c = theme::colors();
+    let words = |ty, color, text: String| {
+        (
+            kit::measure::width(window, ty, &text),
+            kit::text(ty, color, text).into_any_element(),
+        )
+    };
+    let mut object = |key, name, at: usize| {
+        let to = index.items[at].entry.id;
+        let link = kit::Link::object(host.id(key), name, index.destination_of(to))
+            .wrap()
+            .on_click(on_item(cx, host, id, go(to)));
+        (link.width(window), link.into_any_element())
+    };
+    match value {
+        ValueShown::Link(at, name) => object((key, at), name, at),
+        ValueShown::PlaceChoices(text) => {
+            let link = kit::Link::new(host.id("world-place-choices"), text)
+                .wrap()
+                .on_click(kit::clicked(cx, move |root| {
+                    host.reader(root).toggle_place_choices(id)
+                }));
+            let width = kit::measure::icon_width(window, Body, icons::WARN)
+                + theme::XS
+                + link.width(window);
+            (
+                width,
+                kit::h_flex()
+                    .gap(theme::XS)
+                    .child(kit::icon(icons::WARN, Body, c.result.warning))
+                    .child(link)
+                    .into_any_element(),
+            )
+        }
+        ValueShown::Missing(name) => missing(&name, window),
+        ValueShown::NotSet => words(Small, c.muted, "not set".into()),
+        ValueShown::NotRead => words(Small, c.result.warning, "not read".into()),
+        ValueShown::Words(text) => words(Body, c.text, text),
+        ValueShown::Groups(groups) => {
+            let mut width = px(0.);
+            let mut row = kit::wrapping_row().gap_x(theme::S);
+            for (n, (name, target)) in groups.into_iter().enumerate() {
+                let (size, value) = match target {
+                    Some(at) => object(("world-group", n), name, at),
+                    None => missing(&name, window),
+                };
+                width = width.max(size);
+                row = row.child(value);
+            }
+            (width, row.into_any_element())
+        }
+    }
+}
+
 /// A missing value: its name with the warning mark, then ` · Not found`, in the warning colour.
-fn missing(name: &str) -> impl IntoElement {
+fn missing(name: &str, window: &Window) -> (gpui::Pixels, AnyElement) {
     let warning = theme::colors().result.warning;
-    kit::flex_row()
+    let mut width = px(0.);
+    let mut part = |ty, words: SharedString| {
+        width += kit::measure::width(window, ty, &words);
+        kit::text(ty, warning, words)
+    };
+    let row = kit::flex_row()
         .flex_wrap()
         .items_baseline()
         .child(
-            kit::text(theme::Type::Body, warning, missing_text(name))
+            part(theme::Type::Body, missing_text(name).into())
                 .min_w_0()
                 .max_w_full(),
         )
-        .child(kit::text(
+        .child(part(
             theme::Type::Small,
-            warning,
-            crate::world::model::NOT_FOUND_WORDS,
-        ))
+            crate::world::model::NOT_FOUND_WORDS.into(),
+        ));
+    (width, row.into_any_element())
 }
 
 /// Both readers use the same label column.
@@ -2103,6 +2117,7 @@ fn duplicate_values(
     host: Host,
     item: &Item,
     index: &ContentIndex,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
@@ -2118,7 +2133,7 @@ fn duplicate_values(
             .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
             .into_any_element(),
             None if label == "Status" => kit::body_text(name).into_any_element(),
-            None => missing(&name).into_any_element(),
+            None => missing(&name, window).1,
         };
         column = column.child(value_row(label, value, VALUE_COLUMN, None));
     }
@@ -2644,11 +2659,6 @@ fn related(
     {
         column = column.child(connection_heading(false, cx));
     }
-    let multiple = Connection::ALL
-        .iter()
-        .filter(|&&key| lengths[key] > size)
-        .count()
-        > 1;
     let controls = |section: Connection, cx: &Context<SplatRoot>| {
         let total = lengths[section];
         if total <= size {
@@ -2657,30 +2667,28 @@ fn related(
         let first = start[section];
         let end = (first + size).min(total);
         Some(
-            super::page_actions(
-                host,
-                multiple.then_some(section),
+            kit::Pager::new(
+                host.id(gpui::ElementId::Name(format!("world-{section:?}").into())),
                 first.checked_sub(size),
                 (end < total).then_some(end),
-                cx,
-                move |root, next| {
-                    if let Some(view) = &mut host.jump(root).connections
-                        && view.id == id
-                        && view.start[section] == first
-                        && view.size == size
-                        && next < view.lengths[section]
-                    {
-                        let mut start = view.start;
-                        start[section] = next;
-                        view.show(start);
-                        if host == Host::World {
-                            root.app.world_page.connection_start = start;
-                        }
-                    }
-                },
             )
-            .pl(theme::S)
-            .child(kit::secondary_text(format!("{}–{end} of {total}", first + 1)).ml(theme::L)),
+            .count(format!("{}–{end} of {total}", first + 1))
+            .on_turn(kit::on_edit(cx, move |root, &next| {
+                if let Some(view) = &mut host.jump(root).connections
+                    && view.id == id
+                    && view.start[section] == first
+                    && view.size == size
+                    && next < view.lengths[section]
+                {
+                    let mut start = view.start;
+                    start[section] = next;
+                    view.show(start);
+                    if host == Host::World {
+                        root.app.world_page.connection_start = start;
+                    }
+                }
+            }))
+            .pl(theme::S),
         )
     };
     let page_row = |cx: &mut Context<SplatRoot>,

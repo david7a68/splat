@@ -10,7 +10,7 @@ use super::tests::{conflict_choice, current_name};
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
-use crate::gui::harness::Shell;
+use crate::gui::harness::{Query, Shell};
 use crate::gui::kit;
 use crate::gui::theme::TypeFace;
 use gpui::{point, px};
@@ -336,16 +336,19 @@ fn run_rolls() {
         "the row menu offers the reroll: {:?}",
         kit::probe::names()
     );
-    let d20_words = kit::probe::first_name(|name| name.ends_with(" on the d20"))
-        .unwrap_or_else(|| panic!("a reroll of the d20: {:?}", kit::probe::names()));
+    let d20_words =
+        kit::probe::unique_name(|name| !name.starts_with("id:") && name.ends_with(" on the d20"))
+            .unwrap_or_else(|| panic!("a reroll of the d20: {:?}", kit::probe::names()));
     shell.capture("run-rolls__10-reroll-menu__1200x800");
     let lines = shell.read_run(Run::log_len);
-    let one_d8 = kit::probe::first_name(|name| name.contains(" on 1d8")).unwrap_or_else(|| {
-        panic!(
-            "a reroll of the 1d8 ({d20_words}): {:?}",
-            kit::probe::names()
-        )
-    });
+    let one_d8 =
+        kit::probe::unique_name(|name| !name.starts_with("id:") && name.contains(" on 1d8"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "a reroll of the 1d8 ({d20_words}): {:?}",
+                    kit::probe::names()
+                )
+            });
     shell.click(&one_d8);
     assert!(shell.read_run(Run::log_len) > lines, "the reroll is logged");
     assert!(
@@ -476,9 +479,7 @@ fn run_rolls() {
         beside
     );
     let preview = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words.ends_with(" to hit"))
+        .unique_text(|words, _| words.ends_with(" to hit"))
         .unwrap_or_else(|| panic!("the preview’s total: {:?}", shell.texts()));
     let tile = bounds_starting(&mut shell, "Bite");
     assert!(
@@ -507,9 +508,7 @@ fn run_rolls() {
     shell.click_starting("Bite");
     shell.capture("run-rolls__02-attack-armed__960x640");
     let (_, hint) = shell
-        .texts()
-        .into_iter()
-        .find(|(text, _)| text.starts_with("Click a target"))
+        .unique_text(|text, _| text.starts_with("Click a target"))
         .expect("an armed attack explains how to use it");
     assert!(
         hint.right() <= shell.size().width - crate::gui::theme::S,
@@ -691,16 +690,26 @@ fn reader_drags(shell: &mut Shell) {
         entry.fields.get_mut("splat_creature").unwrap()["skills_text"] = "Perception +11".into();
     });
     assert!(shell.has_target("Saves, skills and details"));
-    shell.target_starting("Perception");
+    shell.target_starting(Query::link("Perception"));
     for label in ["Bite", "Strength +1", "Init +2", "Perception", "Dagger"] {
         if label == "Dagger" {
             select(shell, PLAYER);
             shell.click("id:run-sheet-pages-Actions");
         }
-        let name = shell.target_starting(label);
-        let center = shell.scroll_into_view(&name);
+        let target = |name| {
+            if label == "Perception" {
+                Query::link(name)
+            } else {
+                Query::from(name)
+            }
+        };
+        let name = shell.target_starting(target(label));
+        let center = shell.scroll_into_view(target(&name));
         let at = if label == "Perception" {
-            point(shell.bounds(&name).unwrap().left() + px(8.), center.y)
+            point(
+                shell.expect_unclipped(target(&name)).left() + px(8.),
+                center.y,
+            )
         } else {
             center
         };
@@ -2070,7 +2079,9 @@ fn run_overrides() {
         kit::probe::names()
     );
     shell.capture("run-overrides__01-overridden-participant__1200x800");
-    shell.click_starting("+4,");
+    shell.click(
+        Query::child("run-stat-block-actor_rival", "action-text-2", "+4,").role(gpui::Role::Link),
+    );
     assert_eq!(
         shell.read_run(|run| run.card_roll().unwrap().flat),
         4,
@@ -2109,7 +2120,7 @@ fn run_overrides() {
     shell.click(&target);
     // Its damage asks whether the cultist moved first.
     shell.click_starting("No · ");
-    let detail = kit::probe::first_name(|name| name.contains("to hit:"))
+    let detail = kit::probe::unique_name(|name| name.contains("to hit:"))
         .unwrap_or_else(|| panic!("the roll’s detail: {:?}", kit::probe::names()));
     assert!(
         detail.contains("+4 (changed from +3)"),
@@ -2569,11 +2580,12 @@ fn npc_in_encounter() {
     const NOTES: &str = "Rook waits under the bridge.";
     shell.click("Read-aloud and notes");
     shell.type_text(NOTES);
-    shell.click_through(&["Back to setup", "id:nav-Encounters"]);
+    shell.click(Query::under("run-strip-back", "Back to setup"));
+    shell.click("id:nav-Encounters");
     assert!(shell.encounter_editor_open() && shell.encounter_dirty());
     shell.click("Save encounter");
     assert!(!shell.encounter_dirty());
-    shell.click("Back to setup");
+    shell.click(Query::under("encounter-start", "Back to setup"));
     assert_eq!(shell.page(), Page::Run);
     shell.click("View encounters");
     assert_eq!(shell.page(), Page::Encounters);
@@ -2606,9 +2618,7 @@ fn compact_name(shell: &mut Shell, name: &str, prefix: &str, suffix: &str) {
     use crate::gui::theme;
     let cell = shell.expect_unclipped(&format!("Name of {name}"));
     let (label, _) = shell
-        .texts()
-        .into_iter()
-        .find(|(_, bounds)| cell.contains(&bounds.center()))
+        .unique_text(|_, bounds| cell.contains(&bounds.center()))
         .expect("the roster name is drawn");
     assert!(
         label.starts_with(prefix) && label.ends_with(suffix),
@@ -3023,7 +3033,7 @@ fn run_roster_conflict() {
             app.settings.simulate(crate::settings::Account::Connected);
             app.encounters.simulate_sync_state(name, state);
         });
-        let shown = kit::probe::first_name(|words| words.starts_with(prefix))
+        let shown = kit::probe::unique_name(|words| words.starts_with(prefix))
             .unwrap_or_else(|| panic!("the sync notice: {:?}", kit::probe::names()));
         assert!(shown.contains('…'), "{name} is cut: {shown}");
         // At least three letters of the name itself, then `…`, then its copy letter if any.
@@ -3045,7 +3055,7 @@ fn run_roster_conflict() {
             crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, &shown)
         });
         // The Undo row starts at its reason while the history is empty, else at Undo.
-        let band = kit::probe::first_name(|name| name.starts_with("Nothing to undo: "))
+        let band = kit::probe::unique_name(|name| name.starts_with("Nothing to undo: "))
             .and_then(|name| shell.bounds(&name))
             .map_or(undo.left(), |reason| reason.left());
         let empty_now = shell.read_run(|run| run.step_count() == 0);
@@ -3258,7 +3268,7 @@ fn roll_table_author() {
                 .map(|item| item.entry.id)
         })
     });
-    assert!(note.is_some(), "the note is read");
+    let note = note.expect("the note is read");
     shell.show_page(Page::World);
     shell.click_starting("Table Workshop · ");
     assert!(
@@ -3292,11 +3302,15 @@ fn roll_table_author() {
     // Lookup shows the table with no result.
     let fields = kit::probe::find_all("Your roll for Valid");
     assert_eq!(fields.len(), 2, "World and Lookup each show the table");
-    let by_left = |a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>| {
-        a.left().partial_cmp(&b.left()).unwrap()
-    };
-    let lookup = fields.iter().copied().max_by(by_left).unwrap();
-    let world = fields.iter().copied().min_by(by_left).unwrap();
+    let id = note.as_u128() as u64;
+    let lookup = shell.expect_bounds(
+        Query::under(("lookup-entry", id), "Your roll for Valid"),
+        "Lookup’s roll",
+    );
+    let world = shell.expect_bounds(
+        Query::under(("world-reader", id), "Your roll for Valid"),
+        "World’s roll",
+    );
     // Lookup's pane is right of World's reader, whose table ends before it.
     let in_lookup = |bounds: &gpui::Bounds<gpui::Pixels>| bounds.left() > world.right();
     let results = kit::probe::find_all(kit::markdown::ROLL_RESULT);
@@ -3455,7 +3469,7 @@ fn live_spellbook() {
         shell.click("Amount");
         shell.press("shift-f10");
         for name in ["Conditions", "Correct", "Tag", "Mark absent"] {
-            shell.expect_unclipped(name);
+            shell.expect_unclipped(Query::menu(name));
         }
         capture(&mut shell, "02-row-menu");
         shell.press("escape");
@@ -3484,7 +3498,7 @@ fn live_spellbook() {
             (cast.top() - fly.top()).abs() <= crate::gui::theme::Density::Read.control(),
             "Cast stays in the same spell’s cell: {cast:?} and {fly:?}"
         );
-        shell.click("Lightning Bolt");
+        shell.click(Query::under("run-reader", "Lightning Bolt"));
         capture(&mut shell, "06-lightning");
         let left = |shell: &mut Shell, row: usize, name: &str| {
             shell.read_run(|run| {
@@ -3574,7 +3588,8 @@ fn live_spellbook() {
         shell.click_starting("Spend Protective Magic");
         assert_eq!(left(&mut shell, mage, "Protective Magic"), 2);
         on_run(&mut shell, |run| run.select(lich));
-        shell.click_through(&["Spells", "Lightning Bolt"]);
+        shell.click("Spells");
+        shell.click(Query::under("run-reader", "Lightning Bolt"));
         shell.expect_bounds("10d6", "level five");
         capture(&mut shell, "08-lich");
         shell.click("Legendary");

@@ -122,19 +122,6 @@ impl NoteText {
         self.0.input_handler(cx)
     }
 
-    /// The host is updating. Wait until the draft can take an attachment, then
-    /// give the editor first choice and send remaining text through normal input.
-    fn paste_item(&self, mut item: Option<gpui::ClipboardItem>, window: &mut Window, cx: &mut App) {
-        let note = self.clone();
-        window.defer(cx, move |window, cx| {
-            if !note.0.paste_from_page(&mut item, window, cx)
-                && let Some(words) = item.and_then(|item| item.text())
-            {
-                note.put(&words, window, cx);
-            }
-        });
-    }
-
     /// Words typed or pasted, at the note's caret. Text from outside enters the note here: its
     /// line endings become `\n` first.
     fn put(&self, words: &str, window: &mut Window, cx: &mut App) {
@@ -209,7 +196,7 @@ impl gpui::InputHandler for NoteText {
     }
 
     fn paste(&mut self, item: gpui::ClipboardItem, window: &mut Window, cx: &mut App) {
-        self.paste_item(Some(item), window, cx);
+        self.0.paste_from_page(Some(item), window, cx);
     }
 
     fn bounds_for_range(
@@ -315,7 +302,7 @@ pub(super) fn keys(
     let words = if paste {
         let clipboard = cx.read_from_clipboard();
         if !modifiers.shift {
-            text.paste_item(clipboard, window, cx);
+            text.0.paste_from_page(clipboard, window, cx);
             cx.stop_propagation();
             cx.notify();
             return;

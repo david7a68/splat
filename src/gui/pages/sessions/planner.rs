@@ -408,14 +408,7 @@ pub(super) fn enter_screen(root: &mut SplatRoot, id: Uuid, cx: &mut Context<Spla
     root.show_page(crate::Page::Screen, cx);
 }
 
-pub(super) fn play_button(
-    root: &mut SplatRoot,
-    id: Uuid,
-    words_only: bool,
-    cx: &mut Context<SplatRoot>,
-) -> kit::Button {
-    let sessions = &mut root.app.sessions;
-    let returning = sessions.gv_explicit_play().is_some();
+pub(super) fn play_action(returning: bool, words_only: bool) -> kit::Button {
     let button = if words_only && returning {
         kit::Button::quiet("session-play", "Return")
             .name("Return to play")
@@ -430,8 +423,18 @@ pub(super) fn play_button(
     } else {
         button.icon(icons::RUN)
     };
-    button
-        .density(Density::Read)
+    button.density(Density::Read)
+}
+
+pub(super) fn play_button(
+    root: &mut SplatRoot,
+    id: Uuid,
+    words_only: bool,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Button {
+    let sessions = &mut root.app.sessions;
+    let returning = sessions.gv_explicit_play().is_some();
+    play_action(returning, words_only)
         .blocked(if sessions.gv_locked() {
             Some("Choose what to keep before playing.")
         } else if returning {

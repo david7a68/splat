@@ -191,7 +191,7 @@ impl Run {
             (None, DialogMove::End) => End,
             (current, _) => current,
         };
-        self.page.focus_on_outcome(self.ending());
+        self.page.focus = self.ending().then_some(FocusTarget::Outcome);
     }
 
     pub fn ask_end(&mut self) {
@@ -211,8 +211,9 @@ impl Run {
     }
     pub fn back_to_fight(&mut self) {
         self.dismiss_dialog();
-        self.page
-            .give_back_focus(self.page.lookup_open() && matches!(self.dialog, Dialog::None));
+        if matches!(self.dialog, Dialog::None) {
+            self.page.return_to_side();
+        }
     }
     pub fn closing(&self) -> bool {
         matches!(
@@ -270,9 +271,6 @@ pub struct ArrivalOffer {
     /// Moves on with each change of the list or of the rows: the picker's revision, and the
     /// panel's cue to lay its rows out again.
     pub serial: u64,
-    /// The group whose total takes the keyboard, and whose row comes into view, in the next
-    /// frame: the one just chosen.
-    pub focus: std::cell::Cell<Option<Uuid>>,
     /// A plan row requested before the Groups panel loaded its list.
     pub requested: Option<Uuid>,
     /// The shortest distinguishing folder for equal names.
@@ -418,18 +416,20 @@ impl ArrivalOffer {
     pub fn has_rows(&self) -> bool {
         !self.items.is_empty()
     }
+}
 
-    /// The DM chose `id` in Find a group: a group with no row yet comes first among the chosen;
-    /// either way its row comes into view with the keyboard in its total.
-    pub fn pick(&mut self, id: Uuid) {
-        if !self.by_id.contains_key(&id) {
+impl Run {
+    /// Find a group and a plan link both reveal the row and focus its total.
+    pub fn pick_group(&mut self, id: Uuid) {
+        let offer = &mut self.arrival_offer;
+        if !offer.by_id.contains_key(&id) {
             return;
         }
-        if !self.own.contains(&id) && !self.planned.contains(&id) && !self.picks.contains(&id) {
-            self.picks.insert(0, id);
-            self.order();
+        if !offer.own.contains(&id) && !offer.planned.contains(&id) && !offer.picks.contains(&id) {
+            offer.picks.insert(0, id);
+            offer.order();
         }
-        self.focus.set(Some(id));
+        self.page.focus = Some(FocusTarget::Arrival(ad_hoc::ArrivalFocus::Group(id)));
     }
 }
 
@@ -661,11 +661,48 @@ struct Fight {
     plan_steps: BTreeSet<u64>,
 }
 
+/// One destination for the next frame. Selection, targets and scroll have their own lifetimes.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FocusTarget {
+    FirstMissing,
+    Begin,
+    Roster,
+    Amount,
+    Outcome,
+    Side,
+    Arrival(ad_hoc::ArrivalFocus),
+    Row(String, RowFocus),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowFocus {
+    SetupTotal,
+    InlineTotal,
+    CorrectTotal,
+    Conditions,
+    InlineEffect,
+    OtherEffect,
+    Heal,
+    Tag,
+    Note,
+}
+
+impl Run {
+    pub fn focus_row(&mut self, index: usize, field: RowFocus) {
+        self.page.focus = self
+            .state()
+            .participants
+            .get(index)
+            .map(|p| FocusTarget::Row(p.key.clone(), field));
+    }
+}
+
 #[path = "encounter_run/page.rs"]
 mod page;
 pub use page::RunPage;
 
 pub struct Run {
+    draft_editor: splat_content::recovery::Editor,
     fight: Fight,
     pub page: RunPage,
     pub name: String,
@@ -1377,7 +1414,7 @@ impl Run {
 
     fn from_state(id: Uuid, name: String, state: State, setup_details: String) -> Self {
         Self {
-            page: RunPage::new(),
+            page: RunPage::new(&state.phase),
             fight: Fight::new(state),
             name,
             id,
@@ -1393,6 +1430,7 @@ impl Run {
             casts: BTreeMap::new(),
             sheet_inspiration: BTreeMap::new(),
             recovery: Recovery::default(),
+            draft_editor: Default::default(),
             draft_owner: id,
             portraits: BTreeMap::new(),
             portraits_read: None,
@@ -1583,24 +1621,24 @@ impl Run {
         match self.draft_inputs().first().copied() {
             Some(DraftInput::Row(index, field)) => {
                 self.select(index);
-                self.page.focus_on_amount(false);
+                self.page.focus = None;
                 self.page.show(Panel::Record);
                 match field {
-                    RowDraft::Note => self.page.focus_on_note(),
-                    RowDraft::Tag => self.page.focus_on_tag(),
+                    RowDraft::Note => self.focus_row(index, RowFocus::Note),
+                    RowDraft::Tag => self.focus_row(index, RowFocus::Tag),
                     RowDraft::Effect => {
                         self.page.show(Panel::Conditions);
-                        self.page.focus_on_effect(true);
+                        self.focus_row(index, RowFocus::OtherEffect);
                     }
                     RowDraft::SetupTotal => {
                         self.page.show(Panel::Reference);
-                        self.page.focus_on_field(Some(index));
+                        self.focus_row(index, RowFocus::SetupTotal);
                     }
                     RowDraft::InlineTotal => {
                         self.page.show(Panel::Reference);
                         self.open_initiative(index);
                     }
-                    RowDraft::CorrectTotal => self.page.focus_on_field(Some(index)),
+                    RowDraft::CorrectTotal => self.focus_row(index, RowFocus::CorrectTotal),
                     RowDraft::Rest => {}
                 }
             }
@@ -2220,16 +2258,19 @@ impl Run {
         {
             return;
         }
+        use splat_content::recovery::{Kind, RunField};
         let owner = format!("run/{}", self.id);
         if self.draft_owner != self.id {
-            drafts.move_prefix(&format!("run/{}/", self.draft_owner), &format!("{owner}/"));
+            drafts.move_run(self.draft_owner, self.id);
             self.draft_owner = self.id;
         }
         for index in 0..self.fight.rows().len() {
             let p = &self.fight.rows()[index];
             let row = format!("{owner}/{}/{}", p.definition.id, p.key);
-            let key = format!("{row}/note");
-            if let Some((mut before, words)) = drafts.restore::<(String, String)>(&key) {
+            let field = |field| Kind::run(&row, field);
+            let (note_copy, saved) =
+                drafts.claim::<(String, String)>(&self.draft_editor, field(RunField::Note));
+            if let Some((mut before, words)) = saved {
                 // A crash between Add note and the next checkpoint can leave
                 // the draft of a line that already reached the run.
                 Fight::append_note(&mut before, &words);
@@ -2243,83 +2284,85 @@ impl Run {
                 .filter(|words| !words.is_empty());
             // Keep a submitted line until the run has actually saved.
             if note.is_some() || !self.fight.saving.pending() {
-                drafts.keep(&key, note.map(|words| (&p.notes, words)));
+                note_copy.changes(drafts, note.is_some(), || {
+                    note.map(|words| (&p.notes, words))
+                });
             }
-            let setup = format!("{row}/initiative");
+            let (setup, saved) =
+                drafts.claim::<String>(&self.draft_editor, field(RunField::Initiative));
             if self.fight.state.phase == Phase::Setup
-                && let Some(words) = drafts.restore::<String>(&setup)
+                && let Some(words) = saved
                 && Self::invalid_total(&words)
             {
                 self.setup_inputs.entry(index).or_insert(words);
             }
-            drafts.keep(
-                &setup,
-                self.setup_inputs
-                    .get(&index)
-                    .filter(|text| Self::invalid_total(text)),
-            );
-            for (suffix, totals) in [
-                ("inline-total", &mut self.inline_totals),
-                ("correct-total", &mut self.correct_totals),
+            let input = self
+                .setup_inputs
+                .get(&index)
+                .filter(|text| Self::invalid_total(text));
+            setup.changes(drafts, input.is_some(), || input);
+            for (which, totals) in [
+                (RunField::InlineTotal, &mut self.inline_totals),
+                (RunField::CorrectTotal, &mut self.correct_totals),
             ] {
-                let key = format!("{row}/{suffix}");
-                if let Some(words) = drafts.restore::<String>(&key)
+                let (total, saved) = drafts.claim::<String>(&self.draft_editor, field(which));
+                if let Some(words) = saved
                     && Self::total_pending(&words, p.initiative)
                 {
                     totals.entry(p.key.clone()).or_insert(words);
                 }
-                drafts.keep(&key, totals.get(&p.key));
+                let input = totals.get(&p.key);
+                total.changes(drafts, input.is_some(), || input);
             }
-            let tag = format!("{row}/tag");
-            if let Some(words) = drafts.restore::<String>(&tag)
+            let (tag, saved) = drafts.claim::<String>(&self.draft_editor, field(RunField::Tag));
+            if let Some(words) = saved
                 && words.trim() != p.tag
             {
                 self.tag_fields.entry(p.key.clone()).or_insert(words);
             }
-            drafts.keep(
-                &tag,
-                self.tag_fields
-                    .get(&p.key)
-                    .filter(|words| words.trim() != p.tag),
-            );
-            let effect = format!("{row}/effect");
-            if let Some(words) = drafts.restore(&effect) {
+            let input = self
+                .tag_fields
+                .get(&p.key)
+                .filter(|words| words.trim() != p.tag);
+            tag.changes(drafts, input.is_some(), || input);
+            let (effect, saved) = drafts.claim(&self.draft_editor, field(RunField::Effect));
+            if let Some(words) = saved {
                 let field = self.effect_fields.entry(p.key.clone()).or_default();
                 if field.words.is_empty() {
                     field.words = words;
                 }
             }
-            drafts.keep(
-                &effect,
-                self.effect_fields
-                    .get(&p.key)
-                    .map(|field| &field.words)
-                    .filter(|words| !words.is_empty()),
-            );
+            let words = self
+                .effect_fields
+                .get(&p.key)
+                .map(|field| &field.words)
+                .filter(|words| !words.is_empty());
+            effect.changes(drafts, words.is_some(), || words);
             if let Some(sync) = self.fight.syncs.get_mut(&index) {
                 sync.recover_rest(drafts, &row);
             }
         }
         self.ad_hoc.recover(
             drafts,
-            &format!("{owner}/arrival"),
+            &self.draft_editor,
+            Kind::run(&owner, RunField::Arrival),
             &self.fight.state,
             !self.fight.saving.pending(),
         );
-        let outcome = format!("{owner}/outcome");
         if self.ended() && self.fight.saving.pending() {
             return;
         }
+        let (outcome, saved) =
+            drafts.claim(&self.draft_editor, Kind::run(&owner, RunField::Outcome));
         if !self.ended()
             && self.outcome.is_empty()
-            && let Some(words) = drafts.restore(&outcome)
+            && let Some(words) = saved
         {
             self.outcome = words;
         }
-        drafts.keep(
-            &outcome,
-            (!self.ended() && !self.outcome.is_empty()).then_some(&self.outcome),
-        );
+        outcome.changes(drafts, !self.ended() && !self.outcome.is_empty(), || {
+            &self.outcome
+        });
     }
 
     pub fn ended(&self) -> bool {
@@ -2790,6 +2833,11 @@ impl Run {
         for totals in [&mut self.inline_totals, &mut self.correct_totals] {
             totals.retain(|key, _| keys.contains(key.as_str()));
         }
+        if let Some(FocusTarget::Row(key, _)) = &self.page.focus
+            && !keys.contains(key.as_str())
+        {
+            self.page.focus = None;
+        }
         self.fight.syncs.retain(|index, _| *index < count);
         self.fight.sync_shadows.retain(|index, _| *index < count);
         self.setup_inputs.retain(|index, _| *index < count);
@@ -2934,7 +2982,7 @@ impl Run {
         self.disarm();
         self.select(index);
         self.dock.step(rolling::Move::ReviewSync);
-        self.page.focus_on_amount(false);
+        self.page.focus = None;
         self.page.show(if state == SyncState::Error {
             Panel::Record
         } else {
@@ -3333,10 +3381,14 @@ impl Run {
     pub fn tick_sync(
         &mut self,
         ctx: &StateContext,
-        session: Option<crate::auth::Session>,
-        epoch: u64,
+        login: Option<&crate::auth::Login>,
         linked: Option<&str>,
     ) {
+        let session = login.and_then(crate::auth::Login::session);
+        if login.is_some() && session.is_none() {
+            // A renewal can still answer. Keep the current exchange and any queued rest.
+            return;
+        }
         self.connected = session.is_some();
         if !self.connected {
             self.fight
@@ -3360,7 +3412,7 @@ impl Run {
         }
         // Inspiration the run spent goes to each sheet that can take it now.
         self.settle_spent_inspiration();
-        let changes = self.fight.sync_rows(ctx, session, epoch, linked);
+        let changes = self.fight.sync_rows(ctx, session, linked);
         if changes.clear_notice {
             self.notice = None;
         }
@@ -4166,7 +4218,6 @@ impl Run {
         )));
         run.rest_order = saved.rest_order;
         run.page.show(panel);
-        run.page.focus_on_amount(true);
         run.keep_party_synced = saved.keep_party_synced;
         run.page.scroll();
         run.reopened = true;
@@ -5387,13 +5438,14 @@ mod tests {
         assert_eq!(run.setup_blocked(), Some(format!("{name} needs valid HP.")));
         assert!(run.apply(Command::Health(0, Some(21), Some(20))).is_err());
         let key = run.fight.state.participants[0].key.clone();
+        run.page.focus = None;
         run.page.beside(true, false, false);
         run.heal_fields.insert(key.clone(), "2".into());
         run.heal_in_setup(&key);
         let amount = run.heal_fields.get(&key).map(String::as_str);
         assert_eq!(
-            (amount, run.page.return_focus()),
-            (Some("2"), false),
+            (amount, run.page.focus.as_ref()),
+            (Some("2"), None),
             "refused heal keeps amount and focus"
         );
         // Someone absent needs neither HP nor initiative to begin; they are set on arrival.
@@ -7734,7 +7786,7 @@ mod tests {
             sync.open_rest(true);
             sync.take_rest().unwrap();
             run.fight.syncs.insert(0, sync);
-            run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+            run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some("1"));
             assert!(
                 run.pending_sync(),
                 "the reply still belongs to this {phase:?} run"
@@ -7751,16 +7803,16 @@ mod tests {
                 sync.open_rest(true);
                 sync.take_rest().unwrap();
                 run.fight.syncs.insert(0, sync);
-                run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+                run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some("1"));
                 run.fight.syncs.get_mut(&0).unwrap().simulate_lost_action();
-                run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+                run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some("1"));
                 assert!(
                     run.fight.syncs.get(&0).is_some_and(|s| s.failed_action()),
                     "the ended fight keeps the failed rest"
                 );
                 assert_eq!(run.close_block(), None);
                 run.fight.syncs.get_mut(&0).unwrap().end_action_notice();
-                run.tick_sync(&StateContext::new(), test_session(), 1, Some("1"));
+                run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some("1"));
                 assert!(
                     !run.fight.syncs.contains_key(&0),
                     "the notice was dismissed"
@@ -7809,37 +7861,45 @@ mod tests {
         linked(&mut run, 1, "22");
         let (campaign, _) = remote_identity(&run.fight.state.participants[0]).unwrap();
         let ctx = StateContext::new();
-        let session = || {
-            let hour = std::time::Duration::from_secs(3600);
-            Some(crate::auth::Session::for_test(hour, hour))
-        };
         run.keep_party_synced();
 
-        run.tick_sync(&ctx, None, 1, Some(&campaign));
+        run.tick_sync(&ctx, None, Some(&campaign));
         assert!(
             run.fight.syncs.is_empty(),
             "no connection, so nothing to start"
         );
-        run.tick_sync(&ctx, session(), 1, Some("another campaign"));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some("another campaign"));
         assert!(run.fight.syncs.is_empty(), "only this campaign's players");
 
-        run.tick_sync(&ctx, session(), 1, Some(&campaign));
+        let mut login = test_login(1);
+        run.tick_sync(&ctx, Some(&login), Some(&campaign));
         assert_eq!(run.fight.syncs[&0].state(), SyncState::FirstRead);
         assert_eq!(run.fight.syncs[&1].state(), SyncState::FirstRead);
         assert!(!run.fight.syncs.contains_key(&2), "a creature has no sheet");
 
+        login.renew(crate::auth::Credentials::for_test(
+            std::time::Duration::ZERO,
+            std::time::Duration::ZERO,
+        ));
+        run.tick_sync(&ctx, Some(&login), Some(&campaign));
+        assert!(
+            run.fight.syncs[&0].enabled && run.fight.syncs[&1].enabled,
+            "renewal keeps the linked players in sync"
+        );
+        drop(login);
+
         // A lost connection comes back. Both linked sheets start with a fresh read.
-        run.tick_sync(&ctx, None, 1, Some(&campaign));
+        run.tick_sync(&ctx, None, Some(&campaign));
         assert!(run.fight.syncs[&0].session_lost() && run.fight.syncs[&1].session_lost());
-        run.tick_sync(&ctx, session(), 2, Some(&campaign));
+        run.tick_sync(&ctx, Some(&test_login(2)), Some(&campaign));
         assert!(run.fight.syncs[&0].enabled && !run.fight.syncs[&0].session_lost());
         assert!(run.fight.syncs[&1].enabled && !run.fight.syncs[&1].session_lost());
 
         // A stop while disconnected still applies after reconnecting.
-        run.tick_sync(&ctx, None, 2, Some(&campaign));
+        run.tick_sync(&ctx, None, Some(&campaign));
         run.toggle_party_sync();
         assert!(!run.keeps_party_synced());
-        run.tick_sync(&ctx, session(), 3, Some(&campaign));
+        run.tick_sync(&ctx, Some(&test_login(3)), Some(&campaign));
         assert!(!run.fight.syncs[&0].enabled && !run.fight.syncs[&1].enabled);
         run.toggle_party_sync();
         assert!(run.fight.syncs[&0].enabled && run.fight.syncs[&1].enabled);
@@ -7863,9 +7923,9 @@ mod tests {
         run.answer_stop(false);
         assert!(run.keeps_party_synced());
     }
-    fn test_session() -> Option<crate::auth::Session> {
+    fn test_login(epoch: u64) -> crate::auth::Login {
         let hour = std::time::Duration::from_secs(3600);
-        Some(crate::auth::Session::for_test(hour, hour))
+        crate::auth::Login::new(epoch, crate::auth::Credentials::for_test(hour, hour))
     }
     #[test]
     fn a_saved_individual_stop_keeps_the_fight_off_until_sync_party() {
@@ -7880,7 +7940,7 @@ mod tests {
             .unwrap();
         first.keep_party_synced();
         let ctx = StateContext::new();
-        first.tick_sync(&ctx, test_session(), 1, Some(&remote));
+        first.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         first.save().unwrap();
 
         let path = first.path().unwrap().to_path_buf();
@@ -7888,13 +7948,13 @@ mod tests {
         old["stopped_players"] = serde_json::json!([first.fight.state.participants[1].key]);
         fs::write(&path, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
         let mut reopened = Run::open(&path, campaign).unwrap();
-        reopened.tick_sync(&ctx, test_session(), 1, Some(&remote));
+        reopened.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(!reopened.keeps_party_synced() && reopened.fight.syncs.is_empty());
         let mut reopened = close_and_reopen(&mut reopened, campaign);
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert!(saved.get("stopped_players").is_none());
         assert_eq!(saved["keep_party_synced"], false);
-        reopened.tick_sync(&ctx, test_session(), 2, Some(&remote));
+        reopened.tick_sync(&ctx, Some(&test_login(2)), Some(&remote));
         assert!(reopened.fight.syncs.is_empty());
         reopened.toggle_party_sync();
         assert_eq!(reopened.fight.syncs[&0].state(), SyncState::FirstRead);
@@ -7907,11 +7967,11 @@ mod tests {
         let (remote, _) = remote_identity(&run.fight.state.participants[0]).unwrap();
         run.keep_party_synced();
         let ctx = StateContext::new();
-        run.tick_sync(&ctx, test_session(), 1, Some(&remote));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(run.fight.syncs[&0].enabled);
 
         run.play(Command::End("Won".into()));
-        run.tick_sync(&ctx, test_session(), 1, Some(&remote));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(run.fight.syncs.is_empty(), "no read can change the result");
 
         run.undo();
@@ -7919,15 +7979,15 @@ mod tests {
             !run.ended(),
             "an ending made in this opening goes at once, as on main"
         );
-        run.tick_sync(&ctx, test_session(), 1, Some(&remote));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(run.fight.syncs[&0].enabled);
 
         // Continue fight is the same for sync as Undo of the ending.
         run.play(Command::End("Won".into()));
-        run.tick_sync(&ctx, test_session(), 1, Some(&remote));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(run.fight.syncs.is_empty());
         run.run_command(Command::Continue);
-        run.tick_sync(&ctx, test_session(), 1, Some(&remote));
+        run.tick_sync(&ctx, Some(&test_login(1)), Some(&remote));
         assert!(run.fight.syncs[&0].enabled, "sync starts again by itself");
         assert!(
             run.fight.syncs[&0].conflict_keys().is_empty() && !run.pending_sync(),
@@ -7978,7 +8038,7 @@ mod tests {
         sync.simulate_sheet(11, 20, &sheet);
         run.fight.syncs.insert(0, sync);
 
-        run.tick_sync(&StateContext::new(), test_session(), 1, Some(&remote));
+        run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some(&remote));
 
         assert_eq!(run.fight.syncs[&0].state(), SyncState::ReadOnly);
         assert_eq!(run.fight.state.participants[0].hp(), Some(10));
@@ -8035,7 +8095,7 @@ mod tests {
         run.stop_simulating_sync();
         assert!(run.close_block().is_some(), "on their way: wait for them");
 
-        run.tick_sync(&StateContext::new(), None, 1, Some(&campaign));
+        run.tick_sync(&StateContext::new(), None, Some(&campaign));
 
         let sync = &run.fight.syncs[&0];
         assert!(!sync.enabled);
@@ -8077,14 +8137,10 @@ mod tests {
         (run, name, max)
     }
     fn connected_tick(run: &mut Run) {
-        let session = crate::auth::Session::for_test(
-            std::time::Duration::from_secs(3600),
-            std::time::Duration::from_secs(7200),
-        );
-        run.tick_sync(&StateContext::new(), Some(session), 1, Some("1"));
+        run.tick_sync(&StateContext::new(), Some(&test_login(1)), Some("1"));
     }
     fn offline_tick(run: &mut Run) {
-        run.tick_sync(&StateContext::new(), None, 1, Some("1"));
+        run.tick_sync(&StateContext::new(), None, Some("1"));
     }
     fn read_sheet(run: &mut Run, max: i64, damage: i64) {
         run.fight
@@ -10587,13 +10643,17 @@ mod tests {
         run.fight.state.participants[0].initiative_mode = -1;
         run.fight.state.participants[2].initiative_bonus = None;
         assert!(run.apply(Command::RollNpcs(Grouping::Individual)).is_err());
-        run.page.focus_on_field(Some(2));
+        run.focus_row(2, RowFocus::SetupTotal);
         run.setup_inputs.insert(2, "-".into());
         run.roll_npcs(Grouping::Individual);
         let typed = run.setup_inputs.get(&2).map(String::as_str);
         assert_eq!(
-            (typed, run.page.focus_field()),
-            (Some("-"), Some(2)),
+            (
+                typed,
+                run.page
+                    .wants_row(&run.state().participants[2].key, RowFocus::SetupTotal)
+            ),
+            (Some("-"), true),
             "refused roll keeps initiative and focus"
         );
         assert!(
@@ -11312,7 +11372,12 @@ mod tests {
         assert_eq!(last_arrival_round(&reopened), 1);
         // Each Undo writes the file: the restart's copy finds the file as it opened it.
         let saved = fs::read(run.path().unwrap()).unwrap();
+        run.open_initiative(3);
         run.undo();
+        assert_eq!(
+            run.page.focus, None,
+            "Undo drops the departing row’s focus request"
+        );
         assert!(!run.arrivals_in_run().contains_key(&id));
         fs::write(run.path().unwrap(), saved).unwrap();
         // The same Undo after a restart, and a group added again is a new one.
@@ -11882,6 +11947,7 @@ mod tests {
         // Only one place remains for the two creatures in the form.
         let count = (MAX_PARTICIPANTS - before - 1) as u64;
         reopened.play(Command::AddGroup(guard_group("Wave", count), Some(8)));
+        reopened.page.focus = None;
         reopened.page.beside(true, false, false);
         reopened.ad_hoc = ghost;
         let words = serde_json::to_value(&reopened.ad_hoc).unwrap();
@@ -11889,9 +11955,9 @@ mod tests {
         assert_eq!(
             (
                 serde_json::to_value(&reopened.ad_hoc).unwrap(),
-                reopened.page.return_focus()
+                reopened.page.focus
             ),
-            (words, false),
+            (words, None),
             "refused creature keeps form and focus"
         );
     }
@@ -12182,13 +12248,14 @@ mod tests {
         let mut run = started();
         let id = unknown[0].entry.id;
         run.party = Some(Arc::new(unknown.to_vec()));
+        run.page.focus = None;
         run.page.beside(true, false, false);
         run.member_totals.insert(id, "12".into());
         run.member_joins(id, None);
         let total = run.member_totals.get(&id).map(String::as_str);
         assert_eq!(
-            (total, run.page.return_focus()),
-            (Some("12"), false),
+            (total, run.page.focus),
+            (Some("12"), None),
             "refused member keeps total and focus"
         );
     }
@@ -12484,14 +12551,14 @@ mod tests {
             rows(&run).is_empty(),
             "a group for any encounter is found, not listed"
         );
-        run.arrival_offer.pick(group.id);
-        run.arrival_offer.focus.set(None);
-        run.arrival_offer.pick(group.id);
+        run.pick_group(group.id);
+        run.page.focus = None;
+        run.pick_group(group.id);
         let name = group.name.clone();
         assert_eq!(rows(&run), ["From group search 1".to_owned(), name.clone()]);
         assert_eq!(
-            run.arrival_offer.focus.get(),
-            Some(group.id),
+            run.page.focus,
+            Some(FocusTarget::Arrival(ad_hoc::ArrivalFocus::Group(group.id))),
             "a second pick moves the keyboard"
         );
         run.planned = PlannedGroups::new(Arc::new([group.id].into()));
@@ -13188,15 +13255,20 @@ mod tests {
         assert!(!run.tag_fields.contains_key(&key), "the tag is spent");
         run.fight.state.participants[1].npc = false;
         run.roll_npcs(Grouping::Identical);
-        assert_eq!(run.page.focus_field(), Some(1), "focus the unrolled player");
+        assert!(
+            run.page
+                .wants_row(&run.state().participants[1].key, RowFocus::SetupTotal),
+            "focus the unrolled player"
+        );
 
+        run.page.focus = None;
         run.page.beside(true, false, false);
         let long = "x".repeat(start::TAG_LIMIT + 1);
         run.tag_fields.insert(key.clone(), long.clone());
         run.set_tag(&key);
         assert_eq!(
-            (run.tag_fields.get(&key), run.page.return_focus()),
-            (Some(&long), false),
+            (run.tag_fields.get(&key), run.page.focus),
+            (Some(&long), None),
             "refused tag keeps words and focus"
         );
     }
@@ -13206,6 +13278,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let campaign = Uuid::new_v4();
         let mut run = started_run_in(dir.path(), campaign);
+        // The first frame consumed the setup request before the DM typed.
+        run.page.focus = None;
         run.page.beside(true, false, false);
         let wave = guard_group("Wave", 1);
         let id = wave.id;
@@ -13221,7 +13295,7 @@ mod tests {
             run.state().participants.len() == 3
                 && run.fight.history.len() == steps + 1
                 && run.group_totals.get(&id).is_some_and(|text| text == "13")
-                && !run.page.return_focus()
+                && run.page.focus.is_none()
                 && run.has_disk_conflict()
         };
         run.add_group_from_panel(id);
@@ -13261,7 +13335,10 @@ mod tests {
             [true; 6],
             "panel poll, pre-save refusal, second refusal, immediate reopen, Undo and Redo"
         );
-        assert!(run.page.return_focus(), "return focus after the add");
+        assert!(
+            run.page.focus == Some(FocusTarget::Side),
+            "return focus after the add"
+        );
         assert_eq!(run.fight.state.participants[3].initiative, Some(13));
         assert!(!run.group_totals.contains_key(&id), "used once");
         run.add_group_from_panel(Uuid::new_v4());
@@ -13297,13 +13374,13 @@ mod tests {
         let many = guard_group("Many", MAX_PARTICIPANTS as u64);
         let id = many.id;
         run.set_groups(Arc::new(vec![many]));
-        run.page.give_back_focus(false);
+        run.page.focus = None;
         run.group_totals.insert(id, "4".into());
         run.add_group_from_panel(id);
         let total = run.group_totals.get(&id).map(String::as_str);
         assert_eq!(
-            (total, run.page.return_focus()),
-            (Some("4"), false),
+            (total, run.page.focus),
+            (Some("4"), None),
             "refused group keeps total and focus"
         );
     }

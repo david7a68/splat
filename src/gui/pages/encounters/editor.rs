@@ -1443,8 +1443,8 @@ pub(super) fn add_head(
 /// identity of its own; the editor's footer keeps the result with its Undo.
 fn duplicate_repair(at: usize, repair: &DuplicateRepair, cx: &mut Context<SplatRoot>) -> Div {
     let mut files = kit::v_flex().gap(XS);
-    for (position, (path, words, help)) in repair.files.iter().enumerate() {
-        let path = path.clone();
+    for (position, (copy, words, help)) in repair.files.iter().enumerate() {
+        let copy = copy.clone();
         files = files.child(
             kit::v_flex()
                 .items_start()
@@ -1456,8 +1456,9 @@ fn duplicate_repair(at: usize, repair: &DuplicateRepair, cx: &mut Context<SplatR
                     )
                     .density(Density::Read)
                     .on_click(kit::clicked(cx, move |root| {
-                        let ctx = root.ctx.clone();
-                        root.app.encounters.separate_copy(&ctx, &path);
+                        if let Some(active) = root.app.campaigns.active_campaign() {
+                            root.app.encounters.separate_copy(&root.ctx, &active, &copy);
+                        }
                     })),
                 )
                 .children(help.clone().map(kit::help)),

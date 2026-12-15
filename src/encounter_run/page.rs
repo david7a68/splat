@@ -1,6 +1,7 @@
-//! Per-window presentation of one fight. Focus requests for different controls can
-//! coexist. Each is consumed by the frame or the route that handles that request.
-use super::{Panel, Unend, view};
+//! Per-window presentation of one fight. Each focus request replaces the last.
+//! Selecting a target or requesting a scroll has its own lifetime.
+use super::{FocusTarget, Panel, Phase, RowFocus, Unend, view};
+use crate::lookup::EntryFile;
 use std::collections::BTreeSet;
 
 pub struct RunPage {
@@ -8,26 +9,15 @@ pub struct RunPage {
     /// H, Enter and the row menu act on it (`Run::key_row`). By the participant's key, so a
     /// row that goes (Undo of an arrival) takes it away. Any selection ends it.
     keyboard_row: Option<String>,
-    /// The next frame puts the keyboard on the Conditions tab's first control (`C`).
-    focus_conditions: bool,
-    /// The next frame puts the keyboard on Begin combat (Enter after the last initiative).
-    focus_begin: bool,
+    pub focus: Option<FocusTarget>,
     selected: usize,
     /// More targets for one amount, beside the selected row. Never saved.
     also: BTreeSet<usize>,
     /// The targets that take half of a damage amount, for a save.
     halved: BTreeSet<usize>,
     panel: Panel,
-    focus_amount: bool,
     /// The row whose effect the dock's field is open for, by key.
     effect_open: Option<String>,
-    /// The Conditions tab's `Other effect…` field takes focus on its next frame.
-    focus_other_effect: bool,
-    /// Correct's `Heal` field takes focus on its next frame.
-    focus_heal: bool,
-    /// Correct's `Tag` field takes focus on its next frame.
-    focus_tag: bool,
-    focus_note: bool,
     scroll_to_selected: bool,
     /// The open roster editor. Correct keeps a separate draft.
     live_initiative: Option<view::InlineInitiative>,
@@ -40,40 +30,32 @@ pub struct RunPage {
     /// Lookup is open. Letters are then the next word of a search, never a command.
     lookup_open: bool,
     /// A link the DM followed in the side panel.
-    lookup_request: Option<usize>,
+    lookup_request: Option<EntryFile>,
     sheet_page: usize,
-    focus_field: Option<usize>,
-    focus_first_missing: bool,
     /// The panel needs its space back, so Lookup should close.
     close_lookup: bool,
     wants_sign_in: bool,
     wants_packages: bool,
     wants_new_group: bool,
     wants_group_editor: Option<String>,
-    /// A button took the keyboard from the panel beside the run, so it goes back.
-    return_focus: bool,
     /// Whether the panel beside the run is Notes, where words typed in Amount belong.
     notes_open: bool,
-    /// The end step just opened, and its one field takes the keyboard.
-    focus_outcome: bool,
 }
 
 impl RunPage {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(phase: &Phase) -> Self {
         Self {
             keyboard_row: None,
-            focus_conditions: false,
-            focus_begin: false,
+            focus: match phase {
+                Phase::Setup => Some(FocusTarget::FirstMissing),
+                Phase::Running => Some(FocusTarget::Amount),
+                Phase::Ended { .. } => None,
+            },
             selected: 0,
             also: BTreeSet::new(),
             halved: BTreeSet::new(),
             panel: Panel::Encounter,
-            focus_amount: false,
             effect_open: None,
-            focus_other_effect: false,
-            focus_heal: false,
-            focus_tag: false,
-            focus_note: false,
             scroll_to_selected: false,
             live_initiative: None,
             hide_panel: false,
@@ -86,14 +68,24 @@ impl RunPage {
             wants_packages: false,
             wants_new_group: false,
             wants_group_editor: None,
-            return_focus: false,
             notes_open: false,
-            focus_outcome: false,
             sheet_page: 0,
-            focus_field: None,
-            focus_first_missing: true,
         }
     }
+
+    pub fn wants_row(&self, key: &str, field: RowFocus) -> bool {
+        matches!(&self.focus, Some(FocusTarget::Row(owner, target)) if owner == key && *target == field)
+    }
+
+    pub fn return_to_side(&mut self) {
+        self.focus = self.lookup_open.then_some(FocusTarget::Side);
+    }
+
+    /// A hidden or removed field cannot take this request on a later frame.
+    pub fn fields_drawn(&mut self) {
+        self.focus = None;
+    }
+
     pub(super) fn keyboard_row(&self) -> Option<&str> {
         self.keyboard_row.as_deref()
     }
@@ -109,23 +101,8 @@ impl RunPage {
     pub fn panel(&self) -> Panel {
         self.panel
     }
-    pub fn focus_amount(&self) -> bool {
-        self.focus_amount
-    }
     pub fn effect_open(&self) -> Option<&str> {
         self.effect_open.as_deref()
-    }
-    pub fn focus_other_effect(&self) -> bool {
-        self.focus_other_effect
-    }
-    pub fn focus_heal(&self) -> bool {
-        self.focus_heal
-    }
-    pub fn focus_tag(&self) -> bool {
-        self.focus_tag
-    }
-    pub fn focus_note(&self) -> bool {
-        self.focus_note
     }
     pub(super) fn live_initiative(&self) -> Option<view::InlineInitiative> {
         self.live_initiative
@@ -146,20 +123,9 @@ impl RunPage {
     pub fn sheet_page(&self) -> usize {
         self.sheet_page
     }
-    pub fn focus_field(&self) -> Option<usize> {
-        self.focus_field
-    }
-    #[cfg(test)]
-    pub(super) fn return_focus(&self) -> bool {
-        self.return_focus
-    }
     pub fn notes_open(&self) -> bool {
         self.notes_open
     }
-    pub fn focus_outcome(&self) -> bool {
-        self.focus_outcome
-    }
-
     pub fn beside(&mut self, open: bool, takes_words: bool, compact: bool) {
         self.lookup_open = open;
         self.notes_open = takes_words;
@@ -189,7 +155,7 @@ impl RunPage {
         self.selected = index;
         self.reveal_card();
         self.make_room();
-        self.return_focus = self.lookup_open && !self.hide_panel;
+        self.focus = (self.lookup_open && !self.hide_panel).then_some(FocusTarget::Side);
     }
 
     pub fn correct(&mut self, index: usize) {
@@ -204,8 +170,8 @@ impl RunPage {
     pub fn request_close_lookup(&mut self) {
         self.close_lookup = true;
     }
-    pub fn request_lookup(&mut self, at: usize) {
-        self.lookup_request = Some(at);
+    pub fn request_lookup(&mut self, file: EntryFile) {
+        self.lookup_request = Some(file);
     }
     pub fn request_unend(&mut self, act: Unend) {
         self.wants_unend = Some(act);
@@ -226,7 +192,7 @@ impl RunPage {
         self.scroll_to_selected = true;
     }
 
-    pub fn take_lookup(&mut self) -> Option<usize> {
+    pub fn take_lookup(&mut self) -> Option<EntryFile> {
         self.lookup_request.take()
     }
     pub fn take_unend(&mut self) -> Option<Unend> {
@@ -245,66 +211,12 @@ impl RunPage {
     pub fn take_close_lookup(&mut self) -> bool {
         std::mem::take(&mut self.close_lookup)
     }
-    pub fn take_return_focus(&mut self) -> bool {
-        std::mem::take(&mut self.return_focus)
-    }
     pub fn take_scroll(&mut self) -> bool {
         std::mem::take(&mut self.scroll_to_selected)
-    }
-    pub fn take_first_missing(&mut self) -> bool {
-        std::mem::take(&mut self.focus_first_missing)
-    }
-    pub fn take_tab_focus(&mut self) -> (bool, bool) {
-        (
-            std::mem::take(&mut self.focus_begin),
-            std::mem::take(&mut self.focus_conditions),
-        )
-    }
-
-    pub fn return_to_side(&mut self) {
-        self.return_focus = self.lookup_open;
-    }
-    pub fn give_back_focus(&mut self, back: bool) {
-        self.return_focus = back;
-    }
-    pub fn focus_on_amount(&mut self, focus: bool) {
-        self.focus_amount = focus;
-    }
-    pub fn focus_on_field(&mut self, row: Option<usize>) {
-        self.focus_field = row;
-    }
-    pub fn focus_on_effect(&mut self, focus: bool) {
-        self.focus_other_effect = focus;
-    }
-    pub fn focus_on_note(&mut self) {
-        self.focus_note = true;
-    }
-    pub fn focus_on_heal(&mut self) {
-        self.focus_heal = true;
-    }
-    pub fn focus_on_tag(&mut self) {
-        self.focus_tag = true;
-    }
-    pub(super) fn focus_on_outcome(&mut self, ending: bool) {
-        self.focus_outcome = ending;
-    }
-    pub(super) fn focus_on_begin(&mut self) {
-        self.focus_begin = true;
     }
     pub(super) fn show_conditions(&mut self) {
         self.panel = Panel::Conditions;
         self.close_lookup = true;
-        self.focus_conditions = true;
-    }
-
-    pub fn fields_drawn(&mut self) {
-        self.focus_amount = false;
-        self.focus_outcome = false;
-        self.focus_field = None;
-        self.focus_other_effect = false;
-        self.focus_heal = false;
-        self.focus_tag = false;
-        self.focus_note = false;
     }
 
     pub fn edit_effect(&mut self, key: Option<String>) {
@@ -312,14 +224,12 @@ impl RunPage {
     }
     pub(super) fn edit_initiative(&mut self, edit: view::InlineInitiative) {
         self.live_initiative = Some(edit);
-        self.focus_field = Some(edit.row);
     }
     pub(super) fn take_initiative(&mut self) -> Option<view::InlineInitiative> {
         self.live_initiative.take()
     }
     pub(super) fn keep_fields(&mut self, count: usize) {
         self.live_initiative = self.live_initiative.filter(|edit| edit.row < count);
-        self.focus_field = self.focus_field.filter(|index| *index < count);
     }
 
     pub(super) fn point_keyboard(&mut self, key: Option<String>) {
@@ -337,7 +247,7 @@ impl RunPage {
         self.selected = row;
         self.also.clear();
         self.halved.clear();
-        self.focus_amount = true;
+        self.focus = Some(FocusTarget::Amount);
     }
     pub(super) fn restore_targets(
         &mut self,
@@ -410,7 +320,7 @@ mod tests {
     #[test]
     fn page_moves_keep_the_card_beside_a_reading_column() {
         use Panel::*;
-        let mut page = RunPage::new();
+        let mut page = RunPage::new(&Phase::Setup);
         assert_eq!(
             (page.panel(), page.selected()),
             (Encounter, 0),
@@ -442,11 +352,19 @@ mod tests {
                         page.lookup_open(),
                         page.hide_panel(),
                         page.take_close_lookup(),
-                        page.take_return_focus(),
+                        page.focus.take(),
                     );
                     assert_eq!(
                         actual,
-                        (expected, 2, column, open, hidden, hidden, back),
+                        (
+                            expected,
+                            2,
+                            column,
+                            open,
+                            hidden,
+                            hidden,
+                            back.then_some(FocusTarget::Side)
+                        ),
                         "setup card for {panel:?}, column {column}, open {open}, compact {compact}"
                     );
                 }
@@ -460,21 +378,41 @@ mod tests {
             (
                 page.notes_open(),
                 page.sheet_page(),
-                page.take_return_focus(),
+                page.focus.take(),
                 page.selected(),
                 page.panel(),
                 page.take_close_lookup()
             ),
-            (true, 3, true, 1, Record, true),
+            (true, 3, Some(FocusTarget::Side), 1, Record, true),
             "correct beside notes"
         );
     }
 
     #[test]
     fn page_moves_consume_each_request_once() {
-        let mut page = RunPage::new();
+        let mut page = RunPage::new(&Phase::Setup);
+        assert_eq!(page.focus, Some(FocusTarget::FirstMissing));
+        page.fields_drawn();
+        assert_eq!(page.focus, None);
+        assert_eq!(
+            RunPage::new(&Phase::Running).focus,
+            Some(FocusTarget::Amount)
+        );
+        assert_eq!(
+            RunPage::new(&Phase::Ended {
+                outcome: String::new()
+            })
+            .focus,
+            None
+        );
+        let file = EntryFile {
+            folder: crate::lookup::Folder::Campaign,
+            path: "Rules/Travel.md".into(),
+            id: uuid::Uuid::from_u128(4),
+            heading: Some("Pace".into()),
+        };
         page.request_sign_in();
-        page.request_lookup(4);
+        page.request_lookup(file.clone());
         page.request_unend(Unend::Undo);
         page.request_new_group();
         page.request_packages();
@@ -482,108 +420,95 @@ mod tests {
         page.scroll();
         page.request_close_lookup();
         page.make_room();
-        page.give_back_focus(true);
+        page.beside(true, false, false);
+        page.return_to_side();
         assert_eq!(page.wants_unend(), Some(Unend::Undo), "pending Undo");
         for first in [true, false] {
             let requests = (
-                page.take_first_missing(),
-                page.take_return_focus(),
                 page.take_close_lookup(),
                 page.take_lookup(),
                 page.take_unend(),
                 page.take_sign_in(),
                 page.take_group_requests(),
                 page.take_scroll(),
+                page.focus.as_ref(),
             );
             assert_eq!(
                 requests,
                 (
                     first,
-                    first,
-                    first,
-                    first.then_some(4),
+                    first.then(|| file.clone()),
                     first.then_some(Unend::Undo),
                     first,
                     (first, first, first.then(|| "Wave".into())),
-                    first
+                    first,
+                    first.then_some(&FocusTarget::Side)
                 ),
                 "route requests, first read {first}"
             );
+            page.fields_drawn();
         }
     }
 
     #[test]
-    fn page_moves_clear_only_the_fields_just_drawn() {
-        let mut page = RunPage::new();
-        page.focus_on_begin();
-        page.show_conditions();
-        page.focus_on_field(Some(3));
-        page.focus_on_effect(true);
-        page.focus_on_amount(true);
-        page.focus_on_heal();
-        page.focus_on_tag();
-        page.focus_on_outcome(true);
-        page.focus_on_note();
-        page.edit_effect(Some("hero".into()));
-        page.give_back_focus(true);
-        for pending in [true, false] {
-            let fields = (
-                page.focus_field(),
-                page.focus_other_effect(),
-                page.focus_amount(),
-                page.focus_heal(),
-                page.focus_tag(),
-                page.focus_outcome(),
-                page.focus_note(),
-            );
-            assert_eq!(
-                fields,
-                (
-                    pending.then_some(3),
-                    pending,
-                    pending,
-                    pending,
-                    pending,
-                    pending,
-                    pending
-                ),
-                "field focus, pending {pending}"
-            );
-            page.fields_drawn();
+    fn page_moves_focus_only_the_last_requested_control() {
+        let mut run = super::super::tests::run();
+        let first = run.state().participants[0].key.clone();
+        let second = run.state().participants[1].key.clone();
+        run.page.focus = Some(FocusTarget::Begin);
+        run.open_conditions_tab();
+        assert!(run.page.wants_row(&first, RowFocus::Conditions));
+        run.page.edit_effect(Some(first.clone()));
+        for field in [
+            RowFocus::SetupTotal,
+            RowFocus::InlineTotal,
+            RowFocus::CorrectTotal,
+            RowFocus::InlineEffect,
+            RowFocus::OtherEffect,
+            RowFocus::Heal,
+            RowFocus::Tag,
+            RowFocus::Note,
+        ] {
+            run.focus_row(0, field);
+            assert!(run.page.wants_row(&first, field));
+            assert!(!run.page.wants_row(&first, RowFocus::Conditions));
+            run.focus_row(1, field);
+            assert!(run.page.wants_row(&second, field));
+            assert!(!run.page.wants_row(&first, field));
         }
+        run.page.attack_target(1);
+        assert_eq!(run.page.focus, Some(FocusTarget::Amount));
+        run.page.focus = Some(FocusTarget::Outcome);
+        run.page.beside(true, false, false);
+        run.page.return_to_side();
+        assert_eq!(run.page.focus, Some(FocusTarget::Side));
+        run.page.fields_drawn();
+        assert_eq!(run.page.focus, None);
         assert_eq!(
             (
-                page.panel(),
-                page.return_focus(),
-                page.take_tab_focus(),
-                page.take_tab_focus(),
-                page.take_close_lookup(),
-                page.effect_open()
+                run.page.panel(),
+                run.page.take_close_lookup(),
+                run.page.effect_open()
             ),
-            (
-                Panel::Conditions,
-                true,
-                (true, true),
-                (false, false),
-                true,
-                Some("hero")
-            ),
-            "tab focus survives drawing"
+            (Panel::Conditions, true, Some(first.as_str())),
+            "taking focus leaves the panel, route and effect editor in place"
         );
     }
 
     #[test]
     fn page_moves_keep_only_the_live_editor() {
         let mut run = super::super::tests::run();
+        let key = run.state().participants[1].key.clone();
         run.open_initiative(1);
+        run.fixture_state().participants.truncate(2);
+        run.forget_removed_participants();
         let page = &mut run.page;
-        page.keep_fields(2);
         assert_eq!(
             (
                 page.live_initiative().map(|edit| edit.row),
-                page.focus_field()
+                page.focus.as_ref()
             ),
-            (Some(1), Some(1)),
+            (Some(1), Some(&FocusTarget::Row(key, RowFocus::InlineTotal))),
             "inline initiative stays"
         );
         assert_eq!(
@@ -595,9 +520,10 @@ mod tests {
             "inline initiative taken once"
         );
         run.open_initiative(1);
-        run.page.keep_fields(1);
+        run.fixture_state().participants.truncate(1);
+        run.forget_removed_participants();
         assert_eq!(
-            (run.page.live_initiative(), run.page.focus_field()),
+            (run.page.live_initiative(), run.page.focus.as_ref()),
             (None, None),
             "inline initiative removed"
         );
@@ -605,7 +531,7 @@ mod tests {
 
     #[test]
     fn page_moves_distinguish_a_save_from_manual_targets() {
-        let mut page = RunPage::new();
+        let mut page = RunPage::new(&Phase::Setup);
         page.point_keyboard(Some("hero".into()));
         page.select_row(3);
         page.add_target(2);
@@ -663,8 +589,12 @@ mod tests {
         page.mark_half(2, true);
         page.attack_target(4);
         assert_eq!(
-            (targets(&page), page.focus_amount(), page.keyboard_row()),
-            ((4, [].into(), [].into()), true, Some("hero")),
+            (targets(&page), page.focus.as_ref(), page.keyboard_row()),
+            (
+                (4, [].into(), [].into()),
+                Some(&FocusTarget::Amount),
+                Some("hero")
+            ),
             "attack target"
         );
         page.restore_targets(3, [1, 2].into(), [1, 2, 3].into());

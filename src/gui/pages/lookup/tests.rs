@@ -6,8 +6,8 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
 use crate::gui::harness::pointer;
+use crate::gui::harness::{Query, Shell};
 
 #[test]
 fn search_open_and_back() {
@@ -80,9 +80,7 @@ fn search_open_and_back() {
     });
     let row = shell.expect_unclipped(&format!("id:lookup-result-{at}"));
     let (_, title) = shell
-        .texts()
-        .into_iter()
-        .find(|(words, bounds)| *words == title && row.contains(&bounds.center()))
+        .unique_text(|words, bounds| words == title && row.contains(&bounds.center()))
         .expect("the title in its own row");
     assert!(
         (row.center().y - title.center().y).abs() <= gpui::px(1.0),
@@ -1026,12 +1024,7 @@ fn nothing_found_offers_new_entries() {
     }
     for (action, word) in [(npc, "New NPC"), (place, "New location")] {
         let whole = format!("{word} “{name}”");
-        let tipped = |shell: &mut Shell| {
-            shell
-                .texts()
-                .into_iter()
-                .find_map(|(words, bounds)| (words == whole).then_some(bounds))
-        };
+        let tipped = |shell: &mut Shell| shell.text_bounds(|words| words == whole);
         assert!(tipped(&mut shell).is_none(), "no hover yet on {word}");
         shell.update(|_, window, cx| {
             window.dispatch_event(pointer::hover(action.center()), cx);
@@ -1071,9 +1064,7 @@ fn nothing_found_offers_new_entries() {
     assert!(path.exists() && shell.read_app(|app| app.world_page.reader.unsaved(id)));
     assert!(shell.has_text(|words| words.contains("unsaved changes")));
     let title = shell
-        .texts()
-        .into_iter()
-        .find_map(|(words, bounds)| (words == name).then_some(bounds))
+        .text_bounds(|words| words == name)
         .expect("the new NPC's title");
     assert!(title.right() <= edge, "the whole title fits: {title:?}");
     shell.capture("lookup-new__03-undo-refused__960x1080");
@@ -1207,7 +1198,7 @@ fn npc_in_lookup() {
         "Rook Ambry joined the run"
     );
     // The run's Undo takes him back, so the run is as it was before the link below.
-    let undo = crate::gui::kit::probe::first_name(|name| {
+    let undo = crate::gui::kit::probe::unique_name(|name| {
         name.starts_with("Undo") && name.contains("add Rook Ambry")
     })
     .expect("the run's Undo of the add");
@@ -1312,10 +1303,13 @@ fn npc_in_lookup() {
     shell.type_text("Rook Ambry");
     assert_eq!(shell.read(entry_name).as_deref(), Some("Rook Ambry"));
     shell.expect_no_target("Edit Rook Ambry", "No separate form in Lookup");
-    // Two texts: the page's, then Lookup's.
+    // Both editors are present. Only Rook’s editor in Lookup should receive these words.
     let texts = crate::gui::kit::probe::find_all("Text");
     assert_eq!(texts.len(), 2, "both texts are drawn");
-    shell.click_at(texts[1].center());
+    shell.click(Query::under(
+        ("lookup-entry", rook.as_u128() as u64),
+        "Text",
+    ));
     shell.press("ctrl-end");
     shell.type_text(" Sleeps at the gate.");
     shell.press("ctrl-s");

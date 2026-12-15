@@ -351,6 +351,22 @@ impl Sessions {
         self.selected
     }
 
+    fn copy_action(&self, expected: Uuid, path: &Path) -> BannerAct {
+        BannerAct::Separate(crate::sessions::SessionCopy {
+            campaign: self.campaign.as_ref().map(|c| c.id),
+            folder: self.page().root,
+            path: path.to_owned(),
+            expected,
+        })
+    }
+
+    /// Only a second file in the current deletion question offers Separate copy.
+    pub fn gv_delete_copy(&self, at: usize) -> Option<BannerAct> {
+        let ask = &self.delete_ask()?.target;
+        let (path, _) = ask.files.get(at)?;
+        (at > 0).then(|| self.copy_action(ask.id, path))
+    }
+
     /// Prefer the page’s shared index. An action can also run before the first frame.
     pub fn gv_selected_note(&self) -> Option<&Note> {
         let id = self.selected?;
@@ -761,6 +777,11 @@ pub struct RecordRequest {
     input: Option<String>,
 }
 
+/// Ordinary microphone details. The header reserves the widest before recording.
+pub const MIC_WAITING: &str = "Waiting for sound";
+pub const MIC_HEARING: &str = "Hearing sound";
+pub const MIC_QUIET: &str = "Quiet";
+
 /// The record line under the title.
 pub enum RecordLine {
     None,
@@ -769,6 +790,8 @@ pub enum RecordLine {
         status: super::RecordingStatus,
         /// The state and its time, in the state's colours.
         words: String,
+        /// Name the recording when the open note belongs to another session.
+        owner: Option<String>,
         /// What it hears, muted.
         detail: String,
         /// Silent for a minute: offer the input check.
@@ -889,11 +912,11 @@ impl Sessions {
                 (_, None) => RecordLine::None,
                 (health, Some(status)) => {
                     let word = match health {
-                        Health::Starting => "Waiting for sound",
+                        Health::Starting => MIC_WAITING,
                         Health::Stalled | Health::Stopped(_) => "Check the microphone",
                         Health::Silent => "Silent for over a minute",
-                        _ if live.recorder.heard_just_now() => "Hearing sound",
-                        _ => "Quiet",
+                        _ if live.recorder.heard_just_now() => MIC_HEARING,
+                        _ => MIC_QUIET,
                     };
                     let silent = *health == Health::Silent;
                     RecordLine::Live {
@@ -903,9 +926,8 @@ impl Sessions {
                         } else {
                             format!("{} {time}", status.word)
                         },
-                        detail: if Some(live.session) != self.selected {
-                            format!("{} · {word}", live.label)
-                        } else if silent {
+                        owner: (Some(live.session) != self.selected).then(|| live.label.clone()),
+                        detail: if silent {
                             format!("{word} · {time} recorded")
                         } else {
                             word.to_owned()
@@ -1137,10 +1159,7 @@ pub enum BannerAct {
     /// The notice that arrived by itself: its close icon.
     NoticeDismiss,
     /// `Make <file> a separate session`.
-    Separate {
-        copy: PathBuf,
-        expected: Uuid,
-    },
+    Separate(crate::sessions::SessionCopy),
     /// The exact Markdown shown on the draft side of the comparison.
     CopyDraft(BodyRevision),
     /// The note's warning's choices; `true` for the template's.
@@ -1250,7 +1269,7 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
                 choices,
             ))
         }
-        DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded { .. })) => {
+        DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded(_))) => {
             Some((
                 Tone::Warning,
                 words(super::DISCARDED_GONE),
@@ -1288,9 +1307,13 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
                 choices,
             ))
         }
-        DraftState::Failed(error) => Some((
-            Tone::Error,
-            words(error),
+        DraftState::Failed(_) | DraftState::Unconfirmed { .. } => Some((
+            if matches!(draft.state, DraftState::Unconfirmed { .. }) {
+                Tone::Warning
+            } else {
+                Tone::Error
+            },
+            words(&draft.problem().unwrap_or_default()),
             vec![choice(
                 "Try to save again",
                 Kind::Choice,
@@ -1299,7 +1322,11 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
         )),
         _ => None,
     };
-    if let Some((tone, words, choices)) = message {
+    if let Some((tone, mut words, choices)) = message {
+        if let Some(previous) = draft.choice_warning() {
+            words.push('\n');
+            words.push_str(&previous);
+        }
         messages.push(BannerMessage {
             tone,
             words,
@@ -1537,10 +1564,7 @@ impl Sessions {
                     choices: vec![choice(
                         &format!("Make {filename} a separate session"),
                         Kind::Choice,
-                        BannerAct::Separate {
-                            copy: copy.clone(),
-                            expected: note.id,
-                        },
+                        self.copy_action(note.id, copy),
                     )],
                 });
             }
@@ -1620,9 +1644,13 @@ impl Sessions {
                 }
             }
             BannerAct::NoticeDismiss => self.end_notice(),
-            BannerAct::Separate { copy, expected } => {
+            BannerAct::Separate(copy) => {
                 let root = self.page().root;
-                match crate::sessions::new_identity(&root, &copy, expected) {
+                match crate::sessions::new_identity(
+                    &root,
+                    self.campaign.as_ref().map(|c| c.id),
+                    &copy,
+                ) {
                     Ok((note, undo)) => {
                         self.separate
                             .record(super::kept::Separate::new(root, note, undo));
@@ -1787,11 +1815,13 @@ impl Sessions {
     }
 
     /// A body revision names exactly one draft, whether it is a session or a template.
-    pub fn gv_can_undo_link(&self, base: BodyRevision) -> bool {
+    pub fn gv_check_link(&self, base: BodyRevision) -> Result<(), crate::world::UnmakeError> {
         self.draft
             .iter()
             .chain(&self.template_draft)
-            .any(|draft| draft.can_undo_link(base))
+            .find(|draft| draft.body.revision() == base)
+            .ok_or_else(crate::world::UnmakeError::host_changed)?
+            .check_link(base)
     }
 
     /// The note's words, for tests, from where `view` starts in them: both page editors and a tile
@@ -4488,7 +4518,9 @@ mod tests {
                 "The note of Session 1: Ash on the Road is gone from the folder.",
             ),
             (
-                DraftState::Failed("Not saved. The disk is full.".to_owned()),
+                DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
+                    "Not saved. The disk is full.".to_owned(),
+                )),
                 false,
                 "The note of Session 1: Ash on the Road was not saved. The disk is full.",
             ),
@@ -4503,7 +4535,9 @@ mod tests {
         assert!(named && unnamed, "a template's warning keeps its words");
         assert!(
             shows(
-                DraftState::Failed("Not saved. The disk is full.".to_owned()),
+                DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
+                    "Not saved. The disk is full.".to_owned()
+                )),
                 false,
                 None,
                 "Template “Session 1 - Ash” was not saved. The disk is full."

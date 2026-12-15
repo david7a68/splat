@@ -8,7 +8,7 @@
 //! ([`listener`]): no key while a dialog or a menu is open. A key the run takes goes no further, so a
 //! letter never lands in Amount.
 use crate::encounter_run::dock::Press;
-use crate::encounter_run::{Panel, Phase, Run};
+use crate::encounter_run::{FocusTarget, Panel, Phase, Run};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Chord, Held};
 use gpui::{Context, KeyDownEvent, Window};
@@ -55,16 +55,13 @@ pub(crate) fn sections() -> Vec<kit::key_table::Section> {
 }
 
 /// Where the keyboard is, for the run's keys.
-#[derive(Clone, Copy)]
-struct Place {
-    /// A text field other than Amount has it: its keys are its own.
-    typing: bool,
-    /// Amount has it.
-    in_amount: bool,
-    /// The page area has it: nothing is focused.
-    at_page: bool,
-    /// Outside the run's page area (beside it, in Lookup): only explicit Ctrl shortcuts.
-    beside: bool,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// A text field or a control beside the page takes all but explicit shortcuts.
+    FieldOrSide,
+    Amount,
+    Roster,
+    Control,
 }
 
 /// The one gate of every run key listener: while a dialog or a kit layer (a row menu, a
@@ -117,18 +114,23 @@ fn take_key(
     if beside && stack.iter().any(|context| context.contains("RunPage")) {
         return;
     }
-    let in_amount = stack.iter().any(|context| context.contains("RunAmount"));
-    let place = Place {
-        typing: kit::field::typing(window) && !in_amount,
-        in_amount,
-        at_page: root.focus.is_focused(window)
-            || root
-                .pages
-                .run
-                .roster_focus
-                .as_ref()
-                .is_some_and(|handle| handle.is_focused(window)),
-        beside,
+    let place = if beside {
+        Place::FieldOrSide
+    } else if stack.iter().any(|context| context.contains("RunAmount")) {
+        Place::Amount
+    } else if kit::field::typing(window) {
+        Place::FieldOrSide
+    } else if root.focus.is_focused(window)
+        || root
+            .pages
+            .run
+            .roster_focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))
+    {
+        Place::Roster
+    } else {
+        Place::Control
     };
     let Some(run) = root.app.encounters.run_mut() else {
         return;
@@ -195,16 +197,13 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         }
         _ => {}
     }
-    // Another field's keys are its own. Beside Notes, words typed with nothing focused and
-    // letters in Amount are the note's.
-    let note_takes = run.page.notes_open() && (place.at_page || place.in_amount);
-    // A focused control outside the fight must never forward ordinary typing,
-    // navigation or its own Undo command to the roster.
-    if place.typing || place.beside {
+    if place == Place::FieldOrSide {
         return Took::No;
     }
+    // Beside Notes, words typed at the page and letters in Amount are the note's.
+    let free = matches!(place, Place::Roster | Place::Amount);
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
-    if letter && note_takes {
+    if letter && free && run.page.notes_open() {
         return Took::No;
     }
     // Escape backs out of a footer's second step, in every phase.
@@ -243,17 +242,16 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         }
     }
     // Enter and Space press a focused control; they are the run's in Amount or at the page.
-    let free = place.in_amount || place.at_page;
     match action {
         RunKey::Escape => {
             // Only the initiative field's own Escape can cancel its draft.
-            if place.in_amount && !run.amount().is_empty() {
+            if place == Place::Amount && !run.amount().is_empty() {
                 run.edit_amount(String::new());
             } else if run.armed().is_some() {
                 run.disarm();
             } else if run.page.panel() != Panel::Reference {
                 run.page.show(Panel::Reference);
-                run.page.focus_on_amount(true);
+                run.page.focus = Some(FocusTarget::Amount);
             } else if let Some(current) = run.current()
                 && (run.page.selected() != current
                     || !run.page.also().is_empty()
@@ -286,8 +284,8 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             let row = run.key_row();
             return Took::Menu(run.state().participants[row].key.clone());
         }
-        RunKey::FocusAmount => run.page.focus_on_amount(true),
-        RunKey::TypeAmount if !place.in_amount => {
+        RunKey::FocusAmount => run.page.focus = Some(FocusTarget::Amount),
+        RunKey::TypeAmount if place != Place::Amount => {
             // Outside the field a sign starts a fresh instruction. Appending
             // +5 to an old 3 would turn healing into 8 damage.
             let words = if key.chars().all(|c| c.is_ascii_digit()) {
@@ -296,7 +294,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                 key.to_owned()
             };
             run.edit_amount(words);
-            run.page.focus_on_amount(true);
+            run.page.focus = Some(FocusTarget::Amount);
         }
         RunKey::Conditions => run.open_conditions_tab(),
         RunKey::Effect => run.open_effect_field(),

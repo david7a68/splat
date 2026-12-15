@@ -224,7 +224,7 @@ impl Sessions {
             }
             act(draft)
         } else {
-            let mut draft = Draft::open(&path, session)
+            let mut draft = Draft::open_for(&path, Some(session))
                 .map_err(|error| ActFault::opening(&error))?
                 .in_campaign(self.campaign_root().as_deref());
             let result = act(&mut draft);

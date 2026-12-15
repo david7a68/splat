@@ -17,7 +17,7 @@
 //! separation. See `KeptMark::ENDS` and `forget_changed_undos`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use super::{DependencyUndo, FileId, IdentityUndo, LetGo, OwnerKey, Scope, SelectionUndo};
-use crate::content_workspace::{ContentEdits, ManifestWrite};
+use crate::content_workspace::{ContentEdits, ManifestWrite, RepairKey};
 use crate::design::{
     self,
     outcome::{KeptLine, KeptOutcome, PaneFrame, Sentence},
@@ -45,26 +45,6 @@ pub(super) enum KeptKind {
     Made,
     /// A campaign entry that Delete entry took away, with its Undo (`DeletedEntry`).
     Deleted,
-}
-
-/// A folder may be registered again under a different campaign or package ID.
-#[derive(Clone, PartialEq, Eq, Debug, Hash)]
-pub(super) struct RepairKey {
-    pub owner: OwnerKey,
-    pub root: PathBuf,
-}
-
-impl RepairKey {
-    pub fn current(&self, campaigns: &super::Campaigns) -> bool {
-        match self.owner {
-            OwnerKey::Campaign(id) => campaigns.original_campaign(id, &self.root).is_ok(),
-            OwnerKey::Package(id) => campaigns
-                .modules()
-                .iter()
-                .any(|m| m.id == id && m.path == self.root),
-            OwnerKey::Builtin => false,
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
@@ -315,7 +295,7 @@ impl LibraryKept {
             }
             self.separations.end_unreachable(|result| {
                 let undo = &result.data;
-                !super::note_path_changed(&undo.root, &undo.previous.path)
+                !super::note_path_changed(&undo.key.root, &undo.previous.path)
             });
         }
         self.marks.sweep_slot(

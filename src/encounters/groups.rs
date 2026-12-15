@@ -4513,6 +4513,7 @@ mod tests {
         // draft. A later discard must never leave a saved link to a removed file.
         let group = &draft.groups[0];
         let (owner, id) = (group.results_key(), group.id);
+        let group_path = dir.path().join(group.path());
         let mut page = Encounters {
             active: Some(campaign.clone()),
             draft: Some(draft),
@@ -4525,12 +4526,20 @@ mod tests {
                 Some(body.revision())
             })
             .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = fs::metadata(&group_path).unwrap().permissions();
+        fs::set_permissions(&group_path, fs::Permissions::from_mode(0o000)).unwrap();
+        let blocked = page.check_note_link(id, base, link);
+        fs::set_permissions(&group_path, permissions).unwrap();
+        assert!(
+            matches!(blocked, Err(crate::world::UnmakeError::Retry(_))),
+            "an unreadable group keeps Undo"
+        );
         page.check_note_link(id, base, link).unwrap();
         page.draft.as_mut().unwrap().save(&campaign, &[]).unwrap();
         assert!(
-            page.check_note_link(id, base, link)
-                .unwrap_err()
-                .contains("saved"),
+            matches!(page.check_note_link(id, base, link),
+                Err(crate::world::UnmakeError::Ended(reason)) if reason.contains("saved")),
             "Undo keeps a file linked in a saved group"
         );
         assert_eq!(fs::read_to_string(&note).unwrap(), by_hand);

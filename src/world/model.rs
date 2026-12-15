@@ -64,7 +64,7 @@ pub struct BodyFacts {
     pub rename_refused: Option<String>,
     /// Two files claim this note: each file with its repair's words and help, first the one to
     /// keep.
-    pub duplicates: Vec<(String, String, Option<String>)>,
+    pub duplicates: Vec<(DuplicateCopy, String, Option<String>)>,
     /// The index's warnings on this note.
     pub warnings: Vec<String>,
     /// The note is a World entry with editable values (Stat block, Place, Part of, Status).
@@ -487,24 +487,25 @@ impl Reader {
                 .filter(|_| !self.editing(id, campaign));
             Some((stem, file))
         });
-        let duplicates = match (campaign, index.duplicate_world.get(&item.entry.path)) {
-            (Some(campaign), Some(paths)) => {
-                let mut paths = paths.clone();
+        let duplicates = match (campaign, index.duplicate_copies(item)) {
+            (Some(_), Some(copies)) => {
+                let mut copies = copies.to_vec();
                 let first = crate::content_workspace::duplicate_repair_path(
-                    paths.iter().map(|path| campaign.path.join(path)),
+                    copies.iter().map(|copy| copy.root().join(copy.path())),
                 );
-                paths.sort_by_key(|path| Some(campaign.path.join(path)) != first);
-                paths
-                    .iter()
+                copies.sort_by_key(|copy| Some(copy.root().join(copy.path())) != first);
+                let paths: Vec<_> = copies.iter().map(|copy| copy.path().to_owned()).collect();
+                copies
+                    .into_iter()
                     .enumerate()
-                    .map(|(at, path)| {
-                        let filename = Path::new(path)
+                    .map(|(at, copy)| {
+                        let filename = Path::new(copy.path())
                             .file_name()
                             .unwrap_or_default()
                             .to_string_lossy()
                             .into_owned();
                         (
-                            path.clone(),
+                            copy,
                             separate_choice(IdentityNoun::Note, &filename).label(),
                             links_consequence(&paths, at).map(|help| help.as_str().to_owned()),
                         )
@@ -605,22 +606,20 @@ impl Reader {
         // Links by the old name are not changed: the result says so when other notes name it.
         let named = !index.mentions_of(item.entry.id).is_empty();
         let result = (|| {
-            let written = self.held.texts.write(
-                campaign,
-                &item.entry.path,
-                Some(item.entry.id),
-                |before| {
-                    let after = crate::content_workspace::patch_fields(
-                        before,
-                        &[("splat_name", Some(stem.to_owned().into()))],
-                    )?;
-                    Ok(crate::content_workspace::rename_first_heading(
-                        after,
-                        &item.entry.name,
-                        stem,
-                    ))
-                },
-            )?;
+            let written =
+                self.held
+                    .texts
+                    .write(campaign, &item.entry.path, item.entry.id, |before| {
+                        let after = crate::content_workspace::patch_fields(
+                            before,
+                            &[("splat_name", Some(stem.to_owned().into()))],
+                        )?;
+                        Ok(crate::content_workspace::rename_first_heading(
+                            after,
+                            &item.entry.name,
+                            stem,
+                        ))
+                    })?;
             written.change(
                 campaign.id,
                 &item.entry.path,
@@ -730,20 +729,14 @@ impl Reader {
         !self.hold_rename && self.held.renames.busy_for(self.held.number)
     }
 
-    /// A duplicate's repair: the file at `path` gets a new identity of its own.
-    pub fn separate(&mut self, campaign: &Campaign, path: &str) -> Option<Nav> {
-        let go = self.separated(campaign, path)?;
-        self.settle(go)
-    }
-
-    /// `separate`.
-    pub(super) fn separated(&mut self, campaign: &Campaign, path: &str) -> Option<Go> {
-        match new_identity(&self.held.texts, campaign, path) {
+    /// Give only the copy named by this choice a new identity.
+    pub fn separate(&mut self, campaign: &Campaign, copy: &DuplicateCopy) -> Option<Nav> {
+        match new_identity(&self.held.texts, campaign, copy) {
             Ok((undo, id)) => {
                 self.held
                     .results
                     .record(ReaderResult::Identity(campaign.id, undo));
-                Some(Go::Reload(id))
+                self.settle(Go::Reload(id))
             }
             Err(error) => {
                 self.error = Some(error);

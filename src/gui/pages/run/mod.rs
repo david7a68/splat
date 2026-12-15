@@ -218,17 +218,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
                 run.cancel_question();
             }
         }
-        // A key asked for the keyboard on Begin combat or on the Conditions tab.
-        let (begin, conditions) = run.page.take_tab_focus();
-        let pages = &root.pages.run;
-        if let Some(handle) = begin.then_some(pages.begin_focus.as_ref()).flatten() {
-            window.focus(handle, cx);
-        } else if let Some(handle) = conditions
-            .then_some(pages.conditions_focus.as_ref())
-            .flatten()
-        {
-            window.focus(handle, cx);
-        }
     }
 }
 
@@ -301,12 +290,8 @@ pub(crate) fn render(
             cx,
         ))
     });
-    // Each focus request is for the frame that drew its field.
     if let Some(run) = root.app.encounters.run_mut() {
         run.page.fields_drawn();
-        for field in run.effect_fields.values_mut() {
-            field.focus = false;
-        }
     }
     div()
         .id("run-page")

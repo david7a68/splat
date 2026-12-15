@@ -389,18 +389,20 @@ impl Trackers {
 
     /// The tile and the Trackers view share the same choices, keyed by what each change does.
     pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        const KEY: &str = "tracker-choices";
         if self.campaign.as_ref().map(|campaign| campaign.id) != drafts.campaign() {
             return;
         }
-        if let Some(saved) = drafts.restore::<HashSet<Tick>>(KEY) {
+        let (draft, draft_work) = drafts.claim::<HashSet<Tick>>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::TRACKER_CHOICES,
+        );
+        if let Some(saved) = draft_work {
             self.view.unticked.extend(saved);
             self.view.end_resolved(&self.ledger);
         }
-        drafts.keep(
-            KEY,
-            (!self.view.unticked.is_empty()).then_some(&self.view.unticked),
-        );
+        draft.changes(drafts, !self.view.unticked.is_empty(), || {
+            &self.view.unticked
+        });
     }
 
     /// Whether a proposed change of a Due row is ticked (the default) or the DM unticked it.

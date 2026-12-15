@@ -45,6 +45,35 @@ mod folds;
 mod spelling;
 pub(super) use spelling::{context_layer, spell_result};
 
+/// A delayed action belongs to one source selection in one presentation.
+/// Switching to Source or opening a cell can change what a paste means even
+/// when neither the Markdown nor the selection bytes changed.
+#[derive(Clone, Copy, PartialEq)]
+struct InputTarget {
+    selection: Stamped<Option<Selection>>,
+    cell: Option<TableCell>,
+    source: bool,
+}
+
+impl InputTarget {
+    fn capture(model: &NoteModel) -> Option<Self> {
+        model.selection()?;
+        Some(Self::of(model))
+    }
+
+    fn of(model: &NoteModel) -> Self {
+        Self {
+            selection: model.stamp(model.selection()),
+            cell: model.active_cell(),
+            source: model.is_source(),
+        }
+    }
+
+    fn current(self, model: &NoteModel) -> bool {
+        Self::of(model) == self
+    }
+}
+
 /// The mouse on the note: the one state of every press and drag (`NoteState::pointer` is its
 /// one function of moves, and it names every pair of state and step). The editor owns every
 /// drag: a left press in the open block is the editor's, and it prevents the default, so the text
@@ -1225,12 +1254,19 @@ impl NoteState {
                     follow_from = Some(applied.from);
                 }
                 base = applied.revision;
+            } else {
+                made = false;
             }
             now = Some(answer.now);
         }
         self.cache = Some(follow_from.unwrap_or(base));
         if let Some(now) = now {
-            self.follow(&now, window, cx);
+            if self.cache == Some(now.revision) {
+                // Own writes have already advanced the cache, so follow would skip them.
+                self.links_state.follow(&now);
+            } else {
+                self.follow(&now, window, cx);
+            }
         }
         self.links_typed(typed.as_deref(), cx);
         made
@@ -1281,6 +1317,7 @@ impl NoteState {
             None => model.follow(&now.words, Follow::Whole),
         });
         self.cache = Some(to);
+        self.links_state.follow(now);
         // The frame on screen is of the words before (`painted`): drawn again, a press on it
         // reads these (a load of the same words changes the revision and nothing on screen).
         cx.notify();
@@ -3993,19 +4030,36 @@ impl NoteHandle {
         gpui::ElementInputHandler::new(bounds, input)
     }
 
-    /// The same paste as Ctrl+V in the editor, after the page has finished updating.
+    /// Wait for the page to finish updating before the draft takes a paste.
+    /// Never give a later selection either the rich paste or its plain text.
     pub(crate) fn paste_from_page(
         &self,
-        item: &mut Option<gpui::ClipboardItem>,
+        mut item: Option<gpui::ClipboardItem>,
         window: &mut Window,
         cx: &mut App,
-    ) -> bool {
-        self.focus(window, cx);
-        self.0.update(cx, |state, cx| {
-            let took = state.paste(item, false, window, cx);
-            state.flush(window, cx);
-            took
-        })
+    ) {
+        let target = InputTarget::of(self.0.read(cx).note.read());
+        let note = self.clone();
+        window.defer(cx, move |window, cx| {
+            use gpui::InputHandler as _;
+            let current = note.0.update(cx, |state, cx| {
+                state.dm(window, cx, |model, _, _| target.current(model))
+            });
+            if !current {
+                return;
+            }
+            note.focus(window, cx);
+            let took = note.0.update(cx, |state, cx| {
+                let took = state.paste(&mut item, false, window, cx);
+                state.flush(window, cx);
+                took
+            });
+            if !took && let Some(words) = item.and_then(|item| item.text()) {
+                let words = splat_content_ui::note_editor::normalise_line_endings(&words);
+                note.input_handler(cx)
+                    .replace_text_in_range(None, &words, window, cx);
+            }
+        });
     }
 
     /// Start or go on with an input method's composition at the caret (tests).

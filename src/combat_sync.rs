@@ -653,7 +653,7 @@ impl Transport for Live {
             .authorize(
                 self.client
                     .request(mutation.method.clone(), format!("{BASE}{}", mutation.route)),
-            )
+            )?
             .json(&mutation.body)
             .send()
             .map_err(|_| {
@@ -818,6 +818,8 @@ pub struct SentOnce {
 
 /// One sheet action on its way to one character outside a sync. Its answer comes once.
 pub struct Sending {
+    epoch: u64,
+    campaign: String,
     receiver: mpsc::Receiver<SentOnce>,
     /// Test builds never reach D&D Beyond: a test gives the answer itself
     /// ([`Sending::simulate_answer`]).
@@ -828,8 +830,14 @@ pub struct Sending {
 impl Sending {
     /// The answer, once it came. A thread that ended without one is an answer too: D&D Beyond
     /// may have taken the action, so the words say to check the sheet.
-    pub fn answer(&self) -> Option<SentOnce> {
-        match self.receiver.try_recv() {
+    pub fn answer(&self, connection: Option<(u64, &str)>) -> Option<SentOnce> {
+        let reply = if connection == Some((self.epoch, &self.campaign)) {
+            self.receiver.try_recv()
+        } else {
+            // The rest may already have gone. Retire its reply as unconfirmed.
+            Err(mpsc::TryRecvError::Disconnected)
+        };
+        match reply {
             Ok(sent) => Some(sent),
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => Some(SentOnce {
@@ -861,14 +869,15 @@ pub fn send_once(
     waker: crate::state_context::Waker,
 ) -> Sending {
     let (tx, receiver) = mpsc::channel();
+    let sending = Sending {
+        epoch: session.epoch(),
+        campaign: campaign.clone(),
+        receiver,
+        #[cfg(any(test, feature = "test-support"))]
+        simulated: tx,
+    };
     #[cfg(any(test, feature = "test-support"))]
-    {
-        let _ = (session, campaign, id, action, waker);
-        Sending {
-            receiver,
-            simulated: tx,
-        }
-    }
+    let _ = (id, action, waker);
     #[cfg(not(any(test, feature = "test-support")))]
     {
         std::thread::spawn(move || {
@@ -898,8 +907,8 @@ pub fn send_once(
             let _ = tx.send(sent);
             waker.request_repaint();
         });
-        Sending { receiver }
     }
+    sending
 }
 
 /// [`send_once`]'s work on its thread, over any transport.
@@ -1195,6 +1204,7 @@ impl SheetEdits {
 
 #[derive(Default)]
 pub struct CombatSync {
+    draft_editor: splat_content::recovery::Editor,
     pub enabled: bool,
     scope: Option<(u64, String, String)>,
     remote: Option<Remote>,
@@ -1571,6 +1581,9 @@ impl CombatSync {
     pub fn keep_without_connection(&mut self) {}
     /// Turn sync on. It reads the sheet before it writes anything.
     pub fn start(&mut self) {
+        // Recovery can restart a sheet during a read. Retire its worker,
+        // receiver and any submitted action before a new read can start.
+        self.stop();
         self.enabled = true;
         self.keep_unsent();
         if let Some(remote) = self.remote.take() {
@@ -1620,7 +1633,6 @@ impl CombatSync {
         &mut self,
         ctx: &StateContext,
         session: Option<Session>,
-        epoch: u64,
         campaign: &str,
         id: &str,
     ) -> bool {
@@ -1634,7 +1646,11 @@ impl CombatSync {
         if self.session_lost {
             return false;
         }
-        let scope = (epoch, campaign.to_owned(), id.to_owned());
+        let scope = (
+            session.as_ref().map_or(0, Session::epoch),
+            campaign.to_owned(),
+            id.to_owned(),
+        );
         if self.scope.as_ref() != Some(&scope) {
             self.enter_scope(scope);
         }
@@ -2329,10 +2345,9 @@ mod tests {
         for (first, last) in [(a, b), (b, a)] {
             let ctx = StateContext::new();
             let mut party = Party::default();
-            let tick = |party: &mut Party| {
-                let session = Session::for_test(INTERVAL, INTERVAL);
-                party.sync(&ctx, 1, Some(&campaign), Some(session), true)
-            };
+            let login =
+                crate::auth::Login::new(1, crate::auth::Credentials::for_test(INTERVAL, INTERVAL));
+            let tick = |party: &mut Party| party.sync(&ctx, Some(&campaign), Some(&login), true);
             tick(&mut party);
             party.reader.wait_for_load();
             tick(&mut party);
@@ -2409,6 +2424,17 @@ mod tests {
                 assert!(review.sent.iter().any(|line| line.contains(id)));
             }
             party.answer_stop(false);
+            let mut corrected = party.sheet(a).unwrap().clone();
+            corrected.definition.splat_name = "Ember".into();
+            party.take_read(corrected);
+            party.request_combat_sync(false);
+            let review = party.stopping.as_ref().unwrap();
+            assert!(
+                review.changes.iter().any(|name| name == "Ember")
+                    && review.changes.iter().any(|name| name == "Ash"),
+                "stopping sync uses the new sheet name without waiting for the roster"
+            );
+            party.answer_stop(false);
             for id in [first, last] {
                 let wire = release(id);
                 assert_eq!(wire.writes.len(), 1);
@@ -2474,11 +2500,13 @@ mod tests {
             if first == b {
                 // Older copies could stop just one sheet. Either stop becomes
                 // a stop for both, including the one chosen at startup.
-                let key = "party/sheet-edits";
-                let mut old = drafts.restore::<Vec<Value>>(key).unwrap();
+                let editor = splat_content::recovery::Editor::default();
+                let (claim, old) = drafts
+                    .claim::<Vec<Value>>(&editor, splat_content::recovery::Kind::PARTY_SHEET_EDITS);
+                let mut old = old.unwrap();
                 assert_eq!(old.len(), 2);
                 old[1]["stopped"] = true.into();
-                drafts.keep(key, Some(old));
+                claim.update(&mut drafts, old);
                 drafts.restart();
             }
             party.recover(&mut drafts);
@@ -2850,6 +2878,54 @@ mod tests {
         assert!(fake.writes.is_empty());
     }
     #[test]
+    fn a_restarted_sheet_owns_only_its_new_reply() {
+        for late in [false, true] {
+            let ctx = StateContext::new();
+            let mut sync = CombatSync::default();
+            sync.keep_all_unsent();
+            sync.start();
+            let session = Session::for_test(INTERVAL, INTERVAL);
+            let tick = |sync: &mut CombatSync| sync.tick(&ctx, Some(session.clone()), "7", "123");
+            let send = |sync: &mut CombatSync, wire| {
+                ctx.set(NETWORK.with(("7", "123")), wire);
+                sync.next = None;
+                tick(sync);
+                ctx.take(REPLY.with("123")).expect("a new request")
+            };
+            let (wire, tx, first) = send(&mut sync, Fake::new(remote()));
+            tx.send(first).unwrap();
+            tick(&mut sync);
+            let hp = |damage| json!({"removedHitPoints":damage,"temporaryHitPoints":3});
+            sync.set_group("hp", hp(8));
+            let (wire, old, reply) = send(&mut sync, wire);
+            sync.set_group("hp", hp(5));
+            sync.start();
+            let (wire, new, fresh) = send(&mut sync, wire);
+            let delayed = || {
+                let _ = old.send(reply);
+            };
+            if late {
+                new.send(fresh).unwrap();
+                tick(&mut sync);
+                delayed();
+            } else {
+                delayed();
+                tick(&mut sync);
+                new.send(fresh).unwrap();
+            }
+            tick(&mut sync);
+            assert_eq!(
+                (
+                    &sync.values()["hp"],
+                    sync.conflict_keys(),
+                    wire.writes.len()
+                ),
+                (&hp(5), vec!["hp".to_owned()], 1),
+                "only the first edit went, the correction awaits review (late={late})"
+            );
+        }
+    }
+    #[test]
     fn response_keeps_newer_edits_and_does_not_conflict_with_own_write() {
         let old = remote();
         let mut sync = CombatSync::default();
@@ -3144,6 +3220,26 @@ mod tests {
             hit_dice: BTreeMap::from([(50, 2), (51, 1)]),
             reset_max_hp_bonus: false,
         };
+        // A confirmed action from an earlier account or link is no
+        // confirmation for a different party, even for the same character.
+        let session = Session::for_test(INTERVAL, INTERVAL);
+        for connection in [(2, "7"), (session.epoch(), "8")] {
+            let sending = send_once(
+                session.clone(),
+                "7".into(),
+                "123".into(),
+                short.clone(),
+                StateContext::new().waker(),
+            );
+            sending.simulate_answer(SentOnce {
+                taken: Ok(()),
+                record: None,
+            });
+            assert!(
+                sending.answer(Some(connection)).unwrap().taken.is_err(),
+                "a rest cannot follow the sign-in or campaign link"
+            );
+        }
         let mut fake = Fake::new(r.clone());
         let (out, taken) = act(&mut fake, &short).unwrap();
         assert_eq!(taken, Some(Ok(())));

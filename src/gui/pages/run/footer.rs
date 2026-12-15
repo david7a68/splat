@@ -2,7 +2,7 @@
 //! the fight's Pause fight, End fight…, Start combat sync and save state; the end
 //! step's outcome field; the close dialog; and the message footer under each body.
 use super::on_run;
-use crate::encounter_run::{Command, PartySync, Run};
+use crate::encounter_run::{Command, FocusTarget, PartySync, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{AnyElement, ClickEvent, Context, ParentElement, Styled, Window, div, prelude::*};
 use splat_party::combat_sync::SyncState;
@@ -105,7 +105,7 @@ fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyEleme
                     run.outcome.clone(),
                 )
                 .name("Outcome")
-                .focus_selected(run.page.focus_outcome())
+                .focus_selected(run.page.focus == Some(FocusTarget::Outcome))
                 .on_change(kit::on_edit(cx, |root, words: &str| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         words.clone_into(&mut run.outcome);

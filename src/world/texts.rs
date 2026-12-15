@@ -12,7 +12,7 @@
 //!   the plain path (read, patch, write while the file holds what was read), and the draft then
 //!   takes the file's new words.
 //! - **Line endings.** The words hold `\n` endings (`NoteBody`), and a file whose text Splat
-//!   saves has `\n` endings throughout (`FileDraft::write`). The byte guard compares the raw
+//!   saves has `\n` endings throughout (`FileDraft::save`). The byte guard compares the raw
 //!   bytes, and a note the DM only reads, or changes only by a value, keeps its bytes.
 //! - **Saved work stays saved.** Typed words are saved `SAVE_AFTER` after the DM stops
 //!   (`Texts::poll`), at Ctrl+S and on the way to anything that can lose them. The file is
@@ -23,7 +23,7 @@
 use super::Change;
 use crate::file_act::WriteUndo;
 use crate::lookup::Item;
-use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo};
+use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo, Save};
 use crate::persistence::Campaign;
 use std::cell::RefCell;
 use std::path::Path;
@@ -125,6 +125,7 @@ pub struct TextView {
     /// The words (`snapshot.words`).
     pub words: Arc<str>,
     pub state: TextState,
+    pub choice_warning: Option<String>,
 }
 
 /// One note's text draft.
@@ -200,6 +201,7 @@ impl Text {
             words: snapshot.words.clone(),
             snapshot,
             state: self.state(),
+            choice_warning: self.draft.choice_warning(),
         }
     }
 
@@ -216,8 +218,10 @@ impl Text {
                 disk: words.clone(),
             },
             DraftState::Missing { .. } => TextState::Missing,
-            DraftState::Failed(words) => TextState::Failed(words.clone()),
-            _ => TextState::Writing,
+            _ => self
+                .draft
+                .problem()
+                .map_or(TextState::Writing, TextState::Failed),
         }
     }
 
@@ -227,7 +231,7 @@ impl Text {
         if self.draft.waits_for_file() {
             // Only this note's bytes: another note at the path is not this note come back, and
             // bytes whose id cannot be read are not shown to be it.
-            self.draft.meet_file();
+            drop(self.draft.meet_file());
         }
     }
 
@@ -251,8 +255,7 @@ impl Text {
             {
                 self.save_attempts += 1;
             }
-            self.draft.save();
-            if self.draft.state == DraftState::Saved {
+            if self.draft.save().published().is_some() {
                 self.stale = true;
                 return true;
             }
@@ -325,6 +328,7 @@ struct Names {
 
 #[derive(Default)]
 struct Store {
+    draft_editor: splat_content::recovery::Editor,
     texts: Vec<Text>,
     /// A pending rename follows the note's identity in both readers.
     names: std::collections::HashMap<Uuid, Names>,
@@ -358,7 +362,7 @@ impl ExternalEdit {
         let text = store.texts.iter().find(|text| {
             text.campaign == self.campaign && text.id == self.id && text.draft.path == path
         })?;
-        match &text.draft.state {
+        let mut message = match &text.draft.state {
             DraftState::Conflict { .. } => {
                 Some("Splat kept your draft because the file changed outside Splat.".into())
             }
@@ -367,11 +371,17 @@ impl ExternalEdit {
             }
             // Keep the writer’s complete diagnosis, including both file names
             // when a displaced file could not be restored.
-            DraftState::Failed(reason) if text.draft.has_unwritten_changes() => Some(format!(
-                "Splat could not save before opening Obsidian.\n{reason}"
-            )),
+            _ if text.draft.has_unwritten_changes() => text
+                .draft
+                .problem()
+                .map(|reason| format!("Splat could not save before opening Obsidian.\n{reason}")),
             _ => None,
+        }?;
+        if let Some(previous) = text.draft.choice_warning() {
+            message.push('\n');
+            message.push_str(&previous);
         }
+        Some(message)
     }
 }
 
@@ -425,20 +435,25 @@ impl Texts {
     pub fn recover(&self, drafts: &mut splat_content::recovery::Drafts, campaign: &Campaign) {
         use std::collections::BTreeMap;
         let mut store = self.store.borrow_mut();
-        const NAMES: &str = "world-renames";
+        let (renames, saved_names) = drafts.claim::<std::collections::HashMap<Uuid, String>>(
+            &store.draft_editor,
+            splat_content::recovery::Kind::WORLD_RENAMES,
+        );
         let names = store.names.entry(campaign.id).or_default();
-        if !names.changed && drafts.is_open(NAMES) {
-            drafts.unchanged(NAMES);
+        if !names.changed && renames.is_open(drafts) {
+            renames.unchanged(drafts);
         } else {
-            if let Some(kept) = drafts.restore::<std::collections::HashMap<Uuid, String>>(NAMES) {
+            if let Some(kept) = saved_names {
                 names.by_note.extend(kept);
             }
-            drafts.keep(NAMES, (!names.by_note.is_empty()).then_some(&names.by_note));
+            renames.changes(drafts, !names.by_note.is_empty(), || &names.by_note);
             names.changed = false;
         }
-        if let Some(mut saved) =
-            drafts.restore::<BTreeMap<Uuid, SavedText>>(splat_content::recovery::key::WORLD_TEXT)
-        {
+        let (texts, texts_work) = drafts.claim::<BTreeMap<Uuid, SavedText>>(
+            &store.draft_editor,
+            splat_content::recovery::Kind::WORLD_TEXT,
+        );
+        if let Some(mut saved) = texts_work {
             store.texts.retain(|text| {
                 if text.campaign != campaign.id {
                     return true;
@@ -481,10 +496,7 @@ impl Texts {
                 )
             })
             .collect();
-        drafts.keep(
-            splat_content::recovery::key::WORLD_TEXT,
-            (!work.is_empty()).then_some(work),
-        );
+        texts.changes(drafts, !work.is_empty(), || work);
     }
 
     #[cfg(test)]
@@ -563,16 +575,18 @@ impl Texts {
     }
 
     /// World, Lookup and screen tiles all check the same draft before removing a linked file.
-    pub fn can_undo_link(
+    pub fn check_link(
         &self,
         campaign: Uuid,
         id: Uuid,
         base: crate::note_editor::history::BodyRevision,
-    ) -> bool {
+    ) -> Result<(), super::UnmakeError> {
         self.store
             .borrow_mut()
             .find(campaign, id)
-            .is_some_and(|text| text.draft.can_undo_link(base))
+            .ok_or_else(super::UnmakeError::host_changed)?
+            .draft
+            .check_link(base)
     }
 
     /// The DM's edit in an editor at `place`, made against the words at `base`: the draft's
@@ -824,27 +838,17 @@ impl Texts {
         let text = store
             .find(campaign.id, id)
             .ok_or("This text is no longer open.")?;
-        // The bytes the conflict view showed: Overwrite replaces only them, and its Undo puts
-        // them back.
-        let before = text
-            .draft
-            .disk()
-            .map(str::to_owned)
-            .ok_or("Look at the file’s words first.")?;
-        if !text.draft.overwrite() {
-            return Err(match &text.draft.state {
-                DraftState::Failed(words) => words.clone(),
-                _ => CHANGED_AGAIN.to_owned(),
-            });
-        }
-        // Even if the folder sync failed, the file was replaced. The draft holds
-        // the warning and the guarded writer gives the result its Undo.
-        let undo = text
-            .draft
-            .last_write()
-            .filter(|wrote| wrote.replaced() == Some(before.as_str()))
-            .and_then(WriteUndo::of)
-            .ok_or(CHANGED_AGAIN)?;
+        let wrote = match text.draft.overwrite() {
+            Save::Skipped => return Err("Look at the file’s words first.".into()),
+            Save::Refused(_) => {
+                return Err(text
+                    .draft
+                    .problem()
+                    .unwrap_or_else(|| CHANGED_AGAIN.to_owned()));
+            }
+            Save::Published(wrote) => wrote,
+        };
+        let undo = WriteUndo::of(&wrote).ok_or(CHANGED_AGAIN)?;
         text.stale = true;
         let path = text.relative.clone();
         let word = super::edit::saved(&text.draft.file.name, &path);
@@ -1098,7 +1102,7 @@ impl Texts {
             text.draft.path = open.draft.path;
             text.drawn_in = open.drawn_in;
         }
-        text.draft.meet_file();
+        drop(text.draft.meet_file());
         store.texts.push(*text);
         Ok(())
     }
@@ -1110,48 +1114,64 @@ impl Texts {
     ///
     /// `note` is the note the act is for: the write is bound to it, whatever path it is at now.
     /// A file at the path that holds another note is not this note, and nothing is written.
-    /// A plain note uses its path ID. Only a repair can take the file as found (`None`).
+    /// A plain note uses its path ID.
     pub fn write(
         &self,
         campaign: &Campaign,
         relative: &str,
-        note: Option<Uuid>,
+        note: Uuid,
         patch: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<Written, String> {
-        let other = || format!("{relative} now holds another note. Nothing was written.");
-        // The note the act is for: the given one, or the one the file holds now (an act that
-        // gives the file a new identity). Its draft is found by that note, never by the path.
-        let note = match note {
-            Some(note) => Some(note),
-            None => super::file_fault::read_note(&campaign.path, relative)
-                .ok()
-                .and_then(|bytes| file_id(relative, &bytes)),
-        };
         self.save_first(campaign, note)?;
         let before = super::file_fault::read_note(&campaign.path, relative)?;
-        if let Some(note) = note
-            && file_id(relative, &before) != Some(note)
-        {
-            return Err(other());
+        if file_id(relative, &before) != Some(note) {
+            return Err(format!(
+                "{relative} now holds another note. Nothing was written."
+            ));
         }
         let after = patch(&before)?;
+        let written = self.commit(campaign, relative, before, after)?;
+        if written.changed()
+            && let Some(text) = self.store.borrow_mut().find(campaign.id, note)
+        {
+            text.draft.follow_disk();
+        }
+        Ok(written)
+    }
+
+    /// An unreadable header has no reliable ID. Only the repair editor's exact
+    /// starting bytes can authorise replacing it. Never take a draft by path.
+    pub(super) fn repair(
+        &self,
+        campaign: &Campaign,
+        relative: &str,
+        baseline: &str,
+        draft: &str,
+    ) -> Result<Written, String> {
+        let before = super::file_fault::read_note(&campaign.path, relative)?;
+        if before != baseline {
+            return Err(crate::library::NOTE_CHANGED.as_str().into());
+        }
+        self.commit(campaign, relative, before, draft.to_owned())
+    }
+
+    fn commit(
+        &self,
+        campaign: &Campaign,
+        relative: &str,
+        before: String,
+        after: String,
+    ) -> Result<Written, String> {
         let mut undo = None;
         if after != before {
             #[allow(
                 clippy::disallowed_methods,
-                reason = "Texts has already checked both readers and the open draft"
+                reason = "Texts has checked the open draft or the exact baseline for repair"
             )]
             let (_, wrote) =
                 crate::file_act::save_entry(&campaign.path, relative, Some(&before), &after)?;
             undo = WriteUndo::of(&wrote);
             self.store.borrow_mut().writes += 1;
-            // The draft, whose words were saved first, takes the file's new words
-            // (`NoteBody::loaded`, which ends the text history as an act does).
-            if let Some(note) = note
-                && let Some(text) = self.store.borrow_mut().find(campaign.id, note)
-            {
-                text.draft.follow_disk();
-            }
         }
         Ok(Written {
             before,
@@ -1180,17 +1200,19 @@ impl Texts {
             }
             // The Undo is an act's write: the note's typing history ends here, and nothing
             // keeps an Undo of the Undo.
-            let _undone = text
+            let (_undone, save) = text
                 .draft
                 .undo_write(undo)
                 .map_err(|refused| refused.words().to_owned())?;
+            if save.published().is_none() {
+                return Err(text
+                    .draft
+                    .problem()
+                    .unwrap_or_else(|| CHOOSE_FIRST.to_owned()));
+            }
             text.stale = true;
-            let result = match &text.draft.state {
-                DraftState::Failed(words) => Err(words.clone()),
-                _ => Ok(()),
-            };
             store.writes += 1;
-            return result;
+            return Ok(());
         }
         drop(store);
         use crate::file_act::Restore;
@@ -1203,7 +1225,7 @@ impl Texts {
     /// edit form's Save): the unsaved words of the note's draft are saved first (`save_first`),
     /// so the file holds them, and the act's own write follows (`write`).
     pub fn whole(&self, campaign: &Campaign, relative: &str, note: Uuid) -> Result<String, String> {
-        self.save_first(campaign, Some(note))?;
+        self.save_first(campaign, note)?;
         super::file_fault::read_note(&campaign.path, relative)
     }
 
@@ -1212,9 +1234,9 @@ impl Texts {
     /// writes over what the save wrote, so Splat makes no conflict with itself, and the act's
     /// Undo puts back bytes that hold the DM's words. A text in conflict, or a save that fails,
     /// stops the act with its reason; a draft whose file went leaves the act to the file's read.
-    fn save_first(&self, campaign: &Campaign, note: Option<Uuid>) -> Result<(), String> {
+    fn save_first(&self, campaign: &Campaign, note: Uuid) -> Result<(), String> {
         let mut store = self.store.borrow_mut();
-        let Some(text) = note.and_then(|note| store.find(campaign.id, note)) else {
+        let Some(text) = store.find(campaign.id, note) else {
             return Ok(());
         };
         // While the note's text is in conflict, nothing else writes the note: the DM chooses
@@ -1228,12 +1250,13 @@ impl Texts {
         if text.save() {
             store.writes += 1;
         }
-        let Some(text) = note.and_then(|note| store.find(campaign.id, note)) else {
+        let Some(text) = store.find(campaign.id, note) else {
             return Ok(());
         };
         match &text.draft.state {
-            DraftState::Saved => Ok(()),
-            DraftState::Failed(words) => Err(words.clone()),
+            DraftState::Failed(_) | DraftState::Unconfirmed { .. } => {
+                Err(text.draft.problem().unwrap_or_default())
+            }
             DraftState::Conflict { .. } => Err(CHOOSE_FIRST.to_owned()),
             // The file went: its read says so.
             _ => Ok(()),
@@ -1441,10 +1464,99 @@ mod tests {
         }
         fs::write(&path, &outside).unwrap();
 
+        // A warned replacement still reaches the index. A refusal after more
+        // typing leaves both the saved copy and its warning alone.
+        let pending = Texts::new();
+        pending.begin_draw();
+        pending.view(&campaign, item, Place::World).unwrap();
+        pending.edited(campaign.id, id, Place::World, "Published.");
+        splat_campaign::file_batch::fail_folder_sync(true);
+        pending.save_pending();
+        splat_campaign::file_batch::fail_folder_sync(false);
+        let event = || (pending.writes(), pending.poll(Instant::now()));
+        let first = event();
+        pending.edited(campaign.id, id, Place::Lookup, "Unwritten.");
+        pending.fail_writes(campaign.id, id, Some(28));
+        let warning = pending.prepare_external_edit(&path).unwrap();
+        let reason = warning.words(&pending, &path).unwrap();
+        let refused = (event(), fs::read_to_string(&path).unwrap());
+        pending.fail_writes(campaign.id, id, None);
+        pending.flush_for_close();
+        let changed = crate::lookup::Changed::note(campaign.id, relative);
+        assert_eq!(
+            (
+                first,
+                refused,
+                reason.contains("did not confirm"),
+                reason.contains("Disk is full"),
+                event(),
+                fs::read_to_string(&path).unwrap(),
+                warning.words(&pending, &path)
+            ),
+            (
+                (1, changed.clone()),
+                (
+                    (1, crate::lookup::Changed::Nothing),
+                    format!("{head}Published.")
+                ),
+                true,
+                true,
+                (2, changed),
+                format!("{head}Unwritten."),
+                None
+            ),
+            "only published words reach the index and only a successful retry clears both warnings"
+        );
+
+        // The first save already contains the title and blanks the DM typed.
+        // A second save must not prepend them again as part of the header.
+        fs::write(&path, "Start").unwrap();
+        let typed = Texts::new();
+        typed.view(&campaign, item, Place::World).unwrap();
+        for words in ["# Ash Cove\n\nWords", "# Ash Cove\n\nWords continued"] {
+            typed.edited(campaign.id, id, Place::World, words);
+            typed.save_pending();
+        }
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "# Ash Cove\n\nWords continued",
+            "a typed title stays in the same editor through the second save"
+        );
+        let next = "# Ash Cove\n\nWords after a restart";
+        typed.edited(campaign.id, id, Place::World, next);
+        let mut checkpoint = splat_content::recovery::Drafts::new(Some(campaign.id));
+        typed.recover(&mut checkpoint, &campaign);
+        checkpoint.restart();
+        let reopened = Texts::new();
+        reopened.recover(&mut checkpoint, &campaign);
+        reopened.save_pending();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            next,
+            "recover the typed title exactly once"
+        );
+
         let file = WorldFile {
             root: dir.path().to_owned(),
             name: "Ash Cove".into(),
         };
+        let saved = serde_json::json!({
+            "source": "# Ash Cove\n\nOld",
+            "displaced": false,
+            "words": "Edited"
+        });
+        let earlier = FileDraft::recover(
+            &path,
+            file.clone(),
+            Some(id),
+            serde_json::from_value(saved).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            earlier.text(),
+            "# Ash Cove\n\nEdited",
+            "a draft without a saved boundary still keeps its original header"
+        );
         for mark in ["", "\u{feff}"] {
             let prose = "---\nLocation: Coast\n---\nPlan\n";
             let joined = file.join(mark, prose);

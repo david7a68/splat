@@ -612,6 +612,7 @@ struct ServiceDraft {
 
 #[derive(Default)]
 pub struct ProcessingSettings {
+    draft_editor: splat_content::recovery::Editor,
     store: Store,
     /// The settings as saved: what recording and processing use (`in_use`). The Settings form
     /// never reads them: its view reads only the draft.
@@ -1011,11 +1012,12 @@ impl ProcessingSettings {
     /// Keep only edits to the settings form. The key fields, held keys, and raw settings
     /// file (which can include fields Splat does not recognise) never enter recovery.
     pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        use splat_content::recovery::key::RECORDING as KEY;
         if !self.started {
             return;
         }
-        if let Some((had_file, edits)) = drafts.restore::<(bool, Edits)>(KEY) {
+        let (draft, draft_work) = drafts
+            .claim::<(bool, Edits)>(&self.draft_editor, splat_content::recovery::Kind::RECORDING);
+        if let Some((had_file, edits)) = draft_work {
             self.apply_edits(edits);
             if had_file
                 && self.store.baseline.is_none()
@@ -1025,7 +1027,7 @@ impl ProcessingSettings {
             }
         }
         let had_file = self.store.baseline.is_some() || self.file == FileState::Gone;
-        drafts.keep(KEY, self.settings_draft().then(|| (had_file, self.edits())));
+        draft.changes(drafts, self.settings_draft(), || (had_file, self.edits()));
     }
 
     fn edits(&self) -> Edits {

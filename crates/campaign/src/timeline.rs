@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 pub const FILE: &str = "Timeline.md";
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Day,

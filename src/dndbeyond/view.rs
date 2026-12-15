@@ -64,7 +64,7 @@ impl DndBeyond {
 
     /// `Refresh from D&D Beyond`.
     pub fn refresh_list(&mut self, session: Session, ctx: &StateContext) {
-        self.fetch(session, ctx);
+        self.fetch(session, ctx, None);
     }
 
     /// Why the link's `Refresh list` waits.
@@ -90,12 +90,11 @@ impl DndBeyond {
         let Some(campaign) = local.active_campaign() else {
             return;
         };
-        self.pending_link = campaign
+        let link = campaign
             .dndbeyond_campaign_id
             .clone()
             .map(|id| (campaign.id, id));
-        self.requested_visible_link = self.pending_link.clone();
-        self.fetch(session, ctx);
+        self.fetch(session, ctx, link);
     }
 
     /// The link's picker is in view this frame: a link the list has not named yet asks for the
@@ -118,10 +117,8 @@ impl DndBeyond {
             && self.pending.is_none()
             && let Some(session) = session
         {
-            self.requested_visible_link = key.clone();
-            self.pending_link = key;
             // Its own read for the linked campaign: the link's result and its Undo stay.
-            self.fetch(session, ctx);
+            self.fetch(session, ctx, key);
         }
     }
 

@@ -414,8 +414,13 @@ pub(super) fn question_row(
     let resolved = tick
         .as_ref()
         .is_some_and(crate::world::page::Tick::reopening);
-    kit::flex_row()
-        .items_start()
+    let row = kit::flex_row();
+    #[cfg(test)]
+    let row = row.id(format!(
+        "world-question-{}-{at}",
+        index.items[line.page].entry.id
+    ));
+    row.items_start()
         .child(
             div()
                 .w(theme::XXL)
@@ -447,26 +452,13 @@ fn problem_controls<K: Clone + 'static>(
     cx: &Context<SplatRoot>,
     choose: impl Fn(&mut crate::world::checks::ProblemPages, K) + Copy + 'static,
 ) -> Option<gpui::Div> {
-    if previous.is_none() && next.is_none() {
-        return None;
-    }
-    Some(kit::button::line(
-        [
-            ("Previous", previous, "This is the first page."),
-            ("Next", next, "This is the last page."),
-        ]
-        .map(|(label, to, reason)| {
-            let name = format!("{label} · {title}");
-            kit::Button::quiet(gpui::ElementId::Name(name.clone().into()), label)
-                .name(name)
-                .blocked(to.is_none().then_some(reason))
-                .on_click(kit::clicked(cx, move |root| {
-                    if let Some(target) = to.clone() {
-                        choose(&mut root.app.world_page.problem_pages, target);
-                    }
-                }))
-        }),
-    ))
+    (previous.is_some() || next.is_some()).then(|| {
+        kit::Pager::new(title, previous, next)
+            .name(title)
+            .on_turn(kit::on_edit(cx, move |root, target: &K| {
+                choose(&mut root.app.world_page.problem_pages, target.clone());
+            }))
+    })
 }
 
 /// The checks views: Open questions (with a box to tick each) and Things to check.
@@ -655,13 +647,10 @@ fn checks(
         }
         let (previous, current, next) = found.page_starts(page.question_page, ROWS);
         if previous.is_some() || next.is_some() {
-            column = column.child(super::page_actions(
-                super::reader::Host::World,
-                None,
-                previous,
-                next,
-                cx,
-                |root, target| root.app.world_page.question_page = target,
+            column = column.child(kit::Pager::new("world-questions", previous, next).on_turn(
+                kit::on_edit(cx, |root, &target| {
+                    root.app.world_page.question_page = target
+                }),
             ));
         }
         column = by_page(column, found, current, true, cx);

@@ -13,7 +13,7 @@
 use super::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, card::Destination};
 use crate::timeline::EventNames;
-use crate::world::WorldType;
+use crate::world::{UnmakeError, WorldType};
 use gpui::{App, Context, WeakEntity};
 use kit::note_editor::{NpcAction, NpcCard};
 use kit::{Made, NewNote, NoteKey, NoteLink};
@@ -45,7 +45,7 @@ enum Card {
 type Cards = Rc<RefCell<BTreeMap<Host, Card>>>;
 
 #[derive(Default)]
-pub(crate) struct NpcDrafts(BTreeMap<Uuid, Cards>);
+pub(crate) struct NpcDrafts(BTreeMap<Uuid, Cards>, splat_content::recovery::Editor);
 
 impl NpcDrafts {
     pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
@@ -53,8 +53,9 @@ impl NpcDrafts {
             return;
         };
         let mut cards = self.0.entry(campaign).or_default().borrow_mut();
-        const KEY: &str = "slash-npcs";
-        if let Some(saved) = drafts.restore::<Vec<(Host, Generated)>>(KEY) {
+        let (draft, draft_work) = drafts
+            .claim::<Vec<(Host, Generated)>>(&self.1, splat_content::recovery::Kind::SLASH_NPCS);
+        if let Some(saved) = draft_work {
             for (host, npc) in saved {
                 cards
                     .entry(host)
@@ -70,7 +71,7 @@ impl NpcDrafts {
                 Card::Discarded(..) => None,
             })
             .collect();
-        drafts.keep(KEY, (!held.is_empty()).then_some(held));
+        draft.changes(drafts, !held.is_empty(), || held);
     }
 }
 
@@ -570,31 +571,30 @@ impl CampaignLinks {
 }
 
 impl kit::LinkSource for CampaignLinks {
-    fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), String> {
-        let entity = self.root.upgrade().ok_or("The campaign closed.")?;
+    fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), UnmakeError> {
+        let entity = self
+            .root
+            .upgrade()
+            .ok_or_else(|| UnmakeError::Ended("The campaign closed.".into()))?;
         let root = entity.read(cx);
-        let current = match &self.owner {
-            Some((Host::Encounter(id), _)) => {
-                return root.app.encounters.check_note_link(*id, base, link);
-            }
+        match &self.owner {
+            Some((Host::Encounter(id), _)) => root.app.encounters.check_note_link(*id, base, link),
             Some((Host::Event(id), _)) => {
-                return crate::gui::pages::timeline::notes::check_host(root, id, base);
+                crate::gui::pages::timeline::notes::check_host(root, id, base)
             }
             Some((Host::Session(_) | Host::Template(_), _)) => {
-                root.app.sessions.gv_can_undo_link(base)
+                root.app.sessions.gv_check_link(base)
             }
-            Some((Host::World(id), _)) => root.app.campaigns.active_id().is_some_and(|campaign| {
-                root.app
-                    .world_notes
-                    .texts()
-                    .can_undo_link(campaign, *id, base)
-            }),
-            None => return Err("Open a campaign first.".to_owned()),
-        };
-        if !current {
-            return Err("Splat could not verify the note that holds this link. The linked file stays. Check the note first.".to_owned());
+            Some((Host::World(id), _)) => {
+                let campaign = root
+                    .app
+                    .campaigns
+                    .active_id()
+                    .ok_or_else(UnmakeError::host_changed)?;
+                root.app.world_notes.texts().check_link(campaign, *id, base)
+            }
+            None => Err(UnmakeError::Ended("Open a campaign first.".into())),
         }
-        Ok(())
     }
 
     fn prepared(&self) -> bool {
@@ -703,24 +703,38 @@ impl kit::LinkSource for CampaignLinks {
             return Err("Open a campaign first.".to_owned());
         };
         let root = self.root.clone();
-        let (checked, checked_in) = (made.clone(), campaign.path.clone());
         Ok(kit::MadeFile {
             name: made.name.clone(),
             kind: kit::MadeKind::Note,
-            check: Rc::new(move |_| crate::world::made_unchanged(&checked_in, &checked)),
             unmake: Rc::new(move |cx| {
                 // World or Lookup can have edits that the file check cannot see yet.
-                let entity = root.upgrade().ok_or("The campaign closed.")?;
-                if entity.read(cx).app.world_note_unsaved(made.id) {
-                    return Err(format!("“{}” has unsaved changes, so it stays.", made.name));
+                let entity = root
+                    .upgrade()
+                    .ok_or_else(|| UnmakeError::Ended("The campaign closed.".into()))?;
+                let app = &entity.read(cx).app;
+                if app
+                    .lookup
+                    .index()
+                    .is_some_and(|index| index.duplicate_world.contains_key(&made.relative))
+                {
+                    return Err(UnmakeError::Retry(format!(
+                        "Another note has the same ID as {}. Resolve the duplicate before you undo this addition.",
+                        made.relative
+                    )));
                 }
-                crate::world::unmake(&campaign, &made, entity.read(cx).app.world_notes.texts())?;
+                if app.world_note_unsaved(made.id) {
+                    return Err(UnmakeError::Retry(format!(
+                        "“{}” has unsaved changes, so it stays.",
+                        made.name
+                    )));
+                }
+                let warning = crate::world::unmake(&campaign, &made, app.world_notes.texts())?;
                 entity.update(cx, |root, cx| {
                     root.app.lookup.refresh();
                     root.app.lookup.files_changed = true;
                     cx.notify();
                 });
-                Ok(())
+                Ok(warning)
             }),
         })
     }
@@ -758,20 +772,18 @@ impl kit::LinkSource for CampaignLinks {
             Ok(())
         });
         let root = self.root.clone();
-        let checked = made.clone();
         Ok(kit::Attached {
             embed: made.embed.clone(),
             made: Some(kit::MadeFile {
                 name: made.name.clone(),
                 kind: kit::MadeKind::Image { folder },
-                check: Rc::new(move |_| crate::world::attach::unchanged(&checked)),
                 unmake: Rc::new(move |cx| {
-                    crate::world::attach::unmake(&made)?;
+                    let warning = crate::world::attach::unmake(&made)?;
                     let _ = root.update(cx, |root, cx| {
                         root.app.lookup.files_written(followed.clone());
                         cx.notify();
                     });
-                    Ok(())
+                    Ok(warning)
                 }),
             }),
         })
@@ -1154,7 +1166,7 @@ mod tests {
         };
         let mere = make(&mut shell, "Quiet Mere");
         assert!(found("Quiet Mere.md").is_some(), "Create made the file");
-        assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(()));
+        assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(None));
         assert!(found("Quiet Mere.md").is_none(), "its Undo removed it");
         let pool = make(&mut shell, "Still Pool");
         let file = found("Still Pool.md").expect("Create made the file");
@@ -1164,7 +1176,7 @@ mod tests {
         assert!(
             refused
                 .as_ref()
-                .is_err_and(|reason| reason.contains("“Still Pool” changed or moved")),
+                .is_err_and(|error| matches!(error, UnmakeError::Ended(reason) if reason.contains("“Still Pool” changed or moved"))),
             "a file changed since its make refuses its Undo: {refused:?}"
         );
         assert_eq!(
