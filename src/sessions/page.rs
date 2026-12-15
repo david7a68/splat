@@ -8043,7 +8043,7 @@ mod tests {
         fail_folder_sync(true);
         sessions.confirm_delete_session(&book, ask);
         fail_folder_sync(false);
-        let lines = sessions.gv_deleted_footer();
+        let lines = sessions.gv_deleted_footer(&PaneFrame::new());
         assert!(
             lines
                 .iter()

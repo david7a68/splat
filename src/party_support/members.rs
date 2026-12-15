@@ -2461,7 +2461,8 @@ mod tests {
         let bytes = std::fs::read(&file).unwrap();
         party.delete(id);
         let cleared = !warned(&party);
-        let ticket = party.deleted().next().unwrap().ticket_for_caller_test();
+        let frame = crate::design::outcome::PaneFrame::new();
+        let ticket = party.deleted(&frame).next().unwrap().ticket_for_caller_test();
         splat_campaign::file_batch::fail_folder_sync(true);
         party.undo_delete(ticket);
         splat_campaign::file_batch::fail_folder_sync(false);
@@ -2469,7 +2470,7 @@ mod tests {
             saved
                 && cleared
                 && warned(&party)
-                && party.deleted().next().is_none()
+                && party.deleted(&frame).next().is_none()
                 && std::fs::read(&file).unwrap() == bytes,
             "Party keeps the saved member and reports the completed Undo"
         );
