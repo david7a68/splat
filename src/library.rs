@@ -710,6 +710,7 @@ impl Library {
         messages: &mut Messages<'f, LibraryPress>,
         results: &ReaderResults,
         campaigns: &Campaigns,
+        dialog: Option<&Path>,
     ) {
         // Remove's result: in the empty reader, and in the reader of an entry the list opened
         // by itself after the removed one left (that is no act on it, so its Undo stays).
@@ -806,68 +807,47 @@ impl Library {
                 Said::new(USE_COPY_RESULT).undo(undo).into()
             }));
         }
-        // Each made or deleted entry's own result, in the campaign it was made in.
-        for result in self
-            .kept
-            .made()
-            .iter()
-            .filter(|result| result.made.belongs_to(campaigns))
-        {
-            let kept::MadeResult { words, step, .. } = result;
-            if let Some(line) = self.kept.made_line(frame, result, || {
+        let scope = crate::content_workspace::ResultScope::new(campaigns);
+        for line in self.kept.file_lines(
+            frame,
+            campaigns,
+            &scope,
+            results.identities,
+            dialog.filter(|_| results.locked.is_none()),
+            |row| {
+                let (words, step) = match row {
+                    kept::FileRow::Made(at) => {
+                        let result = &self.kept.made()[at];
+                        (&result.words, result.step.clone())
+                    }
+                    kept::FileRow::Deleted(at) => {
+                        let (_, _, words, name, ..) = &self.kept.deleted()[at];
+                        (words, UndoStep::of(Verb::Delete, name.as_str()))
+                    }
+                    kept::FileRow::Repair(at) => (
+                        &self.kept.identities()[at].words,
+                        UndoStep::of(Verb::Separate, "entries"),
+                    ),
+                };
                 Said::new(words.clone())
-                    .undo(results.draft_lock(step.clone(), LibraryPress::Undo))
+                    .undo(results.draft_lock(step, LibraryPress::Undo))
                     .into()
-            }) {
-                messages.kept(line);
-            }
-        }
-        for deleted in self
-            .kept
-            .deleted()
-            .iter()
-            .filter(|deleted| deleted.4.current(campaigns))
-        {
-            let (_, _, words, name, ..) = deleted;
-            if let Some(line) = self.kept.deleted_line(frame, deleted, || {
-                Said::new(words.clone())
-                    .undo(results.draft_lock(
-                        UndoStep::of(Verb::Delete, name.as_str()),
-                        LibraryPress::Undo,
-                    ))
-                    .into()
-            }) {
-                messages.kept(line);
-            }
-        }
-        if results.identities {
-            for repair in self
-                .kept
-                .identities()
-                .iter()
-                .filter(|repair| repair.key.current(campaigns))
-            {
-                if let Some(line) = self.kept.identities_line(frame, repair, || {
-                    Said::new(repair.words.clone())
-                        .undo(results.draft_lock(
-                            UndoStep::of(Verb::Separate, "entries"),
-                            LibraryPress::Undo,
-                        ))
-                        .into()
-                }) {
-                    messages.kept(line);
-                }
-            }
+            },
+        ) {
+            messages.kept(line);
         }
         let lock = self.separation_lock();
-        let repairs = self
-            .kept
-            .separations
-            .newest_first(&())
-            .filter(|shown| shown.value().data.key.current(campaigns));
         for (shown, file, step) in splat_content_ui::file_act::named_separations(
-            repairs,
-            |undo| &undo.key.root,
+            frame,
+            &self.kept.names,
+            scope.clone(),
+            &self.kept.separations,
+            &(),
+            |undo| {
+                undo.key
+                    .current_in(campaigns, &scope)
+                    .then_some(undo.key.root.as_path())
+            },
             Some("entry"),
         ) {
             messages.kept(shown.outcome(frame, |result| {
@@ -2140,7 +2120,7 @@ impl Library {
             locked: self.undo_lock(),
             ..Default::default()
         };
-        self.page_messages(frame, &mut messages, &results, campaigns);
+        self.page_messages(frame, &mut messages, &results, campaigns, None);
         page_faults(
             &mut messages,
             &[
@@ -4947,7 +4927,9 @@ mod tests {
         let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
         let mut library = sd1_select(loaded, OwnerKey::Package(module.id), "Rule.md");
         let status = |library: &mut Library, campaigns: &Campaigns| {
-            let (view, _) = library.reader_view(campaigns, None, "").unwrap();
+            let (view, _) = library
+                .reader_view(&PaneFrame::new(), None, campaigns, None, "")
+                .unwrap();
             view.file_line.status.1
         };
         assert_eq!(
@@ -5795,7 +5777,9 @@ mod tests {
         let reason = design::DraftBlocks::EntryInCampaign.long();
         assert!(!painted.lines().any(|text| text == reason));
         let campaigns = Campaigns::default();
-        let (view, _) = library.reader_view(&campaigns, None, "").unwrap();
+        let (view, _) = library
+            .reader_view(&PaneFrame::new(), None, &campaigns, None, "")
+            .unwrap();
         assert!(view.toolbar.actions.iter().any(|(label, _, why)| {
             *label == "Make NPC note" && why.as_deref() == Some(reason)
         }));
@@ -6397,7 +6381,7 @@ mod tests {
                 std::os::unix::fs::symlink(&moved, &folder).unwrap();
                 page.created_entry(Owner::Package(m.clone()), entry, wrote, usage, &campaigns);
                 page.begin(&StateContext::new(), &mut campaigns);
-                let lines = page.empty_reader_footer(&campaigns);
+                let lines = page.empty_reader_footer(&PaneFrame::new(), &campaigns);
                 let press = || {
                     lines
                         .iter()
@@ -6855,7 +6839,7 @@ mod tests {
             .unwrap()
             .ticket_for_caller_test();
         let saved = library.draft.as_str().to_owned();
-        let lines = library.empty_reader_footer(&campaigns);
+        let lines = library.empty_reader_footer(&PaneFrame::new(), &campaigns);
         let repairs: Vec<_> = lines
             .iter()
             .filter(|line| line.words.contains("is now a separate entry."))
@@ -6880,7 +6864,7 @@ mod tests {
         let loaded = library.loaded.as_mut().unwrap();
         let entry = loaded.notes[index].entry.clone();
         loaded.edit(index, |note| note.entry = None);
-        let no_id = library.form_footer(&campaigns);
+        let no_id = library.form_footer(&PaneFrame::new(), &campaigns);
         let waiting: Vec<_> = no_id
             .iter()
             .filter(|line| line.words.contains("is now a separate entry."))
@@ -6899,7 +6883,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .edit(index, |note| note.entry = entry);
-        let form = library.form_footer(&campaigns);
+        let form = library.form_footer(&PaneFrame::new(), &campaigns);
         let locked: Vec<_> = form
             .iter()
             .filter(|line| line.words.contains("is now a separate entry."))
@@ -7026,7 +7010,7 @@ mod tests {
         };
         separate(&mut repairs, &campaigns, &paths);
         let batch = |page: &Library, campaigns: &Campaigns| {
-            page.empty_reader_footer(campaigns)
+            page.empty_reader_footer(&PaneFrame::new(), campaigns)
                 .into_iter()
                 .find(|line| line.words.contains("are now separate entries."))
                 .and_then(|line| line.press_undo())
@@ -7762,7 +7746,7 @@ mod tests {
         let conflict = |library: &mut Library| {
             let subtitle = library.open_subtitle();
             library
-                .reader_view(&campaigns, None, &subtitle)
+                .reader_view(&PaneFrame::new(), None, &campaigns, None, &subtitle)
                 .unwrap()
                 .0
                 .disk
@@ -8069,9 +8053,13 @@ mod tests {
         let mut words: Vec<String> = Vec::new();
         {
             let subtitle = library.open_subtitle();
-            let Some((view, lines)) = library.reader_view(campaigns, None, &subtitle) else {
+            let Some((view, lines)) =
+                library.reader_view(&PaneFrame::new(), None, campaigns, None, &subtitle)
+            else {
                 words.push("No entry open".into());
-                words.extend(footer_words(&library.empty_reader_footer(campaigns)));
+                words.extend(footer_words(
+                    &library.empty_reader_footer(&PaneFrame::new(), campaigns),
+                ));
                 return words;
             };
             words.push(view.title.clone());
@@ -8144,7 +8132,9 @@ mod tests {
             library.begin(&ctx, campaigns);
             if library.empty_scope() {
                 words = vec!["No entries of your own yet".to_owned()];
-                words.extend(footer_words(&library.form_footer(campaigns)));
+                words.extend(footer_words(
+                    &library.form_footer(&PaneFrame::new(), campaigns),
+                ));
                 continue;
             }
             let _ = library.list_view(campaigns, None, false, 1200.0);
@@ -8167,7 +8157,13 @@ mod tests {
         words: &str,
     ) -> Option<(String, crate::design::Color)> {
         let subtitle = library.open_subtitle();
-        let (view, _) = library.reader_view(&Campaigns::default(), None, &subtitle)?;
+        let (view, _) = library.reader_view(
+            &PaneFrame::new(),
+            None,
+            &Campaigns::default(),
+            None,
+            &subtitle,
+        )?;
         let (icon, said, color) = view.file_line.status;
         said.ends_with(words).then(|| (icon.to_owned(), color))
     }

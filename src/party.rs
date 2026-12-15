@@ -14,12 +14,12 @@ impl PartyPage {
     pub fn footer_lines(
         &mut self,
         party: &mut PartyState,
+        frame: &design::outcome::PaneFrame,
         connected: bool,
         linked: bool,
     ) -> Vec<design::outcome::plain::PlainLine<PartyPress>> {
-        let frame = design::outcome::PaneFrame::new();
         Party { view: self, party }
-            .page_footer(&frame, connected, linked)
+            .page_footer(frame, connected, linked)
             .into_plain()
     }
 
@@ -175,7 +175,7 @@ impl Party<'_> {
                 }
             }
             // Round 25 FD3: one dismiss form on the page, the close icon at the message end.
-            for shown in reader.archived.newest_first(&()) {
+            for shown in reader.archived.unscoped(frame) {
                 let line = shown.outcome(frame, |archived| {
                     let name = reader.member_name(&archived.owner);
                     Said::new(crate::sentence!(
@@ -225,7 +225,7 @@ impl Party<'_> {
                 messages.outcome(FaultMessage::new(&PartyFault::Storage(warning)));
             }
         }
-        for shown in self.party.discarded.newest_first(&()) {
+        for shown in self.party.discarded.unscoped(frame) {
             messages.kept(shown.outcome(frame, |discarded| {
                 Said::new(crate::sentence!(
                     "Discarded unsent sheet changes for “{}”.",
@@ -243,7 +243,7 @@ impl Party<'_> {
         // While a note holds the member's id again (a sync brought a copy back), its Undo waits
         // with the reason (`ByHand::files_of`): putting it back would make two.
         let by_hand = &self.party.by_hand;
-        for shown in by_hand.deleted() {
+        for shown in by_hand.deleted(frame) {
             messages.kept(shown.outcome(frame, |deleted| {
                 let done = design::outcome::Done::named(
                     design::outcome::Verb::Delete,
@@ -619,7 +619,7 @@ mod tests {
             assert_eq!(warnings.len(), 2, "each local-edit notice has its Replace");
             warnings
         }
-        let lines = page.footer_lines(&mut party, true, true);
+        let lines = page.footer_lines(&mut party, &design::outcome::PaneFrame::new(), true, true);
         let warnings = replaces(&lines);
         // Review of PR 330: safe first. Each warning has Show file, then Replace (the
         // destructive choice, which the kit puts `L` after it).
@@ -636,7 +636,7 @@ mod tests {
             "Replace on the second notice forces a read of B only; A is unchanged"
         );
         // While the forced read waits, Replace is locked with its reason: it takes no press.
-        let lines = page.footer_lines(&mut party, true, true);
+        let lines = page.footer_lines(&mut party, &design::outcome::PaneFrame::new(), true, true);
         assert!(
             replaces(&lines)
                 .iter()
@@ -645,7 +645,7 @@ mod tests {
             "a locked Replace takes no press"
         );
         party.reader.end_forced_read();
-        let lines = page.footer_lines(&mut party, true, true);
+        let lines = page.footer_lines(&mut party, &design::outcome::PaneFrame::new(), true, true);
         assert!(
             replaces(&lines)
                 .iter()
@@ -664,7 +664,7 @@ mod tests {
             });
         }
         party.reader.select("b".into());
-        let lines = page.footer_lines(&mut party, true, true);
+        let lines = page.footer_lines(&mut party, &design::outcome::PaneFrame::new(), true, true);
         let kept: Vec<_> = lines
             .iter()
             .filter(|line| line.choices.iter().any(|c| c.words == "Show file"))

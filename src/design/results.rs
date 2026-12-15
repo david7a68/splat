@@ -406,6 +406,55 @@ pub struct Position {
     at: usize,
 }
 
+/// Positions or other lookups derived from one store and a page's current
+/// selection. Keep only the last selection. A position never carries a ticket.
+pub struct FooterIndex<K, V = Vec<Position>> {
+    last: std::cell::RefCell<Option<Selection<K, V>>>,
+}
+
+type Selection<K, V> = (Revision, K, std::sync::Arc<V>);
+
+impl<K: Clone + Eq> FooterIndex<K> {
+    /// All the results of a scope, with no further eligibility check.
+    pub fn positions<O: Owner, T: Kept<Owner = O>>(
+        &self,
+        results: &Results<O, T>,
+        scope: K,
+    ) -> std::sync::Arc<Vec<Position>>
+    where
+        K: std::borrow::Borrow<O::Scope>,
+    {
+        self.get(results.revision(), scope.clone(), || {
+            results
+                .positions(scope.borrow())
+                .map(|(at, _)| at)
+                .collect()
+        })
+    }
+}
+
+impl<K, V> Default for FooterIndex<K, V> {
+    fn default() -> Self {
+        Self {
+            last: Default::default(),
+        }
+    }
+}
+
+impl<K: Eq, V> FooterIndex<K, V> {
+    pub fn get(&self, revision: Revision, key: K, build: impl FnOnce() -> V) -> std::sync::Arc<V> {
+        if let Some((seen, selection, value)) = &*self.last.borrow()
+            && *seen == revision
+            && *selection == key
+        {
+            return value.clone();
+        }
+        let value = std::sync::Arc::new(build());
+        self.last.replace(Some((revision, key, value.clone())));
+        value
+    }
+}
+
 /// A kept result as the store holds it: its value and the order its action issued. Only the
 /// store makes one, and its order leaves it only as the ticket of its typed footer line
 /// ([`Shown::outcome`]).
@@ -464,6 +513,7 @@ impl<'a, T> Shown<'a, T> {
         apart: Option<&Name>,
         make: impl FnOnce(&T) -> super::outcome::KeptOutcome<A>,
     ) -> super::outcome::KeptLine<'f, A> {
+        projection::count(|work| work.outcomes += 1);
         let refused = self.refused.map(|refused| {
             (
                 refused.order,
@@ -765,6 +815,15 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         }
     }
 
+    /// A store with one scope needs no index or walk to count older results.
+    pub fn unscoped(&self, frame: &super::outcome::PaneFrame) -> impl Iterator<Item = Shown<'_, T>>
+    where
+        O: Owner<Scope = ()>,
+    {
+        self.newest_first(&())
+            .take(frame.visible(&self.entries).len())
+    }
+
     /// The owner's result, if it has one.
     pub fn get(&self, owner: &O) -> Option<Shown<'_, T>> {
         self.entries
@@ -817,6 +876,18 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
                     Self::shown(entry),
                 )
             })
+    }
+
+    /// Resolve only the candidates the footer will compare, in ticket order.
+    pub fn visible<'a>(
+        &'a self,
+        frame: &super::outcome::PaneFrame,
+        positions: &'a [Position],
+    ) -> impl Iterator<Item = Shown<'a, T>> {
+        frame.visible(positions).iter().filter_map(|&at| {
+            projection::count(|work| work.looked += 1);
+            self.at_position(at)
+        })
     }
 
     /// Only the unchanged store that issued this position can supply the view.

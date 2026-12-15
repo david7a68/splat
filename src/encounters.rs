@@ -3731,6 +3731,13 @@ impl Duplicated {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct Removal(Uuid);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RemovalView {
+    List,
+    Editor(Option<Removal>),
+    Group(Option<Removal>),
+}
+
 /// Whose kept result it is: the campaign and its kind. One of each kind per campaign, as each
 /// kind's data is held once (`discarded`, `deleted_run`, …). A campaign switch hides it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4302,10 +4309,11 @@ pub struct Encounters {
     /// Each creature the creature form made this visit, by its id, as `duplicated` holds an
     /// encounter: until its Undo, a reload, or a read that no longer finds it.
     made_creatures: std::collections::BTreeMap<Removal, Duplicated>,
-    /// The removals' results, newest first, apart from `kept`: there can be one per removed
-    /// note, so only the list walks them, once per frame, a line each; the editors and the
-    /// other kinds' ends never do.
+    /// The list shows all removals. Each editor shows only its duplicate
+    /// and the encounter editor also shows creatures made this visit.
     removals: design::Results<KeptOwner, KeptMark>,
+    removal_index: design::results::FooterIndex<(std::path::PathBuf, RemovalView)>,
+    separation_names: splat_content_ui::file_act::SeparationIndex<std::path::PathBuf>,
     /// The store's revision, the held data of each other kind and the campaign at the last end
     /// of `kept` (`kept_results`): a frame where none changed ends nothing and visits no entry.
     kept_seen: Option<(design::memo::Revision, [bool; 10], std::path::PathBuf)>,
@@ -4563,6 +4571,8 @@ impl Encounters {
             kept_ready: BTreeMap::new(),
             made_creatures: BTreeMap::new(),
             removals: Default::default(),
+            removal_index: Default::default(),
+            separation_names: Default::default(),
             kept_seen: None,
             kept: Default::default(),
             separations: Default::default(),
@@ -6837,22 +6847,37 @@ impl Encounters {
             .collect()
     }
 
-    /// The removals' results as footer lines for this frame, newest first: one pass, a visit
-    /// and a line each. Only the list shows them.
     fn removal_lines<'f>(
         &self,
+        messages: &mut design::outcome::Messages<'f, FooterPress>,
         frame: &'f design::outcome::PaneFrame,
-    ) -> Vec<design::outcome::KeptLine<'f, FooterPress>> {
-        let Some(root) = self.active.as_ref() else {
-            return Vec::new();
-        };
-        self.removals
-            .newest_first(root.path.as_path())
-            .map(|shown| {
-                let kind = shown.value().0.kind;
-                shown.outcome(frame, |_| self.kept_outcome(kind))
-            })
-            .collect()
+        root: &std::path::Path,
+        view: RemovalView,
+    ) {
+        let rows =
+            self.removal_index
+                .get(self.removals.revision(), (root.to_owned(), view), || {
+                    self.removals
+                        .positions(root)
+                        .filter_map(|(at, shown)| {
+                            let kind = shown.value().0.kind;
+                            let here = match view {
+                                RemovalView::List => true,
+                                RemovalView::Editor(id) | RemovalView::Group(id) => {
+                                    id.is_some_and(|id| kind == KeptResult::Duplicated(id))
+                                        || matches!(
+                                            (view, kind),
+                                            (RemovalView::Editor(_), KeptResult::CreatureMade(_))
+                                        )
+                                }
+                            };
+                            here.then_some(at)
+                        })
+                        .collect()
+                });
+        for shown in self.removals.visible(frame, &rows) {
+            messages.kept(shown.outcome(frame, |mark| self.kept_outcome(mark.0.kind)));
+        }
     }
 
     /// A kept result as a typed footer line, from the data its kind holds: a discard is a
@@ -7004,8 +7029,8 @@ impl Encounters {
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
         }
-        for line in self.removal_lines(frame) {
-            messages.kept(line);
+        if let Some(root) = &self.active {
+            self.removal_lines(messages, frame, &root.path, RemovalView::List);
         }
         if let Some(error) = self.error_text() {
             let fault =
@@ -7212,25 +7237,8 @@ impl Encounters {
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
         }
-        if let Some(id) = self.draft.as_ref().map(|draft| Removal(draft.id)) {
-            let owner = KeptOwner {
-                root: root.to_owned(),
-                kind: KeptResult::Duplicated(id),
-            };
-            if let Some(shown) = self.removals.get(&owner) {
-                messages.kept(shown.outcome(frame, |_| self.kept_outcome(owner.kind)));
-            }
-        }
-        // Each creature the creature form made this visit, by its id, with its own Undo.
-        for id in self.made_creatures.keys() {
-            let owner = KeptOwner {
-                root: root.to_owned(),
-                kind: KeptResult::CreatureMade(*id),
-            };
-            if let Some(shown) = self.removals.get(&owner) {
-                messages.kept(shown.outcome(frame, |_| self.kept_outcome(owner.kind)));
-            }
-        }
+        let id = self.draft.as_ref().map(|draft| Removal(draft.id));
+        self.removal_lines(messages, frame, root, RemovalView::Editor(id));
         for line in self.separation_lines(frame, root) {
             messages.kept(line);
         }
@@ -7415,8 +7423,12 @@ impl Encounters {
         root: &std::path::Path,
     ) -> Vec<design::outcome::KeptLine<'f, FooterPress>> {
         splat_content_ui::file_act::named_separations(
-            self.separations.newest_first(root),
-            |_| root,
+            frame,
+            &self.separation_names,
+            root.to_owned(),
+            &self.separations,
+            root,
+            |_| Some(root),
             None,
         )
         .map(|(shown, file, step)| {
@@ -11063,7 +11075,7 @@ mod tests {
         assert_eq!(view.lose, "Remove encounter and lose draft");
         editor.encounter_disk_choice(&ctx, &campaign, &[], crate::design::DraftChoice::Discard);
         assert!(editor.draft.is_none());
-        let lines = editor.list_footer();
+        let lines = editor.list_footer(&crate::design::outcome::PaneFrame::new());
         let removed = lines
             .iter()
             .find(|line| line.words == format!("Removed “{name}” and discarded its draft."))

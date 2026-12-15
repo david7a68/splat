@@ -32,6 +32,7 @@ pub(super) fn render(
     // The footer can register a copy and switch to it. Keep the switch lock there.
     let lines = settings::campaign_lines(
         root,
+        &crate::design::outcome::PaneFrame::new(),
         false,
         false,
         Some(campaign.id),

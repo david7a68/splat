@@ -23,7 +23,7 @@ pub(super) fn render(
     let sessions = &mut root.app.sessions;
     let template = sessions.gv_template();
     if narrow && sessions.gv_templates_list_only() {
-        return list(root, true, cx);
+        return list(root, true, window, cx);
     }
     let editor = editor(root, template, window, cx);
     if narrow {
@@ -39,7 +39,7 @@ pub(super) fn render(
             .child(div().flex_1().min_h_0().child(editor))
             .into_any_element();
     }
-    let list = list(root, false, cx);
+    let list = list(root, false, window, cx);
     let size = kit::ListSize::new(
         kit::edge::TEMPLATES,
         super::LIST_WIDTH,
@@ -52,7 +52,12 @@ pub(super) fn render(
 
 /// `Sessions` back to the notes, and the templates' rows. `alone`: the narrow page shows the
 /// list in place of the template, so the list's footer holds a deleted template's Undo.
-fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn list(
+    root: &mut SplatRoot,
+    alone: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let rows = Rc::new(root.app.sessions.gv_template_rows());
     // A list of templates is small (exempt from the scale rules): its index is built with it.
     let index = Rc::new(kit::RowIndex::new(
@@ -117,14 +122,15 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         }),
         cx,
     );
+    let history = kit::messages::Footer::new("template-list-footer", window, cx);
     let lines = if alone {
-        root.app.sessions.gv_template_list_footer()
+        root.app.sessions.gv_template_list_footer(&history.frame)
     } else {
         Vec::new()
     };
     let scope = kit::UndoScope::new("template-list");
     let footer = footer::lines(
-        "template-list-footer",
+        history,
         &scope,
         lines,
         Rc::new(|root, press, _, _| root.app.sessions.gv_draft_press(press, true)),
@@ -290,9 +296,10 @@ fn editor(
     } else {
         kit::Pane::form("template", &scope)
     };
-    let lines = root.app.sessions.gv_draft_footer(true);
+    let history = kit::messages::Footer::new("template-footer", window, cx);
+    let lines = root.app.sessions.gv_draft_footer(&history.frame, true);
     let footer = footer::lines(
-        "template-footer",
+        history,
         &scope,
         lines,
         Rc::new(|root, press, _, _| root.app.sessions.gv_draft_press(press, true)),

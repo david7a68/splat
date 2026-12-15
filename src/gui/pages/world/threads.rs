@@ -53,6 +53,7 @@ pub(super) struct Fields {
     draft_editor: splat_content::recovery::Editor,
     drafts: BTreeMap<Key, String>,
     discarded: design::Results<Owner, Discarded>,
+    rows: design::results::FooterIndex<(Uuid, Uuid)>,
     focus: Option<Key>,
     copied: Option<kit::Copied<Key>>,
 }
@@ -65,7 +66,8 @@ impl Fields {
         frame: &'f PaneFrame,
         messages: &mut Messages<'f, crate::world::FooterAct>,
     ) {
-        for shown in self.discarded.newest_first(&(campaign, id)) {
+        let rows = self.rows.positions(&self.discarded, (campaign, id));
+        for shown in self.discarded.visible(frame, &rows) {
             messages.kept(shown.outcome(frame, |draft| {
                 crate::world::discarded_outcome(
                     &draft.label,

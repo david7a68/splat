@@ -2554,7 +2554,7 @@ mod tests {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
         };
         let not_saved = |page: &mut Sessions| {
-            page.gv_draft_footer(false)
+            page.gv_draft_footer(&crate::design::outcome::PaneFrame::new(), false)
                 .iter()
                 .chain(carry_frame(page, &book, &fights).1.iter())
                 .any(|line| line.words.contains("Notes not saved."))

@@ -13,14 +13,14 @@ pub(super) type OnPress =
 /// Each line as a kit message, in the footer's order. `id` keeps the controls' ids apart from
 /// another footer's.
 pub(super) fn lines(
-    id: &str,
+    id: impl Into<kit::messages::Footer>,
     scope: &kit::UndoScope,
     lines: Vec<FooterLine>,
     on_press: OnPress,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     kit::messages::lines(
-        gpui::ElementId::Name(id.to_owned().into()),
+        id,
         scope,
         lines,
         kit::messages::handler(cx, move |root, press, window, cx| {

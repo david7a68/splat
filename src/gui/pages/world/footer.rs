@@ -188,11 +188,12 @@ impl SplatRoot {
 /// The lines as kit messages.
 pub(super) fn render(
     root: &mut SplatRoot,
+    id: impl Into<kit::messages::Footer>,
     lines: Vec<PlainLine<FooterAct>>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     kit::messages::lines(
-        "world-footer",
+        id,
         &super::detail_scope(),
         Host::World.receipts(root, lines),
         kit::messages::handler(cx, pressed),

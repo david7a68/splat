@@ -67,7 +67,9 @@ pub(super) fn render(
     reader.open_item(item);
     reader.check_disk(index, Some(campaign));
     let app = &mut root.app;
+    let history = kit::messages::Footer::new("world-footer", window, cx);
     let lines = app.world_page.footer_plain(
+        &history.frame,
         Some((
             item,
             app.encounters.run().and_then(|run| run.save_problem()),
@@ -91,7 +93,7 @@ pub(super) fn render(
     );
     let scroll = root.pages.world.jump.scroll(item.entry.id);
     let footer = kit::messages::lines_in(
-        "world-footer",
+        history,
         &super::detail_scope(),
         Host::World.receipts(root, lines),
         root.pages

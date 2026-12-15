@@ -2329,15 +2329,11 @@ impl Encounters {
         let kinds = self.kept_results(false);
         self.drop_line(super::model::Roster::Group, messages);
         self.member_lines(messages, frame, root, self.group_draft.iter());
-        if let Some(draft) = &self.group_draft {
-            let owner = super::KeptOwner {
-                root: root.to_owned(),
-                kind: super::KeptResult::Duplicated(super::Removal(draft.id())),
-            };
-            if let Some(shown) = self.removals.get(&owner) {
-                messages.kept(shown.outcome(frame, |_| self.kept_outcome(owner.kind)));
-            }
-        }
+        let id = self
+            .group_draft
+            .as_ref()
+            .map(|draft| super::Removal(draft.id()));
+        self.removal_lines(messages, frame, root, super::RemovalView::Group(id));
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
         }
@@ -2376,6 +2372,7 @@ impl Encounters {
     /// The group editor's footer as plain lines, for the GPUI page (`group_lines`).
     pub fn group_footer(
         &mut self,
+        frame: &design::outcome::PaneFrame,
         root: &std::path::Path,
     ) -> Vec<design::outcome::plain::PlainLine<super::FooterPress>> {
         let refusal = self.group_refusal();
@@ -2393,9 +2390,8 @@ impl Encounters {
                     .collect()
             })
             .unwrap_or_default();
-        let frame = design::outcome::PaneFrame::new();
         let mut messages = design::outcome::Messages::new();
-        self.group_lines(&mut messages, &frame, root, refusal.as_ref(), file_warnings);
+        self.group_lines(&mut messages, frame, root, refusal.as_ref(), file_warnings);
         messages.into_plain()
     }
 }
@@ -2791,7 +2787,7 @@ mod tests {
         };
         let footer = |encounters: &mut Encounters| -> Vec<String> {
             encounters
-                .group_footer(dir.path())
+                .group_footer(&crate::design::outcome::PaneFrame::new(), dir.path())
                 .into_iter()
                 .map(|line| line.words)
                 .collect()
@@ -4067,7 +4063,8 @@ mod tests {
         encounters.save_group_draft(&ctx, &campaign, &[]);
         assert!(encounters.error.is_none(), "{:?}", encounters.error);
         encounters.edit_group(|group| group.name("Renamed again"));
-        let footer = encounters.group_footer(&campaign.path);
+        let footer =
+            encounters.group_footer(&crate::design::outcome::PaneFrame::new(), &campaign.path);
         assert!(footer.is_empty(), "{:?}", footer.len());
         reopened.setup.encounter = None;
         reopened.save(&campaign, &[]).unwrap();
@@ -4216,7 +4213,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["D", "E"]
         );
-        let lines = page.editor_footer(dir.path());
+        let lines = page.editor_footer(&crate::design::outcome::PaneFrame::new(), dir.path());
         for group in fight.groups[..3].iter().chain(&fight.groups[5..]) {
             assert!(
                 lines.iter().any(|line| line.words.contains(group.path())),
@@ -4636,7 +4633,7 @@ mod tests {
         assert!(draft.groups.is_empty(), "the gone group left the draft");
         assert!(editor.error.is_none());
         editor.draft.as_mut().unwrap().name = "Renamed again".into();
-        let lines = editor.editor_footer(&campaign.path);
+        let lines = editor.editor_footer(&crate::design::outcome::PaneFrame::new(), &campaign.path);
         let removed = lines
             .iter()
             .find(|line| line.words == "Changed removed. Its draft was discarded.")

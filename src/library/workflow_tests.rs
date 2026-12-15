@@ -315,7 +315,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         fs::write(&twin_note, &created.1).unwrap();
         let presses = |entries: &Library, campaigns: &Campaigns| {
             entries
-                .empty_reader_footer(campaigns)
+                .empty_reader_footer(&PaneFrame::new(), campaigns)
                 .iter()
                 .filter_map(|line| line.press_undo())
                 .collect::<Vec<_>>()

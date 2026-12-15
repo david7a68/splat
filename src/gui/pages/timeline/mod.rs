@@ -15,7 +15,7 @@ mod pickers;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::design::outcome::{Choice, FaultMessage, MessageChoice, Notice, PaneFrame};
+use crate::design::outcome::{Choice, FaultMessage, MessageChoice, Notice};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MAX_WIDTH, PANEL_MIN_WIDTH, S, Type, XS,
@@ -445,7 +445,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     page = page.child(kit::gap(XS));
     if empty {
         let scope = list_scope();
-        let (footer, _) = footers(root, None, cx);
+        let (footer, _) = footers(root, None, window, cx);
         return page
             .child(pane(
                 "timeline-empty",
@@ -486,7 +486,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let form = detail::render(root, id, page_width, window, cx);
         // Narrow, the open event's pane holds the list's footer: one scope.
         let scope = detail_scope();
-        let (list, mut footer) = footers(root, Some(id), cx);
+        let (list, mut footer) = footers(root, Some(id), window, cx);
         footer.extend(notes::footer(root, id, window, cx));
         footer.extend(list);
         return page
@@ -507,7 +507,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     let body = list::render(root, list_width, cx);
     let scope = list_scope();
-    let (footer, mut event_footer) = footers(root, open.as_deref(), cx);
+    let (footer, mut event_footer) = footers(root, open.as_deref(), window, cx);
     let height = list::height(root.app.timeline_page.view(&root.app.timeline).rows.len());
     let list = pane("timeline-list-pane", &scope, body, height, footer);
     if narrow {
@@ -590,15 +590,18 @@ fn pane(
 fn footers(
     root: &mut SplatRoot,
     open: Option<&str>,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (Vec<AnyElement>, Vec<AnyElement>) {
     let app = &mut root.app;
     let offer = open.and_then(|id| app.sessions.shown_link_offer(&app.timeline, id));
-    let frame = PaneFrame::new();
+    let history = kit::messages::Footer::new("timeline-footer", window, cx);
+    let detail = kit::messages::Footer::new("timeline-event-footer", window, cx);
     let lines = app
         .timeline_page
         .list_messages(
-            &frame,
+            &history.frame,
+            &detail.frame,
             &app.timeline,
             &mut app.sessions,
             open,
@@ -651,7 +654,7 @@ fn footers(
     } else {
         list_scope()
     };
-    let mut main = kit::messages::lines("timeline-footer", &list_scope, list, handle());
+    let mut main = kit::messages::lines(history, &list_scope, list, handle());
     if let Some(pending) = &root.pages.timeline.hidden_move {
         if pending.revision == app.timeline.revision()
             && &pending.filters == app.timeline_page.list_filters()
@@ -684,7 +687,7 @@ fn footers(
         older,
         handle(),
     ));
-    let event = kit::messages::lines("timeline-event-footer", &detail_scope(), event, handle());
+    let event = kit::messages::lines(detail, &detail_scope(), event, handle());
     (main, event)
 }
 

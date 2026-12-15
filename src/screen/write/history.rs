@@ -137,6 +137,10 @@ impl Order {
 #[derive(Default)]
 pub(in crate::screen) struct History {
     pub(super) results: Results<Owner, ScreenUndo>,
+    pub(super) rows: crate::design::results::FooterIndex<
+        ScreenFile,
+        Vec<(crate::design::results::Position, bool)>,
+    >,
     pub(super) expected: Vec<u8>,
     /// The original, possibly hand-formatted file (or no file). Reachable
     /// until a second action on an object replaces one of the tickets.

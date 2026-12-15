@@ -5055,7 +5055,10 @@ fn session_delete_and_undo() {
     let looked = |shell: &mut Shell| {
         shell.update_app(|app| {
             let before = crate::design::results::projection_work().looked;
-            let lines = app.sessions.gv_deleted_footer().len();
+            let lines = app
+                .sessions
+                .gv_deleted_footer(&crate::design::outcome::PaneFrame::new())
+                .len();
             (
                 crate::design::results::projection_work().looked - before,
                 lines,

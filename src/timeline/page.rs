@@ -1258,6 +1258,7 @@ impl TimelinePage {
     pub fn list_messages<'f>(
         &mut self,
         frame: &'f PaneFrame,
+        event: &PaneFrame,
         book: &Book,
         notes: &mut crate::sessions::page::Sessions,
         open: Option<&str>,
@@ -1269,7 +1270,11 @@ impl TimelinePage {
         }
         // Row 123: the plan line's result, or its refused Undo's answer, from the one store the
         // Session plan reads too.
-        for line in notes.plan_line_lines(frame, ListAct::UndoPlanLine) {
+        for line in notes.plan_line_lines(
+            frame,
+            if open.is_some() { event } else { frame },
+            ListAct::UndoPlanLine,
+        ) {
             messages.kept(line);
         }
         if let Some(offer) = offer {
@@ -1332,12 +1337,9 @@ impl TimelinePage {
         let saved_runs = &self.plan_names.saved_runs;
         let added = open
             .and_then(|id| {
-                let owner = book.of_event(id);
-                book.results
-                    .acts
-                    .get(&owner)
+                book.event_act(id)
                     .filter(|shown| shown.value().is_added())
-                    .map(|_| owner)
+                    .map(|_| book.of_event(id))
             })
             .or_else(|| book.added_shown());
         let projection = added.as_ref().map(|owner| {
@@ -1771,7 +1773,7 @@ mod tests {
         open: Option<&str>,
     ) -> Vec<design::outcome::plain::PlainLine<ListAct>> {
         let frame = PaneFrame::new();
-        page.list_messages(&frame, book, notes, open, None)
+        page.list_messages(&frame, &frame, book, notes, open, None)
             .into_plain()
     }
 

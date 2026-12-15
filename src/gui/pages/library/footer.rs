@@ -14,15 +14,16 @@ pub(super) fn reader_scope() -> kit::UndoScope {
 
 /// The footer's lines as kit messages. Empty with no line.
 pub(super) fn render(
+    footer: kit::messages::Footer,
     scope: &kit::UndoScope,
     lines: Vec<FooterLine<LibraryPress>>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    render_named("library-footer", scope, lines, cx)
+    render_named(footer, scope, lines, cx)
 }
 
 pub(super) fn render_named(
-    id: &'static str,
+    id: impl Into<kit::messages::Footer>,
     scope: &kit::UndoScope,
     lines: Vec<FooterLine<LibraryPress>>,
     cx: &mut Context<SplatRoot>,

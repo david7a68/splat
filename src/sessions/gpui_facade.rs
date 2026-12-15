@@ -739,6 +739,7 @@ impl Sessions {
     /// The session page's own footer (`session_messages`), as plain lines.
     pub fn gv_session_footer(
         &mut self,
+        frame: &PaneFrame,
         settings: &ProcessingSettings,
         book: &Book,
         plan: &Plan<'_>,
@@ -746,15 +747,13 @@ impl Sessions {
         let Some(note) = self.gv_selected_note().cloned() else {
             return Vec::new();
         };
-        let frame = PaneFrame::new();
-        let messages = self.session_messages(&frame, settings, book, plan, &note);
+        let messages = self.session_messages(frame, settings, book, plan, &note);
         messages.into_plain()
     }
 
     /// The footer of a pane whose body is the draft's editor (`draft_messages`).
-    pub fn gv_draft_footer(&mut self, template: bool) -> Vec<FooterLine> {
-        let frame = PaneFrame::new();
-        let messages = self.draft_messages(&frame, template);
+    pub fn gv_draft_footer(&mut self, frame: &PaneFrame, template: bool) -> Vec<FooterLine> {
+        let messages = self.draft_messages(frame, template);
         messages.into_plain()
     }
 }
@@ -3232,6 +3231,7 @@ impl Sessions {
     /// Results and Undo actions for the expanded scenes and events.
     pub fn gv_plan_footer(
         &mut self,
+        frame: &PaneFrame,
         book: &mut Book,
         plan: &Plan<'_>,
         index: Option<&crate::lookup::ContentIndex>,
@@ -3250,9 +3250,8 @@ impl Sessions {
             ),
             fault: footer(self.scenes.fault.is_some()),
         };
-        let frame = PaneFrame::new();
         let messages =
-            self.plan_footer_messages(&frame, book, plan, shown, &projection.planned_results);
+            self.plan_footer_messages(frame, book, plan, shown, &projection.planned_results);
         messages.into_plain()
     }
 
@@ -4442,9 +4441,8 @@ impl Sessions {
     }
 
     /// The empty page's footer (`deleted_messages`): the last session's delete, with its Undo.
-    pub fn gv_deleted_footer(&self) -> Vec<FooterLine> {
-        let frame = PaneFrame::new();
-        self.deleted_messages(&frame).into_plain()
+    pub fn gv_deleted_footer(&self, frame: &PaneFrame) -> Vec<FooterLine> {
+        self.deleted_messages(frame).into_plain()
     }
 
     /// A press in the empty page's footer (`deleted_press`).
@@ -4453,9 +4451,8 @@ impl Sessions {
     }
 
     /// The templates list's footer (`list_messages`): a deleted template's Undo.
-    pub fn gv_template_list_footer(&self) -> Vec<FooterLine> {
-        let frame = PaneFrame::new();
-        let messages = self.list_messages(&frame);
+    pub fn gv_template_list_footer(&self, frame: &PaneFrame) -> Vec<FooterLine> {
+        let messages = self.list_messages(frame);
         messages.into_plain()
     }
 }

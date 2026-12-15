@@ -173,6 +173,31 @@ pub(crate) fn manifest_file_exists(module: &Module, path: &str) -> bool {
     full.exists() && !plain_package_readme(&full)
 }
 
+/// The active campaign and registration list for this frame. All file
+/// results in a Library footer use the same snapshot.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ResultScope {
+    active: Option<Uuid>,
+    campaign: Option<(Uuid, PathBuf)>,
+    modules: crate::design::memo::Revision,
+}
+
+impl ResultScope {
+    pub fn new(campaigns: &Campaigns) -> Self {
+        Self {
+            active: campaigns.active_id(),
+            campaign: campaigns.active_campaign().map(|c| (c.id, c.path)),
+            modules: campaigns.module_positions().revision(),
+        }
+    }
+
+    fn owns(&self, owner: Uuid, root: &Path) -> bool {
+        self.campaign
+            .as_ref()
+            .is_some_and(|(id, path)| *id == owner && path == root)
+    }
+}
+
 /// One folder registration, shared by a repair and its Undo. Either the
 /// folder or its registered ID can change independently.
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
@@ -183,8 +208,12 @@ pub struct RepairKey {
 
 impl RepairKey {
     pub fn current(&self, campaigns: &Campaigns) -> bool {
+        self.current_in(campaigns, &ResultScope::new(campaigns))
+    }
+
+    pub fn current_in(&self, campaigns: &Campaigns, scope: &ResultScope) -> bool {
         match self.owner {
-            OwnerKey::Campaign(id) => campaigns.original_campaign(id, &self.root).is_ok(),
+            OwnerKey::Campaign(id) => scope.owns(id, &self.root),
             OwnerKey::Package(id) => campaigns
                 .registered_module(id)
                 .is_some_and(|m| m.path == self.root),
@@ -5096,11 +5125,13 @@ pub enum EntryScope {
 
 impl EntryScope {
     pub fn current(&self, campaigns: &Campaigns) -> bool {
+        self.current_in(&ResultScope::new(campaigns))
+    }
+
+    pub fn current_in(&self, scope: &ResultScope) -> bool {
         match self {
-            Self::Library => campaigns.active_id().is_none(),
-            Self::Campaign(id, root) | Self::Choice(id, root) => {
-                campaigns.original_campaign(*id, root).is_ok()
-            }
+            Self::Library => scope.active.is_none(),
+            Self::Campaign(id, root) | Self::Choice(id, root) => scope.owns(*id, root),
         }
     }
 }
@@ -5199,6 +5230,10 @@ impl Made {
 
     pub fn belongs_to(&self, campaigns: &Campaigns) -> bool {
         self.scope.current(campaigns)
+    }
+
+    pub fn scope(&self) -> &EntryScope {
+        &self.scope
     }
 
     /// Takes back what it wrote, as one batch: the notes go and the campaign file gets its exact

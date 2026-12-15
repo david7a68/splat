@@ -818,7 +818,9 @@ fn history_opens_a_run_in_place() {
     reads_done(&mut narrow);
     assert!(
         !narrow
-            .update_app(|app| app.encounters.list_footer())
+            .update_app(|app| app
+                .encounters
+                .list_footer(&crate::design::outcome::PaneFrame::new()))
             .iter()
             .any(|line| line.words == "Kept “Goblin Crossing” in Ready."),
         "A change to the saved plan ends Ready"
@@ -1130,7 +1132,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     let added = shell.update_app(|app| {
         let path = app.campaigns.active_campaign().unwrap().path;
         app.encounters
-            .editor_footer(&path)
+            .editor_footer(&crate::design::outcome::PaneFrame::new(), &path)
             .into_iter()
             .filter_map(|line| line.undo)
             .map(|undo| (undo.label, undo.visible))
@@ -2101,7 +2103,7 @@ fn a_new_group_needs_a_creature() {
         shell.update_app(|app| {
             let root_path = app.campaigns.active_campaign().unwrap().path;
             app.encounters
-                .group_footer(&root_path)
+                .group_footer(&crate::design::outcome::PaneFrame::new(), &root_path)
                 .into_iter()
                 .map(|line| line.words)
                 .collect()
@@ -4508,7 +4510,7 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
         shell.update_app(|app| {
             let path = app.campaigns.active_campaign().unwrap().path;
             app.encounters
-                .editor_footer(&path)
+                .editor_footer(&crate::design::outcome::PaneFrame::new(), &path)
                 .into_iter()
                 .map(|line| (line.tone, line.words))
                 .collect::<Vec<_>>()
@@ -4556,7 +4558,7 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
         let path = app.campaigns.active_campaign().unwrap().path;
         let encounters = &mut app.encounters;
         let lines: Vec<_> = encounters
-            .group_footer(&path)
+            .group_footer(&crate::design::outcome::PaneFrame::new(), &path)
             .into_iter()
             .map(|line| (line.tone, line.words))
             .collect();
@@ -5499,7 +5501,7 @@ fn an_npc_is_found_and_added_by_its_name() {
         shell.update_app(|app| {
             let path = app.campaigns.active_campaign().unwrap().path;
             app.encounters
-                .editor_footer(&path)
+                .editor_footer(&crate::design::outcome::PaneFrame::new(), &path)
                 .into_iter()
                 .map(|line| line.words)
                 .collect::<Vec<_>>()

@@ -293,12 +293,13 @@ pub(super) fn render(
                         .min_w_0(),
                 ),
         );
+    let history = kit::messages::Footer::new("session-footer", window, cx);
     let lines = with_plan(root, |sessions, settings, book, plan| {
-        sessions.gv_session_footer(settings, book, plan)
+        sessions.gv_session_footer(&history.frame, settings, book, plan)
     })
     .unwrap_or_default();
     let scope = kit::UndoScope::new("session");
-    let footer = footer::lines("session-footer", &scope, lines, on_session_press(), cx);
+    let footer = footer::lines(history, &scope, lines, on_session_press(), cx);
     let pane = kit::Pane::editor("session", &scope, top.pb(S), body).messages(footer);
     (pane.into_any_element(), columns)
 }
@@ -813,7 +814,9 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let has_draft = root.app.sessions.gv_has_draft();
     let editor = has_draft.then(|| super::note::render(root, NoteView::Page, false, window, cx));
     let lines = if has_draft {
-        root.app.sessions.gv_draft_footer(false)
+        root.app
+            .sessions
+            .gv_draft_footer(&crate::design::outcome::PaneFrame::new(), false)
     } else {
         Vec::new()
     };

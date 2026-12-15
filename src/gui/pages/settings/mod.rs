@@ -120,22 +120,22 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 /// Link and folder, whose link result shows.
 pub(crate) fn campaign_lines(
     root: &SplatRoot,
+    frame: &PaneFrame,
     list: bool,
     with_account: bool,
     link: Option<uuid::Uuid>,
     blocked: Option<&str>,
 ) -> Vec<PlainLine<CampaignAct>> {
-    let frame = PaneFrame::new();
     let mut messages = Messages::<CampaignAct>::new();
     root.app
         .campaigns
-        .footer_messages(&frame, &mut messages, list, blocked);
+        .footer_messages(frame, &mut messages, list, blocked);
     if with_account {
         root.app.settings.footer_messages(&mut messages);
     }
     root.app
         .dndbeyond
-        .footer_messages(&frame, &mut messages, link);
+        .footer_messages(frame, &mut messages, link);
     messages.into_plain()
 }
 
@@ -157,7 +157,7 @@ pub(crate) fn act(
 
 /// The lines as footer messages; a press goes to `Campaigns::footer_act`.
 pub(crate) fn footer(
-    id: &'static str,
+    id: impl Into<kit::messages::Footer>,
     scope: &kit::UndoScope,
     lines: Vec<PlainLine<CampaignAct>>,
     cx: &mut Context<SplatRoot>,
@@ -202,16 +202,17 @@ pub(crate) fn render_account(
     let list = campaign_list::list(root, session, blocked, !layout.split(), window, cx);
     let account = account::render(root, layout.split(), window, cx);
     let (campaign_scope, account_scope) = layout.scopes();
-    let results = footer(
+    let history = kit::messages::Footer::new(
         if layout.split() {
             "settings-campaign-footer"
         } else {
             "settings-footer"
         },
-        campaign_scope,
-        campaign_lines(root, true, false, None, blocked),
+        window,
         cx,
     );
+    let lines = campaign_lines(root, &history.frame, true, false, None, blocked);
+    let results = footer(history, campaign_scope, lines, cx);
     let results = revealed(
         root,
         Reveal::CampaignResults,

@@ -41,7 +41,11 @@ pub(super) fn render(
         return div().into_any_element();
     };
     let add = root.app.encounters.add_view(Roster::Group, filter(&ctx));
-    let lines = root.app.encounters.group_footer(&active.path);
+    let history = kit::messages::Footer::new("group-editor-footer", window, cx);
+    let lines = root
+        .app
+        .encounters
+        .group_footer(&history.frame, &active.path);
     let choices = kit::menu::is_open(&super::filter::menu_id(), window, cx)
         .then(|| root.app.encounters.filter_choices(Roster::Group));
     let focus_name = root.app.encounters.take_focus_name();
@@ -102,7 +106,7 @@ pub(super) fn render(
         _ => editor::reading(),
     };
     editor_frame(
-        ("group-editor", "group-editor-footer"),
+        ("group-editor", history),
         root,
         head,
         body,

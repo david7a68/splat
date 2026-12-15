@@ -1703,8 +1703,11 @@ impl ByHand {
     }
 
     /// The members Delete removed, newest first, each with its Undo.
-    pub fn deleted(&self) -> impl Iterator<Item = crate::design::results::Shown<'_, Deleted>> {
-        self.deleted.newest_first(&())
+    pub fn deleted(
+        &self,
+        frame: &crate::design::outcome::PaneFrame,
+    ) -> impl Iterator<Item = crate::design::results::Shown<'_, Deleted>> {
+        self.deleted.unscoped(frame)
     }
 
     /// Undo of the Delete the line `ticket` names: the note's exact bytes go back to its path,

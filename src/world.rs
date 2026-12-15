@@ -3645,6 +3645,7 @@ pub struct Held {
     /// Log lines the DM dismissed with their typed words, each with its Undo (ruling R3): the
     /// only copy of those words.
     dismissed: design::Results<GoneOwner, DismissedLog>,
+    dismissed_rows: design::results::FooterIndex<Uuid>,
     /// The kept results with an Undo, one of each kind (`Slot`), each with its order. A
     /// discarded draft's Undo holds the only copy of its words.
     results: kept::Kept,
@@ -3661,6 +3662,7 @@ impl Held {
             log_fields: LogFields::default(),
             gone_log_lines: Vec::new(),
             dismissed: design::Results::default(),
+            dismissed_rows: Default::default(),
             results: kept::Kept::default(),
             texts,
             renames,
@@ -5175,7 +5177,7 @@ impl Reader {
         ]
         .into_iter()
         .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
-        .chain(self.held.results.anywhere_in(campaign.id));
+        .chain(self.held.results.anywhere_in(frame, campaign.id, id, index));
         for shown in recoveries {
             let shows = match shown.value() {
                 ReaderResult::TextDiscarded(_) | ReaderResult::TextOverwritten(..) => true,
@@ -5184,9 +5186,7 @@ impl Reader {
                 }
                 ReaderResult::StatusDiscarded(_, _) => !editing && !self.status_editing,
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
-                // A draft let go whose note is gone keeps its Undo while another entry is edited
-                // (the next Edit ends the Undo of its own entry).
-                ReaderResult::Discarded(at, _) => *at == id || index.position(*at).is_none(),
+                ReaderResult::Discarded(..) => true, // selected by anywhere_in
                 _ => false,
             };
             if !shows {

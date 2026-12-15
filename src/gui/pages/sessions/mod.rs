@@ -463,9 +463,10 @@ fn notes_view(
         // Deleting the last note or the last search match keeps Undo in view.
         // Ctrl+Z on the empty page (its New session, or an Undo) presses the newest Undo.
         let scope = kit::UndoScope::new("session-empty");
-        let lines = root.app.sessions.gv_deleted_footer();
+        let history = kit::messages::Footer::new("session-empty-footer", window, cx);
+        let lines = root.app.sessions.gv_deleted_footer(&history.frame);
         let footer = footer::lines(
-            "session-empty-footer",
+            history,
             &scope,
             lines,
             std::rc::Rc::new(|root, press, _, _| root.app.sessions.gv_deleted_press(press)),

@@ -1879,6 +1879,8 @@ impl<A> KeptOutcome<A> {
 /// The one way around it is to leak a token (`Box::leak`), which a reviewer sees.
 pub struct PaneFrame {
     _not_static: std::marker::PhantomData<*const ()>,
+    older_open: bool,
+    folded: std::cell::Cell<usize>,
 }
 
 impl PaneFrame {
@@ -1888,9 +1890,29 @@ impl PaneFrame {
         reason = "a frame token is made on purpose, never by default"
     )]
     pub fn new() -> Self {
+        Self::footer(true)
+    }
+
+    /// Each result list contributes its newest candidate. The footer compares
+    /// their tickets with the other lines and folds all but the newest.
+    pub fn footer(older_open: bool) -> Self {
         Self {
             _not_static: std::marker::PhantomData,
+            older_open,
+            folded: std::cell::Cell::new(0),
         }
+    }
+
+    pub fn visible<'a, T>(&self, newest_first: &'a [T]) -> &'a [T] {
+        if self.older_open || newest_first.is_empty() {
+            return newest_first;
+        }
+        self.folded.set(self.folded.get() + newest_first.len() - 1);
+        &newest_first[..1]
+    }
+
+    pub fn folded(&self) -> usize {
+        self.folded.get()
     }
 }
 

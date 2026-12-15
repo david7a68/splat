@@ -1205,13 +1205,16 @@ fn result_elements<A: Clone + 'static>(
     root: &mut SplatRoot,
     window: &Window,
     cx: &gpui::App,
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<kit::messages::Footer>,
     scope: &kit::UndoScope,
     lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
     press: impl Fn(crate::design::outcome::Press<A>, &mut Window, &mut gpui::App) + 'static,
 ) -> Vec<tile::PageLine> {
+    // Only visible lines have keys. The older-results section has no ticket or words.
+    let show = kit::messages::shown(&lines);
     let keys: Vec<_> = lines
         .iter()
+        .filter(|line| show(line))
         .map(|line| match line.ticket_order() {
             Some(order) => (Some(order), None),
             None => (None, Some(line.words.clone())),
@@ -1231,6 +1234,7 @@ fn result_elements<A: Clone + 'static>(
         press,
     );
     keys.into_iter()
+        .chain(std::iter::once((None, None)))
         .zip(rendered)
         .map(|((order, said), element)| tile::PageLine {
             order,
@@ -1252,7 +1256,7 @@ pub(crate) fn embedded_results<A: Clone + 'static>(
     root: &mut SplatRoot,
     window: &Window,
     cx: &gpui::App,
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<kit::messages::Footer>,
     lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
     press: impl Fn(crate::design::outcome::Press<A>, &mut Window, &mut gpui::App) + 'static,
 ) -> Vec<AnyElement> {
@@ -1359,7 +1363,7 @@ fn tracker_result(
 /// owns the Undo. Leaving that page takes its result back to the DM screen.
 pub(crate) fn pin_footer(
     root: &mut SplatRoot,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let origin = (root.app.page, root.app.screen.revision());
@@ -1393,22 +1397,19 @@ pub(crate) fn pin_footer(
 fn footer(
     root: &mut SplatRoot,
     contributed: Vec<tile::PageLine>,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     use crate::design::outcome::{Messages, PaneFrame};
-    let frame = PaneFrame::new();
+    let screen = root.app.page == crate::Page::Screen;
+    let history = kit::messages::Footer::new("screen-footer", window, cx);
+    let pin = PaneFrame::footer(false);
+    let frame = if screen { &history.frame } else { &pin };
     let mut messages = Messages::new();
     root.app
         .screen
-        .footer(&frame, &mut messages, screen::FooterAct::Undo);
-    let mut lines = messages.into_plain();
-    // The source page shows only the pin just made there. Its other tickets
-    // stay in the DM screen's footer.
-    if root.app.page != crate::Page::Screen {
-        let mut kept = false;
-        lines.retain(|line| line.ticket_order().is_none() || !std::mem::replace(&mut kept, true));
-    }
+        .footer(frame, &mut messages, screen::FooterAct::Undo);
+    let lines = messages.into_plain();
     if lines.is_empty() && contributed.is_empty() {
         return None;
     }
@@ -1424,12 +1425,12 @@ fn footer(
             (None, Some(words)) => said.insert(words.clone()),
             (None, None) => true,
         });
-    let folds = lines.len() > kit::messages::KEPT_SHOWN;
+    let folds = lines.len() + history.frame.folded() > kit::messages::KEPT_SHOWN;
     let mut lines = result_elements(
         root,
         window,
         cx,
-        "screen-footer",
+        history,
         &page_scope(),
         lines,
         kit::messages::handler(cx, |root, press, window, cx| {

@@ -728,12 +728,16 @@ pub(super) fn empty_scope(
         )
         .into_any_element()
     };
-    let lines = root.app.library.form_footer(&root.app.campaigns);
+    let footer = kit::messages::Footer::new("library-footer", window, cx);
+    let lines = root
+        .app
+        .library
+        .form_footer(&footer.frame, &root.app.campaigns);
     let scope = kit::UndoScope::new("library-empty-scope");
     let pane = kit::Pane::form("library-empty-scope", &scope)
         .padded()
         .child(body)
-        .messages(footer::render(&scope, lines, cx));
+        .messages(footer::render(footer, &scope, lines, cx));
     kit::v_flex()
         .size_full()
         .gap(L)

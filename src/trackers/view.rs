@@ -1081,13 +1081,22 @@ pub fn set_lines<'f>(
     else {
         return Vec::new();
     };
-    trackers
-        .set_results
-        .newest_first(owner.root.as_path())
-        .filter(|shown| {
-            let super::SetKept(line, entries) = shown.value();
-            line.session == owner.session && *entries != trackers.newest
-        })
+    let results = &trackers.set_results;
+    let rows = trackers.set_rows.get(
+        results.revision(),
+        (owner.clone(), trackers.revision.revision()),
+        || {
+            results
+                .positions(owner.root.as_path())
+                .filter_map(|(at, shown)| {
+                    let super::SetKept(line, entries) = shown.value();
+                    (line.session == owner.session && *entries != trackers.newest).then_some(at)
+                })
+                .collect()
+        },
+    );
+    results
+        .visible(frame, &rows)
         .map(|shown| {
             let entries = &shown.value().1;
             let label = super::label(&trackers.rules, &trackers.ledger, entries);

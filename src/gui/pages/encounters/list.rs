@@ -45,7 +45,8 @@ pub(super) fn render(
     };
     let revised = root.app.encounters.ledger_data(&story);
     let body = (*revised).clone();
-    let lines = root.app.encounters.list_footer();
+    let history = kit::messages::Footer::new("encounters-list-footer", window, cx);
+    let lines = root.app.encounters.list_footer(&history.frame);
     let empty = matches!(*body, Body::Empty { .. });
     let issues_open = root.pages.encounters.issues_open;
     let mut actions = Vec::new();
@@ -118,7 +119,7 @@ pub(super) fn render(
     let scope = kit::UndoScope::new("encounters-list");
     let mut pane = kit::Pane::form("encounters-list", &scope)
         .child(content)
-        .messages(footer("encounters-list-footer", &scope, lines, cx));
+        .messages(footer(history, &scope, lines, cx));
     if ledger {
         pane = pane.fixed();
     }

@@ -261,7 +261,7 @@ pub(super) fn editor_limit(add_width: Pixels) -> Pixels {
 
 /// Both editors keep their header, panes and results in one Undo scope.
 pub(super) fn editor_frame(
-    (editor_id, footer_id): (&'static str, &'static str),
+    (editor_id, footer_id): (&'static str, kit::messages::Footer),
     root: &SplatRoot,
     head: Div,
     body: AnyElement,
@@ -345,7 +345,7 @@ pub(super) fn narrow_panes(
 /// A pane's footer lines (`design::outcome::plain`) as kit messages
 /// (`kit::messages::lines`); each press goes to `Encounters::footer_press` with its ticket.
 pub(super) fn footer(
-    id: &'static str,
+    id: kit::messages::Footer,
     scope: &kit::UndoScope,
     lines: Vec<Line>,
     cx: &mut Context<SplatRoot>,
