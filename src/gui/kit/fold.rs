@@ -73,16 +73,24 @@ fn row(
     target(row, element_name(&id))
 }
 
-/// Only the control folds. The title can contain links or an editor. Let its
-/// lines set the row height even when the first line is shorter than the target.
-pub(super) fn title(line: Pixels, control: impl IntoElement, words: AnyElement) -> Div {
-    div().relative().w_full().pl(MIN_TARGET).child(words).child(
-        div()
-            .absolute()
-            .left_0()
-            .top((line - MIN_TARGET) / 2.0)
-            .child(control),
-    )
+/// Reserve the same column when a section is empty or its title is being edited.
+/// The words set the height even when the first line is shorter than the target.
+pub(super) fn title(words: AnyElement, toggle: Option<(Pixels, AnyElement)>) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .pl(MIN_TARGET)
+        .child(words)
+        .when_some(toggle, |row, (line, control)| {
+            row.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top((line - MIN_TARGET) / 2.0)
+                    .child(control),
+            )
+        })
+        .into_any_element()
 }
 
 type OnToggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;

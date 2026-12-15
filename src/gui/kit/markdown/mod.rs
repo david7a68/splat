@@ -2268,7 +2268,13 @@ impl RenderOnce for Markdown {
                             act(cell, table::Action::Fallback, window, cx)
                         });
                     }
-                    area
+                    // A literal selection has one input. Keep its first line at
+                    // the heading's edge when it starts on a heading.
+                    if !covered.is_empty() && draw.heading_row(&rows[covered.start]) {
+                        super::fold::title(area, None)
+                    } else {
+                        area
+                    }
                 };
                 (
                     Some(hole.range),
@@ -3036,6 +3042,15 @@ impl Draw {
         was
     }
 
+    /// The heading marker is present even before the section has a body to fold.
+    fn heading_row(&self, row: &Row) -> bool {
+        self.on_heading_fold.is_some()
+            && row.quotes == 0
+            && self.blocks[row.blocks.clone()]
+                .iter()
+                .any(|block| matches!(block, Block::Heading(_)))
+    }
+
     /// One row: its blocks, in the block quotes that hold it, or nothing when none of its blocks
     /// draws. A row of one element is that element. A row in a hole (`hidden`) draws no words,
     /// but a linked paragraph keeps its links' boxes and a table its columns, at no height.
@@ -3053,6 +3068,7 @@ impl Draw {
             stops: _,
         } = row;
         let mut elements = Vec::with_capacity(blocks.len());
+        let heading_row = self.heading_row(row);
         for at in blocks.clone() {
             let block = &self.blocks[at];
             let source = self.source_of(at);
@@ -3183,7 +3199,7 @@ impl Draw {
                                 .border_color(colors().rule)
                                 .px(S)
                         })
-                        .child(self.paragraph(at, paragraph, hidden, window, cx))
+                        .child(self.paragraph(at, paragraph, hidden, heading_row, window, cx))
                         .when(own_spacing, |block| {
                             block.pb(self.spacing).child(super::gap(paragraph.after))
                         })
@@ -3231,6 +3247,7 @@ impl Draw {
                             window,
                             cx,
                         ),
+                        None if heading_row => super::fold::title(heading.into_any_element(), None),
                         None => heading.into_any_element(),
                     };
                     Some(
@@ -3563,7 +3580,7 @@ impl Draw {
         };
         let control = super::target(control, name);
         if heading {
-            return super::fold::title(line, control, words).into_any_element();
+            return super::fold::title(words, Some((line, control.into_any_element())));
         }
         flex_row()
             .items_start()
@@ -3578,6 +3595,7 @@ impl Draw {
         at: usize,
         paragraph: &Paragraph,
         hidden: bool,
+        heading_row: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -3591,6 +3609,7 @@ impl Draw {
                 window,
                 cx,
             ),
+            _ if heading_row && paragraph.depth == 0 => super::fold::title(words, None),
             _ => words,
         };
         if paragraph.lead.is_none() && paragraph.depth == 0 {

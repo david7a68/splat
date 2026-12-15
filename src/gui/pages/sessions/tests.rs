@@ -10211,7 +10211,10 @@ fn editor_find_and_cell_menu_layout() {
         Seed::Campaign,
         |shell| {
             new_session_on_page(shell, "The river crossing");
-            set_note(shell, &long_note("## What happened\n\n## Camp\n\nAt dusk."));
+            set_note(
+                shell,
+                &long_note("## What happened\n\n## Camp\n\nAt dusk.\n\n## Next"),
+            );
             shell.click("Note text");
             shell.press("ctrl-home ctrl-f");
             let close = shell.expect_unclipped("Close find");
@@ -10244,6 +10247,14 @@ fn editor_find_and_cell_menu_layout() {
             assert!(
                 active.left() == next.left() && next.right() <= title.left(),
                 "fold controls line up before the titles: {active:?} {next:?} {title:?}"
+            );
+            let empty = shell
+                .text_bounds(|text| text == "Next")
+                .expect("empty section");
+            assert_eq!(
+                empty.left(),
+                title.left(),
+                "empty and foldable headings line up"
             );
             assert!(!painted(shell, "The ferryman waits by the reeds."));
             shell.capture(&format!("editor-find-and-fold__closed__{dims}"));

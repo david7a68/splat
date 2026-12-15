@@ -8395,6 +8395,15 @@ fn the_keyboard_stays_through_a_crossing() {
 fn a_heading_seat_takes_the_heading_type() {
     let mut shell = Shell::new("gpui-note-editor-type", Seed::Campaign);
     let pair = show(&mut shell, NOTE);
+    let section = "## Camp\nAt dusk.";
+    pair.reset_note_at(&mut shell, section, 0);
+    let left = shell.inspect(|cx| pair.note.bounds_at(0, cx).unwrap().left());
+    pair.reset(&mut shell, Which::Note, section, 0..section.len(), false);
+    assert_eq!(
+        shell.inspect(|cx| pair.note.bounds_at(0, cx).unwrap().left()),
+        left,
+        "selecting across rows keeps the heading in place"
+    );
     for (words, ty) in [
         ("The Ashford", Type::Title),
         ("Tonight", Type::Section),

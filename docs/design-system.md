@@ -5448,6 +5448,8 @@ Timeline work.
   (`moves::drop_held`).
 - A heading with words under it keeps its fold control while it holds the caret.
   Align the fold controls (`Section: Clues`) at the left edge of the note, before each title.
+  Reserve the same space for a heading with no body. A selection that starts on a heading
+  keeps that inset when it opens several rows in one input.
   Each control is a Tab stop at least 24 px tall and wide. Its caret points down while open
   and right while folded. Ctrl+Shift+[ folds the
   section the caret is in under its heading and puts the caret at the end of the heading line; on a heading
@@ -5764,10 +5766,9 @@ scenes along with link-only plan lines and counts them (`1 fight, 1 group and 2 
 Scenes fold first, so that the next fight's row and its primary action stay in view. Each row counts as it is
 when closed: when the closed rows, with the scenes, do not fit the pane, every scene folds. Opening details or a Log leaves the scenes in place.
 A result or the Scene field never changes the fold. Keep the heading at one height.
-When scenes fold, show an `N scenes` fold heading `L` after the Plan count.
-The caret and count form one button that reports its expanded state. It takes no line of its own,
-so no other row moves or narrows because scenes exist. A press opens the scenes in place or
-closes them again. The choice holds
+When scenes fold, show an `N scenes` fold heading above the Add strip.
+The whole row is one button that reports its expanded state. A press opens the scenes
+in place or closes them again. The choice holds
 for the session. Show scene results and refusals in the plan footer.
 **Scene** opens a text field at the end of the plan, with **Link a note**, **Add**
 and **Close**. Block a blank Add and explain how to proceed. With words, Enter

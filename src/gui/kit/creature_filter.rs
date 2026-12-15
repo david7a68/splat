@@ -15,7 +15,7 @@
 use super::{Button, Checkbox, Popover};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
-use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, XS, colors};
+use crate::gui::theme::{Density, ICON_SLOT, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce, SharedString,
     Styled, Window, div, prelude::*, px,
@@ -339,7 +339,7 @@ fn menu(
             } else {
                 values_block(id, facet, filter, values, on_change).into_any_element()
             };
-            rows = rows.child(div().pl(S).pb(XS).child(block));
+            rows = rows.child(div().pl(S + ICON_SLOT).pb(XS).child(block));
         }
     }
     // The menu scrolls its facts when the open ones are tall, with its bar in its own lane.
