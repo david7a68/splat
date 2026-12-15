@@ -145,11 +145,7 @@ impl Act {
             Self::Damage => Command::Damage(index, amount),
             Self::Heal => Command::Heal(index, amount),
             Self::TempHp => Command::TempHp(index, amount),
-            Self::SetHp => Command::Health(
-                index,
-                Some(amount),
-                run.fight.state.participants[index].max_hp,
-            ),
+            Self::SetHp => Command::Health(index, Some(amount), run.fight.rows()[index].max_hp),
         }
     }
 }
@@ -254,7 +250,7 @@ impl Run {
         let StandaloneRoll::Card { key, roll } = self.standalone.as_ref()? else {
             return None;
         };
-        let actor = self.fight.state.participants.get(self.panel_row())?;
+        let actor = self.fight.rows().get(self.panel_row())?;
         (&actor.key == key).then_some(roll)
     }
 }

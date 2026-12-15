@@ -545,13 +545,7 @@ impl Run {
 
     /// The sides this run already has, so that a new creature joins one and not a misspelling.
     pub fn sides_to_join(&self) -> Vec<String> {
-        let mut sides = vec![DEFAULT_SIDE.to_owned()];
-        for participant in &self.fight.state.participants {
-            if !sides.contains(&participant.side) {
-                sides.push(participant.side.clone());
-            }
-        }
-        sides
+        self.fight.side_names(vec![DEFAULT_SIDE.to_owned()])
     }
 }
 
@@ -683,23 +677,7 @@ impl Run {
         let Some(party) = &self.party else {
             return Vec::new();
         };
-        let mut rows = std::collections::BTreeMap::new();
-        for (index, p) in self.fight.state.participants.iter().enumerate() {
-            let row = rows.entry(p.definition.id).or_insert(index);
-            if p.present {
-                *row = index;
-            }
-        }
-        party
-            .iter()
-            .filter_map(|member| match rows.get(&member.entry.id) {
-                Some(&index) if self.fight.state.participants[index].present => None,
-                row => Some(MemberToJoin {
-                    member: member.clone(),
-                    absent: row.copied(),
-                }),
-            })
-            .collect()
+        self.fight.members_to_join(party)
     }
 
     /// A party member joins the fight late, as a group does, from Arrivals: a member who is in

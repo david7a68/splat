@@ -7,6 +7,8 @@ pub mod dock;
 pub use splat_campaign::encounter_run::effect;
 #[path = "encounter_run/fight.rs"]
 mod fight;
+#[path = "encounter_run/participants.rs"]
+mod participants;
 #[path = "encounter_run/save.rs"]
 mod save;
 use save::{SaveMove, Saving};
@@ -594,6 +596,7 @@ thread_local! {
 }
 
 struct Fight {
+    automatic_hp: Vec<SetupHp>,
     initiative: Initiative,
     storage: Option<Storage>,
     saving: Saving,
@@ -771,7 +774,6 @@ pub struct Run {
     tie_choice: Option<(String, String, crate::design::outcome::ChoiceWords)>,
     /// Never saved.
     pub carried: Option<CarriedHp>,
-    automatic_hp: Vec<SetupHp>,
     pub rest_order: u64,
     /// The last standalone roll. A participant's result follows that card.
     standalone: Option<dock::StandaloneRoll>,
@@ -1487,7 +1489,6 @@ impl Run {
             scale_read: crate::design::memo::Revised::new(()),
             tie_choice: None,
             carried: None,
-            automatic_hp: Vec::new(),
             rest_order: 0,
             standalone: None,
             recharged: None,
@@ -1546,7 +1547,7 @@ impl Run {
     /// One list drives both the warning and the route back to its first field.
     fn draft_inputs(&self) -> Vec<DraftInput> {
         let mut inputs = Vec::new();
-        for (index, p) in self.fight.state.participants.iter().enumerate() {
+        for (index, p) in self.fight.rows().iter().enumerate() {
             let has_note = self
                 .note_fields
                 .get(&p.key)
@@ -1608,7 +1609,7 @@ impl Run {
             .into_iter()
             .map(|input| match input {
                 DraftInput::Row(index, field) => {
-                    let name = self.fight.state.participants[index].shown_name();
+                    let name = self.fight.rows()[index].shown_name();
                     let field = match field {
                         RowDraft::Note => "DM note",
                         RowDraft::Tag => "tag",
@@ -1712,19 +1713,7 @@ impl Run {
     /// A row with explicit starting HP never enters this list, even if
     /// that HP happens to equal the last fight's value.
     pub(super) fn starting_hp(&mut self, rows: Vec<usize>, carry: Option<&Carry>) {
-        let mut sheets = Vec::new();
-        for index in rows {
-            let p = &mut self.fight.state.participants[index];
-            let sheet = (p.hp(), p.temporary_hp);
-            if carry.is_some_and(|carry| p.carry_over(carry).is_some()) {
-                sheets.push((index, sheet.0, sheet.1));
-            }
-            self.automatic_hp.push(SetupHp {
-                index,
-                sheet,
-                assigned: SetupHp::values(p),
-            });
-        }
+        let sheets = self.fight.starting_hp(rows, carry);
         if let Some(carry) = carry {
             self.note_carry(carry, sheets);
         }
@@ -1734,31 +1723,12 @@ impl Run {
     /// reversible step. Never write over a correction or a sheet update.
     pub fn switch_setup_session(&mut self, carry: Option<&Carry>) {
         if self.fight.state.phase != Phase::Setup
-            || self.automatic_hp.is_empty()
+            || self.fight.automatic_hp.is_empty()
             || self.keep_party_synced
         {
             return;
         }
-        let mut commands = Vec::new();
-        let mut sheets = Vec::new();
-        self.automatic_hp.retain(|row| {
-            let i = row.index;
-            let p = &self.fight.state.participants[i];
-            SetupHp::values(p) == row.assigned && !self.fight.syncs.contains_key(&i)
-        });
-        for row in &self.automatic_hp {
-            let i = row.index;
-            let mut next = self.fight.state.participants[i].clone();
-            next.set_hp(row.sheet.0);
-            next.temporary_hp = row.sheet.1;
-            if carry.is_some_and(|carry| next.carry_over(carry).is_some()) {
-                sheets.push((i, row.sheet.0, row.sheet.1));
-            }
-            if SetupHp::values(&next) != row.assigned {
-                commands.push(Command::Health(i, next.hp(), next.max_hp));
-                commands.push(Command::TempHp(i, next.temporary_hp));
-            }
-        }
+        let (commands, sheets) = self.fight.session_hp(carry);
         if !commands.is_empty() {
             if let Err(error) = self.hp_step(
                 commands,
@@ -1768,9 +1738,7 @@ impl Run {
                 self.error = Some(error);
                 return;
             }
-            for row in &mut self.automatic_hp {
-                row.assigned = SetupHp::values(&self.fight.state.participants[row.index]);
-            }
+            self.fight.remember_assigned_hp();
         }
         self.carried = carry.map(|carry| CarriedHp {
             saved: false,
@@ -1821,32 +1789,7 @@ impl Run {
         if self.fight.state.phase != Phase::Setup || order <= self.rest_order {
             return;
         }
-        let mut saved = Vec::new();
-        for (index, participant) in self.fight.state.participants.iter_mut().enumerate() {
-            if is_player(participant) && participant.max_hp.is_some() {
-                saved.push((index, participant.hp(), participant.temporary_hp));
-                participant.set_hp(participant.max_hp);
-                participant.temporary_hp = 0;
-            }
-        }
-        // FM1: Splat made this fill, not the DM, so it is no Undo step: `Use the saved HP` is
-        // the one way back. The rest came after every kept step, so each kept state gets the
-        // same full HP, and Undo of an older step never takes the rest away with it.
-        for state in self.fight.history.iter_mut().map(|step| &mut step.before) {
-            for (index, _, _) in &saved {
-                if let (Some(old), Some(now)) = (
-                    state.participants.get_mut(*index),
-                    self.fight.state.participants.get(*index),
-                ) && old.name == now.name
-                    && old.max_hp.is_some()
-                {
-                    old.set_hp(old.max_hp);
-                    old.temporary_hp = 0;
-                }
-            }
-        }
-        self.fight.state.last_change = Some(REST_STEP.into());
-        self.fight.state.log.push(REST_LOG.into());
+        let saved = self.fight.rest_saved_setup();
         self.carried = Some(CarriedHp {
             saved: true,
             from: "the long rest".into(),
@@ -1956,8 +1899,7 @@ impl Run {
         let full = !carried.sheets.is_empty()
             && carried.sheets.iter().all(|(index, _, _)| {
                 self.fight
-                    .state
-                    .participants
+                    .rows()
                     .get(*index)
                     .is_some_and(|p| p.hp() == p.max_hp && p.temporary_hp == 0)
             });
@@ -1977,8 +1919,7 @@ impl Run {
         for (index, hp, temp) in self.carried.iter().flat_map(|carried| &carried.sheets) {
             let p = self
                 .fight
-                .state
-                .participants
+                .rows()
                 .get(*index)
                 .ok_or("A hero with saved HP is no longer in this run.")?;
             commands.push(Command::Health(*index, *hp, p.max_hp));
@@ -1995,14 +1936,7 @@ impl Run {
     fn hp_step(&mut self, commands: Vec<Command>, name: &str, summary: &str) -> Result<(), String> {
         let start = self.fight.state.log.len();
         self.apply(Command::FromSheets(commands))?;
-        // One summary names the step before each hero's line. Undo takes the whole state back,
-        // so the summary goes with it, like the long rest's own line.
-        self.fight.state.log.insert(start, summary.into());
-        if let Some(step) = self.fight.history.last_mut() {
-            step.label = name.into();
-            step.target = None;
-        }
-        self.fight.state.last_change = Some(name.into());
+        self.fight.name_hp_step(start, name, summary);
         Ok(())
     }
     /// The carried values that still differ from the sheets, as one step back to the sheets.
@@ -2013,7 +1947,7 @@ impl Run {
         }
         let mut commands = Vec::new();
         for (index, hp, temp) in &carried.sheets {
-            let p = self.fight.state.participants.get(*index)?;
+            let p = self.fight.rows().get(*index)?;
             // Sync is reading the sheet itself, and these values may be older than that.
             let reading = self.fight.syncs.get(index).is_some_and(|sync| sync.ready());
             if !reading && (p.hp(), p.temporary_hp) != (*hp, *temp) {
@@ -2039,9 +1973,7 @@ impl Run {
     }
     /// The cursor retains the place to resume, even when its participant is away.
     pub fn current(&self) -> Option<usize> {
-        (self.fight.state.phase == Phase::Running)
-            .then(|| self.fight.state.order[self.fight.state.cursor])
-            .filter(|&at| self.fight.state.participants[at].present)
+        self.fight.current()
     }
     /// What a total set in combat does to the turn order, in words.
     fn initiative_notice(
@@ -2375,7 +2307,8 @@ impl Run {
             drafts.move_prefix(&format!("run/{}/", self.draft_owner), &format!("{owner}/"));
             self.draft_owner = self.id;
         }
-        for (index, p) in self.fight.state.participants.iter().enumerate() {
+        for index in 0..self.fight.rows().len() {
+            let p = &self.fight.rows()[index];
             let row = format!("{owner}/{}/{}", p.definition.id, p.key);
             let key = format!("{row}/note");
             if let Some((mut before, words)) = drafts.restore::<(String, String)>(&key) {
@@ -2476,27 +2409,13 @@ impl Run {
     }
     /// The sides in this run, in the order they first appear.
     pub fn side_names(&self) -> Vec<String> {
-        let mut sides = Vec::new();
-        for participant in &self.fight.state.participants {
-            if !sides.contains(&participant.side) {
-                sides.push(participant.side.clone());
-            }
-        }
-        sides
+        self.fight.side_names(Vec::new())
     }
     pub fn arrivals_in_run(&self) -> BTreeMap<Uuid, (usize, Option<i64>)> {
-        self.fight
-            .state
-            .participants
-            .iter()
-            .enumerate()
-            .filter_map(|(index, p)| {
-                Some((p.added_from.as_ref()?.group_id?, (index, p.initiative)))
-            })
-            .collect()
+        self.fight.arrivals_in_run()
     }
     pub fn select_arrival(&mut self, index: usize) {
-        if index < self.fight.state.participants.len() {
+        if index < self.fight.rows().len() {
             self.select(index);
             self.page.panel = Panel::Reference;
             self.page.scroll_to_selected = true;
@@ -2746,12 +2665,12 @@ impl Run {
         }
         let form = match to {
             Travel::Undo => {
-                let after = self.taken_back().ok_or("The fight has no step to undo.")?;
                 let (newest, older) = self
                     .fight
                     .history
                     .split_last()
                     .ok_or("The fight has no step to undo.")?;
+                let after = self.fight.with_confirmations(&newest.before);
                 let steps: Vec<_> = newest
                     .file
                     .displaced
@@ -2765,24 +2684,12 @@ impl Run {
             }
             Travel::Redo => {
                 let step = self.redo_step().ok_or("The fight has no step to redo.")?;
-                let (before, after) = self.redone(step);
+                let before = self.fight.state.clone();
+                let after = self.fight.with_confirmations(&step.after);
                 self.with_newest(campaign, &after, before, &step.label, step.from_sheet)?
             }
         };
         file_bytes(Ok(form)).map(Bytes::New)
-    }
-    /// Redo keeps the last sheet confirmation, as Undo does (`taken_back`).
-    fn redone(&self, step: &Undone) -> (State, State) {
-        let before = self.fight.state.clone();
-        let mut after = step.after.clone();
-        for (p, now) in after
-            .participants
-            .iter_mut()
-            .zip(&self.fight.state.participants)
-        {
-            p.combat_values = now.combat_values.clone();
-        }
-        (before, after)
     }
     /// The step Redo puts back, while the run is as the last Undo or Redo left it.
     pub fn redo_step(&self) -> Option<&Undone> {
@@ -2840,7 +2747,8 @@ impl Run {
                 let Some(step) = steps.pop() else {
                     return;
                 };
-                let (before, after) = self.redone(&step);
+                let before = self.fight.state.clone();
+                let after = self.fight.with_confirmations(&step.after);
                 let entering = before.phase != Phase::Running && after.phase == Phase::Running;
                 self.fight.state = after;
                 let id = self
@@ -2908,25 +2816,14 @@ impl Run {
             .and_then(Storage::baseline)
             .cloned())
     }
-    /// Undo keeps the last sheet confirmation, both in the file and on the roster.
-    fn taken_back(&self) -> Option<State> {
-        let mut previous = self.fight.history.last()?.before.clone();
-        // What D&D Beyond last confirmed is a fact, not a step that can be taken back.
-        for (p, now) in previous
-            .participants
-            .iter_mut()
-            .zip(&self.fight.state.participants)
-        {
-            p.combat_values = now.combat_values.clone();
-        }
-        Some(previous)
-    }
     /// The newest step leaves the run in memory, with no look at the run file, and the step
     /// its push dropped at the limit comes back. Only the one Undo (`travelled`) and the merge
     /// of typed initiative digits into one step call it. It gives the step's bytes from
     /// before it, which a merged step keeps.
     fn take_back(&mut self) -> Option<Before> {
-        let state = self.taken_back()?;
+        let state = self
+            .fight
+            .with_confirmations(&self.fight.history.last()?.before);
         let step = self.fight.history.pop()?;
         {
             self.fight.count_step();
@@ -2955,15 +2852,9 @@ impl Run {
     }
     /// Undo can take away an encounter group, and these all hold a participant's place.
     fn forget_removed_participants(&mut self) {
-        let count = self.fight.state.participants.len();
+        let count = self.fight.rows().len();
         // A draft belongs to its participant: one that left the run takes its words along.
-        let keys: BTreeSet<&str> = self
-            .fight
-            .state
-            .participants
-            .iter()
-            .map(|p| p.key.as_str())
-            .collect();
+        let keys: BTreeSet<&str> = self.fight.rows().iter().map(|p| p.key.as_str()).collect();
         self.effect_fields
             .retain(|key, _| keys.contains(key.as_str()));
         self.heal_fields
@@ -2979,12 +2870,12 @@ impl Run {
         {
             self.page.effect_open = None;
         }
-        self.fight.syncs.retain(|index, _| *index < count);
-        self.fight.sync_shadows.retain(|index, _| *index < count);
-        self.setup_inputs.retain(|index, _| *index < count);
         for totals in [&mut self.inline_totals, &mut self.correct_totals] {
             totals.retain(|key, _| keys.contains(key.as_str()));
         }
+        self.fight.syncs.retain(|index, _| *index < count);
+        self.fight.sync_shadows.retain(|index, _| *index < count);
+        self.setup_inputs.retain(|index, _| *index < count);
         self.page.live_initiative = self.page.live_initiative.filter(|edit| edit.row < count);
         for place in [&mut self.sheet_for, &mut self.page.focus_field] {
             *place = place.filter(|index| *index < count);
@@ -2994,16 +2885,7 @@ impl Run {
     /// The rules a single NPC roll can use. Initiative groups need a group to be different
     /// from individual rolls.
     pub fn roll_choices(&self) -> Vec<Grouping> {
-        let has_group = self
-            .fight
-            .state
-            .participants
-            .iter()
-            .any(|p| p.npc && p.initiative_group.is_some());
-        Grouping::ALL
-            .into_iter()
-            .filter(|mode| *mode != Grouping::Explicit || has_group)
-            .collect()
+        self.fight.roll_choices()
     }
 }
 
@@ -3026,24 +2908,10 @@ impl Run {
         )
     }
     pub fn next_up(&self) -> Option<usize> {
-        if self.fight.state.phase != Phase::Running {
-            return None;
-        }
-        let count = self.fight.state.order.len();
-        (1..=count)
-            .map(|step| self.fight.state.order[(self.fight.state.cursor + step) % count])
-            .find(|index| self.fight.state.participants[*index].present)
-            .filter(|index| Some(*index) != self.current())
+        self.fight.next_up()
     }
     pub fn linked_participants(&self) -> Vec<usize> {
-        self.fight
-            .state
-            .participants
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| remote_identity(p).is_some())
-            .map(|(index, _)| index)
-            .collect()
+        self.fight.linked_participants()
     }
     pub fn autosave(&mut self) {
         if self.needs_save() && self.fight.storage.is_some() && !self.has_disk_conflict() {
@@ -3061,7 +2929,7 @@ impl Run {
     pub fn strip(&self) -> Strip {
         use crate::combat_sync::SyncState;
         // The shown name, with its tag: the header and the DM screen's run tile read it.
-        let name = |index: usize| self.fight.state.participants[index].shown_name();
+        let name = |index: usize| self.fight.rows()[index].shown_name();
         Strip {
             round: self.fight.state.round,
             current: self.current().map(name),
@@ -3081,13 +2949,7 @@ impl Run {
     }
     /// Each player in this fight as they are now, by the character's identity.
     pub fn party_now(&self) -> BTreeMap<Uuid, FightRow> {
-        self.fight
-            .state
-            .participants
-            .iter()
-            .filter(|p| is_player(p))
-            .map(|p| (p.definition.id, FightRow::from(p)))
-            .collect()
+        self.fight.party_now()
     }
     /// Words for the notice line about the act the DM just took, from outside the run. The
     /// next run action clears them, as it clears every notice.
@@ -3146,12 +3008,7 @@ impl Run {
     ) -> Option<usize> {
         use crate::combat_sync::SyncState;
         let index = match key {
-            Some(key) => self
-                .fight
-                .state
-                .participants
-                .iter()
-                .position(|p| p.key == key)?,
+            Some(key) => self.fight.row_for_key(key)?,
             None => self.first_sync_in(state)?,
         };
         if self.sync_word(index) != Some(state) {
@@ -3175,7 +3032,7 @@ impl Run {
     /// The character whose sheet the side panel wants, if its participant is linked: the
     /// selection, or the actor while an action is armed.
     pub fn wanted_sheet(&self) -> Option<String> {
-        remote_identity(self.fight.state.participants.get(self.panel_row())?).map(|(_, id)| id)
+        remote_identity(self.fight.rows().get(self.panel_row())?).map(|(_, id)| id)
     }
     /// A sheet the shell found for the panel's participant, or none.
     pub fn set_sheet(&mut self, record: Option<&splat::character::EntitySnapshot>) {
@@ -3199,7 +3056,7 @@ impl Run {
             .syncs
             .iter()
             .filter(|(_, sync)| wanted(sync))
-            .filter_map(|(index, _)| self.fight.state.participants.get(*index))
+            .filter_map(|(index, _)| self.fight.rows().get(*index))
             .map(|p| p.name.clone())
             .collect()
     }
@@ -3234,7 +3091,7 @@ impl Run {
             .iter()
             .filter_map(|(index, sync)| {
                 let groups = sync.unsent_group_names();
-                let name = self.fight.state.participants.get(*index)?.shown_name();
+                let name = self.fight.rows().get(*index)?.shown_name();
                 (!groups.is_empty()).then(|| format!("{name} ({})", groups.join(", ")))
             })
             .collect::<Vec<_>>();
@@ -3588,128 +3445,19 @@ impl Run {
         }
         // Inspiration the run spent goes to each sheet that can take it now.
         self.settle_spent_inspiration();
-        let mut changed_participants = Vec::new();
-        let mut sheet_indices = Vec::new();
-        let mut identities = std::collections::BTreeSet::new();
-        let mut changes = Vec::new();
-        let mut from_sheet = Vec::new();
-        let mut from_panel = Vec::new();
-        let mut choice_indices = Vec::new();
-        for (index, sync) in &mut self.fight.syncs {
-            if ended && sync.enabled && !sync.pending_work() {
-                continue;
-            }
-            if sync.updated {
-                self.notice = None;
-            }
-            let p = &mut self.fight.state.participants[*index];
-            let Some((campaign, id)) = remote_identity(p) else {
-                continue;
-            };
-            if linked != Some(campaign.as_str()) {
-                sync.stop();
-                sync.error = Some(
-                    "Link this campaign to the character’s D&D Beyond campaign to sync.".into(),
-                );
-                continue;
-            }
-            if sync.enabled && !identities.insert(id.clone()) {
-                sync.stop();
-                sync.error = Some("Another participant is already syncing this character.".into());
-                continue;
-            }
-            // Recorded while sync was stopped: these cannot go yet, and they count.
-            if sync.stopped_after_read() {
-                let values = sync.values().clone();
-                let max = sync.max_hp();
-                for group in groups_that_differ(p, &values, max) {
-                    if let Some(local) = values
-                        .get(group.key())
-                        .and_then(|t| local_group(p, group, t, max))
-                    {
-                        sync.note_while_stopped(group.key(), local);
-                    }
-                }
-            }
-            let before = SheetShadow::of(p);
-            if sync.ready()
-                && let Some(shadow) = self.fight.sync_shadows.get(index)
-            {
-                if let Some(mut hp) = sync.values().get(SheetGroup::Hp.key()).cloned() {
-                    if before.hp != shadow.hp
-                        && let (Some(current), Some(max)) = (before.hp, sync.max_hp())
-                    {
-                        hp["removedHitPoints"] = (max - current).max(0).into();
-                    }
-                    if before.temp != shadow.temp {
-                        hp["temporaryHitPoints"] = before.temp.into();
-                    }
-                    sync.set_group(SheetGroup::Hp.key(), hp);
-                }
-                if before.successes != shadow.successes || before.failures != shadow.failures {
-                    sync.set_group(SheetGroup::Death.key(),serde_json::json!({"successCount":before.successes,"failCount":before.failures}));
-                }
-                // Only what the sheet knows: an effect's words and a count stay in the run.
-                let group = SheetGroup::Conditions;
-                if shadow_differences(&before, shadow).contains(&group)
-                    && let Some(conditions) = sync
-                        .values()
-                        .get(group.key())
-                        .and_then(|t| local_group(p, group, t, sync.max_hp()))
-                {
-                    sync.set_group(group.key(), conditions);
-                }
-            }
-            sync.tick(ctx, session.clone(), epoch, &campaign, &id);
-            let first_read = sync.take_first_read();
-            if first_read {
-                hold_local_changes(p, sync);
-            }
-            if sync.ready() {
-                let participant_before = p.clone();
-                let maximum_before = p.max_hp;
-                apply_sheet_values(p, sync.values(), sync.max_hp());
-                let after = SheetShadow::of(p);
-                // Anything that reached the run here took no step of its own. Undo would put
-                // the older value back and send it, so the steps before it end here.
-                let changed =
-                    !shadow_differences(&before, &after).is_empty() || maximum_before != p.max_hp;
-                if changed {
-                    changed_participants.push((*index, participant_before));
-                    let line =
-                        change_line(&p.shown_name(), &before, &after, (maximum_before, p.max_hp));
-                    if !sync.chose_remote && (sync.updated || first_read) {
-                        sheet_indices.push(*index);
-                        from_sheet.push(line);
-                    } else {
-                        from_panel.push(line);
-                        choice_indices.push(*index);
-                    }
-                }
-                // Only what D&D Beyond has confirmed. Saving unsent values here would make
-                // them look matched after a close, and the next read would replace them.
-                let confirmed = sync.confirmed().cloned().unwrap_or_default();
-                if changed || p.combat_values != confirmed {
-                    p.combat_values = confirmed;
-                    changes.push(p.name.clone());
-                }
-                self.fight.sync_shadows.insert(*index, after);
-                sync.updated = false;
-                sync.chose_remote = false;
-            } else {
-                self.fight.sync_shadows.remove(index);
-            }
+        let changes = self.fight.sync_rows(ctx, session, epoch, linked);
+        if changes.clear_notice {
+            self.notice = None;
         }
-        if !changes.is_empty() {
-            // The sheet's values are in the run before any step they make: not on disk yet.
+        if changes.changed {
             self.changed();
-            if !from_sheet.is_empty() || !from_panel.is_empty() {
-                let mut before_sync = self.fight.state.clone();
-                for (index, participant) in changed_participants {
-                    before_sync.participants[index] = participant;
-                }
-                self.reconcile_sync_history(&before_sync, &sheet_indices, &choice_indices);
-                self.note_sync_changes(&from_sheet, &from_panel);
+            if let Some(before) = changes.before {
+                self.reconcile_sync_history(
+                    &before,
+                    &changes.sheet_indices,
+                    &changes.choice_indices,
+                );
+                self.note_sync_changes(&changes.from_sheet, &changes.from_panel);
             }
             if self.fight.storage.is_some() {
                 let _ = self.save();
@@ -3718,151 +3466,12 @@ impl Run {
     }
 }
 impl Run {
-    fn participant_edit(participant: &Participant) -> serde_json::Value {
-        let mut value = serde_json::to_value(participant).expect("a saved participant");
-        // Read confirmations are facts, not changes made by the history step.
-        if let Some(fields) = value.as_object_mut() {
-            fields.remove("combat_values");
-            fields.remove("started");
-        }
-        value
-    }
-
-    /// Snapshots include the whole run. Drop a step only if it changed this character,
-    /// then carry the new sheet values through the snapshots that remain.
     fn reconcile_sync_history(&mut self, before: &State, indices: &[usize], choices: &[usize]) {
-        // The sheet's values change the steps; Redo's states would put the old values back.
-        self.fight.redo = Redo::None;
-        // No file's bytes from before hold the sheet's values.
-        self.fight.rebuild_all(Rebuilt::Changed);
-        let mut dropped = Vec::new();
-        // A multi-target step is atomic. If it also touched another participant, its
-        // older steps cannot safely cross this boundary either. Say which steps were lost.
-        let mut affected: BTreeSet<usize> = indices.iter().copied().collect();
-        loop {
-            let old = affected.len();
-            for (at, previous) in self.fight.history.iter().enumerate() {
-                let previous = &previous.before;
-                let next = self
-                    .fight
-                    .history
-                    .get(at + 1)
-                    .map_or(before, |next| &next.before);
-                let changed: Vec<_> = (0..next.participants.len().max(previous.participants.len()))
-                    .filter(|index| {
-                        match (
-                            previous.participants.get(*index),
-                            next.participants.get(*index),
-                        ) {
-                            (Some(a), Some(b)) => {
-                                Self::participant_edit(a) != Self::participant_edit(b)
-                            }
-                            // A row that joins (or leaves) is a change of who is in the
-                            // fight, not an edit of that row: a late arrival's sheet does not
-                            // reach steps from before it was here.
-                            _ => false,
-                        }
-                    })
-                    .collect();
-                if changed.iter().any(|index| affected.contains(index)) {
-                    affected.extend(changed);
-                }
-            }
-            if old == affected.len() {
-                break;
-            }
-        }
-        let indices: Vec<_> = affected.into_iter().collect();
-        let mut saved = self.fight.saved_steps.min(self.fight.history.len());
-        let touched: Vec<bool> = (0..self.fight.history.len())
-            .map(|at| {
-                let previous = &self.fight.history[at].before;
-                let next = self
-                    .fight
-                    .history
-                    .get(at + 1)
-                    .map_or(before, |next| &next.before);
-                indices.iter().any(|index| {
-                    match (
-                        previous.participants.get(*index),
-                        next.participants.get(*index),
-                    ) {
-                        (Some(a), Some(b)) => {
-                            Self::participant_edit(a) != Self::participant_edit(b)
-                        }
-                        // Not in this snapshot, or joined in this step: a membership change.
-                        _ => false,
-                    }
-                })
-            })
-            .collect();
-        // A step a dropped step had put back goes with it; the rest keep theirs (`Rebuilt`).
-        for (at, (mut step, touches)) in std::mem::take(&mut self.fight.history)
-            .into_iter()
-            .zip(touched)
-            .enumerate()
-        {
-            if touches {
-                saved -= usize::from(at < self.fight.saved_steps);
-                self.fight.step_results.owner_changed(&StepOwner {
-                    run: self.fight.results_scope,
-                    step: step.id,
-                });
-                dropped.push(step.label);
-                continue;
-            }
-            // The sheet's values go only to the snapshots that hold the row.
-            for index in &indices {
-                if let Some(row) = step.before.participants.get_mut(*index) {
-                    *row = self.fight.state.participants[*index].clone();
-                }
-            }
-            self.fight.history.push(step);
-        }
-        self.fight.saved_steps = saved;
+        let (removed, choice) = self.fight.reconcile_sync_history(before, indices, choices);
         self.prune_casts();
-        self.removed_steps = dropped.len();
-        if !dropped.is_empty() {
-            let line = format!("Sheet update removed Undo steps: {}.", dropped.join("; "));
-            self.fight.state.log.push(line.clone());
-            for step in &mut self.fight.history {
-                step.before.log.push(line.clone());
-            }
-        }
-        if !choices.is_empty() {
-            let mut previous = before.clone();
-            for index in &indices {
-                previous.participants[*index] = self.fight.state.participants[*index].clone();
-            }
-            let label = if let [index] = choices {
-                let old = &before.participants[*index];
-                let now = &self.fight.state.participants[*index];
-                let what = if old.conditions == now.conditions
-                    && old.successes == now.successes
-                    && old.failures == now.failures
-                {
-                    "HP"
-                } else {
-                    "values"
-                };
-                format!("{SHEET_SOURCE}{what} for {}", now.name)
-            } else {
-                format!(
-                    "{SHEET_SOURCE}values for {}",
-                    crate::design::count(choices.len(), "character", "characters")
-                )
-            };
-            // One character's step names that row; a count of characters names none.
-            let target = match choices {
-                [index] => Some(self.fight.state.participants[*index].name.clone()),
-                _ => None,
-            };
-            self.fight.state.last_change = Some(Fight::change_with_result(
-                &self.fight.state,
-                &label,
-                target.as_deref(),
-            ));
-            self.keep_own_step(previous, (label, target), true);
+        self.removed_steps = removed;
+        if let Some((previous, named)) = choice {
+            self.keep_own_step(previous, named, true);
         }
     }
 
@@ -3879,14 +3488,7 @@ impl Run {
         let mut changes: Vec<String> = Vec::new();
         for line in from_sheet {
             for (index, part) in line.split(", ").enumerate() {
-                if index == 0
-                    || self
-                        .fight
-                        .state
-                        .participants
-                        .iter()
-                        .any(|p| part.starts_with(&p.name))
-                {
+                if index == 0 || self.fight.rows().iter().any(|p| part.starts_with(&p.name)) {
                     changes.push(part.to_owned());
                 } else if let Some(last) = changes.last_mut() {
                     last.push_str(", ");
@@ -3908,8 +3510,7 @@ impl Run {
             let more = self.notice_changes.saturating_sub(1);
             let first = self
                 .fight
-                .state
-                .participants
+                .rows()
                 .iter()
                 .find_map(|participant| {
                     first.strip_prefix(&participant.name).map(|rest| {
@@ -3931,38 +3532,7 @@ impl Run {
             };
             format!("{summary}{}", removed.as_deref().unwrap_or(""))
         });
-        self.fight.state.log.push(what.clone());
-        for step in &mut self.fight.history {
-            step.before.log.push(what.clone());
-        }
-        let names: Vec<_> = self
-            .fight
-            .state
-            .participants
-            .iter()
-            .filter(|p| from_sheet.iter().any(|line| line.starts_with(&p.name)))
-            .map(|p| format!("Undo for {} stops here", p.name))
-            .collect();
-        self.notice = (!from_sheet.is_empty()).then(|| {
-            if names.is_empty() {
-                what
-            } else {
-                format!("{what} {}.", names.join(". "))
-            }
-        });
-        self.fight.undo_stopped = true;
-        let names: Vec<_> = self
-            .fight
-            .state
-            .participants
-            .iter()
-            .filter(|p| from_sheet.iter().any(|line| line.starts_with(&p.name)))
-            .map(|p| p.name.as_str())
-            .collect();
-        self.fight.undo_boundary = Some(match names.as_slice() {
-            [name] => format!("Nothing to undo since {name}’s sheet changed"),
-            _ => "Nothing to undo since the sheets changed".to_owned(),
-        });
+        self.notice = self.fight.record_sync_changes(what, from_sheet);
     }
     /// A sheet changed outside Splat, with these words for what changed.
     #[cfg(any(test, feature = "test-support"))]
@@ -3970,8 +3540,7 @@ impl Run {
         let before = self.fight.state.clone();
         let indices: Vec<_> = self
             .fight
-            .state
-            .participants
+            .rows()
             .iter()
             .enumerate()
             .filter(|(_, p)| lines.iter().any(|line| line.starts_with(&p.name)))
@@ -4164,8 +3733,7 @@ impl Run {
         };
         self.portraits = self
             .fight
-            .state
-            .participants
+            .rows()
             .iter()
             .filter_map(remote_identity)
             .map(|(remote, id)| {
@@ -4227,7 +3795,7 @@ impl Run {
     /// One participant's HP and conditions.
     #[cfg(test)]
     pub fn combat_state_for_test(&self, index: usize) -> (Option<i64>, Vec<String>) {
-        let participant = &self.fight.state.participants[index];
+        let participant = &self.fight.rows()[index];
         let words = participant.conditions.iter().map(Condition::words);
         (participant.hp(), words.collect())
     }
@@ -4286,7 +3854,7 @@ impl Run {
             && let Some(entry) = entries.iter().find(|entry| entry.id == source)
         {
             self.roster_source = Some((root.to_owned(), entry.path.clone()));
-            for participant in &self.fight.state.participants {
+            for participant in self.fight.rows() {
                 self.roster_names.insert(
                     participant.definition.id.to_string(),
                     participant.definition.name.clone(),
@@ -4856,23 +4424,7 @@ impl Run {
     }
 
     fn unsent_players(&self) -> impl Iterator<Item = (usize, &Participant)> {
-        self.fight
-            .state
-            .participants
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| remote_identity(p).is_some())
-            // As a first read would judge it. Before any match, a difference from the start
-            // is the DM's.
-            .filter(|(_, p)| match &p.started {
-                Some(started) if p.combat_values.is_empty() => {
-                    !shadow_differences(&SheetShadow::of(p), started).is_empty()
-                }
-                _ => {
-                    !p.combat_values.is_empty()
-                        && !groups_that_differ(p, &p.combat_values, p.max_hp).is_empty()
-                }
-            })
+        self.fight.unsent_players()
     }
 }
 
@@ -4954,18 +4506,17 @@ pub use splat_content_ui::roster::calendar_date;
 impl Run {
     /// A participant's name, maximum HP and presence, for a test of what reached the run.
     pub fn participant_stats(&self, index: usize) -> (String, Option<i64>, bool) {
-        let p = &self.fight.state.participants[index];
+        let p = &self.fight.rows()[index];
         (p.name.clone(), p.max_hp, p.present)
     }
     /// How many participants the run holds.
     pub fn participant_count(&self) -> usize {
-        self.fight.state.participants.len()
+        self.fight.rows().len()
     }
     /// Each participant's roll key when each rolls on its own (`Grouping::Individual`).
     pub fn individual_roll_keys(&self) -> Vec<String> {
         self.fight
-            .state
-            .participants
+            .rows()
             .iter()
             .map(|p| Fight::roll_key(p, Grouping::Individual))
             .collect()
@@ -4974,7 +4525,7 @@ impl Run {
         self.keep_party_synced
     }
     pub fn hp_of(&self, index: usize) -> Option<i64> {
-        self.fight.state.participants[index].hp()
+        self.fight.rows()[index].hp()
     }
     pub fn simulate_connection(&mut self) {
         self.simulate_connection = true;
@@ -4995,40 +4546,20 @@ impl Run {
         self.fight.undo_stopped = false;
     }
     pub fn simulate_untimed(&mut self) -> Vec<Vec<Condition>> {
-        self.fight
-            .state
-            .participants
-            .iter_mut()
-            .map(|p| {
-                let untimed = p.conditions.iter().map(|c| c.name().into()).collect();
-                std::mem::replace(&mut p.conditions, untimed)
-            })
-            .collect()
+        self.fight.simulate_untimed()
     }
     pub fn simulate_conditions(&mut self, conditions: Vec<Vec<Condition>>) {
-        for (p, conditions) in self.fight.state.participants.iter_mut().zip(conditions) {
-            p.conditions = conditions;
-        }
+        self.fight.simulate_conditions(conditions)
     }
     pub fn simulate_rename(&mut self, name: &str, to: &str) {
-        let participant = self
-            .fight
-            .state
-            .participants
-            .iter_mut()
-            .find(|p| p.name == name)
-            .expect("participant in this run");
-        participant.name = to.to_owned();
-        // A rename in play is a step, which counts in `revision`.
-        self.fight.count_step();
+        self.fight.simulate_rename(name, to)
     }
     /// A read of this sheet with the damage it had at the last match, plus `more_damage`. Test
     /// builds have no live sheet, so this goes through the same comparison that a live read does.
     pub fn simulate_read(&mut self, name: &str, more_damage: i64) {
         let (index, participant) = self
             .fight
-            .state
-            .participants
+            .rows()
             .iter()
             .enumerate()
             .find(|(_, p)| p.name == name)
@@ -5067,8 +4598,7 @@ impl Run {
     pub fn simulate_sync_state(&mut self, name: &str, state: crate::combat_sync::SyncState) {
         let (index, participant) = self
             .fight
-            .state
-            .participants
+            .rows()
             .iter()
             .enumerate()
             .find(|(_, p)| p.name == name)
@@ -6398,6 +5928,13 @@ mod tests {
             2,
             format!("Hold Person 2 rounds, start of {}’s turn", names[1]),
         ));
+        let timed = run.simulate_untimed();
+        assert_eq!(
+            run.state().participants[2].conditions[1],
+            "Hold Person",
+            "hide the clock"
+        );
+        run.simulate_conditions(timed);
         assert_eq!(
             run.apply(Command::Condition(
                 2,
@@ -8937,6 +8474,11 @@ mod tests {
         run.play(Command::Damage(0, 4));
         connected_tick(&mut run);
         offline_tick(&mut run);
+        assert_eq!(
+            run.unsent_players().next().map(|(i, _)| i),
+            Some(0),
+            "unsent sheet row"
+        );
         assert_eq!(run.stranded_names(), vec![name], "the dialog's promise");
 
         let mut reopened = close_and_reopen(&mut run, campaign);
@@ -9783,6 +9325,12 @@ mod tests {
         assert_eq!(reopened.tied_count(), 0);
         reopened.play(Command::Initiative(0, Some(12)));
         assert_eq!(reopened.tied_count(), 3);
+        let first = reopened.state().order[0];
+        assert_eq!(
+            reopened.setup_tie_directions_at(first, 0),
+            Some((0, None, Some(1))),
+            "the first tied row can move down"
+        );
         reopened.play(Command::Initiative(1, Some(12)));
         assert!(reopened.fight.state.participants[1].shared_roll.is_none());
         reopened.undo();
@@ -10789,6 +10337,17 @@ mod tests {
         assert_eq!((hero.hp(), hero.temporary_hp), (Some(41), 0));
         // A ruling is not what the sheet began with, so sync treats it as the DM's value.
         assert_eq!(hero.started.as_ref().and_then(|s| s.hp), Some(7));
+
+        // After each session switch the automatic values are still eligible for the next.
+        let mut setup = Run::new("Setup".into(), vec![hero.clone()], String::new()).unwrap();
+        setup.starting_hp(vec![0], Some(&carry));
+        setup.switch_setup_session(Some(&rested));
+        setup.switch_setup_session(Some(&carry));
+        assert_eq!(
+            setup.state().participants[0].hp(),
+            Some(7),
+            "back to the first session"
+        );
 
         let mut run = Run::new("Next".into(), vec![hero.clone()], String::new()).unwrap();
         run.note_carry(&rested, vec![(0, Some(11), 0)]);
@@ -11811,7 +11370,8 @@ mod tests {
         let mut run = started();
         let group = guard_group("Reserve", 2);
         let id = group.id;
-        run.play(Command::AddGroup(group, Some(9)));
+        run.play(Command::AddGroup(group.clone(), Some(9)));
+        assert_eq!(run.group_joined(&group), Some(1), "arrival panel round");
         let last_arrival_round = |run: &Run| {
             let last = run
                 .fight
@@ -13254,6 +12814,7 @@ mod tests {
         let mut run = run();
         run.fight.initiative.grouping = Grouping::BySide;
         begin(&mut run);
+        assert!(run.joins_side("enemies"), "offer the existing side total");
         run.fight.state.random = Random::controlled([]);
         run.play(Command::AddGroup(mixed_group(), None));
         assert!(
@@ -13682,6 +13243,17 @@ mod tests {
     #[test]
     fn setup_commands_finish_their_fields() {
         let mut run = run();
+        run.simulate_rename("Guard 1", "Watch captain");
+        assert_eq!(
+            run.state().participants[0].name,
+            "Watch captain",
+            "the renamed row"
+        );
+        assert_eq!(
+            run.conc_save_bonus(0),
+            None,
+            "no bonus without Constitution"
+        );
         let key = run.fight.state.participants[0].key.clone();
         run.heal_fields.insert(key.clone(), "2".into());
         run.heal_in_setup(&key);

@@ -337,8 +337,7 @@ impl Run {
                 && self.dock.amount.is_empty()
                 && self
                     .fight
-                    .state
-                    .participants
+                    .rows()
                     .get(self.page.selected)
                     .is_some_and(|p| p.key == offer.key)
         })
@@ -374,9 +373,7 @@ impl Run {
     /// Tests only: offer this damage on the selected row, as a short attack would.
     #[cfg(any(test, feature = "test-support"))]
     pub fn offer_for_test(&mut self, damage: i64) {
-        let key = self.fight.state.participants[self.page.selected]
-            .key
-            .clone();
+        let key = self.fight.rows()[self.page.selected].key.clone();
         self.dock.step(Move::Offer(HitOffer { key, damage }));
     }
 
@@ -429,7 +426,7 @@ const REROLL_CHOICES: usize = 8;
 const ENDED: &str = "This encounter has ended. Undo the ending to continue.";
 
 /// A save bonus from a stat block: its Save value, or else its ability modifier.
-fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
+pub(super) fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
     let ability = ability.to_lowercase();
     entry
         .stat(&format!("save_{ability}"))
@@ -516,7 +513,7 @@ impl Run {
 
     /// The row, if it is still in the run.
     pub fn existing(&self, row: Option<usize>) -> Option<usize> {
-        row.filter(|row| *row < self.fight.state.participants.len())
+        row.filter(|row| *row < self.fight.rows().len())
     }
 
     /// The one way a spell tile marks concentration, with a roll or without (its Cast): the
@@ -524,7 +521,7 @@ impl Run {
     /// spell it concentrated on before ends, with the saves owed for it; the same spell again
     /// is no step. Only in combat.
     pub fn concentrate_on(&mut self, caster: usize, spell: &str) {
-        let Some(p) = self.fight.state.participants.get(caster) else {
+        let Some(p) = self.fight.rows().get(caster) else {
             return;
         };
         let already = p.concentrates() && p.conc_spell() == Some(spell);
@@ -590,7 +587,7 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) -> Result<(), String> {
-        let who = self.fight.state.participants[actor].shown_name();
+        let who = self.fight.rows()[actor].shown_name();
         let mode = if inspired { Mode::Advantage } else { mode };
         let outcome = self.record(
             |random| rolls::make(&who, link, mode, (0, 0), None, random),
@@ -601,7 +598,7 @@ impl Run {
         }
         if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             self.standalone = Some(super::dock::StandaloneRoll::Card {
-                key: self.fight.state.participants[actor].key.clone(),
+                key: self.fight.rows()[actor].key.clone(),
                 roll: first.clone(),
             });
             self.dock.step(Move::Badge(actor, first.headline().into()));
@@ -623,7 +620,7 @@ impl Run {
             || self
                 .fight
                 .spent_inspiration
-                .contains(&self.fight.state.participants[row].key)
+                .contains(&self.fight.rows()[row].key)
         {
             return false;
         }
@@ -690,7 +687,7 @@ impl Run {
         if !self.has_inspiration(kept.actor) || !self.reroll_stands(&kept) {
             return Ok(());
         }
-        let who = self.fight.state.participants[kept.actor].shown_name();
+        let who = self.fight.rows()[kept.actor].shown_name();
         let changes = self.changes(kept.actor);
         let (outcome, ..) = self.record(
             |random| rolls::reroll(&who, &kept.outcome, die, changes, random),
@@ -714,7 +711,7 @@ impl Run {
             self.show_attack(kept.shown, &outcome);
         } else if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             if let Some(super::dock::StandaloneRoll::Card { key, roll }) = &mut self.standalone
-                && *key == self.fight.state.participants[kept.actor].key
+                && *key == self.fight.rows()[kept.actor].key
                 && Some(&*roll) == kept.outcome.first.as_ref().or(kept.outcome.damage.as_ref())
             {
                 *roll = first.clone();
@@ -745,15 +742,7 @@ impl Run {
 
     /// A run's change to the actor's attack and damage, from its encounter or group.
     pub fn changes(&self, actor: usize) -> (i64, i64) {
-        self.fight.state.participants[actor]
-            .changes
-            .as_ref()
-            .map_or((0, 0), |changes| {
-                (
-                    changes.overrides.attack_bonus.unwrap_or(0),
-                    changes.overrides.damage_bonus.unwrap_or(0),
-                )
-            })
+        self.fight.changes(actor)
     }
 
     /// Roll on the run's dice, and write the Log lines in every Undo step too, so Undo keeps
@@ -782,14 +771,13 @@ impl Run {
     pub fn panel_row(&self) -> usize {
         self.armed()
             .map(|armed| armed.actor)
-            .filter(|row| *row < self.fight.state.participants.len())
+            .filter(|row| *row < self.fight.rows().len())
             .unwrap_or(self.page.selected)
     }
 
     /// True for a party member, whose player rolls their own dice.
     pub fn player(&self, row: usize) -> bool {
-        let p = &self.fight.state.participants[row];
-        p.side == "party" || super::is_player(p)
+        self.fight.player(row)
     }
 
     /// A click on a row while an action is armed: the row becomes its target.
@@ -943,7 +931,7 @@ impl Run {
     pub(super) fn row_menu_sections(&self, row: usize) -> Vec<(String, Vec<(String, RowChoice)>)> {
         let mut sections: Vec<(String, Vec<(String, RowChoice)>)> = Vec::new();
         if let Some(armed) = self.armed().filter(|armed| armed.actor != row) {
-            let name = &self.fight.state.participants[row].shown_name();
+            let name = &self.fight.rows()[row].shown_name();
             let heading = match &armed.link {
                 RollLink::SaveDc { label, ability, .. } => {
                     format!("{name}’s {ability} save against {label}")
@@ -1029,8 +1017,7 @@ impl Run {
         // The row's counters, for the keyboard: each with the moves its state allows.
         let counters: Vec<(String, RowChoice)> = self
             .fight
-            .state
-            .participants
+            .rows()
             .get(row)
             .into_iter()
             .flat_map(|p| p.conditions.iter().enumerate())
@@ -1065,10 +1052,7 @@ impl Run {
             .collect();
         if !counters.is_empty() {
             sections.push((
-                format!(
-                    "{} · Counters",
-                    self.fight.state.participants[row].shown_name()
-                ),
+                format!("{} · Counters", self.fight.rows()[row].shown_name()),
                 counters,
             ));
         }
@@ -1084,34 +1068,7 @@ impl Run {
         actor: usize,
         row: usize,
     ) -> Option<bool> {
-        if let Some(holds) = rolls::condition_by_mode(when, mode) {
-            return Some(holds);
-        }
-        let words = when.text.to_lowercase();
-        if words.ends_with("is bloodied") {
-            let who = if words.contains("the target") {
-                row
-            } else {
-                actor
-            };
-            let p = &self.fight.state.participants[who];
-            return match crate::design::hp_state(p.hp(), p.max_hp) {
-                crate::design::HpState::Unknown => None,
-                state => Some(matches!(
-                    state,
-                    crate::design::HpState::Bloodied | crate::design::HpState::Zero
-                )),
-            };
-        }
-        // `if the target has more than 20 Hit Points`, from a save's `Otherwise`.
-        if let Some(limit) = words
-            .strip_prefix("if the target has more than ")
-            .and_then(|rest| rest.strip_suffix(" hit points"))
-            .and_then(|number| number.parse::<i64>().ok())
-        {
-            return self.fight.state.participants[row].hp().map(|hp| hp > limit);
-        }
-        None
+        self.fight.condition_holds(when, mode, actor, row)
     }
 
     /// Whether a condition holds for every one of `rows`. `None` when the run cannot tell for
@@ -1249,7 +1206,7 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) -> Result<(), String> {
-        let who = self.fight.state.participants[actor].shown_name();
+        let who = self.fight.rows()[actor].shown_name();
         let changes = self.changes(actor);
         let outcome = self.record(
             |random| rolls::make(&who, link, mode, changes, None, random),
@@ -1268,7 +1225,7 @@ impl Run {
     /// An attack's result on its target's row, and its damage in Amount.
     pub(super) fn show_attack(&mut self, row: usize, outcome: &Outcome) {
         self.aim(row);
-        let armor = self.fight.state.participants[row].armor_class;
+        let armor = self.fight.rows()[row].armor_class;
         let mut words = Vec::new();
         if let Some(first) = &outcome.first {
             // The total beside the AC, with no verdict: the DM rules on cover, Shield and the
@@ -1291,7 +1248,7 @@ impl Run {
             });
             if short {
                 words.push(format!("if it hits, {} damage", damage.total.max(0)));
-                let key = self.fight.state.participants[row].key.clone();
+                let key = self.fight.rows()[row].key.clone();
                 self.dock.step(Move::Offer(HitOffer {
                     key,
                     damage: damage.total.max(0),
@@ -1405,7 +1362,7 @@ impl Run {
         if self.player(row) {
             return;
         }
-        let p = &self.fight.state.participants[row];
+        let p = &self.fight.rows()[row];
         let Some(bonus) = save_bonus(&p.definition, ability) else {
             return;
         };
@@ -1446,11 +1403,7 @@ impl Run {
     /// from its stat block. None for a player, who rolls their own, and for a creature whose
     /// stat block gives none.
     pub fn conc_save_bonus(&self, row: usize) -> Option<i64> {
-        let p = self.fight.state.participants.get(row)?;
-        if self.player(row) {
-            return None;
-        }
-        save_bonus(&p.definition, "Constitution")
+        self.fight.conc_save_bonus(row)
     }
 
     /// Roll this row's pending concentration save on the run's dice (the roll is in the Log,
@@ -1462,7 +1415,7 @@ impl Run {
             return;
         };
         let save = RollLink::d20(D20::Save, bonus, "Constitution");
-        let name = self.fight.state.participants[row].shown_name();
+        let name = self.fight.rows()[row].shown_name();
         match self.record(
             |random| rolls::roll(&name, &save, Mode::Normal, 0, random),
             |rolled: &Rolled| vec![rolled.line()],
@@ -1668,7 +1621,7 @@ impl Run {
             label: label.clone(),
             parts: parts.to_vec(),
         };
-        let who = self.fight.state.participants[armed.actor].shown_name();
+        let who = self.fight.rows()[armed.actor].shown_name();
         let changes = self.changes(armed.actor);
         let outcome = self.record(
             |random| rolls::make(&who, &link, Mode::Normal, changes, None, random),
@@ -1813,7 +1766,7 @@ impl Run {
         };
         self.dock.step(Move::Finish);
         self.clear_targets();
-        if actor < self.fight.state.participants.len() {
+        if actor < self.fight.rows().len() {
             self.page.selected = actor;
         }
     }
@@ -1822,7 +1775,7 @@ impl Run {
     /// targets, its damage in Amount, and each target's result from it. What a later action
     /// left on the rows, and a roll it kept for a reroll, go.
     pub(super) fn resume_cast(&mut self, cast: Cast) {
-        let rows = self.fight.state.participants.len();
+        let rows = self.fight.rows().len();
         if cast.armed.actor >= rows || cast.selected >= rows {
             return;
         }
@@ -1866,7 +1819,7 @@ impl Run {
     /// for a save made). The row shows it; the DM decides (`RowChoice::Defended`). It is the
     /// current result's: it ends with the badge or the armed save it reads.
     pub(super) fn defence(&self, row: usize) -> Option<Defended> {
-        let p = self.fight.state.participants.get(row)?;
+        let p = self.fight.rows().get(row)?;
         if let Some(armed) = self
             .armed()
             .filter(|armed| armed.damage.is_some() && self.is_target(row))
@@ -1926,7 +1879,7 @@ impl Run {
         else {
             return None;
         };
-        let p = &self.fight.state.participants[row];
+        let p = &self.fight.rows()[row];
         if row == armed.actor || !p.present || self.player(armed.actor) {
             return None;
         }
@@ -1966,7 +1919,7 @@ impl Run {
         if let Some(record) = self.sheet.as_ref().filter(|_| self.sheet_for == Some(row)) {
             return crate::party::sheet_chips(record);
         }
-        let definition = &self.fight.state.participants[row].definition;
+        let definition = &self.fight.rows()[row].definition;
         let links = self
             .content
             .as_deref()
@@ -1976,10 +1929,7 @@ impl Run {
 
     /// The spells the row's Cast marks, in its stat block's order (`spells::run_casts`).
     pub(super) fn run_casts(&self, row: usize) -> Vec<String> {
-        let (Some(index), Some(p)) = (
-            self.content.as_deref(),
-            self.fight.state.participants.get(row),
-        ) else {
+        let (Some(index), Some(p)) = (self.content.as_deref(), self.fight.rows().get(row)) else {
             return Vec::new();
         };
         crate::library::spells::run_casts(&p.definition, index)
@@ -1990,7 +1940,7 @@ impl Run {
     pub fn cast_next(&mut self) -> bool {
         let row = self.panel_row();
         let spells = self.run_casts(row);
-        let now = self.fight.state.participants[row].conc_spell();
+        let now = self.fight.rows()[row].conc_spell();
         let at = now
             .and_then(|now| spells.iter().position(|spell| spell == now))
             .map_or(0, |at| (at + 1) % spells.len().max(1));
@@ -2011,7 +1961,7 @@ impl Run {
 
     /// Undo can take away rows. An action whose actor is gone ends.
     pub(super) fn forget_removed_rollers(&mut self) {
-        let rows = self.fight.state.participants.len();
+        let rows = self.fight.rows().len();
         if self.armed().is_some_and(|armed| armed.actor >= rows) {
             self.end_cast();
         }
