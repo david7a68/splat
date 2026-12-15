@@ -424,7 +424,7 @@ fn register(
 
 /// The Undo look: its icon before its words. Every Undo button has it, and only this part gives
 /// it (the design lint's `undo-by-hand`).
-pub(super) fn look(button: Button) -> Button {
+pub(crate) fn look(button: Button) -> Button {
     button.icon(crate::gui::icons::UNDO)
 }
 

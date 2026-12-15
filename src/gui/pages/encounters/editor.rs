@@ -459,11 +459,6 @@ fn section_title(label: &'static str) -> Div {
         .child(kit::text(Type::Section, colors().text, label))
 }
 
-/// A button's width in its wider form, as the head measures it.
-pub(super) fn button_width(window: &mut Window, words: &str) -> Pixels {
-    kit::measure::width(window, Type::Strong, words) + M * 2.0 + px(2.0)
-}
-
 /// The toolbar, title with save state, and any note about the run.
 fn head(
     root: &SplatRoot,
@@ -974,7 +969,9 @@ fn measure_roster_actions(window: &Window, rows: &[RosterRow]) -> Pixels {
                 .repair
                 .as_ref()
                 .map_or(row.edit_word, |(label, _)| *label);
-            kit::measure::width(window, Type::Strong, words) + S * 2.0
+            kit::Button::quiet("measure", words)
+                .density(Density::Read)
+                .width(window)
         })
         .fold(px(0.0), Pixels::max)
 }
@@ -1624,9 +1621,9 @@ pub(super) fn results_columns(
     };
     // Adding a named NPC changes Add to In roster. Keep room for either, but reserve
     // the repair button only while the ranking includes an unavailable NPC.
-    let button = button_width(window, "Add");
+    let button = add_button("measure").width(window);
     let action = if add.has_unavailable {
-        button + S + kit::measure::width(window, Type::Strong, "Open in World") + S * 2.0
+        button + S + open_in_world("measure").width(window)
     } else {
         button.max(
             kit::measure::icon_width(window, Type::Small, icons::OK)
@@ -1915,6 +1912,14 @@ impl gpui::Render for FightPreview {
     }
 }
 
+fn add_button(id: impl Into<ElementId>) -> kit::Button {
+    kit::Button::secondary(id, "Add").density(Density::Read)
+}
+
+fn open_in_world(id: impl Into<ElementId>) -> kit::Button {
+    kit::Button::quiet(id, "Open in World").density(Density::Read)
+}
+
 /// One result: its name (it opens the entry in Lookup) and stats, or why it cannot be added,
 /// then Add (with `Open in World` when it cannot), or `In roster`. All Add buttons line up,
 /// including when the actions wrap under the facts.
@@ -1965,10 +1970,9 @@ fn result_row(
         let (id, party) = (row.id, row.party);
         let button_id = ElementId::Name(format!("add:{}", row.id).into());
         let focus = kit::focus::own_handle(&button_id, window, cx);
-        let add = kit::Button::secondary(button_id, "Add")
+        let add = add_button(button_id)
             .focus_handle(&focus)
             .name(format!("Add {}", row.name))
-            .density(Density::Read)
             .blocked(row.unavailable.clone())
             .on_click(kit::clicked(cx, move |root| {
                 root.app.encounters.add_result(roster, id);
@@ -2014,15 +2018,11 @@ fn result_row(
         if row.unavailable.is_some() {
             let creature = row.id;
             action = action.child(
-                kit::Button::quiet(
-                    ElementId::Name(format!("open-in-world:{}", row.id).into()),
-                    "Open in World",
-                )
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.ctx
-                        .set(crate::requests::REVEAL_ENCOUNTER_NPC, creature);
-                })),
+                open_in_world(ElementId::Name(format!("open-in-world:{}", row.id).into()))
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.ctx
+                            .set(crate::requests::REVEAL_ENCOUNTER_NPC, creature);
+                    })),
             );
         }
         action.into_any_element()

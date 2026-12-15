@@ -45,11 +45,25 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
 
 /// Wrap a hint clear of its whole control or action row, even in a single-line button.
 /// Open above when there is no room below.
-pub fn anchored(id: &'static str, words: SharedString) -> gpui::Div {
-    super::layer::passive(&gpui::ElementId::Name(id.into()), move |width, _| {
+pub fn anchored(id: impl Into<gpui::ElementId>, words: SharedString) -> gpui::Div {
+    anchored_tip(id.into(), words, None)
+}
+
+/// Name the tip itself so a test can check its bounds after placement.
+pub fn anchored_named(
+    id: impl Into<gpui::ElementId>,
+    words: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+) -> gpui::Div {
+    anchored_tip(id.into(), words.into(), Some(name.into()))
+}
+
+fn anchored_tip(id: gpui::ElementId, words: SharedString, name: Option<SharedString>) -> gpui::Div {
+    super::layer::passive(&id, move |width, _| {
         tip_box(words)
             .max_w(width.min(TOOLTIP_WIDTH))
             .whitespace_normal()
+            .when_some(name, super::target)
             .into_any_element()
     })
 }

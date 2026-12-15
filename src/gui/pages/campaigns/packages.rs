@@ -777,26 +777,15 @@ fn lists(
                     .toggle_package(campaign, module, !checked);
                 cx.notify();
             }));
-        let label = kit::v_flex()
-            .min_w_0()
-            .child(kit::text::one_line(
-                if row.selected {
-                    Type::Strong
-                } else {
-                    Type::Body
-                },
-                c.text,
-                row.name.clone(),
-            ))
-            .child(detail);
-        let press = keys.clone();
+        let label = kit::list::two_lines(
+            kit::list::title(row.name.clone(), row.selected, &[]),
+            detail,
+        )
+        .flex_initial();
         let package = Row::new(id("content-package", module), spoken)
-            .listed(press.listed())
+            .bind(&keys, at, cx.weak_entity())
             .height(Density::Glance.row() + XS)
             .selected(row.selected)
-            .on_click(cx.listener(move |root, _, window, cx| {
-                press.act(root, at, window, cx);
-            }))
             .child(
                 kit::h_flex()
                     .w_full()
@@ -819,7 +808,6 @@ fn lists(
                 .into_any_element(),
         );
     }
-    let press = keys.clone();
     let at = rows.len();
     items.push(
         kit::v_flex()
@@ -835,11 +823,8 @@ fn lists(
                     },
                     needed_shown,
                 )
-                .listed(press.listed())
-                .height(Density::Glance.row() + XS)
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    press.act(root, at, window, cx);
-                })),
+                .bind(&keys, at, cx.weak_entity())
+                .height(Density::Glance.row() + XS),
             )
             .into_any_element(),
     );
@@ -1005,18 +990,15 @@ fn needed_column(
                     id("content-needed-row", row.id),
                     format!("{} · {}", row.name, row.detail),
                 )
-                .listed(row_keys.listed())
+                .bind(&row_keys, at, cx.weak_entity())
                 .height(row_height)
-                .on_click(cx.listener({
-                    let keys = row_keys.clone();
-                    move |root, _, window, cx| keys.act(root, at, window, cx)
-                }))
                 .selected(active == Some(at))
                 .child(
-                    kit::v_flex()
-                        .min_w_0()
-                        .child(kit::text::one_line(Type::Body, c.text, row.name))
-                        .child(kit::text::one_line(Type::Small, c.muted, row.detail)),
+                    kit::list::two_lines(
+                        kit::text::one_line(Type::Body, c.text, row.name),
+                        kit::text::one_line(Type::Small, c.muted, row.detail),
+                    )
+                    .flex_initial(),
                 ),
             )
         }),
@@ -1172,16 +1154,12 @@ fn package_column(
                 Some(needed) => needed,
                 None => row.subtitle,
             };
-            let press = row_keys.clone();
             let c = colors();
             Some(
                 Row::new(id("content-entry-name", entry), row.name.clone())
                     .height(Density::Scan.row())
-                    .listed(row_keys.listed())
+                    .bind(&row_keys, at, cx.weak_entity())
                     .selected(row_keys.active(root) == Some(at))
-                    .on_click(cx.listener(move |root, _, window, cx| {
-                        press.act(root, at, window, cx);
-                    }))
                     .child(check)
                     .child(
                         kit::text::one_line(Type::Body, c.text, row.name.clone())

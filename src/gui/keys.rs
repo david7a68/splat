@@ -550,7 +550,6 @@ pub(crate) fn report_section(
             cx.notify();
         })
     };
-    const COPY: &str = "Copy system details";
     let copied = root.copied_system.as_ref().and_then(kit::Copied::owner) == Some(&id);
     let buttons = kit::button::line([
         kit::Button::quiet(id, "Report a problem")
@@ -559,10 +558,9 @@ pub(crate) fn report_section(
             .on_click(action(Report::Issue)),
         kit::Button::quiet(
             ElementId::Name(format!("{id}-copy").into()),
-            if copied { "Copied" } else { COPY },
+            "Copy system details",
         )
-        .name(COPY)
-        .reserve_label(COPY)
+        .copied(copied)
         .density(Density::Read)
         .hint("Copy the Splat version and operating system to the clipboard")
         .on_click(action(Report::Copy)),

@@ -1384,10 +1384,16 @@ const PARTY_PAGES: [(usize, &str); 5] = [
     (SYNC_PAGE, "Sync"),
 ];
 
+fn more_button(words: &'static str) -> kit::Button {
+    kit::Button::quiet("party-sheet-more-button", words)
+        .icon_after(icons::DOWN)
+        .density(Density::Read)
+}
+
 /// How many of the sheet's pages keep a tab when `menu` (the menu button's words) takes room
 /// at the line's end in `room`.
-fn tabs_that_fit(window: &mut Window, room: gpui::Pixels, menu: &str) -> usize {
-    let mut used = tab_width(window, menu) + kit::text::width(window, Type::Body, icons::DOWN) + L;
+fn tabs_that_fit(window: &mut Window, room: gpui::Pixels, menu: &'static str) -> usize {
+    let mut used = more_button(menu).width(window) + L;
     let mut count = 0;
     for (_, words) in PARTY_PAGES {
         let width = tab_width(window, words);
@@ -1458,9 +1464,7 @@ fn page_tabs(
         .map_or("More", |(_, words)| *words);
     let mut menu = kit::MenuButton::new(
         "party-sheet-more",
-        kit::Button::quiet("party-sheet-more-button", menu_words)
-            .icon_after(icons::DOWN)
-            .density(Density::Read)
+        more_button(menu_words)
             // Its accessible name says the chosen page while it is in the menu.
             .name(if in_menu {
                 format!("More sheet pages, {menu_words} chosen")

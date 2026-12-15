@@ -886,7 +886,7 @@ fn destination(
     let mut new_events = kit::Picker::new(
         "timeline-new-events-session",
         "Session for new events",
-        pickers::Sessions,
+        pickers::sessions(),
         cx,
     )
     .search_name("Find a session")
@@ -1131,7 +1131,7 @@ fn filters(
     let mut session = kit::Picker::new(
         "timeline-session-filter",
         "Show one session",
-        pickers::Sessions,
+        pickers::sessions(),
         cx,
     )
     .search_name("Find a session")

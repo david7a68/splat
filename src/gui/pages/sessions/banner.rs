@@ -148,13 +148,10 @@ fn message(
                 );
             }
             (_, Some(copied)) => {
-                // Keep Overwrite and Reload still while the confirmation is visible.
-                let words = if copied { "Copied" } else { label.as_str() };
                 shown = shown.action(
-                    kit::Button::secondary(id, words.to_owned())
+                    kit::Button::secondary(id, label)
+                        .copied(copied)
                         .icon(if copied { icons::OK } else { icons::COPY })
-                        .name(label.clone())
-                        .reserve_label(label)
                         .density(theme::Density::Read)
                         .blocked(blocked)
                         .on_click(click),

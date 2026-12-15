@@ -332,11 +332,13 @@ pub(crate) fn add_form(
     .on_click(kit::clicked(cx, |root| {
         commit(root);
     }));
-    let browse = Button::secondary("campaign-browse-add", "Browse…")
-        .density(Density::Read)
-        .on_click(kit::clicked(cx, |root| {
-            root.app.campaigns.browse_folder();
-        }));
+    let folder = folder_field.with_browse("campaign-browse-add", |button| {
+        button
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, |root| {
+                root.app.campaigns.browse_folder();
+            }))
+    });
     let exit = cancel.then(|| {
         Button::quiet(
             "campaign-add-cancel",
@@ -362,7 +364,7 @@ pub(crate) fn add_form(
         })
     };
     let actions = kit::button::form_with_hint(exit, hint, create).w_full();
-    campaign_form(actions, name_field, folder_field, browse)
+    campaign_form(actions, name_field, folder)
         .children(
             existing
                 .filter(|_| campaigns.copy_ticket().is_none())
@@ -377,30 +379,14 @@ pub(crate) fn add_form(
 
 /// Add, import and details have the same fields and action order. Only details
 /// owns a Save key, so its caller sets the key context.
-fn campaign_form(
-    actions: impl IntoElement,
-    name_field: TextField,
-    folder_field: TextField,
-    browse: Button,
-) -> gpui::Div {
+fn campaign_form(actions: impl IntoElement, name_field: TextField, folder: gpui::Div) -> gpui::Div {
     kit::v_flex()
         .w_full()
         .max_w(FORM_WIDTH)
         .pt(XS)
         .child(kit::v_flex().pb(S).child(actions))
         .child(kit::field("Campaign name", None, None, name_field).pb(S))
-        .child(
-            kit::field(
-                "Folder",
-                None,
-                None,
-                kit::h_flex()
-                    .gap(S)
-                    .child(div().flex_1().min_w_0().child(folder_field))
-                    .child(browse),
-            )
-            .pb(XS),
-        )
+        .child(kit::field("Folder", None, None, folder).pb(XS))
         .child(kit::help(crate::campaigns::FOLDER_HELP))
 }
 
@@ -534,13 +520,15 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
             root.app.campaigns.cancel_form();
             cx.notify();
         }));
-    let browse = Button::secondary(id("campaign-browse", editing), "Browse…")
-        .density(Density::Read)
-        .on_click(kit::clicked(cx, |root| {
-            root.app.campaigns.browse_folder();
-            root.app.campaigns.details_edited();
-        }));
-    campaign_form(save, name_field, folder_field, browse)
+    let folder = folder_field.with_browse(id("campaign-browse", editing), |button| {
+        button
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, |root| {
+                root.app.campaigns.browse_folder();
+                root.app.campaigns.details_edited();
+            }))
+    });
+    campaign_form(save, name_field, folder)
         .key_context(crate::gui::pages::save::scope(
             crate::SettingsForm::CampaignDetails,
         ))

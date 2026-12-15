@@ -5,7 +5,7 @@ use crate::gui::theme::{
     HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
 use crate::gui::{SplatRoot, icons};
-use crate::matching::choices::{ChoiceList, Found};
+use crate::matching::choices::ChoiceList;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
     Window, div, prelude::*, px,
@@ -611,11 +611,7 @@ fn card(
     let button = Row::new(element, words.clone())
         .height(height)
         .selected(data.selected)
-        .listed(keys.listed())
-        .on_click({
-            let keys = keys.clone();
-            cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx))
-        })
+        .bind(keys, at, cx.weak_entity())
         .child(column);
     let row = div()
         .id(SharedString::from(format!("party-card-{}", data.id)))
@@ -662,7 +658,7 @@ pub(super) fn jump(
         }));
         root.pages.party.members.choices_of = Some(revision);
     }
-    kit::Picker::new(PICKER, "Find a party member", Members, cx)
+    kit::Picker::new(PICKER, "Find a party member", members(), cx)
         .chosen(n.to_string(), selected(root))
         .width(px(60.))
         .choices_width(LIST_MEASURE)
@@ -690,61 +686,24 @@ fn roster(root: &SplatRoot) -> Roster {
     )
 }
 
-struct Members;
-
-impl kit::PickerSource<SplatRoot> for Members {
-    type Key = String;
-    type Matches = Option<Found>;
-    type Revision = Option<Roster>;
-
-    fn revision(&self, root: &SplatRoot) -> Self::Revision {
-        // A key can land between a sync and the next draw. Ignore results
-        // from the previous roster until the picker has its new index.
-        root.pages
-            .party
-            .members
-            .choices_of
-            .filter(|stamp| *stamp == roster(root))
-    }
-
-    fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
-        self.revision(root)?;
-        Some(root.pages.party.members.choices.find(words, &[]))
-    }
-
-    fn count(&self, found: &Self::Matches) -> usize {
-        found.as_ref().map_or(0, Found::len)
-    }
-
-    fn rows(
-        &self,
-        root: &SplatRoot,
-        found: &Self::Matches,
-        range: std::ops::Range<usize>,
-    ) -> Vec<kit::PickerRow<Self::Key>> {
-        range
-            .filter_map(|row| found.as_ref()?.place(row))
-            .map(|at| {
-                let data = member(root, at);
-                let mut facts = data.picker_details();
-                facts.push(format!(
-                    "{} HP",
-                    splat_party::combat_sync::fraction(known(data.hp), known(data.max_hp))
-                ));
-                kit::PickerRow {
-                    key: data.id,
-                    words: data.name.into(),
-                    detail: Some(kit::picker::Detail::Words(facts.join(" · ").into())),
-                }
-            })
-            .collect()
-    }
-
-    fn position(&self, root: &SplatRoot, found: &Self::Matches, key: &Self::Key) -> Option<usize> {
-        root.pages
-            .party
-            .members
-            .choices
-            .position(found.as_ref()?, key)
-    }
+fn members() -> impl kit::PickerSource<SplatRoot, Key = String> {
+    kit::picker::Indexed::new(|root: &SplatRoot| {
+        // A key can land between a sync and the next draw.
+        let ribbon = &root.pages.party.members;
+        let revision = ribbon.choices_of.filter(|stamp| *stamp == roster(root))?;
+        Some((revision, &ribbon.choices))
+    })
+    .row_at(|root, at| {
+        let data = member(root, at);
+        let mut facts = data.picker_details();
+        facts.push(format!(
+            "{} HP",
+            splat_party::combat_sync::fraction(known(data.hp), known(data.max_hp))
+        ));
+        kit::PickerRow {
+            key: data.id,
+            words: data.name.into(),
+            detail: Some(kit::picker::Detail::Words(facts.join(" · ").into())),
+        }
+    })
 }

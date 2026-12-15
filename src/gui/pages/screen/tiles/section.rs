@@ -1592,31 +1592,29 @@ fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot
                     .and_then(|tab| tab.kind.section.copied.as_ref()?.owner())
                     == Some(&revision);
                 let key = id.clone();
-                let copy = kit::Button::quiet(
-                    at("copy-draft"),
-                    if copied { "Copied" } else { "Copy draft text" },
-                )
-                .on_click(super::super::tile::on(
-                    root,
-                    id,
-                    cx,
-                    move |root, _, window, cx| {
-                        if root.app.campaigns.active_id() == Some(campaign)
-                            && let Some(now) =
-                                root.app.world_notes.texts().waiting_at(campaign, &path)
-                            && now.revision == revision
-                        {
-                            let receipt =
-                                kit::Copied::write(revision, now.words.to_string(), window, cx);
-                            root.pages.screen.tab(&key, cx).kind.section.copied = Some(receipt);
-                            cx.notify();
-                        }
-                    },
-                ));
+                let copy = kit::Button::quiet(at("copy-draft"), "Copy draft text")
+                    .copied(copied)
+                    .on_click(super::super::tile::on(
+                        root,
+                        id,
+                        cx,
+                        move |root, _, window, cx| {
+                            if root.app.campaigns.active_id() == Some(campaign)
+                                && let Some(now) =
+                                    root.app.world_notes.texts().waiting_at(campaign, &path)
+                                && now.revision == revision
+                            {
+                                let receipt =
+                                    kit::Copied::write(revision, now.words.to_string(), window, cx);
+                                root.pages.screen.tab(&key, cx).kind.section.copied = Some(receipt);
+                                cx.notify();
+                            }
+                        },
+                    ));
                 Some(
                     kit::v_flex()
                         .items_start()
-                        .child(kit::button::line([copy]))
+                        .child(kit::button::flush_line([copy]))
                         .children(change)
                         .into_any_element(),
                 )

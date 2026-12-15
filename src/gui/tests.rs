@@ -1555,6 +1555,13 @@ fn the_kit_parts_work() {
     };
     let keep = frame(&mut shell, "id:g-keep");
     let lose = frame(&mut shell, "id:g-lose");
+    let measured = shell.in_window(|window, _| {
+        super::kit::Button::secondary("g-keep", "Keep running").width(window)
+    });
+    assert!(
+        measured >= keep.size.width && measured - keep.size.width <= px(1.0),
+        "the button measurement includes its frame: {measured:?} for {keep:?}"
+    );
     assert!(
         (lose.top() - keep.top()).abs() < px(1.0) && lose.left() - keep.right() == super::theme::L,
         "on one line, L before the destructive choice: {keep:?} {lose:?}"

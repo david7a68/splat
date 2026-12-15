@@ -310,37 +310,31 @@ fn package_form(
         .child(kit::group_heading("Add a package folder", 0, false))
         .child(kit::secondary_text("Package folder"))
         .child(
-            kit::h_flex()
-                .gap(S)
-                .pt(XS)
-                .child(
-                    div().flex_1().min_w_0().child(
-                        kit::TextField::new("library-package-folder", view.path.clone())
-                            .name("Package folder")
-                            .on_enter(super::act(cx, |root, _, cx| {
-                                let app = &mut root.app;
-                                if app
-                                    .library
-                                    .package_form_view(&app.campaigns)
-                                    .add_blocked
-                                    .is_none()
-                                {
-                                    app.library.add_package_folder(&mut app.campaigns);
-                                }
-                                cx.notify();
-                            }))
-                            .on_change(kit::on_edit(cx, |root, words: &str| {
-                                root.app.library.set_package_path(words);
-                            })),
-                    ),
-                )
-                .child(
-                    kit::Button::secondary("library-package-browse", "Browse…")
+            kit::TextField::new("library-package-folder", view.path.clone())
+                .name("Package folder")
+                .on_enter(super::act(cx, |root, _, cx| {
+                    let app = &mut root.app;
+                    if app
+                        .library
+                        .package_form_view(&app.campaigns)
+                        .add_blocked
+                        .is_none()
+                    {
+                        app.library.add_package_folder(&mut app.campaigns);
+                    }
+                    cx.notify();
+                }))
+                .on_change(kit::on_edit(cx, |root, words: &str| {
+                    root.app.library.set_package_path(words);
+                }))
+                .with_browse("library-package-browse", |button| {
+                    button
                         .blocked(view.browse_blocked.clone())
                         .on_click(kit::clicked(cx, |root| {
                             root.app.library.browse_package_path();
-                        })),
-                ),
+                        }))
+                })
+                .pt(XS),
         )
         .child(package_actions(
             (!view.path.is_empty() && !view.copy.as_ref().is_some_and(|copy| copy.naming)).then(
@@ -488,38 +482,31 @@ fn package_form(
             }))
             .child(kit::secondary_text("Parent folder"))
             .child(
-                kit::h_flex()
-                    .gap(S)
-                    .pt(XS)
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            kit::TextField::new("library-package-parent", view.folder.clone())
-                                .name("Parent folder")
-                                .on_enter(super::act(cx, |root, _, cx| {
-                                    let app = &mut root.app;
-                                    if app
-                                        .library
-                                        .package_form_view(&app.campaigns)
-                                        .creation
-                                        .reason()
-                                        .is_none()
-                                    {
-                                        app.library.create_package(&mut app.campaigns);
-                                    }
-                                    cx.notify();
-                                }))
-                                .on_change(kit::on_edit(cx, |root, words: &str| {
-                                    let app = &mut root.app;
-                                    app.library.set_package_folder(words, &app.campaigns);
-                                })),
-                        ),
-                    )
-                    .child(
-                        kit::Button::secondary("library-package-parent-browse", "Browse…")
-                            .on_click(kit::clicked(cx, |root| {
-                                root.app.library.browse_package_folder();
-                            })),
-                    ),
+                kit::TextField::new("library-package-parent", view.folder.clone())
+                    .name("Parent folder")
+                    .on_enter(super::act(cx, |root, _, cx| {
+                        let app = &mut root.app;
+                        if app
+                            .library
+                            .package_form_view(&app.campaigns)
+                            .creation
+                            .reason()
+                            .is_none()
+                        {
+                            app.library.create_package(&mut app.campaigns);
+                        }
+                        cx.notify();
+                    }))
+                    .on_change(kit::on_edit(cx, |root, words: &str| {
+                        let app = &mut root.app;
+                        app.library.set_package_folder(words, &app.campaigns);
+                    }))
+                    .with_browse("library-package-parent-browse", |button| {
+                        button.on_click(kit::clicked(cx, |root| {
+                            root.app.library.browse_package_folder();
+                        }))
+                    })
+                    .pt(XS),
             )
             .child(package_actions(
                 view.clear.then(|| {

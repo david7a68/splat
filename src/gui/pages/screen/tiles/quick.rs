@@ -366,27 +366,23 @@ pub(super) fn view(
             None => words.clone(),
         };
         let (pressed, by) = (slot.reference.clone(), asker.clone());
-        let button = kit::Button::secondary(id, words);
-        let button = if room.content_width()
-            < button.width(window) + S + measure::width(window, Type::Small, "9")
-        {
+        let button = kit::Button::secondary(id, words)
+            .key_before(digit, digits)
+            .density(Density::Read);
+        let button = if room.content_width() < button.width(window) {
             button.compact()
         } else {
             button
         };
-        let button = button
-            .key_before(digit, digits)
-            .hint(hint)
-            .density(Density::Read)
-            .on_click(super::super::tile::on(
-                root,
-                &room.key,
-                cx,
-                move |root, _, _, cx| {
-                    root.app.trackers.press_quick(&pressed, by.clone());
-                    cx.notify();
-                },
-            ));
+        let button = button.hint(hint).on_click(super::super::tile::on(
+            root,
+            &room.key,
+            cx,
+            move |root, _, _, cx| {
+                root.app.trackers.press_quick(&pressed, by.clone());
+                cx.notify();
+            },
+        ));
         buttons.push(trackers::quick_button(button, reserved));
     }
     let more = more_line(quick.beyond().len()).map(|words| {

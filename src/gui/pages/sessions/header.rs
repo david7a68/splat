@@ -1,7 +1,9 @@
 //! The draft picker stays above the panes, even when the left pane is closed.
 use super::{comparison, planner, session};
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{self, Density, S, Type, XS, colors};
+#[cfg(test)]
+use crate::gui::theme;
+use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::sessions::Note;
 use gpui::{
@@ -179,7 +181,7 @@ impl Inputs {
         });
         let gap = gpui::px(crate::design::ACTION_GAP);
         let menu = gap + kit::IconButton::SIZE;
-        let trigger = session::record_button().width(window) + theme::HAIRLINE_WIDTH * 2.;
+        let trigger = session::record_button().width(window);
         let record = trigger
             + menu
             + if self.settings {
@@ -209,11 +211,7 @@ impl Inputs {
                     };
             }
             let last = if live {
-                microphone
-                    + S
-                    + session::stop_button(compact).width(window)
-                    + theme::HAIRLINE_WIDTH * 2.
-                    + menu
+                microphone + S + session::stop_button(compact).width(window) + menu
             } else {
                 record
             };

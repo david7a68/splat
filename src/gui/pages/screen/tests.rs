@@ -6459,7 +6459,14 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
             "only the affected World tile stops and offers recovery: {choice} / {stopped}"
         );
         if outside.is_none() {
+            let before = shell.expect_unclipped(choice);
             shell.click(choice);
+            shell.settle();
+            assert_eq!(
+                (shell.bounds(choice), shell.bounds("Copied")),
+                (Some(before), Some(before)),
+                "the copy confirmation keeps the button’s name and size"
+            );
             assert_eq!(
                 shell.clipboard_text().as_deref(),
                 Some(held.as_str()),

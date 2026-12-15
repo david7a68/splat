@@ -518,12 +518,10 @@ fn listed(
     active: bool,
     cx: &Context<SplatRoot>,
 ) -> kit::Row {
-    let keys = keys.clone();
     kit::Row::new(ElementId::Name(format!("inventory-row-{id}").into()), words)
-        .listed(keys.listed())
+        .bind(keys, at, cx.weak_entity())
         .selected(active)
         .height(Density::Read.row())
-        .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)))
 }
 
 fn stack_count(n: usize) -> String {

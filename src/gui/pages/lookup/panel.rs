@@ -731,14 +731,10 @@ fn recent(
             Some(detail) => format!("{} · {detail}", row.title),
             None => row.title.clone(),
         };
-        let press = keys.clone();
         rows.push(
             Row::new(("lookup-recent", at), name)
-                .listed(press.listed())
+                .bind(&keys, at, cx.weak_entity())
                 .height(Density::Read.row())
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    press.act(root, at, window, cx);
-                }))
                 .child(
                     kit::flex_row()
                         .items_baseline()

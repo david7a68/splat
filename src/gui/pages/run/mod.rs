@@ -113,9 +113,8 @@ impl State {
         };
         let owner = (run.id(), **run.revision(), what);
         let copied = self.copied.as_ref().and_then(kit::Copied::owner) == Some(&owner);
-        kit::Button::quiet(id, if copied { "Copied" } else { label })
-            .name(label)
-            .reserve_label(label)
+        kit::Button::quiet(id, label)
+            .copied(copied)
             .icon(icons::COPY)
             .density(theme::Density::Read)
             .on_click(cx.listener(move |root: &mut SplatRoot, _, window, cx| {

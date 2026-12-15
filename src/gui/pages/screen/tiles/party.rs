@@ -597,11 +597,7 @@ fn item(
             .relative()
             .w_full()
             .child(content)
-            .child(kit::layer::passive(&id, move |width, _| {
-                let tip =
-                    kit::tooltip::tip_box(words.into()).max_w(width.min(theme::TOOLTIP_WIDTH));
-                kit::target(tip, "Party conditions").into_any_element()
-            }))
+            .child(kit::tooltip::anchored_named(id, words, "Party conditions"))
             .into_any_element()
     } else {
         content

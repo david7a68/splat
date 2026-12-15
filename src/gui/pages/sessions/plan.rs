@@ -813,12 +813,21 @@ fn add_menu(
     // the newest lists (`gv_menu_choose`): a refusal keeps the menu, its words and its rows, and
     // the picker shows why.
     if !was_open || root.pages.sessions.add_menu[at].is_none() {
-        let names = cx.new(|_| AddView { names: None });
+        let names = cx.new(|_| AddView { group, names: None });
+        let choices = kit::picker::Indexed::new(|view: &AddView| {
+            let names = view.names.as_ref()?;
+            Some((names.revision(), names.choices(view.group)))
+        })
+        .icon(if group {
+            icons::GROUP
+        } else {
+            icons::ENCOUNTERS
+        });
         let host = cx.weak_entity();
         let picker = kit::picker::Hosted::new(
             id(format!("{}-picker", menu.id)),
             menu.list,
-            (AddChoices { group }, names.clone()),
+            (choices, names.clone()),
             None,
             move |_: &mut AddView, pick, window, cx| {
                 let kit::picker::Pick::Row(file) = pick else {
@@ -903,76 +912,12 @@ pub(in crate::gui::pages) type AddPicker = (
     kit::picker::Hosted<AddView, AddChoices>,
 );
 
-/// The lists an Add menu's picker reads (`AddChoices`): the plan view's, as the last frame gave
-/// them.
+type AddChoices = kit::picker::Indexed<AddView, AddFile, crate::design::memo::Revision>;
+
+/// The Add menu reads fights or groups from the last plan view, keyed by file.
 pub(in crate::gui::pages) struct AddView {
-    names: Option<std::sync::Arc<crate::sessions::page::gpui_facade::AddNames>>,
-}
-
-/// An Add menu's rows: the campaign's fights, or its groups (`AddNames`), each by its file; two of
-/// one name show their files.
-pub(in crate::gui::pages) struct AddChoices {
     group: bool,
-}
-
-impl kit::PickerSource<AddView> for AddChoices {
-    type Key = AddFile;
-    type Matches = Option<splat_content::matching::choices::Found>;
-    type Revision = Option<crate::design::memo::Revision>;
-
-    fn revision(&self, view: &AddView) -> Self::Revision {
-        view.names.as_ref().map(|names| names.revision())
-    }
-
-    fn row_icon(&self) -> Option<&'static str> {
-        Some(if self.group {
-            icons::GROUP
-        } else {
-            icons::ENCOUNTERS
-        })
-    }
-
-    fn find(&self, view: &AddView, words: &str) -> Self::Matches {
-        let names = view.names.as_ref()?;
-        Some(names.choices(self.group).find(words, &[]))
-    }
-
-    fn count(&self, found: &Self::Matches) -> usize {
-        found
-            .as_ref()
-            .map_or(0, splat_content::matching::choices::Found::len)
-    }
-
-    fn rows(
-        &self,
-        view: &AddView,
-        found: &Self::Matches,
-        range: std::ops::Range<usize>,
-    ) -> Vec<kit::PickerRow<AddFile>> {
-        let (Some(names), Some(found)) = (view.names.as_ref(), found) else {
-            return Vec::new();
-        };
-        names
-            .choices(self.group)
-            .rows(found, range)
-            .into_iter()
-            .map(|row| kit::PickerRow {
-                key: row.key,
-                words: row.words.into(),
-                detail: row.detail.and_then(|detail| match detail {
-                    splat_content::matching::choices::ChoiceDetail::File(path) => {
-                        Some(kit::picker::Detail::Path(path.into()))
-                    }
-                    splat_content::matching::choices::ChoiceDetail::Place(_) => None,
-                }),
-            })
-            .collect()
-    }
-
-    fn position(&self, view: &AddView, found: &Self::Matches, key: &AddFile) -> Option<usize> {
-        let names = view.names.as_ref()?;
-        names.choices(self.group).position(found.as_ref()?, key)
-    }
+    names: Option<std::sync::Arc<crate::sessions::page::gpui_facade::AddNames>>,
 }
 
 /// A Timeline kind's icon in the plan.

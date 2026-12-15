@@ -31,11 +31,7 @@ pub(super) fn fault_details(
         let line = kit::text::path_line(theme::Type::Small, theme::colors().muted, path.clone())
             .id(format!("draft-path-{key}"))
             .with_tooltip(reason.clone());
-        let label = if copied.and_then(kit::Copied::owner) == Some(&path) {
-            "Copied"
-        } else {
-            "Copy path"
-        };
+        let copied = copied.and_then(kit::Copied::owner) == Some(&path);
         details = details.child(
             kit::v_flex()
                 .min_w_0()
@@ -47,8 +43,8 @@ pub(super) fn fault_details(
                         .gap(theme::S)
                         .child(div().flex_1().min_w_0().child(line))
                         .child(
-                            kit::Button::secondary(format!("copy-{key}-draft"), label)
-                                .reserve_label("Copy path")
+                            kit::Button::secondary(format!("copy-{key}-draft"), "Copy path")
+                                .copied(copied)
                                 .name(format!("Copy {key} draft path"))
                                 .hint(reason)
                                 .density(theme::Density::Read)
