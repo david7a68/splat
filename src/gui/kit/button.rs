@@ -90,7 +90,6 @@ pub struct Button {
     key_before: Option<(SharedString, bool)>,
     selected: Option<bool>,
     expanded: Option<bool>,
-    plain: bool,
     compact: bool,
     start: Start,
     full_width: bool,
@@ -122,7 +121,6 @@ impl Button {
             key_before: None,
             selected: None,
             expanded: None,
-            plain: false,
             compact: false,
             start: Start::Normal,
             full_width: false,
@@ -173,7 +171,7 @@ impl Button {
         Self::new(Kind::Primary, id, label)
     }
 
-    /// Any other action: a field-border edge, `Strong` words.
+    /// Any other action: a field-border edge, `Body` words.
     pub fn secondary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::new(Kind::Secondary, id, label)
     }
@@ -198,6 +196,13 @@ impl Button {
     /// A light action among words or in a row: no edge, `S` padding.
     pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::new(Kind::Quiet, id, label)
+    }
+
+    /// Add one result from a list. Keep the action visible on every row.
+    pub fn row_add(id: impl Into<ElementId>) -> Self {
+        Self::quiet(id, "Add")
+            .icon(crate::gui::icons::ADD)
+            .density(Density::Read)
     }
 
     /// An action that loses data. In a dialog it comes last, `L` after the others.
@@ -297,8 +302,6 @@ impl Button {
     }
 
     properties! {
-        /// `Body` words instead of `Strong`.
-        plain,
         /// At most as wide as its flex parent gives it: words that do not fit are cut with `…`, and once a frame
         /// cut them, the whole words are its hover (its accessible name always is). A reason it is
         /// blocked, or a hint, stays the hover. `line` gives this to every action.
@@ -322,19 +325,17 @@ impl Button {
     }
 
     pub(super) fn font(&self) -> Type {
-        if self.kind == Kind::Primary {
-            Type::Heading
-        } else if self.plain {
-            Type::Body
-        } else {
-            Type::Strong
+        match self.kind {
+            Kind::Primary => Type::Heading,
+            Kind::Destructive => Type::Strong,
+            Kind::Quiet | Kind::Secondary => Type::Body,
         }
     }
 
     /// Keep the digit and label together inside a narrow tile.
     pub fn compact(mut self) -> Self {
         self.compact = true;
-        self.plain()
+        self
     }
 
     /// Opening a form or question is safe to explore. Keep the action's spoken name.
@@ -494,7 +495,10 @@ fn look(kind: Kind, selected: bool, enabled: bool) -> Look {
             edge: Some(c.field_border),
             ..plain
         },
-        Kind::Quiet => plain,
+        Kind::Quiet => Look {
+            words: c.muted,
+            ..plain
+        },
         Kind::Destructive => Look {
             edge: Some(c.destructive),
             words: c.destructive,
@@ -593,6 +597,8 @@ impl RenderOnce for Button {
             .focus
             .clone()
             .unwrap_or_else(|| super::focus::own_handle(&self.id, window, cx));
+        let focused = keyboard.is_focused(window) && window.last_input_was_keyboard();
+        let quiet = self.is_quiet();
         let mut button = div()
             .id(self.id.clone())
             .flex()
@@ -613,7 +619,7 @@ impl RenderOnce for Button {
             .rounded(RADIUS_CONTROL)
             .bg(look.fill)
             .ty(self.font())
-            .text_color(look.words)
+            .text_color(if quiet && focused { c.text } else { look.words })
             .whitespace_nowrap()
             .overflow_hidden()
             .when(
@@ -699,7 +705,6 @@ impl RenderOnce for Button {
         } else {
             Ring::Border
         };
-        let focused = keyboard.is_focused(window) && window.last_input_was_keyboard();
         let mut button = action(
             button,
             keyboard,
@@ -717,7 +722,10 @@ impl RenderOnce for Button {
                 let (hover, pressed) = (look.hover, look.pressed);
                 button = button
                     .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                    .hover(move |s| {
+                        let s = s.bg(hover);
+                        if quiet { s.text_color(c.text) } else { s }
+                    })
                     .active(move |s| s.bg(pressed));
                 if let Some(on_click) = self.on_click {
                     button = button.on_click(move |event, window, cx| on_click(event, window, cx));

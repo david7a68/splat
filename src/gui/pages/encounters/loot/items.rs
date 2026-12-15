@@ -393,7 +393,7 @@ impl List {
             let kind = if row.table { "table" } else { "item" };
             if previous != Some(kind) {
                 previous = Some(kind);
-                block = block.child(kit::label(
+                block = block.child(kit::text::group_label(
                     if row.table { "Roll tables" } else { "Items" },
                     if browse { total } else { 0 },
                 ));
@@ -421,8 +421,7 @@ impl List {
                                 .child(kit::secondary_text(row.detail).truncate()),
                         )
                         .child(
-                            kit::Button::secondary(id, "Add")
-                                .density(Density::Read)
+                            kit::Button::row_add(id)
                                 .name(format!("Add {} to loot", row.title))
                                 .selected(selected)
                                 .on_click(kit::clicked(cx, self.submit(Some(row.line), false))),

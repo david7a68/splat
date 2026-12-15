@@ -784,6 +784,7 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> (usize, An
         let (detail, facts) = rolls::tile_words(&chip);
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
         let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at, &chip)).into());
+        let style = kit::action_tile::appearance(marked);
         let tile = div()
             .id(id.clone())
             .role(gpui::Role::Button)
@@ -792,15 +793,7 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> (usize, An
             .flex_col()
             .gap(px(2.0))
             .p(theme::S)
-            .rounded(theme::RADIUS_CONTROL)
-            .border(if marked {
-                theme::FOCUS_WIDTH
-            } else {
-                theme::HAIRLINE_WIDTH
-            })
-            .border_color(if marked { c.accent } else { c.field_border })
-            .cursor_pointer()
-            .hover(|s| s.bg(c.hover))
+            .map(|tile| style.frame(tile))
             .child(
                 kit::h_flex()
                     .gap(theme::XS)
@@ -811,10 +804,10 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> (usize, An
                             rolls::icon(&chip.link)
                         },
                         Type::Body,
-                        c.text,
+                        style.icon,
                     ))
                     .child(div().flex_1().min_w_0().child(kit::text::one_line(
-                        Type::Strong,
+                        style.title,
                         c.text,
                         rolls::link_label(&chip.link).to_owned(),
                     )))
@@ -822,7 +815,7 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> (usize, An
                         line.child(kit::text(Type::Small, c.faint, format!("Ctrl+{}", at + 1)))
                     }),
             )
-            .child(kit::text(Type::Small, c.text, detail))
+            .child(kit::secondary_text(detail))
             .children(facts.map(kit::secondary_text))
             .on_click(chip_click(cx, &chip, index, &name));
         let tile = kit::WithTooltip::with_tooltip(tile, chip.text.clone());
@@ -1929,7 +1922,7 @@ pub(super) fn prep(
     } else {
         column = column
             .children(edit)
-            .child(kit::label(view::READ_ALOUD, 0))
+            .child(kit::text::group_label(view::READ_ALOUD, 0))
             .child(
                 kit::markdown::Markdown::new("run-prep", prep.to_owned())
                     .read_note()
@@ -2043,7 +2036,7 @@ fn arrivals_top(
     column = column.child(kit::rule()).children(party_to_join(run, cx));
     let Some(groups) = run.groups.clone() else {
         return column
-            .child(kit::label("Encounter groups", 0))
+            .child(kit::text::group_label("Encounter groups", 0))
             .child(kit::text(
                 Type::Body,
                 c.muted,
@@ -2053,7 +2046,7 @@ fn arrivals_top(
     };
     if groups.is_empty() {
         return column
-            .child(kit::label("Encounter groups", 0))
+            .child(kit::text::group_label("Encounter groups", 0))
             .child(
                 kit::wrapping_row()
                     .gap(theme::XS)
@@ -2063,7 +2056,6 @@ fn arrivals_top(
                     .child(
                         kit::Button::quiet("run-new-group", "New group")
                             .opens_form()
-                            .plain()
                             .density(Density::Read)
                             .on_click(on_run(cx, |run| run.page.request_new_group())),
                     ),
@@ -2072,7 +2064,7 @@ fn arrivals_top(
     }
     // Every offered group is found here; one that has a row already gets the keyboard there.
     column
-        .child(kit::label("Encounter groups", offer.len()))
+        .child(kit::text::group_label("Encounter groups", offer.len()))
         .when(offer.has_rows(), |column| {
             column.child(kit::help("Drag a group to the roster, or use Add."))
         })
@@ -2178,7 +2170,7 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
         );
         line = match join.absent {
             Some(_) => line.child(
-                kit::Button::secondary(
+                kit::Button::quiet(
                     ElementId::Name(format!("run-member-present-{id}").into()),
                     "Mark present",
                 )
@@ -2214,13 +2206,10 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                         ),
                     )
                     .child(
-                        kit::Button::secondary(
-                            ElementId::Name(format!("run-member-add-{id}").into()),
-                            "Add",
-                        )
-                        .icon(icons::ADD)
+                        kit::Button::row_add(ElementId::Name(
+                            format!("run-member-add-{id}").into(),
+                        ))
                         .name(format!("Add {name} to the initiative list"))
-                        .density(Density::Read)
                         .on_click(cx.listener(
                             move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add(root, cx),
                         )),
@@ -2459,7 +2448,7 @@ fn group_row(
                 .with_tooltip(blank.hint()),
         )
         .child(
-            kit::Button::secondary(
+            kit::Button::quiet(
                 ElementId::Name(format!("run-arrival-add-{id}").into()),
                 add_word,
             )

@@ -267,6 +267,7 @@ impl TypeFace for Type {
             Self::Display | Self::Title | Self::Section => family::SERIF_TITLE,
             Self::Heading
             | Self::Name
+            | Self::Group
             | Self::Label
             | Self::Numeral
             | Self::Body
@@ -284,12 +285,12 @@ impl TypeFace for Type {
 
     /// The weight within the family.
     fn weight(self) -> FontWeight {
-        match self {
-            Self::Display | Self::Title | Self::Section => FontWeight::SEMIBOLD,
-            Self::Heading | Self::Name | Self::Label | Self::Numeral => FontWeight::SEMIBOLD,
-            Self::Strong => FontWeight::MEDIUM,
-            Self::NumeralLarge | Self::Round => FontWeight::BOLD,
-            Self::ProseStrong | Self::StatLabel => FontWeight::SEMIBOLD,
+        match self.family() {
+            tokens::FAMILY_UI_MEDIUM => FontWeight::MEDIUM,
+            tokens::FAMILY_SERIF_TITLE
+            | tokens::FAMILY_SERIF_SEMIBOLD
+            | tokens::FAMILY_SERIF_SMALL_STRONG => FontWeight::SEMIBOLD,
+            tokens::FAMILY_UI_BOLD => FontWeight::BOLD,
             _ => FontWeight::NORMAL,
         }
     }
@@ -540,6 +541,7 @@ mod tests {
             ("faint", g.faint, e.faint),
             ("disabled", g.disabled, e.disabled),
             ("accent", g.accent, e.accent),
+            ("stat_heading", g.stat_heading, e.stat_heading),
             ("accent_fill", g.accent_fill, e.accent_fill),
             ("on_accent", g.on_accent, e.on_accent),
             ("focus", g.focus, e.focus),

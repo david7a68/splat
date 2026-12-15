@@ -2,7 +2,7 @@
 //! fill and mark when chosen (`selected_mark`), and a focus ring. Use `Row` for any list whose rows are chosen by a press
 //! (Library entries, sessions, events); put the row's facts and actions in its `child`ren. A row's
 //! actions go in one column `L` after its widest facts (`docs/design-system.md`, Action rows).
-use super::{FoldHeading, OnClick, button::element_name, label, target, v_flex};
+use super::{FoldHeading, OnClick, button::element_name, target, v_flex};
 use crate::gui::icons;
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, ICON_SLOT, L, M, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type,
@@ -469,7 +469,7 @@ pub fn tree_heading(
     first: bool,
     fold: Option<FoldHeading>,
 ) -> AnyElement {
-    let body = label(title, count);
+    let body = super::text::group_label(title, count);
     let place = div().pt(if first { XS } else { L }).pb(XS);
     match fold {
         Some(fold) => place.child(fold.child(body)),

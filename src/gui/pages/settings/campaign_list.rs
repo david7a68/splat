@@ -136,7 +136,7 @@ pub(super) fn list(
         let mut actions = kit::h_flex().gap(XS).flex_none();
         if !is_active {
             actions = actions.child(
-                Button::secondary(id("campaign-open", campaign_id), "Open")
+                Button::quiet(id("campaign-open", campaign_id), "Open")
                     .density(Density::Read)
                     .name(format!("Open {label}"))
                     .blocked(unwritable)
@@ -646,7 +646,7 @@ fn import(
             if let Some(local) = &unlinked {
                 let remote = remote_id.clone();
                 row = row.child(
-                    Button::secondary(("ddb-link", at), format!("Link to {}", local.name))
+                    Button::quiet(("ddb-link", at), format!("Link to {}", local.name))
                         .name(format!("Link {name} to {}", local.name))
                         .blocked(unwritable)
                         .on_click(cx.listener(move |root, _, _, cx| {
@@ -670,7 +670,7 @@ fn import(
             }
             let remote = remote_id.clone();
             row = row.child(
-                Button::secondary(("ddb-add", at), "Add…")
+                Button::quiet(("ddb-add", at), "Add…")
                     .name(format!("Add {name} from D&D Beyond"))
                     .blocked(unwritable)
                     .on_click(kit::clicked(cx, move |root| {

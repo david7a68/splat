@@ -88,27 +88,40 @@ pub fn icon(glyph: &'static str, ty: Type, color: Hsla) -> Div {
 /// A column or compact group heading: `Label` capitals in the text colour, then a nonzero count
 /// in muted (`CAMPAIGNS 3`).
 pub fn label(words: impl Into<SharedString>, count: usize) -> Div {
+    counted_label(Type::Label, words.into(), count)
+}
+
+/// A group name and optional count on an existing line, without extra spacing.
+pub fn group_label(words: impl Into<SharedString>, count: usize) -> Div {
+    counted_label(Type::Group, words.into(), count)
+}
+
+fn counted_label(role: Type, words: SharedString, count: usize) -> Div {
     let c = colors();
-    let words: SharedString = words.into();
     let title = words.clone();
     let row = flex_row()
         .items_baseline()
         .gap(XS)
-        .child(text(Type::Label, c.text, words));
+        .child(text(role, c.text, words));
     if count == 0 {
         row
     } else {
         // Named by the heading and its count, so a test finds the count as the DM reads it.
         let counted = crate::design::count(count, "", "");
         let name = format!("{title} {counted}");
-        row.child(super::target(text(Type::Label, c.muted, counted), name))
+        row.child(super::target(text(role, c.muted, counted), name))
     }
+}
+
+/// A section of a character sheet or a live stat block.
+pub fn stat_heading(title: impl Into<SharedString>) -> Div {
+    text(Type::Section, colors().stat_heading, title)
 }
 
 /// The kinds of heading (`design::Heading`).
 #[derive(Clone, Copy, Debug)]
 pub enum Heading<'a> {
-    /// A group of controls: `Label` capitals and a nonzero count.
+    /// A group of controls: sentence case and a nonzero count.
     Group { title: &'a str, count: usize },
     /// A reader's or stat block's section, in the serif.
     Section(&'a str),
@@ -128,7 +141,9 @@ pub fn group_heading(title: &str, count: usize, first: bool) -> Div {
 pub fn heading(heading: Heading<'_>, first: bool) -> Div {
     let c = colors();
     let (above, body) = match heading {
-        Heading::Group { title, count } => (crate::gui::theme::L, label(title.to_owned(), count)),
+        Heading::Group { title, count } => {
+            (crate::gui::theme::L, group_label(title.to_owned(), count))
+        }
         Heading::Section(title) => (XL, text(Type::Section, c.text, title.to_owned())),
         Heading::Panel(title) => (
             crate::gui::theme::L,

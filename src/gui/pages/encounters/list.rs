@@ -1128,7 +1128,7 @@ fn columns(window: &Window, ledger: &Ledger, widths: &mut Widths) -> Columns {
     for row in &ledger.ready {
         name = name.max(measure.width(Type::Body, &row.name));
         xp = xp.max(measure.width(Type::Body, row.xp.as_deref().unwrap_or("—")));
-        rating = rating.max(measure.width(Type::Strong, row.difficulty.unwrap_or("—")));
+        rating = rating.max(measure.width(Type::Body, row.difficulty.unwrap_or("—")));
         measure.end_row();
     }
     for row in ledger.groups.iter().flat_map(|set| &set.rows) {
@@ -1236,9 +1236,9 @@ fn block(
             .unwrap_or_else(div)
             .into_any_element(),
         Slot::InProgress(count) => {
-            let mut heading = kit::label("In progress", count);
+            let mut heading = kit::text::group_label("In progress", count);
             if let Some(order) = ledger.in_progress_order {
-                heading = heading.child(kit::text(Type::Label, c.muted, format!("· {order}")));
+                heading = heading.child(kit::text(Type::Group, c.muted, format!("· {order}")));
             }
             div().pb(XS).child(heading).into_any_element()
         }
@@ -1252,7 +1252,7 @@ fn block(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .child(kit::text::lines(Type::Strong, c.text, run.name.clone(), 2));
+                .child(kit::text::lines(Type::Body, c.text, run.name.clone(), 2));
             let detail = detail_line(&run.detail, run.open.is_none())
                 .id(("run-detail", i))
                 .with_tooltip(run.detail.clone());
@@ -1297,12 +1297,7 @@ fn block(
                 .flex_1()
                 .min_w_0()
                 .py(XS)
-                .child(kit::text::lines(
-                    Type::Strong,
-                    c.text,
-                    ready.name.clone(),
-                    2,
-                ))
+                .child(kit::text::lines(Type::Body, c.text, ready.name.clone(), 2))
                 .child(kit::text::one_line(
                     Type::Small,
                     c.muted,
@@ -1311,7 +1306,7 @@ fn block(
             if let Some(planned) = &ready.planned {
                 facts = facts.child(kit::text::one_line(Type::Small, c.muted, planned.clone()));
             }
-            let rating = kit::text(Type::Strong, c.text, ready.difficulty.unwrap_or("—"))
+            let rating = kit::body_text(ready.difficulty.unwrap_or("—"))
                 .id(("ledger-rating", i))
                 .w(columns.rating)
                 .flex_none()
@@ -1353,7 +1348,7 @@ fn block(
         }
         Slot::Group(set, i) => {
             let group = &ledger.groups[set].rows[i];
-            let title = kit::text::one_line(Type::Strong, c.text, group.name.clone());
+            let title = kit::list::title(group.name.clone(), chosen, &[]);
             let mut facts = kit::v_flex()
                 .flex_1()
                 .min_w_0()
@@ -1407,7 +1402,7 @@ fn block(
                     kit::v_flex()
                         .min_w_0()
                         .flex_1()
-                        .child(kit::text::one_line(Type::Strong, c.text, past.name.clone()))
+                        .child(kit::list::title(past.name.clone(), chosen, &[]))
                         .child(kit::text::one_line(
                             Type::Small,
                             c.muted,

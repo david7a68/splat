@@ -130,33 +130,32 @@ impl Reading {
                 self.state.requested.set(None);
             }
         }
-        let links =
-            std::iter::once(("Stats", px(0.)))
-                .chain(anchors.iter().copied())
-                .map(|(name, top)| {
-                    let scroll = scroll.clone();
-                    let state = self.state.clone();
-                    let button = button(name).plain().density(Density::Read).on_click(
-                        move |_, window, _| {
-                            let y = top.min(scroll.max_offset().y);
-                            state.requested.set(Some((name, y)));
-                            scroll.set_offset(gpui::point(px(0.0), -y));
-                            window.refresh();
-                        },
-                    );
-                    kit::v_flex()
-                        .child(button)
-                        .child(
-                            div()
-                                .h(theme::FOCUS_WIDTH)
-                                .w_full()
-                                .when(active == name, |bar| {
-                                    #[cfg(test)]
-                                    let bar = kit::target(bar, format!("Active section: {name}"));
-                                    bar.bg(colors().turn.current)
-                                }),
-                        )
-                });
+        let links = std::iter::once(("Stats", px(0.)))
+            .chain(anchors.iter().copied())
+            .map(|(name, top)| {
+                let scroll = scroll.clone();
+                let state = self.state.clone();
+                let button = button(name)
+                    .density(Density::Read)
+                    .on_click(move |_, window, _| {
+                        let y = top.min(scroll.max_offset().y);
+                        state.requested.set(Some((name, y)));
+                        scroll.set_offset(gpui::point(px(0.0), -y));
+                        window.refresh();
+                    });
+                kit::v_flex()
+                    .child(button)
+                    .child(
+                        div()
+                            .h(theme::FOCUS_WIDTH)
+                            .w_full()
+                            .when(active == name, |bar| {
+                                #[cfg(test)]
+                                let bar = kit::target(bar, format!("Active section: {name}"));
+                                bar.bg(colors().turn.current)
+                            }),
+                    )
+            });
         Some(
             kit::h_flex()
                 .justify_between()
@@ -219,7 +218,6 @@ fn roll(out: &Out<'_>, id: &str, label: &str, link: RollLink) -> impl IntoElemen
     let button = keyboard
         .quiet(parts::child(&out.id, id.to_owned()), label)
         .density(Density::Read)
-        .plain()
         .hint(rolls::hint(&link))
         .on_click(move |_, window, _| {
             if let Some(ctx) = &ctx {
@@ -349,8 +347,18 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
             }
         }
     }
-    for (label, text) in creature::vital_rows(entry) {
-        details = details.child(kit::secondary_text(format!("Printed {label} {text}")));
+    let printed = creature::vital_rows(entry);
+    if !printed.is_empty() {
+        let facts = printed.into_iter().map(|(label, value)| {
+            let short = match label {
+                "ARMOR CLASS" => "AC",
+                "HIT POINTS" => "HP",
+                "INITIATIVE" => "Init",
+                other => other,
+            };
+            format!("{short} {value}")
+        });
+        details = details.child(kit::fact::secondary_line("Printed", facts));
     }
     out.push(
         kit::QuietSection::new(
@@ -382,7 +390,6 @@ fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
         out.keyboard(&id)
             .quiet_named(parts::child(&out.id, id), words, &label)
             .density(Density::Read)
-            .plain()
             .hint(label)
             .on_click(move |_, w, cx| change(&press, w, cx))
     };
@@ -465,17 +472,7 @@ pub(super) fn paragraph(out: &mut Out<'_>, prose: &gpui::SharedString) -> bool {
         out.push(control);
     }
     if let Some(title) = plain.strip_prefix("### ") {
-        out.push(
-            kit::h_flex()
-                .gap(S)
-                .pt(S)
-                .child(kit::text(
-                    Type::Label,
-                    colors().accent,
-                    title.to_uppercase(),
-                ))
-                .child(div().flex_1().child(kit::rule())),
-        );
+        out.push(kit::text::stat_heading(title.to_owned()).pt(XS));
         return true;
     }
     false
@@ -492,6 +489,7 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
         let pressed = chip.link.clone();
         let host = ctx.clone();
         let c = colors();
+        let style = kit::action_tile::appearance(view.armed);
         let row = kit::h_flex()
             .id(id.clone())
             .w_full()
@@ -501,8 +499,8 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
             .when(view.armed, kit::selected_look)
-            .child(kit::icon(view.icon, Type::Body, c.text))
-            .child(kit::text(Type::Heading, c.text, name.clone()))
+            .child(kit::icon(view.icon, Type::Body, style.icon))
+            .child(kit::text(style.title, c.text, name.clone()))
             .children(view.keys.map(kit::secondary_text))
             .with_tooltip(view.tip.join("\n"))
             .on_click(move |_, window, _| {
@@ -598,9 +596,11 @@ fn action_text(
 pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
     let state = out.combat.as_ref().unwrap().state.clone();
     let group = out.next_id("spell-line").to_string();
-    let mut title = kit::h_flex()
-        .gap(S)
-        .child(kit::secondary_text(line.label.clone()));
+    let mut title = kit::h_flex().gap(S).pt(XS).child(kit::text(
+        Type::Group,
+        colors().text,
+        line.label.clone(),
+    ));
     if let Some(place) = line.tiles.first().and_then(|t| t.occurrence) {
         title = title.children(counter(
             out,

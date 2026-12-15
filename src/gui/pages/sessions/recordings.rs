@@ -424,9 +424,8 @@ fn marker_add(
     blocked: bool,
     cx: &mut Context<SplatRoot>,
 ) -> kit::Button {
-    kit::Button::secondary(id, "Add")
+    kit::Button::row_add(id)
         .name(name)
-        .density(Density::Read)
         .blocked(blocked.then_some("The Timeline file must be repaired first."))
         .on_click(on(cx, path, RecordingAct::AddMarker(suggestion)))
 }

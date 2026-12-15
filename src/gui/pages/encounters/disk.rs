@@ -38,7 +38,7 @@ pub(super) fn view(
     if !disk.differences.is_empty() {
         let mut parts = kit::v_flex()
             .pt(S)
-            .child(kit::label("Changes to your draft", 0));
+            .child(kit::text::group_label("Changes to your draft", 0));
         for (label, words) in &disk.differences {
             parts = parts.child(
                 kit::flex_row()

@@ -417,7 +417,7 @@ impl List {
         if !results.is_empty() {
             panel = panel
                 .child(kit::rule())
-                .child(kit::label("Results", results.len()));
+                .child(kit::text::group_label("Results", results.len()));
             for (at, (value, line)) in results.iter().enumerate() {
                 panel = panel.child(
                     kit::h_flex()
@@ -451,7 +451,7 @@ impl List {
         let start = page_start(sel.page, table.rows.len(), self.page);
         panel = panel
             .child(kit::rule())
-            .child(kit::label("Table", table.rows.len()));
+            .child(kit::text::group_label("Table", table.rows.len()));
         panel = panel.children(self.pages(
             "outcomes",
             start,

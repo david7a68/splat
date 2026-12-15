@@ -825,11 +825,15 @@ pub(super) fn row_block(
     let state = &root.pages.encounters;
     let of = &order.of;
     let open = order.open;
-    let block = match &state.pending_row {
-        Some((target, words)) if !open && target == of => {
-            block.child(kit::secondary_text(format!("{words} pending")))
-        }
-        _ => block,
+    // Close the expanded form with a rule. Ordinary rows have their own padding.
+    let block = if open {
+        block.child(kit::rule())
+    } else if let Some((target, words)) = &state.pending_row
+        && target == of
+    {
+        block.child(kit::secondary_text(format!("{words} pending")))
+    } else {
+        block
     };
     let moved = state.focus_row.as_deref() == Some(key) || state.added_row.as_deref() == Some(key);
     let switching = open && state.switching && state.reveal.as_ref() == Some(of);

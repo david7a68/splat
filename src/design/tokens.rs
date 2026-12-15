@@ -76,7 +76,7 @@ macro_rules! palette {
 palette! {
     roles {
         page, rail, raised, well, hover, raised_hover, selected, selected_mark, current_row,
-        hairline, rule, field_border, text, muted, faint, disabled, accent,
+        hairline, rule, field_border, text, muted, faint, disabled, accent, stat_heading,
         accent_fill, accent_hover, on_accent, focus, destructive, recording
     }
     families {
@@ -117,6 +117,7 @@ pub const DARK: Colors = Colors {
     faint: FAINT,
     disabled: rgb(0x8A7F70),
     accent: rgb(0xA9BDE6),
+    stat_heading: rgb(0xE2BD89),
     accent_fill: rgb(0x8FA6D4),
     accent_hover: rgb(0xA9BDE6),
     on_accent: rgb(0x14110E),
@@ -317,7 +318,6 @@ impl RunScale {
 
 pub const FAMILY_UI: &str = "ui";
 pub const FAMILY_UI_MEDIUM: &str = "ui-medium";
-pub const FAMILY_UI_SEMIBOLD: &str = "ui-semibold";
 pub const FAMILY_UI_BOLD: &str = "ui-bold";
 pub const FAMILY_SERIF: &str = "serif";
 pub const FAMILY_SERIF_ITALIC: &str = "serif-italic";
@@ -334,7 +334,7 @@ macro_rules! type_scale {
         pub enum Type { $( $role ),+ }
 
         impl Type {
-            pub const ALL: [Self; 19] = [$( Self::$role ),+];
+            pub const ALL: [Self; [$(stringify!($role)),+].len()] = [$( Self::$role ),+];
 
             pub const fn name(self) -> &'static str {
                 match self { $( Self::$role => $name ),+ }
@@ -359,13 +359,14 @@ type_scale! {
     Display => ("display", 26.0, 32.0, FAMILY_SERIF_TITLE),
     Title => ("title", 20.0, 26.0, FAMILY_SERIF_TITLE),
     Section => ("section", 17.0, 23.0, FAMILY_SERIF_TITLE),
-    Heading => ("heading", 14.0, 20.0, FAMILY_UI_SEMIBOLD),
+    Heading => ("heading", 14.0, 20.0, FAMILY_UI_MEDIUM),
     Body => ("body", 14.0, 20.0, FAMILY_UI),
     Strong => ("strong", 14.0, 20.0, FAMILY_UI_MEDIUM),
-    Name => ("name", 15.0, 20.0, FAMILY_UI_SEMIBOLD),
+    Name => ("name", 15.0, 20.0, FAMILY_UI_MEDIUM),
     Small => ("small", 12.0, 16.0, FAMILY_UI),
-    Label => ("label", 11.0, 14.0, FAMILY_UI_SEMIBOLD),
-    Numeral => ("numeral", 14.0, 20.0, FAMILY_UI_SEMIBOLD),
+    Group => ("group", 12.0, 14.0, FAMILY_UI_MEDIUM),
+    Label => ("label", 11.0, 14.0, FAMILY_UI_MEDIUM),
+    Numeral => ("numeral", 14.0, 20.0, FAMILY_UI),
     NumeralLarge => ("numeral-large", 18.0, 22.0, FAMILY_UI_BOLD),
     Round => ("round", 18.0, 22.0, FAMILY_UI_BOLD),
     Prose => ("prose", 16.0, 24.0, FAMILY_SERIF),
@@ -407,6 +408,7 @@ mod tests {
             ("muted", c.muted),
             ("faint", c.faint),
             ("accent", c.accent),
+            ("stat_heading", c.stat_heading),
             ("turn.current", c.turn.current),
             ("turn.next", c.turn.next),
             ("hp.bloodied", c.hp.bloodied),

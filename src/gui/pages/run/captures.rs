@@ -2686,6 +2686,7 @@ fn run_large_roster() {
         Seed::LargeRosters,
         |shell| {
             open_saved(shell, RUN_20);
+            assert!(shell.shows_text("Printed: AC 13 ·\u{a0}HP 22 (4d8 + 4) ·\u{a0}Init +2"));
             let (first, second) = shell.read_run(|run| {
                 (
                     run.state().order[0],

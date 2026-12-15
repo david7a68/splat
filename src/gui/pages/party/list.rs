@@ -501,20 +501,21 @@ impl RowData {
             Type::Small,
             &splat_party::combat_sync::fraction("", known(self.max_hp)),
         );
-        let spent = slot
-            + kit::measure::width(window, Type::Numeral, &known(self.hp))
-            + temp.as_ref().map_or(Pixels::ZERO, |s| {
+        let spent =
+            slot + kit::measure::width(
+                window,
+                kit::hp::current_type(self.hp, self.max_hp),
+                &known(self.hp),
+            ) + temp.as_ref().map_or(Pixels::ZERO, |s| {
                 kit::measure::width(window, Type::Small, s) + XS
-            })
-            + kit::measure::width(window, Type::Small, &ac)
-            + XS * 2.;
+            }) + kit::measure::width(window, Type::Small, &ac)
+                + XS * 2.;
         let hp = kit::h_flex()
             .gap(XS)
             .flex_none()
             .child(kit::hp::readout_in_slot(
                 self.hp,
                 self.max_hp,
-                Type::Numeral,
                 Type::Small,
                 slot,
             ))
@@ -583,7 +584,7 @@ fn card(
             ICON_SLOT,
         ))
         .child(kit::target(
-            kit::text::one_line(Type::Strong, c.text, data.name.clone()).min_w_0(),
+            kit::list::title(data.name.clone(), data.selected, &[]).min_w_0(),
             format!("{} name", data.name),
         ))
         .when(data.unsaved, |line| {

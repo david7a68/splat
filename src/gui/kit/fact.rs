@@ -18,7 +18,16 @@ const AFTER_DOT: &str = "·\u{a0}";
 
 /// `Resistance: Fire · Cold` on a line of its own, in `Body`, wrapped so no line ends at a dot.
 pub fn fact_line(label: &str, values: impl IntoIterator<Item = impl Display>) -> Div {
-    super::body_text(words(label, values).replace("· ", AFTER_DOT))
+    super::body_text(line_words(label, values))
+}
+
+/// A supporting fact that uses the same wrapping as a full-size fact.
+pub fn secondary_line(label: &str, values: impl IntoIterator<Item = impl Display>) -> Div {
+    super::secondary_text(line_words(label, values))
+}
+
+fn line_words(label: &str, values: impl IntoIterator<Item = impl Display>) -> String {
+    words(label, values).replace("· ", AFTER_DOT)
 }
 
 /// The short score column is shared by combat facts, passive values and ability rolls.

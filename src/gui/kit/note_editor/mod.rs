@@ -174,8 +174,8 @@ pub struct NoteEditor {
     separate_results: bool,
     /// Words typed on the page come here (`typed_here`): the ring shows.
     typed_here: bool,
-    /// A heading draws its rule (`unruled_headings` leaves it out).
-    heading_rules: bool,
+    /// A section tile provides its own title rule and a whole scroll column.
+    in_tile: bool,
     prose_measure: Option<Pixels>,
     /// The pane's side of its typed jump to a heading (`lands`).
     landing: Option<super::markdown::Landing>,
@@ -237,7 +237,7 @@ impl NoteEditor {
             local_bar: SearchBar::Adaptive,
             separate_results: false,
             typed_here: false,
-            heading_rules: true,
+            in_tile: false,
             prose_measure: None,
             landing: None,
             find: None,
@@ -392,10 +392,9 @@ impl NoteEditor {
         self
     }
 
-    /// No rule under a heading, drawn or open, in a host whose own title rule is the only rule
-    /// across it (a DM screen tile: `Markdown::unruled_headings`).
+    /// A tile fills its column and keeps only the title rule, even in Source.
     pub(super) fn in_tile(mut self, measure: Pixels) -> Self {
-        self.heading_rules = false;
+        self.in_tile = true;
         self.prose_width(measure)
     }
 
@@ -508,6 +507,9 @@ impl RenderOnce for NoteEditor {
             Some(moves::Reveal::Keep(top)) if scrolls => Some(anchor::Input::track(&state, top)),
             _ => None,
         };
+        // The text area and the surrounding document must agree when the caret crosses
+        // a heading. Formatted notes use their type and the DM's own line breaks.
+        let heading_rules = !self.in_tile && state.read(cx).is_source();
         let area = seat.as_ref().map(|_| {
             // The smallest size has no padding above or below its lines; its padding at the
             // sides is taken back by the margins below, so the words start and wrap where
@@ -537,7 +539,7 @@ impl RenderOnce for NoteEditor {
                 .child(super::on_paint(move |_, window, cx| {
                     checking.update(cx, |state, cx| state.paint_spelling(window, cx));
                 }))
-                .when(self.heading_rules, |area| {
+                .when(heading_rules, |area| {
                     area.child(field::section_rules(
                         input.clone(),
                         rules,
@@ -620,6 +622,7 @@ impl RenderOnce for NoteEditor {
             document(
                 &self,
                 view,
+                heading_rules,
                 (words, window_start..window_end),
                 (
                     // A fresh line before the first block replaces no row.
@@ -669,7 +672,7 @@ impl RenderOnce for NoteEditor {
         // holds more than the note: the note is as tall as its words and one line below them.
         // A section tile gives its whole scroll column to this editor. A press below
         // the final paragraph uses the same end-of-note input as the full document.
-        let room = if scrolls || !self.heading_rules {
+        let room = if scrolls || self.in_tile {
             scroll.bounds().size.height
         } else {
             px(0.0)
@@ -856,7 +859,7 @@ impl RenderOnce for NoteEditor {
             page_frame(marked && !self.marked_by_caller)
         } else {
             // The open block's text area stays clear of the focus edge drawn over the frame's.
-            field::frame(marked, Type::Prose.line_px())
+            field::frame(marked, Type::Prose.line_px(), self.height == Height::Fill)
                 .px(frame_inset() - HAIRLINE_WIDTH)
                 .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         }
@@ -1165,6 +1168,7 @@ type DrawnFind<'a> = (
 fn document(
     editor: &NoteEditor,
     view: View,
+    heading_rules: bool,
     (words, window): (SharedString, Range<usize>),
     (seat, selection, headings, tables, marks): (
         Option<Range<usize>>,
@@ -1240,7 +1244,7 @@ fn document(
     if let Some(managed) = editor.managed {
         reader = reader.managed(managed);
     }
-    if !editor.heading_rules {
+    if !heading_rules {
         reader = reader.unruled_headings();
     }
     let links = &editor.links;

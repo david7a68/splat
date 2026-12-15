@@ -362,7 +362,7 @@ impl Sheet<'_> {
                     .flex_none()
                     .items_center()
                     .gap(FOCUS_WIDTH)
-                    .child(kit::secondary_text(label))
+                    .child(kit::text(Type::Group, colors().text, label))
                     .children(group.slots),
                 name,
             );
@@ -414,12 +414,7 @@ impl Sheet<'_> {
         } else {
             &meta
         };
-        let mut view = plain::open_tile(&name, facts, &desc);
-        view.label = if facts.is_empty() {
-            name
-        } else {
-            format!("{name} · {facts}")
-        };
+        let mut view = plain::spell_tile(&name, facts, &desc);
         if !meta.is_empty() {
             view.tip.insert(0, meta);
         }
@@ -568,15 +563,14 @@ fn title(name: &'static str) -> gpui::Div {
     kit::wrapping_row()
         .gap_x(S)
         .min_h(MIN_TARGET)
-        .child(kit::text(Type::Section, colors().result.warning, name))
-        .child(div().flex_1().child(kit::rule()))
+        .child(kit::text::stat_heading(name).flex_grow(1.))
 }
 
 fn count_label(title: &'static str, count: usize) -> gpui::Div {
     if count == 0 {
-        kit::label(format!("{title} 0"), 0)
+        kit::text::group_label(format!("{title} 0"), 0)
     } else {
-        kit::label(title, count)
+        kit::text::group_label(title, count)
     }
 }
 

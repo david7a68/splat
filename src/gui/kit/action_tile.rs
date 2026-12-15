@@ -28,6 +28,43 @@ pub enum Press {
     Disclosure { open: bool, toggle: kit::OnClick },
 }
 
+/// Sheet actions and inline combat rolls share the same emphasis, even when
+/// a page puts its own controls or printed rules around the action.
+pub struct Appearance {
+    pub title: Type,
+    pub icon: gpui::Hsla,
+    highlighted: bool,
+}
+
+impl Appearance {
+    /// Keep the frame the same size when an attack is armed or disarmed.
+    pub fn frame(&self, tile: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+        let c = colors();
+        let tile = tile
+            .rounded(RADIUS_CONTROL)
+            .border(HAIRLINE_WIDTH)
+            .cursor_pointer();
+        if self.highlighted {
+            tile.border_color(c.accent).bg(c.selected)
+        } else {
+            tile.border_color(c.hairline)
+                .hover(|s| s.border_color(c.focus))
+        }
+    }
+}
+
+pub fn appearance(highlighted: bool) -> Appearance {
+    Appearance {
+        title: if highlighted {
+            Type::Strong
+        } else {
+            Type::Body
+        },
+        icon: colors().accent,
+        highlighted,
+    }
+}
+
 pub enum Layout<'a> {
     Row(Option<&'a kit::FindHandle>),
     Compact,
@@ -63,10 +100,19 @@ pub fn tile(
             && matches!((&press, ctx),
                 (Press::Roll { link, .. },Some(ctx)) if plain::preview_parts(ctx,entry,&[link]).is_some()
             ));
-    let edge = if highlighted { c.accent } else { c.rule };
-    let tip = view.tip.join("\n\n");
+    let style = appearance(highlighted);
+    let (glyph, icon_color, title_color) = match &press {
+        Press::Roll { .. } => (view.icon, style.icon, c.text),
+        Press::Disclosure { open: true, .. } => (crate::gui::icons::LIBRARY, c.accent, c.accent),
+        Press::Disclosure { open: false, .. } | Press::Open(_) => (view.icon, c.muted, c.text),
+    };
+    let mut tip = view.tip;
     let name = match &press {
-        Press::Disclosure { .. } => view.label.clone(),
+        Press::Disclosure { open, .. } => {
+            let action = if *open { "Hide" } else { "Read" };
+            tip.push(format!("{action} the description of {}.", view.name));
+            view.label.clone()
+        }
         _ => view.name.clone(),
     };
     let ctx = ctx.cloned();
@@ -89,34 +135,15 @@ pub fn tile(
         .flex_col()
         .px(if compact { XS } else { S })
         .py(XS)
-        .rounded(RADIUS_CONTROL)
-        .border(HAIRLINE_WIDTH)
-        .border_color(edge)
-        .bg(if highlighted {
-            c.selected
-        } else if compact {
-            c.raised
-        } else {
-            c.page
-        })
-        .cursor_pointer()
-        // Tab reaches it (its own focus handle and ring, `Out::keyboard`); Enter or Space
-        // presses it.
-        .hover(move |s| {
-            if highlighted {
-                s
-            } else {
-                s.border_color(c.focus)
-            }
-        })
+        .bg(if compact { c.raised } else { c.page })
+        .map(|tile| style.frame(tile))
         .aria_label(view.label.clone())
-        .when_some(
-            match &press {
-                Press::Disclosure { open, .. } => Some(*open),
-                _ => None,
-            },
-            |tile, open| tile.aria_expanded(open),
-        )
+        .map(|tile| match &press {
+            Press::Disclosure { open, .. } => tile
+                .aria_expanded(*open)
+                .when(*open, |tile| tile.bg(c.selected)),
+            _ => tile,
+        })
         .relative()
         .children(kit::find::row_mark(find, &id, || {
             format!(
@@ -129,18 +156,14 @@ pub fn tile(
         .child(
             kit::h_flex()
                 .gap(XS)
-                .h(Type::Strong.line_px())
-                .child(kit::icon(
-                    view.icon,
-                    Type::Body,
-                    if highlighted { c.accent } else { c.text },
-                ))
+                .h(style.title.line_px())
+                .child(kit::icon(glyph, Type::Body, icon_color))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .ty(Type::Strong)
-                        .text_color(c.text)
+                        .ty(style.title)
+                        .text_color(title_color)
                         .truncate()
                         .child({
                             let shown =
@@ -159,7 +182,7 @@ pub fn tile(
             tile.child(kit::secondary_text(view.detail))
         })
         .children(view.facts.map(kit::secondary_text))
-        .with_tooltip(tip)
+        .with_tooltip(tip.join("\n\n"))
         .on_click(move |event, window, cx| match &press {
             Press::Disclosure { toggle, .. } => toggle(event, window, cx),
             Press::Roll { link, occurrence } => {

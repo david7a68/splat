@@ -163,7 +163,11 @@ pub(super) fn render(
                 .with_tooltip(title.clone()),
             format!("Selected: {title}"),
         ))
-        .child(super::roster::life(p, theme::RUN_REGULAR))
+        .child(super::roster::life(
+            p,
+            theme::RUN_REGULAR,
+            run.current() == Some(index),
+        ))
         .child(
             kit::Button::quiet("run-edit", "Correct")
                 .density(Density::Read)

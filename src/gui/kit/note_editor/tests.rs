@@ -8592,30 +8592,40 @@ fn a_heading_seat_takes_the_heading_type() {
         "typing at the first visible letter keeps the heading"
     );
     let pair = show(&mut shell, NOTE);
-    // F2: an open section heading keeps its rule on the row where the drawn heading has it.
+    // F2: opening a section heading leaves the same clear page below its words.
     let heading = NOTE.find("## Tonight").unwrap();
     let below = NOTE.find("The party").unwrap();
+    let frame = shell.expect_bounds("Note editor", "the frame");
+    let image = shell.screenshot();
+    let x = f32::from(frame.left() + px(300.0)) as u32;
+    let y = f32::from(frame.top()) as u32;
+    // The surrounding page continues to the right of the fixed-width editor.
+    let page = *image.get_pixel(f32::from(frame.right() + px(8.0)) as u32, y + 4);
+    let inside = *image.get_pixel(x, y + 4);
+    let edge_at_rest = *image.get_pixel(x, y);
     let note = pair.note.clone();
-    shell.update(move |_, window, cx| note.set_caret(below, window, cx));
+    shell.update(move |_, window, cx| {
+        note.set_caret(below, window, cx);
+        note.focus(window, cx);
+    });
     // The heading's line, drawn (opening it moves no line: K12).
     let top = drawn(&mut shell, "Tonight").top();
     let rule_row = |shell: &mut Shell, at: usize| -> Option<u32> {
         shell.update(|_, window, cx| pair.note.set_caret(at, window, cx));
-        let frame = shell.expect_bounds("Note editor", "the frame");
+        assert_eq!(shell.expect_bounds("Note editor", "focused"), frame);
         let image = shell.screenshot();
-        // Right of the heading's words: only the rule is drawn there.
-        let x = f32::from(frame.left() + px(300.0)) as u32;
-        let well = *image.get_pixel(x, f32::from(top + px(4.0)) as u32);
+        assert_ne!(*image.get_pixel(x, y), page, "focus marks the note");
+        // Sample beyond the heading's words, where only a rule could appear.
         let line = f32::from(Type::Section.line_px());
         (f32::from(top) as u32 + 4..(f32::from(top) + line) as u32 + 12)
-            .find(|y| *image.get_pixel(x, *y) != well)
+            .find(|y| *image.get_pixel(x, *y) != inside)
     };
-    let closed = rule_row(&mut shell, below).expect("the drawn heading's rule");
+    let closed = rule_row(&mut shell, below);
     let open = rule_row(&mut shell, heading + 4);
     assert_eq!(
-        open,
-        Some(closed),
-        "the open heading's rule is on the drawn rule's row"
+        (inside, edge_at_rest, closed, open),
+        (page, page, None, None),
+        "the resting note and both heading states leave the page clear"
     );
 }
 

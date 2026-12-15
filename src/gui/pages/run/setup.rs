@@ -398,7 +398,7 @@ fn stats(row: Option<&Participant>) -> gpui::Div {
                 .into_any_element()
         })
         .child(div().w(theme::L * 8.5).flex_none().child(match row {
-            Some(p) => roster::life(p, theme::RUN_COMPACT),
+            Some(p) => roster::life(p, theme::RUN_COMPACT, false),
             None => kit::text(Type::Label, c.muted, "HP"),
         }))
 }
@@ -478,7 +478,7 @@ fn row(
         // In a narrow NPC row the Roll button already supplies the gap.
         .when(wide || !p.npc, |label| label.pr(theme::S))
         .cursor_pointer()
-        .child(kit::text(Type::Name, colors().text, name.clone()))
+        .child(kit::body_text(name.clone()).text_size(Type::Name.size_px()))
         .on_click(on_run(cx, move |run| select(run, index)));
     let detail = div()
         .id(ElementId::Name(
@@ -514,7 +514,6 @@ fn row(
                 ElementId::Name(format!("run-setup-roll-{}", p.key).into()),
                 "Roll",
             )
-            .plain()
             .icon(icons::DICE)
             .density(Density::Scan)
             .name(format!("Roll for {name}"))
@@ -667,9 +666,10 @@ fn row(
     let mut context = gpui::KeyContext::default();
     context.set(ROW_KEY, p.key.clone());
     let opener = row_menu_id(&p.key);
-    let block = kit::v_flex()
+    kit::v_flex()
         .key_context(context)
         .w_full()
+        .pb(theme::HAIRLINE_WIDTH)
         .relative()
         .when(selected, kit::selected_look)
         .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
@@ -677,8 +677,8 @@ fn row(
             cx.stop_propagation();
         })
         .child(line)
-        .child(detail);
-    block.child(kit::rule()).into_any_element()
+        .child(detail)
+        .into_any_element()
 }
 
 /// The detail under a setup row's name: side, HP, temp HP, AC, HP state, conditions; a line

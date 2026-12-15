@@ -267,7 +267,7 @@ fn list_and_sheet() {
     shell.type_in("Filter this page", "fire bolt");
     shell.expect_unclipped("Attacks 1");
     shell.expect_unclipped("Fire Bolt");
-    assert!(shell.has_text(|s| s.replace('\u{200a}', "") == "ACTION DESCRIPTIONS 0"));
+    assert!(shell.shows_text("Action descriptions 0"));
     shell.expect_no_target("Dagger", "the filter hides the first tile");
     assert!(!shell.has_text(|s| s.contains("match this filter.")));
     assert!(!shell.shows_text(no_matches), "the attack matches");
@@ -288,7 +288,7 @@ fn list_and_sheet() {
         "the second tile keeps its roll"
     );
     shell.replace_in("Filter this page", "disengage");
-    assert!(shell.has_text(|s| s.replace('\u{200a}', "") == "ATTACKS 0"));
+    assert!(shell.shows_text("Attacks 0"));
     shell.expect_unclipped("Action descriptions 1");
     assert!(shell.shows_text("Disengage"));
     assert!(!shell.shows_text(no_matches), "the description matches");
@@ -666,6 +666,9 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         shell.shows_text("A small object gives light."),
         "clearing the filter keeps Light open"
     );
+    let path = shell.capture("party-disclosures__01b-unfocused-spell__1200x800");
+    shell.expect_ring_color(&path, "Light", crate::gui::theme::colors().selected);
+    shell.expect_ring_color(&path, "Mage Hand", crate::gui::theme::colors().raised);
     tab_to_entry(&mut shell, "Light");
     shell.press("space");
     assert_eq!(shell.accessible("Button", "Light")["expanded"], false);

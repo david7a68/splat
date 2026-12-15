@@ -226,7 +226,7 @@ pub(super) fn render(
 fn sources(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let mut row = kit::wrapping_row()
         .justify_between()
-        .child(kit::label("Packages", 0))
+        .child(kit::text::group_label("Packages", 0))
         .child(
             Button::quiet("content-add-package", "Add package…")
                 .blocked(root.app.library.page_locked())
@@ -553,7 +553,7 @@ fn review(
     }
     for at in start..end {
         if at == rows.available.max(start) {
-            list = list.child(kit::label(
+            list = list.child(kit::text::group_label(
                 format!("Not available ({})", total - rows.available),
                 0,
             ));
@@ -938,7 +938,7 @@ fn needed_column(
             .child(
                 kit::h_flex()
                     .min_h(Density::Read.control())
-                    .child(kit::label(
+                    .child(kit::text::group_label(
                         "Needed by your entries",
                         root.app.campaign_content.needed_count(),
                     )),
@@ -1033,7 +1033,7 @@ fn package_column(
     let mut head = kit::wrapping_row()
         .gap(S)
         .min_h(Density::Read.control())
-        .child(kit::label(view.name.clone(), view.count))
+        .child(kit::text::group_label(view.name.clone(), view.count))
         .child(kit::secondary_text(state));
     if !root.app.campaign_content.search_words().is_empty() {
         head = head.child(kit::secondary_text(format!(

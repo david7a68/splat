@@ -1219,7 +1219,7 @@ fn roster_row(
         );
         block = block.child(super::common::revealed_form(root, &this, picker));
     }
-    let block = super::common::row_block(root, block.child(kit::rule()), &key, order, cx);
+    let block = super::common::row_block(root, block, &key, order, cx);
     if row.form.is_some() {
         super::common::revealed_form(root, &this, block)
     } else {
@@ -1621,7 +1621,7 @@ pub(super) fn results_columns(
     };
     // Adding a named NPC changes Add to In roster. Keep room for either, but reserve
     // the repair button only while the ranking includes an unavailable NPC.
-    let button = add_button("measure").width(window);
+    let button = kit::Button::row_add("measure").width(window);
     let action = if add.has_unavailable {
         button + S + open_in_world("measure").width(window)
     } else {
@@ -1912,10 +1912,6 @@ impl gpui::Render for FightPreview {
     }
 }
 
-fn add_button(id: impl Into<ElementId>) -> kit::Button {
-    kit::Button::secondary(id, "Add").density(Density::Read)
-}
-
 fn open_in_world(id: impl Into<ElementId>) -> kit::Button {
     kit::Button::quiet(id, "Open in World").density(Density::Read)
 }
@@ -1970,7 +1966,7 @@ fn result_row(
         let (id, party) = (row.id, row.party);
         let button_id = ElementId::Name(format!("add:{}", row.id).into());
         let focus = kit::focus::own_handle(&button_id, window, cx);
-        let add = add_button(button_id)
+        let add = kit::Button::row_add(button_id)
             .focus_handle(&focus)
             .name(format!("Add {}", row.name))
             .blocked(row.unavailable.clone())

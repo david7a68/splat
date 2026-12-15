@@ -524,7 +524,7 @@ pub(super) fn list(
         ("generate", roll, icons::DICE, Mode::Tables),
         ("items", item, icons::ADD, Mode::Items),
     ] {
-        let button = kit::Button::secondary(list.id(part), label)
+        let button = kit::Button::quiet(list.id(part), label)
             .icon(icon)
             .density(Density::Read)
             .selected(state.mode == mode)
@@ -540,7 +540,7 @@ pub(super) fn list(
     let heading = kit::wrapping_row()
         .items_center()
         .gap(S)
-        .child(kit::label("Loot", lines.len()))
+        .child(kit::text::group_label("Loot", lines.len()))
         .child(actions);
     let mut body = scope.column().gap(XS).child(heading);
     if root.pages.encounters.review_choice.as_deref() == Some(list.key.as_str()) {

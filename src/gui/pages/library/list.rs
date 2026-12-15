@@ -388,7 +388,7 @@ pub(super) fn entries_column(
     if let Some(label) = list.heading {
         heading = heading.child(match label {
             ListHeading::Searching => kit::searching(),
-            ListHeading::Count(title) => kit::label(title, list.rows).flex_none(),
+            ListHeading::Count(title) => kit::text::group_label(title, list.rows).flex_none(),
         });
     }
     column = column.child(heading);

@@ -379,7 +379,7 @@ impl TextField {
         super::h_flex()
             .gap(S)
             .child(div().flex_1().min_w_0().child(self))
-            .child(configure(super::Button::secondary(id, "Browse…")))
+            .child(configure(super::Button::quiet(id, "Browse…")))
     }
 
     /// A list filter clears on Escape or the trailing button. Both leave the caret here.
@@ -587,7 +587,7 @@ impl RenderOnce for TextField {
         } else {
             CONTROL_HEIGHT
         };
-        let mut frame = frame(focused, height)
+        let mut frame = frame(focused, height, false)
             .h(height)
             .px(inset)
             .ty(ty)
@@ -1137,7 +1137,7 @@ impl RenderOnce for TextEditor {
             .name
             .clone()
             .unwrap_or_else(|| self.placeholder.clone());
-        let mut frame = frame(focused, ty.line_px() * self.rows as f32)
+        let mut frame = frame(focused, ty.line_px() * self.rows as f32, self.fill)
             .ty(ty)
             .text_color(colors().text)
             .items_start()
@@ -1688,12 +1688,10 @@ pub fn typing(window: &Window) -> bool {
         .any(|context| context.contains(TYPING) || context.contains("NoteEditor"))
 }
 
-/// The well and edge every input shows (a text field, an editor, the note editor): the well
-/// colour, a 3:1 field edge, and the focus colour at 2 px while it has the keyboard. The focus
-/// edge is drawn over the field edge and takes no room, so the frame's size and the words' place
-/// are one with or without the keyboard: focus moves nothing on the page, and nothing under a
-/// held pointer moves when a press gives it the keyboard.
-pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
+/// A field in a form has a well and a 3:1 edge. An editor that fills its pane reads
+/// on the host's surface. Both reserve the same inset, so the focus ring never moves
+/// the words or anything under a held pointer.
+pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
     let c = colors();
     #[cfg(test)]
     let probe = focused.then(super::focus::probe_focused);
@@ -1709,9 +1707,9 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
         .min_h(height)
         .px(XS)
         .rounded(RADIUS_CONTROL)
-        .bg(c.well)
         .border(HAIRLINE_WIDTH)
-        .border_color(c.field_border)
+        .border_color(gpui::transparent_black())
+        .when(!fill, |frame| frame.bg(c.well).border_color(c.field_border))
         .when(focused, |frame| {
             frame.child(
                 div()

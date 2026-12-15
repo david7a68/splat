@@ -10,7 +10,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px,
 };
-use theme::{L, colors};
+use theme::{L, Type, colors};
 
 mod layouts;
 mod native;
@@ -70,6 +70,7 @@ pub(crate) struct Gallery {
     removals: Removals,
     receipt: Option<&'static str>,
     campaign: usize,
+    spell_open: bool,
     pub name: String,
     pub notes: String,
     pub remember: bool,
@@ -350,6 +351,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         kit::Button::quiet("g-quiet", "Reload from disk")
             .icon(icons::REFRESH)
             .on_click(kit::clicked(cx, show("Reload from disk"))),
+        kit::Button::row_add("g-add").on_click(kit::clicked(cx, show("Add"))),
         kit::Button::destructive("g-destructive", "Remove")
             .on_click(kit::clicked(cx, show("Remove"))),
         kit::Button::secondary("g-key", "Save")
@@ -578,6 +580,12 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             "The timeline could not be read.",
         ))
         .child(kit::Message::new(kit::Tone::Info, "Sync is off.").small())
+        .child(
+            row()
+                .child(kit::secondary_text("HP"))
+                .child(kit::hp::readout(Some(30), Some(30), Type::Small))
+                .child(kit::hp::readout(Some(12), Some(30), Type::Small)),
+        )
         // Too narrow for both choices on one line: the one that loses data wraps to the text.
         .child(
             div().w(px(320.0)).child(
@@ -607,12 +615,28 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     .on_click(kit::clicked(cx, show("Session folder"))),
                 ),
         );
+    let spell_id = gpui::ElementId::from("g-spell");
+    let description = "A small object gives light.";
+    let spell = kit::action_tile::tile(
+        spell_id.clone(),
+        crate::rolls::plain::spell_tile("Light", "", description),
+        kit::action_tile::Press::Disclosure {
+            open: gallery.spell_open,
+            toggle: std::rc::Rc::new(kit::clicked(cx, |root| {
+                let sample = root.gallery_mut();
+                sample.spell_open = !sample.spell_open;
+            })),
+        },
+        None,
+        &crate::rolls::RollSource::text("Gallery"),
+        kit::action_tile::Layout::Compact,
+    );
     let lists = div()
         .w(px(200.0))
         .flex_none()
         .flex()
         .flex_col()
-        .child(kit::label("Campaigns", 3))
+        .child(kit::text::group_label("Campaigns", 3))
         .child(
             kit::two_line_row(
                 "g-row-1",
@@ -636,7 +660,17 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .selected(gallery.campaign == 2)
                 .child(kit::body_text("Hollow Keep"))
                 .on_click(kit::clicked(cx, |root| root.gallery_mut().campaign = 2)),
-        );
+        )
+        .child(kit::text::stat_heading("Spellcasting").mt(L).mb(theme::XS))
+        .child(flex_row().child(kit::focus::stop(
+            spell,
+            spell_id,
+            None,
+            kit::focus::Ring::Edge,
+        )))
+        .when(gallery.spell_open, |column| {
+            column.child(kit::body_text(description))
+        });
     let markdown = div().w(px(420.0)).max_w_full().child(kit::markdown(
         "g-markdown",
         "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | −2 to d20 tests |\n",
