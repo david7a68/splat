@@ -92,6 +92,21 @@ impl Kept {
         self.stores.values().find_map(|store| store.get_by(ticket))
     }
 
+    pub(super) fn end_superseded(&mut self) {
+        self.stores.retain(|slot, store| {
+            !store.get(slot).is_some_and(|shown| match shown.value() {
+                ReaderResult::Change(_, change)
+                | ReaderResult::Identity(_, change)
+                | ReaderResult::Name(_, change)
+                | ReaderResult::TextOverwritten(_, _, change) => {
+                    change.act().superseded()
+                        || change.created.iter().any(|made| made.act.superseded())
+                }
+                _ => false,
+            })
+        });
+    }
+
     /// The results of `campaign` that `ends` names end (a rare event: a repair).
     pub(super) fn end_where(
         &mut self,

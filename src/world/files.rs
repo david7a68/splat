@@ -303,6 +303,18 @@ pub enum Change {
 }
 
 impl Files {
+    pub fn end_superseded(&mut self) {
+        for (&campaign, history) in &mut self.history {
+            let revision = history.deleted.revision();
+            history
+                .deleted
+                .disk_changed(|deleted| !deleted.act.superseded());
+            if history.deleted.revision() != revision {
+                history.changed(campaign);
+            }
+        }
+    }
+
     pub fn switch(&mut self) {
         self.state = State::Idle;
         self.error = None;
@@ -617,6 +629,10 @@ impl Files {
                         before: Some(text.into_bytes()),
                         after: None,
                     }])?;
+                    world
+                        .held
+                        .texts
+                        .file_written(&act.files()[0].path, act.warning());
                     let id = note.id;
                     let history = self.history.entry(campaign.id).or_default();
                     history.deleted.record(Deleted {
@@ -635,13 +651,16 @@ impl Files {
                         .history
                         .get_mut(&campaign.id)
                         .ok_or_else(|| note.changed())?;
-                    note.writable()?;
+                    let path = note.writable()?;
                     let result = history
                         .deleted
                         .undo_by(ticket, |deleted| deleted.act.undo());
                     history.changed(campaign.id);
                     match result {
-                        Ok(_) => Ok(Change::Restored(note.id)),
+                        Ok((_, warning)) => {
+                            world.held.texts.file_written(&path, warning.as_deref());
+                            Ok(Change::Restored(note.id))
+                        }
                         Err(results::ByTicket::Failed(reason)) => Err(reason),
                         Err(results::ByTicket::Gone) => Err(note.changed()),
                     }

@@ -447,6 +447,14 @@ fn linked_by(path: &str) -> String {
 }
 
 impl Creations {
+    pub fn end_superseded(&mut self) {
+        self.by_note.retain(|owner, slot| {
+            slot.result
+                .get(owner)
+                .is_some_and(|shown| !shown.value().made.act.superseded())
+        });
+    }
+
     /// A new action ends Undo create, even if its own Undo puts back the same bytes.
     pub fn changed(&mut self, campaign: Uuid, note: Uuid) {
         self.by_note.remove(&Owner { campaign, note });
@@ -505,6 +513,7 @@ impl Creations {
             && shown.value().belongs_to(campaign)
             && shown.value().made.relative == item.entry.path
         {
+            let warning = shown.value().made.act.warning();
             messages.kept(shown.outcome(frame, |creation| {
                 let done = Done::named(Verb::Create, &creation.made.name)
                     .more(crate::sentence!("Saved in {}.", creation.made.relative))
@@ -516,6 +525,9 @@ impl Creations {
                     done.into()
                 }
             }));
+            if let Some(words) = warning {
+                messages.outcome(FaultMessage::new(&ReaderFault::Action(words.to_owned())));
+            }
             if let Some(words) = &slot.error {
                 messages.outcome(FaultMessage::new(&ReaderFault::Action(words.clone())));
             }
@@ -602,7 +614,12 @@ impl Creations {
             }
             checked.unchanged(&creation.root)?;
             super::unmake(campaign, &creation.made, &readers[0].held.texts)
-                .map(drop)
+                .map(|warning| {
+                    readers[0].held.texts.file_written(
+                        &creation.root.join(&creation.made.relative),
+                        warning.as_deref(),
+                    );
+                })
                 .map_err(super::UnmakeError::reason)
         }) {
             Ok((creation, ())) => {

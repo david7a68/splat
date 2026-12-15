@@ -7467,9 +7467,23 @@ impl Encounters {
     /// It runs when the page hears of a disk change (`refresh_content`, `reload`), never per
     /// frame: each check reads a note.
     fn refresh_file_results(&mut self) {
+        self.sweep_file_results(&design::results::FileEvent::Reload);
+    }
+
+    pub fn end_superseded(&mut self) {
+        self.sweep_file_results(&design::results::FileEvent::Superseded);
+        self.kept_ready.retain(|_, kept| !kept.act.superseded());
+        self.duplicated.retain(|_, copy| !copy.made.superseded());
+        self.made_creatures
+            .retain(|_, copy| !copy.made.superseded());
+        self.removed.retain(|_, removed| !removed.act.superseded());
+        self.end_gone_removals();
+    }
+
+    fn sweep_file_results(&mut self, event: &design::results::FileEvent<'_>) {
         if let Some(active) = &self.active {
             self.kept.sweep_slot(
-                &design::results::FileEvent::Reload,
+                event,
                 &KeptOwner {
                     root: active.path.clone(),
                     kind: KeptResult::HouseRuleMade,
@@ -7478,8 +7492,7 @@ impl Encounters {
                 |made| &made.act,
             );
         }
-        self.separations
-            .sweep_files(&design::results::FileEvent::Reload);
+        self.separations.sweep_files(event);
     }
 
     /// A separation of this copy, or its Undo, worked: that copy's failure ends (another copy's

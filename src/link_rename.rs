@@ -405,11 +405,20 @@ impl LinkEdits {
     /// leaves its Undo for good, even if it later holds what the rename wrote again (another
     /// rename's Undo, a sync), and is named with why. True while its Undo still owns a file.
     pub fn check(&mut self) -> bool {
+        self.retain(|file| {
+            !crate::library::note_path_changed(&file.root, &file.path) && file.undo.on_disk()
+        })
+    }
+
+    /// Only the members written again leave this Undo.
+    pub fn retain_current(&mut self) -> bool {
+        self.retain(|file| !file.undo.act().superseded())
+    }
+
+    fn retain(&mut self, keep: impl Fn(&Written) -> bool) -> bool {
         let (owned, left): (Vec<Written>, Vec<Written>) = std::mem::take(&mut self.written)
             .into_iter()
-            .partition(|file| {
-                !crate::library::note_path_changed(&file.root, &file.path) && file.undo.on_disk()
-            });
+            .partition(keep);
         self.written = owned;
         self.left.extend(left.into_iter().map(|file| Kept {
             path: file.path,

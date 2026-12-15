@@ -104,6 +104,33 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         );
     }
 
+    // Another writer can replace the file before Library's next reload, even
+    // with the same words. Only its completed action ends the earlier one.
+    library.kept.set_identities(kept::FolderRepair {
+        key: key.clone(),
+        edits: edit("same words"),
+        words: crate::sentence!("2 files are now separate entries."),
+    });
+    let target = root.join(&paths[1]);
+    let words = fs::read(&target).unwrap();
+    use splat_campaign::file_batch::{Written, write};
+    let _ = write(&target, Some(b"stale"), &words);
+    library = route(campaigns, library, &StateContext::new());
+    let after_refusal = library.kept.marks();
+    let Written::Done(()) = write(&target, Some(&words), &words) else {
+        panic!("replace the fixture with the same bytes");
+    };
+    library = route(campaigns, library, &StateContext::new());
+    assert_eq!(
+        (
+            after_refusal,
+            library.kept.identities().len(),
+            library.kept.marks()
+        ),
+        (1, 0, 0),
+        "the next draw ends the older action and its mark only after a completed write"
+    );
+
     // `Undo separate entry`: one file.
     let text = fs::read_to_string(root.join(&paths[1])).unwrap();
     let separated =

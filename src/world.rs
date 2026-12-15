@@ -2210,14 +2210,19 @@ impl NewNote {
         ))
     }
 
-    fn make(&self, campaign: &Campaign, index: &ContentIndex) -> Result<(Value, Created), String> {
+    fn make(
+        &self,
+        texts: &texts::Texts,
+        campaign: &Campaign,
+        index: &ContentIndex,
+    ) -> Result<(Value, Created), String> {
         let (value, plan) = self.plan(campaign, index)?;
-        Ok((value, plan.make(campaign)?))
+        Ok((value, plan.make(texts, campaign)?))
     }
 }
 
 impl PlannedNote<'_> {
-    fn make(self, campaign: &Campaign) -> Result<Created, String> {
+    fn make(self, texts: &texts::Texts, campaign: &Campaign) -> Result<Created, String> {
         let made = create_at(
             campaign,
             self.relative,
@@ -2226,6 +2231,7 @@ impl PlannedNote<'_> {
             &self.note.kind,
             "",
         )?;
+        texts.file_written(&campaign.path.join(&made.relative), made.act.warning());
         Ok(Created {
             path: made.relative,
             act: made.act,
@@ -2244,8 +2250,8 @@ pub(crate) struct Created {
 impl Created {
     /// A failed field write cannot leave a new file behind unless it changed
     /// or the folder refused the guarded removal.
-    fn cancel(&self, campaign: &Campaign, error: String) -> String {
-        match self.remove(campaign) {
+    fn cancel(&self, texts: &texts::Texts, campaign: &Campaign, error: String) -> String {
+        match self.remove(texts, campaign) {
             Ok(()) => error,
             Err(why) => format!("{error} {} was made and stays. {why}", self.path),
         }
@@ -2271,13 +2277,13 @@ impl Created {
         }
     }
 
-    fn remove(&self, campaign: &Campaign) -> Result<(), String> {
+    fn remove(&self, texts: &texts::Texts, campaign: &Campaign) -> Result<(), String> {
         if !made_here(&campaign.path, &self.path, &self.act)? {
             return Err(format!("Splat could not remove {}.", self.path));
         }
-        self.act
-            .undo_with(|_, _| batch::Action::UndoCreation)
-            .map(drop)
+        let warning = self.act.undo_with(|_, _| batch::Action::UndoCreation)?;
+        texts.file_written(&campaign.path.join(&self.path), warning.as_deref());
+        Ok(())
     }
 }
 
@@ -2666,7 +2672,7 @@ impl Owned<'_, '_, Change> {
         }
         texts.undo_write(campaign, &change.path, &change.undo)?;
         for made in &change.created {
-            made.remove(campaign)?;
+            made.remove(texts, campaign)?;
         }
         Ok(())
     }
@@ -4190,6 +4196,10 @@ impl Default for Reader {
 }
 
 impl Reader {
+    pub fn end_superseded(&mut self) {
+        self.held.results.end_superseded();
+    }
+
     fn new(texts: texts::Texts, renames: rename_file::Renames) -> Self {
         Self {
             draft_editor: Default::default(),
@@ -4747,7 +4757,7 @@ impl Reader {
                                     item.entry.path
                                 ));
                             }
-                            made = Some(plan.make(campaign)?);
+                            made = Some(plan.make(&self.held.texts, campaign)?);
                         }
                         prior = Some(set.before);
                         Ok(set.after.unwrap_or_else(|| now.to_owned()))
@@ -4794,7 +4804,7 @@ impl Reader {
             }
             Ok(Some(change)) => Ok(change.with_created(made.into_iter().collect())),
             Err(error) => Err(match made {
-                Some(created) => created.cancel(campaign, error),
+                Some(created) => created.cancel(&self.held.texts, campaign, error),
                 None => error,
             }),
         };
@@ -7927,9 +7937,16 @@ mod tests {
         );
         // Its Undo puts back the saved words with the old identity, though the open text's draft
         // is for the old note and holds no bytes of the file now.
-        separate
-            .undo(&texts, &campaign)
-            .expect("X5: the identity's Undo");
+        splat_campaign::file_batch::fail_folder_sync(true);
+        let undone = separate.undo(&texts, &campaign);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        undone.expect("X5: the identity's Undo");
+        assert!(
+            texts.write_warning().is_some_and(
+                |words| words.contains(&item.entry.path) && words.contains("did not confirm")
+            ),
+            "the closed note's Undo names the unconfirmed write"
+        );
         assert_eq!(
             fs::read_to_string(dir.path().join(&item.entry.path)).unwrap(),
             separate.before(),

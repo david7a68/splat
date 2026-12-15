@@ -40,6 +40,7 @@ fn iter14_e_changed_files_end_every_undo_result() {
             app.campaigns = std::mem::take(campaigns);
             app.library = library;
             app.route(ctx);
+            app.begin_draw();
             *campaigns = std::mem::take(&mut app.campaigns);
             std::mem::take(&mut app.library)
         },

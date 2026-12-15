@@ -405,7 +405,7 @@ impl EditDraft {
         }
         // The notes the form's create rows asked for, made now and set in place of their
         // stand-ins. A failure from here on names them, since they stay.
-        let made = self.make_new_notes(campaign, index)?;
+        let made = self.make_new_notes(texts, campaign, index)?;
         let kept = |error: String| {
             let files: Vec<&str> = made.iter().map(super::Created::path).collect();
             match files.as_slice() {
@@ -492,6 +492,7 @@ impl EditDraft {
     /// asked for; the error names the notes already made.
     fn make_new_notes(
         &mut self,
+        texts: &super::texts::Texts,
         campaign: &Campaign,
         index: &ContentIndex,
     ) -> Result<Vec<super::Created>, String> {
@@ -505,7 +506,7 @@ impl EditDraft {
             if !held {
                 continue;
             }
-            match note.make(campaign, index) {
+            match note.make(texts, campaign, index) {
                 Ok((value, created)) => {
                     for slot in [&mut self.now.place, &mut self.now.home] {
                         if slot.as_ref() == Some(&stand_in) {

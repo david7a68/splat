@@ -1181,6 +1181,13 @@ impl Library {
         self.registrations.reconcile(&check);
     }
 
+    pub fn end_superseded(&mut self) {
+        self.kept
+            .sweep_files(&design::results::FileEvent::Superseded);
+        self.link_edits
+            .disk_changed(|result| result.edits.retain_current());
+    }
+
     /// On reload, each result with an Undo checks that its files still hold what its action
     /// wrote. If any file differs, Undo would only refuse: the result and its Undo go. A message
     /// with another action stays and blocks its Undo instead. Call this once per reload, not every

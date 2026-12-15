@@ -2217,6 +2217,16 @@ impl Sessions {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
     }
 
+    pub fn end_superseded(&mut self) {
+        let event = design::results::FileEvent::Superseded;
+        self.separate.sweep_files(&event);
+        self.deleted_templates.sweep_files(&event);
+        self.overwrites.retain(|_, results| {
+            results.disk_changed(|result| !result.write.act().superseded());
+            !results.is_empty()
+        });
+    }
+
     /// Closing a draft releases a Reload or Discard result. A saved overwrite remains
     /// with the file. Check only the open files, once per revision.
     fn end_dropped(&mut self) {

@@ -865,6 +865,7 @@ pub fn link_new(from: &Path, to: &Path) -> io::Result<()> {
 /// owned file, a WAV's lengths): every operation of this module that changed a file counts it
 /// once, here or in `commit`. `Unknown`: the operation did not read the bytes.
 fn counted(path: &Path, before: Side<'_>, after: Side<'_>) {
+    crate::changes::completed(path);
     crate::changes::changed(&crate::changes::Change {
         path,
         before,
@@ -905,10 +906,13 @@ fn guarded(
         Err(refusal) => return Written::Refused(refusal),
     };
     match commit(pending) {
-        Committed::Done(bytes) => match parent(path).and_then(synced) {
-            Ok(()) => Written::Done(bytes),
-            Err(error) => Written::Unsynced(bytes, error),
-        },
+        Committed::Done(bytes) => {
+            crate::changes::completed(path);
+            match parent(path).and_then(synced) {
+                Ok(()) => Written::Done(bytes),
+                Err(error) => Written::Unsynced(bytes, error),
+            }
+        }
         Committed::Refused(refusal) => Written::Refused(refusal),
         Committed::NotRestored { kept, error } => Written::NotRestored { kept, error },
     }
@@ -931,10 +935,39 @@ fn guarded(
 ///     Ok(FileAct { files: vec![change], warning: None })
 /// }
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct FileAct<B = Option<Vec<u8>>, A = Option<Vec<u8>>> {
     files: Vec<Change<B, A>>,
     warning: Option<String>,
+    receipts: Vec<std::sync::Arc<crate::changes::Receipt>>,
+}
+
+// A subsequent write ends an action without changing the record of what it wrote.
+impl<B: PartialEq, A: PartialEq> PartialEq for FileAct<B, A> {
+    fn eq(&self, other: &Self) -> bool {
+        self.files == other.files && self.warning == other.warning
+    }
+}
+
+impl<B: Eq, A: Eq> Eq for FileAct<B, A> {}
+
+impl<B, A> FileAct<B, A> {
+    fn completed(files: Vec<Change<B, A>>, warning: Option<String>) -> Self {
+        let receipts = files
+            .iter()
+            .map(|file| crate::changes::Receipt::watch(&file.path))
+            .collect();
+        Self {
+            files,
+            warning,
+            receipts,
+        }
+    }
+
+    /// A later completed write touched at least one of this action's files.
+    pub fn superseded(&self) -> bool {
+        self.receipts.iter().any(|receipt| receipt.ended())
+    }
 }
 
 impl FileAct {
@@ -955,20 +988,21 @@ impl FileAct {
                 return Err(not_restored_words(path, &kept, &error));
             }
         };
-        Ok(Self {
-            files: vec![Change {
+        Ok(Self::completed(
+            vec![Change {
                 path: path.into(),
                 before: Some(bytes),
                 after: None,
             }],
             warning,
-        })
+        ))
     }
 }
 
 impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
     pub fn join(&mut self, other: Self) {
         self.files.extend(other.files);
+        self.receipts.extend(other.receipts);
         if let Some(words) = other.warning {
             self.warning = Some(match self.warning.take() {
                 Some(first) => format!("{first} {words}"),
@@ -991,13 +1025,15 @@ impl<B: FileBytes> FileAct<B, String> {
             Written::Unsynced((), error) => Some(warning(error)),
             _ => None,
         };
-        outcome.map(|()| Self {
-            files: vec![Change {
-                path: path.into(),
-                before,
-                after: after.into(),
-            }],
-            warning: words,
+        outcome.map(|()| {
+            Self::completed(
+                vec![Change {
+                    path: path.into(),
+                    before,
+                    after: after.into(),
+                }],
+                words,
+            )
         })
     }
 }
@@ -1032,6 +1068,7 @@ impl FileAct<Option<String>, String> {
                 after: change.after.clone(),
             }],
             warning: self.warning.clone(),
+            receipts: self.receipts.clone(),
         })
     }
 }
@@ -1043,7 +1080,7 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
     ) -> Result<Self, String> {
         let warning =
             apply_with(&files, |i, reason, path| reason.explain(path, action(i))).done()?;
-        Ok(Self { files, warning })
+        Ok(Self::completed(files, warning))
     }
 
     pub fn warning(&self) -> Option<&str> {
@@ -1165,6 +1202,13 @@ fn apply_with<B: FileBytes, A: FileBytes>(
         } else {
             Applied::Refused(words)
         };
+    }
+    // A refused batch may have written and rolled back several members.
+    // Publish only once every member has committed.
+    for change in changes {
+        if change.before.bytes().is_some() || change.after.bytes().is_some() {
+            crate::changes::completed(&change.path);
+        }
     }
     let mut faults = Vec::new();
     for parent in changes
@@ -1818,7 +1862,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let first = dir.path().join("one.md");
         let second = dir.path().join("two.md");
-        fs::write(&first, "one").unwrap();
+        let initial = FileAct::write(vec![Change::text(first.clone(), None, Some("one"))]).unwrap();
         fs::write(&second, "two").unwrap();
         let changes = [
             Change::text(first.clone(), Some("one"), Some("new one")),
@@ -1857,6 +1901,17 @@ mod tests {
                 && fs::read(&first).unwrap() == b"one"
                 && !second.exists(),
             "A missing file at commit names the read fault and rolls back the first: {applied:?}"
+        );
+        assert!(
+            !initial.superseded(),
+            "a rollback preserves the previous action"
+        );
+        initial.undo().unwrap();
+        let ended = initial.superseded();
+        let next = FileAct::write(vec![Change::text(first.clone(), None, Some("one"))]).unwrap();
+        assert!(
+            ended && !next.superseded(),
+            "Undo ends only the earlier action even when its bytes return"
         );
     }
 

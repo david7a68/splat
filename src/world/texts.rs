@@ -337,6 +337,9 @@ struct Store {
     draw: u64,
     /// When the shown drafts last looked at their files.
     checked: Option<Instant>,
+    // File actions can outlive the reader that started them. A later confirmed
+    // write clears only that file's warning. Open prose drafts have a save row.
+    warnings: std::collections::BTreeMap<std::path::PathBuf, String>,
     /// How many times this store wrote a note's file (`Texts::writes`).
     writes: u64,
 }
@@ -1107,6 +1110,25 @@ impl Texts {
         Ok(())
     }
 
+    pub(super) fn file_written(&self, path: &Path, warning: Option<&str>) {
+        let mut store = self.store.borrow_mut();
+        if let Some(words) = warning {
+            store
+                .warnings
+                .insert(path.to_owned(), format!("{} — {words}", path.display()));
+        } else {
+            store.warnings.remove(path);
+        }
+    }
+
+    pub fn write_warning(&self) -> Option<String> {
+        self.store.borrow().warnings.values().next().cloned()
+    }
+
+    pub fn dismiss_write_warning(&self) {
+        self.store.borrow_mut().warnings.pop_first();
+    }
+
     /// The one World write to a note's file (see the module). The unsaved words of the note's
     /// draft are saved first (`save_first`); then the file is read, `patch` gets it whole and
     /// returns it whole (or why it refuses), and it is written only while the file still holds
@@ -1170,6 +1192,7 @@ impl Texts {
             )]
             let (_, wrote) =
                 crate::file_act::save_entry(&campaign.path, relative, Some(&before), &after)?;
+            self.file_written(&campaign.path.join(relative), wrote.unsynced());
             undo = WriteUndo::of(&wrote);
             self.store.borrow_mut().writes += 1;
         }
@@ -1211,6 +1234,7 @@ impl Texts {
                     .unwrap_or_else(|| CHOOSE_FIRST.to_owned()));
             }
             text.stale = true;
+            store.warnings.remove(&campaign.path.join(relative));
             store.writes += 1;
             return Ok(());
         }
@@ -1218,7 +1242,10 @@ impl Texts {
         use crate::file_act::Restore;
         Restore::Entry(undo, &campaign.path, relative)
             .put_back(|error| error.note_words(relative))
-            .map(|_| self.store.borrow_mut().writes += 1)
+            .map(|warning| {
+                self.file_written(&campaign.path.join(relative), warning.as_deref());
+                self.store.borrow_mut().writes += 1;
+            })
     }
 
     /// The note's file at `relative`, whole, for an act that is made from it (a list change, the
